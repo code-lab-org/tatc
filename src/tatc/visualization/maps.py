@@ -1,0 +1,795 @@
+"""
+Maps of TAT-C results (with matplotlib and cartopy, optional dependencies
+imported when a map is drawn): map axes in a projection with a base map, and
+the layers of results drawn on them, from longitudes and latitudes projected
+onto the map (with geometries cut where they cross its edge): targets,
+footprints, and observations (colored by a value or by group), the tracks of
+platforms, ground stations, and the azimuths of soundings (see
+`tatc.visualization.fields` for gridded layers). Each layer draws on given
+map axes (or new ones, see `create_map`) and returns them, for further
+layers.
+
+@author: Paul T. Grogan <paul.grogan@asu.edu>
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from datetime import timedelta
+from typing import Any
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import shapely
+from shapely.geometry.base import BaseGeometry
+
+from ._common import (
+    COLORS,
+    GRAY,
+    INK,
+    LAND,
+    MISSING,
+    _crs,
+    _distinct,
+    _group_colors,
+    _label,
+    _name,
+    _positions,
+    _pyplot,
+    _values,
+)
+
+_PROJECTIONS = (
+    "plate_carree",
+    "robinson",
+    "equal_earth",
+    "mollweide",
+    "orthographic",
+    "north_polar",
+    "south_polar",
+)
+"""The names of the projections of `create_map`."""
+
+
+def get_projection(
+    projection: str = "plate_carree", center: tuple[float, float] | None = None
+) -> Any:
+    """
+    Gets a map projection by name, centered on a longitude (and, for an
+    orthographic view of the globe, a latitude).
+
+    Args:
+        projection (str): The projection: `"plate_carree"` (equal
+            longitudes and latitudes), `"robinson"`, `"equal_earth"` (of
+            equal areas), `"mollweide"` (of equal areas), `"orthographic"`
+            (the globe, seen from afar), `"north_polar"`, or `"south_polar"`
+            (stereographic).
+        center (tuple[float, float] | None): The longitude and latitude
+            (degrees) of the center of the map, or `None` for the prime
+            meridian (and the equator, or the pole). Only orthographic maps
+            have a central latitude.
+
+    Returns:
+        cartopy.crs.Projection: the projection
+    """
+    ccrs = _crs()
+    longitude, latitude = (0.0, 0.0) if center is None else center
+    if projection == "plate_carree":
+        return ccrs.PlateCarree(central_longitude=longitude)
+    if projection == "robinson":
+        return ccrs.Robinson(central_longitude=longitude)
+    if projection == "equal_earth":
+        return ccrs.EqualEarth(central_longitude=longitude)
+    if projection == "mollweide":
+        return ccrs.Mollweide(central_longitude=longitude)
+    if projection == "orthographic":
+        return ccrs.Orthographic(central_longitude=longitude, central_latitude=latitude)
+    if projection == "north_polar":
+        return ccrs.NorthPolarStereo(central_longitude=longitude)
+    if projection == "south_polar":
+        return ccrs.SouthPolarStereo(central_longitude=longitude)
+    raise ValueError(
+        f"unknown projection {projection!r} (one of {', '.join(_PROJECTIONS)})"
+    )
+
+
+def _bounds(extent: Any, pad: float) -> tuple[float, float, float, float]:
+    """
+    Gets the bounds (west, south, east, north; degrees) of an extent: given,
+    or of a geometry or the geometries of results, padded.
+    """
+    if isinstance(extent, (gpd.GeoDataFrame, gpd.GeoSeries)):
+        bounds = extent.total_bounds
+    elif isinstance(extent, BaseGeometry):
+        bounds = extent.bounds
+    else:
+        bounds = tuple(extent)
+        if len(bounds) != 4:
+            raise ValueError(
+                f"extent needs 4 bounds (west, south, east, north), not {extent}"
+            )
+    west, south, east, north = (float(value) for value in bounds)
+    return (
+        max(west - pad, -180.0),
+        max(south - pad, -90.0),
+        min(east + pad, 180.0),
+        min(north + pad, 90.0),
+    )
+
+
+def create_map(
+    extent: (
+        tuple[float, float, float, float]
+        | BaseGeometry
+        | gpd.GeoDataFrame
+        | gpd.GeoSeries
+        | None
+    ) = None,
+    *,
+    projection: str | Any = "plate_carree",
+    center: tuple[float, float] | None = None,
+    pad: float = 0.0,
+    coastlines: bool = True,
+    land: bool = False,
+    borders: bool = False,
+    states: bool = False,
+    gridlines: bool = False,
+    title: str | None = None,
+    figsize: tuple[float, float] = (8, 4.5),
+    ax: Any = None,
+) -> Any:
+    """
+    Creates map axes: of a new figure (with a constrained layout) in a
+    projection, or given ones, with a base map (coastlines, and optionally
+    land, the borders of countries and states, and labeled gridlines) and an
+    extent. The layers of results (see `plot_map`) are drawn in longitude and
+    latitude, which they project onto the map.
+
+    Args:
+        extent (tuple | shapely.Geometry | geopandas.GeoDataFrame | None):
+            The extent of the map: its bounds (west, south, east, north;
+            degrees, as of `total_bounds`), those of a geometry or of the
+            geometries of results (such as a region or targets), or `None`
+            for the globe (or the hemisphere of a polar map).
+        projection (str | cartopy.crs.Projection): The projection, by name
+            (see `get_projection`) or as given.
+        center (tuple[float, float] | None): The longitude and latitude
+            (degrees) of the center of a projection given by name, or `None`
+            for the prime meridian.
+        pad (float): The margin (degrees) around the bounds of the extent.
+        coastlines (bool): `True` to draw the coastlines.
+        land (bool): `True` to fill the land with a light color.
+        borders (bool): `True` to draw the borders of countries.
+        states (bool): `True` to draw the borders of states and provinces.
+        gridlines (bool): `True` to draw gridlines, labeled at the bottom and
+            left.
+        title (str | None): The title of the map.
+        figsize (tuple[float, float]): The size (inches) of a new figure.
+        ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes to draw the
+            base map on, or `None` for those of a new figure.
+
+    Returns:
+        cartopy.mpl.geoaxes.GeoAxes: the map axes
+    """
+    ccrs = _crs()
+    if ax is None:
+        if isinstance(projection, str):
+            projection = get_projection(projection, center)
+        plt = _pyplot()
+        _, ax = plt.subplots(
+            figsize=figsize,
+            subplot_kw={"projection": projection},
+            layout="constrained",
+        )
+    elif not hasattr(ax, "projection"):
+        raise ValueError("ax must be map axes (with a cartopy projection)")
+    if extent is None and _is_polar(ax.projection):
+        # the hemisphere of a polar map
+        north = isinstance(ax.projection, ccrs.NorthPolarStereo)
+        ax.set_extent(
+            (-180, 180, 0, 90) if north else (-180, 180, -90, 0), ccrs.PlateCarree()
+        )
+    elif extent is None:
+        ax.set_global()
+    else:
+        west, south, east, north = _bounds(extent, pad)
+        ax.set_extent((west, east, south, north), crs=ccrs.PlateCarree())
+    if land or borders or states:
+        # pylint: disable-next=import-outside-toplevel
+        import cartopy.feature as cfeature
+
+        if land:
+            ax.add_feature(cfeature.LAND, facecolor=LAND, edgecolor="none", zorder=0)
+        if borders:
+            ax.add_feature(cfeature.BORDERS, edgecolor=GRAY, linewidth=0.3)
+        if states:
+            ax.add_feature(cfeature.STATES, edgecolor=GRAY, linewidth=0.3)
+    if coastlines:
+        ax.coastlines(color=GRAY, linewidth=0.5)
+    if gridlines:
+        ax.gridlines(
+            crs=ccrs.PlateCarree(),
+            draw_labels=["bottom", "left"],
+            color=GRAY,
+            linewidth=0.3,
+            alpha=0.6,
+        )
+    if title is not None:
+        ax.set_title(title, fontsize=10)
+    return ax
+
+
+def _is_polar(projection: Any) -> bool:
+    """`True` if a projection is a polar stereographic one."""
+    ccrs = _crs()
+    return isinstance(projection, (ccrs.NorthPolarStereo, ccrs.SouthPolarStereo))
+
+
+def _is_source(projection: Any) -> bool:
+    """`True` if a projection is that of longitudes and latitudes."""
+    return projection == _crs().PlateCarree()
+
+
+def _project_geometries(geometries: Sequence, projection: Any) -> np.ndarray:
+    """
+    Projects geometries (longitude and latitude, degrees) onto a map: points
+    at once, and other geometries one at a time, cut where they cross the
+    edge of the map (or the horizon of an orthographic one), without the
+    parts of polygons of no area (whose rings cartopy cannot orient). The
+    parts not on the map are empty.
+    """
+    source = _crs().PlateCarree()
+    geometries = shapely.force_2d(np.asarray(geometries, dtype=object))
+    if _is_source(projection):
+        return geometries
+    projected = np.empty(len(geometries), dtype=object)
+    missing = shapely.is_missing(geometries) | shapely.is_empty(geometries)
+    projected[missing] = shapely.Point()
+    is_point = ~missing & (shapely.get_type_id(geometries) == 0)
+    if is_point.any():
+        xy = projection.transform_points(
+            source,
+            shapely.get_x(geometries[is_point]),
+            shapely.get_y(geometries[is_point]),
+        )
+        points = shapely.points(xy[:, :2])
+        points[~np.isfinite(xy[:, :2]).all(axis=1)] = shapely.Point()
+        projected[is_point] = points
+    for k in np.nonzero(~missing & ~is_point)[0]:
+        geometry = geometries[k]
+        if shapely.get_type_id(geometry) in (3, 6):
+            # the parts of polygons of no area, or invalid ones
+            parts = shapely.get_parts(shapely.make_valid(geometry))
+            parts = parts[shapely.area(parts) > 0]
+            geometry = shapely.multipolygons(parts) if len(parts) else shapely.Point()
+            if geometry.is_empty:
+                projected[k] = geometry
+                continue
+        try:
+            projected[k] = projection.project_geometry(geometry, source)
+        except (ValueError, shapely.errors.GEOSException):
+            projected[k] = shapely.Point()
+    return projected
+
+
+def _project_frame(frame: gpd.GeoDataFrame | gpd.GeoSeries, projection: Any):
+    """Gets results with their geometries projected onto a map."""
+    if isinstance(frame, gpd.GeoSeries):
+        frame = gpd.GeoDataFrame(geometry=frame)
+    if not isinstance(frame, gpd.GeoDataFrame):
+        raise ValueError("results must be a geopandas GeoDataFrame or GeoSeries")
+    if frame.crs is not None and not frame.crs.is_geographic:
+        frame = frame.to_crs("EPSG:4326")
+    geometries = _project_geometries(frame.geometry.to_numpy(), projection)
+    projected = pd.DataFrame(frame.drop(columns=frame.geometry.name))
+    return gpd.GeoDataFrame(
+        projected, geometry=gpd.GeoSeries(geometries, index=frame.index)
+    )
+
+
+def _kind(geometries: gpd.GeoSeries) -> str:
+    """Gets the kind of geometries: `"point"`, `"line"`, or `"polygon"`."""
+    types = shapely.get_type_id(geometries.to_numpy())
+    types = types[types >= 0]
+    if len(types) and np.isin(types, (0, 4)).all():
+        return "point"
+    if len(types) and np.isin(types, (1, 2, 5)).all():
+        return "line"
+    return "polygon"
+
+
+def _handle(kind: str, color: str, label: str, style: Mapping[str, Any]) -> Any:
+    """Gets a handle of a legend for a group of geometries of a kind."""
+    # pylint: disable-next=import-outside-toplevel
+    from matplotlib.lines import Line2D
+
+    # pylint: disable-next=import-outside-toplevel
+    from matplotlib.patches import Patch
+
+    # legible, even of faint geometries (such as overlapping footprints)
+    alpha = style.get("alpha")
+    alpha = None if alpha is None else max(alpha, 0.6)
+    if kind == "point":
+        return Line2D(
+            [],
+            [],
+            marker=style.get("marker", "o"),
+            linestyle="none",
+            color=color,
+            alpha=alpha,
+            label=label,
+        )
+    if kind == "line":
+        return Line2D([], [], color=color, alpha=alpha, label=label)
+    return Patch(facecolor=color, edgecolor="none", alpha=alpha, label=label)
+
+
+def _norm(values: np.ndarray, vmin: float | None, vmax: float | None, norm: Any) -> Any:
+    """Gets the normalization of values to colors: given, or of their range."""
+    if norm is not None:
+        return norm
+    # pylint: disable-next=import-outside-toplevel
+    from matplotlib.colors import Normalize
+
+    finite = values[np.isfinite(values)]
+    low = vmin if vmin is not None else (finite.min() if len(finite) else 0.0)
+    high = vmax if vmax is not None else (finite.max() if len(finite) else 1.0)
+    return Normalize(vmin=low, vmax=high)
+
+
+def _add_colorbar(ax: Any, cmap: Any, norm: Any, label: str | None, **kwargs) -> Any:
+    """Adds a horizontal colorbar of a scale of colors beneath map axes."""
+    plt = _pyplot()
+    mappable = plt.cm.ScalarMappable(norm=norm, cmap=cmap)
+    options = {"orientation": "horizontal", "shrink": 0.6, "pad": 0.04, "aspect": 40}
+    options.update(kwargs)
+    colorbar = ax.figure.colorbar(mappable, ax=ax, **options)
+    if label is not None:
+        colorbar.set_label(label)
+    return colorbar
+
+
+def _draw(
+    projected: gpd.GeoDataFrame,
+    ax: Any,
+    *,
+    values: np.ndarray | None,
+    groups: pd.Series | None,
+    colors: Mapping[Any, str],
+    cmap: Any,
+    norm: Any,
+    missing: str,
+    style: Mapping[str, Any],
+) -> None:
+    """
+    Draws results projected onto a map: colored by values (with those
+    missing in a neutral color), by group, or in one color.
+    """
+    plt = _pyplot()
+    kind = _kind(projected.geometry)
+    options = dict(style)
+    if kind == "polygon":
+        options.setdefault("edgecolor", "none")
+    if kind == "point":
+        options.setdefault("markersize", 6)
+    geometries = projected.geometry.to_numpy()
+    shown = pd.Series(
+        ~shapely.is_missing(geometries) & ~shapely.is_empty(geometries),
+        index=projected.index,
+    )
+    if values is not None:
+        has_value = shown & np.isfinite(values)
+        if (shown & ~has_value).any():
+            projected[shown & ~has_value].plot(ax=ax, color=missing, **options)
+        if has_value.any():
+            colormap = plt.get_cmap(cmap)
+            projected[has_value].plot(
+                ax=ax, color=colormap(norm(values[has_value.to_numpy()])), **options
+            )
+    elif groups is not None:
+        for group, color in colors.items():
+            rows = shown & (groups == group)
+            if rows.any():
+                projected[rows].plot(ax=ax, color=color, **options)
+    elif shown.any():
+        options.setdefault("color", colors.get(None, COLORS[0]))
+        projected[shown].plot(ax=ax, **options)
+
+
+def plot_map(
+    results: gpd.GeoDataFrame | gpd.GeoSeries,
+    column: str | None = None,
+    *,
+    by: str | None = None,
+    unit: timedelta = timedelta(hours=1),
+    cmap: Any = "viridis",
+    vmin: float | None = None,
+    vmax: float | None = None,
+    norm: Any = None,
+    colors: Sequence[str] | Mapping[Any, str] = COLORS,
+    names: Mapping[Any, str] | Callable[[Any], str] | None = None,
+    label: str | None = None,
+    missing: str | None = "No value",
+    legend: str | None = "lower left",
+    colorbar: bool = True,
+    ax: Any = None,
+    **kwargs,
+) -> Any:
+    """
+    Plots results on a map: their geometries (such as targets, cells,
+    footprints, swaths, or the positions of platforms), projected onto it,
+    colored by the values of a column (with a colorbar), by group (with a
+    legend), or in one color. Durations (such as revisits or latencies) are
+    shown in a unit. Rows without a value (such as the revisit of a target
+    never observed) are shown in a neutral color.
+
+    Args:
+        results (geopandas.GeoDataFrame | geopandas.GeoSeries): The results,
+            with geometries in longitude and latitude.
+        column (str | None): The column of the values that color the
+            results, or `None` to color them by group or in one color.
+        by (str | None): The column whose values group the results (such as
+            `"satellite"`), each in a color, or `None`.
+        unit (datetime.timedelta): The unit of durations.
+        cmap (str | matplotlib.colors.Colormap): The colors of values.
+        vmin (float | None): The value of the first color, or `None` for the
+            least value.
+        vmax (float | None): The value of the last color, or `None` for the
+            greatest value.
+        norm (matplotlib.colors.Normalize | None): The normalization of
+            values to colors (such as logarithmic), instead of `vmin` and
+            `vmax`.
+        colors (Sequence[str] | Mapping): The colors of groups, in order (or
+            by group); the first is the color of results without groups.
+        names (Mapping | Callable | None): The names of groups in the
+            legend, by value (or a function of it), or `None` for their
+            values.
+        label (str | None): The label of the colorbar, or `None` for the
+            name of the column (with the unit of durations).
+        missing (str | None): The label in the legend of results without a
+            value, or `None` for none.
+        legend (str | None): The location of the legend of groups (or of
+            results without values), or `None` for none.
+        colorbar (bool): `True` to add a colorbar of values.
+        ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
+            a new map of the globe (see `create_map`).
+        **kwargs: The styles of the geometries (such as `markersize`,
+            `alpha`, `edgecolor`, or `linewidth`), as of
+            `geopandas.GeoDataFrame.plot`.
+
+    Returns:
+        cartopy.mpl.geoaxes.GeoAxes: the map axes
+    """
+    if column is not None and by is not None:
+        raise ValueError("results are colored by a column or by a group, not both")
+    ax = create_map() if ax is None else ax
+    if not hasattr(ax, "projection"):
+        raise ValueError("ax must be map axes (with a cartopy projection)")
+    if isinstance(results, gpd.GeoSeries):
+        results = gpd.GeoDataFrame(geometry=results)
+    for name in (column, by):
+        if name is not None and name not in results.columns:
+            raise ValueError(f"the results have no column {name!r}")
+    projected = _project_frame(results, ax.projection)
+    kind = _kind(projected.geometry)
+    handles = []
+    if column is not None:
+        values = _values(results[column], unit)
+        norm = _norm(values, vmin, vmax, norm)
+        _draw(
+            projected,
+            ax,
+            values=values,
+            groups=None,
+            colors={},
+            cmap=cmap,
+            norm=norm,
+            missing=MISSING,
+            style=kwargs,
+        )
+        if colorbar:
+            _add_colorbar(ax, cmap, norm, _label(label, column, results[column], unit))
+        if missing is not None and not np.isfinite(values).all():
+            handles.append(_handle(kind, MISSING, missing, kwargs))
+    elif by is not None:
+        group_colors = _group_colors(_distinct(results[by]), colors)
+        _draw(
+            projected,
+            ax,
+            values=None,
+            groups=results[by],
+            colors=group_colors,
+            cmap=None,
+            norm=None,
+            missing=MISSING,
+            style=kwargs,
+        )
+        handles.extend(
+            _handle(kind, color, _name(names, group), kwargs)
+            for group, color in group_colors.items()
+        )
+    else:
+        first = (
+            colors[0]
+            if not isinstance(colors, Mapping)
+            else next(iter(colors.values()))
+        )
+        _draw(
+            projected,
+            ax,
+            values=None,
+            groups=None,
+            colors={None: first},
+            cmap=None,
+            norm=None,
+            missing=MISSING,
+            style=kwargs,
+        )
+    if legend is not None and handles:
+        ax.legend(handles=handles, loc=legend, fontsize=8, frameon=False)
+    return ax
+
+
+def _split_track(
+    longitudes: np.ndarray, latitudes: np.ndarray, breaks: np.ndarray
+) -> list[np.ndarray]:
+    """
+    Splits a track (longitudes and latitudes, degrees) into lines: at breaks
+    (such as gaps in time) and where it crosses the antimeridian, at the
+    latitude interpolated there.
+    """
+    lines = []
+    current = [(longitudes[0], latitudes[0])] if len(longitudes) else []
+    for k in range(1, len(longitudes)):
+        lon_0, lat_0 = longitudes[k - 1], latitudes[k - 1]
+        lon_1, lat_1 = longitudes[k], latitudes[k]
+        if breaks[k]:
+            lines.append(np.array(current))
+            current = [(lon_1, lat_1)]
+            continue
+        if abs(lon_1 - lon_0) > 180:
+            edge = 180.0 if lon_0 > 0 else -180.0
+            unwrapped = lon_1 + 2 * edge
+            fraction = (edge - lon_0) / (unwrapped - lon_0)
+            latitude = lat_0 + fraction * (lat_1 - lat_0)
+            current.append((edge, latitude))
+            lines.append(np.array(current))
+            current = [(-edge, latitude)]
+        current.append((lon_1, lat_1))
+    if current:
+        lines.append(np.array(current))
+    return [line for line in lines if len(line) > 1]
+
+
+def plot_track(
+    track: gpd.GeoDataFrame,
+    *,
+    by: str | None = "satellite",
+    max_gap: timedelta | None = None,
+    colors: Sequence[str] | Mapping[Any, str] = COLORS,
+    names: Mapping[Any, str] | Callable[[Any], str] | None = None,
+    legend: str | None = "lower left",
+    ax: Any = None,
+    **kwargs,
+) -> Any:
+    """
+    Plots tracks on a map: lines through the points of each platform (such
+    as the subsatellite points of `collect_orbit_track`, or the positions of
+    aircraft) in the order of their times, broken at gaps in time and where
+    they cross the edge of the map.
+
+    Args:
+        track (geopandas.GeoDataFrame): The points of the tracks, with the
+            `time` of each.
+        by (str | None): The column of the platform of each point (such as
+            `"satellite"`), each in a color, or `None` for one track.
+        max_gap (datetime.timedelta | None): The longest time between
+            consecutive points of a line, or `None` for twice the most common
+            time between them.
+        colors (Sequence[str] | Mapping): The colors of the platforms, in
+            order (or by platform).
+        names (Mapping | Callable | None): The names of the platforms in the
+            legend, or `None` for their values.
+        legend (str | None): The location of the legend of platforms (if
+            more than one), or `None` for none.
+        ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
+            a new map of the globe (see `create_map`).
+        **kwargs: The styles of the lines (such as `linewidth`, `linestyle`,
+            or `alpha`, or a `color` of every track), as of
+            `matplotlib.axes.Axes.plot`.
+
+    Returns:
+        cartopy.mpl.geoaxes.GeoAxes: the map axes
+    """
+    ax = create_map() if ax is None else ax
+    if "time" not in track.columns:
+        raise ValueError("the track has no time column")
+    if by is not None and by not in track.columns:
+        raise ValueError(f"the track has no column {by!r}")
+    options = {"linewidth": 1.0, **kwargs}
+    color = options.pop("color", None)
+    groups = [None] if by is None else _distinct(track[by])
+    group_colors = (
+        {group: color or INK for group in groups}
+        if by is None or color is not None
+        else _group_colors(groups, colors)
+    )
+    handles = []
+    for group in groups:
+        rows = track if group is None else track[track[by] == group]
+        rows = rows[rows.geometry.notna() & ~rows.geometry.is_empty]
+        rows = rows.sort_values("time")
+        if rows.empty:
+            continue
+        times = pd.to_datetime(rows["time"], utc=True)
+        steps = times.diff()
+        gap = max_gap
+        if gap is None:
+            mode = steps.dropna().mode()
+            gap = 2 * mode.iloc[0] if len(mode) else pd.Timedelta(0)
+        breaks = (steps > pd.Timedelta(gap)).to_numpy()
+        lines = _split_track(
+            rows.geometry.x.to_numpy(), rows.geometry.y.to_numpy(), breaks
+        )
+        geometries = _project_geometries(
+            [shapely.LineString(line) for line in lines], ax.projection
+        )
+        color = group_colors[group]
+        for geometry in geometries:
+            for part in shapely.get_parts(geometry):
+                if part.is_empty or shapely.get_type_id(part) != 1:
+                    continue
+                xy = shapely.get_coordinates(part)
+                ax.plot(xy[:, 0], xy[:, 1], color=color, **options)
+        if group is not None:
+            handles.append(_handle("line", color, _name(names, group), options))
+    if legend is not None and len(handles) > 1:
+        ax.legend(handles=handles, loc=legend, fontsize=8, frameon=False)
+    return ax
+
+
+def plot_stations(
+    stations: Sequence[Any] | gpd.GeoDataFrame,
+    *,
+    labels: bool = True,
+    color: str = INK,
+    marker: str = "*",
+    markersize: float = 9,
+    ax: Any = None,
+) -> Any:
+    """
+    Plots stations on a map (such as the ground stations of downlinks, or
+    radars): a marker at each, labeled with its name.
+
+    Args:
+        stations (Sequence | geopandas.GeoDataFrame): The stations: with a
+            `latitude`, `longitude`, and `name` each (such as
+            `tatc.schemas.GroundStation`), or points with a `name` column.
+        labels (bool): `True` to label the stations with their names.
+        color (str): The color of the markers and labels.
+        marker (str): The marker of the stations.
+        markersize (float): The size of the markers (points).
+        ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
+            a new map of the globe (see `create_map`).
+
+    Returns:
+        cartopy.mpl.geoaxes.GeoAxes: the map axes
+    """
+    ax = create_map() if ax is None else ax
+    if isinstance(stations, gpd.GeoDataFrame):
+        longitudes, latitudes = _positions(stations)
+        names = (
+            stations["name"].astype(str).tolist()
+            if "name" in stations.columns
+            else [""] * len(stations)
+        )
+    else:
+        longitudes = np.array([station.longitude for station in stations], dtype=float)
+        latitudes = np.array([station.latitude for station in stations], dtype=float)
+        names = [str(getattr(station, "name", "")) for station in stations]
+    if len(longitudes) == 0:
+        return ax
+    xy = ax.projection.transform_points(_crs().PlateCarree(), longitudes, latitudes)
+    shown = np.isfinite(xy[:, :2]).all(axis=1)
+    ax.plot(
+        xy[shown, 0],
+        xy[shown, 1],
+        linestyle="none",
+        marker=marker,
+        markersize=markersize,
+        color=color,
+        zorder=5,
+    )
+    if labels:
+        for (x, y), name in zip(xy[shown, :2], np.asarray(names, dtype=object)[shown]):
+            ax.annotate(
+                name,
+                (x, y),
+                xytext=(0, 5),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=7,
+                color=color,
+                zorder=5,
+            )
+    return ax
+
+
+def _rising_name(value: Any) -> str:
+    """Gets the name of an occultation that rises (or sets)."""
+    return "Rising" if bool(value) else "Setting"
+
+
+def plot_azimuths(
+    observations: gpd.GeoDataFrame,
+    column: str = "tp_tx_azimuth",
+    *,
+    by: str | None = "is_rising",
+    colors: Sequence[str] | Mapping[Any, str] = COLORS,
+    names: Mapping[Any, str] | Callable[[Any], str] | None = None,
+    legend: str | None = "lower left",
+    ax: Any = None,
+    **kwargs,
+) -> Any:
+    """
+    Plots the azimuths of observations on a map: an arrow at the `position`
+    of each (or else its point), toward its azimuth (degrees clockwise from
+    north), such as the azimuth of the transmitter from the tangent point of
+    a radio occultation, colored by group (by default, rising and setting).
+
+    Args:
+        observations (geopandas.GeoDataFrame): The observations.
+        column (str): The column of the azimuths (degrees).
+        by (str | None): The column whose values group the observations, or
+            `None` for one group.
+        colors (Sequence[str] | Mapping): The colors of the groups, in order
+            (or by group).
+        names (Mapping | Callable | None): The names of the groups in the
+            legend, or `None` for their values (rising and setting, by
+            `is_rising`).
+        legend (str | None): The location of the legend of groups, or `None`
+            for none.
+        ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
+            a new map of the globe (see `create_map`).
+        **kwargs: The styles of the arrows (such as `scale` or `width`), as
+            of `matplotlib.axes.Axes.quiver`.
+
+    Returns:
+        cartopy.mpl.geoaxes.GeoAxes: the map axes
+    """
+    ax = create_map() if ax is None else ax
+    for name in (column, by):
+        if name is not None and name not in observations.columns:
+            raise ValueError(f"the observations have no column {name!r}")
+    longitudes, latitudes = _positions(observations)
+    azimuths = np.radians(observations[column].to_numpy(dtype=float))
+    if by == "is_rising" and names is None:
+        names = _rising_name
+    groups = [None] if by is None else _distinct(observations[by])
+    group_colors = _group_colors(groups, colors)
+    options = {"scale": 40, "scale_units": "width", "width": 0.0025, **kwargs}
+    handles = []
+    for group in groups:
+        rows = np.ones(len(observations), dtype=bool)
+        if group is not None:
+            rows = (observations[by] == group).to_numpy()
+        rows = rows & np.isfinite(longitudes) & np.isfinite(azimuths)
+        if not rows.any():
+            continue
+        color = group_colors[group]
+        ax.quiver(
+            longitudes[rows],
+            latitudes[rows],
+            np.sin(azimuths[rows]),
+            np.cos(azimuths[rows]),
+            color=color,
+            transform=_crs().PlateCarree(),
+            **options,
+        )
+        if group is not None:
+            handles.append(_handle("line", color, _name(names, group), {}))
+    if legend is not None and handles:
+        ax.legend(handles=handles, loc=legend, fontsize=8, frameon=False)
+    return ax

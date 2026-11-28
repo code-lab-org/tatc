@@ -1,0 +1,373 @@
+"""
+Unit tests for maps of TAT-C results.
+
+@author Paul T. Grogan <paul.grogan@asu.edu>
+"""
+
+import unittest
+from datetime import datetime, timedelta, timezone
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import shapely
+
+from tatc.schemas import GroundStation
+
+try:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import cartopy.crs as ccrs
+except ImportError:  # pragma: no cover
+    plt = None
+
+if plt is not None:
+    from tatc.visualization import (
+        COLORS,
+        MISSING,
+        create_map,
+        get_projection,
+        plot_azimuths,
+        plot_density,
+        plot_field,
+        plot_map,
+        plot_stations,
+        plot_track,
+    )
+    from tatc.visualization.maps import _project_geometries, _split_track
+
+START = datetime(2022, 7, 14, 12, tzinfo=timezone.utc)
+
+
+def _map(**kwargs):
+    """Map axes without base features (which would be downloaded)."""
+    return create_map(coastlines=False, **kwargs)
+
+
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestCreateMap(unittest.TestCase):
+    """
+    Unit tests for map axes.
+    """
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_projections(self):
+        self.assertIsInstance(get_projection(), ccrs.PlateCarree)
+        self.assertIsInstance(get_projection("robinson", (-110, 0)), ccrs.Robinson)
+        ortho = get_projection("orthographic", (-100, 40))
+        self.assertEqual(ortho.proj4_params["lat_0"], 40)
+        with self.assertRaisesRegex(ValueError, "unknown projection"):
+            get_projection("mercator")
+
+    def test_extents(self):
+        ax = _map(extent=(-125, 24, -66, 50))
+        np.testing.assert_allclose(
+            ax.get_extent(ccrs.PlateCarree()), (-125, -66, 24, 50)
+        )
+        region = gpd.GeoSeries([shapely.box(10, 20, 30, 40)])
+        ax = _map(extent=region, pad=5)
+        np.testing.assert_allclose(ax.get_extent(ccrs.PlateCarree()), (5, 35, 15, 45))
+        ax = _map(extent=shapely.box(170, 80, 180, 90), pad=5)
+        west, east, south, north = ax.get_extent(ccrs.PlateCarree())
+        self.assertLessEqual(east, 180)
+        self.assertLessEqual(north, 90)
+        with self.assertRaisesRegex(ValueError, "4 bounds"):
+            _map(extent=(0, 1, 2))
+
+    def test_given_axes(self):
+        _, ax = plt.subplots(subplot_kw={"projection": ccrs.Robinson()})
+        self.assertIs(create_map(ax=ax, coastlines=False, title="Map"), ax)
+        self.assertEqual(ax.get_title(), "Map")
+        _, plain = plt.subplots()
+        with self.assertRaisesRegex(ValueError, "map axes"):
+            create_map(ax=plain)
+
+
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestProjection(unittest.TestCase):
+    """
+    Unit tests for the projection of geometries onto maps.
+    """
+
+    def test_points_beyond_horizon(self):
+        ortho = get_projection("orthographic", (0, 0))
+        projected = _project_geometries(
+            [shapely.Point(10, 10), shapely.Point(180, 0), None], ortho
+        )
+        self.assertFalse(projected[0].is_empty)
+        self.assertTrue(projected[1].is_empty)
+        self.assertTrue(projected[2].is_empty)
+
+    def test_polygon_cut_at_edge(self):
+        # the edge of a map centered on 110 W is at 70 E
+        robinson = get_projection("robinson", (-110, 0))
+        (projected,) = _project_geometries([shapely.box(60, -10, 80, 10)], robinson)
+        self.assertEqual(len(shapely.get_parts(projected)), 2)
+
+    def test_polygon_without_area(self):
+        robinson = get_projection("robinson")
+        flat = shapely.Polygon([(0, 0), (10, 0), (20, 0)])
+        (projected,) = _project_geometries([flat], robinson)
+        self.assertTrue(projected.is_empty)
+
+    def test_longitudes_and_latitudes_as_given(self):
+        geometries = [shapely.Point(1, 2, 3)]
+        (projected,) = _project_geometries(geometries, ccrs.PlateCarree())
+        self.assertEqual(projected, shapely.Point(1, 2))
+
+
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestPlotMap(unittest.TestCase):
+    """
+    Unit tests for maps of results.
+    """
+
+    def setUp(self):
+        self.results = gpd.GeoDataFrame(
+            {
+                "satellite": ["A", "B", "A", "B"],
+                "revisit": pd.to_timedelta([1, 2, 4, None], unit="h"),
+                "samples": [3, 2, 1, 0],
+            },
+            geometry=shapely.points([(0, 0), (10, 10), (20, 20), (30, 30)]),
+            crs="EPSG:4326",
+        )
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_values_with_colorbar(self):
+        ax = plot_map(self.results, "revisit", ax=_map())
+        figure = ax.figure
+        self.assertEqual(len(figure.axes), 2)
+        self.assertEqual(figure.axes[1].get_xlabel(), "Revisit (hr)")
+        # the target without a revisit, in the legend
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        self.assertEqual(labels, ["No value"])
+        colors = np.concatenate(
+            [collection.get_facecolor() for collection in ax.collections]
+        )
+        self.assertEqual(len(colors), 4)
+        self.assertTrue(
+            np.any(
+                np.all(np.isclose(colors, matplotlib.colors.to_rgba(MISSING)), axis=1)
+            )
+        )
+        figure.canvas.draw()
+
+    def test_values_in_minutes(self):
+        ax = plot_map(
+            self.results, "revisit", unit=timedelta(minutes=1), vmin=0, ax=_map()
+        )
+        colorbar = ax.figure.axes[1]
+        self.assertEqual(colorbar.get_xlabel(), "Revisit (min)")
+        self.assertEqual(colorbar.get_xlim(), (0, 240))
+
+    def test_groups(self):
+        ax = plot_map(
+            self.results,
+            by="satellite",
+            names={"A": "Alpha"},
+            ax=_map(projection="robinson"),
+        )
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        self.assertEqual(labels, ["Alpha", "B"])
+        self.assertEqual(len(ax.figure.axes), 1)
+        ax.figure.canvas.draw()
+
+    def test_colors_by_group(self):
+        ax = plot_map(
+            self.results, by="satellite", colors={"A": "red", "B": "blue"}, ax=_map()
+        )
+        handles = ax.get_legend().legend_handles
+        self.assertEqual(handles[0].get_color(), "red")
+        with self.assertRaisesRegex(ValueError, "no color"):
+            plot_map(self.results, by="satellite", colors={"A": "red"}, ax=_map())
+
+    def test_one_color(self):
+        ax = plot_map(self.results.geometry, ax=_map())
+        self.assertIsNone(ax.get_legend())
+        np.testing.assert_allclose(
+            ax.collections[0].get_facecolor()[0], matplotlib.colors.to_rgba(COLORS[0])
+        )
+
+    def test_polygons(self):
+        cells = gpd.GeoDataFrame(
+            {"value": [1.0, 2.0]},
+            geometry=[shapely.box(0, 0, 10, 10), shapely.box(170, 0, 190, 10)],
+        )
+        ax = plot_map(cells, "value", ax=_map(projection="robinson"), edgecolor="k")
+        ax.figure.canvas.draw()
+
+    def test_errors(self):
+        with self.assertRaisesRegex(ValueError, "not both"):
+            plot_map(self.results, "revisit", by="satellite", ax=_map())
+        with self.assertRaisesRegex(ValueError, "no column"):
+            plot_map(self.results, "latency", ax=_map())
+        _, plain = plt.subplots()
+        with self.assertRaisesRegex(ValueError, "map axes"):
+            plot_map(self.results, ax=plain)
+
+
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestPlotTrack(unittest.TestCase):
+    """
+    Unit tests for maps of tracks.
+    """
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_split_at_antimeridian(self):
+        lines = _split_track(
+            np.array([170.0, 178.0, -178.0, -170.0]),
+            np.array([0.0, 2.0, 4.0, 6.0]),
+            np.zeros(4, dtype=bool),
+        )
+        self.assertEqual(len(lines), 2)
+        np.testing.assert_allclose(lines[0][-1], (180, 3))
+        np.testing.assert_allclose(lines[1][0], (-180, 3))
+
+    def test_split_at_breaks(self):
+        lines = _split_track(
+            np.array([0.0, 1.0, 2.0, 3.0]),
+            np.array([0.0, 1.0, 2.0, 3.0]),
+            np.array([False, False, True, False]),
+        )
+        self.assertEqual([len(line) for line in lines], [2, 2])
+
+    def test_tracks_of_platforms(self):
+        times = [START + timedelta(minutes=k) for k in (0, 1, 2, 10, 11)]
+        track = gpd.GeoDataFrame(
+            {"time": times * 2, "satellite": ["A"] * 5 + ["B"] * 5},
+            geometry=shapely.points(
+                [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)]
+                + [(170, 0), (175, 0), (-179, 0), (-170, 0), (-165, 0)]
+            ),
+        )
+        ax = plot_track(track, ax=_map())
+        # A: broken at the gap of 8 minutes; B: at the gap and the antimeridian
+        self.assertEqual(len(ax.lines), 5)
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        self.assertEqual(labels, ["A", "B"])
+        ax = plot_track(
+            track[track.satellite == "B"],
+            by=None,
+            max_gap=timedelta(hours=1),
+            ax=_map(),
+            color="k",
+        )
+        self.assertEqual(len(ax.lines), 2)
+        self.assertEqual({line.get_color() for line in ax.lines}, {"k"})
+
+    def test_errors(self):
+        with self.assertRaisesRegex(ValueError, "no time"):
+            plot_track(gpd.GeoDataFrame(geometry=[shapely.Point(0, 0)]), ax=_map())
+
+
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestPlotLayers(unittest.TestCase):
+    """
+    Unit tests for maps of stations, fields, densities, and azimuths.
+    """
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_stations(self):
+        stations = [
+            GroundStation(name="Svalbard", latitude=78.2, longitude=15.4),
+            GroundStation(name="McMurdo", latitude=-77.8, longitude=166.7),
+        ]
+        ax = plot_stations(stations, ax=_map())
+        self.assertEqual(len(ax.lines[0].get_xdata()), 2)
+        self.assertEqual(
+            [text.get_text() for text in ax.texts], ["Svalbard", "McMurdo"]
+        )
+        frame = gpd.GeoDataFrame(
+            {"name": ["X"]}, geometry=[shapely.Point(0, 0)], crs="EPSG:4326"
+        )
+        ax = plot_stations(frame, labels=False, ax=_map())
+        self.assertEqual(len(ax.texts), 0)
+
+    def test_field(self):
+        longitudes = np.arange(0.5, 360, 1.0)
+        latitudes = np.arange(-89.5, 90, 1.0)
+        values = np.tile(longitudes, (len(latitudes), 1))
+        ax = plot_field(
+            values,
+            longitudes,
+            latitudes,
+            within=gpd.GeoSeries([shapely.box(-10, -10, 10, 10)]),
+            ax=_map(),
+            label="Longitude",
+        )
+        mesh = ax.collections[0].get_array()
+        shown = mesh.compressed()
+        self.assertEqual(len(shown), 20 * 20)
+        # longitudes of [0, 360), in order from -180 degrees
+        self.assertEqual(set(np.floor(shown)), set(np.r_[0.0:10, 350:360]))
+        self.assertEqual(ax.figure.axes[1].get_xlabel(), "Longitude")
+        with self.assertRaisesRegex(ValueError, "longitudes and latitudes"):
+            plot_field(values, ax=_map())
+        with self.assertRaisesRegex(ValueError, "each latitude"):
+            plot_field(values.T, longitudes, latitudes, ax=_map())
+
+    def test_field_of_data_array(self):
+        try:
+            import xarray as xr  # pylint: disable=import-outside-toplevel
+        except ImportError:  # pragma: no cover
+            self.skipTest("requires xarray")
+        field = xr.DataArray(
+            np.ones((3, 4, 2)),
+            coords={"lat": [-1, 0, 1], "lon": [0, 1, 2, 3], "time": [0, 1]},
+            dims=("lat", "lon", "time"),
+            name="lwtup",
+        )
+        with self.assertRaisesRegex(ValueError, "besides"):
+            plot_field(field, ax=_map())
+        ax = plot_field(field.isel(time=0).transpose("lon", "lat"), ax=_map())
+        self.assertEqual(ax.collections[0].get_array().shape, (3, 4))
+        self.assertEqual(ax.figure.axes[1].get_xlabel(), "lwtup")
+
+    def test_density(self):
+        observations = gpd.GeoDataFrame(
+            {"position": shapely.points([(1, 1), (2, 2), (-178, 50), (182, 50)])},
+            geometry=[shapely.MultiPoint([(0, 0), (9, 9)])] * 4,
+        )
+        ax = plot_density(observations, cell_size=10, ax=_map())
+        density = ax.collections[0].get_array()
+        self.assertEqual(density.shape, (18, 36))
+        self.assertEqual(density.sum(), 4)
+        self.assertEqual(density.max(), 2)
+        ax = plot_density(
+            observations, cell_size=10, duration=timedelta(days=2), ax=_map()
+        )
+        self.assertEqual(ax.collections[0].get_array().sum(), 2)
+        self.assertEqual(ax.figure.axes[1].get_xlabel(), "Samples per day")
+        with self.assertRaisesRegex(ValueError, "cell_size"):
+            plot_density(observations, cell_size=0, ax=_map())
+
+    def test_azimuths(self):
+        observations = gpd.GeoDataFrame(
+            {
+                "tp_tx_azimuth": [0.0, 90.0, np.nan],
+                "is_rising": [1.0, 0.0, 1.0],
+            },
+            geometry=shapely.points([(0, 0), (10, 10), (20, 20)]),
+        )
+        ax = plot_azimuths(observations, ax=_map())
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        self.assertEqual(labels, ["Setting", "Rising"])
+        self.assertEqual(sum(len(q.U) for q in ax.collections), 2)
+        ax.figure.canvas.draw()
+        with self.assertRaisesRegex(ValueError, "no column"):
+            plot_azimuths(observations, "azimuth", ax=_map())
+
+
+if __name__ == "__main__":
+    unittest.main()
