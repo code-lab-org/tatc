@@ -161,6 +161,24 @@ def compute_disposal_delta_v(
     rule = DisposalRule() if rule is None else rule
     if altitude > rule.region_altitude:
         return 0.0
+    return _get_disposal_delta_v(
+        altitude, inclination, ballistic_coefficient, rule, activity, start
+    )
+
+
+def _get_disposal_delta_v(
+    altitude: float,
+    inclination: float,
+    ballistic_coefficient: float,
+    rule: DisposalRule,
+    activity: SolarActivity,
+    start: datetime | None,
+) -> float:
+    """
+    Gets the velocity to dispose of a spacecraft (see
+    `compute_disposal_delta_v`) whose perigee is in the rule's region.
+    """
+    # pylint: disable=too-many-arguments
     if not isinstance(activity, SolarCycle):
         start = None  # the same for any start
     return _compute_disposal_delta_v(
@@ -236,8 +254,9 @@ def compute_delta_v_budget(
     over its life: to raise its orbit from the altitude at which a launch
     injects it (a Hohmann transfer), to hold its altitude against drag (see
     `tatc.utils.compute_drag_delta_v`), to dispose of it at the end of its
-    life (see `compute_disposal_delta_v`), for other maneuvers, and a margin
-    on these. Its altitude is the orbit's mean altitude, held for its life,
+    life (see `compute_disposal_delta_v`, if its perigee is in the rule's
+    region), for other maneuvers, and a margin on these. Its altitude is the
+    orbit's mean altitude, held for its life,
     so that the solar activity of its disposal is that at the end of its
     life.
 
@@ -291,16 +310,17 @@ def compute_delta_v_budget(
         activity=activity,
         start=start,
     )
+    perigee = radius * (1 - eccentricity) - EARTH_MEAN_RADIUS
     disposed = (
         0.0
-        if disposal is None
-        else compute_disposal_delta_v(
+        if disposal is None or perigee > disposal.region_altitude
+        else _get_disposal_delta_v(
             altitude,
             inclination,
             ballistic_coefficient,
-            rule=disposal,
-            activity=activity,
-            start=start + timedelta(seconds=design_life * YEAR_S),
+            disposal,
+            activity,
+            start + timedelta(seconds=design_life * YEAR_S),
         )
     )
     return DeltaVBudget(

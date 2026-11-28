@@ -12,7 +12,7 @@ import math
 from datetime import datetime
 from functools import lru_cache
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.resources import SpacecraftResources
@@ -114,6 +114,15 @@ class SpacecraftSizing(BaseModel):
         0.0, ge=0, description="The margin of the velocity budget, as a fraction."
     )
 
+    @field_validator("activity")
+    @classmethod
+    def _check_activity(cls, activity: SolarActivity) -> SolarActivity:
+        if isinstance(activity, float) and not 0 <= activity <= 1:
+            raise ValueError(
+                f"the index of solar activity must be in [0, 1], not {activity}"
+            )
+        return activity
+
     @model_validator(mode="after")
     def _check_drag(self) -> SpacecraftSizing:
         if self.drag_area is not None and self.ballistic_coefficient is not None:
@@ -135,8 +144,9 @@ class SizedSpacecraft(BaseModel):
     resources: SpacecraftResources = Field(
         ...,
         description="Its resources: those given, with the dry mass, power, "
-        + "design life, launch mass (the dry mass and propellant), and "
-        + "properties of drag and propulsion sized.",
+        + "design life, launch mass (the dry mass and propellant, if not "
+        + "given or if the dry mass exceeds it), and properties of drag and "
+        + "propulsion sized.",
     )
     ballistic_coefficient: float = Field(
         ..., gt=0, description="The ballistic coefficient (kg/m^2) at its dry mass."
@@ -164,8 +174,10 @@ class SizedSpacecraft(BaseModel):
         + "`disposal` (without propulsion, its orbit outlasts the disposal "
         + "rule's limit: the excess over the limit, or 1 for a controlled "
         + "reentry), `power` (its payload uses more than its power: the excess "
-        + "over the power), and `propellant` (its budget needs more propellant "
-        + "than its launch mass holds: the shortfall over the need).",
+        + "over the power), `mass` (its dry mass exceeds its given launch "
+        + "mass: the excess over the launch mass), and `propellant` (its "
+        + "budget needs more propellant than its launch mass holds: the "
+        + "shortfall over the need).",
     )
 
     @property
@@ -230,8 +242,9 @@ def size_spacecraft(
     impulse. With a specific impulse, its velocity budget (see
     `compute_delta_v_budget`, holding its orbit against drag for its life,
     with the ballistic coefficient at its dry mass) needs propellant (see
-    `compute_propellant_mass`), which a given launch mass must hold, and its
-    launch mass is otherwise its dry mass and propellant. Without one, its
+    `compute_propellant_mass`), which a given launch mass must hold (as it
+    must hold the dry mass), and its launch mass is otherwise its dry mass
+    and propellant. Without one, its
     orbit decays freely: its lifetime must exceed its life, and outlast it
     by no more than its disposal rule's limit (a controlled reentry is not
     possible).
@@ -342,7 +355,12 @@ def size_spacecraft(
             margin=sizing.margin,
         )
         propellant = compute_propellant_mass(dry_mass, budget.total, specific_impulse)
-        if given.launch_mass is not None:
+    launch_mass = dry_mass + propellant
+    if given.launch_mass is not None:
+        if dry_mass > given.launch_mass:
+            violations["mass"] = dry_mass / given.launch_mass - 1
+        else:
+            launch_mass = given.launch_mass
             available = given.launch_mass - dry_mass
             if propellant > available:
                 violations["propellant"] = (propellant - available) / propellant
@@ -352,7 +370,7 @@ def size_spacecraft(
         **{
             **given.model_dump(),
             "dry_mass": dry_mass,
-            "launch_mass": _first(given.launch_mass, dry_mass + propellant),
+            "launch_mass": launch_mass,
             "power": power,
             "design_life": life,
             "drag_area": drag_area,

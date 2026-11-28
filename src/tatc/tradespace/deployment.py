@@ -604,6 +604,8 @@ class DeploymentSchedule:
             ValueError: if a plane is in several stages or is not a plane of
                 the layouts, if no satellites are planned, or if the spares of
                 the policy lack a type of the layouts.
+            Infeasible: if a satellite exceeds the mass capacity of a launch
+                (also a `ValueError`).
         """
         # pylint: disable=too-many-arguments,too-many-locals
         policy = RestorationPolicy() if policy is None else policy

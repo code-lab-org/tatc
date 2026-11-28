@@ -75,11 +75,12 @@ def _get_nodes(
 def _get_scale_height(altitude: float, activity: float) -> float:
     """
     Gets the scale height (meters) of the density at an altitude (and above
-    it), by which it falls by a factor of e, at an index of activity.
+    it), by which it falls by a factor of e, at an index of activity: that
+    at the top of the table for altitudes within its last interval or above
+    it, where the density above vanishes.
     """
-    lower, upper = interpolate_density(
-        [altitude, altitude + _SCALE_HEIGHT_DELTA], activity
-    )
+    base = min(altitude, MAX_DENSITY_ALTITUDE - _SCALE_HEIGHT_DELTA)
+    lower, upper = interpolate_density([base, base + _SCALE_HEIGHT_DELTA], activity)
     if not upper > 0 or not lower > upper:
         return math.inf
     return _SCALE_HEIGHT_DELTA / math.log(lower / upper)

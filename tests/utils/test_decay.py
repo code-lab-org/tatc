@@ -159,6 +159,19 @@ class TestDecay(unittest.TestCase):
             compute_orbit_lifetime(EARTH_MEAN_RADIUS + 2000e3, 0, 98, 100), math.inf
         )
 
+    def test_scale_height_at_the_top_of_the_table(self):
+        """
+        Test that the scale height within the last interval of the density
+        table, and above it, is that at its top.
+        """
+        # pylint: disable=import-outside-toplevel,protected-access
+        from tatc.utils import decay
+
+        top = decay._get_scale_height(1500e3 - 5e3, 0.5)
+        self.assertTrue(math.isfinite(top))
+        self.assertEqual(decay._get_scale_height(1497e3, 0.5), top)
+        self.assertEqual(decay._get_scale_height(1501e3, 0.5), top)
+
     def test_eccentric_orbits_circularize(self):
         """
         Test that an eccentric orbit circularizes as it decays: its apogee

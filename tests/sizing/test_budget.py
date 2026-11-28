@@ -80,6 +80,30 @@ class TestDisposal(unittest.TestCase):
             compute_disposal_delta_v(500e3, 98, 100, rule=DisposalRule(limit=2)), 0
         )
 
+    def test_disposal_by_perigee(self):
+        """
+        Tests that a budget disposes of an orbit whose perigee is in the
+        protected region, even if its mean altitude is above it.
+        """
+        rule = DisposalRule(perigee_altitude=50e3)
+
+        def orbit(altitude):
+            return KeplerianOrbit(
+                semimajor_axis=EARTH_MEAN_RADIUS + altitude,
+                eccentricity=0.005,
+                inclination=98,
+                right_ascension_ascending_node=0,
+                perigee_argument=0,
+                true_anomaly=0,
+                epoch=EPOCH,
+            )
+
+        # perigees of about 1968 km and 2088 km
+        inside = compute_delta_v_budget(orbit(2010e3), 100, 5, disposal=rule)
+        self.assertGreater(inside.disposal, 0)
+        above = compute_delta_v_budget(orbit(2130e3), 100, 5, disposal=rule)
+        self.assertEqual(above.disposal, 0)
+
     def test_lowered_perigee(self):
         """
         Tests that the perigee lowered by the velocity brings the orbit down

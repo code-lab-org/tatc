@@ -345,22 +345,28 @@ class MissionPlan:
         """
         Gets the resources of the satellites of a design (sized, with a
         sizing), raising `Infeasible` if they violate a constraint of their
-        sizing.
+        sizing, and a `ValueError` if a sizing is given for satellites given
+        by their names (without orbits or resources).
         """
         # pylint: disable=too-many-arguments,too-many-locals
+        sizing = _resolve(design, self.sizing, SpacecraftSizing)
+        if sizing is not None and not isinstance(sizing, SpacecraftSizing):
+            raise TypeError(
+                f"the sizing of a design is a SpacecraftSizing, not {sizing!r}"
+            )
         satellites = capability.satellites
         if not all(isinstance(satellite, Satellite) for satellite in satellites):
+            if sizing is not None:
+                raise ValueError(
+                    "sizing requires the satellites of a capability, not their "
+                    + "names (give the capability Satellite objects)"
+                )
             return _Sizing({}, {}, None)  # names, without resources
         kinds = get_satellite_kinds(layout, kind)
         if len(kinds) != len(satellites):
             raise ValueError(
                 f"expected {len(kinds)} satellites for the planes, "
                 + f"not {len(satellites)}"
-            )
-        sizing = _resolve(design, self.sizing, SpacecraftSizing)
-        if sizing is not None and not isinstance(sizing, SpacecraftSizing):
-            raise TypeError(
-                f"the sizing of a design is a SpacecraftSizing, not {sizing!r}"
             )
         resources: dict[Any, list[SpacecraftResources]] = {}
         sized: list[SizedSpacecraft] = []
@@ -393,9 +399,10 @@ class MissionPlan:
             )
         lives, masses = {}, {}
         for name, items in resources.items():
-            life = _agree([r.design_life for r in items], "design life", name)
-            if life is not None:
-                lives[name] = life
+            if schedule.design_life is None:  # else the schedule's lives
+                life = _agree([r.design_life for r in items], "design life", name)
+                if life is not None:
+                    lives[name] = life
             launch = [r.launch_mass for r in items]
             if all(mass is not None for mass in launch):
                 masses[name] = max(launch)

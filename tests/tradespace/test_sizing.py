@@ -142,6 +142,11 @@ class TestResourceDefaults(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             _plan(_design(), MissionPlan(DeploymentSchedule(years=10)), build)
+        # the schedule's design life takes their place
+        mission, _ = _plan(
+            _design(), MissionPlan(DeploymentSchedule(years=10, design_life=4)), build
+        )
+        self.assertEqual(mission.deployment.schedule.design_life, 4)
 
 
 class TestSizing(unittest.TestCase):
@@ -206,12 +211,27 @@ class TestSizing(unittest.TestCase):
             _plan(_design(350e3), MissionPlan(DeploymentSchedule(), sizing=drifting))
         self.assertGreater(raised.exception.violation, 0)
         self.assertIn("decay", str(raised.exception))
-        with self.assertRaises(Infeasible):
+        with self.assertRaises(Infeasible) as raised:
             _plan(
                 _design(),
                 MissionPlan(
                     DeploymentSchedule(launch_mass_capacity=100), sizing=SIZING
                 ),
+            )
+        self.assertIsInstance(raised.exception, ValueError)
+
+    def test_sizing_requires_satellites(self):
+        """
+        Tests that a sizing of satellites given by their names raises an
+        error.
+        """
+        design = _design()
+        capability = Capability(
+            [f"satellite {i}" for i in range(4)], pd.DataFrame({"satellite": []}), len
+        )
+        with self.assertRaises(ValueError):
+            MissionPlan(DeploymentSchedule(), sizing=SIZING).plan_mission(
+                design, design.layout, capability
             )
 
     def test_sizing_of_the_design(self):

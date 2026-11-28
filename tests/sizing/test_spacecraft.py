@@ -121,6 +121,9 @@ class TestSizeSpacecraft(unittest.TestCase):
             )
         with self.assertRaises(ValidationError):
             SpacecraftSizing(drag_area=1, ballistic_coefficient=50)
+        for activity in (1.5, -0.2):
+            with self.assertRaises(ValidationError):
+                SpacecraftSizing(activity=activity)
 
     def test_ballistic_coefficient(self):
         """
@@ -190,6 +193,22 @@ class TestSizeSpacecraft(unittest.TestCase):
         )
         self.assertAlmostEqual(sized.violations["power"], 60 / 50 - 1)
         self.assertFalse(sized.feasible)
+
+    def test_mass_violation(self):
+        """
+        Tests that a sized dry mass that exceeds the given launch mass is a
+        violation, with and without propulsion, rather than an error.
+        """
+        resources = SpacecraftResources(launch_mass=100)
+        for sizing in (SIZING, SIZING.model_copy(update={"specific_impulse": None})):
+            sized = size_spacecraft(get_satellite(500e3, resources), sizing)
+            self.assertAlmostEqual(sized.resources.dry_mass, 160)
+            self.assertAlmostEqual(sized.violations["mass"], 160 / 100 - 1)
+            self.assertNotIn("propellant", sized.violations)
+            self.assertAlmostEqual(
+                sized.resources.launch_mass,
+                sized.resources.dry_mass + sized.propellant_mass,
+            )
 
     def test_constellation(self):
         """
