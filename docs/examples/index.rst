@@ -13,6 +13,7 @@ The following provide examples of TAT-C use in a Jupyter notebook environment, g
   ground_systems/index
   airborne/index
   osse/index
+  response/index
   sizing/index
   tradespace/index
 
