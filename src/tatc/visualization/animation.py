@@ -185,6 +185,7 @@ def animate_results(
     by: str | None = None,
     window: timedelta | None = None,
     trail: timedelta = timedelta(0),
+    period: tuple[str, str] | None = None,
     unit: timedelta = timedelta(hours=1),
     cmap: Any = "viridis",
     vmin: float | None = None,
@@ -227,6 +228,11 @@ def animate_results(
             first frames (or an instant, for one frame).
         trail (datetime.timedelta): The duration before the window whose
             results are also drawn (such as an orbit of footprints).
+        period (tuple[str, str] | None): The columns of the start and end of
+            the period of each result, such as `("onset", "expires")` of
+            events (see `tatc.analysis.compute_event_responses`), each drawn
+            from its start until its end (if given, else to the last frame),
+            or `None` for the periods (or instants) of observations.
         unit (datetime.timedelta): The unit of durations.
         cmap (str | matplotlib.colors.Colormap): The colors of values.
         vmin (float | None): The value of the first color, or `None` for the
@@ -285,7 +291,7 @@ def animate_results(
             f"window must not be negative, not {window} (the times decrease, "
             "so give a window)"
         )
-    starts, ends = _times(results)
+    starts, ends = _times(results, period)
     values = None if column is None else _values(results[column], unit)
     ax = create_map(**dict(map_options or {})) if ax is None else ax
     projected = _project_frame(results, ax.projection)

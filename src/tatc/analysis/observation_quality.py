@@ -18,7 +18,7 @@ import pandas as pd
 
 from ..schemas import AllInstruments, AllPlatforms
 from .check import _get_instruments, _get_platform_lookup, _get_platforms
-from .sample_sizes import _get_sized_instrument, compute_sample_sizes
+from .sample_sizes import _get_sized_instrument, _name_receivers, compute_sample_sizes
 
 _QUALITY_COLUMNS = [
     "resolution_along",
@@ -100,7 +100,7 @@ def compute_observation_quality(
     for (key, name), index in (
         pd.DataFrame(
             {
-                "key": _get_platforms(observations),
+                "key": _get_platforms(_name_receivers(observations)),
                 "name": _get_instruments(observations),
             }
         )

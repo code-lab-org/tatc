@@ -137,6 +137,21 @@ class TestCFNetCDF(unittest.TestCase):
         np.testing.assert_allclose(dataset["T"][:2], [2.0, 7.5])
         self.assertNotIn("height", dataset.data_vars)
 
+    def test_missing_time(self):
+        """An observation without a time has a missing time."""
+        observations = _observations()
+        observations["epoch"] = observations["epoch"].astype(object)
+        observations.loc[1, "epoch"] = None
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "observations.nc"
+            dataset = to_cf_netcdf(observations, path)
+            self.assertTrue(np.isnat(dataset.time.values[1]))
+            with xr.open_dataset(path) as read:
+                self.assertTrue(np.isnat(read.time.values[1]))
+                np.testing.assert_array_equal(
+                    read.time.values[[0, 2]], dataset.time.values[[0, 2]]
+                )
+
 
 class TestIODA(unittest.TestCase):
     """
@@ -261,3 +276,20 @@ class TestIODA(unittest.TestCase):
         """Exported columns must exist."""
         with self.assertRaisesRegex(ValueError, "no columns"):
             to_ioda(_observations(), "unused.nc4", variables={"missing": "x"})
+
+    def test_missing_time(self):
+        """An observation without a time has the fill value of its time."""
+        observations = _observations()
+        observations["epoch"] = observations["epoch"].astype(object)
+        observations.loc[1, "epoch"] = None
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "observations.nc4"
+            to_ioda(observations, path, variables={"temperature": "airTemperature"})
+            with netCDF4.Dataset(path) as dataset:
+                variable = dataset["MetaData"]["dateTime"]
+                variable.set_auto_mask(False)
+                epoch = int(START.timestamp())
+                np.testing.assert_array_equal(
+                    variable[:], [epoch, -9223372036854775806, epoch + 3600]
+                )
+                self.assertEqual(variable._FillValue, -9223372036854775806)

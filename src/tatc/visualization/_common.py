@@ -234,14 +234,28 @@ times of observations, see `tatc.analysis.check._TIME_COLUMNS`).
 """
 
 
-def _times(frame: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+def _times(
+    frame: pd.DataFrame, period: tuple[str, str] | None = None
+) -> tuple[pd.Series, pd.Series]:
     """
     Gets the periods of the rows of results: from `start` to `end`, if
     given (as an animation shows each result over its period), or else at
     the instant of the first of `epoch`, `time`, or `closest_time` that
     gives one (so that results of different kinds, concatenated, each have
-    their own).
+    their own); or, of a `period`, between its columns (such as the `onset`
+    and `expires` time of events), without an end (missing) for ever.
     """
+    if period is not None:
+        first, last = period
+        if first not in frame.columns:
+            raise ValueError(f"the results have no column {first!r}")
+        starts = pd.to_datetime(frame[first], utc=True)
+        ends = (
+            pd.to_datetime(frame[last], utc=True)
+            if last in frame.columns
+            else pd.Series(pd.NaT, index=frame.index, dtype="datetime64[ns, UTC]")
+        )
+        return starts, ends.fillna(pd.Timestamp.max.tz_localize("UTC"))
     periods = "start" in frame.columns and "end" in frame.columns
     instants = [column for column in _INSTANTS if column in frame.columns]
     if not periods and not instants:

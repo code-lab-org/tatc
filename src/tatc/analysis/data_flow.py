@@ -601,8 +601,13 @@ def _get_runs(schedule: pd.DataFrame, start: datetime, step: timedelta) -> pd.Da
         _seconds=("_seconds", "sum"),
     )
     reference = _to_utc(start)
-    runs["start"] = reference + runs["_first"].to_numpy() * step
-    runs["end"] = reference + (runs["_last"].to_numpy() + 1) * step
+    # times in nanoseconds, as of the other results
+    runs["start"] = pd.DatetimeIndex(
+        reference + runs["_first"].to_numpy() * step
+    ).as_unit("ns")
+    runs["end"] = pd.DatetimeIndex(
+        reference + (runs["_last"].to_numpy() + 1) * step
+    ).as_unit("ns")
     runs["mean_rate"] = runs["_capacity"] / runs["_seconds"]
     runs = runs.sort_values(["start", "satellite"], kind="stable").reset_index(
         drop=True

@@ -235,6 +235,32 @@ class TestAnimation(unittest.TestCase):
         # the result of epoch 12:00 (and time 12:05)
         np.testing.assert_allclose(ax.collections[0].get_offsets()[0], (50, 5))
 
+    def test_periods_of_events(self):
+        # events from their onsets until they expire (or for ever)
+        events = gpd.GeoDataFrame(
+            {
+                "onset": [self.times[0], self.times[2], self.times[4]],
+                "expires": pd.to_datetime([self.times[1], None, None], utc=True),
+            },
+            geometry=shapely.points([(0, 0), (10, 0), (20, 0)]),
+            crs="EPSG:4326",
+        )
+        animation = animate_results(
+            events,
+            self.times,
+            window=timedelta(0),
+            period=("onset", "expires"),
+            map_options={"coastlines": False},
+        )
+        ax = animation._fig.axes[0]  # pylint: disable=protected-access
+        shown = []
+        for frame in range(len(self.times)):
+            animation._func(frame)  # pylint: disable=protected-access
+            shown.append(_shown(ax))
+        self.assertEqual(shown, [1, 1, 1, 1, 2, 2])
+        with self.assertRaisesRegex(ValueError, "no column 'onset'"):
+            animate_results(self.results, self.times, period=("onset", "expires"))
+
     def test_save_and_show(self):
         animation = animate_results(
             self.results, self.times[:3], map_options={"coastlines": False}

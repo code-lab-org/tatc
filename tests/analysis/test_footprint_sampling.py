@@ -157,6 +157,31 @@ class TestFootprintSampling(unittest.TestCase):
             other.value_valid_fraction, regular.value_valid_fraction, rtol=2e-2
         )
 
+    def test_unit_sphere_areas(self):
+        """The areas of cells on the unit sphere (as of an MPAS mesh, by its
+        `sphere_radius`) or in square kilometers are scaled to square meters on the
+        Earth, so that a footprint smaller than a cell takes its nearest value."""
+        # pylint: disable=import-outside-toplevel
+        from tatc.utils._grids import FieldGrid
+
+        field = _unstructured(_field(lambda h, lon, lat: lon + 0 * lat))
+        unit = np.radians(SPACING) ** 2 * np.cos(np.radians(field.lat.values))
+        meters = unit * RADIUS**2
+        mesh = field.assign_coords(areaCell=("cell", unit))
+        mesh.attrs["sphere_radius"] = 1.0
+        kilometers = field.assign_coords(
+            areaCell=("cell", meters / 1e6, {"units": "km^2"})
+        )
+        grid = FieldGrid.from_field(field, time="time")
+        for other in (mesh, kilometers):
+            np.testing.assert_allclose(grid.cell_areas(other), meters)
+        # a footprint about half a cell wide, between two cells
+        samples = _samples([(2.009, 0.0)], 1300.0, 1300.0, 0)
+        for other in (field, mesh, kilometers):
+            sampled = sample_field(samples, other, method="footprint")
+            self.assertAlmostEqual(sampled.value[0], 2.0)
+            self.assertEqual(sampled.value_valid_fraction[0], 1.0)
+
     def test_antimeridian(self):
         """Footprints across the antimeridian are weighted on either side."""
         lon = np.arange(0.0, 360.0, 0.25)

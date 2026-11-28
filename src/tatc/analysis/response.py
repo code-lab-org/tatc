@@ -118,16 +118,17 @@ def compute_event_responses(
         & (matched["expires"].isna() | (matched["time"] <= matched["expires"]))
     ]
     grouped = matched.groupby("event")
-    first = grouped["time"].min().reindex(places["event"])
+    # times in nanoseconds, whatever the units of the inputs
+    first = grouped["time"].min().reindex(places["event"]).dt.as_unit("ns")
     counts = grouped.size().reindex(places["event"], fill_value=0)
-    onsets = places["onset"].array
+    onsets = places["onset"].dt.as_unit("ns").array
     columns = {
         "first_look": first.array,
         "response": first.array - onsets,
         "looks": counts.to_numpy().astype(int),
     }
     if delivered:
-        earliest = grouped["downlinked"].min().reindex(places["event"])
+        earliest = grouped["downlinked"].min().reindex(places["event"]).dt.as_unit("ns")
         columns["delivered"] = earliest.array
         columns["delivery"] = earliest.array - onsets
     result = events.copy()
@@ -299,7 +300,10 @@ def compute_response_statistics(
         answers = np.where(np.isnan(answers), np.inf, answers)
     else:
         answers = seconds
-    codes, keys = pd.factorize(observations["target_hash"].to_numpy())
+    # observations without times answer no onsets
+    timed = ~np.isnan(seconds)
+    seconds, answers = seconds[timed], answers[timed]
+    codes, keys = pd.factorize(observations["target_hash"].to_numpy()[timed])
     order = np.lexsort((seconds, codes))
     bounds = np.searchsorted(codes[order], np.arange(len(keys) + 1))
     limit = deadline.total_seconds() if deadline is not None else None

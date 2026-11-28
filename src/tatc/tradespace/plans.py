@@ -206,7 +206,12 @@ class MissionPlan:
     orbits that sizing does not model (see `tatc.sizing.OrbitError`), or one
     of which exceeds the mass capacity of a launch, is infeasible (see
     `Infeasible`); sized satellites of a type must agree in design life (or
-    the schedule give one). The evaluations of sized designs record the columns of
+    the schedule give one). The life of each satellite is sized from the
+    epoch of its orbit, as the deployment's years have no date: under a
+    solar cycle (`SpacecraftSizing.activity`, see `tatc.utils.SolarCycle`),
+    whose phase changes drag several-fold, give the satellites the epoch of
+    their launch to size their lives from it (replacements are sized as the
+    satellites they replace). The evaluations of sized designs record the columns of
     their sizing (see `SIZING_COLUMNS`)::
 
         SIZING = SpacecraftSizing(payload_mass_fraction=0.3, drag_area=1.5, specific_impulse=220)

@@ -445,6 +445,9 @@ class TestContention(unittest.TestCase):
         self.assertAlmostEqual(result.summary["delivered"][0], 2e9)
         self.assertEqual(len(result.schedule), 2)
         self.assertEqual(set(result.schedule["transmitter"]), {"X-band downlink"})
+        # times in nanoseconds, as of the other results
+        for column in ("start", "end"):
+            self.assertEqual(result.schedule[column].dt.unit, "ns")
         # a contact of 100 s does not last a minimum access time of 150 s
         station = _station("g", antennas=2, min_access_time=timedelta(seconds=150))
         result = _analyze([("a", "g", 0, 9)], [satellite], [station])

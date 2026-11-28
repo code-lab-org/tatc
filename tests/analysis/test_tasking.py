@@ -205,6 +205,10 @@ class TestOpportunities(unittest.TestCase):
         )
         self.assertEqual(len(plan.observations), 0)
         self.assertEqual(len(plan.unscheduled), 0)
+        for column in ("satellite", "instrument", "request"):
+            self.assertFalse(
+                pd.api.types.is_numeric_dtype(plan.observations[column]), column
+            )
 
 
 class TestPointing(unittest.TestCase):
@@ -299,6 +303,11 @@ class TestScheduleTasks(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             schedule_tasks(SATELLITE, requests, START, END, FAST, dwell=timedelta(0))
+        # also of a satellite without opportunities
+        with self.assertRaisesRegex(ValueError, "no agility"):
+            schedule_tasks(
+                SATELLITE, requests[:0], START, END, {"other": FAST}, dwell=DWELL
+            )
 
     def test_priorities(self):
         """

@@ -19,7 +19,7 @@ import pandas as pd
 import shapely
 
 from .. import constants
-from ..utils._grids import FieldGrid, unit_vectors
+from ..utils._grids import FieldGrid, _median_step, unit_vectors
 from .check import _get_observation_times
 
 
@@ -96,6 +96,76 @@ def _outside_field(
     if high - low < 360 - 1e-9:
         outside |= (longitude < low) | (longitude > high)
     return outside
+
+
+def _around_globe(field: Any, dimension: str) -> tuple[int, int] | None:
+    """
+    Gets the indices of the lowest and highest longitudes of a regular grid
+    whose longitudes go around the globe (as many as fit in 360 degrees at
+    their median spacing), or `None` if they do not.
+    """
+    values = np.asarray(field[dimension].to_numpy(), dtype=float)
+    order = np.argsort(values, kind="stable")
+    if len(values) < 2 or len(values) * _median_step(values[order]) < 360 - 1e-6:
+        return None
+    return int(order[0]), int(order[-1])
+
+
+def _regular_indexers(
+    field: Any,
+    lat_dim: str,
+    lon_dim: str,
+    longitude: np.ndarray,
+    latitude: np.ndarray,
+    method: str,
+    dim: str,
+) -> tuple[Any, dict[str, Any]]:
+    """
+    Gets the indexers of places on a regular grid, along a dimension, by which
+    to select a field (`sel` by the nearest values, or `interp` by linear
+    interpolation), and the field to index: of the longitudes in the field's
+    convention (see `_field_longitudes`), and, of a grid whose longitudes go
+    around the globe (see `_around_globe`), across the gap between its last
+    and first longitudes (as `tatc.utils._grids.FieldGrid.nearest` finds the
+    nearest cells): the longitudes in the gap shifted by 360 degrees toward
+    the nearer of them (`nearest`), or the field padded with its last and
+    first longitudes 360 degrees beyond its first and last (`linear`).
+    """
+    # pylint: disable=import-outside-toplevel
+    import xarray as xr
+
+    longitude = _field_longitudes(field, lon_dim, longitude)
+    around = _around_globe(field, lon_dim)
+    if around is not None:
+        values = field[lon_dim].to_numpy().astype(float)
+        low, high = values[around[0]], values[around[1]]
+        gap = (longitude < low) | (longitude > high)
+        if method == "nearest":
+            # the middle of the gap between the highest and the lowest (beyond 360)
+            middle = (high + low + 360) / 2
+            longitude = np.where(longitude > middle, longitude - 360, longitude)
+            longitude = np.where(longitude < middle - 360, longitude + 360, longitude)
+        elif np.any(gap):
+            field = xr.concat(
+                [
+                    field.isel({lon_dim: [around[1]]}).assign_coords(
+                        {lon_dim: [high - 360]}
+                    ),
+                    field,
+                    field.isel({lon_dim: [around[0]]}).assign_coords(
+                        {lon_dim: [low + 360]}
+                    ),
+                ],
+                dim=lon_dim,
+                coords="minimal",
+                compat="override",
+            )
+            if not field.indexes[lon_dim].is_monotonic_increasing:
+                field = field.sortby(lon_dim)
+    return field, {
+        lat_dim: xr.DataArray(latitude, dims=dim),
+        lon_dim: xr.DataArray(longitude, dims=dim),
+    }
 
 
 def _get_grid(field: Any, dimensions: Mapping[str, str], time_dim: str) -> FieldGrid:
@@ -192,18 +262,19 @@ def _select_places(
     _check_method(grid, method)
     if grid.kind == "regular":
         lat_dim, lon_dim = grid.dims
-        where = {
-            lat_dim: xr.DataArray(latitude, dims=dim),
-            lon_dim: xr.DataArray(
-                _field_longitudes(field, lon_dim, longitude), dims=dim
-            ),
-        }
-        if method == "linear":
-            return field.interp(where), np.zeros(len(latitude), dtype=bool)
-        outside = _outside_field(
-            field, lat_dim, lon_dim, latitude, where[lon_dim].to_numpy()
+        indexed, where = _regular_indexers(
+            field, lat_dim, lon_dim, longitude, latitude, method, dim
         )
-        return field.sel(where, method="nearest"), outside
+        if method == "linear":
+            return indexed.interp(where), np.zeros(len(latitude), dtype=bool)
+        outside = _outside_field(
+            field,
+            lat_dim,
+            lon_dim,
+            latitude,
+            _field_longitudes(field, lon_dim, longitude),
+        )
+        return indexed.sel(where, method="nearest"), outside
     index, outside = grid.nearest(longitude, latitude)
     return (
         field.isel(
@@ -253,23 +324,26 @@ def _sample_values(
     sample_times = _field_times(field, time_dim, pd.Series(times))
     if grid.kind == "regular":
         lat_dim, lon_dim = grid.dims
-        where = {
-            time_dim: xr.DataArray(sample_times, dims="sample"),
-            lat_dim: xr.DataArray(latitude, dims="sample"),
-            lon_dim: xr.DataArray(
-                _field_longitudes(field, lon_dim, longitude), dims="sample"
-            ),
-        }
+        indexed, where = _regular_indexers(
+            field, lat_dim, lon_dim, longitude, latitude, method, "sample"
+        )
+        where[time_dim] = xr.DataArray(sample_times, dims="sample")
         if method == "linear":
-            return field.interp(where).transpose("sample", ...).to_numpy().astype(float)
+            return (
+                indexed.interp(where).transpose("sample", ...).to_numpy().astype(float)
+            )
         values = (
-            field.sel(where, method="nearest")
+            indexed.sel(where, method="nearest")
             .transpose("sample", ...)
             .to_numpy()
             .astype(float)
         )
         outside = _outside_field(
-            field, lat_dim, lon_dim, latitude, where[lon_dim].to_numpy()
+            field,
+            lat_dim,
+            lon_dim,
+            latitude,
+            _field_longitudes(field, lon_dim, longitude),
         )
     else:
         index, outside = grid.nearest(longitude, latitude)
@@ -1036,7 +1110,13 @@ def sample_field(
             and of `lon`, `longitude`, `XLONG`, `lonCell`, or `nav_lon`),
             with longitudes in [-180, 180) or [0, 360). The areas of its
             cells may be given by a coordinate named `cell_area`, `area`, or
-            `areaCell` over the dimensions of its grid.
+            `areaCell` over the dimensions of its grid: in square meters (or
+            square kilometers, if its `units` say so), or, if it or the field
+            has an attribute `sphere_radius`, on a sphere of that radius,
+            scaled to the Earth's (as the areas of an MPAS mesh, on the unit
+            sphere if its global attribute `sphere_radius` is 1, which the
+            field must copy, as `field.attrs["sphere_radius"] =
+            mesh.attrs["sphere_radius"]`).
         name (str | None): The column of the sampled values, or `None` for the
             field's name (or `"value"`).
         method (str): `"nearest"`, `"linear"` (of a regular grid),

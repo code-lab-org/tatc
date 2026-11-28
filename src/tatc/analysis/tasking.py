@@ -540,6 +540,10 @@ def schedule_tasks(
         satellite.name: _get_imager_index(satellite, instrument_index)
         for satellite in members
     }
+    for name, index in imagers.items():
+        if index is not None:
+            # every satellite that images has an agility
+            _get_agility(agility, name)
     opportunities = collect_imaging_opportunities(
         members, requests, start, end, instrument_index=instrument_index
     )
@@ -688,7 +692,20 @@ def _get_observations(
         "slew_time",
     ]
     if not rows:
-        frame = pd.DataFrame({column: [] for column in columns})
+        frame = pd.DataFrame(
+            {
+                column: pd.Series(
+                    [],
+                    dtype=(
+                        object
+                        if column
+                        in ("target_hash", "satellite", "instrument", "request")
+                        else float
+                    ),
+                )
+                for column in columns
+            }
+        )
         for column in ("start", "epoch", "end"):
             frame[column] = pd.Series(dtype="datetime64[ns, UTC]")
         frame["slew_time"] = pd.Series(dtype="timedelta64[ns]")
