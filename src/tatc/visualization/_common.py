@@ -133,6 +133,35 @@ def _distinct(values: pd.Series) -> list:
         return distinct
 
 
+_ALIASES = {
+    "c": "color",
+    "ec": "edgecolor",
+    "edgecolors": "edgecolor",
+    "fc": "facecolor",
+    "facecolors": "facecolor",
+    "lw": "linewidth",
+    "linewidths": "linewidth",
+    "ls": "linestyle",
+    "linestyles": "linestyle",
+    "ms": "markersize",
+}
+"""The full names of the short (and plural) names of matplotlib's styles."""
+
+
+def _style(style: Mapping[str, Any]) -> dict[str, Any]:
+    """
+    Gets styles by their full names (such as `linewidth` for `lw`), so that
+    defaults and checks of styles find them.
+    """
+    styles = {}
+    for key, value in style.items():
+        full = _ALIASES.get(key, key)
+        if full in styles:
+            raise ValueError(f"{key} and {full} name the same style; give one")
+        styles[full] = value
+    return styles
+
+
 def _first_color(colors: Sequence[str] | Mapping[Any, str]) -> str:
     """Gets the first of colors (in order, or by group)."""
     if len(colors) == 0:

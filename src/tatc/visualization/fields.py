@@ -22,11 +22,11 @@ from shapely.geometry.base import BaseGeometry
 from ._common import _crs, _geographic, _positions
 from .maps import _add_colorbar, _norm, create_map
 
-_LONGITUDES = ("lon", "longitude", "x")
-"""The names of the longitude coordinates of fields."""
+_LONGITUDES = ("lon", "longitude")
+"""The names of the longitude coordinates of fields (degrees)."""
 
-_LATITUDES = ("lat", "latitude", "y")
-"""The names of the latitude coordinates of fields."""
+_LATITUDES = ("lat", "latitude")
+"""The names of the latitude coordinates of fields (degrees)."""
 
 
 def _coordinate(field: Any, names: Sequence[str], given: str | None) -> str:
@@ -36,7 +36,10 @@ def _coordinate(field: Any, names: Sequence[str], given: str | None) -> str:
     for name in names:
         if name in field.dims or name in getattr(field, "coords", {}):
             return name
-    raise ValueError(f"the field has no coordinate named any of {list(names)}")
+    raise ValueError(
+        f"the field has no coordinate named any of {list(names)} (in degrees; "
+        "give the longitudes and latitudes of other coordinates)"
+    )
 
 
 def _field_grid(
@@ -52,6 +55,18 @@ def _field_grid(
     if hasattr(field, "dims") and longitudes is None and latitudes is None:
         lon = _coordinate(field, _LONGITUDES, None)
         lat = _coordinate(field, _LATITUDES, None)
+        if field[lon].ndim == 2:
+            # a curvilinear grid: coordinates of the dimensions of the field
+            if field.ndim != 2 or set(field[lon].dims) != set(field.dims):
+                raise ValueError(
+                    f"the field has dimensions {list(field.dims)} besides those "
+                    "of its longitudes and latitudes (select one value of each)"
+                )
+            return (
+                np.asarray(field.values, dtype=float),
+                np.asarray(field[lon].transpose(*field.dims).values, dtype=float),
+                np.asarray(field[lat].transpose(*field.dims).values, dtype=float),
+            )
         extra = [dim for dim in field.dims if dim not in (lon, lat)]
         if extra:
             raise ValueError(
@@ -98,10 +113,12 @@ def plot_field(
 
     Args:
         field (xarray.DataArray | numpy.ndarray): The field: a data array
-            with coordinates of longitude and latitude (named `lon`,
-            `longitude`, or `x`, and `lat`, `latitude`, or `y`) and no other
-            dimensions, or values by latitude (rows) and longitude
-            (columns).
+            with coordinates of longitude and latitude in degrees (named
+            `lon` or `longitude`, and `lat` or `latitude`; of its two
+            dimensions, or two-dimensional, of a curvilinear grid) and no
+            other dimensions, or values by latitude (rows) and longitude
+            (columns), with given coordinates (of other names or units, as
+            given in degrees).
         longitudes (Sequence[float] | numpy.ndarray | None): The longitudes
             (degrees) of the columns of values, or `None` for those of a
             data array.

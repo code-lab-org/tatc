@@ -24,6 +24,7 @@ from ..analysis.check import _get_observation_times
 from ._common import (
     COLORS,
     _add_legend,
+    _first_color,
     GRAY,
     INK,
     MISSING,
@@ -32,6 +33,7 @@ from ._common import (
     _label,
     _positions,
     _pyplot,
+    _style,
     _unit_name,
     _values,
 )
@@ -73,8 +75,13 @@ def _summarize(values: np.ndarray, weights: np.ndarray, statistic: str) -> float
     if statistic == "harmonic mean":
         return float(np.sum(weights) / np.sum(weights / values))
     order = np.argsort(values)
+    values = values[order]
     cumulative = np.cumsum(weights[order]) / np.sum(weights)
-    return float(values[order][np.searchsorted(cumulative, 0.5)])
+    k = int(np.searchsorted(cumulative, 0.5))
+    if np.isclose(cumulative[k], 0.5) and k + 1 < len(values):
+        # between the halves of the weight, their midpoint
+        return float((values[k] + values[k + 1]) / 2)
+    return float(values[k])
 
 
 def _bins(values: np.ndarray, bins: int | Sequence[float]) -> np.ndarray:
@@ -174,6 +181,8 @@ def plot_statistic_map(
     plt = _pyplot()
     # pylint: disable-next=import-outside-toplevel
     from matplotlib.colors import BoundaryNorm
+
+    kwargs = _style(kwargs)
 
     if column not in results.columns:
         raise ValueError(f"the results have no column {column!r}")
@@ -290,6 +299,13 @@ def _series(values: Any | Mapping[str, Any]) -> dict[Any, pd.Series]:
     return {_UNNAMED: pd.Series(values)}
 
 
+def _colors_of_sets(names: list, colors: Sequence[str] | Mapping[Any, str]) -> dict:
+    """Gets the colors of sets, by name: the first color of one unnamed set."""
+    if names == [_UNNAMED]:
+        return {_UNNAMED: _first_color(colors)}
+    return _group_colors(names, colors)
+
+
 def _legend_label(name: Any) -> str | None:
     """Gets the label of a set of values in a legend, or none if unnamed."""
     return None if name is _UNNAMED else str(name)
@@ -333,7 +349,7 @@ def plot_cdf(
     if ax is None:
         _, ax = _pyplot().subplots(figsize=(7, 3.5), layout="constrained")
     series = _series(values)
-    group_colors = _group_colors(list(series), colors)
+    group_colors = _colors_of_sets(list(series), colors)
     for name, value in series.items():
         numbers = np.sort(_values(value, unit))
         numbers = numbers[np.isfinite(numbers)]
@@ -430,7 +446,7 @@ def plot_local_times(
         )
     if not isinstance(observations, Mapping):
         observations = {_UNNAMED: observations}
-    group_colors = _group_colors(list(observations), colors)
+    group_colors = _colors_of_sets(list(observations), colors)
     edges = np.linspace(0, 24, bins + 1)
     angles = np.radians(edges / 24 * 360)
     for name, frame in observations.items():

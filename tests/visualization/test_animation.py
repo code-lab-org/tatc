@@ -257,6 +257,21 @@ class TestAnimation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "fps"):
             save_animation(animation, "animation.gif", fps=0)
 
+    def test_facecolor_with_groups(self):
+        with self.assertRaisesRegex(ValueError, "facecolor"):
+            animate_results(self.results, self.times, by="satellite", facecolor="none")
+        with self.assertRaisesRegex(ValueError, "facecolor"):
+            animate_results(self.results, self.times, "value", fc="none")
+
+    def test_alt_text_of_html(self):
+        animation = animate_results(
+            self.results, self.times[:2], map_options={"coastlines": False}
+        )
+        with unittest.mock.patch("IPython.display.display") as display:
+            show_animation(animation, dpi=20, alt='Swaths of "A" <and> B')
+        text = display.call_args.args[0]["text/html"]
+        self.assertIn('alt="Swaths of &quot;A&quot; &lt;and&gt; B"', text)
+
     def test_errors(self):
         with self.assertRaisesRegex(ValueError, "color"):
             animate_results(self.results, self.times, "value", color="k")

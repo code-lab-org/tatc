@@ -18,6 +18,7 @@ animation.to_jshtml())`, which embeds each frame as an image, up to
 from __future__ import annotations
 
 import base64
+import html
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from io import BytesIO
@@ -38,6 +39,7 @@ from ._common import (
     _label,
     _name,
     _pyplot,
+    _style,
     _times,
     _values,
 )
@@ -265,9 +267,11 @@ def animate_results(
             raise ValueError(f"the results have no column {required!r}")
     if trail < timedelta(0):
         raise ValueError(f"trail must not be negative, not {trail}")
-    if "color" in kwargs and (column is not None or by is not None):
+    kwargs = _style(kwargs)
+    fill = [key for key in ("color", "facecolor") if key in kwargs]
+    if fill and (column is not None or by is not None):
         raise ValueError(
-            "color gives every result one color, so it cannot color them "
+            f"{fill[0]} gives every result one color, so it cannot color them "
             "by a column or by group (see colors and cmap)"
         )
     times = list(times)
@@ -448,9 +452,10 @@ def show_animation(
     webp = base64.b64encode(_encode(frames, "WEBP", fps, quality)).decode()
     still = BytesIO()
     frames[0].save(still, format="JPEG", quality=quality, optimize=True)
+    text = html.escape(alt, quote=True)
     display(
         {
-            "text/html": f'<img src="data:image/webp;base64,{webp}" alt="{alt}">',
+            "text/html": f'<img src="data:image/webp;base64,{webp}" alt="{text}">',
             "image/jpeg": base64.b64encode(still.getvalue()).decode(),
         },
         raw=True,

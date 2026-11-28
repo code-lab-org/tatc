@@ -697,5 +697,87 @@ class TestLegendsAndColors(unittest.TestCase):
         self.assertTrue(np.all((shown > 240) & (shown < 245)))
 
 
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestStylesAndCoordinates(unittest.TestCase):
+    """
+    Unit tests of the short names of styles, and of coordinates of tracks
+    and fields.
+    """
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_short_names_of_styles(self):
+        cells = gpd.GeoDataFrame(
+            {"value": [1.0, 2.0]},
+            geometry=[shapely.box(0, 0, 1, 1), shapely.box(1, 0, 2, 1)],
+        )
+        ax = plot_map(cells, "value", ec="k", lw=2, ax=_map())
+        collection = ax.collections[0]
+        np.testing.assert_allclose(collection.get_edgecolor()[0], (0, 0, 0, 1))
+        np.testing.assert_allclose(collection.get_linewidth()[0], 2)
+        ax = plot_map(cells, fc="none", ec="k", ax=_map())
+        self.assertTrue(np.all(ax.collections[0].get_facecolor()[:, 3] == 0))
+        with self.assertRaisesRegex(ValueError, "same style"):
+            plot_map(cells, lw=1, linewidth=2, ax=_map())
+        track = gpd.GeoDataFrame(
+            {"time": [START, START + timedelta(minutes=1)]},
+            geometry=shapely.points([(0, 0), (1, 1)]),
+        )
+        ax = plot_track(track, by=None, lw=2, ls="--", ax=_map())
+        self.assertEqual(ax.lines[0].get_linewidth(), 2)
+        self.assertEqual(ax.lines[0].get_linestyle(), "--")
+
+    def test_color_of_azimuths(self):
+        observations = gpd.GeoDataFrame(
+            {"tp_tx_azimuth": [0.0], "is_rising": [1.0]},
+            geometry=[shapely.Point(0, 0)],
+        )
+        ax = plot_azimuths(observations, by=None, color="k", ax=_map())
+        np.testing.assert_allclose(ax.collections[0].get_facecolor()[0], (0, 0, 0, 1))
+        with self.assertRaisesRegex(ValueError, "color"):
+            plot_azimuths(observations, color="k", ax=_map())
+        with self.assertRaisesRegex(ValueError, "longitudes and latitudes"):
+            plot_azimuths(
+                observations, by=None, transform=ccrs.PlateCarree(), ax=_map()
+            )
+
+    def test_track_of_longitudes_beyond_180(self):
+        track = gpd.GeoDataFrame(
+            {"time": [START + timedelta(minutes=k) for k in range(3)]},
+            geometry=shapely.points([(358, 0), (359, 0.5), (1, 1)]),
+        )
+        ax = plot_track(track, by=None, ax=_map())
+        self.assertEqual(len(ax.lines), 1)
+        np.testing.assert_allclose(ax.lines[0].get_xdata(), [-2, -1, 1])
+        np.testing.assert_allclose(ax.lines[0].get_ydata(), [0, 0.5, 1])
+
+    def test_fields_of_named_coordinates(self):
+        try:
+            import xarray as xr  # pylint: disable=import-outside-toplevel
+        except ImportError:  # pragma: no cover
+            self.skipTest("requires xarray")
+        projected = xr.DataArray(
+            np.ones((2, 3)),
+            coords={"y": [0, 1e5], "x": [0, 1e5, 2e5]},
+            dims=("y", "x"),
+        )
+        with self.assertRaisesRegex(ValueError, "in degrees"):
+            plot_field(projected, ax=_map())
+        # a curvilinear grid
+        longitudes, latitudes = np.meshgrid([10.0, 11, 12], [20.0, 21])
+        curvilinear = xr.DataArray(
+            np.arange(6.0).reshape(2, 3),
+            coords={"lon": (("y", "x"), longitudes), "lat": (("y", "x"), latitudes)},
+            dims=("y", "x"),
+        )
+        ax = plot_field(curvilinear, ax=_map(), colorbar=False)
+        np.testing.assert_allclose(
+            ax.collections[0].get_array().ravel(), np.arange(6.0)
+        )
+        with self.assertRaisesRegex(ValueError, "besides"):
+            plot_field(curvilinear.expand_dims(time=[0, 1]), ax=_map())
+
+
 if __name__ == "__main__":
     unittest.main()

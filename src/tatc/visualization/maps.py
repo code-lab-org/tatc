@@ -40,6 +40,7 @@ from ._common import (
     _name,
     _positions,
     _pyplot,
+    _style,
     _values,
 )
 
@@ -354,16 +355,16 @@ def _handle(kind: str, color: str, label: str, style: Mapping[str, Any]) -> Any:
             [],
             color=color,
             alpha=alpha,
-            linestyle=style.get("linestyle", style.get("ls", "-")),
-            linewidth=style.get("linewidth", style.get("lw")),
+            linestyle=style.get("linestyle", "-"),
+            linewidth=style.get("linewidth"),
             label=label,
         )
     return Patch(
         facecolor=style.get("facecolor", color),
         edgecolor=style.get("edgecolor", "none"),
         alpha=alpha,
-        linestyle=style.get("linestyle", style.get("ls", "-")),
-        linewidth=style.get("linewidth", style.get("lw")),
+        linestyle=style.get("linestyle", "-"),
+        linewidth=style.get("linewidth"),
         hatch=style.get("hatch"),
         label=label,
     )
@@ -523,6 +524,7 @@ def plot_map(
     """
     if column is not None and by is not None:
         raise ValueError("results are colored by a column or by a group, not both")
+    kwargs = _style(kwargs)
     if ax is not None and not hasattr(ax, "projection"):
         raise ValueError("ax must be map axes (with a cartopy projection)")
     if isinstance(results, gpd.GeoSeries):
@@ -678,7 +680,7 @@ def plot_track(
         raise ValueError(f"the track has no column {by!r}")
     track = _geographic(track)
     ax = create_map() if ax is None else ax
-    options = {"linewidth": 1.0, **kwargs}
+    options = {"linewidth": 1.0, **_style(kwargs)}
     color = options.pop("color", None)
     fixed = color is not None
     groups = [None] if by is None else _distinct(track[by])
@@ -713,7 +715,9 @@ def plot_track(
             gap = 2 * mode.iloc[0] if len(mode) else pd.Timedelta.max
         breaks = (steps > pd.Timedelta(gap)).to_numpy()
         lines = _split_track(
-            rows.geometry.x.to_numpy(), rows.geometry.y.to_numpy(), breaks
+            (rows.geometry.x.to_numpy() + 180) % 360 - 180,
+            rows.geometry.y.to_numpy(),
+            breaks,
         )
         geometries = _project_geometries(
             [shapely.LineString(line) for line in lines], ax.projection
@@ -858,8 +862,9 @@ def plot_azimuths(
             for none.
         ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
             a new map of the globe (see `create_map`).
-        **kwargs: The styles of the arrows (such as `scale` or `width`), as
-            of `matplotlib.axes.Axes.quiver`.
+        **kwargs: The styles of the arrows (such as `scale` or `width`, or a
+            `color` of observations without groups), as of
+            `matplotlib.axes.Axes.quiver`.
 
     Returns:
         cartopy.mpl.geoaxes.GeoAxes: the map axes
@@ -880,15 +885,25 @@ def plot_azimuths(
         east, north = east / length, north / length
     if by == "is_rising" and names is None:
         names = _rising_name
+    options = {"scale": 40, "scale_units": "width", "width": 0.0025, **_style(kwargs)}
+    if "transform" in options:
+        raise ValueError("the arrows are drawn at the longitudes and latitudes")
+    color = options.pop("color", None)
+    if color is not None and by is not None:
+        raise ValueError(
+            "color gives every observation one color, so it cannot color them "
+            "by group (see colors)"
+        )
     groups = [None] if by is None else _distinct(observations[by])
     group_colors = (
-        {None: _first_color(colors)} if by is None else _group_colors(groups, colors)
+        {None: color or _first_color(colors)}
+        if by is None
+        else _group_colors(groups, colors)
     )
     if by is not None and observations[by].isna().any():
         # the observations of no group, in a neutral color
         groups.append(_NO_GROUP)
         group_colors[_NO_GROUP] = MISSING
-    options = {"scale": 40, "scale_units": "width", "width": 0.0025, **kwargs}
     handles = []
     for group in groups:
         rows = np.ones(len(observations), dtype=bool)

@@ -63,6 +63,12 @@ class TestStatisticMap(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown statistic"):
             _summarize(np.ones(1), np.ones(1), "mode")
 
+    def test_median_between_halves(self):
+        self.assertEqual(_summarize(np.array([1.0, 2.0]), np.ones(2), "median"), 1.5)
+        self.assertEqual(
+            _summarize(np.array([1.0, 2.0, 4.0]), np.ones(3), "median"), 2.0
+        )
+
     def test_bins(self):
         edges = _bins(np.array([1.3, 7.9]), 6)
         self.assertLessEqual(edges[0], 1.3)
@@ -176,6 +182,16 @@ class TestDistributions(unittest.TestCase):
         ax = plot_local_times({0: observations, 1: observations})
         labels = [text.get_text() for text in ax.get_legend().get_texts()]
         self.assertEqual(labels, ["0", "1"])
+
+    def test_one_set_of_colors_by_name(self):
+        ax = plot_cdf([1, 2, 3], colors={"x": "red"})
+        self.assertEqual(ax.lines[0].get_color(), "red")
+        observations = gpd.GeoDataFrame(
+            {"time": [datetime(2022, 1, 1, 12, tzinfo=timezone.utc)]},
+            geometry=[shapely.Point(0, 0)],
+        )
+        ax = plot_local_times(observations, colors={"x": "red"})
+        np.testing.assert_allclose(ax.patches[0].get_edgecolor()[:3], (1, 0, 0))
 
     def test_local_hours(self):
         observations = gpd.GeoDataFrame(
