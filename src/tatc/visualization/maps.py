@@ -302,7 +302,14 @@ def _project_frame(frame: gpd.GeoDataFrame | gpd.GeoSeries, projection: Any):
         raise ValueError("results must be a geopandas GeoDataFrame or GeoSeries")
     frame = _geographic(frame)
     geometries = _project_geometries(frame.geometry.to_numpy(), projection)
-    projected = pd.DataFrame(frame.drop(columns=frame.geometry.name))
+    # without other columns of geometries (such as of profiles, after
+    # set_geometry("position")), whose coordinate system would be the map's
+    others = [
+        column
+        for column in frame.columns
+        if isinstance(frame[column].dtype, gpd.array.GeometryDtype)
+    ]
+    projected = pd.DataFrame(frame.drop(columns=others))
     return gpd.GeoDataFrame(
         projected, geometry=gpd.GeoSeries(geometries, index=frame.index)
     )
@@ -404,9 +411,10 @@ def _draw(
     missing in a neutral color), by group, or in one color.
     """
     plt = _pyplot()
-    if "color" in style and (values is not None or groups is not None):
+    fill = [key for key in ("color", "facecolor") if key in style]
+    if fill and (values is not None or groups is not None):
         raise ValueError(
-            "color gives every result one color, so it cannot color them "
+            f"{fill[0]} gives every result one color, so it cannot color them "
             "by a column or by group (see colors and cmap)"
         )
     kind = _kind(projected.geometry)
@@ -438,7 +446,8 @@ def _draw(
         if rows.any():
             projected[rows].plot(ax=ax, color=missing, **options)
     elif shown.any():
-        options.setdefault("color", colors.get(None, COLORS[0]))
+        if "facecolor" not in options:
+            options.setdefault("color", colors.get(None, COLORS[0]))
         projected[shown].plot(ax=ax, **options)
 
 
@@ -504,8 +513,9 @@ def plot_map(
         ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
             a new map of the globe (see `create_map`).
         **kwargs: The styles of the geometries (such as `markersize`,
-            `alpha`, `edgecolor`, or `linewidth`, or a `color` of results
-            colored neither by a column nor by group), as of
+            `alpha`, `edgecolor`, or `linewidth`, or a `color` or
+            `facecolor`, such as `"none"` for outlines, of results colored
+            neither by a column nor by group), as of
             `geopandas.GeoDataFrame.plot`.
 
     Returns:

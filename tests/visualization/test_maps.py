@@ -614,6 +614,44 @@ class TestLegendsAndColors(unittest.TestCase):
         ax = plot_map(results, ax=_map())
         self.assertIsNone(ax.get_legend())
 
+    def test_outlines(self):
+        region = gpd.GeoSeries([shapely.box(-10, -10, 10, 10)])
+        ax = plot_map(region, facecolor="none", edgecolor="k", name="Region", ax=_map())
+        collection = ax.collections[0]
+        # no fill (matplotlib gives no colors of "none")
+        self.assertTrue(np.all(collection.get_facecolor()[:, 3] == 0))
+        np.testing.assert_allclose(collection.get_edgecolor()[0], (0, 0, 0, 1))
+        self.assertEqual(ax.get_legend().legend_handles[0].get_facecolor()[3], 0)
+        results = gpd.GeoDataFrame({"g": ["a"]}, geometry=region)
+        with self.assertRaisesRegex(ValueError, "facecolor"):
+            plot_map(results, by="g", facecolor="none", ax=_map())
+
+    def test_other_geometries(self):
+        # soundings at their positions, with the profiles of their geometry
+        soundings = gpd.GeoDataFrame(
+            {
+                "position": gpd.GeoSeries(
+                    shapely.points([(0, 60), (10, 70)]), crs="EPSG:4326"
+                )
+            },
+            geometry=gpd.GeoSeries(
+                [shapely.MultiPoint([(0, 59), (0, 61)])] * 2, crs="EPSG:4326"
+            ),
+        ).set_geometry("position")
+        ax = _map()
+        aspect = ax.get_aspect()
+        plot_map(soundings, ax=ax)
+        self.assertEqual(ax.get_aspect(), aspect)
+        np.testing.assert_allclose(ax.collections[0].get_offsets(), [(0, 60), (10, 70)])
+
+    def test_legend_background(self):
+        results = gpd.GeoDataFrame(
+            {"g": ["a", "b"]}, geometry=shapely.points([(0, 0), (1, 1)])
+        )
+        legend = plot_map(results, by="g", ax=_map()).get_legend()
+        self.assertTrue(legend.get_frame_on())
+        self.assertEqual(legend.get_frame().get_edgecolor()[3], 0)
+
     def test_track_of_one_color(self):
         times = [START, START + timedelta(minutes=1)]
         track = gpd.GeoDataFrame(

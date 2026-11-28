@@ -159,7 +159,8 @@ def _group_colors(
 def _add_legend(ax: Any, handles: Sequence[Any], loc: str) -> Any:
     """
     Adds entries to the legend of axes (a new one, or that of earlier
-    layers, whose entries are kept), without repeating a label.
+    layers, whose entries are kept), without repeating a label, on a light
+    background.
     """
     entries = []
     legend = ax.get_legend()
@@ -180,7 +181,11 @@ def _add_legend(ax: Any, handles: Sequence[Any], loc: str) -> Any:
         labels=[label for _, label in entries],
         loc=loc,
         fontsize=8,
-        frameon=False,
+        # a light background, legible over dense layers
+        frameon=True,
+        facecolor="white",
+        edgecolor="none",
+        framealpha=0.8,
     )
 
 
