@@ -23,6 +23,9 @@ in order:
 #. :doc:`EvaluateArchitecture`: evaluate an architecture of satellites, radars,
    surface stations, and ground stations, and measure the value of each member
    and of candidates, such as a data relay (TDRS) and a proposed satellite.
+#. :doc:`VisualizeResults`: map and animate the results of analyses (ground
+   tracks, revisits, local times, fields within swaths, and radio
+   occultations) with the plots of ``tatc.visualization``.
 
 .. toctree::
   :hidden:
@@ -34,3 +37,4 @@ in order:
   ComputeCoverage.ipynb
   ComputeLatency.ipynb
   EvaluateArchitecture.ipynb
+  VisualizeResults.ipynb

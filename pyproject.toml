@@ -95,8 +95,11 @@ docs = [
     "sphinx-rtd-theme"
 ]
 examples = [
+    "tatc[visualization]",
     "ipykernel",
-    "joblib",
+    "joblib"
+]
+visualization = [
     "matplotlib",
     "cartopy"
 ]
