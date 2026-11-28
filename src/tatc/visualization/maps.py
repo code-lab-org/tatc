@@ -52,6 +52,11 @@ _PROJECTIONS = (
 """The names of the projections of `create_map`."""
 
 
+_NO_GROUP = object()
+"""The group of the points of tracks without a value of the column that
+groups them."""
+
+
 def get_projection(
     projection: str = "plate_carree", center: tuple[float, float] | None = None
 ) -> Any:
@@ -100,6 +105,8 @@ def _bounds(extent: Any, pad: float) -> tuple[float, float, float, float]:
     or of a geometry or the geometries of results, padded.
     """
     if isinstance(extent, (gpd.GeoDataFrame, gpd.GeoSeries)):
+        if extent.crs is not None and not extent.crs.is_geographic:
+            extent = extent.to_crs("EPSG:4326")
         bounds = extent.total_bounds
     elif isinstance(extent, BaseGeometry):
         bounds = extent.bounds
@@ -150,7 +157,8 @@ def create_map(
         extent (tuple | shapely.Geometry | geopandas.GeoDataFrame | None):
             The extent of the map: its bounds (west, south, east, north;
             degrees, as of `total_bounds`), those of a geometry or of the
-            geometries of results (such as a region or targets), or `None`
+            geometries of results (such as a region or targets, in longitude
+            and latitude or in a projected coordinate system), or `None`
             for the globe (or the hemisphere of a polar map).
         projection (str | cartopy.crs.Projection): The projection, by name
             (see `get_projection`) or as given.
@@ -231,6 +239,18 @@ def _is_source(projection: Any) -> bool:
     return projection == _crs().PlateCarree()
 
 
+def _polygons(geometry: BaseGeometry) -> np.ndarray:
+    """
+    Gets the polygons of a geometry: of its parts, and of the parts of
+    collections of parts (as a repaired invalid polygon may be), without
+    other kinds of parts (such as lines).
+    """
+    parts = shapely.get_parts(geometry)
+    while np.isin(shapely.get_type_id(parts), (4, 5, 6, 7)).any():
+        parts = shapely.get_parts(parts)
+    return parts[shapely.get_type_id(parts) == 3]
+
+
 def _project_geometries(geometries: Sequence, projection: Any) -> np.ndarray:
     """
     Projects geometries (longitude and latitude, degrees) onto a map: points
@@ -260,7 +280,7 @@ def _project_geometries(geometries: Sequence, projection: Any) -> np.ndarray:
         geometry = geometries[k]
         if shapely.get_type_id(geometry) in (3, 6):
             # the parts of polygons of no area, or invalid ones
-            parts = shapely.get_parts(shapely.make_valid(geometry))
+            parts = _polygons(shapely.make_valid(geometry))
             parts = parts[shapely.area(parts) > 0]
             geometry = shapely.multipolygons(parts) if len(parts) else shapely.Point()
             if geometry.is_empty:
@@ -367,6 +387,11 @@ def _draw(
     missing in a neutral color), by group, or in one color.
     """
     plt = _pyplot()
+    if "color" in style and (values is not None or groups is not None):
+        raise ValueError(
+            "color gives every result one color, so it cannot color them "
+            "by a column or by group (see colors and cmap)"
+        )
     kind = _kind(projected.geometry)
     options = dict(style)
     if kind == "polygon":
@@ -392,6 +417,9 @@ def _draw(
             rows = shown & (groups == group)
             if rows.any():
                 projected[rows].plot(ax=ax, color=color, **options)
+        rows = shown & groups.isna()
+        if rows.any():
+            projected[rows].plot(ax=ax, color=missing, **options)
     elif shown.any():
         options.setdefault("color", colors.get(None, COLORS[0]))
         projected[shown].plot(ax=ax, **options)
@@ -448,14 +476,15 @@ def plot_map(
         label (str | None): The label of the colorbar, or `None` for the
             name of the column (with the unit of durations).
         missing (str | None): The label in the legend of results without a
-            value, or `None` for none.
+            value (or group, shown in a neutral color), or `None` for none.
         legend (str | None): The location of the legend of groups (or of
             results without values), or `None` for none.
         colorbar (bool): `True` to add a colorbar of values.
         ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
             a new map of the globe (see `create_map`).
         **kwargs: The styles of the geometries (such as `markersize`,
-            `alpha`, `edgecolor`, or `linewidth`), as of
+            `alpha`, `edgecolor`, or `linewidth`, or a `color` of results
+            colored neither by a column nor by group), as of
             `geopandas.GeoDataFrame.plot`.
 
     Returns:
@@ -509,6 +538,8 @@ def plot_map(
             _handle(kind, color, _name(names, group), kwargs)
             for group, color in group_colors.items()
         )
+        if missing is not None and results[by].isna().any():
+            handles.append(_handle(kind, MISSING, missing, kwargs))
     else:
         first = (
             colors[0]
@@ -583,10 +614,11 @@ def plot_track(
         track (geopandas.GeoDataFrame): The points of the tracks, with the
             `time` of each.
         by (str | None): The column of the platform of each point (such as
-            `"satellite"`), each in a color, or `None` for one track.
+            `"satellite"`), each in a color (and points of no platform in a
+            neutral color), or `None` for one track.
         max_gap (datetime.timedelta | None): The longest time between
             consecutive points of a line, or `None` for twice the most common
-            time between them.
+            time between them (of points at distinct times).
         colors (Sequence[str] | Mapping): The colors of the platforms, in
             order (or by platform).
         names (Mapping | Callable | None): The names of the platforms in the
@@ -615,10 +647,20 @@ def plot_track(
         if by is None or color is not None
         else _group_colors(groups, colors)
     )
+    if by is not None and track[by].isna().any():
+        # the points of no platform, as one track in a neutral color
+        groups.append(_NO_GROUP)
+        group_colors[_NO_GROUP] = color or MISSING
     handles = []
+    geometries = track.geometry.to_numpy()
+    track = track[~shapely.is_missing(geometries) & ~shapely.is_empty(geometries)]
     for group in groups:
-        rows = track if group is None else track[track[by] == group]
-        rows = rows[rows.geometry.notna() & ~rows.geometry.is_empty]
+        if group is None:
+            rows = track
+        elif group is _NO_GROUP:
+            rows = track[track[by].isna()]
+        else:
+            rows = track[track[by] == group]
         rows = rows.sort_values("time")
         if rows.empty:
             continue
@@ -626,8 +668,9 @@ def plot_track(
         steps = times.diff()
         gap = max_gap
         if gap is None:
-            mode = steps.dropna().mode()
-            gap = 2 * mode.iloc[0] if len(mode) else pd.Timedelta(0)
+            # twice the most common time between distinct times, or none
+            mode = steps[steps > pd.Timedelta(0)].mode()
+            gap = 2 * mode.iloc[0] if len(mode) else pd.Timedelta.max
         breaks = (steps > pd.Timedelta(gap)).to_numpy()
         lines = _split_track(
             rows.geometry.x.to_numpy(), rows.geometry.y.to_numpy(), breaks
@@ -642,7 +685,9 @@ def plot_track(
                     continue
                 xy = shapely.get_coordinates(part)
                 ax.plot(xy[:, 0], xy[:, 1], color=color, **options)
-        if group is not None:
+        if group is _NO_GROUP:
+            handles.append(_handle("line", color, "No value", options))
+        elif group is not None:
             handles.append(_handle("line", color, _name(names, group), options))
     if legend is not None and len(handles) > 1:
         ax.legend(handles=handles, loc=legend, fontsize=8, frameon=False)
@@ -738,12 +783,14 @@ def plot_azimuths(
     of each (or else its point), toward its azimuth (degrees clockwise from
     north), such as the azimuth of the transmitter from the tangent point of
     a radio occultation, colored by group (by default, rising and setting).
+    Each arrow points toward its azimuth on the ground, as the map shows the
+    ground around it.
 
     Args:
         observations (geopandas.GeoDataFrame): The observations.
         column (str): The column of the azimuths (degrees).
-        by (str | None): The column whose values group the observations, or
-            `None` for one group.
+        by (str | None): The column whose values group the observations
+            (those of no group in a neutral color), or `None` for one group.
         colors (Sequence[str] | Mapping): The colors of the groups, in order
             (or by group).
         names (Mapping | Callable | None): The names of the groups in the
@@ -765,30 +812,46 @@ def plot_azimuths(
             raise ValueError(f"the observations have no column {name!r}")
     longitudes, latitudes = _positions(observations)
     azimuths = np.radians(observations[column].to_numpy(dtype=float))
+    # the components of a unit vector toward each azimuth on the ground, in
+    # degrees of longitude and latitude (a degree of longitude spans less
+    # ground away from the equator), which cartopy projects onto the map
+    with np.errstate(divide="ignore", invalid="ignore"):
+        east = np.sin(azimuths) / np.maximum(np.cos(np.radians(latitudes)), 1e-6)
+        north = np.cos(azimuths)
+        length = np.hypot(east, north)
+        east, north = east / length, north / length
     if by == "is_rising" and names is None:
         names = _rising_name
     groups = [None] if by is None else _distinct(observations[by])
     group_colors = _group_colors(groups, colors)
+    if by is not None and observations[by].isna().any():
+        # the observations of no group, in a neutral color
+        groups.append(_NO_GROUP)
+        group_colors[_NO_GROUP] = MISSING
     options = {"scale": 40, "scale_units": "width", "width": 0.0025, **kwargs}
     handles = []
     for group in groups:
         rows = np.ones(len(observations), dtype=bool)
-        if group is not None:
+        if group is _NO_GROUP:
+            rows = observations[by].isna().to_numpy()
+        elif group is not None:
             rows = (observations[by] == group).to_numpy()
-        rows = rows & np.isfinite(longitudes) & np.isfinite(azimuths)
+        rows = rows & np.isfinite(longitudes) & np.isfinite(east)
         if not rows.any():
             continue
         color = group_colors[group]
         ax.quiver(
             longitudes[rows],
             latitudes[rows],
-            np.sin(azimuths[rows]),
-            np.cos(azimuths[rows]),
+            east[rows],
+            north[rows],
             color=color,
             transform=_crs().PlateCarree(),
             **options,
         )
-        if group is not None:
+        if group is _NO_GROUP:
+            handles.append(_handle("line", color, "No value", {}))
+        elif group is not None:
             handles.append(_handle("line", color, _name(names, group), {}))
     if legend is not None and handles:
         ax.legend(handles=handles, loc=legend, fontsize=8, frameon=False)

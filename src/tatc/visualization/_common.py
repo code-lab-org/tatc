@@ -12,8 +12,11 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from typing import Any
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
+from shapely.geometry.base import BaseGeometry
 
 COLORS = (
     "#2a78d6",
@@ -142,21 +145,32 @@ def _name(names: Mapping[Any, str] | Callable[[Any], str] | None, value: Any) ->
     return names.get(value, str(value))
 
 
+_INSTANTS = ("time", "epoch", "closest_time")
+"""The columns of the instants of results, in order of preference."""
+
+
 def _times(frame: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     """
     Gets the periods of the rows of results: from `start` to `end`, if
-    given, or else at the instant of `time` (or `epoch`).
+    given, or else at the instant of the first of `time`, `epoch`, or
+    `closest_time` that gives one (so that results of different kinds,
+    concatenated, each have their own).
     """
-    if "start" in frame.columns and "end" in frame.columns:
-        return (
-            pd.to_datetime(frame["start"], utc=True),
-            pd.to_datetime(frame["end"], utc=True),
+    periods = "start" in frame.columns and "end" in frame.columns
+    instants = [column for column in _INSTANTS if column in frame.columns]
+    if not periods and not instants:
+        raise ValueError(
+            "the results have no times (time, epoch, closest_time, or start and end)"
         )
-    for column in ("time", "epoch"):
-        if column in frame.columns:
-            times = pd.to_datetime(frame[column], utc=True)
-            return times, times
-    raise ValueError("the results have no times (time, epoch, or start and end)")
+    missing = pd.Series(pd.NaT, index=frame.index, dtype="datetime64[ns, UTC]")
+    starts = pd.to_datetime(frame["start"], utc=True) if periods else missing
+    ends = pd.to_datetime(frame["end"], utc=True) if periods else missing
+    for column in instants:
+        times = pd.to_datetime(frame[column], utc=True)
+        without = starts.isna() | ends.isna()
+        starts = starts.where(~without, times)
+        ends = ends.where(~without, times)
+    return starts, ends
 
 
 def _positions(frame: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
@@ -164,13 +178,26 @@ def _positions(frame: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     Gets the longitudes and latitudes (degrees) of results: of their
     `position` (as of the soundings of limb sounders and occultations, whose
     geometry is a profile of points), if given, or else of their points, or
-    the representative points of other geometries.
+    the representative points of other geometries (row by row, so that
+    results of different kinds, concatenated, each have their own).
     """
+    longitudes = np.full(len(frame), np.nan)
+    latitudes = np.full(len(frame), np.nan)
     if "position" in frame.columns:
-        points = frame["position"]
-        return (
-            np.array([np.nan if p is None else p.x for p in points], dtype=float),
-            np.array([np.nan if p is None else p.y for p in points], dtype=float),
+        positions = np.array(
+            [p if isinstance(p, BaseGeometry) else None for p in frame["position"]],
+            dtype=object,
         )
-    points = frame.geometry.representative_point()
-    return points.x.to_numpy(dtype=float), points.y.to_numpy(dtype=float)
+        given = ~shapely.is_missing(positions) & ~shapely.is_empty(positions)
+        longitudes[given] = shapely.get_x(positions[given])
+        latitudes[given] = shapely.get_y(positions[given])
+    else:
+        given = np.zeros(len(frame), dtype=bool)
+    if (~given).any() and isinstance(frame, gpd.GeoDataFrame):
+        geometries = frame.geometry.to_numpy()[~given]
+        shown = ~shapely.is_missing(geometries) & ~shapely.is_empty(geometries)
+        points = shapely.point_on_surface(geometries[shown])
+        rows = np.nonzero(~given)[0][shown]
+        longitudes[rows] = shapely.get_x(points)
+        latitudes[rows] = shapely.get_y(points)
+    return longitudes, latitudes

@@ -139,8 +139,8 @@ def plot_statistic_map(
         statistic (str | None): The statistic that summarizes the targets
             (`"mean"`, `"harmonic mean"`, or `"median"`), or `None` for none.
         weights (str | None): The column of the weights of the targets (such
-            as their areas), or `None` for equal weights (as of points of
-            equal spacing).
+            as their areas; finite, not negative, and not all zero), or `None`
+            for equal weights (as of points of equal spacing).
         label (str | None): The label of the statistic, or `None` for the
             name of the column (with the unit of durations).
         cmap (str | matplotlib.colors.Colormap): The colors of the bins.
@@ -175,6 +175,11 @@ def plot_statistic_map(
         if weights is None
         else results[weights].to_numpy(dtype=float)
     )
+    if weights is not None:
+        if not np.isfinite(weight).all() or np.any(weight < 0):
+            raise ValueError(f"the weights ({weights}) must be finite and not negative")
+        if len(weight) and np.sum(weight) <= 0:
+            raise ValueError(f"the weights ({weights}) must not all be zero")
     has_value = np.isfinite(values)
     edges = _bins(values[has_value], bins)
     colormap = plt.get_cmap(cmap)
@@ -205,11 +210,12 @@ def plot_statistic_map(
 
     share_ax = figure.add_subplot(grid[1])
     total = np.sum(weight)
-    shares, _ = np.histogram(
+    sums, _ = np.histogram(
         np.clip(values[has_value], edges[0], edges[-1]),
         bins=edges,
-        weights=weight[has_value] / total if total > 0 else None,
+        weights=weight[has_value],
     )
+    shares = sums / total if total > 0 else np.zeros(len(sums))
     centers = (edges[:-1] + edges[1:]) / 2
     bars = share_ax.bar(
         centers,

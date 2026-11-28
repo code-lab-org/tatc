@@ -11,6 +11,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import shapely
+from pyproj import Geod
 
 from tatc.schemas import GroundStation
 
@@ -36,6 +37,7 @@ if plt is not None:
         plot_stations,
         plot_track,
     )
+    from tatc.visualization._common import _positions
     from tatc.visualization.maps import _project_geometries, _split_track
 
 START = datetime(2022, 7, 14, 12, tzinfo=timezone.utc)
@@ -367,6 +369,117 @@ class TestPlotLayers(unittest.TestCase):
         ax.figure.canvas.draw()
         with self.assertRaisesRegex(ValueError, "no column"):
             plot_azimuths(observations, "azimuth", ax=_map())
+
+
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestEdgeCases(unittest.TestCase):
+    """
+    Unit tests of maps of results of different kinds and edge cases.
+    """
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_extent_of_projected_results(self):
+        region = gpd.GeoSeries([shapely.box(10, 20, 30, 40)], crs="EPSG:4326")
+        ax = _map(extent=region.to_crs("EPSG:3857"))
+        np.testing.assert_allclose(
+            ax.get_extent(ccrs.PlateCarree()), (10, 30, 20, 40), atol=1e-6
+        )
+
+    def test_invalid_polygon(self):
+        # repaired, a collection of a multipolygon and a line
+        bowtie = shapely.Polygon(
+            [(0, 0), (2, 2), (2, 0), (0, 2), (0, 0), (0, 3), (0, 0)]
+        )
+        (projected,) = _project_geometries([bowtie], get_projection("robinson"))
+        self.assertFalse(projected.is_empty)
+        self.assertEqual(len(shapely.get_parts(projected)), 2)
+        ax = plot_map(gpd.GeoSeries([bowtie]), ax=_map(projection="robinson"))
+        ax.figure.canvas.draw()
+
+    def test_positions_of_concatenated_results(self):
+        soundings = gpd.GeoDataFrame(
+            {"position": [shapely.Point(10, 10)], "tp_tx_azimuth": [0.0]},
+            geometry=[shapely.MultiPoint([(9, 9), (11, 11)])],
+        )
+        points = gpd.GeoDataFrame(
+            {"tp_tx_azimuth": [90.0]}, geometry=[shapely.Point(-20, 5)]
+        )
+        both = pd.concat([soundings, points], ignore_index=True)
+        self.assertTrue(pd.isna(both["position"].iloc[1]))
+        longitudes, latitudes = _positions(both)
+        np.testing.assert_allclose(longitudes, [10, -20])
+        np.testing.assert_allclose(latitudes, [10, 5])
+        ax = plot_density(both, cell_size=10, ax=_map())
+        self.assertEqual(ax.collections[0].get_array().sum(), 2)
+        ax = plot_azimuths(both, by=None, ax=_map())
+        self.assertEqual(len(ax.collections[0].U), 2)
+
+    def test_density_of_uneven_cells(self):
+        observations = gpd.GeoDataFrame(
+            geometry=shapely.points([(178, 0), (-179, 89.5), (0, -90)])
+        )
+        ax = plot_density(observations, cell_size=7, ax=_map())
+        density = ax.collections[0].get_array()
+        self.assertEqual(density.sum(), 3)
+        # 52 cells of longitude (the last of 3 degrees) and 26 of latitude
+        self.assertEqual(density.shape, (26, 52))
+        with self.assertRaisesRegex(ValueError, "latitudes"):
+            plot_density(observations, latitudes=(10, -10), ax=_map())
+
+    def test_track_with_repeated_times(self):
+        times = [START + timedelta(minutes=k) for k in range(5)]
+        track = gpd.GeoDataFrame(
+            {"time": times + times},
+            geometry=shapely.points([(k, 0) for k in range(5)] * 2),
+        )
+        ax = plot_track(track, by=None, ax=_map())
+        self.assertEqual(len(ax.lines), 1)
+
+    def test_groups_without_values(self):
+        results = gpd.GeoDataFrame(
+            {"satellite": ["A", None, "B"], "tp_tx_azimuth": [0.0, 0.0, 0.0]},
+            geometry=shapely.points([(0, 0), (10, 10), (20, 20)]),
+        )
+        ax = plot_map(results, by="satellite", ax=_map())
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        self.assertEqual(labels, ["A", "B", "No value"])
+        self.assertEqual(sum(len(c.get_offsets()) for c in ax.collections), 3)
+        ax = plot_azimuths(results, by="satellite", ax=_map())
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        self.assertEqual(labels, ["A", "B", "No value"])
+        track = results.assign(time=[START + timedelta(minutes=k) for k in range(3)])
+        later = track.assign(time=track.time + timedelta(minutes=1))
+        ax = plot_track(pd.concat([track, later]), ax=_map())
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        self.assertEqual(labels, ["A", "B", "No value"])
+
+    def test_color_with_values_or_groups(self):
+        results = gpd.GeoDataFrame(
+            {"value": [1.0], "satellite": ["A"]}, geometry=[shapely.Point(0, 0)]
+        )
+        for options in ({"column": "value"}, {"by": "satellite"}):
+            with self.assertRaisesRegex(ValueError, "color"):
+                plot_map(results, ax=_map(), color="k", **options)
+        ax = plot_map(results, ax=_map(), color="k")
+        np.testing.assert_allclose(ax.collections[0].get_facecolor()[0], (0, 0, 0, 1))
+
+    def test_azimuths_on_the_ground(self):
+        observations = gpd.GeoDataFrame(
+            {"tp_tx_azimuth": [45.0]}, geometry=[shapely.Point(0, 60)]
+        )
+        projection = get_projection("north_polar")
+        ax = plot_azimuths(observations, by=None, ax=_map(projection=projection))
+        quiver = ax.collections[0]
+        # the arrow, on the map, along the geodesic toward 45 degrees
+        longitude, latitude, _ = Geod(ellps="WGS84").fwd(0, 60, 45, 1000)
+        start = projection.transform_point(0, 60, ccrs.PlateCarree())
+        end = projection.transform_point(longitude, latitude, ccrs.PlateCarree())
+        expected = np.degrees(np.arctan2(end[1] - start[1], end[0] - start[0]))
+        angle = np.degrees(np.arctan2(quiver.V[0], quiver.U[0]))
+        self.assertAlmostEqual(angle, expected, delta=0.5)
+        np.testing.assert_allclose(np.hypot(quiver.U, quiver.V), 1)
 
 
 if __name__ == "__main__":

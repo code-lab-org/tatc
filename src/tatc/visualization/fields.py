@@ -169,6 +169,16 @@ def plot_field(
     return ax
 
 
+def _edges(low: float, high: float, size: float) -> np.ndarray:
+    """
+    Gets the edges of cells of a size from a bound to another, the last of
+    which ends at the bound (and may be smaller, if the size does not divide
+    the span).
+    """
+    count = max(int(np.ceil((high - low) / size - 1e-9)), 1)
+    return np.minimum(low + size * np.arange(count + 1), high)
+
+
 def plot_density(
     observations: gpd.GeoDataFrame,
     *,
@@ -191,7 +201,8 @@ def plot_density(
     Args:
         observations (geopandas.GeoDataFrame): The observations.
         cell_size (float): The size (degrees of longitude and latitude) of
-            the cells.
+            the cells (the last of which, at 180 degrees of longitude or the
+            greatest latitude, is smaller if it does not divide the span).
         latitudes (tuple[float, float]): The least and greatest latitudes
             (degrees) of the cells.
         duration (datetime.timedelta | None): The duration of the
@@ -217,8 +228,11 @@ def plot_density(
         raise ValueError(f"duration must be positive, not {duration}")
     ax = create_map() if ax is None else ax
     longitudes, lats = _positions(observations)
-    lon_edges = np.arange(-180.0, 180.0 + cell_size / 2, cell_size)
-    lat_edges = np.arange(latitudes[0], latitudes[1] + cell_size / 2, cell_size)
+    south, north = latitudes
+    if not -90 <= south < north <= 90:
+        raise ValueError(f"latitudes must increase within [-90, 90], not {latitudes}")
+    lon_edges = _edges(-180.0, 180.0, cell_size)
+    lat_edges = _edges(south, north, cell_size)
     counts, _, _ = np.histogram2d(
         (longitudes + 180) % 360 - 180, lats, bins=(lon_edges, lat_edges)
     )

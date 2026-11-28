@@ -101,6 +101,15 @@ class TestStatisticMap(unittest.TestCase):
         self.assertIn(f"Mean revisit: {(1 + 2 + 4 + 40) / 8:.3g} hr", title)
         self.assertIn("20% of targets", title)
 
+    def test_invalid_weights(self):
+        for area in ([1.0, np.nan, 1, 1, 1], [1.0, -1, 1, 1, 1], [0.0] * 5):
+            with self.assertRaisesRegex(ValueError, "weights"):
+                plot_statistic_map(
+                    self.results.assign(area=area),
+                    weights="area",
+                    projection="plate_carree",
+                )
+
     def test_title_and_errors(self):
         figure = plot_statistic_map(
             self.results, title="Revisits", statistic=None, projection="plate_carree"

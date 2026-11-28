@@ -168,8 +168,9 @@ def animate_results(
     """
     Animates results on a map (such as the footprints of a constellation's
     satellites, from `collect_ground_track`, or observations): for each time,
-    the results of its window (by their `time` or `epoch`, or their periods
-    from `start` to `end`), and those of a trail before it, colored by the
+    the results of its window (by their periods from `start` to `end` or,
+    for rows without them, the instant of their `time`, `epoch`, or
+    `closest_time`), and those of a trail before it, colored by the
     values of a column or by group as `plot_map` colors them, with the same
     colors (and a legend or colorbar) for the whole sequence. The results are
     projected onto the map once.
@@ -181,7 +182,8 @@ def animate_results(
         column (str | None): The column of the values that color the
             results, or `None` to color them by group or in one color.
         by (str | None): The column whose values group the results (such as
-            `"satellite"`), each in a color, or `None`.
+            `"satellite"`), each in a color (and results of no group in a
+            neutral color), or `None`.
         window (datetime.timedelta | None): The duration of the window of
             each frame, or `None` for the time between the first frames (or
             an instant, for one frame).
@@ -227,6 +229,11 @@ def animate_results(
             raise ValueError(f"the results have no column {name!r}")
     if trail < timedelta(0):
         raise ValueError(f"trail must not be negative, not {trail}")
+    if "color" in kwargs and (column is not None or by is not None):
+        raise ValueError(
+            "color gives every result one color, so it cannot color them "
+            "by a column or by group (see colors and cmap)"
+        )
     times = [pd.Timestamp(time) for time in times]
     times = [time.tz_localize("UTC") if time.tz is None else time for time in times]
     if not times:
@@ -248,12 +255,15 @@ def animate_results(
             _add_colorbar(ax, cmap, norm, _label(label, column, results[column], unit))
     elif by is not None:
         group_colors = _group_colors(_distinct(results[by]), colors)
-        if legend is not None and group_colors:
+        handles = [
+            _handle(kind, color, _name(names, group), kwargs)
+            for group, color in group_colors.items()
+        ]
+        if results[by].isna().any():
+            handles.append(_handle(kind, MISSING, "No value", kwargs))
+        if legend is not None and handles:
             ax.legend(
-                handles=[
-                    _handle(kind, color, _name(names, group), kwargs)
-                    for group, color in group_colors.items()
-                ],
+                handles=handles,
                 loc=legend,
                 fontsize=8,
                 frameon=False,

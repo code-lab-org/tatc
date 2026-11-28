@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import shapely
 
 try:
@@ -109,7 +110,42 @@ class TestAnimation(unittest.TestCase):
         self.assertEqual(len(figure.axes), 2)
         self.assertEqual(figure.axes[1].get_xlim(), (0, 5))
 
+    def test_results_of_different_kinds(self):
+        # footprints with periods, and soundings at instants
+        footprints = self.results.iloc[:3].assign(
+            start=self.times[:3],
+            end=[time + timedelta(seconds=30) for time in self.times[:3]],
+        )
+        soundings = self.results.iloc[3:]
+        both = pd.concat([footprints, soundings], ignore_index=True)
+        self.assertTrue(both["start"].isna().any())
+        animation = animate_results(both, self.times, map_options={"coastlines": False})
+        ax = animation._fig.axes[0]  # pylint: disable=protected-access
+        for frame in range(6):
+            animation._func(frame)  # pylint: disable=protected-access
+            self.assertEqual(_shown(ax), 1)
+        closest = self.results.drop(columns="time").assign(closest_time=self.times)
+        animation = animate_results(
+            closest, self.times, map_options={"coastlines": False}
+        )
+        ax = animation._fig.axes[0]  # pylint: disable=protected-access
+        animation._func(2)  # pylint: disable=protected-access
+        self.assertEqual(_shown(ax), 1)
+
+    def test_groups_without_values(self):
+        results = self.results.assign(satellite=["A", None] * 3)
+        animation = animate_results(
+            results, self.times, by="satellite", map_options={"coastlines": False}
+        )
+        ax = animation._fig.axes[0]  # pylint: disable=protected-access
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        self.assertEqual(labels, ["A", "No value"])
+        animation._func(1)  # pylint: disable=protected-access
+        self.assertEqual(_shown(ax), 1)
+
     def test_errors(self):
+        with self.assertRaisesRegex(ValueError, "color"):
+            animate_results(self.results, self.times, "value", color="k")
         with self.assertRaisesRegex(ValueError, "not both"):
             animate_results(self.results, self.times, "value", by="satellite")
         with self.assertRaisesRegex(ValueError, "trail"):
