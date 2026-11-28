@@ -164,7 +164,7 @@ def plot_statistic_map(
         projection (str | cartopy.crs.Projection): The projection of the map
             (see `create_map`).
         center (tuple[float, float] | None): The longitude and latitude
-            (degrees) of the center of the map, or `None`.
+            (degrees) of the center of the map, or `None` (see `create_map`).
         extent (tuple | shapely.Geometry | geopandas.GeoDataFrame | None):
             The extent of the map (see `create_map`), or `None` for the globe.
         title (str | None): The title of the figure, or `None` for the
@@ -213,9 +213,9 @@ def plot_statistic_map(
     grid = figure.add_gridspec(3, 1, height_ratios=[3, 0.9, 0.12])
     if isinstance(projection, str):
         # pylint: disable-next=import-outside-toplevel
-        from .maps import get_projection
+        from .maps import _get_center, get_projection
 
-        projection = get_projection(projection, center)
+        projection = get_projection(projection, _get_center(extent, projection, center))
     map_ax = figure.add_subplot(grid[0], projection=projection)
     create_map(extent, ax=map_ax)
     projected = _project_frame(results, map_ax.projection)

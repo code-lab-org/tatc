@@ -750,6 +750,11 @@ class TestCollectLimbSoundings(unittest.TestCase):
         self.assertEqual(
             observations.instrument.value_counts().to_dict(), {"Limb": 15, "Other": 15}
         )
+        # by default, every limb sounder, wherever it is in the payload
+        self.assertEqual(
+            len(collect_limb_soundings(satellite, self.start, self.end)),
+            len(observations),
+        )
         with self.assertRaisesRegex(ValueError, "not a LimbSounder"):
             collect_limb_soundings(satellite, self.start, self.end, instrument_index=1)
         empty = collect_limb_soundings(

@@ -679,6 +679,13 @@ class TestCollectOccultations(unittest.TestCase):
         counts = observations.instrument.value_counts()
         self.assertEqual(set(counts.index), {"Wide", "Spare"})
         self.assertEqual(counts["Wide"], counts["Spare"])
+        # by default, every receiver, wherever it is in the payload
+        self.assertEqual(
+            len(
+                collect_occultations(satellite, self.transmitters, self.start, self.end)
+            ),
+            len(observations),
+        )
         with self.assertRaisesRegex(ValueError, "not an OccultationReceiver"):
             collect_occultations(
                 satellite, self.transmitters, self.start, self.end, instrument_index=1

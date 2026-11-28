@@ -42,7 +42,9 @@ def to_cf_netcdf(
         path (str | os.PathLike | None): The file to write, or `None` to
             only return the dataset.
         variables (Sequence[str] | None): The columns to export, or `None`
-            for every numeric column.
+            for every numeric column but those named as the coordinates
+            written (such as the `height` of `tatc.analysis.sample_profiles`,
+            whose points at heights give the `height` coordinate).
         attributes (Mapping[str, Mapping[str, Any]] | None): The attributes
             (such as `units`, `long_name`, or `standard_name`) of each
             exported column, by name.
@@ -59,21 +61,26 @@ def to_cf_netcdf(
     # pylint: disable=import-outside-toplevel
     import xarray as xr
 
+    longitude, latitude, height = get_places(observations)
+    # the coordinates written, whose names columns may not take
+    names = ("time", "lat", "lon") + (
+        ("height",) if np.any(np.isfinite(height)) else ()
+    )
     if variables is None:
         variables = [
             column
             for column in observations.columns
             if column != observations.geometry.name
+            and column not in names
             and pd.api.types.is_numeric_dtype(observations[column])
             and not pd.api.types.is_bool_dtype(observations[column])
         ]
     missing = [column for column in variables if column not in observations.columns]
     if missing:
         raise ValueError(f"the observations have no columns {missing}")
-    reserved = [column for column in variables if column in ("time", "lat", "lon")]
+    reserved = [column for column in variables if column in names]
     if reserved:
         raise ValueError(f"columns {reserved} are reserved for the coordinates")
-    longitude, latitude, height = get_places(observations)
     times = get_times(observations, time_column).tz_convert("UTC").tz_localize(None)
     coordinates: dict[str, Any] = {
         "time": (
@@ -92,7 +99,7 @@ def to_cf_netcdf(
             {"standard_name": "longitude", "units": "degrees_east", "axis": "X"},
         ),
     }
-    if np.any(np.isfinite(height)):
+    if "height" in names:
         coordinates["height"] = (
             "obs",
             height,

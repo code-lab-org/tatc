@@ -5,6 +5,7 @@ Unit tests for plots of the distributions of TAT-C results.
 """
 
 import unittest
+import warnings
 from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
@@ -106,6 +107,19 @@ class TestStatisticMap(unittest.TestCase):
         title = figure._suptitle.get_text()  # pylint: disable=protected-access
         self.assertIn(f"Mean revisit: {(1 + 2 + 4 + 40) / 8:.3g} hr", title)
         self.assertIn("20% of targets", title)
+
+    def test_extent_across_antimeridian(self):
+        # centered on an extent across the antimeridian, without a warning
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            figure = plot_statistic_map(
+                self.results, extent=(170, -10, 190, 10), projection="plate_carree"
+            )
+        west, east, _, _ = figure.axes[0].get_extent(
+            figure.axes[0].projection.__class__(central_longitude=180)
+        )
+        self.assertAlmostEqual(west, -10, places=3)
+        self.assertAlmostEqual(east, 10, places=3)
 
     def test_legend_with_title(self):
         figure = plot_statistic_map(

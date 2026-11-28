@@ -9,7 +9,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pytest
-from shapely.geometry import Point, box
+from shapely.geometry import MultiPolygon, Point, box
 
 from tatc import constants
 from tatc.analysis import (
@@ -175,6 +175,32 @@ class TestFootprintSampling(unittest.TestCase):
         unstructured = sample_field(samples, _unstructured(field), method="footprint")
         np.testing.assert_allclose(unstructured.value, sampled.value, atol=0.01)
 
+    def test_coarse_cells(self):
+        """Footprints one to two cells wide over a complete field have all their
+        weight valid, wherever the cells' centers fall in them."""
+        lon, lat = np.arange(-20.0, 20.01, 1.0), np.arange(-10.0, 10.01, 1.0)
+        field = _field(lambda h, lon, lat: lon + 0 * lat, lon=lon, lat=lat)
+        for size in (120e3, 170e3, 200e3, 250e3):
+            for footprint in ("uniform", "gaussian"):
+                sampled = sample_field(
+                    _samples([(3, 0), (3.5, 0.5)], size, size, 0),
+                    field,
+                    method="footprint",
+                    footprint=footprint,
+                )
+                np.testing.assert_allclose(sampled.value_valid_fraction, 1.0)
+                np.testing.assert_allclose(sampled.value, [3.0, 3.5], atol=0.06)
+        # a uniform footprint half beyond the field's edge
+        sampled = sample_field(
+            _samples([(20.5, 0)], 170e3, 170e3, 0),
+            field,
+            method="footprint",
+            footprint="uniform",
+            min_valid_fraction=0.3,
+        )
+        self.assertAlmostEqual(sampled.value_valid_fraction[0], 0.5, delta=0.05)
+        self.assertAlmostEqual(sampled.value[0], 20.0)
+
     def test_small_footprint(self):
         """A footprint smaller than a cell takes the value of its nearest cell."""
         field = _field(lambda h, lon, lat: lon)
@@ -270,6 +296,41 @@ class TestAreaSampling(unittest.TestCase):
         # half outside the field
         self.assertAlmostEqual(sampled.value_valid_fraction[1], 0.5, delta=0.05)
         self.assertAlmostEqual(sampled.value[1], 0.25, delta=0.02)
+
+    def test_coarse_cells(self):
+        """A region over a complete field has all its weight valid, wherever the
+        cells' centers fall in it; one without cells' centers inside it takes the
+        value of its nearest cell."""
+        lon, lat = np.arange(0.0, 20.01, 1.0), np.arange(-5.0, 5.01, 1.0)
+        field = _field(lambda h, lon, lat: lon + 0 * lat, lon=lon, lat=lat)
+        regions = gpd.GeoDataFrame(
+            {"epoch": [START + timedelta(hours=1)] * 2},
+            geometry=[box(10, -3, 16, 3), box(2.1, -4.5, 2.9, 4.5)],
+            crs="EPSG:4326",
+        )
+        sampled = sample_field(regions, field, method="area")
+        np.testing.assert_allclose(sampled.value_valid_fraction, 1.0)
+        self.assertAlmostEqual(sampled.value[0], 13.0)
+        self.assertIn(sampled.value[1], (2.0, 3.0))
+
+    def test_antimeridian(self):
+        """Regions split at the antimeridian are centered across it."""
+        lon = np.arange(-180.0, 180.0, 0.25)
+        lat = np.arange(-89.875, 90.0, 0.25)
+        field = _field(lambda h, lon, lat: np.abs(lon) + 0 * lat, lon=lon, lat=lat)
+        regions = gpd.GeoDataFrame(
+            {"epoch": [START + timedelta(hours=1)] * 2},
+            geometry=[
+                MultiPolygon([box(177, -3, 180, 3), box(-180, -3, -177, 3)]),
+                MultiPolygon(
+                    [box(179.9, -0.1, 180, 0.1), box(-180, -0.1, -179.9, 0.1)]
+                ),
+            ],
+            crs="EPSG:4326",
+        )
+        sampled = sample_field(regions, field, method="area")
+        np.testing.assert_allclose(sampled.value, [178.5, 180.0])
+        np.testing.assert_allclose(sampled.value_valid_fraction, 1.0)
 
     def test_points(self):
         """Points (without area) take the value of their nearest cell."""

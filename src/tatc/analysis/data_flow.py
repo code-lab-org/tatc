@@ -116,6 +116,7 @@ def _empty_schedule() -> pd.DataFrame:
                 column: pd.Series([], dtype=object)
                 for column in ["satellite", "transmitter", *_ENDPOINT_COLUMNS]
             },
+            "transmitter_index": pd.Series([], dtype="int64"),
             "contact": pd.Series([], dtype="int64"),
             "cell": pd.Series([], dtype="int64"),
             "fraction": pd.Series([], dtype=float),
@@ -215,8 +216,9 @@ class _Links:
             [endpoints.index[key] for key, ok in zip(keys, known) if ok], dtype=int
         )
         satellite = frame["satellite"].map(sat_index).to_numpy(dtype=int)
+        # transmitters by their index within the satellite (names may repeat)
         transmitter = pd.factorize(
-            pd.Series(list(zip(satellite, frame["transmitter"])), dtype=object)
+            pd.Series(list(zip(satellite, frame["transmitter_index"])), dtype=object)
         )[0]
         seconds = frame["fraction"].to_numpy(dtype=float) * step.total_seconds()
         # the time left in each contact of a transmitter from each cell
@@ -416,7 +418,15 @@ def _simulate(
         return _empty_schedule(), storages
     rows, taken_rates, volumes = zip(*taken)
     schedule = links.frame.iloc[list(rows)][
-        ["satellite", "transmitter", *_ENDPOINT_COLUMNS, "contact", "cell", "fraction"]
+        [
+            "satellite",
+            "transmitter",
+            *_ENDPOINT_COLUMNS,
+            "transmitter_index",
+            "contact",
+            "cell",
+            "fraction",
+        ]
     ].reset_index(drop=True)
     schedule["rate"] = taken_rates
     schedule["capacity"] = (
@@ -470,7 +480,10 @@ class DataFlowResult:
         ground (`downlinked`), through which `ground_station` (and `relay`),
         and whether it is `lost` (generated while the storage was full). Its
         data is the volume generated up to its `end`, delivered first in,
-        first out.
+        first out. An observation made while its satellite generates no data
+        (in a cell of the grid of time in which it is inactive, see
+        `compute_generation`, or outside its period) has no data to deliver:
+        it is neither downlinked nor lost.
 
         Args:
             observations (pandas.DataFrame): The observations, each naming its
@@ -480,7 +493,8 @@ class DataFlowResult:
             pandas.DataFrame: The `ground_station`, `relay`, `downlinked`, and
                 `lost` of each observation, with the observations' index
                 (missing for the observations of other satellites, and the
-                downlink of those not delivered by the end of the analysis).
+                downlink of those not delivered by the end of the analysis or
+                made while their satellite generates no data).
         """
         n = len(observations)
         ground_station = np.full(n, None, dtype=object)
@@ -522,8 +536,8 @@ def _find_deliveries(
     """
     Finds the delivery of the data generated up to times (seconds from the
     start of the grid of time) through storage: the time (seconds, `NaN` if
-    lost or not delivered), whether it is lost, and the cell of its delivery.
-    Volumes are linear within each cell.
+    lost, not delivered, or in a cell without generation), whether it is
+    lost, and the cell of its delivery. Volumes are linear within each cell.
     """
     n_cells = len(storage.generated)
     # the cell in which the data up to each time was generated
@@ -541,7 +555,12 @@ def _find_deliveries(
     low, high = delivered[index - 1], delivered[index]
     share = np.clip((position - low) / np.where(high > low, high - low, 1), 0, 1)
     time = np.maximum((index - 1 + share) * step_s, ends)
-    done = ~lost & (position <= delivered[-1] * (1 + 1e-12))
+    # data made while the satellite generates none (inactive) is never delivered
+    done = (
+        (storage.generated[cell] > 0)
+        & ~lost
+        & (position <= delivered[-1] * (1 + 1e-12))
+    )
     return np.where(done, time, np.nan), lost, index - 1
 
 
@@ -562,10 +581,12 @@ def _get_runs(schedule: pd.DataFrame, start: datetime, step: timedelta) -> pd.Da
                 "mean_rate": pd.Series([], dtype=float),
             }
         )
-    frame = schedule.sort_values(["contact", "transmitter", "cell"], kind="stable")
+    frame = schedule.sort_values(
+        ["contact", "transmitter_index", "cell"], kind="stable"
+    )
     new_run = (
         (frame["contact"].diff() != 0)
-        | (frame["transmitter"] != frame["transmitter"].shift())
+        | (frame["transmitter_index"].diff() != 0)
         | (frame["cell"].diff() != 1)
     )
     frame = frame.assign(
@@ -659,6 +680,67 @@ def _get_utilization(
     )
 
 
+def _index_transmitters(
+    satellite: Satellite,
+) -> tuple[Satellite, dict[str, tuple[int, str]]]:
+    """
+    Gets a copy of a satellite whose transmitters are named by their index
+    (unnamed transmitters of the same band and link share a name), and the
+    index and name of each transmitter by its name in the copy.
+    """
+    indexed = satellite
+    communications = satellite.communications
+    if communications is not None and communications.transmitters:
+        indexed = satellite.model_copy(
+            update={
+                "communications": communications.model_copy(
+                    update={
+                        "transmitters": [
+                            transmitter.model_copy(update={"name": str(index)})
+                            for index, transmitter in enumerate(
+                                communications.transmitters
+                            )
+                        ]
+                    }
+                )
+            }
+        )
+    return indexed, {
+        renamed.name: (index, terminal.name)
+        for index, (renamed, terminal) in enumerate(
+            zip(_get_terminals(indexed), _get_terminals(satellite))
+        )
+    }
+
+
+def _compute_indexed_rates(
+    samples: pd.DataFrame,
+    satellites: Sequence[Satellite],
+    ground_stations: Sequence[GroundStation],
+    relays: Sequence[Relay],
+) -> pd.DataFrame:
+    """
+    Computes the rates of links (see `link_sampling.compute_link_rates`),
+    with the `transmitter_index` of each transmitter within its satellite.
+    """
+    indexed = [_index_transmitters(satellite) for satellite in satellites]
+    rates = compute_link_rates(
+        samples, [renamed for renamed, _ in indexed], ground_stations, relays
+    )
+    keys = {
+        (satellite.name, name): key
+        for satellite, (_, names) in zip(satellites, indexed)
+        for name, key in names.items()
+    }
+    found = [keys[pair] for pair in zip(rates["satellite"], rates["transmitter"])]
+    return rates.assign(
+        transmitter=pd.Series(
+            [name for _, name in found], index=rates.index, dtype=object
+        ),
+        transmitter_index=np.array([index for index, _ in found], dtype="int64"),
+    )
+
+
 def is_data_flow_modeled(satellite: Satellite) -> bool:
     """
     Checks whether the data flow of a satellite can be modeled: whether it
@@ -741,7 +823,7 @@ def analyze_data_flow(
         )
     elif len(samples):
         samples = samples[samples["satellite"].isin(names)]
-    rates = compute_link_rates(samples, modeled, ground_stations, relays)
+    rates = _compute_indexed_rates(samples, modeled, ground_stations, relays)
     generation = np.zeros((len(modeled), n_cells))
     for i, satellite in enumerate(modeled):
         generation[i] = compute_generation(satellite, start, end, step)
@@ -883,7 +965,10 @@ def compute_data_flow(
     `collect_downlinks` and `collect_relay_contacts`), at rates from link
     budgets (see `link_sampling.compute_link_rates`). Data generated while its
     storage (its resources' `storage`) is full is lost. An observation
-    reaches the ground when the data generated up to its end is delivered.
+    reaches the ground when the data generated up to its end is delivered;
+    one made while its satellite generates no data (inactive, as sampled on
+    the grid of time) has none to deliver, and is neither downlinked nor
+    lost.
 
     Links are scheduled cell by cell of the grid of time. Each transmitter
     sends over one link at a time, and each ground station and relay

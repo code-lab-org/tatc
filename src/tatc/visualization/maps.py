@@ -14,6 +14,7 @@ layers.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from typing import Any
@@ -103,28 +104,171 @@ def get_projection(
     )
 
 
+def _longitude_bounds(longitudes: np.ndarray) -> tuple[float, float]:
+    """
+    Gets the bounds (west and east, degrees) of longitudes: their range in
+    -180 to 180 degrees, or in 0 to 360 degrees (east of 180 degrees, as of
+    geometries split at the antimeridian) if less than half as wide.
+    """
+    longitudes = longitudes[np.isfinite(longitudes)]
+    # in -180 to 180 degrees (keeping 180 degrees, the edge of a split region)
+    wrapped = (longitudes + 180) % 360 - 180
+    wrapped[(wrapped == -180) & (longitudes > 0)] = 180.0
+    shifted = wrapped % 360
+    if np.ptp(shifted) < np.ptp(wrapped) / 2:
+        return float(shifted.min()), float(shifted.max())
+    return float(wrapped.min()), float(wrapped.max())
+
+
 def _bounds(extent: Any, pad: float) -> tuple[float, float, float, float]:
     """
     Gets the bounds (west, south, east, north; degrees) of an extent: given,
-    or of a geometry or the geometries of results, padded.
+    or of a geometry or the geometries of results, padded. The west is in
+    -180 to 180 degrees, and the east beyond it (beyond 180 degrees if the
+    extent crosses the antimeridian), by at most 360 degrees (all
+    longitudes, from -180 to 180 degrees).
     """
     if isinstance(extent, (gpd.GeoDataFrame, gpd.GeoSeries)):
-        bounds = _geographic(extent).total_bounds
+        extent = _geographic(extent)
+        geometries = extent.geometry if isinstance(extent, gpd.GeoDataFrame) else extent
+        coordinates = shapely.get_coordinates(geometries.to_numpy())
     elif isinstance(extent, BaseGeometry):
-        bounds = extent.bounds
+        coordinates = shapely.get_coordinates(extent)
     else:
+        coordinates = None
         bounds = tuple(extent)
         if len(bounds) != 4:
             raise ValueError(
                 f"extent needs 4 bounds (west, south, east, north), not {extent}"
             )
+    if coordinates is not None:
+        coordinates = coordinates[np.isfinite(coordinates).all(axis=1)]
+        if not len(coordinates):
+            raise ValueError("the extent has no geometries")
+        west, east = _longitude_bounds(coordinates[:, 0])
+        bounds = (west, coordinates[:, 1].min(), east, coordinates[:, 1].max())
     west, south, east, north = (float(value) for value in bounds)
-    return (
-        max(west - pad, -180.0),
-        max(south - pad, -90.0),
-        min(east + pad, 180.0),
-        min(north + pad, 90.0),
+    # a west beyond the east crosses the antimeridian
+    span = east - west if east >= west else (east - west) % 360
+    span += 2 * pad
+    if span >= 360:
+        west, east = -180.0, 180.0
+    else:
+        west = (west - pad + 180) % 360 - 180
+        east = west + span
+    return west, max(south - pad, -90.0), east, min(north + pad, 90.0)
+
+
+def _get_center(
+    extent: Any, projection: str, center: tuple[float, float] | None
+) -> tuple[float, float] | None:
+    """
+    Gets the center of a map in a projection given by name: the given
+    center, or, if None, the middle of an extent across the antimeridian
+    (but for polar maps), or else None (the prime meridian).
+    """
+    if center is not None or extent is None:
+        return center
+    if projection in ("north_polar", "south_polar"):
+        return None
+    west, _, east, _ = _bounds(extent, 0.0)
+    if east > 180 and east - west < 360:
+        middle = (west + east) / 2
+        return ((middle + 180) % 360 - 180, 0.0)
+    return None
+
+
+def _central_longitude(projection: Any) -> float:
+    """Gets the longitude (degrees) of the center of a map projection."""
+    longitude, _ = (
+        _crs()
+        .PlateCarree()
+        .transform_point(
+            np.mean(projection.x_limits), np.mean(projection.y_limits), projection
+        )
     )
+    return float(longitude) if np.isfinite(longitude) else 0.0
+
+
+def _limit_latitudes(ax: Any, south: float, north: float) -> None:
+    """Limits map axes of all longitudes to latitudes (degrees), if bounded."""
+    if south <= -90 and north >= 90:
+        return
+    longitude = _central_longitude(ax.projection)
+    xy = ax.projection.transform_points(
+        _crs().PlateCarree(),
+        np.array([longitude, longitude]),
+        np.array([south, north]),
+    )
+    low, high = ax.get_ylim()
+    if np.isfinite(xy[:, 1]).all() and xy[0, 1] < xy[1, 1]:
+        ax.set_ylim(max(low, xy[0, 1]), min(high, xy[1, 1]))
+
+
+def _set_polar_extent(ax: Any, south: float, north: float) -> None:
+    """
+    Sets the extent of polar map axes to all longitudes between latitudes
+    (degrees): around the pole, to the latitude farthest from it.
+    """
+    ccrs = _crs()
+    latitude = south if isinstance(ax.projection, ccrs.NorthPolarStereo) else north
+    longitudes = np.linspace(-180.0, 180.0, 361)
+    xy = ax.projection.transform_points(
+        ccrs.PlateCarree(), longitudes, np.full(len(longitudes), latitude)
+    )
+    xy = xy[np.isfinite(xy[:, :2]).all(axis=1)]
+    if len(xy) == 0 or np.ptp(xy[:, 0]) <= 0 or np.ptp(xy[:, 1]) <= 0:
+        ax.set_global()
+        return
+    ax.set_xlim(xy[:, 0].min(), xy[:, 0].max())
+    ax.set_ylim(xy[:, 1].min(), xy[:, 1].max())
+
+
+def _set_extent(
+    ax: Any, bounds: tuple[float, float, float, float], pad: float = 0.0
+) -> None:
+    """
+    Sets the extent of map axes to bounds (west, south, east, north;
+    degrees, as of `_bounds`, padded by a margin): all longitudes (relative
+    to the center of the map) between latitudes, or a region, in longitudes
+    relative to its middle if it crosses the antimeridian. A region across
+    the edge of a map (other than a polar one) is shown with all longitudes,
+    with a warning, and the margin of a region within it is cut at its edge.
+    """
+    ccrs = _crs()
+    west, south, east, north = bounds
+    polar = _is_polar(ax.projection)
+    if east - west < 360 and not polar:
+        # the region (without its margin) in longitudes relative to the center
+        center = _central_longitude(ax.projection)
+        start = (west + pad - center + 180) % 360 - 180
+        end = start + east - west - 2 * pad
+        if end > 180 + 1e-6:
+            warnings.warn(
+                f"the extent ({west + pad:g} to {east - pad:g} degrees east) "
+                f"crosses the edge of the map (centered at {center:g} degrees "
+                "east), so the map spans all longitudes (see center)",
+                stacklevel=3,
+            )
+            west, east = -180.0, 180.0
+        else:
+            start, end = max(start - pad, -180.0), min(end + pad, 180.0)
+            west = (center + start + 180) % 360 - 180
+            east = west + end - start
+    if east - west >= 360:
+        if polar:
+            _set_polar_extent(ax, south, north)
+        else:
+            ax.set_global()
+            _limit_latitudes(ax, south, north)
+    elif east > 180:
+        middle = (west + east) / 2
+        ax.set_extent(
+            (west - middle, east - middle, south, north),
+            crs=ccrs.PlateCarree(central_longitude=middle),
+        )
+    else:
+        ax.set_extent((west, east, south, north), crs=ccrs.PlateCarree())
 
 
 def create_map(
@@ -161,12 +305,23 @@ def create_map(
             degrees, as of `total_bounds`), those of a geometry or of the
             geometries of results (such as a region or targets, in longitude
             and latitude or in a projected coordinate system), or `None`
-            for the globe (or the hemisphere of a polar map).
+            for the globe (or the hemisphere of a polar map). Bounds across
+            the antimeridian have an east beyond 180 degrees (such as 170 to
+            190) or a west beyond the east (such as 170 to -170); bounds
+            spanning 360 degrees (such as -180 to 180, or 0 to 360) are all
+            longitudes, around the center of the map, between the south and
+            north. Geometries split at the antimeridian are framed across it
+            (in 0 to 360 degrees, if less than half as wide as in -180 to
+            180 degrees). An extent across the edge of the map (such as across
+            the antimeridian, of a map centered on the prime meridian) spans
+            all longitudes, with a warning; the margin of one within it is
+            cut at its edge.
         projection (str | cartopy.crs.Projection): The projection, by name
             (see `get_projection`) or as given.
         center (tuple[float, float] | None): The longitude and latitude
             (degrees) of the center of a projection given by name, or `None`
-            for the prime meridian.
+            for the prime meridian (or, but for polar maps, the middle of an
+            extent across the antimeridian).
         pad (float): The margin (degrees) around the bounds of the extent.
         coastlines (bool): `True` to draw the coastlines.
         land (bool): `True` to fill the land with a light color.
@@ -183,9 +338,12 @@ def create_map(
         cartopy.mpl.geoaxes.GeoAxes: the map axes
     """
     ccrs = _crs()
+    bounds = None if extent is None else _bounds(extent, pad)
     if ax is None:
         if isinstance(projection, str):
-            projection = get_projection(projection, center)
+            projection = get_projection(
+                projection, _get_center(extent, projection, center)
+            )
         plt = _pyplot()
         _, ax = plt.subplots(
             figsize=figsize,
@@ -197,14 +355,11 @@ def create_map(
     if extent is None and _is_polar(ax.projection):
         # the hemisphere of a polar map
         north = isinstance(ax.projection, ccrs.NorthPolarStereo)
-        ax.set_extent(
-            (-180, 180, 0, 90) if north else (-180, 180, -90, 0), ccrs.PlateCarree()
-        )
+        _set_polar_extent(ax, *((0.0, 90.0) if north else (-90.0, 0.0)))
     elif extent is None:
         ax.set_global()
     else:
-        west, south, east, north = _bounds(extent, pad)
-        ax.set_extent((west, east, south, north), crs=ccrs.PlateCarree())
+        _set_extent(ax, bounds, pad)
     if land or borders or states:
         # pylint: disable-next=import-outside-toplevel
         import cartopy.feature as cfeature

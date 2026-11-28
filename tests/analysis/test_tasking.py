@@ -156,6 +156,55 @@ class TestOpportunities(unittest.TestCase):
         self.assertTrue(
             (imaged["start"].to_numpy() == expected["start"].to_numpy()).all()
         )
+        # None images with each satellite's first instrument that is not a
+        # sounder, and skips satellites with only sounders
+        skipped = collect_imaging_opportunities(
+            satellite, _requests(), START, end, instrument_index=None
+        )
+        self.assertTrue(
+            (skipped["start"].to_numpy() == imaged["start"].to_numpy()).all()
+        )
+        only = SATELLITE.model_copy(update={"name": "only", "instruments": [sounder]})
+        self.assertEqual(
+            len(
+                collect_imaging_opportunities(
+                    only, _requests(), START, end, instrument_index=None
+                )
+            ),
+            0,
+        )
+        plan = schedule_tasks(
+            [satellite, only],
+            _requests(),
+            START,
+            end,
+            Agility(max_rate=1),
+            dwell=timedelta(seconds=10),
+            instrument_index=None,
+        )
+        self.assertGreater(len(plan.observations), 0)
+        self.assertEqual(set(plan.observations["satellite"]), {SATELLITE.name})
+        self.assertEqual(set(plan.observations["instrument"]), {IMAGER.name})
+        self.assertEqual(set(plan.attitudes), {SATELLITE.name, "only"})
+
+    def test_no_requests(self):
+        """
+        Tests that no requests have no opportunities and an empty plan.
+        """
+        none = gpd.GeoDataFrame(geometry=gpd.GeoSeries([], crs="EPSG:4326"))
+        end = START + timedelta(hours=6)
+        opportunities = collect_imaging_opportunities(SATELLITE, none, START, end)
+        self.assertEqual(len(opportunities), 0)
+        plan = schedule_tasks(
+            SATELLITE,
+            none,
+            START,
+            end,
+            Agility(max_rate=1),
+            dwell=timedelta(seconds=10),
+        )
+        self.assertEqual(len(plan.observations), 0)
+        self.assertEqual(len(plan.unscheduled), 0)
 
 
 class TestPointing(unittest.TestCase):

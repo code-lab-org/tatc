@@ -80,6 +80,88 @@ class TestCreateMap(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "4 bounds"):
             _map(extent=(0, 1, 2))
 
+    def test_all_longitudes_around_center(self):
+        points = gpd.GeoSeries(
+            [shapely.Point(x, y) for x in range(-180, 181, 30) for y in (-60, 60)],
+            crs="EPSG:4326",
+        )
+        for projection in ("plate_carree", "robinson"):
+            for center in ((180, 0), (170, 0), (90, 0), (10, 0), (-170, 0)):
+                globe = _map(projection=projection, center=center)
+                for extent in ((-180, -60, 180, 60), (0, -60, 360, 60), points):
+                    with self.subTest(projection=projection, center=center):
+                        ax = _map(extent=extent, projection=projection, center=center)
+                        # the width of the globe, not a strip
+                        np.testing.assert_allclose(ax.get_xlim(), globe.get_xlim())
+                        _, _, south, north = ax.get_extent(ccrs.PlateCarree())
+                        np.testing.assert_allclose((south, north), (-60, 60), atol=1e-3)
+                plt.close("all")
+        # given map axes (as of plot_statistic_map)
+        _, ax = plt.subplots(subplot_kw={"projection": ccrs.Robinson(180)})
+        create_map((-180, -60, 180, 60), ax=ax, coastlines=False)
+        self.assertGreater(np.ptp(ax.get_xlim()), 3e7)
+        # polar maps, around the pole
+        for center in (None, (180, 0), (90, 0), (-170, 0)):
+            for extent in (None, (-180, 60, 180, 90)):
+                ax = _map(extent=extent, projection="north_polar", center=center)
+                west, east = ax.get_xlim()
+                self.assertGreater(east - west, 1e6)
+                np.testing.assert_allclose(west, -east)
+                np.testing.assert_allclose(ax.get_ylim(), ax.get_xlim())
+
+    def test_extents_across_antimeridian(self):
+        split = shapely.MultiPolygon(
+            [shapely.box(170, -10, 180, 10), shapely.box(-180, -10, -170, 10)]
+        )
+        extents = (
+            (170, -10, 190, 10),
+            (170, -10, -170, 10),
+            (-190, -10, -170, 10),
+            split,
+            gpd.GeoSeries([split], crs="EPSG:4326"),
+            gpd.GeoDataFrame(geometry=[split], crs="EPSG:4326").to_crs("EPSG:3832"),
+        )
+        for projection in ("plate_carree", "robinson"):
+            for center in (None, (180, 0)):
+                for extent in extents:
+                    with self.subTest(
+                        projection=projection, center=center, extent=extent
+                    ):
+                        ax = _map(extent=extent, projection=projection, center=center)
+                        # centered on the region, and framing it
+                        np.testing.assert_allclose(
+                            ax.get_extent(ccrs.PlateCarree(180)),
+                            (-10, 10, -10, 10),
+                            atol=1e-3,
+                        )
+                plt.close("all")
+        # with a margin across the antimeridian
+        ax = _map(extent=split, pad=5)
+        np.testing.assert_allclose(
+            ax.get_extent(ccrs.PlateCarree(180)), (-15, 15, -15, 15), atol=1e-6
+        )
+        # a margin across the edge of the map is cut at its edge
+        ax = _map(extent=shapely.box(170, 0, 180, 10), pad=5)
+        np.testing.assert_allclose(
+            ax.get_extent(ccrs.PlateCarree()), (165, 180, -5, 15), atol=1e-6
+        )
+        # a polar map across the antimeridian
+        ax = _map(extent=(170, 60, 190, 80), projection="north_polar")
+        west, east, south, north = ax.get_extent(ccrs.PlateCarree(180))
+        self.assertTrue(west <= -10 and east >= 10 and south <= 60 and north >= 80)
+        self.assertLess(east - west, 90)
+
+    def test_extent_across_edge_of_map(self):
+        for projection in ("plate_carree", "robinson"):
+            globe = _map(projection=projection)
+            with self.assertWarnsRegex(UserWarning, "edge of the map"):
+                ax = _map(
+                    extent=(170, -10, 190, 10), projection=projection, center=(0, 0)
+                )
+            np.testing.assert_allclose(ax.get_xlim(), globe.get_xlim())
+            _, _, south, north = ax.get_extent(ccrs.PlateCarree())
+            np.testing.assert_allclose((south, north), (-10, 10), atol=1e-3)
+
     def test_given_axes(self):
         _, ax = plt.subplots(subplot_kw={"projection": ccrs.Robinson()})
         self.assertIs(create_map(ax=ax, coastlines=False, title="Map"), ax)
