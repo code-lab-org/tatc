@@ -10,10 +10,24 @@
 The Tradespace Analysis Toolkit for Constellations (TAT-C) provides low-level
 data structures and functions for systems engineering analysis and design of
 Earth-observing space missions suitable for pre-Phase A concept studies.
+It models observing systems, from one satellite to architectures of platforms
+of every kind, analyzes what they observe and how quickly their data arrive,
+and searches trade spaces of mission designs.
 
 Documentation: [https://tatc.readthedocs.io](https://tatc.readthedocs.io)
 
 Repository: [https://github.com/code-lab-org/tatc](https://github.com/code-lab-org/tatc)
+
+## Capabilities
+
+ * **Observing systems**: satellites in circular, sun-synchronous, repeat ground track, geosynchronous, Molniya, Tundra, Keplerian, and two-line element orbits, alone or in Walker, train, and other constellations; pointed and conical instruments (such as scanners, pushbrooms, and radars), limb sounders, and radio occultation receivers; aircraft on trajectories, surface platforms, and ground-based radars; and the ground stations and relay satellites that receive their data.
+ * **Coverage and sampling**: observations of points, regions, and moving features; ground tracks and swaths; revisit and coverage metrics; coincident observations across platforms; limb soundings, radio occultations, and satellite-to-satellite views; the dilution of precision of navigation constellations; and the sample sizes and quality of observations.
+ * **Latency and data flow**: the latencies of observations through contacts with ground stations and relays, or through the flow of data with radio link budgets, onboard storage, and shared antennas; responses to events and the tasking of agile spacecraft.
+ * **Observing system simulation experiments (OSSEs)**: sampling nature runs on regular, curvilinear, and unstructured grids over the footprints of observations and at vertical levels, simulated observation errors, the features of a nature run, the sufficiency of sampling, and export of observations to CF-netCDF and JEDI IODA files.
+ * **Spacecraft sizing**: the density of the thermosphere, orbit lifetime and decay, delta-v and propellant budgets, and spacecraft sized for their orbits and lives.
+ * **Trade studies**: design spaces evaluated under uncertainty, with simulated failures and staged deployments, cost and its risk, Pareto fronts, sensitivity and variance attribution, scenarios, utility, and searches with optimizers.
+ * **Catalog**: ready-to-use instruments of operational missions and baseline systems (satellite programs, ground and relay networks, radar and surface networks, and navigation constellations) with sourced values, validated against reference data under a published standard.
+ * **Visualization**: maps, gridded layers, distributions, and animations of analysis results.
 
 ## Installation
 
@@ -32,7 +46,8 @@ pip install -e .
 Note: the following optional dependencies are available with bracket notation: 
  * `pip install -e ".[dev]"`: for development (unit testing, coverage, and linting)
  * `pip install -e ".[docs]"`: for generating documentation
- * `pip install -e ".[examples]"`: for running optional examples
+ * `pip install -e ".[examples]"`: for running optional examples (includes `visualization`)
+ * `pip install -e ".[visualization]"`: for plotting analysis results with `tatc.visualization` (matplotlib and cartopy)
  * `pip install -e ".[osse]"`: for running optional observing system simulation experiment (OSSE) examples
  * `pip install -e ".[preprocess]"`: for preprocessing functions (e.g., terrain masks)
  * `pip install -e ".[airborne]"`: for planning flights and modeling sensors with [HyPlan](https://github.com/ryanpavlick/hyplan), whose outputs the airborne preprocessing functions read (these functions do not require HyPlan)
@@ -121,10 +136,12 @@ Office (ESTO) Advanced Information Systems Technology (AIST) program.
 Financial support is acknowledged under NASA grant numbers: NNX17AE06G, 
 80NSSC17K0586, 80NSSC20K1118, 80NSSC21K1515, 80NSSC22K1705, 80NSSC24K0575, 
 80NSSC24K0921; NASA Jet Propulsion Laboratory subcontracts: 1689594, 1686623, 
-1704657, 1705655; Texas A \& M University subaward M2403907.
+1704657, 1705655, 1725054; Texas A \& M University subaward M2403907.
 
 Current Project Team
  * PI: Paul T. Grogan <paul.grogan@asu.edu>
+ * Naeun Kim
+ * Negin Esmaeili
 
 Project Alumni
  * I. Josue Tapia-Tamayo
