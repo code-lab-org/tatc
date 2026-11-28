@@ -31,6 +31,7 @@ Added:
  - Example notebook `VisualizeResults`: the ground tracks, revisits, local times, a field within the swaths, and an animation of NOAA-20 and NOAA-21, and the radio occultations of COSMIC-2, drawn with `tatc.visualization`.
 
 Changed:
+ - Example notebooks `ComputeCoverage`, `ComputeLatency`, `CollectOrbitGroundTrack`, `UseInstrumentCatalog`, `CollectRadarTrack`, `CollectSurfaceTrack`, `ComputeDOP`, `CombineObservingPlatforms`, `CollectRO`, and `CollectLimb` draw their maps and animations with `tatc.visualization`.
  - The satellite of a catalog sounding's `to_satellite` carries its sounder rather than TAT-C's default instrument, and `LimbScan.collect_observations` and `Occultation.collect_observations` analyze satellites that carry it in place of their instruments (with the same results).
  - `SatelliteSystem.build` and `get_payload_references` include limb sounders and occultation receivers in the cataloged payloads of satellites: Aura carries MLS, TIMED SABER, Metop-B and -C GRAS (after their other instruments), and COSMIC-2 TGRS rather than TAT-C's default instrument, with their resources.
  - Analyses of views of targets (such as `collect_observations` and `collect_ground_track`) raise for an `instrument_index` of a sounder, and skip sounders for `instrument_index=None`. `collect_orbit_track` includes sounders, without a swath width (`NaN`).
