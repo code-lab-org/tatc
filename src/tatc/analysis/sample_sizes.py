@@ -139,7 +139,9 @@ def compute_sample_sizes(
     `collect_footprint_observations`) and of features (see
     `collect_feature_observations`), whose target is the centroid of the
     viewed part, each at its time (see `epoch` or `time`) and elevation (its
-    z-coordinate, as of the footprints that viewed a feature, or zero).
+    z-coordinate, as of the footprints that viewed a feature, or zero). The
+    target of a limb sounder's scan is its representative tangent point (its
+    `position`, see `collect_limb_soundings`).
 
     With `instrument`, the samples are those of another instrument at the
     same observations, as of a sensor whose pixels differ from the swath
@@ -183,6 +185,18 @@ def compute_sample_sizes(
             _get_footprint_elevations(geometry),
         )
     )
+    if "position" in observations.columns:
+        # a limb scan's target is its representative tangent point (its
+        # `position`), not its sampled points (its geometry)
+        positions = observations["position"].to_numpy()
+        is_position = np.array(
+            [isinstance(value, shapely.Point) for value in positions], dtype=bool
+        )
+        if is_position.any():
+            chosen = list(positions[is_position])
+            longitude[is_position] = shapely.get_x(chosen)
+            latitude[is_position] = shapely.get_y(chosen)
+            elevation[is_position] = np.nan_to_num(shapely.get_z(chosen))
     keys = _get_platforms(observations)
     _check_platform_lookup(lookup, keys)
     names = _get_instruments(observations)

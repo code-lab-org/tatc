@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from ..utils.geometry import _hash_geometries
-from .check import _get_observation_times
+from .check import _check_time_window, _get_observation_times
 from .coverage_metrics import _get_targets
 
 RESPONSE_COLUMNS = ("first_look", "response", "looks", "delivered", "delivery")
@@ -201,7 +201,8 @@ def _get_wait_statistics(
 
     statistics = {"response": mean, "max": float(points[-1]), "answered": answered}
     for q in quantiles:
-        target = q * answered
+        # rounding can leave the cumulative waits just short of all answered
+        target = min(q * answered, values[-1])
         j = int(np.searchsorted(values, target, side="left"))
         if j == 0:
             statistics[f"q{q}"] = float(points[0])
@@ -251,7 +252,9 @@ def compute_response_statistics(
             `delivered`, their `downlinked` times (see `compute_latencies`).
         start (datetime.datetime): The start of the period of onsets.
         end (datetime.datetime): The end of the period of onsets.
-        quantiles (Sequence[float]): The quantiles of the waits.
+        quantiles (Sequence[float]): The quantiles of the waits (from 0 to
+            1), each in a column named by its percentage (`response p50`,
+            `response p99.5`, ...).
         deadline (datetime.timedelta | None): A deadline, for the fraction of
             all onsets answered within it (`within_deadline`), or `None`.
         delivered (bool): `True` for the waits for the delivery of data,
@@ -271,9 +274,17 @@ def compute_response_statistics(
             `within_deadline`
 
     Raises:
-        ValueError: If the period is empty, or `delivered` observations have
-            no `downlinked` column.
+        ValueError: If the period is empty or its times are not
+            timezone-aware, a quantile is not from 0 to 1 or is repeated, or
+            `delivered` observations have no `downlinked` column.
     """
+    names = [f"response p{100 * q:g}" for q in quantiles]
+    if any(not 0 <= q <= 1 for q in quantiles):
+        raise ValueError(f"the quantiles must be from 0 to 1, not {list(quantiles)}")
+    if len(set(names)) < len(names):
+        raise ValueError(f"the quantiles must be distinct, not {list(quantiles)}")
+    _check_time_window(start, end)
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
     length = (end - start).total_seconds()
     if length <= 0:
         raise ValueError("the period must end after it starts")
@@ -281,12 +292,10 @@ def compute_response_statistics(
         raise ValueError("delivered responses require downlinked times")
     result = _get_targets(observations, targets)
     times = _get_observation_times(observations, time_column)
-    seconds = np.asarray((times - pd.Timestamp(start)).dt.total_seconds(), dtype=float)
+    seconds = np.asarray((times - start).dt.total_seconds(), dtype=float)
     if delivered:
         downlinked = _get_times(observations["downlinked"])
-        answers = np.asarray(
-            (downlinked - pd.Timestamp(start)).dt.total_seconds(), dtype=float
-        )
+        answers = np.asarray((downlinked - start).dt.total_seconds(), dtype=float)
         answers = np.where(np.isnan(answers), np.inf, answers)
     else:
         answers = seconds
@@ -311,8 +320,8 @@ def compute_response_statistics(
         "responded": column("answered"),
         "response": pd.to_timedelta(column("response"), unit="s"),
         **{
-            f"response p{round(100 * q)}": pd.to_timedelta(column(f"q{q}"), unit="s")
-            for q in quantiles
+            name: pd.to_timedelta(column(f"q{q}"), unit="s")
+            for name, q in zip(names, quantiles)
         },
         "max_response": pd.to_timedelta(column("max"), unit="s"),
     }

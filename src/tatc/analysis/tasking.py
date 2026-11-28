@@ -38,7 +38,7 @@ from ..schemas.space.base_constellation import BaseConstellation
 from ..schemas.surface.point import Point
 from ..utils.geometry import _hash_geometries
 from ..utils.projection import compute_view_angles
-from .check import _get_instrument_indices
+from .check import _check_time_window, _get_instrument_indices
 from .point_sampling import collect_observations
 
 _ENVELOPE_FIELDS = (
@@ -142,7 +142,14 @@ def collect_imaging_opportunities(
         geopandas.GeoDataFrame: a row per opportunity (see
             `OPPORTUNITY_COLUMNS`), with the label of its request (the index
             of the requests), in order of start
+
+    Raises:
+        ValueError: If the times of the period are not timezone-aware, or
+            the labels of the requests are not unique.
     """
+    _check_time_window(start, end)
+    if not requests.index.is_unique:
+        raise ValueError("the labels of the requests (their index) must be unique")
     first, last = _get_window(requests, start, end)
     hashes = pd.Series(_hash_geometries(requests.geometry), index=requests.index)
     places = requests.geometry[~hashes.duplicated().to_numpy()]
@@ -351,26 +358,34 @@ def _get_agility(agility: Agility | Mapping[str, Agility], name: str) -> Agility
 def _get_order(requests: gpd.GeoDataFrame) -> list:
     """
     Gets the labels of requests in the order in which to schedule them: by
-    priority (highest first), then by expiry (earliest first, then those
-    that do not expire), then by onset (earliest first).
+    priority (highest first, 1 if missing), then by expiry (earliest first,
+    then those that do not expire), then by onset (earliest first, from those
+    without one, which may be imaged from the start of the period).
     """
     never = pd.Timestamp.max.tz_localize("UTC")
+    always = pd.Timestamp.min.tz_localize("UTC")
     keys = pd.DataFrame(
         {
             "priority": (
-                -pd.to_numeric(requests["priority"]).to_numpy()
+                -pd.to_numeric(requests["priority"]).fillna(1).to_numpy()
                 if "priority" in requests.columns
                 else np.zeros(len(requests))
             ),
             "expires": (
-                pd.to_datetime(requests["expires"], utc=True).fillna(never).array
+                pd.to_datetime(requests["expires"], utc=True)
+                .astype("datetime64[ns, UTC]")
+                .fillna(never)
+                .array
                 if "expires" in requests.columns
                 else [never] * len(requests)
             ),
             "onset": (
-                pd.to_datetime(requests["onset"], utc=True).fillna(never).array
+                pd.to_datetime(requests["onset"], utc=True)
+                .astype("datetime64[ns, UTC]")
+                .fillna(always)
+                .array
                 if "onset" in requests.columns
-                else [never] * len(requests)
+                else [always] * len(requests)
             ),
             "position": np.arange(len(requests)),
         },
@@ -412,6 +427,9 @@ def _fit(
             if later <= time:
                 break
             time = later
+        else:
+            # the slew to the target did not settle: no time leaves room for it
+            continue
         finish = time + pd.Timedelta(dwell)
         if finish > opportunity.end:
             continue
@@ -494,8 +512,9 @@ def schedule_tasks(
         TaskingPlan: the plan
 
     Raises:
-        ValueError: If the dwell time is not positive, or a satellite has no
-            agility.
+        ValueError: If the dwell time is not positive, the times of the
+            period are not timezone-aware, the labels of the requests are not
+            unique, or a satellite has no agility.
     """
     if dwell <= timedelta(0):
         raise ValueError(f"the dwell time must be positive, not {dwell}")
@@ -525,38 +544,45 @@ def schedule_tasks(
     by_request = opportunities.groupby("request", sort=False).groups
     scheduled = []
     for request in _get_order(requests):
+        # the earliest time at which the request's image fits any satellite's
+        # timeline, of its opportunities (in order of start, none of which
+        # can image it before it starts)
+        best: tuple[Any, int, pd.Timestamp] | None = None
         for index in by_request.get(request, []):
             opportunity = opportunities.loc[index]
+            if best is not None and opportunity["start"] >= best[2]:
+                break
             name = opportunity["satellite"]
-            satellite = by_name[name]
-            pointing = pointing_of(index)
             fitted = _fit(
                 timelines[name],
                 opportunity,
-                pointing,
+                pointing_of(index),
                 _get_agility(agility, name),
                 dwell,
                 period_start,
-                satellite.instruments[instrument_index].field_of_regard / 2,
+                by_name[name].instruments[instrument_index].field_of_regard / 2,
             )
-            if fitted is None:
-                continue
-            position, time = fitted
-            finish = time + pd.Timedelta(dwell)
-            timelines[name].insert(
-                position,
-                _Image(
-                    request,
-                    name,
-                    index,
-                    time,
-                    finish,
-                    pointing.direction(time),
-                    pointing.direction(finish),
-                ),
-            )
-            scheduled.append(request)
-            break
+            if fitted is not None and (best is None or fitted[1] < best[2]):
+                best = (index, *fitted)
+        if best is None:
+            continue
+        index, position, time = best
+        name = opportunities.loc[index, "satellite"]
+        pointing = pointing_of(index)
+        finish = time + pd.Timedelta(dwell)
+        timelines[name].insert(
+            position,
+            _Image(
+                request,
+                name,
+                index,
+                time,
+                finish,
+                pointing.direction(time),
+                pointing.direction(finish),
+            ),
+        )
+        scheduled.append(request)
     observations = _get_observations(
         timelines, opportunities, pointings, by_name, agility, instrument_index
     )

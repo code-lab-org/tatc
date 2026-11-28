@@ -157,14 +157,65 @@ class TestResponseStatistics(unittest.TestCase):
             ).columns,
         )
 
+    def test_quantile_of_all(self):
+        """
+        Tests that the quantile 1 is the longest wait, although rounding can
+        leave the cumulative waits just short of all answered.
+        """
+        rng = np.random.default_rng(0)
+        for _ in range(50):
+            hours = np.sort(rng.uniform(0, 10, rng.integers(2, 8)))
+            statistics = compute_response_statistics(
+                _observations({PLACE: [(hour, None) for hour in hours]}),
+                START,
+                END,
+                quantiles=(0.5, 1.0),
+            ).iloc[0]
+            self.assertAlmostEqual(
+                statistics["response p100"] / timedelta(seconds=1),
+                statistics.max_response / timedelta(seconds=1),
+                places=3,
+            )
+
+    def test_quantile_names(self):
+        """
+        Tests that the columns of quantiles are named by their percentages,
+        without rounding them together.
+        """
+        statistics = compute_response_statistics(
+            _observations({PLACE: self.LOOKS}),
+            START,
+            END,
+            quantiles=(0.5, 0.995, 1.0),
+        )
+        for name in ("response p50", "response p99.5", "response p100"):
+            self.assertIn(name, statistics.columns)
+
+    def test_times_without_time_zones(self):
+        """
+        Tests that a period without time zones raises an error, as of other
+        analyses.
+        """
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            compute_response_statistics(
+                _observations({PLACE: self.LOOKS}),
+                START.replace(tzinfo=None),
+                END.replace(tzinfo=None),
+            )
+
     def test_invalid(self):
         """
-        Tests that empty periods and deliveries without downlinks raise
-        errors.
+        Tests that empty periods, quantiles that are out of range or
+        repeated, and deliveries without downlinks raise errors.
         """
         observations = _observations({PLACE: self.LOOKS})
         with self.assertRaises(ValueError):
             compute_response_statistics(observations, END, START)
+        for quantiles in ((0.5, 1.5), (-0.1,), (0.5, 0.5)):
+            with self.assertRaises(ValueError):
+                compute_response_statistics(
+                    observations, START, END, quantiles=quantiles
+                )
         with self.assertRaises(ValueError):
             compute_response_statistics(
                 observations.drop(columns="downlinked"), START, END, delivered=True

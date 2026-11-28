@@ -180,6 +180,25 @@ class TestObservationQuality(unittest.TestCase):
         self.assertTrue((quality.platform_range > 1000e3).all())
         self.assertTrue(quality.noise_scale.isna().all())
 
+    def test_limb_range_to_tangent_point(self):
+        """
+        The slant range of a limb scan is to its representative tangent point
+        (its `position`), not to its sampled points.
+        """
+        observations = collect_limb_observations(
+            self.satellite,
+            [START + timedelta(minutes=m) for m in range(3)],
+            scan_azimuth=0,
+            scan_elevations=[10e3, 50e3, 90e3],
+            scan_duration=timedelta(seconds=20),
+        )
+        quality = compute_observation_quality(observations, self.satellite)
+        points = observations.drop(columns="position").set_geometry(
+            gpd.GeoSeries(observations["position"], crs="EPSG:4326")
+        )
+        expected = compute_observation_quality(points, self.satellite)
+        np.testing.assert_allclose(quality.platform_range, expected.platform_range)
+
     def test_empty(self):
         """Empty observations get empty quality columns."""
         observations = collect_observations(

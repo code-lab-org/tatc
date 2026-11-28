@@ -17,6 +17,7 @@ from shapely.geometry import box
 
 from tatc.analysis import (
     collect_limb_soundings,
+    collect_observations,
     collect_occultations,
     collect_sounding_observations,
 )
@@ -145,6 +146,36 @@ class TestLimbSoundingObservations(unittest.TestCase):
             collect_sounding_observations(
                 point, self.satellite, START, self.end, radius=0
             )
+
+    def test_subclasses_of_sounders(self):
+        """
+        Test that a subclass of a sounder is a sounder: its soundings are
+        observations, and analyses of views of targets skip it.
+        """
+
+        class _Sounder(LimbSounder):
+            """A subclass of a limb sounder."""
+
+        sounder = _Sounder(**self.satellite.instruments[1].model_dump())
+        satellite = self.satellite.model_copy(
+            update={"instruments": [self.satellite.instruments[0], sounder]}
+        )
+        point = self.soundings.position.iloc[5]
+        expected = collect_sounding_observations(
+            point, self.satellite, START, self.end, radius=50e3
+        )
+        observed = collect_sounding_observations(
+            point, satellite, START, self.end, radius=50e3
+        )
+        self.assertEqual(len(observed), len(expected))
+        self.assertGreater(len(observed), 0)
+        ground = ShapelyPoint(point.x, point.y)
+        self.assertEqual(
+            len(collect_observations(ground, satellite, START, self.end, None)),
+            len(collect_observations(ground, self.satellite, START, self.end, None)),
+        )
+        with self.assertRaisesRegex(ValueError, "collect_limb_soundings"):
+            collect_observations(ground, satellite, START, self.end, 1)
 
     def test_analysis_of_observations(self):
         """
