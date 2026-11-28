@@ -9,6 +9,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 from pydantic import ValidationError
@@ -308,29 +309,25 @@ class TestImportTimeFallback(unittest.TestCase):
         Test that if the packaged resources/defaults.yml is missing (e.g.
         the packaging regression this module was patched to fix),
         get_rc() still succeeds by falling back to hard-coded defaults,
-        and now logs a warning rather than failing silently.
+        and now logs a warning rather than failing silently. The packaged
+        file stays in place: removing it would break tests that load it
+        concurrently (in other processes, as with pytest-xdist).
         """
-        resources_path = (
-            Path(tatc_config.__file__).parent / "resources" / "defaults.yml"
-        )
-        backup_dir = Path(tempfile.mkdtemp())
-        backup_path = backup_dir / "defaults.yml"
-        shutil.copy2(resources_path, backup_path)
-        # get_rc() is cached, so force it to reload from disk within this
-        # test, and again afterward to pick the real file back up. This
-        # only busts the cache, it does not touch class/module identity,
-        # so it's safe regardless of test execution order.
+        # get_rc() is cached, so force it to reload within this test, and
+        # again afterward to pick the real file back up. This only busts the
+        # cache, it does not touch class/module identity, so it's safe
+        # regardless of test execution order.
         tatc_config.reset_rc()
-        try:
-            resources_path.unlink()
-            with self.assertLogs("tatc.config", level="WARNING") as ctx:
-                rc = tatc_config.get_rc()
-            self.assertTrue(any("hard-coded" in message for message in ctx.output))
-            self.assertEqual(rc, RuntimeConfiguration())
-        finally:
-            shutil.copy2(backup_path, resources_path)
-            shutil.rmtree(backup_dir, ignore_errors=True)
-            tatc_config.reset_rc()
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "defaults.yml"
+            try:
+                with mock.patch.object(tatc_config, "_DEFAULTS_PATH", missing):
+                    with self.assertLogs("tatc.config", level="WARNING") as ctx:
+                        rc = tatc_config.get_rc()
+                self.assertTrue(any("hard-coded" in message for message in ctx.output))
+                self.assertEqual(rc, RuntimeConfiguration())
+            finally:
+                tatc_config.reset_rc()
 
 
 if __name__ == "__main__":
