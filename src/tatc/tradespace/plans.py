@@ -25,7 +25,7 @@ import pandas as pd
 
 from ..schemas.resources import SpacecraftResources
 from ..schemas.space import Satellite
-from ..sizing import SizedSpacecraft, SpacecraftSizing, size_spacecraft
+from ..sizing import OrbitError, SizedSpacecraft, SpacecraftSizing, size_spacecraft
 from .cost import CostModel
 from .criteria import Requirement
 from .deployment import DeploymentSchedule, Stage, get_satellite_kinds
@@ -202,9 +202,11 @@ class MissionPlan:
     lower orbits, which need more velocity against drag, need heavier
     satellites; or, without propulsion, whether its orbit lasts its life and
     comes down within its disposal rule. A design whose satellites violate a
-    constraint of their sizing (see `tatc.sizing.SizedSpacecraft`), or one of
-    which exceeds the mass capacity of a launch, is infeasible (see
-    `Infeasible`). The evaluations of sized designs record the columns of
+    constraint of their sizing (see `tatc.sizing.SizedSpacecraft`), are in
+    orbits that sizing does not model (see `tatc.sizing.OrbitError`), or one
+    of which exceeds the mass capacity of a launch, is infeasible (see
+    `Infeasible`); sized satellites of a type must agree in design life (or
+    the schedule give one). The evaluations of sized designs record the columns of
     their sizing (see `SIZING_COLUMNS`)::
 
         SIZING = SpacecraftSizing(payload_mass_fraction=0.3, drag_area=1.5, specific_impulse=220)
@@ -380,7 +382,12 @@ class MissionPlan:
                     if schedule.design_life is None
                     else _per_type(schedule.design_life, name, "design life")
                 )
-                result = size_spacecraft(satellite, sizing, design_life=life)
+                try:
+                    result = size_spacecraft(satellite, sizing, design_life=life)
+                except OrbitError as error:
+                    raise Infeasible(
+                        f"satellite {satellite.name} cannot be sized: {error}"
+                    ) from error
                 sized.append(result)
                 violations.extend(
                     (satellite.name, constraint, amount)
@@ -399,8 +406,13 @@ class MissionPlan:
             )
         lives, masses = {}, {}
         for name, items in resources.items():
-            if schedule.design_life is None:  # else the schedule's lives
-                life = _agree([r.design_life for r in items], "design life", name)
+            given = [r.design_life for r in items]
+            if schedule.design_life is not None:
+                pass  # the schedule's lives
+            elif sizing is None and len(set(given)) > 1:
+                pass  # unsized resources that disagree give no default
+            else:
+                life = _agree(given, "design life", name)
                 if life is not None:
                     lives[name] = life
             launch = [r.launch_mass for r in items]

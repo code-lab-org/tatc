@@ -44,6 +44,12 @@ _STEP_SCALE_HEIGHTS = 0.05
 """The largest fraction of the density scale height at its perigee by which
 an orbit may decay in one step of `compute_orbit_decay`."""
 
+_STEP_ECCENTRIC_FRACTION = 0.01
+"""The largest fraction of the difference of the apogee and perigee radii
+(beyond the fraction of the scale height) by which the apogee of an orbit
+may fall in one step of `compute_orbit_decay`, which resolves the decay of
+eccentric orbits, whose apogees fall while their perigees barely do."""
+
 _STEPS_PER_CYCLE = 50
 """The fewest steps of `compute_orbit_decay` per period of a solar cycle."""
 
@@ -198,7 +204,8 @@ def compute_orbit_decay(
     reenters within days, or until a horizon. It integrates the rates
     averaged over revolutions with steps (second-order Runge-Kutta) in which
     the perigee falls by at most a twentieth of the density's scale height
-    there, and that resolve a solar cycle. Its accuracy is that of the
+    there, the apogee by at most that and a hundredth of its height above
+    the perigee, and that resolve a solar cycle. Its accuracy is that of the
     density: the global mean of the thermosphere at a level of activity, or
     under a mean solar cycle, about which real lifetimes vary by a factor of
     about 2 with the timing and strength of solar cycles and storms.
@@ -254,6 +261,12 @@ def compute_orbit_decay(
         step = min(longest, horizon - time)
         if falling > 0:
             step = min(step, _STEP_SCALE_HEIGHTS * height / falling)
+        lowering = -(rate_a * (1 + e) + a * rate_e)  # of the apogee, m/yr
+        if lowering > 0:
+            allowed = (
+                _STEP_SCALE_HEIGHTS * height + _STEP_ECCENTRIC_FRACTION * 2 * a * e
+            )
+            step = min(step, allowed / lowering)
         # second-order Runge-Kutta (midpoint), shortened to stay above 100 km
         while True:
             a_mid = a + step / 2 * rate_a

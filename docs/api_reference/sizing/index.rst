@@ -23,6 +23,8 @@ Spacecraft
 
 .. autodata:: tatc.sizing.spacecraft.LIFETIME_HORIZON
 
+.. autoexception:: tatc.sizing.OrbitError
+
 Velocity Budgets
 ----------------
 

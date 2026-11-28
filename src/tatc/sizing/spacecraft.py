@@ -18,9 +18,10 @@ from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.resources import SpacecraftResources
 from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
-from ..utils.atmosphere import SolarActivity, SolarCycle
+from ..utils.atmosphere import MIN_DENSITY_ALTITUDE, SolarActivity, SolarCycle
 from ..utils.decay import DEFAULT_DRAG_COEFFICIENT, compute_orbit_lifetime
 from .budget import (
+    MAX_ECCENTRICITY,
     DeltaVBudget,
     DisposalRule,
     compute_delta_v_budget,
@@ -29,7 +30,18 @@ from .budget import (
 
 LIFETIME_HORIZON = 200.0
 """float: The longest orbit lifetime (years) that sizing computes; longer
-lifetimes are infinite."""
+lifetimes are infinite (unless a disposal rule needs a longer horizon, see
+`size_spacecraft`)."""
+
+
+class OrbitError(ValueError):
+    """
+    Raised when sizing a spacecraft in an orbit that sizing does not model:
+    a perigee below 100 km (see `tatc.utils.MIN_DENSITY_ALTITUDE`), or, with
+    propulsion, an orbit that is not near-circular (an eccentricity above
+    0.01, see `tatc.sizing.budget.MAX_ECCENTRICITY`). A trade study records
+    designs in such orbits as infeasible (see `tatc.tradespace.MissionPlan`).
+    """
 
 
 class SpacecraftSizing(BaseModel):
@@ -155,7 +167,8 @@ class SizedSpacecraft(BaseModel):
         ...,
         ge=0,
         description="The lifetime (years) of its orbit without propulsion, from "
-        + "the start of its life (infinite beyond 200 years).",
+        + "the start of its life (infinite beyond 200 years, or beyond its "
+        + "life and twice its disposal limit, if longer).",
     )
     budget: DeltaVBudget | None = Field(
         ..., description="Its velocity budget, or `None` without propulsion."
@@ -209,11 +222,13 @@ def _compute_lifetime(
     ballistic_coefficient: float,
     activity: SolarActivity,
     start: datetime | None,
+    horizon: float,
 ) -> float:
     """
     Computes the lifetime of an orbit (see `compute_orbit_lifetime`), cached
     for the many spacecraft that share orbits and properties.
     """
+    # pylint: disable=too-many-arguments
     return compute_orbit_lifetime(
         semimajor_axis,
         eccentricity,
@@ -221,7 +236,7 @@ def _compute_lifetime(
         ballistic_coefficient,
         activity=activity,
         start=start,
-        horizon=LIFETIME_HORIZON,
+        horizon=horizon,
     )
 
 
@@ -266,6 +281,8 @@ def size_spacecraft(
         ValueError: If a value it needs is not given: the dry mass (or the
             payload mass and its fraction), the design life, or the drag
             area (or ballistic coefficient).
+        OrbitError: If sizing does not model its orbit: a perigee below
+            100 km, or, with propulsion, an eccentricity above 0.01.
     """
     sizing = SpacecraftSizing() if sizing is None else sizing
     given = (
@@ -320,6 +337,22 @@ def size_spacecraft(
     semimajor_axis = orbit.get_semimajor_axis()
     eccentricity = orbit.get_eccentricity()
     inclination = orbit.get_inclination()
+    perigee = semimajor_axis * (1 - eccentricity) - EARTH_MEAN_RADIUS
+    if perigee < MIN_DENSITY_ALTITUDE:
+        raise OrbitError(
+            f"the perigee ({perigee / 1e3:.4g} km) is below "
+            + f"{MIN_DENSITY_ALTITUDE / 1e3:.4g} km, where an orbit reenters"
+        )
+    if specific_impulse is not None and eccentricity > MAX_ECCENTRICITY:
+        raise OrbitError(
+            "the velocity budgets of propulsion are of near-circular orbits "
+            + f"(eccentricity at most {MAX_ECCENTRICITY}), not {eccentricity:.4f}"
+        )
+    rule = sizing.disposal
+    # a horizon beyond the disposal limit, so that an infinite lifetime exceeds it
+    horizon = LIFETIME_HORIZON
+    if rule is not None:
+        horizon = max(horizon, life + 2 * rule.limit)
     lifetime = _compute_lifetime(
         float(semimajor_axis),
         float(eccentricity),
@@ -327,20 +360,19 @@ def size_spacecraft(
         float(ballistic_coefficient),
         activity,
         cycle_start,
+        horizon,
     )
     violations: dict[str, float] = {}
     if specific_impulse is None:
         budget, propellant = None, 0.0
         if lifetime < life:
             violations["decay"] = (life - lifetime) / life
-        rule = sizing.disposal
-        perigee = semimajor_axis * (1 - eccentricity) - EARTH_MEAN_RADIUS
         if rule is not None and perigee <= rule.region_altitude:
             if rule.perigee_altitude is not None:
                 # a controlled reentry needs propulsion
                 violations["disposal"] = 1.0
             elif lifetime - life > rule.limit:
-                remaining = min(lifetime, LIFETIME_HORIZON) - life
+                remaining = min(lifetime, horizon) - life
                 violations["disposal"] = (remaining - rule.limit) / rule.limit
     else:
         budget = compute_delta_v_budget(

@@ -9,7 +9,14 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from tatc.schemas import Instrument, InstrumentResources, Satellite, SpacecraftResources
+from tatc.constants import EARTH_MEAN_RADIUS
+from tatc.schemas import (
+    Instrument,
+    InstrumentResources,
+    KeplerianOrbit,
+    Satellite,
+    SpacecraftResources,
+)
 from tatc.sizing import SpacecraftSizing, size_spacecraft
 from tatc.tradespace import (
     Categorical,
@@ -128,8 +135,8 @@ class TestResourceDefaults(unittest.TestCase):
 
     def test_disagreeing_lives(self):
         """
-        Tests that satellites of a type with different design lives raise an
-        error.
+        Tests that satellites of a type with different design lives give no
+        default design life, and raise an error if sized.
         """
 
         def build(name, orbit):
@@ -140,8 +147,17 @@ class TestResourceDefaults(unittest.TestCase):
                 resources=SpacecraftResources(design_life=life),
             )
 
+        mission, _ = _plan(_design(), MissionPlan(DeploymentSchedule(years=10)), build)
+        self.assertIsNone(mission.deployment.schedule.design_life)
+        sizing = SIZING.model_copy(
+            update={"payload_mass_fraction": None, "dry_mass": 100, "design_life": None}
+        )
         with self.assertRaises(ValueError):
-            _plan(_design(), MissionPlan(DeploymentSchedule(years=10)), build)
+            _plan(
+                _design(),
+                MissionPlan(DeploymentSchedule(years=10), sizing=sizing),
+                build,
+            )
         # the schedule's design life takes their place
         mission, _ = _plan(
             _design(), MissionPlan(DeploymentSchedule(years=10, design_life=4)), build
@@ -219,6 +235,35 @@ class TestSizing(unittest.TestCase):
                 ),
             )
         self.assertIsInstance(raised.exception, ValueError)
+
+    def test_unmodeled_orbits_are_infeasible(self):
+        """
+        Tests that designs in orbits that sizing does not model are
+        infeasible.
+        """
+        design = _design()
+        plan = MissionPlan(DeploymentSchedule(), sizing=SIZING)
+        _, satellites = _plan(design, MissionPlan(DeploymentSchedule()))
+        eccentric = [
+            satellite.model_copy(
+                update={
+                    "orbit": KeplerianOrbit(
+                        semimajor_axis=EARTH_MEAN_RADIUS + 1000e3,
+                        eccentricity=0.05,
+                        inclination=97,
+                        right_ascension_ascending_node=0,
+                        perigee_argument=0,
+                        true_anomaly=0,
+                        epoch=EPOCH,
+                    )
+                }
+            )
+            for satellite in satellites
+        ]
+        capability = Capability(eccentric, pd.DataFrame({"satellite": []}), len)
+        with self.assertRaises(Infeasible) as raised:
+            plan.plan_mission(design, design.layout, capability)
+        self.assertIn("near-circular", str(raised.exception))
 
     def test_sizing_requires_satellites(self):
         """

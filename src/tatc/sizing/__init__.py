@@ -15,6 +15,7 @@ from .budget import (
 )
 from .spacecraft import (
     LIFETIME_HORIZON,
+    OrbitError,
     SizedSpacecraft,
     SpacecraftSizing,
     size_spacecraft,
@@ -27,6 +28,7 @@ __all__ = [
     "compute_disposal_delta_v",
     "compute_propellant_mass",
     "LIFETIME_HORIZON",
+    "OrbitError",
     "SizedSpacecraft",
     "SpacecraftSizing",
     "size_spacecraft",

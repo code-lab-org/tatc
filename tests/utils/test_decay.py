@@ -189,6 +189,26 @@ class TestDecay(unittest.TestCase):
             decay.apogee_altitude.iloc[0],
         )
 
+    def test_lifetime_of_highly_eccentric_orbits(self):
+        """
+        Test that the lifetimes of highly eccentric orbits, whose apogees fall
+        while their perigees barely do, converge with shorter steps.
+        """
+        # pylint: disable=import-outside-toplevel,protected-access
+        from tatc.utils import decay
+
+        for perigee, e in [(300e3, 0.7), (400e3, 0.5)]:
+            a = (EARTH_MEAN_RADIUS + perigee) / (1 - e)
+            lifetime = compute_orbit_lifetime(a, e, 51.6, 50, horizon=1000)
+            fraction = decay._STEP_ECCENTRIC_FRACTION
+            try:
+                decay._STEP_ECCENTRIC_FRACTION = fraction / 5
+                finer = compute_orbit_lifetime(a, e, 51.6, 50, horizon=1000)
+            finally:
+                decay._STEP_ECCENTRIC_FRACTION = fraction
+            self.assertGreater(lifetime, 100)
+            self.assertAlmostEqual(lifetime / finer, 1, delta=0.01)
+
     def test_solar_cycle(self):
         """
         Test that the decay under a solar cycle requires a start, and falls

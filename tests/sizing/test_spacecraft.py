@@ -9,16 +9,19 @@ from datetime import datetime, timezone
 
 from pydantic import ValidationError
 
+from tatc.constants import EARTH_MEAN_RADIUS
 from tatc.schemas import (
     CircularOrbit,
     Instrument,
     InstrumentResources,
+    KeplerianOrbit,
     Satellite,
     SpacecraftResources,
     WalkerConstellation,
 )
 from tatc.sizing import (
     DisposalRule,
+    OrbitError,
     SpacecraftSizing,
     compute_delta_v_budget,
     compute_propellant_mass,
@@ -209,6 +212,41 @@ class TestSizeSpacecraft(unittest.TestCase):
                 sized.resources.launch_mass,
                 sized.resources.dry_mass + sized.propellant_mass,
             )
+
+    def test_unmodeled_orbits(self):
+        """
+        Tests that orbits with perigees below 100 km, or eccentric orbits
+        with propulsion, raise errors.
+        """
+        eccentric = Satellite(
+            name="satellite",
+            orbit=KeplerianOrbit(
+                semimajor_axis=EARTH_MEAN_RADIUS + 1000e3,
+                eccentricity=0.05,
+                inclination=97,
+                right_ascension_ascending_node=0,
+                perigee_argument=0,
+                true_anomaly=0,
+                epoch=EPOCH,
+            ),
+            instruments=[PAYLOAD],
+        )
+        with self.assertRaises(OrbitError):
+            size_spacecraft(eccentric, SIZING)
+        drifting = SIZING.model_copy(update={"specific_impulse": None})
+        self.assertGreater(size_spacecraft(eccentric, drifting).lifetime, 5)
+        with self.assertRaises(OrbitError):
+            size_spacecraft(get_satellite(90e3), SIZING)
+
+    def test_disposal_violation_beyond_horizon(self):
+        """
+        Tests that an orbit that outlasts a long disposal limit violates it
+        by a positive amount.
+        """
+        rule = DisposalRule(limit=200)
+        sizing = SIZING.model_copy(update={"specific_impulse": None, "disposal": rule})
+        sized = size_spacecraft(get_satellite(1200e3), sizing, design_life=10)
+        self.assertGreater(sized.violations["disposal"], 0)
 
     def test_constellation(self):
         """
