@@ -94,7 +94,14 @@ def _values(values: Any, unit: timedelta) -> np.ndarray:
         return (series / pd.Timedelta(unit)).to_numpy(dtype=float)
     if pd.api.types.is_datetime64_any_dtype(series):
         raise ValueError("times cannot be plotted as values (subtract a time first)")
-    return pd.to_numeric(series, errors="coerce").to_numpy(dtype=float)
+    try:
+        return pd.to_numeric(series, errors="raise").to_numpy(dtype=float)
+    except (ValueError, TypeError) as error:
+        name = f" of {series.name!r}" if series.name is not None else ""
+        raise ValueError(
+            f"the values{name} are not numbers or durations "
+            "(to color results by group, see by)"
+        ) from error
 
 
 def _label(
@@ -173,14 +180,30 @@ def _times(frame: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     return starts, ends
 
 
+def _geographic(frame: Any) -> Any:
+    """
+    Gets results (a data frame or series of geometries) in longitude and
+    latitude: as given, or converted from a projected coordinate system.
+    """
+    if (
+        isinstance(frame, (gpd.GeoDataFrame, gpd.GeoSeries))
+        and frame.crs is not None
+        and not frame.crs.is_geographic
+    ):
+        return frame.to_crs("EPSG:4326")
+    return frame
+
+
 def _positions(frame: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     """
     Gets the longitudes and latitudes (degrees) of results: of their
     `position` (as of the soundings of limb sounders and occultations, whose
     geometry is a profile of points), if given, or else of their points, or
     the representative points of other geometries (row by row, so that
-    results of different kinds, concatenated, each have their own).
+    results of different kinds, concatenated, each have their own), in
+    longitude and latitude (positions are given in them).
     """
+    frame = _geographic(frame)
     longitudes = np.full(len(frame), np.nan)
     latitudes = np.full(len(frame), np.nan)
     if "position" in frame.columns:

@@ -101,6 +101,13 @@ class TestStatisticMap(unittest.TestCase):
         self.assertIn(f"Mean revisit: {(1 + 2 + 4 + 40) / 8:.3g} hr", title)
         self.assertIn("20% of targets", title)
 
+    def test_legend_with_title(self):
+        figure = plot_statistic_map(
+            self.results, title="Revisits", projection="plate_carree"
+        )
+        labels = [text.get_text() for text in figure.axes[0].get_legend().get_texts()]
+        self.assertEqual(labels, ["No value"])
+
     def test_invalid_weights(self):
         for area in ([1.0, np.nan, 1, 1, 1], [1.0, -1, 1, 1, 1], [0.0] * 5):
             with self.assertRaisesRegex(ValueError, "weights"):

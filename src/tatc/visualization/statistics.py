@@ -18,6 +18,7 @@ from typing import Any, Literal
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
 
 from ..analysis.check import _get_observation_times
 from ._common import (
@@ -251,15 +252,16 @@ def plot_statistic_map(
             parts.append(
                 f"{np.sum(weight[~has_value]) / total:.0%} of targets without a value"
             )
-            map_ax.legend(
-                handles=[
-                    _handle(_kind(projected.geometry), MISSING, "No value", kwargs)
-                ],
-                loc="lower left",
-                fontsize=8,
-                frameon=False,
-            )
         title = "; ".join(parts) if parts else None
+    geometries = projected.geometry.to_numpy()
+    shown = ~shapely.is_missing(geometries) & ~shapely.is_empty(geometries)
+    if (shown & ~has_value).any():
+        map_ax.legend(
+            handles=[_handle(_kind(projected.geometry), MISSING, "No value", kwargs)],
+            loc="lower left",
+            fontsize=8,
+            frameon=False,
+        )
     if title:
         figure.suptitle(title, fontsize=10)
     return figure

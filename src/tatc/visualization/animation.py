@@ -46,13 +46,22 @@ from .maps import (
 )
 
 
+def _utc(time: datetime) -> pd.Timestamp:
+    """Gets a time in UTC: converted, if aware, or as given, if naive."""
+    time = pd.Timestamp(time)
+    return time.tz_localize("UTC") if time.tz is None else time.tz_convert("UTC")
+
+
 def _title(title: str | Callable[[datetime], str] | None, time: datetime) -> str:
-    """Gets the title of a frame: a format of its time, or a function of it."""
+    """
+    Gets the title of a frame: a format of its time (in UTC), or a function
+    of it (as given).
+    """
     if title is None:
         return ""
     if callable(title):
         return title(time)
-    return pd.Timestamp(time).strftime(title)
+    return _utc(time).strftime(title)
 
 
 def animate_map(
@@ -77,8 +86,8 @@ def animate_map(
             map axes, given them and the time.
         times (Sequence[datetime.datetime]): The time of each frame.
         title (str | Callable | None): The title of each frame: a format of
-            its time (see `datetime.datetime.strftime`), a function of it, or
-            `None` for none.
+            its time in UTC (see `datetime.datetime.strftime`), a function of
+            it, or `None` for none.
         interval (float): The time (milliseconds) between frames.
         ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
             new ones (see `create_map`).
@@ -178,15 +187,16 @@ def animate_results(
     Args:
         results (geopandas.GeoDataFrame): The results, with their times.
         times (Sequence[datetime.datetime]): The time of each frame: the
-            start of its window.
+            start of its window (naive times are in UTC). Functions (`draw`
+            and `title`) are given the times as they are given.
         column (str | None): The column of the values that color the
             results, or `None` to color them by group or in one color.
         by (str | None): The column whose values group the results (such as
             `"satellite"`), each in a color (and results of no group in a
             neutral color), or `None`.
-        window (datetime.timedelta | None): The duration of the window of
-            each frame, or `None` for the time between the first frames (or
-            an instant, for one frame).
+        window (datetime.timedelta | None): The duration (not negative) of
+            the window of each frame, or `None` for the time between the
+            first frames (or an instant, for one frame).
         trail (datetime.timedelta): The duration before the window whose
             results are also drawn (such as an orbit of footprints).
         unit (datetime.timedelta): The unit of durations.
@@ -210,7 +220,7 @@ def animate_results(
             beneath the results (such as a field, see `plot_field`), given
             the map axes and the time, or `None`.
         title (str | Callable | None): The title of each frame: a format of
-            its time, a function of it, or `None` for none.
+            its time in UTC, a function of it, or `None` for none.
         interval (float): The time (milliseconds) between frames.
         ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
             new ones.
@@ -234,19 +244,22 @@ def animate_results(
             "color gives every result one color, so it cannot color them "
             "by a column or by group (see colors and cmap)"
         )
-    times = [pd.Timestamp(time) for time in times]
-    times = [time.tz_localize("UTC") if time.tz is None else time for time in times]
+    times = list(times)
     if not times:
         raise ValueError("an animation needs at least one time")
     if window is None:
-        window = times[1] - times[0] if len(times) > 1 else timedelta(0)
+        window = _utc(times[1]) - _utc(times[0]) if len(times) > 1 else timedelta(0)
     window = pd.Timedelta(window)
-    ax = create_map(**dict(map_options or {})) if ax is None else ax
-
+    if window < pd.Timedelta(0):
+        raise ValueError(
+            f"window must not be negative, not {window} (give the window of "
+            "times in decreasing order)"
+        )
     starts, ends = _times(results)
+    values = None if column is None else _values(results[column], unit)
+    ax = create_map(**dict(map_options or {})) if ax is None else ax
     projected = _project_frame(results, ax.projection)
     kind = _kind(projected.geometry)
-    values = None if column is None else _values(results[column], unit)
     groups = None if by is None else results[by]
     if column is not None:
         norm = _norm(values, vmin, vmax, norm)
@@ -280,7 +293,7 @@ def animate_results(
     def draw_frame(axes: Any, time: datetime) -> None:
         if draw is not None:
             draw(axes, time)
-        rows = _window(starts, ends, time, window, pd.Timedelta(trail))
+        rows = _window(starts, ends, _utc(time), window, pd.Timedelta(trail))
         if not rows.any():
             return
         _draw(

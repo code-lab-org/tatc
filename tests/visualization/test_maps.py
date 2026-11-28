@@ -482,5 +482,90 @@ class TestEdgeCases(unittest.TestCase):
         np.testing.assert_allclose(np.hypot(quiver.U, quiver.V), 1)
 
 
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestProjectedResults(unittest.TestCase):
+    """
+    Unit tests of maps of results in projected coordinate systems, and of
+    arguments checked before a map is made.
+    """
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_layers_of_projected_results(self):
+        times = [START + timedelta(minutes=k) for k in range(3)]
+        points = gpd.GeoDataFrame(
+            {"time": times, "tp_tx_azimuth": [0.0] * 3, "name": ["a", "b", "c"]},
+            geometry=shapely.points([(10, 5), (12, 6), (14, 7)]),
+            crs="EPSG:4326",
+        )
+        mercator = points.to_crs("EPSG:3857")
+        longitudes, latitudes = _positions(mercator)
+        np.testing.assert_allclose(longitudes, [10, 12, 14])
+        np.testing.assert_allclose(latitudes, [5, 6, 7])
+        ax = plot_track(mercator, by=None, ax=_map())
+        np.testing.assert_allclose(ax.lines[0].get_xdata(), [10, 12, 14])
+        ax = plot_density(mercator, cell_size=10, ax=_map())
+        self.assertEqual(ax.collections[0].get_array().sum(), 3)
+        ax = plot_stations(mercator, ax=_map())
+        np.testing.assert_allclose(ax.lines[0].get_xdata(), [10, 12, 14])
+        longitudes = np.arange(-179.5, 180, 1.0)
+        latitudes = np.arange(-89.5, 90, 1.0)
+        values = np.ones((len(latitudes), len(longitudes)))
+        region = gpd.GeoSeries([shapely.box(0, 0, 10, 10)], crs="EPSG:4326")
+        ax = plot_field(
+            values, longitudes, latitudes, within=region.to_crs("EPSG:3857"), ax=_map()
+        )
+        self.assertEqual(len(ax.collections[0].get_array().compressed()), 100)
+
+    def test_curvilinear_field_beyond_180(self):
+        longitudes, latitudes = np.meshgrid(
+            np.arange(0.5, 360, 1.0), np.arange(-89.5, 90, 1.0)
+        )
+        values = np.ones(longitudes.shape)
+        region = shapely.box(-120, 30, -110, 40)  # 240 to 250 degrees east
+        ax = plot_field(values, longitudes, latitudes, within=[region], ax=_map())
+        self.assertEqual(len(ax.collections[0].get_array().compressed()), 100)
+
+    def test_legend_of_shown_lines(self):
+        lines = gpd.GeoDataFrame(
+            {"satellite": ["A", "B"], "value": [1.0, np.nan]},
+            geometry=[
+                shapely.LineString([(0, 0), (10, 10)]),
+                shapely.LineString([(170, 0), (175, 10)]),  # beyond the horizon
+            ],
+        )
+        ortho = get_projection("orthographic", (0, 0))
+        ax = plot_map(lines, by="satellite", ax=_map(projection=ortho))
+        handles = ax.get_legend().legend_handles
+        self.assertTrue(all(isinstance(h, matplotlib.lines.Line2D) for h in handles))
+        ax = plot_map(lines, "value", ax=_map(projection=ortho))
+        self.assertIsNone(ax.get_legend())
+
+    def test_values_of_a_column_of_groups(self):
+        results = gpd.GeoDataFrame(
+            {"satellite": ["A", "B"]}, geometry=shapely.points([(0, 0), (1, 1)])
+        )
+        with self.assertRaisesRegex(ValueError, "by"):
+            plot_map(results, "satellite", ax=_map())
+
+    def test_no_map_for_invalid_arguments(self):
+        results = gpd.GeoDataFrame({"satellite": ["A"]}, geometry=[shapely.Point(0, 0)])
+        figures = plt.get_fignums()
+        for plot, arguments in (
+            (plot_track, {}),
+            (plot_azimuths, {}),
+            (plot_density, {"latitudes": (10, -10)}),
+            (plot_map, {"column": "satellite"}),
+            (plot_field, {"field": np.ones(3)}),
+        ):
+            with self.assertRaises(ValueError):
+                if plot is plot_field:
+                    plot(arguments["field"], [0], [0])
+                else:
+                    plot(results, **arguments)
+        self.assertEqual(plt.get_fignums(), figures)
+
+
 if __name__ == "__main__":
     unittest.main()

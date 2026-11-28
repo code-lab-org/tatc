@@ -143,6 +143,49 @@ class TestAnimation(unittest.TestCase):
         animation._func(1)  # pylint: disable=protected-access
         self.assertEqual(_shown(ax), 1)
 
+    def test_times_of_functions_and_titles(self):
+        naive = [time.replace(tzinfo=None) for time in self.times]
+        given = []
+        animation = animate_results(
+            self.results,
+            naive,
+            draw=lambda axes, time: given.append(time),
+            map_options={"coastlines": False},
+        )
+        animation._func(2)  # pylint: disable=protected-access
+        self.assertEqual(given, [naive[2]])
+        self.assertEqual(
+            _shown(animation._fig.axes[0]), 1  # pylint: disable=protected-access
+        )
+        eastern = pd.date_range(
+            "2022-07-14 08:00", periods=3, freq="min", tz="US/Eastern"
+        )
+        animation = animate_results(
+            self.results, eastern, title="%H:%M", map_options={"coastlines": False}
+        )
+        animation._func(1)  # pylint: disable=protected-access
+        ax = animation._fig.axes[0]  # pylint: disable=protected-access
+        self.assertEqual(ax.get_title(), "12:01")
+        self.assertEqual(_shown(ax), 1)
+
+    def test_negative_windows(self):
+        figures = plt.get_fignums()
+        with self.assertRaisesRegex(ValueError, "window"):
+            animate_results(self.results, self.times[::-1])
+        with self.assertRaisesRegex(ValueError, "window"):
+            animate_results(self.results, self.times, window=timedelta(minutes=-1))
+        self.assertEqual(plt.get_fignums(), figures)
+        animation = animate_results(
+            self.results,
+            self.times[::-1],
+            window=timedelta(minutes=2),
+            map_options={"coastlines": False},
+        )
+        animation._func(0)  # pylint: disable=protected-access
+        self.assertEqual(
+            _shown(animation._fig.axes[0]), 1  # pylint: disable=protected-access
+        )
+
     def test_errors(self):
         with self.assertRaisesRegex(ValueError, "color"):
             animate_results(self.results, self.times, "value", color="k")

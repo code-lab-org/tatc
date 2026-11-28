@@ -32,6 +32,7 @@ from ._common import (
     MISSING,
     _crs,
     _distinct,
+    _geographic,
     _group_colors,
     _label,
     _name,
@@ -105,9 +106,7 @@ def _bounds(extent: Any, pad: float) -> tuple[float, float, float, float]:
     or of a geometry or the geometries of results, padded.
     """
     if isinstance(extent, (gpd.GeoDataFrame, gpd.GeoSeries)):
-        if extent.crs is not None and not extent.crs.is_geographic:
-            extent = extent.to_crs("EPSG:4326")
-        bounds = extent.total_bounds
+        bounds = _geographic(extent).total_bounds
     elif isinstance(extent, BaseGeometry):
         bounds = extent.bounds
     else:
@@ -299,8 +298,7 @@ def _project_frame(frame: gpd.GeoDataFrame | gpd.GeoSeries, projection: Any):
         frame = gpd.GeoDataFrame(geometry=frame)
     if not isinstance(frame, gpd.GeoDataFrame):
         raise ValueError("results must be a geopandas GeoDataFrame or GeoSeries")
-    if frame.crs is not None and not frame.crs.is_geographic:
-        frame = frame.to_crs("EPSG:4326")
+    frame = _geographic(frame)
     geometries = _project_geometries(frame.geometry.to_numpy(), projection)
     projected = pd.DataFrame(frame.drop(columns=frame.geometry.name))
     return gpd.GeoDataFrame(
@@ -310,7 +308,8 @@ def _project_frame(frame: gpd.GeoDataFrame | gpd.GeoSeries, projection: Any):
 
 def _kind(geometries: gpd.GeoSeries) -> str:
     """Gets the kind of geometries: `"point"`, `"line"`, or `"polygon"`."""
-    types = shapely.get_type_id(geometries.to_numpy())
+    geometries = geometries.to_numpy()
+    types = shapely.get_type_id(geometries[~shapely.is_empty(geometries)])
     types = types[types >= 0]
     if len(types) and np.isin(types, (0, 4)).all():
         return "point"
@@ -492,19 +491,23 @@ def plot_map(
     """
     if column is not None and by is not None:
         raise ValueError("results are colored by a column or by a group, not both")
-    ax = create_map() if ax is None else ax
-    if not hasattr(ax, "projection"):
+    if ax is not None and not hasattr(ax, "projection"):
         raise ValueError("ax must be map axes (with a cartopy projection)")
     if isinstance(results, gpd.GeoSeries):
         results = gpd.GeoDataFrame(geometry=results)
+    if not isinstance(results, gpd.GeoDataFrame):
+        raise ValueError("results must be a geopandas GeoDataFrame or GeoSeries")
     for name in (column, by):
         if name is not None and name not in results.columns:
             raise ValueError(f"the results have no column {name!r}")
+    values = None if column is None else _values(results[column], unit)
+    ax = create_map() if ax is None else ax
     projected = _project_frame(results, ax.projection)
     kind = _kind(projected.geometry)
+    geometries = projected.geometry.to_numpy()
+    shown = ~shapely.is_missing(geometries) & ~shapely.is_empty(geometries)
     handles = []
     if column is not None:
-        values = _values(results[column], unit)
         norm = _norm(values, vmin, vmax, norm)
         _draw(
             projected,
@@ -519,7 +522,7 @@ def plot_map(
         )
         if colorbar:
             _add_colorbar(ax, cmap, norm, _label(label, column, results[column], unit))
-        if missing is not None and not np.isfinite(values).all():
+        if missing is not None and (shown & ~np.isfinite(values)).any():
             handles.append(_handle(kind, MISSING, missing, kwargs))
     elif by is not None:
         group_colors = _group_colors(_distinct(results[by]), colors)
@@ -538,7 +541,7 @@ def plot_map(
             _handle(kind, color, _name(names, group), kwargs)
             for group, color in group_colors.items()
         )
-        if missing is not None and results[by].isna().any():
+        if missing is not None and (shown & results[by].isna().to_numpy()).any():
             handles.append(_handle(kind, MISSING, missing, kwargs))
     else:
         first = (
@@ -634,11 +637,12 @@ def plot_track(
     Returns:
         cartopy.mpl.geoaxes.GeoAxes: the map axes
     """
-    ax = create_map() if ax is None else ax
     if "time" not in track.columns:
         raise ValueError("the track has no time column")
     if by is not None and by not in track.columns:
         raise ValueError(f"the track has no column {by!r}")
+    track = _geographic(track)
+    ax = create_map() if ax is None else ax
     options = {"linewidth": 1.0, **kwargs}
     color = options.pop("color", None)
     groups = [None] if by is None else _distinct(track[by])
@@ -721,7 +725,6 @@ def plot_stations(
     Returns:
         cartopy.mpl.geoaxes.GeoAxes: the map axes
     """
-    ax = create_map() if ax is None else ax
     if isinstance(stations, gpd.GeoDataFrame):
         longitudes, latitudes = _positions(stations)
         names = (
@@ -733,6 +736,7 @@ def plot_stations(
         longitudes = np.array([station.longitude for station in stations], dtype=float)
         latitudes = np.array([station.latitude for station in stations], dtype=float)
         names = [str(getattr(station, "name", "")) for station in stations]
+    ax = create_map() if ax is None else ax
     if len(longitudes) == 0:
         return ax
     xy = ax.projection.transform_points(_crs().PlateCarree(), longitudes, latitudes)
@@ -806,10 +810,10 @@ def plot_azimuths(
     Returns:
         cartopy.mpl.geoaxes.GeoAxes: the map axes
     """
-    ax = create_map() if ax is None else ax
     for name in (column, by):
         if name is not None and name not in observations.columns:
             raise ValueError(f"the observations have no column {name!r}")
+    ax = create_map() if ax is None else ax
     longitudes, latitudes = _positions(observations)
     azimuths = np.radians(observations[column].to_numpy(dtype=float))
     # the components of a unit vector toward each azimuth on the ground, in

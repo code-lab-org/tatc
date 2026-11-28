@@ -19,7 +19,7 @@ import numpy as np
 import shapely
 from shapely.geometry.base import BaseGeometry
 
-from ._common import _crs, _positions
+from ._common import _crs, _geographic, _positions
 from .maps import _add_colorbar, _norm, create_map
 
 _LONGITUDES = ("lon", "longitude", "x")
@@ -110,7 +110,8 @@ def plot_field(
             array.
         within (shapely.Geometry | Sequence | geopandas.GeoDataFrame | None):
             The geometries within which (by the centers of its cells) the
-            field is shown, or `None` for all of it.
+            field is shown (in longitude and latitude, or a projected
+            coordinate system of a data frame), or `None` for all of it.
         cmap (str | matplotlib.colors.Colormap): The colors of values.
         vmin (float | None): The value of the first color, or `None` for the
             least value.
@@ -129,10 +130,10 @@ def plot_field(
     Returns:
         cartopy.mpl.geoaxes.GeoAxes: the map axes
     """
-    ax = create_map() if ax is None else ax
     if label is None and getattr(field, "name", None) is not None:
         label = str(field.name)
     values, lon, lat = _field_grid(field, longitudes, latitudes)
+    ax = create_map() if ax is None else ax
     if lon.ndim == 1 and np.nanmax(lon) > 180:
         # longitudes of [0, 360), as [-180, 180) in order
         lon = (lon + 180) % 360 - 180
@@ -140,13 +141,15 @@ def plot_field(
         lon, values = lon[order], values[:, order]
     if within is not None:
         if isinstance(within, (gpd.GeoDataFrame, gpd.GeoSeries)):
-            within = within.geometry.to_numpy()
+            within = _geographic(within).geometry.to_numpy()
         region = (
             within
             if isinstance(within, BaseGeometry)
             else shapely.union_all(shapely.force_2d(np.asarray(within, dtype=object)))
         )
         grid_lon, grid_lat = (lon, lat) if lon.ndim == 2 else np.meshgrid(lon, lat)
+        # the longitudes of the geometries, of [-180, 180]
+        grid_lon = (grid_lon + 180) % 360 - 180
         shapely.prepare(region)
         values = np.where(
             shapely.contains_xy(region, grid_lon, grid_lat), values, np.nan
@@ -226,11 +229,11 @@ def plot_density(
         raise ValueError(f"cell_size must be positive, not {cell_size}")
     if duration is not None and duration <= timedelta(0):
         raise ValueError(f"duration must be positive, not {duration}")
-    ax = create_map() if ax is None else ax
-    longitudes, lats = _positions(observations)
     south, north = latitudes
     if not -90 <= south < north <= 90:
         raise ValueError(f"latitudes must increase within [-90, 90], not {latitudes}")
+    longitudes, lats = _positions(observations)
+    ax = create_map() if ax is None else ax
     lon_edges = _edges(-180.0, 180.0, cell_size)
     lat_edges = _edges(south, north, cell_size)
     counts, _, _ = np.histogram2d(
