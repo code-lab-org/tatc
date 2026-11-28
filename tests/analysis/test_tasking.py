@@ -6,14 +6,16 @@ Unit tests for the tatc.analysis.tasking module.
 
 import unittest
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 from shapely.geometry import Point
 from skyfield.api import wgs84
 
 from tatc.analysis import collect_imaging_opportunities, schedule_tasks
-from tatc.analysis.tasking import _get_direction, _Pointing
+from tatc.analysis.tasking import _fit, _get_direction, _get_order, _Pointing
 from tatc.constants import timescale
 from tatc.schemas import (
     Agility,
@@ -282,6 +284,101 @@ class TestScheduleTasks(unittest.TestCase):
             self.assertLess(
                 abs((image.start - earliest[image.request]).total_seconds()), 1e-3
             )
+
+    def test_earliest_on_any_satellite(self):
+        """
+        Tests that a request is imaged at its earliest time on any satellite:
+        by a trailing satellite that is free, rather than after an image by
+        a leading one whose opportunity starts first.
+        """
+        lead = SATELLITE.model_copy(update={"name": "lead"})
+        trail = SATELLITE.model_copy(
+            update={
+                "name": "trail",
+                "orbit": SATELLITE.orbit.model_copy(update={"true_anomaly": 358.5}),
+            }
+        )
+        below = wgs84.subpoint_of(lead.get_track(START + timedelta(minutes=20)))
+        place = Point(below.longitude.degrees, below.latitude.degrees)
+        requests = gpd.GeoDataFrame(
+            {"priority": [2, 1]}, geometry=[place, place], crs="EPSG:4326"
+        )
+        end = START + timedelta(hours=1)
+        opportunities = collect_imaging_opportunities(
+            [lead, trail], requests, START, end
+        )
+        first = opportunities.groupby("satellite")["start"].min()
+        self.assertLess(first["lead"], first["trail"])
+        # the trailing satellite starts within the leading one's image
+        dwell = timedelta(seconds=30)
+        self.assertLess(first["trail"], first["lead"] + dwell)
+        plan = schedule_tasks([lead, trail], requests, START, end, FAST, dwell=dwell)
+        images = plan.observations.set_index("request")
+        self.assertEqual(images.loc[0, "satellite"], "lead")
+        self.assertEqual(images.loc[1, "satellite"], "trail")
+        self.assertLess(
+            abs((images.loc[1, "start"] - first["trail"]).total_seconds()), 1e-3
+        )
+
+    def test_times_without_time_zones(self):
+        """
+        Tests that a period without time zones raises an error, as of other
+        analyses.
+        """
+        naive = START.replace(tzinfo=None)
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            schedule_tasks(
+                SATELLITE,
+                _requests(count=5),
+                naive,
+                naive + timedelta(hours=6),
+                FAST,
+                dwell=DWELL,
+            )
+
+    def test_unique_labels(self):
+        """
+        Tests that requests whose labels repeat raise an error.
+        """
+        requests = pd.concat([_requests(count=2), _requests(count=2, seed=2)])
+        with self.assertRaisesRegex(ValueError, "unique"):
+            collect_imaging_opportunities(SATELLITE, requests, START, END)
+
+    def test_order(self):
+        """
+        Tests that requests without a priority have priority 1, and that
+        those without an onset come first among requests that tie.
+        """
+        requests = _requests(count=3, priority=[0, np.nan, 2])
+        self.assertEqual(_get_order(requests), [2, 1, 0])
+        requests = _requests(
+            count=2, onset=pd.to_datetime([START + timedelta(hours=1), None], utc=True)
+        )
+        self.assertEqual(_get_order(requests), [1, 0])
+
+    def test_slews_that_do_not_settle(self):
+        """
+        Tests that an image is not scheduled if the slew to its target does
+        not settle: a target that recedes from nadir nearly as fast as the
+        body slews.
+        """
+        start = pd.Timestamp(START)
+
+        def direction(time):
+            angle = np.radians(1 + 0.99 * (time - start).total_seconds())
+            return np.array([np.sin(angle), 0.0, np.cos(angle)])
+
+        opportunity = SimpleNamespace(start=start, end=start + timedelta(hours=1))
+        fitted = _fit(
+            [],
+            opportunity,
+            SimpleNamespace(direction=direction),
+            Agility(max_rate=1),
+            timedelta(seconds=1),
+            start,
+            180,
+        )
+        self.assertIsNone(fitted)
 
     def test_attitudes(self):
         """

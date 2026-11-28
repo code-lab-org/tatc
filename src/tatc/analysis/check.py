@@ -460,6 +460,18 @@ _SOUNDER_ANALYSES = {
 """The analysis of the observations of each kind of sounder."""
 
 
+def _get_sounder_analysis(instrument: object) -> str | None:
+    """
+    Gets the analysis of the observations of a sounder (of a kind of
+    `_SOUNDER_ANALYSES`, or a subclass of one), or None for an instrument
+    that views targets.
+    """
+    for kind, analysis in _SOUNDER_ANALYSES.items():
+        if isinstance(instrument, kind):
+            return analysis
+    return None
+
+
 def _get_instrument_indices(
     platform: Satellite | Aircraft | SurfacePlatform,
     instrument_index: int | None,
@@ -487,17 +499,18 @@ def _get_instrument_indices(
         return [
             index
             for index, instrument in enumerate(platform.instruments)
-            if sounders or type(instrument) not in _SOUNDER_ANALYSES
+            if sounders or _get_sounder_analysis(instrument) is None
         ]
     instrument = platform.instruments[
         _check_instrument_index(platform, instrument_index)
     ]
-    if not sounders and type(instrument) in _SOUNDER_ANALYSES:
+    analysis = _get_sounder_analysis(instrument)
+    if not sounders and analysis is not None:
         raise ValueError(
             f"instrument_index {instrument_index} of {platform.name!r} is the "
             f"{type(instrument).__name__} {instrument.name!r}, which has no view "
             "of targets: collect its observations with tatc.analysis."
-            f"{_SOUNDER_ANALYSES[type(instrument)]}"
+            f"{analysis}"
         )
     return [instrument_index]
 

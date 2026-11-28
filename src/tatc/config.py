@@ -15,6 +15,9 @@ from yaml.parser import ParserError
 
 logger = logging.getLogger(__name__)
 
+_DEFAULTS_PATH = pathlib.Path(__file__).parent / "resources" / "defaults.yml"
+"""The packaged defaults of the runtime configuration."""
+
 
 class ConfigError(Exception):
     """Configuration error"""
@@ -132,9 +135,7 @@ def get_rc() -> RuntimeConfiguration:
       RuntimeConfiguration: The runtime configuration settings.
     """
     try:
-        return load_yaml_config(
-            pathlib.Path(__file__).parent / "resources" / "defaults.yml"
-        )
+        return load_yaml_config(_DEFAULTS_PATH)
     except ConfigError as err:
         # fall back to default constructor, but warn since this masks a broken install
         logger.warning(

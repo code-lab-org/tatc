@@ -45,21 +45,22 @@ def _collect_soundings(
     """
     # pylint: disable=too-many-arguments,too-many-positional-arguments
     if instrument_index is None:
-        kinds = {type(i) for i in satellite.instruments}
+        instruments = satellite.instruments
     else:
-        kinds = {
-            type(
-                satellite.instruments[
-                    _check_instrument_index(satellite, instrument_index)
-                ]
-            )
-        }
-        if not kinds & {LimbSounder, OccultationReceiver}:
-            instrument = satellite.instruments[instrument_index]
-            raise ValueError(
-                f"instrument_index {instrument_index} of {satellite.name!r} is the "
-                f"{type(instrument).__name__} {instrument.name!r}, not a sounder"
-            )
+        instruments = [
+            satellite.instruments[_check_instrument_index(satellite, instrument_index)]
+        ]
+    kinds = {
+        kind
+        for kind in (LimbSounder, OccultationReceiver)
+        if any(isinstance(instrument, kind) for instrument in instruments)
+    }
+    if instrument_index is not None and not kinds:
+        instrument = instruments[0]
+        raise ValueError(
+            f"instrument_index {instrument_index} of {satellite.name!r} is the "
+            f"{type(instrument).__name__} {instrument.name!r}, not a sounder"
+        )
     frames = []
     if LimbSounder in kinds:
         frames.append(collect_limb_soundings(satellite, start, end, instrument_index))
