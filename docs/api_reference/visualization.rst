@@ -15,8 +15,11 @@ example shows each plot. Each map layer draws on map axes (from
 
     ax = create_map(projection="robinson", center=(-110, 0), land=True)
     plot_map(ground_track, by="satellite", ax=ax, alpha=0.4)
+    plot_map(region, name="Region", facecolor="none", edgecolor="k", ax=ax)
     plot_track(orbit_track, ax=ax)
-    plot_stations(ground_stations, ax=ax)
+    plot_stations(ground_stations, name="Ground stations", ax=ax)
+
+Layers given a ``name`` (or colored by group) add entries to one legend.
 
 Maps
 ----
@@ -55,6 +58,10 @@ Animations
 .. autofunction:: tatc.visualization.animate_results
 
 .. autofunction:: tatc.visualization.animate_map
+
+.. autofunction:: tatc.visualization.show_animation
+
+.. autofunction:: tatc.visualization.save_animation
 
 Colors
 ------

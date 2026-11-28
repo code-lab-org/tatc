@@ -31,7 +31,9 @@ from ._common import (
     LAND,
     MISSING,
     _crs,
+    _add_legend,
     _distinct,
+    _first_color,
     _geographic,
     _group_colors,
     _label,
@@ -340,8 +342,24 @@ def _handle(kind: str, color: str, label: str, style: Mapping[str, Any]) -> Any:
             label=label,
         )
     if kind == "line":
-        return Line2D([], [], color=color, alpha=alpha, label=label)
-    return Patch(facecolor=color, edgecolor="none", alpha=alpha, label=label)
+        return Line2D(
+            [],
+            [],
+            color=color,
+            alpha=alpha,
+            linestyle=style.get("linestyle", style.get("ls", "-")),
+            linewidth=style.get("linewidth", style.get("lw")),
+            label=label,
+        )
+    return Patch(
+        facecolor=style.get("facecolor", color),
+        edgecolor=style.get("edgecolor", "none"),
+        alpha=alpha,
+        linestyle=style.get("linestyle", style.get("ls", "-")),
+        linewidth=style.get("linewidth", style.get("lw")),
+        hatch=style.get("hatch"),
+        label=label,
+    )
 
 
 def _norm(values: np.ndarray, vmin: float | None, vmax: float | None, norm: Any) -> Any:
@@ -438,6 +456,7 @@ def plot_map(
     names: Mapping[Any, str] | Callable[[Any], str] | None = None,
     label: str | None = None,
     missing: str | None = "No value",
+    name: str | None = None,
     legend: str | None = "lower left",
     colorbar: bool = True,
     ax: Any = None,
@@ -476,8 +495,11 @@ def plot_map(
             name of the column (with the unit of durations).
         missing (str | None): The label in the legend of results without a
             value (or group, shown in a neutral color), or `None` for none.
+        name (str | None): The label in the legend of results of one color
+            (neither by a column nor by group), or `None` for none.
         legend (str | None): The location of the legend of groups (or of
-            results without values), or `None` for none.
+            results without values, or named), or `None` for none. Entries
+            are added to the legend of earlier layers.
         colorbar (bool): `True` to add a colorbar of values.
         ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
             a new map of the globe (see `create_map`).
@@ -497,9 +519,9 @@ def plot_map(
         results = gpd.GeoDataFrame(geometry=results)
     if not isinstance(results, gpd.GeoDataFrame):
         raise ValueError("results must be a geopandas GeoDataFrame or GeoSeries")
-    for name in (column, by):
-        if name is not None and name not in results.columns:
-            raise ValueError(f"the results have no column {name!r}")
+    for required in (column, by):
+        if required is not None and required not in results.columns:
+            raise ValueError(f"the results have no column {required!r}")
     values = None if column is None else _values(results[column], unit)
     ax = create_map() if ax is None else ax
     projected = _project_frame(results, ax.projection)
@@ -544,11 +566,9 @@ def plot_map(
         if missing is not None and (shown & results[by].isna().to_numpy()).any():
             handles.append(_handle(kind, MISSING, missing, kwargs))
     else:
-        first = (
-            colors[0]
-            if not isinstance(colors, Mapping)
-            else next(iter(colors.values()))
-        )
+        first = kwargs.get("color", _first_color(colors))
+        if name is not None:
+            handles.append(_handle(kind, first, name, kwargs))
         _draw(
             projected,
             ax,
@@ -561,7 +581,7 @@ def plot_map(
             style=kwargs,
         )
     if legend is not None and handles:
-        ax.legend(handles=handles, loc=legend, fontsize=8, frameon=False)
+        _add_legend(ax, handles, legend)
     return ax
 
 
@@ -603,6 +623,7 @@ def plot_track(
     max_gap: timedelta | None = None,
     colors: Sequence[str] | Mapping[Any, str] = COLORS,
     names: Mapping[Any, str] | Callable[[Any], str] | None = None,
+    name: str | None = None,
     legend: str | None = "lower left",
     ax: Any = None,
     **kwargs,
@@ -626,8 +647,12 @@ def plot_track(
             order (or by platform).
         names (Mapping | Callable | None): The names of the platforms in the
             legend, or `None` for their values.
+        name (str | None): The label in the legend of the tracks, if of one
+            color (one track, or a `color` of every track), or `None` for
+            none.
         legend (str | None): The location of the legend of platforms (if
-            more than one), or `None` for none.
+            more than one, each in a color) or of the tracks (if named), or
+            `None` for none.
         ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
             a new map of the globe (see `create_map`).
         **kwargs: The styles of the lines (such as `linewidth`, `linestyle`,
@@ -645,6 +670,7 @@ def plot_track(
     ax = create_map() if ax is None else ax
     options = {"linewidth": 1.0, **kwargs}
     color = options.pop("color", None)
+    fixed = color is not None
     groups = [None] if by is None else _distinct(track[by])
     group_colors = (
         {group: color or INK for group in groups}
@@ -693,8 +719,15 @@ def plot_track(
             handles.append(_handle("line", color, "No value", options))
         elif group is not None:
             handles.append(_handle("line", color, _name(names, group), options))
-    if legend is not None and len(handles) > 1:
-        ax.legend(handles=handles, loc=legend, fontsize=8, frameon=False)
+    one_color = by is None or fixed
+    if one_color:
+        handles = (
+            []
+            if name is None
+            else [_handle("line", next(iter(group_colors.values())), name, options)]
+        )
+    if legend is not None and handles and (one_color or len(handles) > 1):
+        _add_legend(ax, handles, legend)
     return ax
 
 
@@ -705,6 +738,8 @@ def plot_stations(
     color: str = INK,
     marker: str = "*",
     markersize: float = 9,
+    name: str | None = None,
+    legend: str | None = "lower left",
     ax: Any = None,
 ) -> Any:
     """
@@ -719,6 +754,10 @@ def plot_stations(
         color (str): The color of the markers and labels.
         marker (str): The marker of the stations.
         markersize (float): The size of the markers (points).
+        name (str | None): The label of the stations in the legend, or
+            `None` for none.
+        legend (str | None): The location of the legend (if named), or
+            `None` for none.
         ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
             a new map of the globe (see `create_map`).
 
@@ -728,15 +767,17 @@ def plot_stations(
     if isinstance(stations, gpd.GeoDataFrame):
         longitudes, latitudes = _positions(stations)
         names = (
-            stations["name"].astype(str).tolist()
+            stations["name"].fillna("").astype(str).tolist()
             if "name" in stations.columns
             else [""] * len(stations)
         )
     else:
         longitudes = np.array([station.longitude for station in stations], dtype=float)
         latitudes = np.array([station.latitude for station in stations], dtype=float)
-        names = [str(getattr(station, "name", "")) for station in stations]
+        names = [str(getattr(station, "name", None) or "") for station in stations]
     ax = create_map() if ax is None else ax
+    if name is not None and legend is not None:
+        _add_legend(ax, [_handle("point", color, name, {"marker": marker})], legend)
     if len(longitudes) == 0:
         return ax
     xy = ax.projection.transform_points(_crs().PlateCarree(), longitudes, latitudes)
@@ -778,6 +819,7 @@ def plot_azimuths(
     by: str | None = "is_rising",
     colors: Sequence[str] | Mapping[Any, str] = COLORS,
     names: Mapping[Any, str] | Callable[[Any], str] | None = None,
+    name: str | None = None,
     legend: str | None = "lower left",
     ax: Any = None,
     **kwargs,
@@ -800,6 +842,8 @@ def plot_azimuths(
         names (Mapping | Callable | None): The names of the groups in the
             legend, or `None` for their values (rising and setting, by
             `is_rising`).
+        name (str | None): The label in the legend of observations without
+            groups (`by=None`), or `None` for none.
         legend (str | None): The location of the legend of groups, or `None`
             for none.
         ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
@@ -810,9 +854,9 @@ def plot_azimuths(
     Returns:
         cartopy.mpl.geoaxes.GeoAxes: the map axes
     """
-    for name in (column, by):
-        if name is not None and name not in observations.columns:
-            raise ValueError(f"the observations have no column {name!r}")
+    for required in (column, by):
+        if required is not None and required not in observations.columns:
+            raise ValueError(f"the observations have no column {required!r}")
     ax = create_map() if ax is None else ax
     longitudes, latitudes = _positions(observations)
     azimuths = np.radians(observations[column].to_numpy(dtype=float))
@@ -827,7 +871,9 @@ def plot_azimuths(
     if by == "is_rising" and names is None:
         names = _rising_name
     groups = [None] if by is None else _distinct(observations[by])
-    group_colors = _group_colors(groups, colors)
+    group_colors = (
+        {None: _first_color(colors)} if by is None else _group_colors(groups, colors)
+    )
     if by is not None and observations[by].isna().any():
         # the observations of no group, in a neutral color
         groups.append(_NO_GROUP)
@@ -857,6 +903,8 @@ def plot_azimuths(
             handles.append(_handle("line", color, "No value", {}))
         elif group is not None:
             handles.append(_handle("line", color, _name(names, group), {}))
+        elif name is not None:
+            handles.append(_handle("line", color, name, {}))
     if legend is not None and handles:
-        ax.legend(handles=handles, loc=legend, fontsize=8, frameon=False)
+        _add_legend(ax, handles, legend)
     return ax

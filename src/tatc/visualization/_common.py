@@ -18,6 +18,8 @@ import pandas as pd
 import shapely
 from shapely.geometry.base import BaseGeometry
 
+from ..analysis.check import _TIME_COLUMNS
+
 COLORS = (
     "#2a78d6",
     "#eb6834",
@@ -131,16 +133,55 @@ def _distinct(values: pd.Series) -> list:
         return distinct
 
 
+def _first_color(colors: Sequence[str] | Mapping[Any, str]) -> str:
+    """Gets the first of colors (in order, or by group)."""
+    if len(colors) == 0:
+        raise ValueError("colors needs at least one color")
+    if isinstance(colors, Mapping):
+        return next(iter(colors.values()))
+    return colors[0]
+
+
 def _group_colors(
     groups: Sequence, colors: Sequence[str] | Mapping[Any, str]
 ) -> dict[Any, str]:
     """Gets the color of each group: given by group, or in order."""
+    if len(colors) == 0:
+        raise ValueError("colors needs at least one color")
     if isinstance(colors, Mapping):
         missing = [group for group in groups if group not in colors]
         if missing:
             raise ValueError(f"colors has no color of the groups {missing}")
         return {group: colors[group] for group in groups}
     return {group: colors[k % len(colors)] for k, group in enumerate(groups)}
+
+
+def _add_legend(ax: Any, handles: Sequence[Any], loc: str) -> Any:
+    """
+    Adds entries to the legend of axes (a new one, or that of earlier
+    layers, whose entries are kept), without repeating a label.
+    """
+    entries = []
+    legend = ax.get_legend()
+    if legend is not None:
+        old = getattr(legend, "legend_handles", None)
+        if old is None:  # matplotlib before 3.7
+            old = legend.legendHandles
+        entries = list(zip(old, [text.get_text() for text in legend.get_texts()]))
+    labels = {label for _, label in entries}
+    for handle in handles:
+        if handle.get_label() not in labels:
+            entries.append((handle, handle.get_label()))
+            labels.add(handle.get_label())
+    if not entries:
+        return None
+    return ax.legend(
+        handles=[handle for handle, _ in entries],
+        labels=[label for _, label in entries],
+        loc=loc,
+        fontsize=8,
+        frameon=False,
+    )
 
 
 def _name(names: Mapping[Any, str] | Callable[[Any], str] | None, value: Any) -> str:
@@ -152,16 +193,20 @@ def _name(names: Mapping[Any, str] | Callable[[Any], str] | None, value: Any) ->
     return names.get(value, str(value))
 
 
-_INSTANTS = ("time", "epoch", "closest_time")
-"""The columns of the instants of results, in order of preference."""
+_INSTANTS = _TIME_COLUMNS
+"""
+The columns of the instants of results, in order of preference (as of the
+times of observations, see `tatc.analysis.check._TIME_COLUMNS`).
+"""
 
 
 def _times(frame: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     """
     Gets the periods of the rows of results: from `start` to `end`, if
-    given, or else at the instant of the first of `time`, `epoch`, or
-    `closest_time` that gives one (so that results of different kinds,
-    concatenated, each have their own).
+    given (as an animation shows each result over its period), or else at
+    the instant of the first of `epoch`, `time`, or `closest_time` that
+    gives one (so that results of different kinds, concatenated, each have
+    their own).
     """
     periods = "start" in frame.columns and "end" in frame.columns
     instants = [column for column in _INSTANTS if column in frame.columns]

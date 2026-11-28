@@ -23,6 +23,7 @@ import shapely
 from ..analysis.check import _get_observation_times
 from ._common import (
     COLORS,
+    _add_legend,
     GRAY,
     INK,
     MISSING,
@@ -45,6 +46,12 @@ from .maps import (
 Statistic = Literal["mean", "harmonic mean", "median"]
 """The statistics that summarize the values of targets."""
 
+_STATISTICS = ("mean", "harmonic mean", "median")
+"""The names of the statistics that summarize the values of targets."""
+
+_UNNAMED = object()
+"""The name of one set of values (or observations), not given by name."""
+
 
 def _summarize(values: np.ndarray, weights: np.ndarray, statistic: str) -> float:
     """
@@ -52,20 +59,22 @@ def _summarize(values: np.ndarray, weights: np.ndarray, statistic: str) -> float
     harmonic mean (of the positive values, as of revisits averaged as
     rates), or their median.
     """
+    if statistic not in _STATISTICS:
+        raise ValueError(
+            f"unknown statistic {statistic!r} (mean, harmonic mean, or median)"
+        )
+    if statistic == "harmonic mean":
+        # of the positive values, as rates
+        weights, values = weights[values > 0], values[values > 0]
+    if np.sum(weights) <= 0:
+        return float("nan")  # without values of weight
     if statistic == "mean":
         return float(np.sum(weights * values) / np.sum(weights))
     if statistic == "harmonic mean":
-        positive = values > 0
-        return float(
-            np.sum(weights[positive]) / np.sum(weights[positive] / values[positive])
-        )
-    if statistic == "median":
-        order = np.argsort(values)
-        cumulative = np.cumsum(weights[order]) / np.sum(weights)
-        return float(values[order][np.searchsorted(cumulative, 0.5)])
-    raise ValueError(
-        f"unknown statistic {statistic!r} (mean, harmonic mean, or median)"
-    )
+        return float(np.sum(weights) / np.sum(weights / values))
+    order = np.argsort(values)
+    cumulative = np.cumsum(weights[order]) / np.sum(weights)
+    return float(values[order][np.searchsorted(cumulative, 0.5)])
 
 
 def _bins(values: np.ndarray, bins: int | Sequence[float]) -> np.ndarray:
@@ -168,6 +177,10 @@ def plot_statistic_map(
 
     if column not in results.columns:
         raise ValueError(f"the results have no column {column!r}")
+    if statistic is not None and statistic not in _STATISTICS:
+        raise ValueError(
+            f"unknown statistic {statistic!r} (mean, harmonic mean, or median)"
+        )
     if weights is not None and weights not in results.columns:
         raise ValueError(f"the results have no column {weights!r}")
     values = _values(results[column], unit)
@@ -241,8 +254,12 @@ def plot_statistic_map(
 
     if title is None:
         parts = []
-        if statistic is not None and has_value.any():
-            summary = _summarize(values[has_value], weight[has_value], statistic)
+        summary = (
+            _summarize(values[has_value], weight[has_value], statistic)
+            if statistic is not None and has_value.any()
+            else float("nan")
+        )
+        if np.isfinite(summary):
             name = (label or column).split(" (")[0]
             unit_text = f" {_unit_name(unit)}" if _is_duration(results[column]) else ""
             parts.append(
@@ -256,22 +273,26 @@ def plot_statistic_map(
     geometries = projected.geometry.to_numpy()
     shown = ~shapely.is_missing(geometries) & ~shapely.is_empty(geometries)
     if (shown & ~has_value).any():
-        map_ax.legend(
-            handles=[_handle(_kind(projected.geometry), MISSING, "No value", kwargs)],
-            loc="lower left",
-            fontsize=8,
-            frameon=False,
+        _add_legend(
+            map_ax,
+            [_handle(_kind(projected.geometry), MISSING, "No value", kwargs)],
+            "lower left",
         )
     if title:
         figure.suptitle(title, fontsize=10)
     return figure
 
 
-def _series(values: Any | Mapping[str, Any], name: str = "") -> dict[str, pd.Series]:
-    """Gets series of values, by name: given by name, or one."""
+def _series(values: Any | Mapping[str, Any]) -> dict[Any, pd.Series]:
+    """Gets series of values, by name: given by name, or one (unnamed)."""
     if isinstance(values, Mapping):
         return {key: pd.Series(value) for key, value in values.items()}
-    return {name: pd.Series(values)}
+    return {_UNNAMED: pd.Series(values)}
+
+
+def _legend_label(name: Any) -> str | None:
+    """Gets the label of a set of values in a legend, or none if unnamed."""
+    return None if name is _UNNAMED else str(name)
 
 
 def plot_cdf(
@@ -326,7 +347,7 @@ def plot_cdf(
             where="post",
             color=color,
             lw=1.6,
-            label=name or None,
+            label=_legend_label(name),
         )
         for quantile in quantiles:
             at = float(np.quantile(numbers, quantile))
@@ -408,7 +429,7 @@ def plot_local_times(
             figsize=(4.5, 4.5), subplot_kw={"projection": "polar"}, layout="constrained"
         )
     if not isinstance(observations, Mapping):
-        observations = {"": observations}
+        observations = {_UNNAMED: observations}
     group_colors = _group_colors(list(observations), colors)
     edges = np.linspace(0, 24, bins + 1)
     angles = np.radians(edges / 24 * 360)
@@ -429,7 +450,7 @@ def plot_local_times(
             alpha=0.35 if len(observations) > 1 else 0.8,
             edgecolor=color,
             linewidth=0.8,
-            label=name or None,
+            label=_legend_label(name),
         )
     ax.set_theta_zero_location("N")
     ax.set_theta_direction(-1)

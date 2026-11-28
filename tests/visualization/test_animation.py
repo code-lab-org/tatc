@@ -4,8 +4,11 @@ Unit tests for animations of TAT-C results.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import tempfile
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
@@ -22,7 +25,15 @@ except ImportError:  # pragma: no cover
     plt = None
 
 if plt is not None:
-    from tatc.visualization import animate_map, animate_results, create_map, plot_map
+    from tatc.visualization import (
+        animate_map,
+        animate_results,
+        create_map,
+        plot_field,
+        plot_map,
+        save_animation,
+        show_animation,
+    )
 
 START = datetime(2022, 7, 14, 12, tzinfo=timezone.utc)
 
@@ -185,6 +196,66 @@ class TestAnimation(unittest.TestCase):
         self.assertEqual(
             _shown(animation._fig.axes[0]), 1  # pylint: disable=protected-access
         )
+
+    def test_frames_with_colorbars_and_legends(self):
+        longitudes = np.arange(0.5, 10)
+        latitudes = np.arange(0.5, 10)
+
+        def draw(axes, time):
+            plot_field(np.ones((10, 10)), longitudes, latitudes, ax=axes)
+            plot_map(self.results.iloc[:1], ax=axes, name="Extra")
+
+        animation = animate_results(
+            self.results,
+            self.times,
+            by="satellite",
+            draw=draw,
+            map_options={"coastlines": False},
+        )
+        figure = animation._fig  # pylint: disable=protected-access
+        ax = figure.axes[0]
+        positions = []
+        for frame in range(3):
+            animation._func(frame)  # pylint: disable=protected-access
+            figure.canvas.draw()
+            positions.append(ax.get_position().bounds)
+            self.assertEqual(len(figure.axes), 2)
+            labels = [text.get_text() for text in ax.get_legend().get_texts()]
+            self.assertEqual(labels, ["A", "B", "Extra"])
+        # the map keeps its size
+        np.testing.assert_allclose(positions[0], positions[-1])
+
+    def test_times_of_epochs(self):
+        results = self.results.assign(epoch=self.times[::-1])
+        animation = animate_results(
+            results, [self.times[0]], map_options={"coastlines": False}
+        )
+        animation._func(0)  # pylint: disable=protected-access
+        ax = animation._fig.axes[0]  # pylint: disable=protected-access
+        # the result of epoch 12:00 (and time 12:05)
+        np.testing.assert_allclose(ax.collections[0].get_offsets()[0], (50, 5))
+
+    def test_save_and_show(self):
+        animation = animate_results(
+            self.results, self.times[:3], map_options={"coastlines": False}
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            for suffix, magic in ((".webp", b"RIFF"), (".gif", b"GIF8")):
+                path = save_animation(
+                    animation, Path(directory) / f"animation{suffix}", fps=2, dpi=30
+                )
+                self.assertEqual(path.read_bytes()[:4], magic)
+        try:
+            import IPython.display  # pylint: disable=import-outside-toplevel,unused-import
+        except ImportError:  # pragma: no cover
+            return
+        with unittest.mock.patch("IPython.display.display") as display:
+            show_animation(animation, dpi=30, alt="Swaths")
+        data = display.call_args.args[0]
+        self.assertIn('alt="Swaths"', data["text/html"])
+        self.assertIn("image/jpeg", data)
+        with self.assertRaisesRegex(ValueError, "fps"):
+            save_animation(animation, "animation.gif", fps=0)
 
     def test_errors(self):
         with self.assertRaisesRegex(ValueError, "color"):

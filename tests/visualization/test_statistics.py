@@ -108,6 +108,19 @@ class TestStatisticMap(unittest.TestCase):
         labels = [text.get_text() for text in figure.axes[0].get_legend().get_texts()]
         self.assertEqual(labels, ["No value"])
 
+    def test_summaries_without_weight(self):
+        # the targets with values have no weight
+        results = self.results.assign(area=[0.0, 0, 0, 0, 1])
+        figure = plot_statistic_map(results, weights="area", projection="plate_carree")
+        title = figure._suptitle.get_text()  # pylint: disable=protected-access
+        self.assertNotIn("nan", title)
+        self.assertIn("100% of targets without a value", title)
+        self.assertTrue(np.isnan(_summarize(np.zeros(2), np.ones(2), "harmonic mean")))
+
+    def test_unknown_statistic(self):
+        with self.assertRaisesRegex(ValueError, "unknown statistic"):
+            plot_statistic_map(self.results, statistic="medain", title="Revisits")
+
     def test_invalid_weights(self):
         for area in ([1.0, np.nan, 1, 1, 1], [1.0, -1, 1, 1, 1], [0.0] * 5):
             with self.assertRaisesRegex(ValueError, "weights"):
@@ -151,6 +164,18 @@ class TestDistributions(unittest.TestCase):
         self.assertEqual(ax.get_xlabel(), "Latency (min)")
         labels = [text.get_text() for text in ax.get_legend().get_texts()]
         self.assertEqual(labels, ["A", "B"])
+
+    def test_names_of_sets(self):
+        ax = plot_cdf({0: [1, 2], 1: [3, 4]})
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        self.assertEqual(labels, ["0", "1"])
+        observations = gpd.GeoDataFrame(
+            {"time": [datetime(2022, 1, 1, 12, tzinfo=timezone.utc)]},
+            geometry=[shapely.Point(0, 0)],
+        )
+        ax = plot_local_times({0: observations, 1: observations})
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        self.assertEqual(labels, ["0", "1"])
 
     def test_local_hours(self):
         observations = gpd.GeoDataFrame(

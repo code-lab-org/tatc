@@ -134,11 +134,8 @@ def plot_field(
         label = str(field.name)
     values, lon, lat = _field_grid(field, longitudes, latitudes)
     ax = create_map() if ax is None else ax
-    if lon.ndim == 1 and np.nanmax(lon) > 180:
-        # longitudes of [0, 360), as [-180, 180) in order
-        lon = (lon + 180) % 360 - 180
-        order = np.argsort(lon)
-        lon, values = lon[order], values[:, order]
+    # longitudes are drawn as given (cartopy draws those beyond 180 degrees,
+    # such as of [0, 360), in place)
     if within is not None:
         if isinstance(within, (gpd.GeoDataFrame, gpd.GeoSeries)):
             within = _geographic(within).geometry.to_numpy()

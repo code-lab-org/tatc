@@ -567,5 +567,97 @@ class TestProjectedResults(unittest.TestCase):
         self.assertEqual(plt.get_fignums(), figures)
 
 
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestLegendsAndColors(unittest.TestCase):
+    """
+    Unit tests of the legends and colors of layers, and of fields beyond 180
+    degrees.
+    """
+
+    def tearDown(self):
+        plt.close("all")
+
+    def _labels(self, ax):
+        return [text.get_text() for text in ax.get_legend().get_texts()]
+
+    def test_named_layers(self):
+        results = gpd.GeoDataFrame(
+            {"satellite": ["A", "B"]}, geometry=shapely.points([(0, 0), (1, 1)])
+        )
+        region = gpd.GeoSeries([shapely.box(-10, -10, 10, 10)])
+        ax = plot_map(results, by="satellite", ax=_map())
+        plot_map(region, ax=ax, name="Region", facecolor="none", edgecolor="k")
+        plot_stations(
+            [GroundStation(name="X", latitude=0, longitude=0)], name="Stations", ax=ax
+        )
+        track = gpd.GeoDataFrame(
+            {"time": [START, START + timedelta(minutes=1)]},
+            geometry=shapely.points([(0, 0), (1, 1)]),
+        )
+        plot_track(track, by=None, name="Track", ax=ax)
+        plot_azimuths(
+            results.assign(azimuth=[0.0, 90.0]),
+            "azimuth",
+            by=None,
+            name="Azimuths",
+            ax=ax,
+        )
+        self.assertEqual(
+            self._labels(ax), ["A", "B", "Region", "Stations", "Track", "Azimuths"]
+        )
+        handles = ax.get_legend().legend_handles
+        # the outline of the region
+        self.assertEqual(handles[2].get_facecolor()[3], 0)
+        # a second layer of the same name adds no entry
+        plot_map(region, ax=ax, name="Region")
+        self.assertEqual(len(self._labels(ax)), 6)
+        ax = plot_map(results, ax=_map())
+        self.assertIsNone(ax.get_legend())
+
+    def test_track_of_one_color(self):
+        times = [START, START + timedelta(minutes=1)]
+        track = gpd.GeoDataFrame(
+            {"time": times * 2, "satellite": ["A", "A", "B", "B"]},
+            geometry=shapely.points([(0, 0), (1, 1), (5, 0), (6, 1)]),
+        )
+        ax = plot_track(track, color="k", ax=_map())
+        self.assertIsNone(ax.get_legend())
+        ax = plot_track(track, color="k", name="Tracks", ax=_map())
+        self.assertEqual(self._labels(ax), ["Tracks"])
+
+    def test_colors_without_groups(self):
+        results = gpd.GeoDataFrame({"azimuth": [0.0]}, geometry=[shapely.Point(0, 0)])
+        ax = plot_azimuths(results, "azimuth", by=None, colors={"a": "red"}, ax=_map())
+        np.testing.assert_allclose(ax.collections[0].get_facecolor()[0], (1, 0, 0, 1))
+        with self.assertRaisesRegex(ValueError, "at least one color"):
+            plot_map(results, colors={}, ax=_map())
+        with self.assertRaisesRegex(ValueError, "at least one color"):
+            plot_map(results.assign(g=["a"]), by="g", colors=[], ax=_map())
+
+    def test_stations_without_names(self):
+        stations = gpd.GeoDataFrame(
+            {"name": ["X", None]}, geometry=shapely.points([(0, 0), (1, 1)])
+        )
+        ax = plot_stations(stations, ax=_map())
+        self.assertEqual([text.get_text() for text in ax.texts], ["X", ""])
+
+    def test_regional_field_beyond_180(self):
+        longitudes = np.arange(150.5, 250, 1.0)
+        latitudes = np.arange(-9.5, 10, 1.0)
+        values = np.tile(longitudes, (len(latitudes), 1))
+        ax = plot_field(values, longitudes, latitudes, ax=_map(), colorbar=False)
+        mesh = ax.collections[0]
+        # the cells in place: of 150 to 250 degrees, without a jump
+        np.testing.assert_allclose(mesh.get_array()[0, [0, -1]], [150.5, 249.5])
+        ax.figure.canvas.draw()
+        within = shapely.box(-120, -5, -115, 5)  # 240 to 245 degrees east
+        ax = plot_field(
+            values, longitudes, latitudes, within=[within], ax=_map(), colorbar=False
+        )
+        shown = ax.collections[0].get_array().compressed()
+        self.assertEqual(len(shown), 50)
+        self.assertTrue(np.all((shown > 240) & (shown < 245)))
+
+
 if __name__ == "__main__":
     unittest.main()

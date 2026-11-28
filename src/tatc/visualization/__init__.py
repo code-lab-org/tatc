@@ -13,11 +13,13 @@ Statistics (see `tatc.visualization.statistics`) plot a statistic of targets
 with its distribution (`plot_statistic_map`), cumulative distributions
 (`plot_cdf`), and samples in local time of day (`plot_local_times`).
 Animations (see `tatc.visualization.animation`) draw results over a sequence
-of times (`animate_results`), or any layers (`animate_map`).
+of times (`animate_results`), or any layers (`animate_map`), which are
+shown in notebooks (`show_animation`) or saved (`save_animation`) as compact
+animated images.
 """
 
 from ._common import COLORS, GRAY, INK, LAND, MISSING
-from .animation import animate_map, animate_results
+from .animation import animate_map, animate_results, save_animation, show_animation
 from .fields import plot_density, plot_field
 from .maps import (
     create_map,
@@ -54,4 +56,6 @@ __all__ = [
     "plot_stations",
     "plot_statistic_map",
     "plot_track",
+    "save_animation",
+    "show_animation",
 ]

@@ -6,18 +6,22 @@ the legend or colorbar of the whole sequence), such as the footprints of a
 constellation's satellites, the positions of radio occultations, or a field of
 a nature run beneath the observations of it.
 
-An animation is shown in a notebook as HTML (`IPython.display.HTML(
-animation.to_jshtml())`, which embeds up to `matplotlib.rcParams[
-"animation.embed_limit"]` megabytes) or saved as a file (such as
-`animation.save("tracks.gif", writer="pillow", fps=10)`).
+An animation is shown in a notebook as a compact animated image
+(`show_animation`), saved as one (`save_animation`, such as a GIF or WebP
+file), or shown with matplotlib's own HTML (`IPython.display.HTML(
+animation.to_jshtml())`, which embeds each frame as an image, up to
+`matplotlib.rcParams["animation.embed_limit"]` megabytes).
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
+from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 import geopandas as gpd
@@ -27,7 +31,9 @@ import pandas as pd
 from ._common import (
     COLORS,
     MISSING,
+    _add_legend,
     _distinct,
+    _first_color,
     _group_colors,
     _label,
     _name,
@@ -78,8 +84,10 @@ def animate_map(
     `draw`, such as with `plot_map` and `plot_field`) over the base map,
     which is drawn once, and removes them before the next. Legends and
     colorbars of the whole sequence are added to the map (or the figure)
-    before the animation; those drawn by a frame (such as by `plot_map`)
-    are removed with it, and colorbars should not be (`colorbar=False`).
+    before the animation; the layers, legend entries, and colorbars (or
+    other axes) that a frame adds (such as by `plot_map` or `plot_field`)
+    are removed with it, but colorbars of each frame change the layout of
+    the figure (`colorbar=False` keeps it).
 
     Args:
         draw (Callable): The function that draws the layers of a time on the
@@ -106,14 +114,32 @@ def animate_map(
     ax = create_map(**kwargs) if ax is None else ax
     base = set(ax.get_children())
     figure = ax.figure
+    base_axes = list(figure.axes)
+    base_legend = ax.get_legend()
+    base_position = ax.get_position(original=True)
 
     def update(frame: int) -> list:
+        for other in list(figure.axes):
+            if other not in base_axes:
+                # such as the colorbars of a frame (removed before the layers
+                # they show, to give back their space)
+                colorbar = getattr(other, "_colorbar", None)
+                if colorbar is not None:
+                    colorbar.remove()
+                else:
+                    figure.delaxes(other)
+        # the position of the map, which colorbars of frames shrink (the
+        # figure, closed, has no layout engine)
+        # pylint: disable-next=protected-access
+        ax._set_position(base_position, which="both")
         for artist in ax.get_children():
             if artist not in base:
                 try:
                     artist.remove()
                 except (NotImplementedError, ValueError):
                     artist.set_visible(False)
+        # the legend of the whole sequence, to which a frame's entries add
+        ax.legend_ = base_legend
         draw(ax, times[frame])
         if title is not None:
             ax.set_title(_title(title, times[frame]), fontsize=10)
@@ -234,9 +260,9 @@ def animate_results(
     """
     if column is not None and by is not None:
         raise ValueError("results are colored by a column or by a group, not both")
-    for name in (column, by):
-        if name is not None and name not in results.columns:
-            raise ValueError(f"the results have no column {name!r}")
+    for required in (column, by):
+        if required is not None and required not in results.columns:
+            raise ValueError(f"the results have no column {required!r}")
     if trail < timedelta(0):
         raise ValueError(f"trail must not be negative, not {trail}")
     if "color" in kwargs and (column is not None or by is not None):
@@ -252,8 +278,8 @@ def animate_results(
     window = pd.Timedelta(window)
     if window < pd.Timedelta(0):
         raise ValueError(
-            f"window must not be negative, not {window} (give the window of "
-            "times in decreasing order)"
+            f"window must not be negative, not {window} (the times decrease, "
+            "so give a window)"
         )
     starts, ends = _times(results)
     values = None if column is None else _values(results[column], unit)
@@ -275,20 +301,9 @@ def animate_results(
         if results[by].isna().any():
             handles.append(_handle(kind, MISSING, "No value", kwargs))
         if legend is not None and handles:
-            ax.legend(
-                handles=handles,
-                loc=legend,
-                fontsize=8,
-                frameon=False,
-            )
+            _add_legend(ax, handles, legend)
     else:
-        group_colors = {
-            None: (
-                next(iter(colors.values()))
-                if isinstance(colors, Mapping)
-                else colors[0]
-            )
-        }
+        group_colors = {None: kwargs.get("color", _first_color(colors))}
 
     def draw_frame(axes: Any, time: datetime) -> None:
         if draw is not None:
@@ -309,3 +324,134 @@ def animate_results(
         )
 
     return animate_map(draw_frame, times, title=title, interval=interval, ax=ax)
+
+
+def _frames(animation: Any, dpi: float | None) -> list:
+    """Renders the frames of an animation as images (of Pillow)."""
+    # pylint: disable-next=import-outside-toplevel
+    from matplotlib.animation import AbstractMovieWriter
+
+    # pylint: disable-next=import-outside-toplevel
+    from PIL import Image
+
+    class FrameWriter(AbstractMovieWriter):
+        """A writer that keeps the frames of an animation as images."""
+
+        frames: list = []
+
+        def setup(self, fig, outfile, dpi=None):
+            super().setup(fig, outfile, dpi=dpi)
+            self.frames = []
+
+        def grab_frame(self, **savefig_kwargs):
+            buffer = BytesIO()
+            self.fig.savefig(
+                buffer, **{**savefig_kwargs, "format": "rgba", "dpi": self.dpi}
+            )
+            width, height = self.frame_size
+            self.frames.append(
+                Image.frombuffer(
+                    "RGBA", (width, height), buffer.getbuffer(), "raw", "RGBA", 0, 1
+                ).convert("RGB")
+            )
+
+        def finish(self):
+            pass
+
+    writer = FrameWriter()
+    animation.save("frames", writer=writer, dpi=dpi)
+    return writer.frames
+
+
+def _encode(frames: list, image_format: str, fps: float, quality: int) -> bytes:
+    """Encodes frames as an animated image (WebP, GIF, or PNG)."""
+    buffer = BytesIO()
+    options = {"duration": 1000 / fps, "loop": 0}
+    if image_format == "WEBP":
+        options.update(quality=quality, method=6)  # the smallest encoding
+    elif image_format == "PNG":
+        options.update(optimize=True)
+    frames[0].save(
+        buffer, format=image_format, save_all=True, append_images=frames[1:], **options
+    )
+    return buffer.getvalue()
+
+
+_FORMATS = {".webp": "WEBP", ".gif": "GIF", ".png": "PNG", ".apng": "PNG"}
+"""The formats of animated images, by the suffixes of their files."""
+
+
+def save_animation(
+    animation: Any,
+    path: str | Path,
+    *,
+    fps: float = 5,
+    dpi: float | None = None,
+    quality: int = 75,
+) -> Path:
+    """
+    Saves an animation as an animated image (a WebP, GIF, or PNG file, by
+    the suffix of its path) that loops, or a video (such as MP4, with
+    matplotlib's writers, which need ffmpeg).
+
+    Args:
+        animation (matplotlib.animation.Animation): The animation (such as
+            of `animate_results`).
+        path (str | pathlib.Path): The path of the file.
+        fps (float): The frames per second.
+        dpi (float | None): The resolution (dots per inch) of the frames, or
+            `None` for that of the figure.
+        quality (int): The quality (0 to 100) of WebP images.
+
+    Returns:
+        pathlib.Path: the path of the file
+    """
+    if fps <= 0:
+        raise ValueError(f"fps must be positive, not {fps}")
+    path = Path(path)
+    image_format = _FORMATS.get(path.suffix.lower())
+    if image_format is None:
+        animation.save(path, fps=fps, dpi=dpi)
+    else:
+        path.write_bytes(_encode(_frames(animation, dpi), image_format, fps, quality))
+    return path
+
+
+def show_animation(
+    animation: Any,
+    *,
+    fps: float = 5,
+    dpi: float | None = None,
+    quality: int = 75,
+    alt: str = "Animation",
+) -> None:
+    """
+    Shows an animation in a notebook as a compact animated image (WebP, as
+    HTML), with its first frame as a still image (JPEG) for viewers without
+    HTML, such as of notebooks on GitHub.
+
+    Args:
+        animation (matplotlib.animation.Animation): The animation (such as
+            of `animate_results`).
+        fps (float): The frames per second.
+        dpi (float | None): The resolution (dots per inch) of the frames, or
+            `None` for that of the figure.
+        quality (int): The quality (0 to 100) of the images.
+        alt (str): The text that describes the animation.
+    """
+    if fps <= 0:
+        raise ValueError(f"fps must be positive, not {fps}")
+    # pylint: disable-next=import-outside-toplevel
+    from IPython.display import display
+
+    frames = _frames(animation, dpi)
+    webp = base64.b64encode(_encode(frames, "WEBP", fps, quality)).decode()
+    still = BytesIO()
+    frames[0].save(still, format="JPEG", quality=quality, optimize=True)
+    display(
+        {
+            "text/html": f'<img src="data:image/webp;base64,{webp}" alt="{alt}">',
+            "image/jpeg": base64.b64encode(still.getvalue()).decode(),
+        },
+        raw=True,
+    )
