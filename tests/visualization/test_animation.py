@@ -301,6 +301,17 @@ class TestAnimation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "facecolor"):
             animate_results(self.results, self.times, "value", fc="none")
 
+    def test_show_without_ipython(self):
+        animation = animate_results(
+            self.results, self.times[:2], map_options={"coastlines": False}
+        )
+        # as if IPython were not installed
+        with unittest.mock.patch.dict(
+            "sys.modules", {"IPython": None, "IPython.display": None}
+        ):
+            with self.assertRaisesRegex(ImportError, "save_animation"):
+                show_animation(animation, dpi=20)
+
     def test_alt_text_of_html(self):
         try:
             import IPython.display  # pylint: disable=import-outside-toplevel,unused-import

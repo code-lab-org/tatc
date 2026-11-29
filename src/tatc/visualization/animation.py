@@ -448,11 +448,22 @@ def show_animation(
             `None` for that of the figure.
         quality (int): The quality (0 to 100) of the images.
         alt (str): The text that describes the animation.
+
+    Raises:
+        ImportError: without IPython (as outside a notebook); save an
+            animation to a file with `save_animation` instead.
     """
     if fps <= 0:
         raise ValueError(f"fps must be positive, not {fps}")
-    # pylint: disable-next=import-outside-toplevel
-    from IPython.display import display
+    try:
+        # pylint: disable-next=import-outside-toplevel
+        from IPython.display import display
+    except ImportError as error:
+        raise ImportError(
+            "show_animation shows animations in Jupyter notebooks, which "
+            + "require IPython; save an animation to a file with "
+            + "save_animation instead"
+        ) from error
 
     frames = _frames(animation, dpi)
     webp = base64.b64encode(_encode(frames, "WEBP", fps, quality)).decode()
