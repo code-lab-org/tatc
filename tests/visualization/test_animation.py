@@ -38,6 +38,17 @@ if plt is not None:
 START = datetime(2022, 7, 14, 12, tzinfo=timezone.utc)
 
 
+def _draw(animation, frame: int) -> None:
+    """Draws a frame of an animation, once started by a first draw of its
+    figure (which draws its first frame, and in matplotlib 3.10 would draw it
+    over the frame, when a later frame stales the figure)."""
+    # pylint: disable=protected-access
+    if not getattr(animation, "_started_in_test", False):
+        animation._fig.canvas.draw()
+        animation._started_in_test = True
+    animation._func(frame)
+
+
 def _shown(ax) -> int:
     """The number of geometries drawn in a frame."""
     return sum(len(collection.get_offsets()) for collection in ax.collections)
@@ -73,7 +84,7 @@ class TestAnimation(unittest.TestCase):
 
         animation = animate_map(draw, self.times, ax=ax, title="%H:%M")
         for frame in range(3):
-            animation._func(frame)  # pylint: disable=protected-access
+            _draw(animation, frame)
             # the layers of the frame replace those of the last
             self.assertEqual(_shown(ax), 1)
             self.assertEqual(len(ax.get_children()), base + 1)
@@ -91,7 +102,7 @@ class TestAnimation(unittest.TestCase):
         ax = animation._fig.axes[0]  # pylint: disable=protected-access
         labels = [text.get_text() for text in ax.get_legend().get_texts()]
         self.assertEqual(labels, ["A", "B"])
-        animation._func(1)  # pylint: disable=protected-access
+        _draw(animation, 1)
         # a window of 2 minutes
         self.assertEqual(_shown(ax), 2)
         self.assertIsNotNone(ax.get_legend())
@@ -102,7 +113,7 @@ class TestAnimation(unittest.TestCase):
             map_options={"coastlines": False},
         )
         ax = animation._fig.axes[0]  # pylint: disable=protected-access
-        animation._func(0)  # pylint: disable=protected-access
+        _draw(animation, 0)
         # an instant, and a trail of 2 minutes before it
         self.assertEqual(_shown(ax), 3)
 
@@ -116,7 +127,7 @@ class TestAnimation(unittest.TestCase):
         figure = animation._fig  # pylint: disable=protected-access
         self.assertEqual(len(figure.axes), 2)
         for frame in range(3):
-            animation._func(frame)  # pylint: disable=protected-access
+            _draw(animation, frame)
         # one colorbar, of the values of every frame
         self.assertEqual(len(figure.axes), 2)
         self.assertEqual(figure.axes[1].get_xlim(), (0, 5))
@@ -133,14 +144,14 @@ class TestAnimation(unittest.TestCase):
         animation = animate_results(both, self.times, map_options={"coastlines": False})
         ax = animation._fig.axes[0]  # pylint: disable=protected-access
         for frame in range(6):
-            animation._func(frame)  # pylint: disable=protected-access
+            _draw(animation, frame)
             self.assertEqual(_shown(ax), 1)
         closest = self.results.drop(columns="time").assign(closest_time=self.times)
         animation = animate_results(
             closest, self.times, map_options={"coastlines": False}
         )
         ax = animation._fig.axes[0]  # pylint: disable=protected-access
-        animation._func(2)  # pylint: disable=protected-access
+        _draw(animation, 2)
         self.assertEqual(_shown(ax), 1)
 
     def test_groups_without_values(self):
@@ -151,7 +162,7 @@ class TestAnimation(unittest.TestCase):
         ax = animation._fig.axes[0]  # pylint: disable=protected-access
         labels = [text.get_text() for text in ax.get_legend().get_texts()]
         self.assertEqual(labels, ["A", "No value"])
-        animation._func(1)  # pylint: disable=protected-access
+        _draw(animation, 1)
         self.assertEqual(_shown(ax), 1)
 
     def test_times_of_functions_and_titles(self):
@@ -163,8 +174,9 @@ class TestAnimation(unittest.TestCase):
             draw=lambda axes, time: given.append(time),
             map_options={"coastlines": False},
         )
-        animation._func(2)  # pylint: disable=protected-access
-        self.assertEqual(given, [naive[2]])
+        _draw(animation, 2)
+        # the frame (after the first, of the first draw in matplotlib 3.10)
+        self.assertEqual(given[-1], naive[2])
         self.assertEqual(
             _shown(animation._fig.axes[0]), 1  # pylint: disable=protected-access
         )
@@ -174,7 +186,7 @@ class TestAnimation(unittest.TestCase):
         animation = animate_results(
             self.results, eastern, title="%H:%M", map_options={"coastlines": False}
         )
-        animation._func(1)  # pylint: disable=protected-access
+        _draw(animation, 1)
         ax = animation._fig.axes[0]  # pylint: disable=protected-access
         self.assertEqual(ax.get_title(), "12:01")
         self.assertEqual(_shown(ax), 1)
@@ -192,7 +204,7 @@ class TestAnimation(unittest.TestCase):
             window=timedelta(minutes=2),
             map_options={"coastlines": False},
         )
-        animation._func(0)  # pylint: disable=protected-access
+        _draw(animation, 0)
         self.assertEqual(
             _shown(animation._fig.axes[0]), 1  # pylint: disable=protected-access
         )
@@ -216,7 +228,7 @@ class TestAnimation(unittest.TestCase):
         ax = figure.axes[0]
         positions = []
         for frame in range(3):
-            animation._func(frame)  # pylint: disable=protected-access
+            _draw(animation, frame)
             figure.canvas.draw()
             positions.append(ax.get_position().bounds)
             self.assertEqual(len(figure.axes), 2)
@@ -230,7 +242,7 @@ class TestAnimation(unittest.TestCase):
         animation = animate_results(
             results, [self.times[0]], map_options={"coastlines": False}
         )
-        animation._func(0)  # pylint: disable=protected-access
+        _draw(animation, 0)
         ax = animation._fig.axes[0]  # pylint: disable=protected-access
         # the result of epoch 12:00 (and time 12:05)
         np.testing.assert_allclose(ax.collections[0].get_offsets()[0], (50, 5))
@@ -255,7 +267,7 @@ class TestAnimation(unittest.TestCase):
         ax = animation._fig.axes[0]  # pylint: disable=protected-access
         shown = []
         for frame in range(len(self.times)):
-            animation._func(frame)  # pylint: disable=protected-access
+            _draw(animation, frame)
             shown.append(_shown(ax))
         self.assertEqual(shown, [1, 1, 1, 1, 2, 2])
         with self.assertRaisesRegex(ValueError, "no column 'onset'"):
@@ -290,6 +302,10 @@ class TestAnimation(unittest.TestCase):
             animate_results(self.results, self.times, "value", fc="none")
 
     def test_alt_text_of_html(self):
+        try:
+            import IPython.display  # pylint: disable=import-outside-toplevel,unused-import
+        except ImportError:  # pragma: no cover
+            self.skipTest("requires IPython")
         animation = animate_results(
             self.results, self.times[:2], map_options={"coastlines": False}
         )

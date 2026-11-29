@@ -23,9 +23,10 @@ MAX_ECCENTRICITY = 0.01
 velocity budgets are computed (see `compute_delta_v_budget`)."""
 
 _PERIGEE_TOLERANCE = 1e3
-# the largest exponent of the rocket equation whose mass ratio is finite
-_MAX_EXPONENT = 700.0
 """The tolerance (meters) of the perigee of a disposal orbit."""
+
+_MAX_EXPONENT = 700.0
+"""The largest exponent of the rocket equation whose mass ratio is finite."""
 
 
 class DisposalRule(BaseModel):

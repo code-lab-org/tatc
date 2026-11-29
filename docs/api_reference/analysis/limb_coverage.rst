@@ -1,11 +1,9 @@
 Limb Sounding
 ==================
 
-Scan Direction
------------------
-.. autoclass:: tatc.analysis.ScanDirection
-  :members:
-  :undoc-members:
+The limb sounders of satellites (``LimbSounder``, with ``ScanStart`` and
+``ScanDirection``, still exported by ``tatc.analysis``) are documented with the
+:doc:`../schemas/space`.
 
 Collect Limb Soundings
 ----------------------

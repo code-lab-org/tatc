@@ -88,7 +88,9 @@ class TestCreateMap(unittest.TestCase):
         for projection in ("plate_carree", "robinson"):
             for center in ((180, 0), (170, 0), (90, 0), (10, 0), (-170, 0)):
                 globe = _map(projection=projection, center=center)
-                for extent in ((-180, -60, 180, 60), (0, -60, 360, 60), points):
+                # bounds, points, and a band of all longitudes (corners at 180)
+                band = shapely.box(-180, -60, 180, 60)
+                for extent in ((-180, -60, 180, 60), (0, -60, 360, 60), points, band):
                     with self.subTest(projection=projection, center=center):
                         ax = _map(extent=extent, projection=projection, center=center)
                         # the width of the globe, not a strip
@@ -102,7 +104,7 @@ class TestCreateMap(unittest.TestCase):
         self.assertGreater(np.ptp(ax.get_xlim()), 3e7)
         # polar maps, around the pole
         for center in (None, (180, 0), (90, 0), (-170, 0)):
-            for extent in (None, (-180, 60, 180, 90)):
+            for extent in (None, (-180, 60, 180, 90), shapely.box(-180, 60, 180, 90)):
                 ax = _map(extent=extent, projection="north_polar", center=center)
                 west, east = ax.get_xlim()
                 self.assertGreater(east - west, 1e6)
@@ -120,6 +122,16 @@ class TestCreateMap(unittest.TestCase):
             split,
             gpd.GeoSeries([split], crs="EPSG:4326"),
             gpd.GeoDataFrame(geometry=[split], crs="EPSG:4326").to_crs("EPSG:3832"),
+            # a region drawn across the antimeridian, not split
+            shapely.box(170, -10, 190, 10),
+            # parts beside one another across it, and a point at 180 degrees
+            gpd.GeoSeries(
+                [
+                    shapely.box(170, -10, 175, 10),
+                    shapely.box(-175, -10, -170, 10),
+                    shapely.Point(180, 0),
+                ]
+            ),
         )
         for projection in ("plate_carree", "robinson"):
             for center in (None, (180, 0)):

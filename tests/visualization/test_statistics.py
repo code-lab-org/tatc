@@ -109,12 +109,17 @@ class TestStatisticMap(unittest.TestCase):
         self.assertIn("20% of targets", title)
 
     def test_extent_across_antimeridian(self):
-        # centered on an extent across the antimeridian, without a warning
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
+        # centered on an extent across the antimeridian, without a warning that
+        # it crosses the edge of the map (other warnings, such as of downloads
+        # of coastlines, may occur)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
             figure = plot_statistic_map(
                 self.results, extent=(170, -10, 190, 10), projection="plate_carree"
             )
+        self.assertFalse(
+            [warning for warning in caught if "edge of the map" in str(warning.message)]
+        )
         west, east, _, _ = figure.axes[0].get_extent(
             figure.axes[0].projection.__class__(central_longitude=180)
         )

@@ -215,12 +215,31 @@ class FieldGrid:
             return lat.ravel(), lon.ravel()
         return self.latitude.ravel(), self.longitude.ravel()
 
+    def _diagonal_reach(self) -> npt.NDArray[np.float64]:
+        """
+        Gets the reach of each cell of a curvilinear grid: half the distance
+        to the farthest of its diagonal neighbors (of rows and columns of
+        the grid), however elongated its cells, or NaN without any.
+        """
+        vectors = unit_vectors(self.longitude, self.latitude).reshape(self.shape + (3,))
+        rows, columns = self.shape
+        padded = np.full((rows + 2, columns + 2, 3), np.nan)
+        padded[1:-1, 1:-1] = vectors
+        diagonal = np.full(self.shape, np.nan)
+        with np.errstate(invalid="ignore"):
+            for row, column in ((0, 0), (0, 2), (2, 0), (2, 2)):
+                neighbor = padded[row : row + rows, column : column + columns]
+                distance = np.linalg.norm(neighbor - vectors, axis=-1)
+                diagonal = np.fmax(diagonal, distance)
+        return diagonal.ravel() / 2
+
     def _build(self) -> None:
         """
         Builds the tree of the cells with finite coordinates and the reach of
-        each: about half its diagonal, from the distances to its nearest
-        distinct neighbor and to its third (in the other direction of a grid
-        of rows and columns, or the next of a mesh), as half their hypotenuse.
+        each: about half its diagonal. Of a curvilinear grid, it is half the
+        distance to its farthest diagonal neighbor (see `_diagonal_reach`);
+        of other cells (as of a mesh), it is half the hypotenuse of the
+        distances to its nearest distinct neighbor and to its third.
         """
         # pylint: disable=import-outside-toplevel
         from scipy.spatial import cKDTree
@@ -240,6 +259,9 @@ class FieldGrid:
             third = distance[:, min(2, distance.shape[1] - 1)]
             third = np.where(np.isfinite(third), third, first)
             reach = np.hypot(first, third) / 2
+        if self.kind == "curvilinear":
+            diagonal = self._diagonal_reach()[valid]
+            reach = np.where(np.isfinite(diagonal) & (diagonal > 0), diagonal, reach)
         self._tree, self._reach, self._valid = tree, reach, valid
 
     @property

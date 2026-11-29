@@ -104,20 +104,70 @@ def get_projection(
     )
 
 
-def _longitude_bounds(longitudes: np.ndarray) -> tuple[float, float]:
+def _part_intervals(
+    longitudes: np.ndarray, index: np.ndarray
+) -> tuple[np.ndarray, np.ndarray] | None:
     """
-    Gets the bounds (west and east, degrees) of longitudes: their range in
-    -180 to 180 degrees, or in 0 to 360 degrees (east of 180 degrees, as of
-    geometries split at the antimeridian) if less than half as wide.
+    Gets the interval of longitudes (degrees) of each part of geometries,
+    from the longitudes of their coordinates and the (sorted) index of the
+    part of each: its west in -180 to 180 degrees and its width, the range
+    of its longitudes in -180 to 180 degrees or, if less than half as wide,
+    in 0 to 360 degrees (as of a part drawn across the antimeridian). Gets
+    None if a part spans all longitudes.
     """
-    longitudes = longitudes[np.isfinite(longitudes)]
+    starts = np.flatnonzero(np.r_[True, np.diff(index) > 0])
+    if np.any(
+        np.maximum.reduceat(longitudes, starts)
+        - np.minimum.reduceat(longitudes, starts)
+        >= 360
+    ):
+        return None
     # in -180 to 180 degrees (keeping 180 degrees, the edge of a split region)
     wrapped = (longitudes + 180) % 360 - 180
     wrapped[(wrapped == -180) & (longitudes > 0)] = 180.0
     shifted = wrapped % 360
-    if np.ptp(shifted) < np.ptp(wrapped) / 2:
-        return float(shifted.min()), float(shifted.max())
-    return float(wrapped.min()), float(wrapped.max())
+    wrapped_west = np.minimum.reduceat(wrapped, starts)
+    wrapped_width = np.maximum.reduceat(wrapped, starts) - wrapped_west
+    shifted_west = np.minimum.reduceat(shifted, starts)
+    shifted_width = np.maximum.reduceat(shifted, starts) - shifted_west
+    across = shifted_width < wrapped_width / 2
+    west = np.where(across, (shifted_west + 180) % 360 - 180, wrapped_west)
+    return west, np.where(across, shifted_width, wrapped_width)
+
+
+def _longitude_bounds(longitudes: np.ndarray, index: np.ndarray) -> tuple[float, float]:
+    """
+    Gets the bounds (west and east, degrees) of the longitudes of the
+    coordinates of the parts of geometries (the sorted index of the part of
+    each): the west in -180 to 180 degrees, and the east beyond it. They are
+    the range of the parts in -180 to 180 degrees, or the smallest range
+    that crosses the antimeridian (as of parts split at it) if less than
+    half as wide, or all longitudes (-180 to 180 degrees) if a part spans
+    them.
+    """
+    intervals = _part_intervals(longitudes, index)
+    if intervals is None:
+        return -180.0, 180.0
+    west, width = intervals
+    east = west + width
+    # the smallest range: the complement of the largest gap between parts
+    order = np.argsort(west)
+    west, reach = west[order], np.maximum.accumulate(east[order])
+    gaps = np.r_[west[1:] - reach[:-1], west[0] + 360 - reach[-1]]
+    largest = int(np.argmax(gaps))
+    if gaps[largest] <= 0:
+        return -180.0, 180.0
+    if largest == len(west) - 1:
+        smallest = (float(west[0]), float(reach[-1]))
+    else:
+        smallest = (float(west[largest + 1]), float(reach[largest]) + 360)
+    # the range within -180 to 180 degrees (all longitudes if a part crosses)
+    within = (
+        (float(west.min()), float(east.max())) if east.max() <= 180 else (-180.0, 180.0)
+    )
+    if smallest[1] - smallest[0] < (within[1] - within[0]) / 2:
+        return smallest
+    return within
 
 
 def _bounds(extent: Any, pad: float) -> tuple[float, float, float, float]:
@@ -131,21 +181,23 @@ def _bounds(extent: Any, pad: float) -> tuple[float, float, float, float]:
     if isinstance(extent, (gpd.GeoDataFrame, gpd.GeoSeries)):
         extent = _geographic(extent)
         geometries = extent.geometry if isinstance(extent, gpd.GeoDataFrame) else extent
-        coordinates = shapely.get_coordinates(geometries.to_numpy())
+        parts = shapely.get_parts(geometries.to_numpy())
     elif isinstance(extent, BaseGeometry):
-        coordinates = shapely.get_coordinates(extent)
+        parts = shapely.get_parts(extent)
     else:
-        coordinates = None
+        parts = None
         bounds = tuple(extent)
         if len(bounds) != 4:
             raise ValueError(
                 f"extent needs 4 bounds (west, south, east, north), not {extent}"
             )
-    if coordinates is not None:
-        coordinates = coordinates[np.isfinite(coordinates).all(axis=1)]
+    if parts is not None:
+        coordinates, index = shapely.get_coordinates(parts, return_index=True)
+        finite = np.isfinite(coordinates).all(axis=1)
+        coordinates, index = coordinates[finite], index[finite]
         if not len(coordinates):
             raise ValueError("the extent has no geometries")
-        west, east = _longitude_bounds(coordinates[:, 0])
+        west, east = _longitude_bounds(coordinates[:, 0], index)
         bounds = (west, coordinates[:, 1].min(), east, coordinates[:, 1].max())
     west, south, east, north = (float(value) for value in bounds)
     # a west beyond the east crosses the antimeridian

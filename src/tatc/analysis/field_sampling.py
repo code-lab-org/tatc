@@ -463,6 +463,8 @@ def _get_footprints(
     else:
         reach = np.hypot(along, cross) / 2
         area = along * cross
+    # footprints without an azimuth are not known (as without sizes)
+    reach = np.where(np.isfinite(azimuth), reach, np.nan)
     return along, cross, azimuth, reach, area
 
 
@@ -631,11 +633,24 @@ class _Weights:
             cross = east * np.cos(azimuth) - north * np.sin(azimuth)
             weight = self._footprint_weights(rows, along, cross)
         else:
-            weight = shapely.contains_xy(
-                self.geometry[rows][:, None],
-                (cell_longitude + 180) % 360 - 180,
-                cell_latitude,
-            ).astype(float)
+            geometry = self.geometry[rows][:, None]
+            cell_longitude = (cell_longitude + 180) % 360 - 180
+            inside = shapely.contains_xy(geometry, cell_longitude, cell_latitude)
+            # (of regions drawn beyond 180 degrees)
+            west = cell_longitude <= 0
+            if west.any():
+                inside |= west & shapely.contains_xy(
+                    geometry, cell_longitude + 360, cell_latitude
+                )
+            # cells on the antimeridian, the edge of both parts of a split region
+            seam = (cell_longitude == -180) & ~inside
+            if seam.any():
+                inside |= (
+                    seam
+                    & shapely.intersects_xy(geometry, -180.0, cell_latitude)
+                    & shapely.intersects_xy(geometry, 180.0, cell_latitude)
+                )
+            weight = inside.astype(float)
         weight = np.where(index >= 0, np.nan_to_num(weight), 0)
         return index, weight * self.areas[np.maximum(index, 0)]
 
@@ -1064,8 +1079,10 @@ def sample_field(
     part of a feature, see `collect_feature_observations`, centered across
     the antimeridian if split at it) are weighted equally. A footprint or
     region smaller than the cell nearest its center, one without cells whose
-    centers are inside it, and a footprint without sizes (as of an
-    instrument without samples), take the value of that cell.
+    centers are inside it, and a footprint without sizes or an azimuth (as
+    of an instrument without samples), take the value of that cell. A
+    region's cells on the antimeridian are inside it if it lies on both sides
+    (as split at it), and a region may be drawn beyond 180 degrees.
 
     The share of a sample's weight on cells with values is given as
     `{name}_valid_fraction`: the weights of those cells (with their areas)

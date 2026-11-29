@@ -157,6 +157,33 @@ class TestFootprintSampling(unittest.TestCase):
             other.value_valid_fraction, regular.value_valid_fraction, rtol=2e-2
         )
 
+    def test_elongated_cells(self):
+        """Footprints inside a curvilinear grid of cells elongated on the sphere
+        (as of latitudes and longitudes near a pole) have all their weight valid,
+        as on the same regular grid."""
+        lon, lat = np.arange(-20.0, 20.01, 0.25), np.arange(60.0, 89.9, 0.25)
+        field = _field(lambda h, lon, lat: 1.0, lon=lon, lat=lat)
+        lon2, lat2 = np.meshgrid(lon, lat)
+        curvilinear = xr.DataArray(
+            field.values,
+            dims=("time", "y", "x"),
+            coords={
+                "time": field.time.values,
+                "lat": (("y", "x"), lat2),
+                "lon": (("y", "x"), lon2),
+            },
+            name=field.name,
+        )
+        samples = _samples([(0, 65), (0, 70), (0, 80), (0, 87)], 60e3, 60e3, 0)
+        for other in (field, curvilinear):
+            sampled = sample_field(samples, other, method="nearest")
+            np.testing.assert_allclose(sampled.value, 1.0)
+            sampled = sample_field(
+                samples, other, method="footprint", footprint="uniform"
+            )
+            np.testing.assert_allclose(sampled.value, 1.0)
+            np.testing.assert_allclose(sampled.value_valid_fraction, 1.0)
+
     def test_unit_sphere_areas(self):
         """The areas of cells on the unit sphere (as of an MPAS mesh, by its
         `sphere_radius`) or in square kilometers are scaled to square meters on the
@@ -242,6 +269,12 @@ class TestFootprintSampling(unittest.TestCase):
         sampled = sample_field(samples, field, method="footprint")
         self.assertAlmostEqual(sampled.value[0], 2.02)
         self.assertTrue(np.isnan(sampled.value_valid_fraction[0]))
+        # nor with sizes but no azimuth, on any grid
+        samples = _samples([(2.011, 0.0)], 20e3, 20e3, np.nan)
+        for other in (field, _unstructured(field)):
+            sampled = sample_field(samples, other, method="footprint")
+            self.assertAlmostEqual(sampled.value[0], 2.02)
+            self.assertTrue(np.isnan(sampled.value_valid_fraction[0]))
         with self.assertRaisesRegex(ValueError, "compute_sample_sizes"):
             sample_field(
                 samples.drop(columns="sample_azimuth"), field, method="footprint"
@@ -354,8 +387,27 @@ class TestAreaSampling(unittest.TestCase):
             crs="EPSG:4326",
         )
         sampled = sample_field(regions, field, method="area")
-        np.testing.assert_allclose(sampled.value, [178.5, 180.0])
+        # the 11 cells inside either part, and the cell on the antimeridian
+        np.testing.assert_allclose(sampled.value, [(22 * 178.5 + 180) / 23, 180.0])
         np.testing.assert_allclose(sampled.value_valid_fraction, 1.0)
+        # the cells on the antimeridian, of split regions and regions drawn
+        # beyond 180 degrees, on grids of either convention of longitudes
+        for lon in (np.arange(-180.0, 180.0), np.arange(0.0, 360.0)):
+            field = _field(
+                lambda h, lon, lat: np.where(lon % 360 == 180, 10.0, 1.0) + 0 * lat,
+                lon=lon,
+                lat=np.arange(-89.5, 90.0),
+            )
+            regions = gpd.GeoDataFrame(
+                {"epoch": [START + timedelta(hours=1)] * 2},
+                geometry=[
+                    MultiPolygon([box(178.5, -5, 180, 5), box(-180, -5, -178.5, 5)]),
+                    box(178.5, -5, 181.5, 5),
+                ],
+                crs="EPSG:4326",
+            )
+            sampled = sample_field(regions, field, method="area")
+            np.testing.assert_allclose(sampled.value, 4.0)
 
     def test_points(self):
         """Points (without area) take the value of their nearest cell."""
