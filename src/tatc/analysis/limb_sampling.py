@@ -383,7 +383,7 @@ def collect_limb_soundings(
     satellites: Satellite | list[Satellite],
     start: datetime,
     end: datetime,
-    instrument_index: int | None = 0,
+    instrument_index: int | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Collects the observations of the limb sounders that satellites carry (see
@@ -401,7 +401,8 @@ def collect_limb_soundings(
         start (datetime.datetime): The start of the analysis.
         end (datetime.datetime): The end of the analysis.
         instrument_index (int | None): The index of the limb sounder on each
-            satellite, or `None` for every limb sounder it carries.
+            satellite, or `None` (by default) for every limb sounder it
+            carries.
 
     Returns:
         geopandas.GeoDataFrame: The observations of the scans, by time, with

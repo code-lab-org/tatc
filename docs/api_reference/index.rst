@@ -15,4 +15,5 @@ The following provide documentation on the Python API to TAT-C.
   preprocess/index
   export/index
   sizing/index
+  visualization
   utils/index

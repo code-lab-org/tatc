@@ -155,6 +155,55 @@ class TestGrids(unittest.TestCase):
         sampled = sample_field(observations, field)
         np.testing.assert_allclose(sampled["index"], [2, 2, 3])
 
+    def test_global_longitude_wrap(self):
+        """Places between the last and first longitudes of a global regular grid
+        have the nearer of them or a value interpolated between them, in either
+        convention of longitudes."""
+        for first in (0.0, -180.0):
+            lon = first + np.arange(0.0, 360.0, 0.25)
+            field = xr.DataArray(
+                np.broadcast_to(np.arange(len(lon), dtype=float), (1, 3, len(lon))),
+                dims=("time", "lat", "lon"),
+                coords={
+                    "time": [np.datetime64("2026-01-01")],
+                    "lat": [-1.0, 0.0, 1.0],
+                    "lon": lon,
+                },
+                name="index",
+            )
+            last = len(lon) - 1
+            # 0.05 and 0.2 degrees beyond the last longitude
+            places = [(first - 0.2, 0), (first - 0.05, 0)]
+            observations = _observations(places, [0, 0])
+            nearest = sample_field(observations, field)
+            np.testing.assert_allclose(nearest["index"], [last, 0])
+            linear = sample_field(observations, field, method="linear")
+            np.testing.assert_allclose(linear["index"], [0.8 * last, 0.2 * last])
+            footprint = sample_field(
+                observations.assign(
+                    sample_along=1.0, sample_cross=1.0, sample_azimuth=0.0
+                ),
+                field,
+                method="footprint",
+            )
+            np.testing.assert_allclose(footprint["index"], nearest["index"])
+            # descending longitudes
+            reversed_field = field.isel(lon=slice(None, None, -1))
+            np.testing.assert_allclose(
+                sample_field(observations, reversed_field, method="linear")["index"],
+                linear["index"],
+            )
+            np.testing.assert_allclose(
+                sample_field(observations, reversed_field)["index"], nearest["index"]
+            )
+
+    def test_regional_longitudes_not_wrapped(self):
+        """Places beyond the longitudes of a regional grid have no value."""
+        observations = _observations([(-94.0, 35.0), (-110.6, 35.0)], [3, 3])
+        for method in ("nearest", "linear"):
+            sampled = sample_field(observations, self.field, method=method)
+            self.assertTrue(sampled.temperature.isna().all(), method)
+
     def test_radians(self):
         """Coordinates in radians (as of an MPAS mesh) are converted."""
         field = _unstructured(self.field)

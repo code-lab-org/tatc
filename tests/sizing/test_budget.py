@@ -43,6 +43,9 @@ class TestPropellant(unittest.TestCase):
         delta_v = 220 * STANDARD_GRAVITY * math.log(2)
         self.assertAlmostEqual(compute_propellant_mass(150, delta_v, 220), 150)
         self.assertEqual(compute_propellant_mass(150, 0, 220), 0)
+        # no finite mass gives a velocity far beyond the exhaust velocity
+        self.assertEqual(compute_propellant_mass(150, 2e6, 220), math.inf)
+        self.assertEqual(compute_propellant_mass(0, 2e6, 220), 0)
         with self.assertRaises(ValueError):
             compute_propellant_mass(150, 10, 0)
         with self.assertRaises(ValueError):

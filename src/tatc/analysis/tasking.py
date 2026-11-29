@@ -110,13 +110,24 @@ def _get_envelope(instrument: Instrument) -> Instrument:
     return Instrument(name=instrument.name, **values)
 
 
+def _get_imager_index(satellite: Satellite, instrument_index: int | None) -> int | None:
+    """
+    Gets the index of the instrument with which a satellite images targets:
+    the given index (which must not be a sounder's), or, if None, that of its
+    first instrument that is not a sounder (None if it has only sounders,
+    which view no targets).
+    """
+    indices = _get_instrument_indices(satellite, instrument_index)
+    return indices[0] if indices else None
+
+
 def collect_imaging_opportunities(
     satellites,
     requests: gpd.GeoDataFrame,
     start: datetime,
     end: datetime,
     *,
-    instrument_index: int = 0,
+    instrument_index: int | None = 0,
 ) -> gpd.GeoDataFrame:
     """
     Collects the opportunities to image requested targets: the periods in
@@ -134,9 +145,11 @@ def collect_imaging_opportunities(
             for none; times without time zones are UTC).
         start (datetime.datetime): The start of the period.
         end (datetime.datetime): The end of the period.
-        instrument_index (int): The index of the instrument of each satellite
-            that images the targets, which is not a sounder (see
-            `tatc.schemas.LimbSounder` and `tatc.schemas.OccultationReceiver`).
+        instrument_index (int | None): The index of the instrument of each
+            satellite that images the targets, which is not a sounder (see
+            `tatc.schemas.LimbSounder` and `tatc.schemas.OccultationReceiver`),
+            or None for each satellite's first instrument that is not a
+            sounder (skipping satellites with only sounders).
 
     Returns:
         geopandas.GeoDataFrame: a row per opportunity (see
@@ -156,9 +169,10 @@ def collect_imaging_opportunities(
     frames = []
     for satellite in _get_members(satellites):
         # a sounder (which views no targets) cannot be pointed at one
-        instrument = satellite.instruments[
-            _get_instrument_indices(satellite, instrument_index)[0]
-        ]
+        index = _get_imager_index(satellite, instrument_index)
+        if index is None or len(places) == 0:
+            continue
+        instrument = satellite.instruments[index]
         envelope = satellite.model_copy(
             update={"instruments": [_get_envelope(instrument)], "attitude": None}
         )
@@ -457,7 +471,7 @@ def schedule_tasks(
     agility: Agility | Mapping[str, Agility],
     *,
     dwell: timedelta,
-    instrument_index: int = 0,
+    instrument_index: int | None = 0,
     pointing_step: timedelta = timedelta(seconds=1),
 ) -> TaskingPlan:
     """
@@ -503,8 +517,10 @@ def schedule_tasks(
         dwell (datetime.timedelta): The time to image a target (positive),
             for which the body holds its view on it, such as the exposure of
             a frame or the time to scan a scene.
-        instrument_index (int): The index of the instrument of each satellite
-            that images the targets.
+        instrument_index (int | None): The index of the instrument of each
+            satellite that images the targets, which is not a sounder, or None
+            for each satellite's first instrument that is not a sounder
+            (satellites with only sounders image no targets).
         pointing_step (datetime.timedelta): The step at which to sample the
             pointing at each target over its opportunities.
 
@@ -520,6 +536,14 @@ def schedule_tasks(
         raise ValueError(f"the dwell time must be positive, not {dwell}")
     members = _get_members(satellites)
     by_name = {satellite.name: satellite for satellite in members}
+    imagers = {
+        satellite.name: _get_imager_index(satellite, instrument_index)
+        for satellite in members
+    }
+    for name, index in imagers.items():
+        if index is not None:
+            # every satellite that images has an agility
+            _get_agility(agility, name)
     opportunities = collect_imaging_opportunities(
         members, requests, start, end, instrument_index=instrument_index
     )
@@ -533,7 +557,7 @@ def schedule_tasks(
             satellite = by_name[row["satellite"]]
             pointings[index] = _Pointing(
                 satellite,
-                satellite.instruments[instrument_index],
+                satellite.instruments[imagers[satellite.name]],
                 row["geometry"],
                 row["start"],
                 row["end"],
@@ -560,7 +584,7 @@ def schedule_tasks(
                 _get_agility(agility, name),
                 dwell,
                 period_start,
-                by_name[name].instruments[instrument_index].field_of_regard / 2,
+                by_name[name].instruments[imagers[name]].field_of_regard / 2,
             )
             if fitted is not None and (best is None or fitted[1] < best[2]):
                 best = (index, *fitted)
@@ -584,14 +608,18 @@ def schedule_tasks(
         )
         scheduled.append(request)
     observations = _get_observations(
-        timelines, opportunities, pointings, by_name, agility, instrument_index
+        timelines, opportunities, pointings, by_name, agility, imagers
     )
     attitudes = {
         name: _get_attitude_schedule(
             timelines[name],
             opportunities,
             period_start,
-            by_name[name].instruments[instrument_index].field_of_regard / 2,
+            (
+                by_name[name].instruments[imagers[name]].field_of_regard / 2
+                if imagers[name] is not None
+                else 0.0
+            ),
         )
         for name in by_name
     }
@@ -605,7 +633,7 @@ def _get_observations(
     pointings: dict[int, _Pointing],
     by_name: dict[str, Satellite],
     agility: Agility | Mapping[str, Agility],
-    instrument_index: int,
+    imagers: dict[str, int | None],
 ) -> gpd.GeoDataFrame:
     """
     Gets the images of the timelines of satellites as observations (see
@@ -629,7 +657,7 @@ def _get_observations(
                     "target_hash": opportunity["target_hash"],
                     "geometry": target,
                     "satellite": name,
-                    "instrument": satellite.instruments[instrument_index].name,
+                    "instrument": satellite.instruments[imagers[name]].name,
                     "start": image.start,
                     "epoch": epoch,
                     "end": image.end,
@@ -664,7 +692,20 @@ def _get_observations(
         "slew_time",
     ]
     if not rows:
-        frame = pd.DataFrame({column: [] for column in columns})
+        frame = pd.DataFrame(
+            {
+                column: pd.Series(
+                    [],
+                    dtype=(
+                        object
+                        if column
+                        in ("target_hash", "satellite", "instrument", "request")
+                        else float
+                    ),
+                )
+                for column in columns
+            }
+        )
         for column in ("start", "epoch", "end"):
             frame[column] = pd.Series(dtype="datetime64[ns, UTC]")
         frame["slew_time"] = pd.Series(dtype="timedelta64[ns]")

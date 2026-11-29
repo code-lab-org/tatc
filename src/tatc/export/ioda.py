@@ -163,7 +163,11 @@ def to_ioda(
     seconds = np.round(
         (times.tz_convert("UTC").tz_localize(None) - np.datetime64("1970-01-01"))
         / np.timedelta64(1, "s")
-    ).astype(np.int64)
+    ).to_numpy(dtype=float)
+    # missing times: the fill value (set as an integer, which a float cannot hold)
+    known = np.isfinite(seconds)
+    seconds = np.where(known, seconds, 0).astype(np.int64)
+    seconds[~known] = INT64_FILL
     count = len(observations)
     with netCDF4.Dataset(path, "w") as dataset:
         dataset.createDimension("Location", count)

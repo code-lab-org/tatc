@@ -38,7 +38,8 @@ Install the tatc library in "editable" mode :console:`pip install -e .`
 Note: the following optional dependencies are available with bracket notation: 
  * :console:`pip install -e ".[dev]"`: for development functions (unit testing, coverage, and linting)
  * :console:`pip install -e ".[docs]"`: for generating documentation in :console:`docs/`
- * :console:`pip install -e ".[examples]"`: for running optional examples in :console:`docs/examples`
+ * :console:`pip install -e ".[examples]"`: for running optional examples in :console:`docs/examples` (includes :console:`visualization`)
+ * :console:`pip install -e ".[visualization]"`: for plotting analysis results with :python:`tatc.visualization` (matplotlib and cartopy)
  * :console:`pip install -e ".[osse]"`: for running optional observing system simulation experiment (OSSE) examples
  * :console:`pip install -e ".[preprocess]"`: for preprocessing functions (e.g., terrain masks)
  * :console:`pip install -e ".[airborne]"`: for planning flights and modeling sensors with `HyPlan <https://github.com/ryanpavlick/hyplan>`_, whose outputs the airborne preprocessing functions read (these functions do not require HyPlan)

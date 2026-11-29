@@ -25,6 +25,9 @@ velocity budgets are computed (see `compute_delta_v_budget`)."""
 _PERIGEE_TOLERANCE = 1e3
 """The tolerance (meters) of the perigee of a disposal orbit."""
 
+_MAX_EXPONENT = 700.0
+"""The largest exponent of the rocket equation whose mass ratio is finite."""
+
 
 class DisposalRule(BaseModel):
     """
@@ -105,7 +108,8 @@ def compute_propellant_mass(
         specific_impulse (float): The specific impulse (seconds).
 
     Returns:
-        float: The mass of propellant (kg).
+        float: The mass of propellant (kg), infinite for a velocity so large
+            (relative to the exhaust velocity) that no finite mass gives it.
 
     Raises:
         ValueError: If a mass or velocity is negative or the specific
@@ -115,7 +119,10 @@ def compute_propellant_mass(
         raise ValueError("the dry mass and velocity must not be negative")
     if specific_impulse <= 0:
         raise ValueError("the specific impulse must be positive")
-    return dry_mass * math.expm1(delta_v / (specific_impulse * STANDARD_GRAVITY))
+    ratio = delta_v / (specific_impulse * STANDARD_GRAVITY)
+    if ratio > _MAX_EXPONENT:
+        return math.inf if dry_mass > 0 else 0.0
+    return dry_mass * math.expm1(ratio)
 
 
 def _get_lowering_delta_v(radius: float, perigee_radius: float) -> float:

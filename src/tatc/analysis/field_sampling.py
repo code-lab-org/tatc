@@ -19,7 +19,7 @@ import pandas as pd
 import shapely
 
 from .. import constants
-from ..utils._grids import FieldGrid
+from ..utils._grids import FieldGrid, _median_step, unit_vectors
 from .check import _get_observation_times
 
 
@@ -96,6 +96,76 @@ def _outside_field(
     if high - low < 360 - 1e-9:
         outside |= (longitude < low) | (longitude > high)
     return outside
+
+
+def _around_globe(field: Any, dimension: str) -> tuple[int, int] | None:
+    """
+    Gets the indices of the lowest and highest longitudes of a regular grid
+    whose longitudes go around the globe (as many as fit in 360 degrees at
+    their median spacing), or `None` if they do not.
+    """
+    values = np.asarray(field[dimension].to_numpy(), dtype=float)
+    order = np.argsort(values, kind="stable")
+    if len(values) < 2 or len(values) * _median_step(values[order]) < 360 - 1e-6:
+        return None
+    return int(order[0]), int(order[-1])
+
+
+def _regular_indexers(
+    field: Any,
+    lat_dim: str,
+    lon_dim: str,
+    longitude: np.ndarray,
+    latitude: np.ndarray,
+    method: str,
+    dim: str,
+) -> tuple[Any, dict[str, Any]]:
+    """
+    Gets the indexers of places on a regular grid, along a dimension, by which
+    to select a field (`sel` by the nearest values, or `interp` by linear
+    interpolation), and the field to index: of the longitudes in the field's
+    convention (see `_field_longitudes`), and, of a grid whose longitudes go
+    around the globe (see `_around_globe`), across the gap between its last
+    and first longitudes (as `tatc.utils._grids.FieldGrid.nearest` finds the
+    nearest cells): the longitudes in the gap shifted by 360 degrees toward
+    the nearer of them (`nearest`), or the field padded with its last and
+    first longitudes 360 degrees beyond its first and last (`linear`).
+    """
+    # pylint: disable=import-outside-toplevel
+    import xarray as xr
+
+    longitude = _field_longitudes(field, lon_dim, longitude)
+    around = _around_globe(field, lon_dim)
+    if around is not None:
+        values = field[lon_dim].to_numpy().astype(float)
+        low, high = values[around[0]], values[around[1]]
+        gap = (longitude < low) | (longitude > high)
+        if method == "nearest":
+            # the middle of the gap between the highest and the lowest (beyond 360)
+            middle = (high + low + 360) / 2
+            longitude = np.where(longitude > middle, longitude - 360, longitude)
+            longitude = np.where(longitude < middle - 360, longitude + 360, longitude)
+        elif np.any(gap):
+            field = xr.concat(
+                [
+                    field.isel({lon_dim: [around[1]]}).assign_coords(
+                        {lon_dim: [high - 360]}
+                    ),
+                    field,
+                    field.isel({lon_dim: [around[0]]}).assign_coords(
+                        {lon_dim: [low + 360]}
+                    ),
+                ],
+                dim=lon_dim,
+                coords="minimal",
+                compat="override",
+            )
+            if not field.indexes[lon_dim].is_monotonic_increasing:
+                field = field.sortby(lon_dim)
+    return field, {
+        lat_dim: xr.DataArray(latitude, dims=dim),
+        lon_dim: xr.DataArray(longitude, dims=dim),
+    }
 
 
 def _get_grid(field: Any, dimensions: Mapping[str, str], time_dim: str) -> FieldGrid:
@@ -192,18 +262,19 @@ def _select_places(
     _check_method(grid, method)
     if grid.kind == "regular":
         lat_dim, lon_dim = grid.dims
-        where = {
-            lat_dim: xr.DataArray(latitude, dims=dim),
-            lon_dim: xr.DataArray(
-                _field_longitudes(field, lon_dim, longitude), dims=dim
-            ),
-        }
-        if method == "linear":
-            return field.interp(where), np.zeros(len(latitude), dtype=bool)
-        outside = _outside_field(
-            field, lat_dim, lon_dim, latitude, where[lon_dim].to_numpy()
+        indexed, where = _regular_indexers(
+            field, lat_dim, lon_dim, longitude, latitude, method, dim
         )
-        return field.sel(where, method="nearest"), outside
+        if method == "linear":
+            return indexed.interp(where), np.zeros(len(latitude), dtype=bool)
+        outside = _outside_field(
+            field,
+            lat_dim,
+            lon_dim,
+            latitude,
+            _field_longitudes(field, lon_dim, longitude),
+        )
+        return indexed.sel(where, method="nearest"), outside
     index, outside = grid.nearest(longitude, latitude)
     return (
         field.isel(
@@ -253,23 +324,26 @@ def _sample_values(
     sample_times = _field_times(field, time_dim, pd.Series(times))
     if grid.kind == "regular":
         lat_dim, lon_dim = grid.dims
-        where = {
-            time_dim: xr.DataArray(sample_times, dims="sample"),
-            lat_dim: xr.DataArray(latitude, dims="sample"),
-            lon_dim: xr.DataArray(
-                _field_longitudes(field, lon_dim, longitude), dims="sample"
-            ),
-        }
+        indexed, where = _regular_indexers(
+            field, lat_dim, lon_dim, longitude, latitude, method, "sample"
+        )
+        where[time_dim] = xr.DataArray(sample_times, dims="sample")
         if method == "linear":
-            return field.interp(where).transpose("sample", ...).to_numpy().astype(float)
+            return (
+                indexed.interp(where).transpose("sample", ...).to_numpy().astype(float)
+            )
         values = (
-            field.sel(where, method="nearest")
+            indexed.sel(where, method="nearest")
             .transpose("sample", ...)
             .to_numpy()
             .astype(float)
         )
         outside = _outside_field(
-            field, lat_dim, lon_dim, latitude, where[lon_dim].to_numpy()
+            field,
+            lat_dim,
+            lon_dim,
+            latitude,
+            _field_longitudes(field, lon_dim, longitude),
         )
     else:
         index, outside = grid.nearest(longitude, latitude)
@@ -389,6 +463,8 @@ def _get_footprints(
     else:
         reach = np.hypot(along, cross) / 2
         area = along * cross
+    # footprints without an azimuth are not known (as without sizes)
+    reach = np.where(np.isfinite(azimuth), reach, np.nan)
     return along, cross, azimuth, reach, area
 
 
@@ -420,13 +496,79 @@ def _local_offsets(
     return east, north
 
 
+_EDGE_POINTS = 10
+"""The points along each axis of a footprint (or of the bounds of each part
+of a region) at which to find the share of it within the extent of a grid."""
+
+
+def _get_centers(geometry: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the longitudes and latitudes (degrees) of the centers of geometries:
+    their centroids, or, of those of several parts spanning more than 180
+    degrees of longitude (as regions split at the antimeridian, see
+    `tatc.utils.geometry.split_polygon`), the mean of the Earth-centered unit
+    vectors of the centroids of their parts, weighted by their areas.
+    """
+    centroid = shapely.centroid(geometry)
+    longitude = shapely.get_x(centroid).astype(float)
+    latitude = shapely.get_y(centroid).astype(float)
+    bounds = shapely.bounds(geometry)
+    split = np.flatnonzero(
+        (shapely.get_num_geometries(geometry) > 1) & (bounds[:, 2] - bounds[:, 0] > 180)
+    )
+    if len(split):
+        parts, owner = shapely.get_parts(geometry[split], return_index=True)
+        weight = shapely.area(parts)
+        total = np.bincount(owner, weights=weight, minlength=len(split))
+        # parts without area (of geometries without area) weigh equally
+        weight = np.where(total[owner] > 0, weight, 1.0)
+        part_centroid = shapely.centroid(parts)
+        vectors = unit_vectors(
+            shapely.get_x(part_centroid), shapely.get_y(part_centroid)
+        )
+        summed = np.zeros((len(split), 3))
+        np.add.at(summed, owner, vectors * weight[:, None])
+        longitude[split] = np.degrees(np.arctan2(summed[:, 1], summed[:, 0]))
+        latitude[split] = np.degrees(
+            np.arctan2(summed[:, 2], np.hypot(summed[:, 0], summed[:, 1]))
+        )
+    return longitude, latitude
+
+
+def _destinations(
+    longitude: np.ndarray, latitude: np.ndarray, east: np.ndarray, north: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the longitudes and latitudes (degrees) of offsets (meters) east and
+    north of places (with shape (places, ...)), at their distances and
+    bearings on a sphere.
+    """
+    shape = (-1,) + (1,) * (np.ndim(east) - 1)
+    lon = np.radians(longitude).reshape(shape)
+    lat = np.radians(latitude).reshape(shape)
+    angle = np.hypot(east, north) / constants.EARTH_MEAN_RADIUS
+    bearing = np.arctan2(east, north)
+    sin_lat = np.sin(lat) * np.cos(angle) + np.cos(lat) * np.sin(angle) * np.cos(
+        bearing
+    )
+    destination_lat = np.arcsin(np.clip(sin_lat, -1, 1))
+    destination_lon = lon + np.arctan2(
+        np.sin(bearing) * np.sin(angle) * np.cos(lat),
+        np.cos(angle) - np.sin(lat) * sin_lat,
+    )
+    return (
+        (np.degrees(destination_lon) + 180) % 360 - 180,
+        np.degrees(destination_lat),
+    )
+
+
 class _Weights:
     """
     The weights of the cells of a grid near samples: over the footprint of
     each sample (`method="footprint"`), or inside the region of each
-    observation (`method="area"`), with the area of each sample (the total of
-    its weights, if the field had values everywhere), from which to find the
-    share of a sample's weight on cells with values.
+    observation (`method="area"`), with the area of each sample (the integral
+    of its weights), and the share of each sample within the extent of the
+    grid (see `inside`).
     """
 
     def __init__(
@@ -441,9 +583,8 @@ class _Weights:
         self.areas = areas
         self.method = method
         self.footprint = footprint
-        centroid = shapely.centroid(observations.geometry.to_numpy())
-        self.longitude = shapely.get_x(centroid)
-        self.latitude = shapely.get_y(centroid)
+        geometry = observations.geometry.to_numpy()
+        self.longitude, self.latitude = _get_centers(geometry)
         if method == "footprint":
             (
                 self.along,
@@ -453,8 +594,10 @@ class _Weights:
                 self.area,
             ) = _get_footprints(observations, footprint)
         else:
-            self.geometry = observations.geometry.to_numpy()
-            self.reach, self.area = _get_regions(self.geometry, centroid)
+            self.geometry = geometry
+            self.reach, self.area = _get_regions(
+                geometry, self.longitude, self.latitude
+            )
         self.nearest, self.outside = grid.nearest(self.longitude, self.latitude)
 
     def is_weighted(self) -> np.ndarray:
@@ -488,52 +631,204 @@ class _Weights:
             azimuth = np.radians(self.azimuth[rows])[:, None]
             along = east * np.sin(azimuth) + north * np.cos(azimuth)
             cross = east * np.cos(azimuth) - north * np.sin(azimuth)
-            size_along = self.along[rows][:, None]
-            size_cross = self.cross[rows][:, None]
-            if self.footprint == "gaussian":
-                weight = np.exp(
-                    -4
-                    * np.log(2)
-                    * ((along / size_along) ** 2 + (cross / size_cross) ** 2)
-                )
-                weight = np.where(
-                    np.hypot(along, cross) <= self.reach[rows][:, None], weight, 0
-                )
-            else:
-                weight = (
-                    (np.abs(along) <= size_along / 2)
-                    & (np.abs(cross) <= size_cross / 2)
-                ).astype(float)
+            weight = self._footprint_weights(rows, along, cross)
         else:
-            weight = shapely.contains_xy(
-                self.geometry[rows][:, None],
-                (cell_longitude + 180) % 360 - 180,
-                cell_latitude,
-            ).astype(float)
+            geometry = self.geometry[rows][:, None]
+            cell_longitude = (cell_longitude + 180) % 360 - 180
+            inside = shapely.contains_xy(geometry, cell_longitude, cell_latitude)
+            # (of regions drawn beyond 180 degrees)
+            west = cell_longitude <= 0
+            if west.any():
+                inside |= west & shapely.contains_xy(
+                    geometry, cell_longitude + 360, cell_latitude
+                )
+            # cells on the antimeridian, the edge of both parts of a split region
+            seam = (cell_longitude == -180) & ~inside
+            if seam.any():
+                inside |= (
+                    seam
+                    & shapely.intersects_xy(geometry, -180.0, cell_latitude)
+                    & shapely.intersects_xy(geometry, 180.0, cell_latitude)
+                )
+            weight = inside.astype(float)
         weight = np.where(index >= 0, np.nan_to_num(weight), 0)
         return index, weight * self.areas[np.maximum(index, 0)]
 
+    def _footprint_weights(
+        self, rows: np.ndarray, along: np.ndarray, cross: np.ndarray
+    ) -> np.ndarray:
+        """
+        Gets the weights of footprints (by position) at offsets (meters)
+        along and across their tracks, with shape (samples, ...).
+        """
+        shape = (-1,) + (1,) * (np.ndim(along) - 1)
+        size_along = self.along[rows].reshape(shape)
+        size_cross = self.cross[rows].reshape(shape)
+        if self.footprint == "gaussian":
+            weight = np.exp(
+                -4 * np.log(2) * ((along / size_along) ** 2 + (cross / size_cross) ** 2)
+            )
+            return np.where(
+                np.hypot(along, cross) <= self.reach[rows].reshape(shape), weight, 0
+            )
+        return (
+            (np.abs(along) <= size_along / 2) & (np.abs(cross) <= size_cross / 2)
+        ).astype(float)
+
+    def inside(self, rows: np.ndarray) -> np.ndarray:
+        """
+        Gets the share of the weight of samples (by position) within the
+        extent of the grid (see `tatc.utils._grids.FieldGrid.nearest`): of
+        the weights of points over each footprint (`_EDGE_POINTS` along each
+        axis), or of points inside each region (over the bounds of each of
+        its parts); or 1 for samples within the extent of a regular grid by
+        more than their reach.
+        """
+        share = np.ones(len(rows))
+        near = np.flatnonzero(~self._within_extent(rows))
+        for start in range(0, len(near), 1024):
+            chunk = near[start : start + 1024]
+            if self.method == "footprint":
+                longitude, latitude, weight, owner = self._footprint_points(rows[chunk])
+            else:
+                longitude, latitude, weight, owner = self._region_points(rows[chunk])
+            _, outside = self.grid.nearest(longitude, latitude)
+            total = np.bincount(owner, weights=weight, minlength=len(chunk))
+            within = np.bincount(
+                owner, weights=np.where(outside, 0, weight), minlength=len(chunk)
+            )
+            with np.errstate(invalid="ignore", divide="ignore"):
+                share[chunk] = np.where(total > 0, within / total, 1.0)
+        return share
+
+    def _within_extent(self, rows: np.ndarray) -> np.ndarray:
+        """
+        Finds the samples (by position) within the extent of a regular grid
+        (see `_coordinate_extent`) by more than their reach (none, of other
+        grids).
+        """
+        if self.grid.kind != "regular":
+            return np.zeros(len(rows), dtype=bool)
+        latitude = self.latitude[rows]
+        angle = np.degrees(self.reach[rows] / constants.EARTH_MEAN_RADIUS)
+        low, high = _coordinate_extent(self.grid.latitude)
+        within = ((latitude - angle >= low) | (low <= -90)) & (
+            (latitude + angle <= high) | (high >= 90)
+        )
+        low, high = _coordinate_extent(self.grid.longitude)
+        if high - low < 360 - 1e-9:
+            longitude = self.grid.to_field_longitudes(self.longitude[rows])
+            farthest = np.minimum(np.abs(latitude) + angle, 89.9)
+            width = angle / np.cos(np.radians(farthest))
+            within &= (longitude - width >= low) & (longitude + width <= high)
+        return within
+
+    def _footprint_points(
+        self, rows: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Gets points over footprints (by position): the longitudes, latitudes,
+        and weights of a lattice over each footprint's sides (uniform) or the
+        square of its reach (Gaussian), and the sample (in order) of each.
+        """
+        step = (np.arange(_EDGE_POINTS) + 0.5) / _EDGE_POINTS - 0.5
+        if self.footprint == "gaussian":
+            sides = np.column_stack([2 * self.reach[rows], 2 * self.reach[rows]])
+        else:
+            sides = np.column_stack([self.along[rows], self.cross[rows]])
+        along = np.broadcast_to(
+            (sides[:, 0, None] * step)[:, :, None],
+            (len(rows), _EDGE_POINTS, _EDGE_POINTS),
+        )
+        cross = np.broadcast_to(
+            (sides[:, 1, None] * step)[:, None, :],
+            (len(rows), _EDGE_POINTS, _EDGE_POINTS),
+        )
+        weight = self._footprint_weights(rows, along, cross)
+        azimuth = np.radians(self.azimuth[rows])[:, None, None]
+        east = along * np.sin(azimuth) + cross * np.cos(azimuth)
+        north = along * np.cos(azimuth) - cross * np.sin(azimuth)
+        longitude, latitude = _destinations(
+            self.longitude[rows], self.latitude[rows], east, north
+        )
+        owner = np.repeat(np.arange(len(rows)), _EDGE_POINTS**2)
+        return longitude.ravel(), latitude.ravel(), weight.ravel(), owner
+
+    def _region_points(
+        self, rows: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Gets points inside regions (by position): the longitudes, latitudes,
+        and weights of a lattice over the bounds of each part of each region
+        (those inside it, weighted by the cosines of their latitudes to sum
+        to the part's area, or else its representative point), and the
+        sample (in order) of each.
+        """
+        parts, owner = shapely.get_parts(self.geometry[rows], return_index=True)
+        count = len(parts)
+        bounds = shapely.bounds(parts)
+        step = (np.arange(_EDGE_POINTS) + 0.5) / _EDGE_POINTS
+        shape = (count, _EDGE_POINTS, _EDGE_POINTS)
+        longitude = np.broadcast_to(
+            (bounds[:, 0, None] + (bounds[:, 2] - bounds[:, 0])[:, None] * step)[
+                :, None, :
+            ],
+            shape,
+        ).reshape(count, -1)
+        latitude = np.broadcast_to(
+            (bounds[:, 1, None] + (bounds[:, 3] - bounds[:, 1])[:, None] * step)[
+                :, :, None
+            ],
+            shape,
+        ).reshape(count, -1)
+        weight = shapely.contains_xy(parts[:, None], longitude, latitude) * np.cos(
+            np.radians(latitude)
+        )
+        total = weight.sum(axis=1)
+        part_area = shapely.area(parts) * np.cos(
+            np.radians(shapely.get_y(shapely.centroid(parts)))
+        )
+        with np.errstate(invalid="ignore", divide="ignore"):
+            weight = np.where(total[:, None] > 0, weight / total[:, None], 0)
+        # parts without points of the lattice inside: their representative points
+        point = shapely.point_on_surface(parts)
+        return (
+            np.concatenate([longitude.ravel(), shapely.get_x(point)]),
+            np.concatenate([latitude.ravel(), shapely.get_y(point)]),
+            np.concatenate(
+                [
+                    (weight * part_area[:, None]).ravel(),
+                    np.where(total > 0, 0.0, part_area),
+                ]
+            ),
+            np.concatenate([np.repeat(owner, _EDGE_POINTS**2), owner]),
+        )
+
 
 def _get_regions(
-    geometry: np.ndarray, centroid: np.ndarray
+    geometry: np.ndarray, longitude: np.ndarray, latitude: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    Gets the distance (meters) from the centroid of each region within which
-    to find its cells (to the farthest corner of its bounds), and its
-    geodesic area (square meters, zero for points and lines).
+    Gets the distance (meters) from the center of each region (see
+    `_get_centers`) within which to find its cells (to the farthest corner of
+    the bounds of any of its parts), and its geodesic area (square meters,
+    zero for points and lines).
     """
     # pylint: disable=import-outside-toplevel
     from pyproj import Geod
 
     geod = Geod(ellps="WGS84")
-    bounds = shapely.bounds(geometry)
-    longitude, latitude = shapely.get_x(centroid), shapely.get_y(centroid)
+    parts, owner = shapely.get_parts(geometry, return_index=True)
+    bounds = shapely.bounds(parts)
     reach = np.zeros(len(geometry))
     for corner in ((0, 1), (0, 3), (2, 1), (2, 3)):
         _, _, distance = geod.inv(
-            longitude, latitude, bounds[:, corner[0]], bounds[:, corner[1]]
+            longitude[owner],
+            latitude[owner],
+            bounds[:, corner[0]],
+            bounds[:, corner[1]],
         )
-        reach = np.fmax(reach, np.asarray(distance))
+        np.fmax.at(reach, owner, np.asarray(distance, dtype=float))
     area = np.array([abs(geod.geometry_area_perimeter(shape)[0]) for shape in geometry])
     return reach, area
 
@@ -552,8 +847,11 @@ def _sample_weighted(
     Samples a field over the footprint or region of each observation (see
     `sample_field`): the mean of its cells, weighted by the footprint (or
     inside the region) and by their areas, at the nearest time step or
-    interpolated linearly between two, and the share of the footprint's
-    weight on cells with values (`NaN` below `min_valid_fraction`).
+    interpolated linearly between two (or the value of its nearest cell, if
+    no cell has weight), and the share of the footprint's weight on cells
+    with values (`NaN` below `min_valid_fraction`): the share of the weight
+    of its cells on those with values, times the share of the footprint
+    within the extent of the field (see `_Weights.inside`).
 
     Returns:
         tuple[numpy.ndarray, numpy.ndarray]: the values, and the share of
@@ -571,6 +869,8 @@ def _sample_weighted(
     count = len(observations)
     total = np.zeros(count)
     weight_sum = np.zeros(count)
+    # the weights of all cells, with values or not
+    cell_sum = np.zeros(count)
     nearest_value = np.full(count, np.nan)
     for first in np.unique(step[~outside]):
         group = np.flatnonzero((step == first) & ~outside)
@@ -596,11 +896,18 @@ def _sample_weighted(
             valid = known & (weight > 0)
             total[chunk] = np.sum(np.where(valid, weight * combined, 0), axis=1)
             weight_sum[chunk] = np.sum(np.where(valid, weight, 0), axis=1)
+            cell_sum[chunk] = np.sum(np.where(weight > 0, weight, 0), axis=1)
+    inside = np.ones(count)
+    rows = np.flatnonzero(weighted & ~outside)
+    inside[rows] = weights.inside(rows)
+    # footprints and regions without cells (none of whose centers are inside)
+    # take the value of their nearest cell
+    weighted = weighted & ~((cell_sum == 0) & ~outside)
     with np.errstate(invalid="ignore", divide="ignore"):
         value = np.where(weighted, total / weight_sum, nearest_value)
-        share = np.where(
+        share = inside * np.where(
             weighted,
-            np.minimum(weight_sum / weights.area, 1),
+            weight_sum / cell_sum,
             np.isfinite(nearest_value).astype(float),
         )
     # samples at their nearest cells outside the grid have no value
@@ -769,20 +1076,26 @@ def sample_field(
     response of a beam or pixel, weighted within 1.5 times the larger; or
     `"uniform"`, a rectangle of the sizes. With `method="area"`, the cells
     whose centers lie inside each observation's region (such as the viewed
-    part of a feature, see `collect_feature_observations`) are weighted
-    equally. A footprint or region smaller than the cell nearest its center
-    (or a region without cells inside), and a footprint without sizes (as of
-    an instrument without samples), take the value of that cell.
+    part of a feature, see `collect_feature_observations`, centered across
+    the antimeridian if split at it) are weighted equally. A footprint or
+    region smaller than the cell nearest its center, one without cells whose
+    centers are inside it, and a footprint without sizes or an azimuth (as
+    of an instrument without samples), take the value of that cell. A
+    region's cells on the antimeridian are inside it if it lies on both sides
+    (as split at it), and a region may be drawn beyond 180 degrees.
 
-    The share of a sample's weight on cells with values (the weights of
-    those cells, with their areas, relative to the area of the footprint or
-    region, at most 1) is given as `{name}_valid_fraction`: it is less than 1
+    The share of a sample's weight on cells with values is given as
+    `{name}_valid_fraction`: the weights of those cells (with their areas)
+    relative to the weights of all the cells of the footprint or region
+    (with values or not), times the share of the footprint or region within
+    the extent of the field (found at points over it). It is less than 1
     where the footprint extends beyond the extent of the field (as of a
     regional nature run) or over cells without values (such as those of a
-    field defined only over the ocean). Samples whose share is less than
-    `min_valid_fraction` have no value; those without sizes have an unknown
-    share (`NaN`). Footprints are found in the plane tangent to the Earth at
-    their centers, which suits footprints much smaller than the Earth.
+    field defined only over the ocean), but not for how the cells' centers
+    fall in it. Samples whose share is less than `min_valid_fraction` have
+    no value; those without sizes have an unknown share (`NaN`). Footprints
+    are found in the plane tangent to the Earth at their centers, which suits
+    footprints much smaller than the Earth.
 
     A field with a vertical dimension (such as the levels of a nature run,
     besides time and those of its grid) is sampled at a `level` (a value of
@@ -814,7 +1127,13 @@ def sample_field(
             and of `lon`, `longitude`, `XLONG`, `lonCell`, or `nav_lon`),
             with longitudes in [-180, 180) or [0, 360). The areas of its
             cells may be given by a coordinate named `cell_area`, `area`, or
-            `areaCell` over the dimensions of its grid.
+            `areaCell` over the dimensions of its grid: in square meters (or
+            square kilometers, if its `units` say so), or, if it or the field
+            has an attribute `sphere_radius`, on a sphere of that radius,
+            scaled to the Earth's (as the areas of an MPAS mesh, on the unit
+            sphere if its global attribute `sphere_radius` is 1, which the
+            field must copy, as `field.attrs["sphere_radius"] =
+            mesh.attrs["sphere_radius"]`).
         name (str | None): The column of the sampled values, or `None` for the
             field's name (or `"value"`).
         method (str): `"nearest"`, `"linear"` (of a regular grid),

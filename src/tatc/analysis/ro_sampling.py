@@ -703,7 +703,7 @@ def collect_occultations(
     transmitters: Satellite | list[Satellite],
     start: datetime,
     end: datetime,
-    instrument_index: int | None = 0,
+    instrument_index: int | None = None,
     time_step: timedelta = timedelta(seconds=10),
 ) -> gpd.GeoDataFrame:
     """
@@ -724,7 +724,8 @@ def collect_occultations(
         start (datetime.datetime): The start of the analysis.
         end (datetime.datetime): The end of the analysis.
         instrument_index (int | None): The index of the occultation receiver
-            on each satellite, or `None` for every one it carries.
+            on each satellite, or `None` (by default) for every one it
+            carries.
         time_step (datetime.timedelta): The time step with which each
             occultation is sampled.
 

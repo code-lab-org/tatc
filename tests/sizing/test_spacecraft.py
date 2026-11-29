@@ -237,6 +237,10 @@ class TestSizeSpacecraft(unittest.TestCase):
         self.assertGreater(size_spacecraft(eccentric, drifting).lifetime, 5)
         with self.assertRaises(OrbitError):
             size_spacecraft(get_satellite(90e3), SIZING)
+        # drag low in the thermosphere over a long life needs a velocity
+        # that no finite mass of propellant gives
+        with self.assertRaisesRegex(OrbitError, "finite mass"):
+            size_spacecraft(get_satellite(110e3), SIZING)
 
     def test_disposal_violation_beyond_horizon(self):
         """

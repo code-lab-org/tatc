@@ -84,6 +84,74 @@ class TestCFNetCDF(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no columns"):
             to_cf_netcdf(_observations(), variables=["missing"])
 
+    def test_height_column(self):
+        """A column named as the height coordinate (as of sampled profiles) is not
+        exported as a variable when points at heights give the coordinate."""
+        observations = _observations().assign(height=[1500.0, 2000.0, np.nan])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "profiles.nc"
+            dataset = to_cf_netcdf(observations, path)
+            with xr.open_dataset(path) as read:
+                np.testing.assert_allclose(read.height[0], 1500)
+                self.assertTrue(np.isnan(read.height[1]))
+        self.assertIn("height", dataset.coords)
+        self.assertNotIn("height", dataset.data_vars)
+        self.assertIn("temperature", dataset.data_vars)
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            to_cf_netcdf(observations, variables=["height"])
+        # without points at heights, the column is a variable
+        dataset = to_cf_netcdf(observations.iloc[1:])
+        self.assertNotIn("height", dataset.coords)
+        np.testing.assert_allclose(dataset.height[0], 2000)
+
+    def test_sampled_profiles(self):
+        """Profiles sampled at points at heights are exported."""
+        # pylint: disable=import-outside-toplevel
+        from shapely.geometry import MultiPoint
+
+        from tatc.analysis import sample_profiles
+
+        heights = np.array([1000.0, 5000.0, 10000.0])
+        field = xr.DataArray(
+            np.broadcast_to(heights[None, :, None, None] / 1000, (2, 3, 3, 3)),
+            dims=("time", "height", "lat", "lon"),
+            coords={
+                "time": [
+                    np.datetime64("2026-01-01T06"),
+                    np.datetime64("2026-01-01T07"),
+                ],
+                "height": heights,
+                "lat": [-1.0, 0.0, 1.0],
+                "lon": [-1.0, 0.0, 1.0],
+            },
+            name="T",
+        )
+        observations = gpd.GeoDataFrame(
+            {"epoch": [START] * 2},
+            geometry=[MultiPoint([(0, 0, 2000.0), (0.2, 0, 7500.0)]), Point(0, 0)],
+            crs="EPSG:4326",
+        )
+        profiles = sample_profiles(observations, field)
+        dataset = to_cf_netcdf(profiles)
+        np.testing.assert_allclose(dataset.height[:2], [2000, 7500])
+        np.testing.assert_allclose(dataset["T"][:2], [2.0, 7.5])
+        self.assertNotIn("height", dataset.data_vars)
+
+    def test_missing_time(self):
+        """An observation without a time has a missing time."""
+        observations = _observations()
+        observations["epoch"] = observations["epoch"].astype(object)
+        observations.loc[1, "epoch"] = None
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "observations.nc"
+            dataset = to_cf_netcdf(observations, path)
+            self.assertTrue(np.isnat(dataset.time.values[1]))
+            with xr.open_dataset(path) as read:
+                self.assertTrue(np.isnat(read.time.values[1]))
+                np.testing.assert_array_equal(
+                    read.time.values[[0, 2]], dataset.time.values[[0, 2]]
+                )
+
 
 class TestIODA(unittest.TestCase):
     """
@@ -208,3 +276,20 @@ class TestIODA(unittest.TestCase):
         """Exported columns must exist."""
         with self.assertRaisesRegex(ValueError, "no columns"):
             to_ioda(_observations(), "unused.nc4", variables={"missing": "x"})
+
+    def test_missing_time(self):
+        """An observation without a time has the fill value of its time."""
+        observations = _observations()
+        observations["epoch"] = observations["epoch"].astype(object)
+        observations.loc[1, "epoch"] = None
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "observations.nc4"
+            to_ioda(observations, path, variables={"temperature": "airTemperature"})
+            with netCDF4.Dataset(path) as dataset:
+                variable = dataset["MetaData"]["dateTime"]
+                variable.set_auto_mask(False)
+                epoch = int(START.timestamp())
+                np.testing.assert_array_equal(
+                    variable[:], [epoch, -9223372036854775806, epoch + 3600]
+                )
+                self.assertEqual(variable._FillValue, -9223372036854775806)

@@ -14,13 +14,16 @@ from tatc.analysis import (
     collect_footprints,
     collect_limb_observations,
     collect_observations,
+    collect_occultations,
     compute_observation_quality,
     simulate_observation_errors,
 )
 from tatc.schemas import (
     Aircraft,
+    CircularOrbit,
     Instrument,
     InstrumentPerformance,
+    OccultationReceiver,
     PointedInstrument,
     RadarStation,
     Satellite,
@@ -198,6 +201,37 @@ class TestObservationQuality(unittest.TestCase):
         )
         expected = compute_observation_quality(points, self.satellite)
         np.testing.assert_allclose(quality.platform_range, expected.platform_range)
+
+    def test_occultations(self):
+        """
+        Radio occultations, which name the satellite of their receiver in a
+        `receiver` column, have the slant range to their tangent points.
+        """
+        receiver = Satellite(
+            name="receiver",
+            orbit=CircularOrbit(altitude=520e3, inclination=24, epoch=START),
+            instruments=[OccultationReceiver(name="RO", max_yaw=60)],
+        )
+        transmitters = [
+            Satellite(
+                name=f"transmitter {i}",
+                orbit=CircularOrbit(
+                    altitude=20200e3,
+                    inclination=55,
+                    right_ascension_ascending_node=60 * i,
+                    epoch=START,
+                ),
+            )
+            for i in range(6)
+        ]
+        observations = collect_occultations(
+            receiver, transmitters, START, START + timedelta(hours=3)
+        )
+        self.assertGreater(len(observations), 0)
+        quality = compute_observation_quality(observations, receiver)
+        self.assertNotIn("satellite", quality.columns)
+        # from the receiver to the limb, beyond its altitude
+        self.assertTrue((quality.platform_range > 520e3).all())
 
     def test_empty(self):
         """Empty observations get empty quality columns."""

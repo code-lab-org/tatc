@@ -282,7 +282,9 @@ def size_spacecraft(
             payload mass and its fraction), the design life, or the drag
             area (or ballistic coefficient).
         OrbitError: If sizing does not model its orbit: a perigee below
-            100 km, or, with propulsion, an eccentricity above 0.01.
+            100 km, or, with propulsion, an eccentricity above 0.01 or a
+            velocity budget that no finite mass of propellant gives (as of
+            drag low in the thermosphere over a long life).
     """
     sizing = SpacecraftSizing() if sizing is None else sizing
     given = (
@@ -387,6 +389,12 @@ def size_spacecraft(
             margin=sizing.margin,
         )
         propellant = compute_propellant_mass(dry_mass, budget.total, specific_impulse)
+        if not math.isfinite(propellant):
+            raise OrbitError(
+                f"the velocity budget ({budget.total:.4g} m/s) needs more "
+                + "propellant than any finite mass, at a specific impulse of "
+                + f"{specific_impulse:.4g} s"
+            )
     launch_mass = dry_mass + propellant
     if given.launch_mass is not None:
         if dry_mass > given.launch_mass:

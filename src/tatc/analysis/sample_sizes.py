@@ -30,6 +30,7 @@ from .check import (
     _check_platform_lookup,
     _get_instruments,
     _get_observation_times,
+    _get_platform_columns,
     _get_platform_kind,
     _get_platform_lookup,
     _get_platforms,
@@ -90,6 +91,17 @@ def _get_sized_instrument(
     return platform.get_instrument(index)
 
 
+def _name_receivers(observations: pd.DataFrame) -> pd.DataFrame:
+    """
+    Gets observations whose platforms are named: radio occultations name the
+    satellite of their receiver in a `receiver` column (see
+    `collect_occultations`), as a satellite.
+    """
+    if "receiver" in observations.columns and not _get_platform_columns(observations):
+        return observations.assign(satellite=observations["receiver"])
+    return observations
+
+
 def compute_sample_sizes(
     observations: gpd.GeoDataFrame,
     platforms: AllPlatforms | list[AllPlatforms],
@@ -141,7 +153,9 @@ def compute_sample_sizes(
     viewed part, each at its time (see `epoch` or `time`) and elevation (its
     z-coordinate, as of the footprints that viewed a feature, or zero). The
     target of a limb sounder's scan is its representative tangent point (its
-    `position`, see `collect_limb_soundings`).
+    `position`, see `collect_limb_soundings`), and that of a radio
+    occultation its tangent point, whose satellite is named by its `receiver`
+    (see `collect_occultations`).
 
     With `instrument`, the samples are those of another instrument at the
     same observations, as of a sensor whose pixels differ from the swath
@@ -197,7 +211,7 @@ def compute_sample_sizes(
             longitude[is_position] = shapely.get_x(chosen)
             latitude[is_position] = shapely.get_y(chosen)
             elevation[is_position] = np.nan_to_num(shapely.get_z(chosen))
-    keys = _get_platforms(observations)
+    keys = _get_platforms(_name_receivers(observations))
     _check_platform_lookup(lookup, keys)
     names = _get_instruments(observations)
     position = np.arange(len(observations))

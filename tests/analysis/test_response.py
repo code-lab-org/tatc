@@ -157,6 +157,18 @@ class TestResponseStatistics(unittest.TestCase):
             ).columns,
         )
 
+    def test_observations_without_times(self):
+        """
+        Tests that observations without times answer no onsets, rather than
+        hiding the answers of the others.
+        """
+        observations = _observations({PLACE: [(1.0, None), (2.0, None)]})
+        observations.loc[1, "epoch"] = pd.NaT
+        statistics = compute_response_statistics(observations, START, END)
+        expected = compute_response_statistics(observations.iloc[:1], START, END)
+        self.assertAlmostEqual(statistics.responded.iloc[0], 0.1)
+        self.assertEqual(statistics.response.iloc[0], expected.response.iloc[0])
+
     def test_quantile_of_all(self):
         """
         Tests that the quantile 1 is the longest wait, although rounding can
@@ -257,6 +269,10 @@ class TestEventResponses(unittest.TestCase):
         self.assertEqual(responses["delivery"].iloc[0], timedelta(minutes=48))
         self.assertTrue(pd.isna(responses["delivered"].iloc[1]))
         self.assertTrue(responses["first_look"].iloc[2:].isna().all())
+        # times in nanoseconds, with or without observations
+        for frame in (responses, compute_event_responses(observations[:0], events)):
+            for column in ("first_look", "response", "delivered", "delivery"):
+                self.assertEqual(frame[column].dt.unit, "ns")
 
     def test_without_downlinks(self):
         """

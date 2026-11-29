@@ -72,6 +72,32 @@ def _in_degrees(coordinate: Any) -> npt.NDArray[np.float64]:
     return values
 
 
+_KM2_UNITS = ("km2", "squarekilometers", "squarekilometres", "sqkm")
+"""The units (in lower case, without spaces, `^`, or `**`) of areas in square
+kilometers."""
+
+
+def _area_scale(coordinate: Any, field: Any) -> float:
+    """
+    Gets the factor that converts the areas of a coordinate to square meters
+    on the Earth: of areas on a sphere of a radius (`sphere_radius`, an
+    attribute of the coordinate or else of the field, as the global attribute
+    of an MPAS mesh, whose areas are on the unit sphere if it is 1), the
+    square of the ratio of the Earth's mean radius to it; else, of areas in
+    square kilometers (by their `units`), a million; or else 1 (square meters).
+    """
+    radius = coordinate.attrs.get("sphere_radius", field.attrs.get("sphere_radius"))
+    if radius is not None:
+        radius = float(np.ravel(radius)[0])
+        if not np.isfinite(radius) or radius <= 0:
+            raise ValueError(f"sphere_radius must be positive, not {radius}")
+        return (constants.EARTH_MEAN_RADIUS / radius) ** 2
+    units = str(coordinate.attrs.get("units", "")).lower()
+    for text in (" ", "**", "^"):
+        units = units.replace(text, "")
+    return 1e6 if units in _KM2_UNITS else 1.0
+
+
 class FieldGrid:
     """
     The horizontal grid of a field: `regular` (latitude and longitude
@@ -189,12 +215,31 @@ class FieldGrid:
             return lat.ravel(), lon.ravel()
         return self.latitude.ravel(), self.longitude.ravel()
 
+    def _diagonal_reach(self) -> npt.NDArray[np.float64]:
+        """
+        Gets the reach of each cell of a curvilinear grid: half the distance
+        to the farthest of its diagonal neighbors (of rows and columns of
+        the grid), however elongated its cells, or NaN without any.
+        """
+        vectors = unit_vectors(self.longitude, self.latitude).reshape(self.shape + (3,))
+        rows, columns = self.shape
+        padded = np.full((rows + 2, columns + 2, 3), np.nan)
+        padded[1:-1, 1:-1] = vectors
+        diagonal = np.full(self.shape, np.nan)
+        with np.errstate(invalid="ignore"):
+            for row, column in ((0, 0), (0, 2), (2, 0), (2, 2)):
+                neighbor = padded[row : row + rows, column : column + columns]
+                distance = np.linalg.norm(neighbor - vectors, axis=-1)
+                diagonal = np.fmax(diagonal, distance)
+        return diagonal.ravel() / 2
+
     def _build(self) -> None:
         """
         Builds the tree of the cells with finite coordinates and the reach of
-        each: about half its diagonal, from the distances to its nearest
-        distinct neighbor and to its third (in the other direction of a grid
-        of rows and columns, or the next of a mesh), as half their hypotenuse.
+        each: about half its diagonal. Of a curvilinear grid, it is half the
+        distance to its farthest diagonal neighbor (see `_diagonal_reach`);
+        of other cells (as of a mesh), it is half the hypotenuse of the
+        distances to its nearest distinct neighbor and to its third.
         """
         # pylint: disable=import-outside-toplevel
         from scipy.spatial import cKDTree
@@ -214,6 +259,9 @@ class FieldGrid:
             third = distance[:, min(2, distance.shape[1] - 1)]
             third = np.where(np.isfinite(third), third, first)
             reach = np.hypot(first, third) / 2
+        if self.kind == "curvilinear":
+            diagonal = self._diagonal_reach()[valid]
+            reach = np.where(np.isfinite(diagonal) & (diagonal > 0), diagonal, reach)
         self._tree, self._reach, self._valid = tree, reach, valid
 
     @property
@@ -339,7 +387,8 @@ class FieldGrid:
         Gets the area (square meters) of each cell, flattened in the order of
         the horizontal dimensions: that of a coordinate of the field over the
         grid's dimensions named `cell_area`, `area`, or `areaCell` (as of an
-        MPAS mesh), if given; or else, of a regular grid, the area between
+        MPAS mesh), if given (see `_area_scale` for its units); or else, of a
+        regular grid, the area between
         the midpoints of neighboring latitudes and longitudes; of a
         curvilinear grid, the area spanned by the steps to neighboring cells
         along each dimension; and of an unstructured grid, a square of the
@@ -357,8 +406,9 @@ class FieldGrid:
                 if name in field.coords and set(field.coords[name].dims) == set(
                     self.dims
                 ):
-                    return np.ravel(
-                        field.coords[name].transpose(*self.dims).to_numpy()
+                    coordinate = field.coords[name]
+                    return _area_scale(coordinate, field) * np.ravel(
+                        coordinate.transpose(*self.dims).to_numpy()
                     ).astype(float)
         radius = constants.EARTH_MEAN_RADIUS
         if self.kind == "regular":

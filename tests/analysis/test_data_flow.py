@@ -141,6 +141,43 @@ class TestStorage(unittest.TestCase):
         self.assertTrue(pd.isna(found["downlinked"][2]))
         self.assertFalse(found["lost"].any())
 
+    def test_no_generation(self):
+        """
+        Tests that observations of a satellite that generates no data are
+        neither downlinked nor lost.
+        """
+        result = _analyze(
+            [("a", "g", 98, 99)], [_satellite("a", generation=0)], [_station("g")]
+        )
+        found = _find(result, "a", [10, 50])
+        self.assertTrue(found["downlinked"].isna().all())
+        self.assertTrue(found["ground_station"].isna().all())
+        self.assertFalse(found["lost"].any())
+
+    def test_inactive_period(self):
+        """
+        Tests that observations made outside a satellite's period (generating
+        no data) are neither downlinked nor lost, and those within it are.
+        """
+        result = analyze_data_flow(
+            pd.DataFrame(),
+            [_satellite("a")],
+            [_station("g")],
+            start=START,
+            end=START + STEP * 100,
+            model=DataFlow(step=STEP),
+            samples=_samples([("a", "g", 80, 90)]),
+            periods={"a": (START + STEP * 50, START + STEP * 100)},
+        )
+        found = _find(result, "a", [10, 60])
+        self.assertTrue(pd.isna(found["downlinked"][0]))
+        self.assertTrue(pd.isna(found["ground_station"][0]))
+        self.assertFalse(found["lost"][0])
+        # the 100th Mbit generated since 500 s, 10 s into the contact
+        self.assertEqual(found["downlinked"][1], START + timedelta(seconds=810))
+        self.assertEqual(found["ground_station"][1], "g")
+        self.assertFalse(found["lost"][1])
+
     def test_streaming(self):
         """
         Tests that data generated during a contact with an empty storage is
@@ -386,6 +423,36 @@ class TestContention(unittest.TestCase):
         )
         self.assertEqual(len(result.schedule), 1)
         self.assertEqual(result.schedule.iloc[0]["start"], START + STEP * 50)
+
+    def test_unnamed_transmitters(self):
+        """
+        Tests that two unnamed transmitters of the same band and link send
+        over separate links, each over its own contact time.
+        """
+        satellite = _satellite("a", generation=100e6).model_copy(
+            update={
+                "communications": SpacecraftCommunications(
+                    transmitters=[
+                        Transmitter(band="X", max_data_rate=10e6),
+                        Transmitter(band="X", max_data_rate=10e6),
+                    ],
+                    generation=DataGeneration(rate=100e6),
+                )
+            }
+        )
+        result = _analyze([("a", "g", 0, 9)], [satellite], [_station("g", antennas=2)])
+        # two links at 10 Mbit/s for 100 s
+        self.assertAlmostEqual(result.summary["delivered"][0], 2e9)
+        self.assertEqual(len(result.schedule), 2)
+        self.assertEqual(set(result.schedule["transmitter"]), {"X-band downlink"})
+        # times in nanoseconds, as of the other results
+        for column in ("start", "end"):
+            self.assertEqual(result.schedule[column].dt.unit, "ns")
+        # a contact of 100 s does not last a minimum access time of 150 s
+        station = _station("g", antennas=2, min_access_time=timedelta(seconds=150))
+        result = _analyze([("a", "g", 0, 9)], [satellite], [station])
+        self.assertAlmostEqual(result.summary["delivered"][0], 0)
+        self.assertTrue(result.schedule.empty)
 
     def test_min_backlog(self):
         """
