@@ -1,5 +1,10 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Added:
+ - GitHub Actions workflow `docs.yml`: builds the documentation on pull requests to main and deploys it to GitHub Pages on pushes to main (alongside Read the Docs for now).
+
 ## 3.9.0
 
 Added the flow of satellites' data to ground stations and relays (`compute_data_flow`): coarse radio link budgets, storage, and contention for antennas, with sourced communications of catalog spacecraft, relays, and ground networks, in evaluations of architectures and trade studies (`data_flow`). Added the sampling of nature runs for observing system simulation experiments: fields on curvilinear and unstructured grids, over the footprints of samples, and at levels or weighted sums of levels, the quality of observations (`compute_observation_quality`), simulated errors, the features of a nature run's mask (`preprocess.find_features`), and CF-netCDF and JEDI IODA files of observations (`tatc.export`). Added the response of observing systems to events (`compute_event_responses`) and the tasking of agile spacecraft (`Agility`, `collect_imaging_opportunities`, `schedule_tasks`). Added limb sounders and radio occultation receivers as instruments that satellites carry (`LimbSounder`, `OccultationReceiver`), in the payloads of catalog systems and as observations of targets for trade studies. Added the density of the thermosphere (NRLMSIS 2.1), orbit lifetime and decay, delta-v budgets, and spacecraft sizing (`tatc.sizing`), which the mission plans of trade studies apply (`MissionPlan.sizing`). Added plots of the results of analyses (`tatc.visualization`, with the new optional dependencies `tatc[visualization]`), which twelve of the example notebooks use (one new and eleven converted). Mission plans take launch masses and design lives from satellites' resources, and a satellite that exceeds a launch's mass capacity makes its design infeasible.
