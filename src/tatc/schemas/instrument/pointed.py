@@ -32,6 +32,14 @@ from ...utils.projection import (
 )
 from .simple import Instrument
 
+PixelShape = Literal["elliptical", "rectangular"]
+"""
+The shape of a pixel's instantaneous field of view (see
+`PointedInstrument.compute_pixel_footprints`): `elliptical`, as the beam of
+a scanning radiometer or a sounder's field of view, or `rectangular`, as a
+detector of an imager.
+"""
+
 
 class PointedInstrument(Instrument):
     """
@@ -882,3 +890,67 @@ class PointedInstrument(Instrument):
             )
             for i in range(np.size(orbit_track.t.tt))  # type: ignore
         ]
+
+    def compute_pixel_footprints(
+        self,
+        orbit_track: Geocentric,
+        shape: PixelShape = "elliptical",
+        number_points: int | None = None,
+        elevation: float = 0,
+        ground_elevation: float = 0,
+    ) -> list[list[Polygon | MultiPolygon]]:
+        """
+        Compute the footprint of each pixel: its instantaneous field of view
+        (see `get_cross_track_instantaneous_field_of_view` and
+        `get_along_track_instantaneous_field_of_view`) about its line of
+        sight, projected onto the WGS 84 ellipsoid raised to an elevation
+        (see `tatc.utils.compute_footprint` with `pixel_offset`), in the
+        order of the pixels of `compute_footprint_pixel_array`, about whose
+        centers they lie. The footprints of overlapping pixels (with positive
+        oversampling) overlap, and those of pixels with gaps between them do
+        not touch.
+
+        Args:
+            orbit_track (skyfield.positionlib.Geocentric): The satellite position/velocity.
+            shape (PixelShape): The shape of each pixel's instantaneous
+                field of view: `elliptical` (as the beam of a scanning
+                radiometer or a sounder's field of view) or `rectangular`
+                (as a detector of an imager).
+            number_points (int | None): The required number of polygon
+                points to generate (see `tatc.utils.compute_footprint`).
+            elevation (float): The elevation (meters) at which project the footprints.
+            ground_elevation (float): The elevation (meters) of the ground,
+                which blocks rays toward an elevation above the instrument.
+
+        Returns:
+            list[list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]]:
+                The footprints of the pixels at each time.
+        """
+        if shape not in ("elliptical", "rectangular"):
+            raise ValueError(
+                f"shape must be 'elliptical' or 'rectangular', not {shape!r}"
+            )
+        roll_angle = self.get_roll_angle(orbit_track)
+        pitch_angle = self.get_pitch_angle(orbit_track)
+        by_pixel = [
+            compute_footprint(
+                orbit_track=orbit_track,
+                cross_track_field_of_view=self.get_cross_track_instantaneous_field_of_view(),
+                along_track_field_of_view=self.get_along_track_instantaneous_field_of_view(),
+                roll_angle=roll_angle,
+                pitch_angle=pitch_angle,
+                is_rectangular=shape == "rectangular",
+                number_points=number_points,
+                elevation=elevation,
+                velocity_frame=self.velocity_frame,
+                nadir_reference=self.nadir_reference,
+                view_geometry=self.view_geometry,
+                ground_elevation=ground_elevation,
+                attitude=self._attitude,
+                yaw_angle=self.yaw_angle,
+                pixel_offset=self._get_pixel_offsets(i, j),
+            )
+            for i in range(self.cross_track_pixels)
+            for j in range(self.along_track_pixels)
+        ]
+        return [list(footprints) for footprints in zip(*by_pixel)]

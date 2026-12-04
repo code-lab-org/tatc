@@ -629,6 +629,42 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
         for geometry in results.geometry:
             self.assertTrue(mask.contains(geometry))
 
+    def test_collect_ground_pixels_footprints(self):
+        """
+        Test that ground pixels with footprints have a polygon about each
+        pixel's center (with a mask, of the pixels whose centers lie in it),
+        that empty results have the column, and that other shapes raise a
+        `ValueError`.
+        """
+        instrument = PointedInstrument(
+            name="Pixels",
+            cross_track_field_of_view=10.0,
+            along_track_field_of_view=10.0,
+            is_rectangular=True,
+            cross_track_pixels=3,
+            along_track_pixels=3,
+        )
+        satellite = Satellite(name="Pixels", orbit=self.orbit, instruments=[instrument])
+        times = [
+            datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=5 * i)
+            for i in range(10)
+        ]
+        mask = Polygon([[-90, 45], [90, 45], [90, -45], [-90, -45]])
+        pixels = collect_ground_pixels(satellite, times, mask=mask)
+        results = collect_ground_pixels(
+            satellite, times, mask=mask, footprints="rectangular"
+        )
+        self.assertListEqual(list(results.columns), [*pixels.columns, "footprint"])
+        self.assertTrue(results.geometry.equals(pixels.geometry))
+        self.assertIsInstance(results.footprint, gpd.GeoSeries)
+        self.assertEqual(results.footprint.crs, "EPSG:4326")
+        self.assertTrue(results.footprint.contains(results.geometry).all())
+        empty = collect_ground_pixels(satellite, [], footprints="elliptical")
+        self.assertTrue(empty.empty)
+        self.assertIn("footprint", empty.columns)
+        with self.assertRaises(ValueError):
+            collect_ground_pixels(satellite, times, footprints="square")  # type: ignore
+
     def test_collect_ground_pixels_mask_sorts_rows_by_time(self):
         """
         Test that masked ground pixels are sorted by time, with the pixels at

@@ -1129,6 +1129,36 @@ def _is_blocked_by_ground(
     return looking_up & hits
 
 
+def _get_frame_pixel_rotation(
+    cross_track_offset: float, along_track_offset: float
+) -> tuple[float, float]:
+    """
+    Gets the roll and pitch angles (degrees) that rotate the axes of a
+    frame view (see `ViewGeometry.FRAME`) from its center to the line of
+    sight of a pixel at angular offsets from it, as a pixel is placed (see
+    `PointedInstrument.compute_projected_pixel_position`): at the cone angle
+    `hypot(cross_track_offset, along_track_offset)` from the center, in the
+    direction of its clock angle.
+
+    Args:
+        cross_track_offset (float): The pixel's offset (degrees) across
+            track, positive to the left.
+        along_track_offset (float): The pixel's offset (degrees) along
+            track, positive forward.
+
+    Returns:
+        tuple[float, float]: the roll and pitch angles (degrees), rotations
+            of the view's axes about its along-track axis and then about its
+            rolled cross-track axis (see `_rotate_view_axes`).
+    """
+    cone = np.radians(np.hypot(cross_track_offset, along_track_offset))
+    clock = np.arctan2(along_track_offset, cross_track_offset)
+    return (
+        float(np.degrees(np.arctan(np.tan(cone) * np.cos(clock)))),
+        float(np.degrees(np.arcsin(np.sin(cone) * np.sin(clock)))),
+    )
+
+
 def _compute_rays(
     orbit_track: Geocentric,
     cross_track_field_of_view: float,
@@ -1142,10 +1172,14 @@ def _compute_rays(
     tilt_angle: float = 0,
     attitude: Any = None,
     yaw_angle: npt.ArrayLike = 0,
+    frame_offset: tuple[float, float] | None = None,
 ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray, bool]:
     """
     Get several rays from an instrument (see `_compute_projected_rays` for
-    the arguments), vectorized across rays and times.
+    the arguments), vectorized across rays and times. A `frame_offset`
+    (the angular offsets of a pixel in a frame view, see
+    `_get_frame_pixel_rotation`) rotates the view center and its axes to
+    the pixel's line of sight before the rays are added about it.
 
     Returns:
         tuple: the rays' origins (meters, Earth-fixed) and directions, the
@@ -1168,6 +1202,12 @@ def _compute_rays(
     base_ray, v, u = _rotate_view_axes(
         n, a, c, roll_angle, pitch_angle, tilt_angle, yaw_angle
     )
+    if frame_offset is not None:
+        # the axes of a pixel's view, rotated from the view center to its
+        # line of sight
+        base_ray, v, u = _rotate_view_axes(
+            base_ray, v, u, *_get_frame_pixel_rotation(*frame_offset)
+        )
     # construct projected rays
     if is_rectangular:
         # along track half width
@@ -1521,6 +1561,7 @@ def compute_footprint(
     ground_elevation: float = 0,
     attitude: Any = None,
     yaw_angle: float = 0,
+    pixel_offset: tuple[float, float] | None = None,
 ) -> list[Polygon | MultiPolygon]:
     """
     Compute the instantaneous instrument footprint. Supports both a scalar
@@ -1531,6 +1572,14 @@ def compute_footprint(
     the horizon, clipped to the lines of sight tangent to the ground: empty
     for a view entirely below the horizon, or an annulus for a view about
     nadir that reaches above it.
+
+    With a `pixel_offset`, the footprint is that of a pixel's view (whose
+    fields of view are those of the pixel): about the pixel's line of
+    sight, at its angular offsets from the view center, placed as
+    `PointedInstrument.compute_projected_pixel_position` places a pixel's
+    center. In frame geometry, the pixel's view is rotated rigidly from the
+    view center to its line of sight; in scan geometry, its fields of view
+    extend about its angles across and along track.
 
     Args:
         orbit_track (skyfield.positionlib.Geocentric): The satellite position/velocity.
@@ -1564,6 +1613,11 @@ def compute_footprint(
         yaw_angle (float): The instrument yaw angle (degrees), a rotation
             about the nadir axis applied before the roll and pitch angles,
             positive turning the along-track axis to the left.
+        pixel_offset (tuple[float, float] | None): The angular offsets
+            (degrees) of a pixel's line of sight from the view center,
+            across track (positive left) and along track (positive forward),
+            as of a `PointedInstrument`'s pixels, or `None` for the view
+            itself.
     Returns:
         list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]: The instrument footprint(s).
     """
@@ -1597,6 +1651,9 @@ def compute_footprint(
     else:
         angles = np.linspace(0, 360, number_points)
     view_geometry = ViewGeometry(view_geometry)
+    cross_offset, along_offset = (0, 0) if pixel_offset is None else pixel_offset
+    # along track first, the along-track angles tilt with the pitch angle
+    along_first = view_geometry == ViewGeometry.SCAN_ALONG_FIRST
     if view_geometry.is_scan:
         # perimeter in (cross-track, along-track) angles, counterclockwise from
         # the left side as for the clock angles above, with points evenly
@@ -1618,18 +1675,18 @@ def compute_footprint(
         # rays at the angular offsets from the roll angle and the scan plane,
         # which the pitch angle tilts about the cross-track axis (or, along
         # track first, tilted by the pitch angle and the along-track offset)
-        along_first = view_geometry == ViewGeometry.SCAN_ALONG_FIRST
+        along = along_offset + offsets[:, 1:]
         *rays, _ = _compute_rays(
             orbit_track,
             0,
             0,
-            roll_angle + offsets[:, :1],
-            0 if along_first else offsets[:, 1:],
+            roll_angle + cross_offset + offsets[:, :1],
+            0 if along_first else along,
             False,
             np.zeros(len(offsets)),
             velocity_frame,
             nadir_reference,
-            pitch_angle + offsets[:, 1:] if along_first else pitch_angle,
+            pitch_angle + along if along_first else pitch_angle,
             attitude,
             yaw_angle,
         )
@@ -1646,6 +1703,7 @@ def compute_footprint(
             nadir_reference,
             attitude=attitude,
             yaw_angle=yaw_angle,
+            frame_offset=pixel_offset,
         )
     position, direction, _, nadir, along = rays
     geos, _ = _project_rays(
@@ -1667,15 +1725,16 @@ def compute_footprint(
             orbit_track,
             0,
             0,
-            roll_angle,
-            0 if is_scan else pitch_angle,
+            roll_angle + cross_offset if is_scan else roll_angle,
+            pitch_angle if not is_scan else 0 if along_first else along_offset,
             False,
             (0,),
             velocity_frame,
             nadir_reference,
-            pitch_angle if is_scan else 0,
+            pitch_angle + (along_offset if along_first else 0) if is_scan else 0,
             attitude,
             yaw_angle,
+            frame_offset=None if is_scan else pixel_offset,
         )
         for i in looking_up:
             clipped = _clip_to_horizon(

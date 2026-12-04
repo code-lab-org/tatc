@@ -12,7 +12,7 @@ from pydantic import Discriminator, Tag
 from ...utils.projection import VelocityFrame
 
 from .simple import Instrument
-from .pointed import PointedInstrument
+from .pointed import PixelShape, PointedInstrument
 from .conical import ConicalInstrument
 from .in_situ import InSituInstrument
 from .sounder import LimbSounder, OccultationReceiver, ScanDirection, ScanStart
@@ -135,6 +135,7 @@ __all__ = [
     "Instrument",
     "LimbSounder",
     "OccultationReceiver",
+    "PixelShape",
     "PointedInstrument",
     "ScanDirection",
     "ScanStart",

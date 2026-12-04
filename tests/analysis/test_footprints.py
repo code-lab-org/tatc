@@ -339,6 +339,17 @@ class TestFootprints(IssConstellationTestCase):
         self.assertNotIn("time", static.columns)
         self.assertEqual(len(static), 6)
         self.assertTrue(static["valid_obs"].all())
+        # the footprints of pixels require pixels, and lie about their centers
+        with self.assertRaises(ValueError):
+            collect_footprints(self.tower, pixel_footprints="elliptical")
+        footprints = collect_footprints(
+            [self.aircraft, self.tower],
+            self.times[:2],
+            pixels=True,
+            pixel_footprints="elliptical",
+        )
+        self.assertTrue(footprints.geometry.equals(pixels.geometry))
+        self.assertTrue(footprints["footprint"].contains(footprints.geometry).all())
 
     def test_collect_ground_pixels_vectorized(self):
         """
