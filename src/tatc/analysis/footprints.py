@@ -20,7 +20,7 @@ from shapely import geometry as geo
 from skyfield.api import wgs84
 
 from .._warnings import warn
-from ..schemas import AllPlatforms, Point
+from ..schemas import AllPlatforms, PixelShape, Point
 from ..utils.geometry import (
     _get_point_coordinates,
     _hash_geometries,
@@ -79,6 +79,7 @@ def collect_footprints(
     solar_altaz: bool = False,
     time_step: timedelta | None = None,
     pixels: bool = False,
+    pixel_footprints: PixelShape | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Collect the footprints of instruments on any observing platforms
@@ -141,6 +142,10 @@ def collect_footprints(
                 `tatc.analysis.ground_track.collect_ground_pixels`) rather
                 than its footprint: one row per pixel, with its validity and
                 angles seen from it. Radar stations have no pixels.
+        pixel_footprints (PixelShape | None): With `pixels`, the shape of
+                each pixel's instantaneous field of view (`"elliptical"` or
+                `"rectangular"`), to include the pixel's footprint (column
+                `footprint`, see `collect_ground_pixels`), or `None`.
 
     Returns:
         geopandas.GeoDataFrame: The data frame of footprints (or pixels):
@@ -171,7 +176,8 @@ def collect_footprints(
         platform_altaz,
         solar_altaz,
         time_step,
-        pixels,
+        pixels=pixels,
+        pixel_footprints=pixel_footprints,
     )
     frames = [
         _collect_tracks(

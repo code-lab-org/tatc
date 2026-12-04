@@ -15,7 +15,7 @@ import pandas as pd
 from shapely.geometry import MultiPolygon, Polygon
 from skyfield.positionlib import Geocentric
 
-from ..schemas import AllInstruments, Satellite
+from ..schemas import AllInstruments, PixelShape, Satellite
 from ..utils.time import _index_orbit_track
 from ._tracks import (
     Mask,
@@ -385,6 +385,7 @@ def collect_ground_pixels(
     platform_altaz: bool = False,
     solar_altaz: bool = False,
     *,
+    footprints: PixelShape | None = None,
     sat_altaz: bool | None = None,
 ) -> gpd.GeoDataFrame:
     """
@@ -417,6 +418,16 @@ def collect_ground_pixels(
                 angles (`solar_alt` and `solar_az`) and the glint angle
                 (`glint_angle`, see `tatc.utils.compute_glint_angle`) at
                 each pixel.
+        footprints (PixelShape | None): The shape of each pixel's
+                instantaneous field of view (`"elliptical"`, as the beam of a
+                scanning radiometer or a sounder's field of view, or
+                `"rectangular"`, as a detector of an imager), to include the
+                pixel's footprint: its field of view about its line of sight,
+                projected to the elevation (column `footprint`, a polygon in
+                longitude and latitude, see
+                `PointedInstrument.compute_pixel_footprints`), or `None` for
+                the centers alone. With a mask, the pixels (with their
+                footprints) are those whose centers lie in it.
         sat_altaz (bool | None): Deprecated: use `platform_altaz` (whose
                 angles were named `sat_alt` and `sat_az`).
 
@@ -437,6 +448,7 @@ def collect_ground_pixels(
             _get_platform_altaz(platform_altaz, sat_altaz),
             solar_altaz,
             pixels=True,
+            pixel_footprints=footprints,
         ),
         _collect_satellite,
     )

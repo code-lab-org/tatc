@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cached_property
-from typing import Any, Protocol
+from typing import Any, Protocol, get_args
 
 import geopandas as gpd
 import numpy as np
@@ -29,7 +29,7 @@ from skyfield.toposlib import GeographicPosition
 from .. import config
 from .._warnings import warn
 from ..constants import de421
-from ..schemas import AllInstruments, Instrument, PointedInstrument
+from ..schemas import AllInstruments, Instrument, PixelShape, PointedInstrument
 from ..utils.geometry import split_polygon
 from ..utils.glint import compute_glint_angle
 from ..utils.time import _index_orbit_track, _to_time, _to_time_from_offsets
@@ -168,6 +168,10 @@ def _get_mask_geometry(mask: Mask) -> Polygon | MultiPolygon:
     return split_polygon(geometry)
 
 
+PIXEL_FOOTPRINT = "footprint"
+"""The column of the footprints of pixels (see `_FootprintRequest.pixel_footprints`)."""
+
+
 @dataclass(frozen=True)
 class _FootprintRequest:
     """
@@ -191,6 +195,9 @@ class _FootprintRequest:
         time_step (datetime.timedelta | None): The time step that each time
             represents (see `_get_step_half_spans`).
         pixels (bool): `True` to collect pixel centers rather than footprints.
+        pixel_footprints (PixelShape | None): The shape of the instantaneous
+            field of view of each pixel, to include its footprint (see
+            `PointedInstrument.compute_pixel_footprints`), or `None`.
     """
 
     times: list[datetime] | None
@@ -201,6 +208,7 @@ class _FootprintRequest:
     solar_altaz: bool = False
     time_step: timedelta | None = None
     pixels: bool = False
+    pixel_footprints: PixelShape | None = None
 
     @classmethod
     def create(
@@ -213,6 +221,7 @@ class _FootprintRequest:
         solar_altaz: bool = False,
         time_step: timedelta | None = None,
         pixels: bool = False,
+        pixel_footprints: PixelShape | None = None,
     ) -> _FootprintRequest:
         """
         Creates a request, checking its times (see `_check_times`) and
@@ -228,11 +237,22 @@ class _FootprintRequest:
             solar_altaz (bool): `True` to include the solar and glint angles.
             time_step (datetime.timedelta | None): The time step.
             pixels (bool): `True` to collect pixel centers.
+            pixel_footprints (PixelShape | None): The shape of each pixel's
+                instantaneous field of view, to include its footprint, or
+                `None`: requires `pixels`.
 
         Returns:
             _FootprintRequest: the request
         """
         _check_times(times)
+        if pixel_footprints is not None:
+            if not pixels:
+                raise ValueError("pixel footprints require pixels")
+            if pixel_footprints not in get_args(PixelShape):
+                raise ValueError(
+                    f"pixel footprints must be one of {list(get_args(PixelShape))}, "
+                    + f"not {pixel_footprints!r}"
+                )
         return cls(
             times,
             instrument_index,
@@ -242,6 +262,7 @@ class _FootprintRequest:
             solar_altaz,
             time_step,
             pixels,
+            pixel_footprints,
         )
 
     @property
@@ -337,7 +358,10 @@ def _collect_tracks(
     def get_empty() -> gpd.GeoDataFrame:
         if empty is not None:
             return empty(timed)
-        return _get_empty_track(kind, request.angles, timed=timed)
+        track = _get_empty_track(kind, request.angles, timed=timed)
+        if request.pixel_footprints is not None:
+            track[PIXEL_FOOTPRINT] = gpd.GeoSeries([], crs="EPSG:4326")
+        return track
 
     if request.times is not None and len(request.times) == 0:
         return get_empty()
@@ -728,9 +752,25 @@ def _assemble_pixels(
         track, elevation, ground_elevation=ground_elevation
     )
     points, index = shapely.get_parts(np.array(arrays, dtype=object), return_index=True)
+    footprints = None
+    if request.pixel_footprints is not None:
+        # in the order of the points: by time, then by pixel
+        footprints = np.empty(len(points), dtype=object)
+        footprints[:] = [
+            footprint
+            for step in instrument.compute_pixel_footprints(  # type: ignore
+                track,
+                request.pixel_footprints,
+                elevation=elevation,
+                ground_elevation=ground_elevation,
+            )
+            for footprint in step
+        ]
     if region is not None:
         inside = shapely.intersects(region, shapely.force_2d(points))
         points, index = points[inside], index[inside]
+        if footprints is not None:
+            footprints = footprints[inside]
     if len(points) == 0:
         return None
     height = shapely.get_z(points)
@@ -761,6 +801,8 @@ def _assemble_pixels(
         crs="EPSG:4326",
     )
     _add_altaz_columns(frame, rows, target, request.platform_altaz, request.solar_altaz)
+    if footprints is not None:
+        frame[PIXEL_FOOTPRINT] = gpd.GeoSeries(footprints, crs="EPSG:4326")
     return _clip_track(frame, request.mask)
 
 

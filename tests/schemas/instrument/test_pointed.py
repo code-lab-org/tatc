@@ -662,6 +662,111 @@ class TestPointedInstrument(unittest.TestCase):
         for pixel_array in pixel_arrays:
             self.assertEqual(len(pixel_array.geoms), 6)
 
+    def test_compute_pixel_footprints_contain_pixel_centers(self):
+        """
+        Test that the footprints of the pixels, in each view geometry, are
+        one per pixel at each time, in the order of the pixel array, each
+        containing its pixel's center.
+        """
+        times = timescale.utc(2020, 3, 20, 12, 0, [0, 1, 2])  # type: ignore
+        orbit_track = self.test_sat.at(times)  # type: ignore
+        for view_geometry in ViewGeometry:
+            o = PointedInstrument(
+                name="t",
+                cross_track_field_of_view=60.0,
+                along_track_field_of_view=6.0,
+                roll_angle=5,
+                pitch_angle=2,
+                yaw_angle=3,
+                is_rectangular=True,
+                cross_track_pixels=5,
+                along_track_pixels=3,
+                view_geometry=view_geometry,
+            )
+            centers = o.compute_footprint_pixel_array(orbit_track)
+            footprints = o.compute_pixel_footprints(orbit_track)
+            self.assertEqual(len(footprints), 3)
+            for step, points in zip(footprints, centers):
+                self.assertEqual(len(step), 15)
+                for footprint, point in zip(step, points.geoms):
+                    self.assertTrue(
+                        footprint.contains(Point(point.x, point.y)), view_geometry
+                    )
+
+    def test_compute_pixel_footprints_match_sample_size(self):
+        """
+        Test that the footprint of a beam off nadir spans the pixel's sample
+        size along and across track (see `compute_sample_size`), oriented by
+        its sample azimuth.
+        """
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        orbit = CircularOrbit(altitude=830e3, inclination=98.7, epoch=start)
+        track = orbit.to_gp_orbit().get_orbit_track(start)
+        o = PointedInstrument(
+            name="t",
+            cross_track_field_of_view=106.752,
+            along_track_field_of_view=1.112,
+            is_rectangular=True,
+            cross_track_pixels=96,
+            cross_track_oversampling=0.494545,
+            along_track_oversampling=0.494545,
+        )
+        centers = o.compute_footprint_pixel_array(track)[0].geoms
+        footprints = o.compute_pixel_footprints(track, number_points=360)[0]
+        for index in (48, 80, 95):
+            center = centers[index]
+            target = wgs84.latlon(center.y, center.x)
+            along, cross = o.compute_sample_size(track, target)
+            azimuth = np.radians(o.compute_sample_azimuth(track, target))
+            project = Proj(proj="aeqd", lat_0=center.y, lon_0=center.x)
+            x, y = project(*np.asarray(footprints[index].exterior.coords)[:, :2].T)
+            extent_along = x * np.sin(azimuth) + y * np.cos(azimuth)
+            extent_cross = x * np.cos(azimuth) - y * np.sin(azimuth)
+            self.assertAlmostEqual(np.ptp(extent_along) / along, 1, delta=0.005)
+            self.assertAlmostEqual(np.ptp(extent_cross) / cross, 1, delta=0.005)
+
+    def test_compute_pixel_footprints_overlap_and_gaps(self):
+        """
+        Test that the footprints of neighboring pixels overlap with positive
+        oversampling and are separated by a gap with negative oversampling.
+        """
+        for oversampling, overlap in ((0.5, True), (-0.2, False)):
+            o = PointedInstrument(
+                name="t",
+                cross_track_field_of_view=20.0,
+                along_track_field_of_view=2.0,
+                is_rectangular=True,
+                cross_track_pixels=10,
+                cross_track_oversampling=oversampling,
+                along_track_oversampling=oversampling,
+            )
+            footprints = o.compute_pixel_footprints(self.orbit_track)[0]
+            for first, second in zip(footprints[:-1], footprints[1:]):
+                self.assertEqual(first.intersects(second), overlap)
+
+    def test_compute_pixel_footprints_shape(self):
+        """
+        Test that rectangular pixel footprints have the points of each side
+        and the area of the rectangle about their elliptical footprints, and
+        that other shapes raise a `ValueError`.
+        """
+        o = PointedInstrument(
+            name="t",
+            cross_track_field_of_view=20.0,
+            along_track_field_of_view=2.0,
+            is_rectangular=True,
+            cross_track_pixels=10,
+        )
+        rectangles = o.compute_pixel_footprints(
+            self.orbit_track, "rectangular", number_points=5
+        )[0]
+        ellipses = o.compute_pixel_footprints(self.orbit_track)[0]
+        for rectangle, ellipse in zip(rectangles, ellipses):
+            self.assertEqual(len(rectangle.exterior.coords), 4 * 5 + 1)
+            self.assertAlmostEqual(rectangle.area / ellipse.area, 4 / np.pi, delta=0.03)
+        with self.assertRaises(ValueError):
+            o.compute_pixel_footprints(self.orbit_track, "square")  # type: ignore
+
     def test_compute_footprint_pixel_array_scalar_time(self):
         """
         Test that the pixel array of a single-time (scalar) orbit track

@@ -687,6 +687,44 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         self.assertEqual(len(footprints), 1)
         self.assertTrue(footprints[0].is_valid)
 
+    def test_compute_footprint_pixel_offset(self):
+        """
+        Test that a pixel at no offset has the footprint of the view, in each
+        view geometry, and that a pixel's footprint contains the pixel's
+        center (the ray of `compute_projected_ray_position` at its cone and
+        clock angles, in frame geometry).
+        """
+        for view_geometry in ("frame", "scan", "scan_along_first"):
+            view = compute_footprint(
+                self.orbit_track, 4, 2, 10, 3, view_geometry=view_geometry
+            )[0]
+            pixel = compute_footprint(
+                self.orbit_track,
+                4,
+                2,
+                10,
+                3,
+                view_geometry=view_geometry,
+                pixel_offset=(0, 0),
+            )[0]
+            self.assertTrue(view.equals_exact(pixel, 1e-9), view_geometry)
+        cross, along = 20.0, 5.0
+        cone = np.hypot(cross, along)
+        center = compute_projected_ray_position(
+            self.orbit_track,
+            2 * cone,
+            2 * cone,
+            10,
+            3,
+            angle=np.degrees(np.arctan2(along, cross)),
+        )
+        pixel = compute_footprint(
+            self.orbit_track, 2, 2, 10, 3, pixel_offset=(cross, along)
+        )[0]
+        self.assertTrue(
+            pixel.contains(Point(center.longitude.degrees, center.latitude.degrees))
+        )
+
     def test_compute_footprint_scalar_matches_single_element_vector(self):
         """
         Test that a scalar orbit_track produces the same footprint as a
