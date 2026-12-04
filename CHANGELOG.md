@@ -1,6 +1,8 @@
 # TAT-C Change Log
 
-## Unreleased
+## 3.9.1
+
+Added the footprints of pixels projected from their fields of view (`collect_ground_pixels` with `footprints`), and documentation built on pull requests and deployed to GitHub Pages.
 
 Added:
  - GitHub Actions workflow `docs.yml`: builds the documentation on pull requests to main and deploys it to GitHub Pages on pushes to main (alongside Read the Docs for now).
