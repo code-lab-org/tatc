@@ -14,7 +14,7 @@ from . import (
     utils,
 )
 
-__version__ = "3.9.0"
+__version__ = "3.9.1"
 
 __all__ = [
     "analysis",
