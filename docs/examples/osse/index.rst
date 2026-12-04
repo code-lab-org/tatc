@@ -27,11 +27,6 @@ quality, the nature run averaged over each footprint, observation errors,
 profiles at the tangent points of a limb sounder, and IODA files for JEDI,
 including the sets of a data denial experiment.
 
-The notebook :doc:`ProjectPixelFootprints` projects the footprints of ATMS
-and CrIS (the instantaneous field of view of each sample, about its line of
-sight) on one overpass of a region 500 km on a side, maps them, and measures
-how much of the region they cover.
-
 The notebook :doc:`VisualizeSensingGeometry` draws the sensing geometry of
 the sounders of these OSSEs: their scans, the size and spacing of their
 footprints from nadir to the edge of the swath, a day of their swaths, and
@@ -50,5 +45,4 @@ Each OSSE downloads the part of its nature run that it needs once, to a
   RunOSSEHurricane.ipynb
   RunOSSEColdPools.ipynb
   SimulateObservations.ipynb
-  ProjectPixelFootprints.ipynb
   VisualizeSensingGeometry.ipynb

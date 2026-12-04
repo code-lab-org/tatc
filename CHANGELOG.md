@@ -5,7 +5,6 @@
 Added:
  - GitHub Actions workflow `docs.yml`: builds the documentation on pull requests to main and deploys it to GitHub Pages on pushes to main (alongside Read the Docs for now).
  - Footprints of pixels: each pixel's instantaneous field of view about its line of sight, projected onto the ellipsoid (raised to an elevation) as a polygon about the pixel's center. Argument `footprints` of `analysis.collect_ground_pixels` and `pixel_footprints` of `analysis.collect_footprints` (with `pixels`, for satellites, aircraft, and surface platforms) add them as a second geometry column (`footprint`), of elliptical fields of view (as the beams of radiometers and sounders) or rectangular ones (as the detectors of imagers), type `schemas.PixelShape`. Method `PointedInstrument.compute_pixel_footprints` projects them along a track, and argument `pixel_offset` of `utils.compute_footprint` projects the view of one pixel, in frame and scan geometries.
- - Example notebook `ProjectPixelFootprints` (in `docs/examples/osse`): the footprints of ATMS and CrIS (from the catalog's configurations of their samples) on one NOAA-20 overpass of a 500 km region in New Mexico, mapped over the region and its center, with the share of the region they cover and how many footprints see each covered point.
 
 Changed:
  - Example `VisualizeSensingGeometry` draws the footprints of its sensors on the ground projected from their fields of view (`collect_ground_pixels` with `footprints`), rather than as ellipses of their sizes along and across track.
