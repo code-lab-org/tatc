@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 from pydantic import ValidationError
 
-from tatc.schemas import CircularOrbit, Instrument, WalkerConstellation
+from tatc.schemas import CircularOrbit, WalkerConstellation
 
 
 class TestWalkerConstellation(unittest.TestCase):
@@ -48,6 +48,23 @@ class TestWalkerConstellation(unittest.TestCase):
             "relative_spacing": 0,
         }
         self.s420_con = WalkerConstellation(**self.s420_data)
+        # 24/3/1 Walker delta and star constellations
+        self.d2431_con = WalkerConstellation(
+            **{
+                **self.d420_data,
+                "number_satellites": 24,
+                "number_planes": 3,
+                "relative_spacing": 1,
+            }
+        )
+        self.s2431_con = WalkerConstellation(
+            **{
+                **self.s420_data,
+                "number_satellites": 24,
+                "number_planes": 3,
+                "relative_spacing": 1,
+            }
+        )
 
     def normalize_angle(self, angle):
         """
@@ -114,115 +131,57 @@ class TestWalkerConstellation(unittest.TestCase):
         con = WalkerConstellation(**{**self.d420_data, "relative_spacing": 1})
         self.assertEqual(con.relative_spacing, 1)
 
-    def test_defaults(self):
-        """
-        Test that optional fields default to a single-satellite,
-        single-plane Walker Delta constellation.
-        """
-        con = WalkerConstellation(
-            name="Test Constellation", orbit=self.d420_data["orbit"]
-        )
-        self.assertEqual(con.configuration, "delta")
-        self.assertEqual(con.number_satellites, 1)
-        self.assertEqual(con.number_planes, 1)
-        self.assertEqual(con.relative_spacing, 0)
-
-    def test_type_defaults_to_walker(self):
-        """
-        Test that omitting type defaults to the "walker" discriminator.
-        """
-        self.assertEqual(self.d420_con.type, "walker")
-
-    def test_type_rejects_other_values(self):
-        """
-        Test that type only accepts the "walker" literal, rejecting other
-        space system type discriminators.
-        """
-        with self.assertRaises(ValidationError):
-            WalkerConstellation(**self.d420_data, type="train")
-
-    def test_constructor(self):
-        """
-        Test that the WalkerConstellation schema correctly initializes with valid data.
-        """
-        self.assertEqual(self.d420_con.name, self.d420_data.get("name"))
-        self.assertEqual(
-            self.d420_con.orbit, CircularOrbit(**self.d420_data.get("orbit"))
-        )
-        self.assertEqual(len(self.d420_con.instruments), 1)
-        self.assertEqual(
-            self.d420_con.instruments[0],
-            Instrument(**self.d420_data.get("instruments")[0]),
-        )
-        self.assertEqual(
-            self.d420_con.configuration, self.d420_data.get("configuration")
-        )
-        self.assertEqual(
-            self.d420_con.number_satellites, self.d420_data.get("number_satellites")
-        )
-        self.assertEqual(
-            self.d420_con.number_planes, self.d420_data.get("number_planes")
-        )
-        self.assertEqual(
-            self.d420_con.relative_spacing, self.d420_data.get("relative_spacing")
-        )
-
-    def test_get_satellites_per_plane(self):
-        """
-        Test that the number of satellites per plane can be calculated correctly.
-        """
-        self.assertEqual(
-            self.d420_con.get_satellites_per_plane(),
-            np.ceil(self.d420_con.number_satellites / self.d420_con.number_planes),
-        )
-        self.assertEqual(
-            self.s420_con.get_satellites_per_plane(),
-            np.ceil(self.s420_con.number_satellites / self.s420_con.number_planes),
-        )
-
     def test_get_delta_mean_anomaly_within_planes(self):
         """
-        Test that the delta mean anomaly within planes can be calculated correctly.
+        Test that the delta mean anomaly within planes spreads a plane's
+        satellites evenly around it: 360 / (t / p) degrees in Walker t/p/f
+        notation.
         """
-        self.assertEqual(
-            self.d420_con.get_delta_mean_anomaly_within_planes(),
-            360 / self.d420_con.get_satellites_per_plane(),
+        # 4/2/0: 4 / 2 = 2 satellites per plane, 360 / 2 = 180 deg apart
+        self.assertAlmostEqual(
+            self.d420_con.get_delta_mean_anomaly_within_planes(), 180
         )
-        self.assertEqual(
-            self.s420_con.get_delta_mean_anomaly_within_planes(),
-            360 / self.s420_con.get_satellites_per_plane(),
+        self.assertAlmostEqual(
+            self.s420_con.get_delta_mean_anomaly_within_planes(), 180
+        )
+        # 24/3/1: 24 / 3 = 8 satellites per plane, 360 / 8 = 45 deg apart
+        self.assertAlmostEqual(
+            self.d2431_con.get_delta_mean_anomaly_within_planes(), 45
+        )
+        self.assertAlmostEqual(
+            self.s2431_con.get_delta_mean_anomaly_within_planes(), 45
         )
 
     def test_get_delta_mean_anomaly_between_planes(self):
         """
-        Test that the delta mean anomaly between planes can be calculated correctly.
+        Test that the delta mean anomaly between planes is the Walker phase
+        offset: f * 360 / t degrees in Walker t/p/f notation.
         """
-        self.assertEqual(
-            self.d420_con.get_delta_mean_anomaly_between_planes(),
-            self.d420_con.relative_spacing * 360 / self.d420_con.number_satellites,
+        # 4/2/0: no phase offset
+        self.assertAlmostEqual(self.d420_con.get_delta_mean_anomaly_between_planes(), 0)
+        # 4/2/1: 1 * 360 / 4 = 90 deg
+        self.assertAlmostEqual(
+            WalkerConstellation(
+                **{**self.d420_data, "relative_spacing": 1}
+            ).get_delta_mean_anomaly_between_planes(),
+            90,
         )
-        self.assertEqual(
-            self.s420_con.get_delta_mean_anomaly_between_planes(),
-            self.s420_con.relative_spacing * 360 / self.s420_con.number_satellites,
+        # 24/3/1: 1 * 360 / 24 = 15 deg
+        self.assertAlmostEqual(
+            self.d2431_con.get_delta_mean_anomaly_between_planes(), 15
+        )
+        self.assertAlmostEqual(
+            self.s2431_con.get_delta_mean_anomaly_between_planes(), 15
         )
 
-    def test_get_delta_raan_between_planes_delta(self):
+    def test_get_delta_raan_between_planes(self):
         """
-        Test that the delta right ascension of ascending node between planes can be calculated correctly for delta configuration.
+        Test that the planes of a delta configuration span 360 degrees of
+        right ascension (360 / p apart) and those of a star configuration
+        180 degrees (180 / p apart).
         """
-        self.assertEqual(
-            self.d420_con.get_delta_raan_between_planes(),
-            360 / self.d420_con.number_planes,
-        )
-
-    def test_get_delta_raan_between_planes_star(self):
-        """
-        Test that the delta right ascension of ascending node between planes can be calculated correctly for star configuration.
-        """
-        self.assertEqual(
-            self.s420_con.get_delta_raan_between_planes(),
-            180 / self.s420_con.number_planes,
-        )
+        self.assertAlmostEqual(self.d2431_con.get_delta_raan_between_planes(), 120)
+        self.assertAlmostEqual(self.s2431_con.get_delta_raan_between_planes(), 60)
 
     def test_seam_spacing_defaults_to_equal_spacing(self):
         """
@@ -287,78 +246,58 @@ class TestWalkerConstellation(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 WalkerConstellation(**self.s420_data, seam_spacing=value)
 
-    def helper_test_generate_members(self, constellation):
+    def helper_test_generate_members(self, constellation, expected):
         """
         Helper function to test that the WalkerConstellation schema correctly
-        generates constellation members with the specified parameters
+        generates constellation members with the specified parameters: each
+        member's (mean anomaly, right ascension of ascending node), in
+        degrees, as expected.
         """
         members = constellation.generate_members()
-        self.assertEqual(len(members), constellation.number_satellites)
-        for i in range(len(members) - 1):
-            sat_in_plane = np.mod(i, constellation.get_satellites_per_plane())
-            next_sat_in_plane = np.mod(i + 1, constellation.get_satellites_per_plane())
-            plane = i // constellation.get_satellites_per_plane()
-            next_plane = (i + 1) // constellation.get_satellites_per_plane()
-            if plane == next_plane:
-                self.assertAlmostEqual(
-                    self.normalize_angle(
-                        members[i + 1].orbit.get_mean_anomaly()
-                        - members[i].orbit.get_mean_anomaly()
-                    ),
-                    self.normalize_angle(
-                        constellation.get_delta_mean_anomaly_within_planes()
-                    ),
-                    delta=0.001,
-                )
-                self.assertAlmostEqual(
-                    self.normalize_angle(
-                        members[i + 1].orbit.get_right_ascension_ascending_node()
-                        - members[i].orbit.get_right_ascension_ascending_node()
-                        if constellation.orbit.type == "tle"
-                        else members[i + 1].orbit.right_ascension_ascending_node
-                        - members[i].orbit.right_ascension_ascending_node
-                    ),
-                    0.0,
-                    delta=0.001,
-                )
-            else:
-                self.assertAlmostEqual(
-                    self.normalize_angle(
-                        members[i + 1].orbit.get_mean_anomaly()
-                        - members[i].orbit.get_mean_anomaly()
-                    ),
-                    self.normalize_angle(
-                        constellation.get_delta_mean_anomaly_between_planes()
-                        + constellation.get_delta_mean_anomaly_within_planes()
-                        * (next_sat_in_plane - sat_in_plane)
-                    ),
-                    delta=0.001,
-                )
-                self.assertAlmostEqual(
-                    self.normalize_angle(
-                        members[i + 1].orbit.get_right_ascension_ascending_node()
-                        - members[i].orbit.get_right_ascension_ascending_node()
-                        if constellation.orbit.type == "tle"
-                        else members[i + 1].orbit.right_ascension_ascending_node
-                        - members[i].orbit.right_ascension_ascending_node
-                    ),
-                    self.normalize_angle(constellation.get_delta_raan_between_planes()),
-                    delta=0.001,
-                )
+        self.assertEqual(len(members), len(expected))
+        for member, (mean_anomaly, raan) in zip(members, expected):
+            self.assertAlmostEqual(
+                (member.orbit.get_mean_anomaly() - mean_anomaly + 180) % 360 - 180,
+                0,
+                delta=0.001,
+            )
+            self.assertAlmostEqual(
+                (member.orbit.right_ascension_ascending_node - raan + 180) % 360 - 180,
+                0,
+                delta=0.001,
+            )
+
+    @staticmethod
+    def expected_2431(plane_spacing):
+        """
+        Expected (mean anomaly, RAAN) of the members of a 24/3/1 Walker
+        constellation led by a circular orbit at 180 deg true (= mean)
+        anomaly and 180 deg RAAN: satellite s (0-7) of plane j (0-2) at mean
+        anomaly 180 + 45 s + 15 j (8 per plane 360 / 8 = 45 deg apart, and
+        a phase offset of f * 360 / t = 1 * 360 / 24 = 15 deg per plane) and
+        RAAN 180 + j times the plane spacing.
+        """
+        return [
+            (180 + 45 * s + 15 * j, 180 + plane_spacing * j)
+            for j in range(3)
+            for s in range(8)
+        ]
 
     def test_generate_members_delta(self):
         """
         Test that the WalkerConstellation schema correctly generates
-        constellation members for delta configuration with TLE orbit.
+        constellation members for delta configuration with circular orbit:
+        planes 360 / 3 = 120 deg apart.
         """
-        self.helper_test_generate_members(self.d420_con)
+        self.helper_test_generate_members(self.d2431_con, self.expected_2431(120))
 
     def test_generate_members_star(self):
         """
         Test that the WalkerConstellation schema correctly generates
-        constellation members for star configuration with TLE orbit.
+        constellation members for star configuration with circular orbit:
+        planes 180 / 3 = 60 deg apart.
         """
-        self.helper_test_generate_members(self.s420_con)
+        self.helper_test_generate_members(self.s2431_con, self.expected_2431(60))
 
     def test_generate_members_first_satellite_matches_lead_orbit(self):
         """

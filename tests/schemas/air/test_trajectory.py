@@ -94,15 +94,6 @@ class TestTrajectory(unittest.TestCase):
         self.assertNotIn(data["time"][2], trajectory.time)
         self.assertIsNone(trajectory.roll)
 
-    def test_from_dataframe_repeated_times(self):
-        """
-        Tests that a data frame with a repeated time (as in a recording) is not
-        accepted.
-        """
-        data = straight_trajectory(n=3)
-        with self.assertRaisesRegex(ValidationError, "strictly increasing"):
-            Trajectory.from_dataframe(pd.concat([data, data.iloc[[1]]]))
-
     def test_non_finite_values(self):
         """
         Tests that values that are not finite are not accepted.

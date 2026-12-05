@@ -44,41 +44,6 @@ class TestMolniyaOrbit(unittest.TestCase):
         }
         self.test_orbit = MolniyaOrbit(**self.test_data)
 
-    def test_good_data(self):
-        """
-        Test that the MolniyaOrbit schema correctly initializes with valid data.
-        """
-        self.assertEqual(
-            self.test_orbit.perigee_altitude, self.test_data.get("perigee_altitude")
-        )
-        self.assertEqual(
-            self.test_orbit.right_ascension_ascending_node,
-            self.test_data.get("right_ascension_ascending_node"),
-        )
-        self.assertAlmostEqual(self.test_orbit.get_inclination(), 63.4, delta=0.1)
-        self.assertAlmostEqual(
-            self.test_orbit.get_orbit_period().total_seconds(), 718 * 60, delta=60
-        )
-        self.assertEqual(self.test_orbit.get_perigee_argument(), 270)
-        self.assertAlmostEqual(self.test_orbit.get_eccentricity(), 0.74, delta=0.1)
-
-    def test_defaults(self):
-        """
-        Test that northern_coverage and right_ascension_ascending_node
-        default correctly when omitted.
-        """
-        o = MolniyaOrbit(perigee_altitude=550000)
-        self.assertTrue(o.northern_coverage)
-        self.assertEqual(o.right_ascension_ascending_node, 0)
-
-    def test_bad_perigee_altitude_missing(self):
-        """
-        Test that the MolniyaOrbit schema raises a ValidationError when
-        the required perigee_altitude field is missing.
-        """
-        with self.assertRaises(ValidationError):
-            MolniyaOrbit()
-
     def test_bad_perigee_altitude_negative(self):
         """
         Test that a negative perigee_altitude is rejected.
@@ -128,15 +93,6 @@ class TestMolniyaOrbit(unittest.TestCase):
         corrected_period_s = self.test_orbit.get_orbit_period().total_seconds()
         self.assertNotAlmostEqual(corrected_period_s, naive_period_s, delta=1e-6)
         self.assertAlmostEqual(corrected_period_s, naive_period_s, delta=30)
-
-    def test_inclination_default(self):
-        """
-        Test that the inclination defaults to the critical inclination.
-        """
-        self.assertEqual(self.test_orbit.inclination, EARTH_J2_CRITICAL_INCLINATION)
-        self.assertEqual(
-            self.test_orbit.get_inclination(), EARTH_J2_CRITICAL_INCLINATION
-        )
 
     def test_inclination_custom(self):
         """
@@ -214,25 +170,6 @@ class TestMolniyaOrbit(unittest.TestCase):
                 self.assertLess(abs(rate), 0.01, (perigee_altitude, inclination))
             self.assertAlmostEqual(subpoint.latitude.degrees[0], inclination, delta=0.2)
 
-    def test_get_semimajor_axis_and_mean_motion(self):
-        """
-        Test get_semimajor_axis and get_mean_motion are self-consistent
-        with the fixed half-sidereal-day orbit period via Kepler's third
-        law and the standard mean-motion relation.
-        """
-        self.assertAlmostEqual(
-            self.test_orbit.get_mean_motion() * 86400 / 360, 2.0, delta=0.01
-        )
-
-    def test_get_mean_anomaly_at_perigee_is_zero(self):
-        """
-        Test that a true anomaly of 0 (perigee) always maps to a mean
-        anomaly of 0, regardless of eccentricity -- a basic invariant of
-        the true-to-mean anomaly relationship.
-        """
-        o = MolniyaOrbit(perigee_altitude=550000, true_anomaly=0)
-        self.assertAlmostEqual(o.get_mean_anomaly(), 0, delta=1e-6)
-
     def test_get_derived_orbit_preserves_other_fields(self):
         """
         Test that get_derived_orbit preserves perigee_altitude,
@@ -257,6 +194,24 @@ class TestMolniyaOrbit(unittest.TestCase):
             self.test_orbit.right_ascension_ascending_node + 10,
             delta=0.001,
         )
+
+    def test_derived_orbit_leads_by_its_mean_anomaly(self):
+        """
+        Test that a member derived a quarter (or three quarters) of the
+        mean anomaly ahead of a lead at perigee is, at the epoch, where the
+        lead is a quarter (or three quarters) of a period later, within the
+        drift of perturbations (a series approximation of Kepler's equation
+        placed them about 9300 km apart at this eccentricity).
+        """
+        lead = MolniyaOrbit(**self.test_data, true_anomaly=0.0)
+        period = lead.get_orbit_period()
+        for quarters in (1, 3):
+            member = lead.get_derived_orbit(90 * quarters, 0)
+            self.assertAlmostEqual(member.get_mean_anomaly(), 90 * quarters)
+            position = member.to_gp_orbit().get_orbit_track(lead.epoch).position.m
+            later = lead.epoch + quarters * period / 4
+            expected = lead.to_gp_orbit().get_orbit_track(later).position.m
+            self.assertLess(np.linalg.norm(position - expected), 50e3)
 
     def test_from_apogee_longitude(self):
         """

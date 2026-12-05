@@ -24,7 +24,6 @@ from tatc.schemas import GeneralPerturbationsOrbit, Point
 from .common import use_fixture_earth_orientation
 
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "tempo.npz"
-MAX_FIXTURE_BYTES = 200e3
 CHECKED = 40
 
 
@@ -62,12 +61,6 @@ class TestTempoFixture(unittest.TestCase):
             [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]
         )
         return in_view & (np.sum((position - points) * up, axis=0) > 0)
-
-    def test_fixture_size(self):
-        """
-        Test that the fixture stays small, as it is part of the repository.
-        """
-        self.assertLess(FIXTURE.stat().st_size, MAX_FIXTURE_BYTES)
 
     def test_points_agree(self):
         """

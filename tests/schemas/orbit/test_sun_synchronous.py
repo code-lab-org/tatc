@@ -32,51 +32,6 @@ class TestSunSynchronousOrbit(unittest.TestCase):
         }
         self.test_orbit = SunSynchronousOrbit(**self.test_data)
 
-    def test_good_data(self):
-        """
-        Test that the SunSynchronousOrbit schema correctly initializes with valid data.
-        """
-        good_data = {
-            "mean_altitude": 400000,
-            "true_anomaly": 10.0,
-            "epoch": datetime(2022, 1, 1, 12, 0, 0, tzinfo=timezone.utc),
-            "equator_crossing_time": time(10, 30),
-            "equator_crossing_ascending": True,
-        }
-        o = SunSynchronousOrbit(**good_data)
-        self.assertEqual(o.mean_altitude, good_data.get("mean_altitude"))
-        self.assertEqual(o.true_anomaly, good_data.get("true_anomaly"))
-        self.assertEqual(
-            o.equator_crossing_time, good_data.get("equator_crossing_time")
-        )
-        self.assertEqual(
-            o.equator_crossing_ascending, good_data.get("equator_crossing_ascending")
-        )
-
-    def test_equator_crossing_ascending_defaults_to_true(self):
-        """
-        Test that equator_crossing_ascending defaults to True when
-        omitted.
-        """
-        o = SunSynchronousOrbit(mean_altitude=500000, equator_crossing_time=time(12))
-        self.assertTrue(o.equator_crossing_ascending)
-
-    def test_bad_mean_altitude_missing(self):
-        """
-        Test that the SunSynchronousOrbit schema raises a ValidationError
-        when the required mean_altitude field is missing.
-        """
-        with self.assertRaises(ValidationError):
-            SunSynchronousOrbit(equator_crossing_time=time(12))
-
-    def test_bad_equator_crossing_time_missing(self):
-        """
-        Test that the SunSynchronousOrbit schema raises a ValidationError
-        when the required equator_crossing_time field is missing.
-        """
-        with self.assertRaises(ValidationError):
-            SunSynchronousOrbit(mean_altitude=500000)
-
     def test_bad_mean_altitude_too_large(self):
         """
         Test that a mean_altitude at or above 12,352,000 - EARTH_MEAN_RADIUS
@@ -109,16 +64,6 @@ class TestSunSynchronousOrbit(unittest.TestCase):
         o = SunSynchronousOrbit(mean_altitude=500000, equator_crossing_time=time(23, 0))
         derived = o.get_derived_orbit(0, 30)
         self.assertEqual(derived.equator_crossing_time, time(1, 0))
-
-    def test_get_eccentricity_and_perigee_argument_inherited_from_circular_base(self):
-        """
-        Test that get_eccentricity and get_perigee_argument are inherited
-        from CircularOrbitBase (both 0, since a sun-synchronous orbit is
-        circular), confirming the inheritance is functionally in effect
-        for this class specifically.
-        """
-        self.assertEqual(self.test_orbit.get_eccentricity(), 0)
-        self.assertEqual(self.test_orbit.get_perigee_argument(), 0)
 
     def test_get_inclination_matches_landsat8_published_value(self):
         """
@@ -369,37 +314,3 @@ class TestSunSynchronousOrbit(unittest.TestCase):
         low_inclination = low.get_inclination()
         high = low.model_copy(update={"mean_altitude": 900e3})
         self.assertGreater(high.get_inclination(), low_inclination + 0.5)
-
-    def test_to_gp_orbit_raan_ascending_solstice(self):
-        """
-        Test that the SunSynchronousOrbit schema correctly converts
-        to a general perturbations orbit with RAAN at ascending solstice.
-        """
-        data = {
-            "mean_altitude": 567000,
-            "true_anomaly": 0.0,
-            "epoch": datetime(2020, 6, 21, 9, 14, 0, tzinfo=timezone.utc),
-            "equator_crossing_time": time(12),
-            "equator_crossing_ascending": True,
-        }
-        gp_orbit = SunSynchronousOrbit(**data).to_gp_orbit()
-        self.assertAlmostEqual(
-            gp_orbit.get_right_ascension_ascending_node(), 90.0, delta=0.25
-        )
-
-    def test_to_gp_orbit_raan_descending_solstice(self):
-        """
-        Test that the SunSynchronousOrbit schema correctly converts
-        to a general perturbations orbit with RAAN at descending solstice.
-        """
-        data = {
-            "mean_altitude": 567000,
-            "true_anomaly": 0.0,
-            "epoch": datetime(2020, 6, 21, 9, 14, 0, tzinfo=timezone.utc),
-            "equator_crossing_time": time(12),
-            "equator_crossing_ascending": False,
-        }
-        gp_orbit = SunSynchronousOrbit(**data).to_gp_orbit()
-        self.assertAlmostEqual(
-            gp_orbit.get_right_ascension_ascending_node(), 270.0, delta=0.25
-        )

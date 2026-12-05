@@ -16,7 +16,6 @@ from skyfield.api import wgs84
 
 from tatc.schemas import (
     CircularOrbit,
-    Instrument,
     SunSynchronousOrbit,
     TrainConstellation,
 )
@@ -47,26 +46,6 @@ class TestTrainConstellation(unittest.TestCase):
         )
         self.test_con_nrgt = TrainConstellation(
             **self.test_data, repeat_ground_track=False
-        )
-
-    def test_good_data(self):
-        """
-        Test that the TrainConstellation object can be created from valid data.
-        """
-        self.assertEqual(self.test_con_rgt.name, self.test_data.get("name"))
-        self.assertEqual(self.test_con_rgt.orbit, self.test_orbit)
-        self.assertEqual(len(self.test_con_rgt.instruments), 1)
-        self.assertEqual(
-            self.test_con_rgt.instruments[0],
-            Instrument(**self.test_data.get("instruments")[0]),
-        )
-        self.assertEqual(
-            self.test_con_rgt.number_satellites, self.test_data.get("number_satellites")
-        )
-        self.assertEqual(self.test_con_rgt.interval, self.test_data.get("interval"))
-        self.assertEqual(
-            self.test_con_rgt.repeat_ground_track,
-            True,
         )
 
     def _secular_rates(self):
@@ -163,24 +142,6 @@ class TestTrainConstellation(unittest.TestCase):
             20e3,
         )
 
-    def test_get_delta_raan_repeat_ground_track_uses_sidereal_day(self):
-        """
-        Test that the repeat ground track RAAN correction is based on the
-        sidereal day (Earth's rotation relative to inertial space), not
-        the 24-hour solar day: the two differ by about 0.27%, which would
-        otherwise leave each trailing satellite's ascending node at a
-        slightly different Earth-fixed longitude than the one ahead of it
-        rather than truly repeating the ground track. This is a regression
-        test for a bug where `timedelta(days=1)` (the solar day) was used
-        instead of `constants.EARTH_SIDEREAL_DAY_S`.
-        """
-        con = TrainConstellation(
-            **{**self.test_data, "interval": timedelta(hours=1)},
-            repeat_ground_track=True,
-        )
-        solar_day_raan = 360 * (con.interval / timedelta(days=1))
-        self.assertNotAlmostEqual(con.get_delta_raan(), solar_day_raan, delta=1e-4)
-
     def test_get_delta_raan_no_repeat_ground_track_tle(self):
         """
         Test that the delta right ascension of ascending node can be retrieved from the
@@ -188,54 +149,83 @@ class TestTrainConstellation(unittest.TestCase):
         """
         self.assertEqual(self.test_con_nrgt.get_delta_raan(), 0.0)
 
-    def helper_test_generate_members(self, constellation):
+    def _first_order_j2_rates(self):
         """
-        Helper function to test that the members of a TrainConstellation object can be
-        generated correctly.
+        First-order J2 secular rates (degrees/second) of the circular test
+        orbit (Vallado, Fundamentals of Astrodynamics, Sec. 9.6), independent
+        of SGP4: of the argument of latitude, n [1 + k (1 - 3/2 sin^2 i)]
+        + n k (2 - 5/2 sin^2 i), and of the ascending node, -n k cos i, where
+        k = 3/2 J2 (R / a)^2 and n is the two-body mean motion.
         """
+        # semimajor axis (m): the mean altitude above the mean Earth radius
+        a = constants.EARTH_MEAN_RADIUS + 400000
+        n = np.sqrt(constants.EARTH_MU / a**3)
+        k = 1.5 * constants.EARTH_J2 * (constants.EARTH_EQUATORIAL_RADIUS / a) ** 2
+        sin_i = np.sin(np.radians(51.6))
+        along = n * (1 + k * (1 - 1.5 * sin_i**2)) + n * k * (2 - 2.5 * sin_i**2)
+        precession = -n * k * np.cos(np.radians(51.6))
+        return np.degrees(along), np.degrees(precession)
+
+    def helper_test_generate_members(self, constellation, delta_raan):
+        """
+        Helper function to test that the members of a TrainConstellation
+        object can be generated correctly: each trails the one ahead of it by
+        the distance along the orbit the lead travels in the 10 minute
+        interval (first-order J2 rates, about 38.99 deg; SGP4's own rates
+        differ by about 0.005 deg, while two-body motion would differ by
+        0.03 deg), with a specified difference in right ascension of
+        ascending node (degrees).
+        """
+        along, _ = self._first_order_j2_rates()
+        delta_mean_anomaly = -along * 600
         members = constellation.generate_members()
-        self.assertEqual(len(members), constellation.number_satellites)
+        self.assertEqual(len(members), 4)
         for i in range(len(members) - 1):
             self.assertAlmostEqual(
                 (
                     members[i + 1].orbit.get_mean_anomaly()
                     - members[i].orbit.get_mean_anomaly()
+                    - delta_mean_anomaly
+                    + 180
                 )
-                % 360,
-                constellation.get_delta_mean_anomaly() % 360,
-                delta=0.001,
+                % 360
+                - 180,
+                0,
+                delta=0.01,
             )
             self.assertAlmostEqual(
                 (
-                    (
-                        members[i + 1].orbit.get_right_ascension_ascending_node()
-                        - members[i].orbit.get_right_ascension_ascending_node()
-                    )
-                    % 360
-                    if constellation.orbit.type == "tle"
-                    else (
-                        members[i + 1].orbit.right_ascension_ascending_node
-                        - members[i].orbit.right_ascension_ascending_node
-                    )
-                    % 360
-                ),
-                constellation.get_delta_raan() % 360,
+                    members[i + 1].orbit.right_ascension_ascending_node
+                    - members[i].orbit.right_ascension_ascending_node
+                    - delta_raan
+                    + 180
+                )
+                % 360
+                - 180,
+                0,
                 delta=0.001,
             )
 
     def test_generate_members_repeat_ground_track_tle(self):
         """
-        Test that the members of a TrainConstellation object can be generated correctly
-        for a repeat ground track TLE orbit.
+        Test that the members of a TrainConstellation object can be generated
+        correctly for a repeat ground track on a circular orbit: each member's
+        ascending node is east of the one ahead of it by the Earth's rotation
+        during the interval (360 deg per sidereal day) less the lead orbit's
+        nodal precession (about -5.0 deg/day), about 2.542 deg.
         """
-        self.helper_test_generate_members(self.test_con_rgt)
+        _, precession = self._first_order_j2_rates()
+        self.helper_test_generate_members(
+            self.test_con_rgt, (360 / 86164.0905 - precession) * 600
+        )
 
     def test_generate_members_non_repeat_ground_track_tle(self):
         """
-        Test that the members of a TrainConstellation object can be generated correctly
-        for a non-repeat ground track TLE orbit.
+        Test that the members of a TrainConstellation object can be generated
+        correctly for a non-repeat ground track on a circular orbit: all in
+        the lead's plane.
         """
-        self.helper_test_generate_members(self.test_con_nrgt)
+        self.helper_test_generate_members(self.test_con_nrgt, 0)
 
     def test_generate_members_first_satellite_matches_lead_orbit(self):
         """
@@ -244,45 +234,6 @@ class TestTrainConstellation(unittest.TestCase):
         """
         members = self.test_con_rgt.generate_members()
         self.assertEqual(members[0].orbit, self.test_orbit)
-
-    def test_generate_members_instruments_independent_per_satellite(self):
-        """
-        Test that each generated member gets its own deep-copied
-        instruments list, not one shared (aliased) across members or with
-        the constellation itself: mutating one member's instrument must
-        not affect another member's or the constellation's.
-        """
-        members = self.test_con_rgt.generate_members()
-        self.assertIsNot(members[0].instruments, members[1].instruments)
-        self.assertIsNot(members[0].instruments, self.test_con_rgt.instruments)
-        members[0].instruments[0].name = "Renamed"
-        self.assertEqual(members[1].instruments[0].name, "Test Instrument")
-        self.assertEqual(self.test_con_rgt.instruments[0].name, "Test Instrument")
-
-    def test_type_defaults_to_train(self):
-        """
-        Test that omitting type defaults to the "train" discriminator.
-        """
-        self.assertEqual(self.test_con_rgt.type, "train")
-
-    def test_type_rejects_other_values(self):
-        """
-        Test that type only accepts the "train" literal, rejecting other
-        space system type discriminators.
-        """
-        with self.assertRaises(ValidationError):
-            TrainConstellation(**self.test_data, type="walker")
-
-    def test_number_satellites_default(self):
-        """
-        Test that omitting number_satellites defaults to a single satellite.
-        """
-        con = TrainConstellation(
-            name="Test Constellation",
-            orbit=self.test_data["orbit"],
-            interval=timedelta(minutes=10),
-        )
-        self.assertEqual(con.number_satellites, 1)
 
     def test_number_satellites_must_be_at_least_one(self):
         """

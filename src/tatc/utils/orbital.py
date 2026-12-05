@@ -185,13 +185,32 @@ def semimajor_axis_to_orbit_period(semimajor_axis: float) -> float:
 
 
 @njit(cache=True)
+def _wrap_angle(angle: float) -> float:
+    """
+    Wraps an angle to [-pi, pi).
+
+    Args:
+        angle (float): Angle (radians).
+
+    Returns:
+        float: the angle, wrapped (radians).
+    """
+    return angle - 2 * np.pi * np.floor((angle + np.pi) / (2 * np.pi))
+
+
+@njit(cache=True)
 def mean_anomaly_to_true_anomaly(mean_anomaly: float, eccentricity: float = 0) -> float:
     """
-    Approximates orbit true anomaly using a third-order series expansion.
+    Computes orbit true anomaly from mean anomaly, solving Kepler's equation
+    (M = E - e sin E) for the eccentric anomaly with Newton's method.
+
+    The true anomaly is in the same revolution as the mean anomaly (equal at
+    periapsis and apoapsis), so a mean anomaly in [0, 360) gives a true
+    anomaly in [0, 360).
 
     Args:
         mean_anomaly (float): Orbit mean anomaly (degrees).
-        eccentricity (float): Orbit eccentricity.
+        eccentricity (float): Orbit eccentricity, in [0, 1).
 
     Returns:
         float: Orbit true anomaly (degrees).
@@ -199,23 +218,40 @@ def mean_anomaly_to_true_anomaly(mean_anomaly: float, eccentricity: float = 0) -
     # as floats, since integers can overflow when compiled
     mean_anomaly, eccentricity = mean_anomaly * 1.0, eccentricity * 1.0
     mean_anomaly_rad = np.radians(mean_anomaly)
-    true_anomaly_rad = (
-        mean_anomaly_rad
-        + (2 * eccentricity - (1 / 4) * eccentricity**3) * np.sin(mean_anomaly_rad)
-        + (5 / 4) * eccentricity**2 * np.sin(2 * mean_anomaly_rad)
-        + (13 / 12) * eccentricity**3 * np.sin(3 * mean_anomaly_rad)
+    wrapped = _wrap_angle(mean_anomaly_rad)
+    # start from the mean anomaly, or from apoapsis for very eccentric orbits,
+    # where Newton's method converges for every mean anomaly
+    if eccentricity < 0.8:
+        eccentric_anomaly = wrapped
+    else:
+        eccentric_anomaly = np.pi if wrapped >= 0 else -np.pi
+    for _ in range(50):
+        step = (
+            eccentric_anomaly - eccentricity * np.sin(eccentric_anomaly) - wrapped
+        ) / (1 - eccentricity * np.cos(eccentric_anomaly))
+        eccentric_anomaly -= step
+        if abs(step) < 1e-15:
+            break
+    true_anomaly_rad = 2 * np.arctan2(
+        np.sqrt(1 + eccentricity) * np.sin(eccentric_anomaly / 2),
+        np.sqrt(1 - eccentricity) * np.cos(eccentric_anomaly / 2),
     )
-    return np.degrees(true_anomaly_rad)
+    return np.degrees(mean_anomaly_rad + (true_anomaly_rad - wrapped))
 
 
 @njit(cache=True)
 def true_anomaly_to_mean_anomaly(true_anomaly: float, eccentricity: float = 0) -> float:
     """
-    Approximates orbit mean anomaly using a third-order series expansion.
+    Computes orbit mean anomaly from true anomaly, through the eccentric
+    anomaly (M = E - e sin E).
+
+    The mean anomaly is in the same revolution as the true anomaly (equal at
+    periapsis and apoapsis), so a true anomaly in [0, 360) gives a mean
+    anomaly in [0, 360).
 
     Args:
         true_anomaly (float): Orbit true anomaly (degrees).
-        eccentricity (float): Orbit eccentricity.
+        eccentricity (float): Orbit eccentricity, in [0, 1).
 
     Returns:
         float: Orbit mean anomaly (degrees).
@@ -223,15 +259,13 @@ def true_anomaly_to_mean_anomaly(true_anomaly: float, eccentricity: float = 0) -
     # as floats, since integers can overflow when compiled
     true_anomaly, eccentricity = true_anomaly * 1.0, eccentricity * 1.0
     true_anomaly_rad = np.radians(true_anomaly)
-    mean_anomaly_rad = (
-        true_anomaly_rad
-        - 2 * eccentricity * np.sin(true_anomaly_rad)
-        + ((3 / 4) * eccentricity**2 + (1 / 8) * eccentricity**4)
-        * np.sin(2 * true_anomaly_rad)
-        - (1 / 3) * eccentricity**3 * np.sin(3 * true_anomaly_rad)
-        + (5 / 32) * eccentricity**4 * np.sin(4 * true_anomaly_rad)
+    wrapped = _wrap_angle(true_anomaly_rad)
+    eccentric_anomaly = 2 * np.arctan2(
+        np.sqrt(1 - eccentricity) * np.sin(wrapped / 2),
+        np.sqrt(1 + eccentricity) * np.cos(wrapped / 2),
     )
-    return np.degrees(mean_anomaly_rad)
+    mean_anomaly_rad = eccentric_anomaly - eccentricity * np.sin(eccentric_anomaly)
+    return np.degrees(true_anomaly_rad + (mean_anomaly_rad - wrapped))
 
 
 @njit(cache=True)
@@ -309,7 +343,8 @@ def compute_j2_raan_rate(
         / 2
         * constants.EARTH_J2
         * semimajor_axis_to_mean_motion(semimajor_axis)
-        * (constants.EARTH_MEAN_RADIUS / (semimajor_axis * (1 - eccentricity**2))) ** 2
+        * (constants.EARTH_EQUATORIAL_RADIUS / (semimajor_axis * (1 - eccentricity**2)))
+        ** 2
         * np.cos(np.radians(inclination))
     )
 
@@ -346,7 +381,8 @@ def compute_j2_aop_rate(
         / 4
         * constants.EARTH_J2
         * semimajor_axis_to_mean_motion(semimajor_axis)
-        * (constants.EARTH_MEAN_RADIUS / (semimajor_axis * (1 - eccentricity**2))) ** 2
+        * (constants.EARTH_EQUATORIAL_RADIUS / (semimajor_axis * (1 - eccentricity**2)))
+        ** 2
         * (5 * np.cos(np.radians(inclination)) ** 2 - 1)
     )
 
@@ -386,7 +422,8 @@ def compute_j2_mean_motion_rate(
         / 4
         * constants.EARTH_J2
         * semimajor_axis_to_mean_motion(semimajor_axis)
-        * (constants.EARTH_MEAN_RADIUS / (semimajor_axis * (1 - eccentricity**2))) ** 2
+        * (constants.EARTH_EQUATORIAL_RADIUS / (semimajor_axis * (1 - eccentricity**2)))
+        ** 2
         * np.sqrt(1 - eccentricity**2)
         * (3 * np.cos(np.radians(inclination)) ** 2 - 1)
     )

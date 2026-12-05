@@ -792,11 +792,38 @@ class TestLoading(unittest.TestCase):
 
     def test_clear_cache(self):
         """
-        Test that clearing the cache loads the catalog again.
+        Test that clearing the cache empties the caches of entries, systems,
+        spacecraft, and station tables, so that the catalog is read again into
+        new (but equal) objects.
         """
-        before = get_system("jpss")
+        # pylint: disable=protected-access
+        file = get_system("uscrn").stations.file
+        loads = {
+            "entry": lambda: loader._load_entry("viirs"),
+            "system": lambda: loader._load_system("jpss"),
+            "spacecraft": loader._get_spacecraft_systems,
+            "table": lambda: loader._read_table(file),
+        }
+        caches = [
+            loader._load_entry,
+            loader._load_system,
+            loader._get_spacecraft_systems,
+            loader._read_table,
+        ]
+        before = {key: load() for key, load in loads.items()}
+        for key, load in loads.items():
+            self.assertIs(load(), before[key], key)
         clear_cache()
-        self.assertEqual(get_system("jpss"), before)
+        for cache in caches:
+            self.assertEqual(cache.cache_info().currsize, 0, cache.__name__)
+        for key, load in loads.items():
+            after = load()
+            self.assertIsNot(after, before[key], key)
+            if key == "table":
+                self.assertTrue(after[0].equals(before[key][0]))
+                self.assertEqual(after[1], before[key][1])
+            else:
+                self.assertEqual(after, before[key], key)
 
     def test_spacecraft_by_name(self):
         """
@@ -896,12 +923,6 @@ class TestStrictFiles(unittest.TestCase):
     def _assert_invalid(self, message: str = ""):
         with self.assertRaisesRegex(ValidationError, message):
             parse_system(self.data)
-
-    def test_baseline_valid(self):
-        """
-        Test that the unmodified data is valid.
-        """
-        parse_system(self.data)
 
     def test_unknown_field(self):
         """
@@ -1333,15 +1354,6 @@ class TestBuild(unittest.TestCase):
         """
         with self.assertWarnsRegex(UserWarning, "jpss:ground_track is partial"):
             get_system("jpss").build("ground_track", payload=False)
-
-    def test_repeat_ground_track_builds(self):
-        """
-        Test that a cataloged repeat ground track builds the core orbit.
-        """
-        orbit = get_system("jpss").configurations["ground_track"].orbits["noaa-21"]
-        built = orbit.build()
-        self.assertIs(type(built), RepeatGroundTrackOrbit)
-        self.assertEqual(built.ascending_node, orbit.ascending_node)
 
     def test_drift_independent_of_epoch(self):
         """

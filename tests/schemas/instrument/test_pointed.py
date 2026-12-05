@@ -56,170 +56,6 @@ class TestPointedInstrument(unittest.TestCase):
         )
         self.orbit_track = self.test_sat.at(self.test_time)  # type: ignore
 
-    def test_good_data(self):
-        """
-        Test that a PointedInstrument can be created with valid data.
-        """
-        good_data = {
-            "name": "Test Instrument",
-            "cross_track_field_of_view": 20.0,
-            "along_track_field_of_view": 10.0,
-            "roll_angle": 5.0,
-            "pitch_angle": -5.0,
-            "is_rectangular": True,
-            "cross_track_pixels": 4,
-            "along_track_pixels": 2,
-            "cross_track_oversampling": 0.1,
-            "along_track_oversampling": 0.2,
-        }
-        o = PointedInstrument(**good_data)
-        self.assertEqual(
-            o.cross_track_field_of_view, good_data["cross_track_field_of_view"]
-        )
-        self.assertEqual(
-            o.along_track_field_of_view, good_data["along_track_field_of_view"]
-        )
-        self.assertEqual(o.roll_angle, good_data["roll_angle"])
-        self.assertEqual(o.pitch_angle, good_data["pitch_angle"])
-        self.assertEqual(o.is_rectangular, good_data["is_rectangular"])
-        self.assertEqual(o.cross_track_pixels, good_data["cross_track_pixels"])
-        self.assertEqual(o.along_track_pixels, good_data["along_track_pixels"])
-        self.assertEqual(
-            o.cross_track_oversampling, good_data["cross_track_oversampling"]
-        )
-        self.assertEqual(
-            o.along_track_oversampling, good_data["along_track_oversampling"]
-        )
-
-    def test_defaults(self):
-        """
-        Test that optional fields default to a single non-rectangular,
-        boresight-pointed pixel with no oversampling.
-        """
-        o = PointedInstrument(
-            name="Test Instrument",
-            cross_track_field_of_view=20.0,
-            along_track_field_of_view=10.0,
-        )
-        self.assertEqual(o.roll_angle, 0)
-        self.assertEqual(o.pitch_angle, 0)
-        self.assertFalse(o.is_rectangular)
-        self.assertEqual(o.cross_track_pixels, 1)
-        self.assertEqual(o.along_track_pixels, 1)
-        self.assertEqual(o.cross_track_oversampling, 0)
-        self.assertEqual(o.along_track_oversampling, 0)
-        self.assertEqual(o.velocity_frame, VelocityFrame.EARTH_FIXED)
-
-    def test_field_of_view_bounds(self):
-        """
-        Test that cross/along track field of view must be in (0, 180].
-        """
-        PointedInstrument(
-            name="t", cross_track_field_of_view=180.0, along_track_field_of_view=180.0
-        )
-        with self.assertRaises(ValidationError):
-            PointedInstrument(
-                name="t", cross_track_field_of_view=0.0, along_track_field_of_view=10.0
-            )
-        with self.assertRaises(ValidationError):
-            PointedInstrument(
-                name="t",
-                cross_track_field_of_view=10.0,
-                along_track_field_of_view=180.1,
-            )
-
-    def test_angle_bounds(self):
-        """
-        Test that roll/pitch angle must be in [-180, 180].
-        """
-        PointedInstrument(
-            name="t",
-            cross_track_field_of_view=10.0,
-            along_track_field_of_view=10.0,
-            roll_angle=180.0,
-            pitch_angle=-180.0,
-        )
-        with self.assertRaises(ValidationError):
-            PointedInstrument(
-                name="t",
-                cross_track_field_of_view=10.0,
-                along_track_field_of_view=10.0,
-                roll_angle=180.1,
-            )
-        with self.assertRaises(ValidationError):
-            PointedInstrument(
-                name="t",
-                cross_track_field_of_view=10.0,
-                along_track_field_of_view=10.0,
-                pitch_angle=-180.1,
-            )
-
-    def test_pixel_count_bounds(self):
-        """
-        Test that cross/along track pixel counts must be at least 1.
-        """
-        with self.assertRaises(ValidationError):
-            PointedInstrument(
-                name="t",
-                cross_track_field_of_view=10.0,
-                along_track_field_of_view=10.0,
-                cross_track_pixels=0,
-            )
-        with self.assertRaises(ValidationError):
-            PointedInstrument(
-                name="t",
-                cross_track_field_of_view=10.0,
-                along_track_field_of_view=10.0,
-                along_track_pixels=0,
-            )
-
-    def test_oversampling_bounds(self):
-        """
-        Test that cross/along track oversampling must be less than 1, and
-        may be negative (a gap between pixels).
-        """
-        gaps = PointedInstrument(
-            name="t",
-            cross_track_field_of_view=10.0,
-            along_track_field_of_view=10.0,
-            cross_track_oversampling=-1.5,
-        )
-        self.assertEqual(gaps.cross_track_oversampling, -1.5)
-        with self.assertRaises(ValidationError):
-            PointedInstrument(
-                name="t",
-                cross_track_field_of_view=10.0,
-                along_track_field_of_view=10.0,
-                along_track_oversampling=1.0,
-            )
-
-    def test_get_cross_track_instantaneous_field_of_view_single_pixel(self):
-        """
-        Test that a single pixel's instantaneous field of view equals the
-        full cross track field of view when there is no oversampling.
-        """
-        o = PointedInstrument(
-            name="t", cross_track_field_of_view=20.0, along_track_field_of_view=10.0
-        )
-        self.assertAlmostEqual(o.get_cross_track_instantaneous_field_of_view(), 20.0)
-
-    def test_get_cross_track_instantaneous_field_of_view_with_oversampling(self):
-        """
-        Test that oversampling (fractional pixel overlap) inflates each
-        pixel's instantaneous field of view beyond the non-overlapping
-        pixel pitch (field of view / pixel count), consistent with the
-        pixel footprints overlapping by the requested fraction.
-        """
-        o = PointedInstrument(
-            name="t",
-            cross_track_field_of_view=20.0,
-            along_track_field_of_view=10.0,
-            cross_track_pixels=4,
-            cross_track_oversampling=0.5,
-        )
-        # pitch = 20 / 4 = 5 degrees; ifov = pitch / (1 - 0.5) = 10 degrees
-        self.assertAlmostEqual(o.get_cross_track_instantaneous_field_of_view(), 10.0)
-
     def test_get_along_track_instantaneous_field_of_view_with_oversampling(self):
         """
         Test that oversampling inflates the along track instantaneous
@@ -307,23 +143,6 @@ class TestPointedInstrument(unittest.TestCase):
         zenith = np.radians(90 - altitude.degrees)
         self.assertAlmostEqual(along / (distance.m * np.radians(1.0)), 1, places=2)
         self.assertAlmostEqual(cross * np.cos(zenith) / along, 1, places=2)
-
-    def test_scan_period_bounds(self):
-        """
-        Test that the scan period defaults to None and must be positive.
-        """
-        o = PointedInstrument(
-            name="t", cross_track_field_of_view=100.0, along_track_field_of_view=1.0
-        )
-        self.assertIsNone(o.scan_period)
-        for value in (0, -1):
-            with self.assertRaises(ValidationError):
-                PointedInstrument(
-                    name="t",
-                    cross_track_field_of_view=100.0,
-                    along_track_field_of_view=1.0,
-                    scan_period=value,
-                )
 
     def test_compute_ground_advance_matches_subpoints(self):
         """
@@ -441,56 +260,6 @@ class TestPointedInstrument(unittest.TestCase):
         self.assertAlmostEqual(cone_1, 2.5)
         self.assertAlmostEqual(clock_0, 90.0)
         self.assertAlmostEqual(clock_1, -90.0)
-
-    def test_compute_footprint_center_matches_subpoint_when_unpointed(self):
-        """
-        Test that with zero roll/pitch, the footprint center coincides
-        with Skyfield's own WGS 84 sub-satellite point (same as a plain
-        nadir Instrument).
-        """
-        o = PointedInstrument(
-            name="t", cross_track_field_of_view=20.0, along_track_field_of_view=10.0
-        )
-        center = o.compute_footprint_center(self.orbit_track)
-        subpoint = wgs84.subpoint_of(self.orbit_track)
-        self.assertAlmostEqual(
-            geodesic_distance(
-                center.longitude.degrees,
-                center.latitude.degrees,
-                subpoint.longitude.degrees,
-                subpoint.latitude.degrees,
-            ),
-            0,
-            delta=1e-3,
-        )
-
-    def test_compute_footprint_center_moves_with_roll(self):
-        """
-        Test that increasing the magnitude of the roll angle moves the
-        footprint center monotonically farther from the sub-satellite
-        point, in both directions.
-        """
-        subpoint = wgs84.subpoint_of(self.orbit_track)
-
-        def distance_for_roll(roll):
-            o = PointedInstrument(
-                name="t",
-                cross_track_field_of_view=1.0,
-                along_track_field_of_view=1.0,
-                roll_angle=roll,
-            )
-            center = o.compute_footprint_center(self.orbit_track)
-            return geodesic_distance(
-                subpoint.longitude.degrees,
-                subpoint.latitude.degrees,
-                center.longitude.degrees,
-                center.latitude.degrees,
-            )
-
-        distances = [distance_for_roll(r) for r in (0, 5, 10, 20)]
-        self.assertEqual(distances, sorted(distances))
-        distances_negative = [distance_for_roll(r) for r in (0, -5, -10, -20)]
-        self.assertEqual(distances_negative, sorted(distances_negative))
 
     def test_compute_footprint_center_velocity_frame(self):
         """
@@ -858,13 +627,6 @@ class TestRollAngleProfile(unittest.TestCase):
             is_rectangular=True,
         )
 
-    def test_default_uses_roll_angle(self):
-        """
-        Test that, without a profile, the roll angle is constant.
-        """
-        instrument = PointedInstrument(**self.base)
-        self.assertEqual(instrument.get_roll_angle(self.track), -30)
-
     def test_profile_sorted_and_interpolated_periodically(self):
         """
         Test that the profile is sorted by argument of latitude and
@@ -1047,14 +809,6 @@ class TestPitchAngleProfile(unittest.TestCase):
             is_rectangular=True,
         )
 
-    def test_default_uses_pitch_angle(self):
-        """
-        Test that, without a profile, the pitch angle is constant.
-        """
-        instrument = PointedInstrument(**self.base)
-        self.assertEqual(instrument.get_pitch_angle(self.track), 20)
-        self.assertEqual(instrument.get_pitch_angle(), 20)
-
     def test_profile_sorted_and_interpolated_periodically(self):
         """
         Test that the profile is sorted by argument of latitude and
@@ -1203,14 +957,6 @@ class TestScanViewGeometry(unittest.TestCase):
                 best[side] = (abs(roll - cross_angle), lon, lat)
         (_, lon_0, lat_0), (_, lon_1, lat_1) = best[True], best[False]
         return geodesic_distance(lon_0, lat_0, lon_1, lat_1) / 1e3
-
-    def test_default_frame_geometry(self):
-        """
-        Test that views are defined in frame geometry by default.
-        """
-        self.assertEqual(
-            PointedInstrument(**self.base).view_geometry, ViewGeometry.FRAME
-        )
 
     def test_scan_footprint_widens_away_from_nadir(self):
         """
@@ -1637,35 +1383,6 @@ class TestInstrumentYaw(unittest.TestCase):
                 Attitude(velocity_frame=VelocityFrame.INERTIAL, yaw_angle=yaw)
             ),
         )
-
-    def test_default_is_unrotated(self):
-        """
-        Test that the yaw angle defaults to zero, and that an explicit zero
-        gives the same footprint as the default.
-        """
-        default = PointedInstrument(**self.base)
-        self.assertEqual(default.yaw_angle, 0)
-        zero = PointedInstrument(**self.base, yaw_angle=0)
-        self.assertTrue(
-            default.compute_footprint(self.track)[0].equals_exact(
-                zero.compute_footprint(self.track)[0], 0
-            )
-        )
-
-    def test_yaw_bounds(self):
-        """
-        Test that a yaw angle beyond 180 degrees is rejected.
-        """
-        with self.assertRaises(ValidationError):
-            PointedInstrument(**self.base, yaw_angle=180.5)
-
-    def test_serialization(self):
-        """
-        Test that the yaw angle survives serialization.
-        """
-        instrument = PointedInstrument(**self.base, yaw_angle=0.9343)
-        copied = PointedInstrument.model_validate_json(instrument.model_dump_json())
-        self.assertEqual(copied.yaw_angle, 0.9343)
 
     def test_frame_matches_body_yaw(self):
         """

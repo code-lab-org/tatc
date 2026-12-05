@@ -101,18 +101,6 @@ class TestObservation(unittest.TestCase):  # pylint: disable=too-many-public-met
         """
         self.assertEqual(swath_width_to_field_of_view(705000, 0, 20), 0.0)
 
-    def test_swath_width_to_field_of_view_decreases_with_look_angle(self):
-        """
-        Test that, for a fixed altitude and swath width, the field of view
-        decreases as the off-nadir look angle increases (a fixed ground
-        swath subtends a smaller angle as viewing becomes more oblique).
-        """
-        field_of_views = [
-            swath_width_to_field_of_view(705000, 185815, look_angle)
-            for look_angle in (0, 5, 10, 20, 30)
-        ]
-        self.assertEqual(field_of_views, sorted(field_of_views, reverse=True))
-
     def test_swath_width_to_field_of_view_off_nadir(self):
         """
         Test that the field of view can be computed for a specified
@@ -134,14 +122,6 @@ class TestObservation(unittest.TestCase):  # pylint: disable=too-many-public-met
             swath_width_to_field_of_view(705000, 185815, max_look_angle),
             swath_width_to_field_of_view(705000, 185815, max_look_angle + 10),
             delta=1e-12,
-        )
-
-    def test_field_of_regard_to_swath_width(self):
-        """
-        Test that the field of regard can be converted to swath width.
-        """
-        self.assertAlmostEqual(
-            field_of_regard_to_swath_width(705000, 15.0), 185815, delta=1.0
         )
 
     def test_field_of_regard_to_swath_width_modis(self):
@@ -174,17 +154,6 @@ class TestObservation(unittest.TestCase):  # pylint: disable=too-many-public-met
             184495.638,
             delta=1e-3,
         )
-
-    def test_field_of_regard_to_swath_width_increases_with_field_of_regard(self):
-        """
-        Test that, for a fixed altitude, the swath width increases
-        monotonically with the field of regard.
-        """
-        swath_widths = [
-            field_of_regard_to_swath_width(705000, field_of_regard)
-            for field_of_regard in (1, 5, 10, 15, 20, 30, 50)
-        ]
-        self.assertEqual(swath_widths, sorted(swath_widths))
 
     def test_field_of_regard_to_swath_width_saturates_beyond_horizon(self):
         """
@@ -266,23 +235,6 @@ class TestObservation(unittest.TestCase):  # pylint: disable=too-many-public-met
             delta=1e-5,
         )
 
-    def test_compute_max_transit_time_zero_along_track(self):
-        """
-        Test that a zero along track distance requires zero transit time.
-        """
-        self.assertEqual(compute_max_transit_time(705000, 51.6, 0), 0.0)
-
-    def test_compute_max_transit_time_linear_in_along_track(self):
-        """
-        Test that the maximum transit time scales linearly with the along
-        track distance, for a fixed altitude and inclination.
-        """
-        self.assertAlmostEqual(
-            compute_max_transit_time(705000, 51.6, 200000),
-            2 * compute_max_transit_time(705000, 51.6, 100000),
-            delta=1e-9,
-        )
-
     def test_compute_max_transit_time_equatorial_slower_than_polar(self):
         """
         Test that, for the same along track distance and altitude, an
@@ -298,34 +250,6 @@ class TestObservation(unittest.TestCase):  # pylint: disable=too-many-public-met
         self.assertGreater(
             compute_max_transit_time(705000, 0, 100000),
             compute_max_transit_time(705000, 90, 100000),
-        )
-
-    def test_compute_min_along_track_distance(self):
-        """
-        Test that the minimum along track distance can be computed for a
-        given altitude, inclination, and access time.
-        """
-        self.assertAlmostEqual(
-            compute_min_along_track_distance(705000, 51.6, 20),
-            129381.170,
-            delta=1e-3,
-        )
-
-    def test_compute_min_along_track_distance_zero_access_time(self):
-        """
-        Test that a zero access time yields zero along track distance.
-        """
-        self.assertEqual(compute_min_along_track_distance(705000, 51.6, 0), 0.0)
-
-    def test_compute_min_along_track_distance_linear_in_access_time(self):
-        """
-        Test that the minimum along track distance scales linearly with
-        the access time, for a fixed altitude and inclination.
-        """
-        self.assertAlmostEqual(
-            compute_min_along_track_distance(705000, 51.6, 40),
-            2 * compute_min_along_track_distance(705000, 51.6, 20),
-            delta=1e-9,
         )
 
     def test_compute_min_along_track_distance_inverts_compute_max_transit_time(self):

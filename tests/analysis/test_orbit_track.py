@@ -10,11 +10,13 @@ import numpy as np
 import pandas as pd
 from pyproj import Transformer
 from shapely.geometry import Polygon
+from skyfield.api import EarthSatellite, wgs84
+from skyfield.framelib import itrs
 
 from tatc.analysis import OrbitCoordinate, OrbitOutput, collect_orbit_track
-from tatc.schemas import GroundStation, Point
+from tatc.constants import de421, timescale
 
-from .common import IssConstellationTestCase
+from .common import ISS_TLE, IssConstellationTestCase
 
 
 class TestOrbitTrackAnalysis(IssConstellationTestCase):
@@ -22,47 +24,11 @@ class TestOrbitTrackAnalysis(IssConstellationTestCase):
     Unit tests for the orbit track analysis functions.
     """
 
-    def setUp(self):
-        super().setUp()
-        self.point = Point(id=0, latitude=0, longitude=0, min_elevation_angle=10)
-        self.station = GroundStation(
-            name="Station 1", latitude=0, longitude=180, min_elevation_angle=10
-        )
-
-    def test_collect_orbit_track(self):
-        """
-        Test that orbit track collection works for a single satellite and a list of times.
-        """
-        collect_orbit_track(
-            self.satellite,
-            [
-                datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
-                for i in range(10)
-            ],
-        )
-
     def test_collect_orbit_track_empty(self):
         """
         Test that orbit track collection returns an empty DataFrame when no times are provided.
         """
-        collect_orbit_track(
-            self.satellite,
-            [],
-        )
-
-    def test_collect_orbit_track_with_mask(self):
-        """
-        Test that orbit track collection works for a single satellite, a list of times, and a mask.
-        """
-        mask = Polygon([[-90, 45], [-90, 45], [90, 45], [90, -45], [-90, -45]])
-        collect_orbit_track(
-            self.satellite,
-            [
-                datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=5 * i)
-                for i in range(10)
-            ],
-            mask=mask,
-        )
+        self.assertTrue(collect_orbit_track(self.satellite, []).empty)
 
     def test_collect_orbit_track_wgs84_altitude_matches_published_iss_range(self):
         """
@@ -307,57 +273,109 @@ class TestOrbitTrackAnalysis(IssConstellationTestCase):
 
     def test_collect_orbit_track_sat_sunlit(self):
         """
-        Test that `sat_sunlit` appends a boolean column.
+        Test that `sat_sunlit` is whether the satellite is outside the
+        Earth's shadow over an orbit, against a cylindrical shadow model: in
+        shadow if behind the Earth from the sun (from the DE421 ephemeris)
+        and within the equatorial radius of the Earth-sun line, with the
+        satellite propagated independently (SGP4 of the TLE). Times within
+        50 km of the shadow's edge (where shadow models differ) are skipped.
         """
-        results = collect_orbit_track(
-            self.satellite,
-            [
-                datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
-                for i in range(10)
-            ],
-            sat_sunlit=True,
+        times = [
+            datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
+            for i in range(0, 100, 2)
+        ]
+        results = collect_orbit_track(self.satellite, times, sat_sunlit=True)
+        position, sun = self._positions_and_sun(times)
+        along = np.sum(position * sun, axis=0)
+        off_axis = np.linalg.norm(position - along * sun, axis=0)
+        shadowed = (along < 0) & (off_axis < 6378137.0)
+        clear = (along > 0) | (np.abs(off_axis - 6378137.0) > 50e3)
+        # (in the shadow for about a third of the orbit)
+        self.assertGreater(shadowed.sum(), 10)
+        self.assertGreater((~shadowed).sum(), 20)
+        self.assertGreater(clear.sum(), 45)
+        np.testing.assert_array_equal(
+            results.sat_sunlit.to_numpy(dtype=bool)[clear], ~shadowed[clear]
         )
-        self.assertIn("sat_sunlit", results.columns)
-        self.assertTrue(results.sat_sunlit.isin([True, False]).all())
 
     def test_collect_orbit_track_solar_altaz_valid_range(self):
         """
-        Test that `solar_altaz` appends solar altitude/azimuth columns
-        within their valid ranges.
+        Test that `solar_altaz` gives the solar altitude/azimuth angles seen
+        from the satellite over an orbit: the direction from the satellite
+        (propagated independently, SGP4 of the TLE) to the sun (from the
+        DE421 ephemeris), resolved into the local east, north, and up axes of
+        the WGS 84 ellipsoid at the satellite's geodetic latitude and
+        longitude. The tolerances allow for the aberration and light time
+        that the geometric direction omits.
         """
-        results = collect_orbit_track(
-            self.satellite,
-            [
-                datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
-                for i in range(10)
-            ],
-            solar_altaz=True,
+        times = [
+            datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
+            for i in range(0, 100, 5)
+        ]
+        results = collect_orbit_track(self.satellite, times, solar_altaz=True)
+        t = timescale.from_datetimes(times)
+        track = EarthSatellite(*ISS_TLE, ts=timescale).at(t)
+        geodetic = wgs84.geographic_position_of(track)
+        sun = (de421["sun"] - de421["earth"]).at(t).frame_xyz(itrs).m
+        vector = sun - track.frame_xyz(itrs).m
+        lat, lon = geodetic.latitude.radians, geodetic.longitude.radians
+        up = np.array(
+            [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]
         )
-        self.assertIn("solar_alt", results.columns)
-        self.assertIn("solar_az", results.columns)
-        for solar_alt, solar_az in zip(results.solar_alt, results.solar_az):
-            self.assertGreaterEqual(solar_alt, -90.0)
-            self.assertLessEqual(solar_alt, 90.0)
-            self.assertGreaterEqual(solar_az, 0.0)
-            self.assertLess(solar_az, 360.0)
+        east = np.array([-np.sin(lon), np.cos(lon), np.zeros_like(lon)])
+        north = np.cross(up, east, axis=0)
+        unit = vector / np.linalg.norm(vector, axis=0)
+        expected = np.column_stack(
+            [np.sum(axis * unit, axis=0) for axis in (east, north, up)]
+        )
+        self.assertTrue((expected[:, 2] > 0.2).any() and (expected[:, 2] < -0.2).any())
+        np.testing.assert_allclose(
+            results.solar_alt, np.degrees(np.arcsin(expected[:, 2])), atol=0.02
+        )
+        # as directions (the azimuth is ill-conditioned near the zenith)
+        alt, az = np.radians(results.solar_alt), np.radians(results.solar_az)
+        np.testing.assert_allclose(
+            np.column_stack(
+                [np.cos(alt) * np.sin(az), np.cos(alt) * np.cos(az), np.sin(alt)]
+            ),
+            expected,
+            atol=5e-4,
+        )
 
     def test_collect_orbit_track_solar_beta_valid_range(self):
         """
-        Test that `solar_beta` appends a column within its valid range
-        (+/- 90 deg).
+        Test that `solar_beta` is the angle between the sun (from the DE421
+        ephemeris) and the orbit plane, positive toward the orbit normal
+        (the direction of the angular momentum, r x v, of an independent
+        SGP4 propagation of the TLE): the arcsine of the normal's component
+        along the direction to the sun.
         """
-        results = collect_orbit_track(
-            self.satellite,
-            [
-                datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
-                for i in range(10)
-            ],
-            solar_beta=True,
+        times = [
+            datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
+            for i in range(0, 100, 10)
+        ]
+        results = collect_orbit_track(self.satellite, times, solar_beta=True)
+        track = EarthSatellite(*ISS_TLE, ts=timescale).at(
+            timescale.from_datetimes(times)
         )
-        self.assertIn("solar_beta", results.columns)
-        for solar_beta in results.solar_beta:
-            self.assertGreaterEqual(solar_beta, -90.0)
-            self.assertLessEqual(solar_beta, 90.0)
+        normal = np.cross(track.position.m, track.velocity.m_per_s, axis=0)
+        normal /= np.linalg.norm(normal, axis=0)
+        _, sun = self._positions_and_sun(times)
+        expected = np.degrees(np.arcsin(np.sum(normal * sun, axis=0)))
+        # (between about 4.3 and 4.6 degrees over the orbit)
+        self.assertTrue(((expected > 4) & (expected < 5)).all())
+        np.testing.assert_allclose(results.solar_beta, expected, atol=0.01)
+
+    def _positions_and_sun(self, times):
+        """
+        The inertial (GCRS) positions (meters) of the satellite, propagated
+        independently (SGP4 of the TLE), and the unit directions to the sun
+        from the Earth's center (from the DE421 ephemeris), at times.
+        """
+        t = timescale.from_datetimes(times)
+        position = EarthSatellite(*ISS_TLE, ts=timescale).at(t).position.m
+        sun = (de421["sun"] - de421["earth"]).at(t).position.m
+        return position, sun / np.linalg.norm(sun, axis=0)
 
 
 class TestOrbitTrackOfSatellites(IssConstellationTestCase):

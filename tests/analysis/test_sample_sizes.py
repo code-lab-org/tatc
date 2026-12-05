@@ -266,9 +266,16 @@ class TestSampleSizes(unittest.TestCase):
 
     def test_conical_observations(self):
         """
-        Test that the samples of a conical scanner with a beam width are
-        computed, and longer along track (the oblique direction of a forward
-        view) than across track.
+        Test the samples of a conical scanner against a spherical Earth of
+        mean radius R: from altitude h at an off-nadir (cone) angle eta, the
+        incidence angle is theta = asin((R + h) / R * sin(eta)), the Earth
+        central angle lambda = theta - eta, and the slant range
+        D = R * sin(lambda) / sin(eta), the same for every observation. A
+        circular beam of width beta covers D * beta perpendicular to the
+        oblique view and D * beta / cos(theta) along it, which bound its size
+        in any direction. Samples are spaced along track by the distance the
+        scan advances (2 h tan(fov / 2)) and across track by the scan sample
+        spacing times the arc's radius on the ground (R * lambda).
         """
         conical = ConicalInstrument(
             name="conical",
@@ -284,5 +291,25 @@ class TestSampleSizes(unittest.TestCase):
         )
         sizes = compute_sample_sizes(observations, satellite)
         self.assertGreater(len(sizes), 0)
-        self.assertTrue(sizes[["sample_along", "sample_cross"]].notna().all().all())
-        self.assertTrue((sizes.spacing_along > 0).all())
+        radius, altitude = 6371e3, 830e3
+        eta = np.radians(47.5)
+        theta = np.arcsin((radius + altitude) / radius * np.sin(eta))
+        central = theta - eta
+        slant_range = radius * np.sin(central) / np.sin(eta)  # about 1343 km
+        beam = np.radians(1.8)
+        # (about 42 km and 76 km)
+        narrow, wide = slant_range * beam, slant_range * beam / np.cos(theta)
+        # (within the variation of the satellite's height above the ellipsoid)
+        np.testing.assert_allclose(sizes.platform_range, slant_range, rtol=0.01)
+        for column in ["sample_along", "sample_cross"]:
+            with self.subTest(column=column):
+                self.assertTrue((sizes[column] > 0.98 * narrow).all())
+                self.assertTrue((sizes[column] < 1.02 * wide).all())
+        np.testing.assert_allclose(
+            sizes.spacing_along,
+            2 * altitude * np.tan(np.radians(0.82 / 2)),
+            rtol=0.02,
+        )
+        np.testing.assert_allclose(
+            sizes.spacing_cross, radius * central * np.radians(0.8), rtol=0.01
+        )

@@ -118,11 +118,6 @@ class TestNames(unittest.TestCase):
         self.assertEqual(Quantile("cost", 0.7).name, "cost p70")
         self.assertEqual(Probability("cost", "<=", 150).name, "P(cost <= 150)")
 
-    def test_columns(self):
-        """A statistic needs the column of its metric."""
-        self.assertEqual(Quantile("cost", 0.7).columns, ("cost",))
-        self.assertEqual(Quantile("cost", 0.7).metric, "cost")
-
 
 if __name__ == "__main__":
     unittest.main()

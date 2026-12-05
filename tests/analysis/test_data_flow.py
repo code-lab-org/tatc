@@ -15,7 +15,6 @@ from tatc.analysis.data_flow import (
     analyze_data_flow,
     compute_data_flow,
     compute_generation,
-    is_data_flow_modeled,
 )
 from tatc.schemas import (
     CircularOrbit,
@@ -129,7 +128,16 @@ class TestStorage(unittest.TestCase):
         # it, delivered at 10 Mbit/s for 60 s (600 Mbit)
         self.assertAlmostEqual(summary["delivered"], 6e8)
         self.assertAlmostEqual(summary["final_backlog"], 4e8)
-        self.assertAlmostEqual(summary["peak_backlog"], 5e8 + 5e8 - 5e8, delta=1)
+        # the backlog grows at 1 Mbit/s until the contact starts at 500 s
+        # (500 Mbit), falls during the contact (10 Mbit/s delivered exceeds
+        # 1 Mbit/s generated), and regrows from 600 s to 1000 s (400 Mbit):
+        # its peak is at the contact's start
+        rate, contact_start, contact_end, end = 1e6, 500, 600, 1000
+        before_contact = rate * contact_start
+        after_contact = rate * (end - contact_end)
+        self.assertAlmostEqual(
+            summary["peak_backlog"], max(before_contact, after_contact), delta=1
+        )
         # data observed at 100 s (cell 10) is the 100th Mbit: delivered 10 s
         # into the contact (at 510 s)
         found = _find(result, "a", [10, 49, 99])
@@ -568,16 +576,6 @@ class TestComputeDataFlow(unittest.TestCase):
         )
         cls.downlinks = collect_downlinks(
             [cls.station], [cls.satellite], START, cls.end
-        )
-
-    def test_modeled(self):
-        """
-        Tests which satellites' data flow can be modeled: from instrument data
-        rates and a resources' downlink rate.
-        """
-        self.assertTrue(is_data_flow_modeled(self.satellite))
-        self.assertFalse(
-            is_data_flow_modeled(self.satellite.model_copy(update={"resources": None}))
         )
 
     def test_fast_links(self):

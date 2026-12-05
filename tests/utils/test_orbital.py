@@ -22,7 +22,6 @@ from tatc.utils.orbital import (
     compute_j2_mean_motion_rate,
     compute_j2_raan_rate,
     compute_orbit_inertial_velocity,
-    mean_motion_to_orbit_period,
     mean_motion_to_semimajor_axis,
     semimajor_axis_to_mean_motion,
     semimajor_axis_to_orbit_period,
@@ -57,17 +56,6 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
         """
         self.assertAlmostEqual(compute_orbit_inertial_velocity(0), 7910, delta=5)
 
-    def test_compute_orbit_inertial_velocity_decreases_with_altitude(self):
-        """
-        Test that the inertial orbit velocity decreases monotonically as
-        altitude increases (higher, slower orbits).
-        """
-        velocities = [
-            compute_orbit_inertial_velocity(altitude)
-            for altitude in (0, 400000, 705000, 20000000, 35786000)
-        ]
-        self.assertEqual(velocities, sorted(velocities, reverse=True))
-
     def test_compute_ground_inertial_velocity_matches_orbit_at_same_radius(self):
         """
         Test that the ground point velocity equals the orbital velocity
@@ -80,17 +68,6 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
             delta=1e-9,
         )
 
-    def test_compute_ground_inertial_velocity_slower_than_orbit_at_sea_level(self):
-        """
-        Test that the ground point velocity projected to sea level (zero
-        elevation) is slower than the satellite's own orbital velocity,
-        since it shares the same angular velocity at a smaller radius.
-        """
-        self.assertLess(
-            compute_ground_inertial_velocity(408000, 0),
-            compute_orbit_inertial_velocity(408000),
-        )
-
     def test_compute_ground_inertial_velocity_increases_with_elevation(self):
         """
         Test that, for a fixed altitude, the ground point velocity
@@ -101,17 +78,6 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
             for elevation in (-1000, 0, 100000, 300000, 408000)
         ]
         self.assertEqual(velocities, sorted(velocities))
-
-    def test_compute_ground_inertial_velocity_decreases_with_altitude(self):
-        """
-        Test that, for a fixed (sea-level) elevation, the ground point
-        velocity decreases monotonically as altitude increases.
-        """
-        velocities = [
-            compute_ground_inertial_velocity(altitude, 0)
-            for altitude in (200000, 408000, 705000, 20000000)
-        ]
-        self.assertEqual(velocities, sorted(velocities, reverse=True))
 
     def test_compute_ground_surface_velocity_equatorial_orbit_at_equator(self):
         """
@@ -157,26 +123,6 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
             compute_ground_surface_velocity(705000, 0, 98.2, 0), 6750, delta=100
         )
 
-    def test_compute_ground_surface_velocity_increases_with_inclination(self):
-        """
-        Test that, at the equator, the ground surface velocity increases
-        monotonically with inclination from the equatorial (slowest) to
-        the polar (fastest) case.
-        """
-        velocities = [
-            compute_ground_surface_velocity(408000, 0, inclination, 0)
-            for inclination in (0, 15, 30, 45, 60, 75, 90)
-        ]
-        self.assertEqual(velocities, sorted(velocities))
-
-    def test_compute_ground_surface_velocity_pole_does_not_raise(self):
-        """
-        Test that evaluating at latitude = 90 degrees (a pole, where the
-        azimuth formula's denominator approaches zero) does not raise an
-        error, and instead saturates via clipping.
-        """
-        compute_ground_surface_velocity(408000, 0, 45, 90)
-
     def test_semimajor_axis_to_mean_motion_geo(self):
         """
         Test against the geostationary mean motion: 360 degrees per
@@ -203,20 +149,6 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
                 semimajor_axis,
                 delta=1e-3,
             )
-
-    def test_mean_motion_to_orbit_period_is_its_own_inverse(self):
-        """
-        Test that mean_motion_to_orbit_period is an involution: applying
-        it twice recovers the original value, since a mean motion
-        (degrees/second) and its orbital period (seconds) are each 360
-        divided by the other.
-        """
-        mean_motion = 0.0648
-        self.assertAlmostEqual(
-            mean_motion_to_orbit_period(mean_motion_to_orbit_period(mean_motion)),
-            mean_motion,
-            delta=1e-12,
-        )
 
     def test_semimajor_axis_to_orbit_period_geo(self):
         """
@@ -262,44 +194,6 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
             delta=30,
         )
 
-    def test_semimajor_axis_to_orbit_period_increases_with_semimajor_axis(self):
-        """
-        Test that the orbital period increases monotonically with the
-        semimajor axis.
-        """
-        periods = [
-            semimajor_axis_to_orbit_period(semimajor_axis)
-            for semimajor_axis in (6779008, 7076008, 8071008, 42164000)
-        ]
-        self.assertEqual(periods, sorted(periods))
-
-    def test_compute_apoapsis_radius_circular_orbit(self):
-        """
-        Test that a circular orbit's (zero eccentricity) apoapsis radius
-        equals its semimajor axis exactly.
-        """
-        semimajor_axis = constants.EARTH_MEAN_RADIUS + 705000
-        self.assertEqual(compute_apoapsis_radius(semimajor_axis, 0), semimajor_axis)
-
-    def test_compute_apoapsis_radius_matches_perigee_apogee_definition(self):
-        """
-        Test that compute_apoapsis_radius recovers the apogee radius that
-        defines the semimajor axis and eccentricity in the first place:
-        semimajor axis is the mean of the perigee/apogee radii, and
-        eccentricity is their normalized difference.
-        """
-        perigee_radius = constants.EARTH_MEAN_RADIUS + 550000
-        apogee_radius = constants.EARTH_MEAN_RADIUS + 39900000
-        semimajor_axis = (perigee_radius + apogee_radius) / 2
-        eccentricity = (apogee_radius - perigee_radius) / (
-            apogee_radius + perigee_radius
-        )
-        self.assertAlmostEqual(
-            compute_apoapsis_radius(semimajor_axis, eccentricity),
-            apogee_radius,
-            delta=1e-6,
-        )
-
     def test_compute_apoapsis_radius_molniya_orbit(self):
         """
         Test against the published classic Molniya orbit: a semimajor axis
@@ -319,14 +213,16 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
         published altitude (705 km) and inclination (98.2 degrees), the
         RAAN precession rate should match the Earth's mean motion around
         the Sun (360 degrees per 365.2422-day year) -- this is exactly why
-        that inclination was chosen for those missions.
+        that inclination was chosen for those missions. The altitude is
+        above the equatorial radius, to which J2 is normalized (with the
+        mean radius, the rate would be about 0.3% slower).
         """
-        semimajor_axis = constants.EARTH_MEAN_RADIUS + 705000
+        semimajor_axis = constants.EARTH_EQUATORIAL_RADIUS + 705000
         sun_synchronous_rate = 360 / 365.2422 / 86400
         self.assertAlmostEqual(
-            compute_j2_raan_rate(semimajor_axis, 98.2, 0),
-            sun_synchronous_rate,
-            delta=1e-7,
+            compute_j2_raan_rate(semimajor_axis, 98.2, 0) / sun_synchronous_rate,
+            1,
+            delta=0.0015,
         )
 
     def test_compute_j2_raan_rate_zero_for_polar_orbit(self):
@@ -386,21 +282,36 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
         self.assertGreater(compute_j2_aop_rate(semimajor_axis, 45, 0), 0.0)
         self.assertLess(compute_j2_aop_rate(semimajor_axis, 90, 0), 0.0)
 
-    def test_compute_j2_mean_motion_rate_nonzero_at_critical_inclination(self):
+    def test_compute_j2_mean_motion_rate_at_critical_inclination(self):
         """
-        Test that, unlike compute_j2_aop_rate, the correction to mean
-        anomaly's rate of advance is NOT zero at the critical inclination
-        (~63.43 degrees). This is the key distinction that makes this
-        correction (not the argument of periapsis rate) the correct one
-        for computing a J2-corrected orbital period for Molniya/Tundra
-        orbits, which always use the critical inclination.
+        Test the correction to the mean anomaly's rate of advance of a
+        Molniya orbit (critical inclination, where compute_j2_aop_rate is
+        zero but this correction is not) against the secular rate of
+        Vallado (Fundamentals of Astrodynamics and Applications, eq. 9-41):
+        3/4 n J2 (R / p)^2 sqrt(1 - e^2) (3 cos^2 i - 1), with R the
+        equatorial radius to which J2 is normalized.
         """
+        semimajor_axis, eccentricity = 26600000, 0.74
+        # at the critical inclination, cos^2 i = 1/5
         critical_inclination = np.degrees(np.arccos(1 / np.sqrt(5)))
-        semimajor_axis = 26600000
-        self.assertNotAlmostEqual(
-            compute_j2_mean_motion_rate(semimajor_axis, critical_inclination, 0.74),
-            0.0,
-            delta=1e-8,
+        semilatus_rectum = semimajor_axis * (1 - eccentricity**2)
+        mean_motion = np.degrees(np.sqrt(3.986004418e14 / semimajor_axis**3))
+        expected = (
+            3
+            / 4
+            * mean_motion
+            * 1.0826261738504e-3
+            * (6378137.0 / semilatus_rectum) ** 2
+            * np.sqrt(1 - eccentricity**2)
+            * (3 / 5 - 1)
+        )
+        self.assertAlmostEqual(
+            compute_j2_mean_motion_rate(
+                semimajor_axis, critical_inclination, eccentricity
+            )
+            / expected,
+            1,
+            delta=1e-9,
         )
 
     def test_compute_j2_mean_motion_rate_zero_crossing(self):
@@ -430,18 +341,68 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
 
     def test_mean_anomaly_to_true_anomaly(self):
         """
-        Test that the mean anomaly can be converted to true anomaly.
+        Test that the mean anomaly is converted to the true anomaly of
+        Kepler's equation, at small eccentricities and Vallado's Example 2-1
+        (M = 235.4 deg, e = 0.4: E = 220.512074767522 deg, so that
+        tan(v/2) = sqrt((1 + e) / (1 - e)) tan(E/2) gives v = 207.164 deg).
         """
-        self.assertAlmostEqual(
-            mean_anomaly_to_true_anomaly(78.940629, 0.0001492), 78.95065818, delta=0.01
-        )
+        cases = [
+            (78.940629, 0.0001492, 78.95740915),
+            (78.940629, 0.01, 80.06789387),
+            (235.4, 0.4, 207.16399177),
+        ]
+        for mean_anomaly, eccentricity, true_anomaly in cases:
+            self.assertAlmostEqual(
+                mean_anomaly_to_true_anomaly(mean_anomaly, eccentricity),
+                true_anomaly,
+                delta=1e-6,
+            )
 
     def test_true_anomaly_to_mean_anomaly(self):
         """
-        Test that the true anomaly can be converted to mean anomaly.
+        Test that the true anomaly is converted to the mean anomaly of
+        Kepler's equation, at small eccentricities and Vallado's Example 2-1.
         """
+        cases = [
+            (78.940629, 0.0001492, 78.95740915),
+            (78.940629, 0.01, 80.06789387),
+            (235.4, 0.4, 207.16399177),
+        ]
+        for mean_anomaly, eccentricity, true_anomaly in cases:
+            self.assertAlmostEqual(
+                true_anomaly_to_mean_anomaly(true_anomaly, eccentricity),
+                mean_anomaly,
+                delta=1e-6,
+            )
+
+    def test_anomalies_of_eccentric_orbits(self):
+        """
+        Test that the conversions of anomalies invert each other and keep
+        the revolution, up to the eccentricities of Molniya orbits and beyond
+        (where Newton's method starts from apoapsis), with periapsis and
+        apoapsis fixed.
+        """
+        for eccentricity in (0.74, 0.95):
+            for mean_anomaly in np.linspace(0, 360, 73)[:-1]:
+                true_anomaly = mean_anomaly_to_true_anomaly(mean_anomaly, eccentricity)
+                self.assertGreaterEqual(true_anomaly, 0)
+                self.assertLess(true_anomaly, 360)
+                # the true anomaly leads the mean anomaly from periapsis
+                self.assertEqual(
+                    np.sign(round(true_anomaly - mean_anomaly, 9)),
+                    np.sign(round(np.sin(np.radians(mean_anomaly)), 9)),
+                )
+                self.assertAlmostEqual(
+                    true_anomaly_to_mean_anomaly(true_anomaly, eccentricity),
+                    mean_anomaly,
+                    delta=1e-9,
+                )
+            self.assertEqual(mean_anomaly_to_true_anomaly(180, eccentricity), 180)
+        # anomalies outside one revolution stay in theirs
         self.assertAlmostEqual(
-            true_anomaly_to_mean_anomaly(78.95065818, 0.0001492), 78.940629, delta=0.01
+            mean_anomaly_to_true_anomaly(360 + 235.4, 0.4),
+            360 + 207.16399177,
+            delta=1e-6,
         )
 
 

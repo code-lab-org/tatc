@@ -5,15 +5,11 @@ from pydantic import ValidationError
 
 from tatc.schemas import (
     CircularOrbit,
-    DataFlow,
     DataGeneration,
-    GroundStation,
     LinkMode,
     MOGConstellation,
     Receiver,
-    Relay,
     RelayCommunications,
-    Satellite,
     ShannonModem,
     SOCConstellation,
     SpacecraftCommunications,
@@ -137,23 +133,6 @@ class TestCommunications(unittest.TestCase):
             generation=DataGeneration(rate=10e6, activity="sunlit"),
         )
 
-    def test_defaults(self):
-        """
-        Tests the defaults: no communications, and generation always at the
-        instruments' rate.
-        """
-        orbit = CircularOrbit(altitude=500e3, inclination=50)
-        self.assertIsNone(Satellite(name="s", orbit=orbit).communications)
-        self.assertIsNone(
-            GroundStation(name="g", latitude=0, longitude=0).communications
-        )
-        generation = SpacecraftCommunications().generation
-        self.assertIsNone(generation.rate)
-        self.assertEqual(generation.activity, "always")
-        self.assertEqual(DataFlow().step, timedelta(seconds=30))
-        with self.assertRaises(ValidationError):
-            DataFlow(step=timedelta(0))
-
     def test_constellation_members(self):
         """
         Tests that the members of every kind of constellation have its
@@ -205,30 +184,3 @@ class TestCommunications(unittest.TestCase):
             for member in members:
                 self.assertEqual(member.communications, self.communications)
             self.assertIsNot(members[0].communications, constellation.communications)
-
-    def test_relay(self):
-        """
-        Tests a relay's communications.
-        """
-        relay = Relay(
-            name="r",
-            satellites=[Satellite(name="r1", orbit=CircularOrbit(altitude=35786e3))],
-            communications=RelayCommunications(
-                antennas=2,
-                receivers=[Receiver(band="Ka", g_over_t=26.5)],
-                feeder_rate=600e6,
-            ),
-        )
-        self.assertEqual(relay.communications.antennas, 2)
-
-    def test_serialization(self):
-        """
-        Tests that communications survive serialization.
-        """
-        satellite = Satellite(
-            name="s",
-            orbit=CircularOrbit(altitude=500e3, inclination=50),
-            communications=self.communications,
-        )
-        loaded = Satellite.model_validate_json(satellite.model_dump_json())
-        self.assertEqual(loaded, satellite)

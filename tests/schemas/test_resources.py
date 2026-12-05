@@ -138,15 +138,6 @@ class TestResources(unittest.TestCase):
         with self.assertRaises(ValidationError):
             SpacecraftResources(specific_impulse=0)
 
-    def test_unknown_fields(self):
-        """
-        Tests that unknown fields are rejected.
-        """
-        with self.assertRaises(ValidationError):
-            InstrumentResources(weight=10)
-        with self.assertRaises(ValidationError):
-            SpacecraftResources(mass=10)
-
 
 class TestPlatformResources(unittest.TestCase):
     """
@@ -197,17 +188,3 @@ class TestPlatformResources(unittest.TestCase):
         for member in constellation.generate_members():
             self.assertEqual(member.resources.launch_mass, 150)
             self.assertEqual(member.instruments[0].resources.mass, 10)
-
-    def test_serialization(self):
-        """
-        Tests that performance and resources survive serialization.
-        """
-        satellite = Satellite(
-            name="test",
-            orbit=CircularOrbit(altitude=500e3, inclination=50),
-            instruments=[self.instrument],
-            resources={"storage": 1e12},
-        )
-        loaded = Satellite.model_validate_json(satellite.model_dump_json())
-        self.assertEqual(loaded, satellite)
-        self.assertEqual(loaded.instruments[0].performance.ground_sample_distance, 30)

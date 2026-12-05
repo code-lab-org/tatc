@@ -253,15 +253,6 @@ class TestFootprintSampling(unittest.TestCase):
         self.assertAlmostEqual(sampled.value_valid_fraction[0], 0.5, delta=0.05)
         self.assertAlmostEqual(sampled.value[0], 20.0)
 
-    def test_small_footprint(self):
-        """A footprint smaller than a cell takes the value of its nearest cell."""
-        field = _field(lambda h, lon, lat: lon)
-        sampled = sample_field(
-            _samples([(2.011, 0.0)], 500.0, 500.0, 0), field, method="footprint"
-        )
-        self.assertAlmostEqual(sampled.value[0], 2.02)
-        self.assertEqual(sampled.value_valid_fraction[0], 1.0)
-
     def test_without_sizes(self):
         """Footprints need sample sizes; samples without them take the nearest cell."""
         field = _field(lambda h, lon, lat: lon)

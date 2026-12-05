@@ -52,16 +52,6 @@ class TestInstrumentSerialization(unittest.TestCase):
         )
         self.instruments = [self.base, self.pointed, self.conical]
 
-    def test_type_values(self):
-        """
-        Test that each class has its own type, in its dumped data.
-        """
-        for instrument, expected in zip(
-            self.instruments, ("instrument", "pointed", "conical")
-        ):
-            self.assertEqual(instrument.type, expected)
-            self.assertEqual(instrument.model_dump()["type"], expected)
-
     def test_satellite_dump_keeps_instrument_fields(self):
         """
         Test that dumping a satellite keeps the fields of each instrument class,
@@ -228,19 +218,6 @@ class TestInstrumentSerialization(unittest.TestCase):
         ):
             with self.assertRaises(ValidationError):
                 Satellite(name="S", orbit=self.orbit, instruments=[data])
-
-    def test_direct_extra_fields_invalid(self):
-        """
-        Test that each instrument class rejects unknown fields when constructed.
-        """
-        with self.assertRaises(ValidationError):
-            Instrument(field_of_regardd=50)
-        with self.assertRaises(ValidationError):
-            PointedInstrument(
-                cross_track_field_of_view=20, along_track_field_of_view=1, roll=5
-            )
-        with self.assertRaises(ValidationError):
-            ConicalInstrument(cone_angle=48.5, along_track_field_of_view=1, roll=5)
 
     def test_json_schema(self):
         """

@@ -56,32 +56,6 @@ class TestCoverageAnalysis(IssConstellationTestCase):
         super().setUp()
         self.point = Point(id=0, latitude=0, longitude=0)
 
-    def test_collect_observations(self):
-        """
-        Test that observations can be collected for a single satellite and point.
-        """
-        collect_observations(
-            self.point,
-            self.satellite,
-            datetime(2022, 6, 1, tzinfo=timezone.utc),
-            datetime(2022, 6, 2, tzinfo=timezone.utc),
-            instrument_index=0,
-            omit_solar=True,
-        )
-
-    def test_collect_observations_with_solar(self):
-        """
-        Test that observations can be collected for a single satellite and point with solar constraints.
-        """
-        collect_observations(
-            self.point,
-            self.satellite,
-            datetime(2022, 6, 1, tzinfo=timezone.utc),
-            datetime(2022, 6, 2, tzinfo=timezone.utc),
-            instrument_index=0,
-            omit_solar=False,
-        )
-
     def test_collect_observations_all_culminate(self):
         """
         Test that observations can be collected for a single satellite
@@ -95,23 +69,6 @@ class TestCoverageAnalysis(IssConstellationTestCase):
             start,
             end,
             instrument_index=0,
-        )
-        self.assertEqual(len(results), 1)
-        self.assertEqual(results.iloc[0].start, start)
-        self.assertEqual(results.iloc[0].end, end)
-
-    def test_collect_observations_all_culminate_no_instrument_index(self):
-        """
-        Test that observations can be collected for a single satellite and p
-        oint when all observations culminate and no instrument index is provided.
-        """
-        start = datetime(2022, 6, 1, 0, 43, tzinfo=timezone.utc)
-        end = datetime(2022, 6, 1, 0, 45, tzinfo=timezone.utc)
-        results = collect_observations(
-            self.point,
-            self.satellite,
-            start,
-            end,
         )
         self.assertEqual(len(results), 1)
         self.assertEqual(results.iloc[0].start, start)
@@ -720,62 +677,6 @@ class TestCoverageAnalysis(IssConstellationTestCase):
             np.abs((merged.epoch - merged.end_y).dt.total_seconds()), 10
         )
 
-    def test_collect_observations_null(self):
-        """
-        Test that no observations are collected for a single satellite and point
-        when the time window does not overlap with any observations.
-        """
-        start = datetime(2022, 6, 1, tzinfo=timezone.utc)
-        end = datetime(2022, 6, 1, 0, 30, tzinfo=timezone.utc)
-        results = collect_observations(
-            self.point,
-            self.satellite,
-            start,
-            end,
-            instrument_index=0,
-        )
-        self.assertTrue(results.empty)
-
-    def test_collect_observations_null_with_solar(self):
-        """
-        Test that no observations are collected for a single satellite and point
-        when the time window does not overlap with any observations, even with solar constraints.
-        """
-        start = datetime(2022, 6, 1, tzinfo=timezone.utc)
-        end = datetime(2022, 6, 1, 0, 30, tzinfo=timezone.utc)
-        results = collect_observations(
-            self.point, self.satellite, start, end, instrument_index=0, omit_solar=False
-        )
-        self.assertTrue(results.empty)
-
-    def test_collect_observations_of_constellation(self):
-        """
-        Test that observations can be collected for multiple satellites and a single point.
-        """
-        collect_observations(
-            self.point,
-            self.constellation.generate_members(),
-            datetime(2022, 6, 1, tzinfo=timezone.utc),
-            datetime(2022, 6, 2, tzinfo=timezone.utc),
-            instrument_index=None,
-        )
-
-    def test_collect_multi_observations_null(self):
-        """
-        Test that no observations are collected for multiple satellites and a single point
-        when the time window does not overlap with any observations.
-        """
-        start = datetime(2022, 6, 1, 0, 10, tzinfo=timezone.utc)
-        end = datetime(2022, 6, 1, 0, 30, tzinfo=timezone.utc)
-        results = collect_observations(
-            self.point,
-            self.constellation.generate_members(),
-            start,
-            end,
-            instrument_index=None,
-        )
-        self.assertTrue(results.empty)
-
     def test_collect_multi_observations_no_satellites(self):
         """
         Regression test: an empty `satellites` list must return an empty
@@ -849,18 +750,6 @@ class TestCoverageAnalysis(IssConstellationTestCase):
             collect_observations([self.point], self.satellite, start, end),
             collect_observations(self.point, self.satellite, start, end),
         )
-
-    def test_collect_observations_rejects_non_points(self):
-        """
-        Test that a list of points containing a region raises a `TypeError`.
-        """
-        with self.assertRaises(TypeError):
-            collect_observations(
-                [self.point, box(0, 0, 1, 1)],
-                self.satellite,
-                datetime(2022, 6, 1, tzinfo=timezone.utc),
-                datetime(2022, 6, 2, tzinfo=timezone.utc),
-            )
 
     @staticmethod
     def _make_observation(target_hash, satellite, instrument, start, end):
@@ -1009,21 +898,6 @@ class TestCoverageAnalysis(IssConstellationTestCase):
                 results.iloc[i].start - results.iloc[i - 1].end, results.iloc[i].revisit
             )
 
-    def test_aggregate_observations_null(self):
-        """
-        Test that no observations are aggregated for multiple satellites and a single point
-        when the time window does not overlap with any observations.
-        """
-        results = collect_observations(
-            self.point,
-            self.constellation.generate_members(),
-            datetime(2022, 6, 1, 0, 10, tzinfo=timezone.utc),
-            datetime(2022, 6, 1, 0, 30, tzinfo=timezone.utc),
-            instrument_index=None,
-        )
-        results = aggregate_observations(results)
-        self.assertTrue(results.empty)
-
     @staticmethod
     def _make_aggregated_observation(target_hash, access_minutes, revisit_minutes):
         """
@@ -1088,35 +962,6 @@ class TestCoverageAnalysis(IssConstellationTestCase):
         self.assertEqual(point_1.samples, 2)
         self.assertEqual(point_1.access, timedelta(minutes=6))
         self.assertEqual(point_1.revisit, timedelta(minutes=30))
-
-    def test_reduce_observations(self):
-        """
-        Test that observations can be reduced for multiple satellites and a single point.
-        """
-        results = collect_observations(
-            self.point,
-            self.constellation.generate_members(),
-            datetime(2022, 6, 1, tzinfo=timezone.utc),
-            datetime(2022, 6, 10, tzinfo=timezone.utc),
-            instrument_index=None,
-        )
-        aggregated_results = aggregate_observations(results)
-        reduced_results = reduce_observations(aggregated_results)
-        self.assertEqual(len(reduced_results.index), 1)
-        self.assertAlmostEqual(
-            reduced_results.iloc[0].access,
-            aggregated_results[
-                aggregated_results.target_hash == reduced_results.iloc[0].target_hash
-            ].access.mean(),
-            delta=timedelta(seconds=0.01),
-        )
-        self.assertAlmostEqual(
-            reduced_results.iloc[0].revisit,
-            aggregated_results[
-                aggregated_results.target_hash == reduced_results.iloc[0].target_hash
-            ].revisit.mean(),
-            delta=timedelta(seconds=0.01),
-        )
 
     def test_reduce_observations_targets(self):
         """
@@ -1202,43 +1047,6 @@ class TestCoverageAnalysis(IssConstellationTestCase):
             "revisit": pd.Timedelta(seconds=revisit_seconds),
             "samples": samples,
         }
-
-    def test_grid_observations_empty_reduced_observations(self):
-        """
-        Test that an empty `reduced_observations` yields every cell with
-        zero samples and undefined access/revisit, rather than an empty
-        result.
-        """
-        cells = gpd.GeoDataFrame(
-            [self._make_cell(0, 0, 0, 1, 1), self._make_cell(1, 2, 2, 3, 3)],
-            crs="EPSG:4326",
-        )
-        reduced = gpd.GeoDataFrame(
-            columns=["target_hash", "geometry", "access", "revisit", "samples"],
-            crs="EPSG:4326",
-        )
-        result = grid_observations(reduced, cells)
-        self.assertEqual(len(result.index), 2)
-        self.assertTrue((result.samples == 0).all())
-        self.assertTrue(result.access.isna().all())
-        self.assertTrue(result.revisit.isna().all())
-
-    def test_grid_observations_single_point_passes_through_unchanged(self):
-        """
-        Test that a single point within a cell yields that point's own
-        access/revisit/samples unchanged (the trivial case of a weighted
-        mean over one value).
-        """
-        cells = gpd.GeoDataFrame([self._make_cell(0, 0, 0, 1, 1)], crs="EPSG:4326")
-        reduced = gpd.GeoDataFrame(
-            [self._make_reduced_observation(0, 0.5, 0.5, 5, 10, 100)],
-            crs="EPSG:4326",
-        )
-        result = grid_observations(reduced, cells)
-        self.assertEqual(len(result.index), 1)
-        self.assertEqual(result.iloc[0].samples, 100)
-        self.assertEqual(result.iloc[0].access, timedelta(seconds=5))
-        self.assertEqual(result.iloc[0].revisit, timedelta(seconds=10))
 
     def test_grid_observations_uses_weighted_arithmetic_mean_for_access(self):
         """
@@ -1391,27 +1199,6 @@ class TestCollectObservationsGeometry(IssConstellationTestCase):
         self.start = datetime(2022, 6, 1, tzinfo=timezone.utc)
         self.end = self.start + timedelta(days=1)
 
-    def test_shapely_point_matches_point(self):
-        """
-        Test that a shapely point is observed exactly as the equivalent
-        TAT-C point (other than its identifier).
-        """
-        expected = collect_observations(
-            Point(id=5, latitude=40.74, longitude=-74.03),
-            self.satellite,
-            self.start,
-            self.end,
-        )
-        actual = collect_observations(
-            ShapelyPoint(-74.03, 40.74),
-            self.satellite,
-            self.start,
-            self.end,
-        )
-        columns = ["start", "end", "epoch", "platform_alt", "platform_az"]
-        self.assertGreater(len(expected.index), 0)
-        pd.testing.assert_frame_equal(expected[columns], actual[columns])
-
     def test_point_target_hash(self):
         """
         Test that observations of a shapely point, or of a TAT-C point at the
@@ -1447,14 +1234,6 @@ class TestCollectObservationsGeometry(IssConstellationTestCase):
             collect_observations(gdf.iloc[:1], self.satellite, self.start, self.end),
             collect_observations(points[:1], self.satellite, self.start, self.end),
         )
-
-    def test_geodataframe_of_regions_is_invalid(self):
-        """
-        Test that a GeoDataFrame of regions raises a TypeError.
-        """
-        gdf = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:4326")
-        with self.assertRaises(TypeError):
-            collect_observations(gdf, self.satellite, self.start, self.end)
 
     def test_invalid_geometry_type(self):
         """

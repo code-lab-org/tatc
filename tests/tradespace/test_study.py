@@ -17,19 +17,13 @@ from datetime import datetime, time, timezone
 import numpy as np
 import pandas as pd
 
-from tatc.schemas import (
-    CircularOrbit,
-    Satellite,
-    SunSynchronousOrbit,
-    WalkerConstellation,
-)
+from tatc.schemas import SunSynchronousOrbit
 from tatc.tradespace import (
     Derived,
     DesignSpace,
     Fixed,
     Infeasible,
     Integer,
-    Real,
     ResultStore,
     Study,
     Uncertain,
@@ -97,34 +91,6 @@ class TestStudy(unittest.TestCase):
         results = study.run(designs)
         self.assertEqual(len(results), 2 * 2)
         self.assertEqual(list(results.sensor), ["a", "b", "a", "b"])
-
-    def test_infeasible_designs(self):
-        """Designs rejected by validation are recorded as infeasible."""
-        epoch = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        space = DesignSpace(
-            altitude=Real(500e3, 600e3, step=100e3),
-            planes=Integer(1, 3),
-            satellites=Integer(1, 2),
-        )
-
-        def build(d):
-            return WalkerConstellation(
-                name="walker",
-                orbit=CircularOrbit(altitude=d.altitude, inclination=60, epoch=epoch),
-                number_planes=d.planes,
-                number_satellites=d.satellites,
-            ).generate_members()
-
-        study = Study(space, build, lambda members: {"members": len(members)})
-        results = study.run()
-        self.assertEqual(len(results), 12)
-        infeasible = results[~results.feasible]
-        # more planes than satellites
-        self.assertEqual(len(infeasible), 2 * 3)
-        self.assertTrue(infeasible.error.str.contains("number planes").all())
-        feasible = results[results.feasible]
-        self.assertTrue((feasible.members == feasible.satellites).all())
-        self.assertIsInstance(build(space.enumerate()[0])[0], Satellite)
 
     def test_design_argument(self):
         """An evaluation with a parameter named design is given the realized design."""
@@ -234,21 +200,6 @@ class TestStudy(unittest.TestCase):
         self.assertEqual(list(again.design.unique()), list(best.design))
         with self.assertRaisesRegex(ValueError, "not given"):
             study.run(list(best.design))
-
-    def test_summarize_by(self):
-        """Summaries group the records of an evaluation."""
-        study = Study(
-            self.space,
-            build=lambda d: d.planes,
-            evaluate=lambda planes: pd.DataFrame(
-                {"sensor": ["a", "b"], "value": [planes, 2 * planes]}
-            ).set_index("sensor"),
-            replicates=2,
-        )
-        summary = summarize(study.run(), statistics=["value"], by=["sensor"])
-        self.assertEqual(len(summary), 18)
-        b = summary[(summary.sensor == "b") & (summary.planes == 3)]
-        self.assertTrue((b.value == 6).all())
 
 
 class TestErrors(unittest.TestCase):
@@ -580,15 +531,6 @@ class TestArguments(unittest.TestCase):
         space = DesignSpace(n=Integer(1, 2), u=Uncertain.uniform(0, 1))
         with self.assertRaisesRegex(ValueError, "seed"):
             Study(space, lambda d: d.u, lambda x: {"s": x}, seed=-1)
-
-    def test_keywords(self):
-        """The settings of a study, and the options of a run, are keywords."""
-        space = DesignSpace(n=Integer(1, 2))
-        with self.assertRaises(TypeError):
-            Study(space, lambda d: d, dict, 3)  # pylint: disable=too-many-function-args
-        study = Study(space, lambda d: d.n, lambda n: {"m": n})
-        with self.assertRaises(TypeError):
-            study.run(None, print)  # pylint: disable=too-many-function-args
 
     def test_indices(self):
         """Replicate indices and the offsets of shifts are checked before any

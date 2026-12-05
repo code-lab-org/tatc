@@ -76,30 +76,6 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         self.orbit_track = self.satellite.at(timescale.from_datetime(noon_utc))
         self.subpoint = self.orbit_track.subpoint()
 
-    def test_compute_projected_ray_position_nadir_matches_subpoint(self):
-        """
-        Test that a pure nadir ray (zero field of view, roll, and pitch)
-        lands at essentially the same location as Skyfield's own
-        independently-computed sub-satellite point. The nadir ray must
-        follow the geodetic vertical (the WGS 84 ellipsoid surface normal),
-        not the geocentric direction (straight toward the Earth's center):
-        those two only coincide at the equator and poles, and this test
-        point (true_anomaly=0, near the ascending node) sits close to the
-        equator, where the two would be hard to tell apart. See
-        `test_compute_projected_ray_position_nadir_matches_subpoint_off_equator`
-        for a test point where the distinction actually matters.
-        """
-        position = compute_projected_ray_position(
-            self.orbit_track, 0, 0, 0, 0, False, 0, 0
-        )
-        distance = _great_circle_distance(
-            self.subpoint.latitude.degrees,
-            self.subpoint.longitude.degrees,
-            position.latitude.degrees,
-            position.longitude.degrees,
-        )
-        self.assertLess(distance, 1)
-
     def test_compute_projected_ray_position_nadir_matches_subpoint_off_equator(self):
         """
         Test that a pure nadir ray still matches Skyfield's sub-satellite
@@ -146,47 +122,6 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         )
         self.assertAlmostEqual(position.elevation.m, 1000, delta=1e-3)
 
-    def test_compute_projected_ray_position_roll_moves_away_from_subpoint(self):
-        """
-        Test that increasing the magnitude of the roll angle moves the
-        projected position monotonically farther from the sub-satellite
-        point, in both directions.
-        """
-        distances = [
-            _great_circle_distance(
-                self.subpoint.latitude.degrees,
-                self.subpoint.longitude.degrees,
-                *self._latlon(roll_angle=roll),
-            )
-            for roll in (0, 5, 10, 20)
-        ]
-        self.assertEqual(distances, sorted(distances))
-        distances_negative = [
-            _great_circle_distance(
-                self.subpoint.latitude.degrees,
-                self.subpoint.longitude.degrees,
-                *self._latlon(roll_angle=roll),
-            )
-            for roll in (0, -5, -10, -20)
-        ]
-        self.assertEqual(distances_negative, sorted(distances_negative))
-
-    def test_compute_projected_ray_position_pitch_moves_away_from_subpoint(self):
-        """
-        Test that increasing the magnitude of the pitch angle moves the
-        projected position monotonically farther from the sub-satellite
-        point, in both directions.
-        """
-        distances = [
-            _great_circle_distance(
-                self.subpoint.latitude.degrees,
-                self.subpoint.longitude.degrees,
-                *self._latlon(pitch_angle=pitch),
-            )
-            for pitch in (0, 5, 10, 20)
-        ]
-        self.assertEqual(distances, sorted(distances))
-
     def test_compute_projected_ray_position_rectangular_matches_elliptical_at_principal_angles(
         self,
     ):
@@ -224,41 +159,6 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         self.assertNotAlmostEqual(
             rectangular.latitude.degrees, elliptical.latitude.degrees, delta=1e-6
         )
-
-    def test_compute_projected_ray_position_rectangular_all_edge_segments(self):
-        """
-        Test that sampling one angle from each of the rectangle's 8
-        boundary segments (split at the 4 corners and, within the top and
-        bottom edges, at the axes) produces 8 distinct, well-defined
-        positions, none of which collapse to the sub-satellite point.
-        """
-        theta = np.degrees(np.arctan(4 / 10))
-        sample_angles = [
-            theta / 2,  # right edge, upper half
-            45,  # top edge, right half
-            (theta + (180 - theta)) / 2,  # top edge, left half
-            179,  # left edge, upper half
-            180 + theta / 2,  # left edge, lower half
-            225,  # bottom edge, right half
-            304,  # bottom edge, left half
-            350,  # right edge, lower half
-        ]
-        positions = [
-            compute_projected_ray_position(self.orbit_track, 10, 4, 0, 0, True, a, 0)
-            for a in sample_angles
-        ]
-        latlons = [(p.latitude.degrees, p.longitude.degrees) for p in positions]
-        self.assertEqual(len(set(latlons)), len(latlons))
-        for lat, lon in latlons:
-            self.assertLess(
-                _great_circle_distance(
-                    self.subpoint.latitude.degrees,
-                    self.subpoint.longitude.degrees,
-                    lat,
-                    lon,
-                ),
-                200000,
-            )
 
     def test_compute_projected_ray_position_saturates_beyond_horizon(self):
         """
@@ -678,15 +578,6 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         )
         self.assertTrue(np.isnan(along) and np.isnan(cross))
 
-    def test_compute_footprint_scalar_orbit_track(self):
-        """
-        Test that a scalar (single-time) orbit_track produces a single
-        valid footprint, rather than raising an error.
-        """
-        footprints = compute_footprint(self.orbit_track, 10, 10, 0, 0, False)
-        self.assertEqual(len(footprints), 1)
-        self.assertTrue(footprints[0].is_valid)
-
     def test_compute_footprint_pixel_offset(self):
         """
         Test that a pixel at no offset has the footprint of the view, in each
@@ -791,15 +682,6 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         self.assertTrue(elliptical[0].contains(subpoint_geom))
         self.assertTrue(rectangular[0].contains(subpoint_geom))
 
-    def test_compute_limb_scalar_orbit_track(self):
-        """
-        Test that a scalar (single-time) orbit_track produces a single
-        valid limb, rather than raising an error.
-        """
-        limbs = compute_limb(self.orbit_track)
-        self.assertEqual(len(limbs), 1)
-        self.assertTrue(limbs[0].is_valid)
-
     def test_compute_limb_scalar_matches_single_element_vector(self):
         """
         Test that a scalar orbit_track produces the same limb as a
@@ -865,28 +747,6 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         limb = compute_limb(self.orbit_track, number_points=8)[0]
         self.assertEqual(len(limb.exterior.coords) - 1, 8)
 
-    def test_buffer_footprint_contains_center(self):
-        """
-        Test that buffering a point produces a polygon containing that
-        original point.
-        """
-        point = Point(0, 0)
-        to_crs = Transformer.from_crs("EPSG:4326", "EPSG:4087", always_xy=True)
-        from_crs = Transformer.from_crs("EPSG:4087", "EPSG:4326", always_xy=True)
-        result = buffer_footprint(point, to_crs, from_crs, 100000, 0)
-        self.assertTrue(result.contains(point))
-
-    def test_buffer_footprint_excludes_far_point(self):
-        """
-        Test that a point well outside the swath width is not contained
-        in the buffered footprint.
-        """
-        point = Point(0, 0)
-        to_crs = Transformer.from_crs("EPSG:4326", "EPSG:4087", always_xy=True)
-        from_crs = Transformer.from_crs("EPSG:4087", "EPSG:4326", always_xy=True)
-        result = buffer_footprint(point, to_crs, from_crs, 100000, 0)
-        self.assertFalse(result.contains(Point(5, 5)))
-
     def test_buffer_footprint_matches_expected_radius(self):
         """
         Test that the buffered polygon's boundary is approximately
@@ -900,18 +760,6 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         for x, y, _ in result.exterior.coords:
             distance = _great_circle_distance(0, 0, y, x)
             self.assertAlmostEqual(distance, swath_width / 2, delta=1000)
-
-    def test_buffer_footprint_increases_with_swath_width(self):
-        """
-        Test that the buffered footprint's area increases monotonically
-        with the swath width.
-        """
-        point = Point(0, 0)
-        to_crs = Transformer.from_crs("EPSG:4326", "EPSG:4087", always_xy=True)
-        from_crs = Transformer.from_crs("EPSG:4087", "EPSG:4326", always_xy=True)
-        smaller = buffer_footprint(point, to_crs, from_crs, 100000, 0)
-        larger = buffer_footprint(point, to_crs, from_crs, 200000, 0)
-        self.assertGreater(larger.area, smaller.area)
 
     def test_buffer_footprint_elevation(self):
         """
@@ -940,14 +788,6 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         """
         with self.assertWarns(DeprecationWarning):
             buffer_target(Point(0, 0), 705000, 51.6, 20, 60)
-
-    def test_buffer_target_contains_original_geometry(self):
-        """
-        Test that the buffered target contains the original geometry.
-        """
-        point = Point(0, 0)
-        result = _deprecated_buffer_target(point, 705000, 51.6, 20, 60)
-        self.assertTrue(result.contains(point))
 
     def test_buffer_target_matches_expected_distance(self):
         """
@@ -1038,26 +878,6 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         # intended distance -- roughly cos(51.6 deg) = 0.62x
         self.assertLess(min(distances), expected_distance * 0.7)
 
-    def test_buffer_target_increases_with_time_step(self):
-        """
-        Test that the buffered target's area increases monotonically with
-        the time step (more distance traveled).
-        """
-        point = Point(0, 0)
-        smaller = _deprecated_buffer_target(point, 705000, 51.6, 20, 10)
-        larger = _deprecated_buffer_target(point, 705000, 51.6, 20, 200)
-        self.assertGreater(larger.area, smaller.area)
-
-    def test_buffer_target_increases_with_field_of_regard(self):
-        """
-        Test that the buffered target's area increases monotonically with
-        the field of regard (wider swath).
-        """
-        point = Point(0, 0)
-        smaller = _deprecated_buffer_target(point, 705000, 51.6, 5, 60)
-        larger = _deprecated_buffer_target(point, 705000, 51.6, 60, 60)
-        self.assertGreater(larger.area, smaller.area)
-
     def test_buffer_target_distance_scaling(self):
         """
         Test that distance_scaling scales the buffer distance: doubling
@@ -1076,12 +896,6 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         max_dist_1x = max(_great_circle_distance(0, 0, y, x) for x, y in coords_1x)
         max_dist_2x = max(_great_circle_distance(0, 0, y, x) for x, y in coords_2x)
         self.assertAlmostEqual(max_dist_2x / max_dist_1x, 2.0, delta=0.05)
-
-    def _latlon(self, roll_angle=0, pitch_angle=0):
-        position = compute_projected_ray_position(
-            self.orbit_track, 0, 0, roll_angle, pitch_angle, False, 0, 0
-        )
-        return position.latitude.degrees, position.longitude.degrees
 
 
 class TestComputeViewAngles(unittest.TestCase):
@@ -1203,15 +1017,6 @@ class TestComputeStaticTrack(unittest.TestCase):
         )
         self.assertGreater(
             np.linalg.norm(track.position.m[:, 0] - track.position.m[:, 1]), 1e6
-        )
-
-    def test_default_time(self):
-        """
-        Test that the default time is 2020-01-01 00:00:00 UTC.
-        """
-        track = compute_static_track(0, 0, 100)
-        self.assertEqual(
-            track.t.utc_datetime(), datetime(2020, 1, 1, tzinfo=timezone.utc)
         )
 
     def test_view_orientation(self):

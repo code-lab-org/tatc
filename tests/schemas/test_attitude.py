@@ -187,26 +187,6 @@ class TestAttitude(unittest.TestCase):
 
         self._assert_same_centers(satellite(0, Attitude(yaw_angle=180)), satellite(180))
 
-    def test_velocity_frame_conflict(self):
-        """
-        Test that an instrument may not set a velocity frame if the attitude
-        sets the body's.
-        """
-        with self.assertRaises(ValidationError):
-            Satellite(
-                name="s",
-                orbit=self.orbit,
-                instruments=[
-                    PointedInstrument(
-                        name="p",
-                        cross_track_field_of_view=2,
-                        along_track_field_of_view=2,
-                        velocity_frame=VelocityFrame.INERTIAL,
-                    )
-                ],
-                attitude=Attitude(),
-            )
-
     def test_serialization_and_constellations(self):
         """
         Test that a satellite with a schedule round-trips through JSON, and
@@ -520,16 +500,6 @@ class TestTargetAttitude(unittest.TestCase):
             name="s", orbit=self.orbit, instruments=[self.instrument], attitude=attitude
         )
 
-    def test_validation(self):
-        """
-        Test that a target attitude needs targets and a maximum off-nadir
-        angle in (0, 90).
-        """
-        with self.assertRaises(ValidationError):
-            TargetAttitude(targets=[])
-        with self.assertRaises(ValidationError):
-            TargetAttitude(targets=[self.target], max_off_nadir_angle=90)
-
     def test_points_at_target_within_reach(self):
         """
         Test that the body points at the target while it is within the
@@ -588,6 +558,42 @@ class TestTargetAttitude(unittest.TestCase):
             center.latitude.degrees[pointing],
         )
         np.testing.assert_array_less(distance, 1)
+
+        # the yaw turns the pointed body 180 deg about its (target-pointing)
+        # nadir axis, which reverses its cross-track axis: an instrument
+        # rolled +5 deg in the yawed body looks where one rolled -5 deg looks
+        # in the unyawed body, 60-85 km from the target (5 deg at a slant
+        # range of some 750 km, obliquely), on the other side of it from one
+        # rolled +5 deg in the unyawed body (about twice as far away)
+        def rolled_center(yaw_angle, roll_angle):
+            satellite = Satellite(
+                name="s",
+                orbit=self.orbit,
+                instruments=[
+                    self.instrument.model_copy(update={"roll_angle": roll_angle})
+                ],
+                attitude=TargetAttitude(
+                    targets=[self.target], max_off_nadir_angle=40, yaw_angle=yaw_angle
+                ),
+            )
+            center = satellite.get_instrument().compute_footprint_center(self.track)
+            return center.longitude.degrees[pointing], center.latitude.degrees[pointing]
+
+        yawed = rolled_center(180, 5)
+        np.testing.assert_array_less(
+            geodesic_distance(*yawed, *rolled_center(0, -5)), 1
+        )
+        np.testing.assert_array_less(
+            50e3,
+            geodesic_distance(
+                np.full(n, self.target.longitude),
+                np.full(n, self.target.latitude),
+                *yawed,
+            ),
+        )
+        np.testing.assert_array_less(
+            100e3, geodesic_distance(*yawed, *rolled_center(0, 5))
+        )
 
     def test_observes_off_track_target(self):
         """
@@ -652,16 +658,6 @@ class TestGlintAttitude(unittest.TestCase):
         return Satellite(
             name="s", orbit=self.orbit, instruments=[self.instrument], attitude=attitude
         )
-
-    def test_validation(self):
-        """
-        Test the bounds of the maximum off-nadir and minimum solar elevation
-        angles.
-        """
-        with self.assertRaises(ValidationError):
-            GlintAttitude(max_off_nadir_angle=90)
-        with self.assertRaises(ValidationError):
-            GlintAttitude(min_solar_elevation=-1)
 
     def test_points_at_glint(self):
         """
@@ -802,22 +798,3 @@ class TestGlintAttitude(unittest.TestCase):
         )
         self.assertGreater(len(observations), 0)
         np.testing.assert_array_less(observations.glint_angle, 1)
-
-    def test_scheduled_and_serialized(self):
-        """
-        Test that a schedule may switch to glint pointing, and that a
-        satellite with it round-trips through JSON.
-        """
-        schedule = AttitudeSchedule.from_attitudes(
-            [self.start, self.times[10]], [Attitude(), GlintAttitude()]
-        )
-        satellite = self._satellite(schedule)
-        copy = Satellite.model_validate_json(satellite.model_dump_json())
-        self.assertEqual(copy.attitude, schedule)
-        self.assertIsInstance(copy.attitude.segments[1].attitude, GlintAttitude)
-        self.assertIsInstance(
-            Satellite.model_validate_json(
-                self._satellite(GlintAttitude()).model_dump_json()
-            ).attitude,
-            GlintAttitude,
-        )

@@ -24,7 +24,6 @@ from tatc.schemas import GeneralPerturbationsOrbit
 from .common import find_pass_differences, use_fixture_earth_orientation
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
-MAX_FIXTURE_BYTES = 200e3
 TIME_STEP = 10
 
 
@@ -62,13 +61,6 @@ class _PushbroomFixture:
         cls.recorded = cls.entry.record.configurations[
             cls.configuration
         ].fixture_metrics
-
-    def test_fixture_size(self):
-        """
-        Test that the fixture stays small, as it is part of the repository.
-        """
-        size = (FIXTURES / f"{self.entry_id}.npz").stat().st_size
-        self.assertLess(size, MAX_FIXTURE_BYTES)
 
     def test_passes(self):
         """

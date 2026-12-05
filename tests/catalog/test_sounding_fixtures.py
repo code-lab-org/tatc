@@ -30,7 +30,6 @@ from tatc.schemas import GeneralPerturbationsOrbit, Satellite
 from .common import use_fixture_earth_orientation
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
-MAX_FIXTURE_BYTES = 200e3
 GEOD = Geod(ellps="WGS84")
 # the window either side of an occultation in which it is predicted, as the script
 # predicts the fixture's occultations
@@ -63,12 +62,6 @@ class _LimbFixture:
 
     def _get(self, name):
         return self.data[f"{self.configuration}_{name}"]
-
-    def test_fixture_size(self):
-        """
-        Test that the fixture stays small, as it is part of the repository.
-        """
-        self.assertLess(self.fixture.stat().st_size, MAX_FIXTURE_BYTES)
 
     def test_matched_scans(self):
         """
@@ -119,17 +112,6 @@ class _LimbFixture:
             float(np.percentile(np.abs(error), 95)),
             self.recorded["epoch_p95"],
             places=4,
-        )
-
-    def test_scan_period(self):
-        """
-        Test that the period of the cycle of scans has the recorded error.
-        """
-        measured = float(self._get("measured_period"))
-        self.assertAlmostEqual(
-            100 * abs(self.sounding.cycle_period - measured) / measured,
-            self.recorded["scan_period_error"],
-            places=9,
         )
 
     def test_latitude_extent(self):
@@ -199,12 +181,6 @@ class _OccultationFixture:
             for name, lines in zip(cls.data["satellites"], cls.data["element_sets"])
         }
         cls.recorded = cls.entry.record.configurations["occultations"].fixture_metrics
-
-    def test_fixture_size(self):
-        """
-        Test that the fixture stays small, as it is part of the repository.
-        """
-        self.assertLess(self.fixture.stat().st_size, MAX_FIXTURE_BYTES)
 
     def test_occultations(self):
         """

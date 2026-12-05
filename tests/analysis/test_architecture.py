@@ -7,9 +7,13 @@ Unit tests for the evaluation of architectures.
 import unittest
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import pandas as pd
+from pyproj import Geod
 from shapely.geometry import Point as ShapelyPoint
 from shapely.geometry import box
+from skyfield.api import wgs84
+from skyfield.framelib import itrs
 
 from tatc.analysis import (
     collect_downlinks,
@@ -23,6 +27,7 @@ from tatc.analysis import (
     compute_latencies,
     evaluate_architecture,
 )
+from tatc.constants import timescale
 from tatc.generation import generate_points_fibonacci_lattice
 from tatc.schemas import (
     ActiveWindow,
@@ -76,6 +81,38 @@ def _sorted(frame):
     return frame.sort_values(columns).reset_index(drop=True)
 
 
+def _in_field_of_regard(satellite, times, longitudes, latitudes, half_angle):
+    """
+    Whether each target (on the WGS 84 ellipsoid) is above the horizon and
+    within an angle of a satellite's geodetic nadir at each time: an array
+    with one row per target and one column per time.
+    """
+    track = satellite.get_track(timescale.from_datetimes(list(times)))
+    position = track.frame_xyz(itrs).m
+    sub = wgs84.geographic_position_of(track)
+    lat, lon = np.radians(sub.latitude.degrees), np.radians(sub.longitude.degrees)
+    nadir = -np.array(
+        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]
+    )
+    target = wgs84.latlon(np.asarray(latitudes), np.asarray(longitudes))
+    xyz = target.itrs_xyz.m
+    lat, lon = np.radians(target.latitude.degrees), np.radians(target.longitude.degrees)
+    up = np.array([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
+    view = xyz[:, :, np.newaxis] - position[:, np.newaxis, :]
+    view /= np.linalg.norm(view, axis=0)
+    off_nadir = np.degrees(
+        np.arccos(np.clip(np.sum(view * nadir[:, np.newaxis, :], axis=0), -1, 1))
+    )
+    above = np.sum(-view * up[:, :, np.newaxis], axis=0) > 0
+    return (off_nadir <= half_angle) & above
+
+
+def _windows(visible, times):
+    """The first and last times of each run of times at which visible."""
+    edges = np.flatnonzero(np.diff(np.r_[0, np.asarray(visible, dtype=int), 0]))
+    return [(times[a], times[b - 1]) for a, b in zip(edges[::2], edges[1::2])]
+
+
 class TestPlatformObservations(unittest.TestCase):
     """Tests the observations of one platform of any kind."""
 
@@ -93,6 +130,14 @@ class TestPlatformObservations(unittest.TestCase):
         )
 
     def test_satellite_regions(self):
+        """
+        Tests that the observations of points and a region are those of
+        each, with the windows of each target found independently: the runs
+        of 5 s samples of the orbit at which a target (or, for the region,
+        any of points along its edges and on a 2 degree grid inside it) lies
+        above the horizon within 45 degrees of geodetic nadir (half the
+        field of regard).
+        """
         region = box(-20, -20, 20, 20)
         targets = [*self.points.geometry[:5], region]
         observed = collect_platform_observations(targets, self.satellite, START, END)
@@ -102,6 +147,56 @@ class TestPlatformObservations(unittest.TestCase):
         )
         self.assertEqual(len(observed), len(regions) + len(points))
         self.assertTrue(observed["start"].is_monotonic_increasing)
+        times = list(pd.date_range(START, END, freq=timedelta(seconds=5)))
+        point_targets = list(self.points.geometry[:5])
+        visible = _in_field_of_regard(
+            self.satellite,
+            times,
+            [p.x for p in point_targets],
+            [p.y for p in point_targets],
+            half_angle=45,
+        )
+        expected = {
+            (p.x, p.y): _windows(v, times) for p, v in zip(point_targets, visible)
+        }
+        # the region: points along its edges and on a grid inside it
+        edge = np.linspace(-20, 20, 161)
+        side = np.full(161, 20.0)
+        grid_x, grid_y = np.meshgrid(np.arange(-20, 21, 2.0), np.arange(-20, 21, 2.0))
+        expected["region"] = _windows(
+            _in_field_of_regard(
+                self.satellite,
+                times,
+                np.r_[edge, edge, -side, side, grid_x.ravel()],
+                np.r_[-side, side, edge, edge, grid_y.ravel()],
+                half_angle=45,
+            ).any(axis=0),
+            times,
+        )
+        # (the southernmost point is not in view over the period)
+        self.assertEqual(expected[(point_targets[0].x, point_targets[0].y)], [])
+        self.assertEqual(len(expected["region"]), 3)
+        is_point = (observed.geometry.geom_type == "Point").to_numpy()
+        actual = {
+            (p.x, p.y): [
+                (row.start, row.end)
+                for row in observed[is_point].itertuples()
+                if (row.geometry.x, row.geometry.y) == (p.x, p.y)
+            ]
+            for p in point_targets
+        }
+        actual["region"] = [
+            (row.start, row.end) for row in observed[~is_point].itertuples()
+        ]
+        for target, windows in expected.items():
+            with self.subTest(target=target):
+                self.assertEqual(len(actual[target]), len(windows))
+                for (start, end), (first, last) in zip(actual[target], windows):
+                    self.assertLess(abs(start - first), timedelta(seconds=10))
+                    self.assertLess(abs(end - last), timedelta(seconds=10))
+        # the observed parts of the region lie within it
+        self.assertTrue(observed[~is_point].geometry.within(region.buffer(1e-9)).all())
+        self.assertTrue((observed["satellite"] == "s").all())
 
     def test_fixed_platform(self):
         tower = SurfacePlatform(
@@ -137,6 +232,13 @@ class TestPlatformObservations(unittest.TestCase):
         self.assertEqual(list(observed["radar_station"]), ["r"])
 
     def test_aircraft(self):
+        """
+        Tests that an aircraft flying over a point observes it from the first
+        to the last of its samples within the footprint's radius of the point
+        (8 km x tan(30 deg), about 4.6 km, for a 60 degree field of regard at
+        8 km), where the aircraft flies 150 m/s from its first waypoint, and
+        the point lies a geodesic distance (from pyproj) along its path.
+        """
         trajectory = Trajectory.from_waypoints(
             [(-110, 35), (-109, 35)],
             START + HOUR,
@@ -152,6 +254,29 @@ class TestPlatformObservations(unittest.TestCase):
         point = ShapelyPoint(-109.5, 35)
         observed = collect_platform_observations([point], aircraft, START, END)
         self.assertEqual(len(observed), 1)
+        radius = 8000 * np.tan(np.radians(30))
+        distance = Geod(ellps="WGS84").inv(-110, 35, -109.5, 35)[2]
+        overhead = START + HOUR + timedelta(seconds=distance / 150)
+
+        def in_view(times):
+            return [
+                t
+                for t in times
+                if abs((t - (START + HOUR)).total_seconds() * 150 - distance) < radius
+            ]
+
+        # (10 s samples of the trajectory, from its start)
+        sampled = in_view([START + HOUR + timedelta(seconds=10 * k) for k in range(60)])
+        self.assertEqual(len(sampled), 6)
+        row = observed.iloc[0]
+        self.assertEqual(row["aircraft"], "a")
+        self.assertEqual(row["instrument"], "i")
+        self.assertEqual((row.geometry.x, row.geometry.y), (point.x, point.y))
+        self.assertEqual(row["start"], pd.Timestamp(sampled[0]))
+        self.assertEqual(row["end"], pd.Timestamp(sampled[-1]))
+        self.assertLessEqual(abs(row["epoch"] - overhead), timedelta(seconds=5))
+        # nearly overhead at the epoch
+        self.assertGreater(row["platform_alt"], 88)
         # (outside the period, none)
         self.assertEqual(
             len(
@@ -166,6 +291,11 @@ class TestPlatformObservations(unittest.TestCase):
             [point], aircraft, START, END, time_step=timedelta(seconds=30)
         )
         self.assertEqual(len(stepped), 1)
+        # (30 s steps from the start of the period)
+        steps = in_view(list(pd.date_range(START, END, freq=timedelta(seconds=30))))
+        self.assertEqual(len(steps), 2)
+        self.assertEqual(stepped["start"].iloc[0], steps[0])
+        self.assertEqual(stepped["end"].iloc[0], steps[-1])
 
     def test_invalid(self):
         with self.assertRaises(TypeError):

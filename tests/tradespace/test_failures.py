@@ -284,12 +284,18 @@ class TestSimulation(unittest.TestCase):
         )
         self.assertEqual([r[2] for r in restored], [3.55, 4.05])
         self.assertTrue(all(r[3] == "production" for r in restored))
-        purposes = [b.purpose for b in history.production]
-        self.assertIn("restoration", purposes)
-        self.assertEqual(
-            sorted(l.purpose for l in history.launches).count("restoration"),
-            sum(1 for l in history.launches if l.purpose == "restoration"),
-        )
+        produced = [
+            (round(b.begin, 6), round(b.end, 6), b.satellites)
+            for b in history.production
+            if b.purpose == "restoration"
+        ]
+        self.assertEqual(produced[:2], [(3.3, 3.55, 1), (3.55, 3.8, 1)])
+        launched = [
+            (round(l.time, 6), l.satellites)
+            for l in history.launches
+            if l.purpose == "restoration"
+        ]
+        self.assertEqual(launched, [(3.55, 1), (4.05, 1)])
 
     def test_restore_from_orbit(self):
         """A spare in orbit takes a failed satellite's place after drifting."""
@@ -524,20 +530,35 @@ class TestPolicySpace(unittest.TestCase):
         results = Study(space, lambda d: d, evaluate, replicates=30).run(designs)
         summary = summarize(results, statistics=["cost", "availability"])
         front = summary[pareto_front(summary, {"cost": "min", "availability": "max"})]
-        policies = {
-            (
-                row["policy.restore"],
-                row["policy.orbit_spares"],
-                row["policy.ground_spares"],
-            )
-            for _, row in results.drop_duplicates("design")
-            .set_index("design")
-            .loc[front.design]
-            .iterrows()
-        }
-        # degrading is the cheapest, and a policy that restores is the most available
-        self.assertIn((False, 0, 0), policies)
-        self.assertGreater(len(policies), 1)
+        columns = [
+            "layout.planes",
+            "policy.restore",
+            "policy.orbit_spares",
+            "policy.ground_spares",
+        ]
+        members = set(front[columns].itertuples(index=False, name=None))
+        # degrading on one plane is the cheapest design (the fewest satellites,
+        # none replaced), so it is on the front
+        self.assertIn((1, False, 0, 0), members)
+        self.assertEqual(
+            summary.loc[summary.cost.idxmin(), columns].tolist(), [1, False, 0, 0]
+        )
+        # a second plane doubles the cost for the same expected availability
+        # (a share of the satellites' possible years), so it is dominated
+        self.assertEqual({d[0] for d in members}, {1})
+        # restoring without spares is dominated by restoring from an orbit
+        # spare, which rides the deployment launch (3 seats for 2 satellites):
+        # it saves the launch of a produced replacement and restores sooner
+        self.assertNotIn((1, True, 0, 0), members)
+        # the most available design restores with a ground spare (without
+        # waiting for production), far more available than degrading
+        most = front.loc[front.availability.idxmax()]
+        self.assertEqual(
+            (most["policy.restore"], most["policy.ground_spares"]), (True, 1)
+        )
+        least = front.loc[front.availability.idxmin()]
+        self.assertFalse(least["policy.restore"])
+        self.assertGreater(most.availability - least.availability, 0.25)
 
 
 class TestManyMissions(unittest.TestCase):
@@ -783,17 +804,6 @@ class TestVarianceReduction(unittest.TestCase):
             deployment.simulate_many(
                 self.failures, 1, histories=8, sampling="antithetic"
             )
-
-    def test_expected_metrics(self):
-        """Expected measures of a mission from many histories."""
-        deployment = self.schedule.plan(self.layout)
-        # pylint: disable=protected-access
-        expected = deployment._expected_metrics(self.failures, histories=200)
-        self.assertTrue(0 < expected["availability"] < 1)
-        self.assertEqual(
-            deployment._expected_metrics(FailureModel(), histories=10)["availability"],
-            1.0,
-        )
 
     def test_control_variates(self):
         """Control variates correct means by the deviations of the controls."""

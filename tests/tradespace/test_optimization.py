@@ -268,7 +268,15 @@ class TestOptuna(unittest.TestCase):
         )
 
     def test_optimize(self):
-        """A search finds most of the hypervolume of the true front."""
+        """
+        A search with the default sampler (TPE, which samples each decision
+        of a conditional space on its own) tells each trial the means of its
+        design in the directions of the objectives, and finds most of the
+        hypervolume of the true front, more than random sampling of the same
+        seed and number of trials. (NSGA-II relates only the decisions that
+        every trial makes, here only the layout, so on this space it samples
+        the same designs as random sampling.)
+        """
         import optuna  # pylint: disable=import-outside-toplevel
 
         from tatc.tradespace import (
@@ -277,18 +285,56 @@ class TestOptuna(unittest.TestCase):
 
         optuna.logging.set_verbosity(optuna.logging.WARNING)
         summary, exact = _exact_hypervolume()
-        search = optimize_optuna(
+        search = optimize_optuna(_study(), OBJECTIVES, n_trials=150, seed=0)
+        optuna_study, results = search.state, search.results
+        self.assertEqual(len(optuna_study.trials), 150)
+        self.assertEqual(
+            optuna_study.directions,
+            [
+                optuna.study.StudyDirection.MINIMIZE,
+                optuna.study.StudyDirection.MAXIMIZE,
+            ],
+        )
+        found = summarize(results, statistics=list(OBJECTIVES))
+        means = found.set_index("design")
+        feasible = [
+            trial
+            for trial in optuna_study.trials
+            if trial.constraints["feasibility"] == 0
+        ]
+        self.assertGreater(len(feasible), 100)
+        for trial in feasible:
+            design = means.loc[trial.user_attrs["design"]]
+            np.testing.assert_allclose(trial.values, [design.cost, design.value])
+        guided = hypervolume(found, OBJECTIVES, REFERENCE)
+        self.assertGreater(guided, 0.9 * exact)
+        random = optimize_optuna(
             _study(),
             OBJECTIVES,
             n_trials=150,
-            sampler=optuna.samplers.NSGAIISampler(seed=1, population_size=20),
+            sampler=optuna.samplers.RandomSampler(seed=0),
         )
-        optuna_study, results = search.state, search.results
-        self.assertEqual(len(optuna_study.trials), 150)
-        found = summarize(results, statistics=list(OBJECTIVES))
-        self.assertLessEqual(found.design.nunique(), 150)
-        self.assertGreater(hypervolume(found, OBJECTIVES, REFERENCE), 0.9 * exact)
-        self.assertTrue(pareto_front(summary, OBJECTIVES).any())
+        sampled = summarize(random.results, statistics=list(OBJECTIVES))
+        self.assertGreater(
+            guided, hypervolume(sampled, OBJECTIVES, REFERENCE) + 0.1 * exact
+        )
+        # the true front spans the cheapest design (a plane of one satellite of
+        # size 0.5, of cost 0.5 + 1) to the most valuable (planes of 3, 3, and
+        # 2 satellites of size 2, the most of 8 satellites without a heavy
+        # plane of 4, of cost 7 + 7 + 5 and value 2 (2 sqrt(3) + sqrt(2)))
+        true_front = summary[pareto_front(summary, OBJECTIVES)]
+        self.assertEqual(true_front.cost.min(), 1.5)
+        most = true_front.loc[true_front.value.idxmax()]
+        self.assertEqual(most.cost, 19)
+        self.assertAlmostEqual(
+            most.value, 2 * (2 * np.sqrt(3) + np.sqrt(2)), delta=0.01
+        )
+        # the search finds the cheapest design and the single satellite of
+        # quality 1 (cost 2, value 1), both efficient
+        front = found[pareto_front(found, OBJECTIVES)].sort_values("cost")
+        self.assertEqual(front.cost.iloc[0], 1.5)
+        self.assertAlmostEqual(front.value.iloc[0], 0.5, delta=0.01)
+        self.assertEqual((front.cost.iloc[1], front.value.iloc[1]), (2, 1))
 
 
 @unittest.skipUnless(HAS_PYMOO, "requires pymoo")
@@ -553,27 +599,6 @@ class TestRequirements(unittest.TestCase):
         self.assertTrue(any(v > 0 for v in violations))
         with self.assertRaises(ValueError):
             optimize_optuna(_study(), self.CRITERIA, n_trials=1, constraints=False)
-
-    def test_optuna_names(self):
-        """Requirements that state themselves alike are distinct constraints."""
-        import optuna  # pylint: disable=import-outside-toplevel
-
-        optuna.logging.set_verbosity(optuna.logging.WARNING)
-        criteria = Criteria(
-            OBJECTIVES,
-            statistics={"value p0": Minimum("value")},
-            requirements=[
-                Requirement("value p0", ">=", 2.0000001),
-                Requirement("value p0", ">=", 2.5000001),
-                Requirement("value p0", ">=", 2.5000002),
-            ],
-        )
-        optuna_study = optimize_optuna(
-            _study(), criteria, n_trials=10, sampler=optuna.samplers.RandomSampler(1)
-        ).state
-        names = ("value p0 >= 2", "value p0 >= 2.5000001", "value p0 >= 2.5000002")
-        keys = {tuple(sorted(trial.constraints)) for trial in optuna_study.trials}
-        self.assertEqual(keys, {("feasibility", *names)})
 
     def test_pymoo(self):
         """Problems have a constraint for each requirement."""

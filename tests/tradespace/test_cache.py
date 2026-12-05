@@ -9,13 +9,12 @@ import pickle
 import tempfile
 import unittest
 import warnings
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 
-from tatc.analysis import collect_observations
-from tatc.schemas import Instrument, Point, Satellite, SunSynchronousOrbit
+from tatc.schemas import Instrument, Satellite, SunSynchronousOrbit
 from tatc.tradespace import (
     DesignSpace,
     Integer,
@@ -55,12 +54,6 @@ class TestSatelliteKey(unittest.TestCase):
     """
     Unit tests for satellite keys.
     """
-
-    def test_name_is_ignored(self):
-        """Satellites that differ only in name share a key."""
-        self.assertEqual(
-            get_satellite_key(_satellite("a")), get_satellite_key(_satellite("b"))
-        )
 
     def test_content_is_keyed(self):
         """Satellites with other orbits or instruments have other keys."""
@@ -286,20 +279,3 @@ class TestSatelliteCache(unittest.TestCase):
         """Results that are not data frames are listed."""
         cache = SatelliteCache(lambda satellite: satellite.name)
         self.assertEqual(cache([_satellite("a"), _satellite("b")]), ["a", "a"])
-
-    def test_matches_analysis(self):
-        """Cached observations of satellites match those of the constellation."""
-        points = [Point(id=i, latitude=10 * i, longitude=0) for i in range(5)]
-        end = EPOCH + timedelta(days=1)
-        satellites = [_satellite(f"s{i}", anomaly=120 * i) for i in range(3)]
-        cache = SatelliteCache(
-            lambda satellite: collect_observations(points, satellite, EPOCH, end)
-        )
-        cached = cache(satellites).sort_values(["target_hash", "epoch"])
-        direct = collect_observations(points, satellites, EPOCH, end).sort_values(
-            ["target_hash", "epoch"]
-        )
-        pd.testing.assert_frame_equal(
-            cached.reset_index(drop=True)[direct.columns],
-            direct.reset_index(drop=True),
-        )

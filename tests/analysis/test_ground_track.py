@@ -9,8 +9,10 @@ from datetime import datetime, timedelta, timezone
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
 from shapely.geometry import MultiPolygon, Point as ShapelyPoint, Polygon, box
-from skyfield.api import wgs84
+from skyfield.api import EarthSatellite, wgs84
+from skyfield.framelib import itrs
 
 from tatc.analysis import (
     collect_ground_pixels,
@@ -18,18 +20,48 @@ from tatc.analysis import (
     collect_orbit_track,
     compute_ground_track,
 )
+from tatc.constants import EARTH_MEAN_RADIUS, de421, timescale
 from tatc.schemas import (
     GeneralPerturbationsOrbit,
-    GroundStation,
     Instrument,
-    Point,
     PointedInstrument,
     Satellite,
 )
 from tatc.utils.geometry import geodesic_distance, split_polygon
 from tatc.utils.observation import field_of_regard_to_swath_width
 
-from .common import IssConstellationTestCase
+from .common import ISS_TLE, IssConstellationTestCase
+
+
+def _local_altaz(vector, latitude, longitude):
+    """
+    The altitude and azimuth (degrees) of Earth-fixed vectors (meters, one
+    column each) in the local east, north, and up axes of the WGS 84
+    ellipsoid at geodetic latitudes and longitudes (radians).
+    """
+    up = np.array(
+        [
+            np.cos(latitude) * np.cos(longitude),
+            np.cos(latitude) * np.sin(longitude),
+            np.sin(latitude),
+        ]
+    )
+    east = np.array([-np.sin(longitude), np.cos(longitude), np.zeros_like(longitude)])
+    north = np.cross(up, east, axis=0)
+    unit = vector / np.linalg.norm(vector, axis=0)
+    altitude = np.degrees(np.arcsin(np.sum(up * unit, axis=0)))
+    azimuth = np.degrees(
+        np.arctan2(np.sum(east * unit, axis=0), np.sum(north * unit, axis=0))
+    )
+    return altitude, azimuth % 360
+
+
+def _local_direction(altitude, azimuth):
+    """The east, north, and up components of directions (degrees)."""
+    alt, az = np.radians(altitude), np.radians(azimuth)
+    return np.column_stack(
+        [np.cos(alt) * np.sin(az), np.cos(alt) * np.cos(az), np.sin(alt)]
+    )
 
 
 class TestGroundTrackAnalysis(IssConstellationTestCase):
@@ -37,49 +69,12 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
     Unit tests for the ground track analysis functions.
     """
 
-    def setUp(self):
-        super().setUp()
-        self.point = Point(id=0, latitude=0, longitude=0, min_elevation_angle=10)
-        self.station = GroundStation(
-            name="Station 1", latitude=0, longitude=180, min_elevation_angle=10
-        )
-
-    def test_collect_ground_track(self):
-        """
-        Test that ground track collection works for a single satellite and a list of times.
-        """
-        collect_ground_track(
-            self.satellite,
-            times=[
-                datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
-                for i in range(10)
-            ],
-        )
-
     def test_collect_ground_track_empty(self):
         """
         Test that ground track collection returns an empty DataFrame when
         no times are provided.
         """
-        collect_ground_track(
-            self.satellite,
-            [],
-        )
-
-    def test_collect_ground_track_with_mask(self):
-        """
-        Test that ground track collection works for a single satellite, a list
-        of times, and a mask.
-        """
-        mask = Polygon([[-90, 45], [-90, 45], [90, 45], [90, -45], [-90, -45]])
-        collect_ground_track(
-            self.satellite,
-            [
-                datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=5 * i)
-                for i in range(10)
-            ],
-            mask=mask,
-        )
+        self.assertTrue(collect_ground_track(self.satellite, []).empty)
 
     def test_collect_ground_track_returns_one_row_per_time(self):
         """
@@ -198,19 +193,36 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
 
     def test_collect_ground_track_solar_altaz_valid_range(self):
         """
-        Test that the solar altitude/azimuth angles fall within their valid
-        ranges.
+        Test that the solar altitude/azimuth angles, over an orbit (in day and
+        night), are those of the sun seen from the footprint center of the
+        nadir-pointing instrument: the sub-satellite point (from an
+        independent SGP4 propagation of the TLE), with the sun's direction
+        (from the DE421 ephemeris) resolved into the local east, north, and
+        up axes of the WGS 84 ellipsoid. The tolerances allow for the
+        aberration and light time that the geometric direction omits.
         """
         times = [
             datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
-            for i in range(10)
+            for i in range(0, 100, 5)
         ]
         results = collect_ground_track(self.satellite, times, solar_altaz=True)
-        for solar_alt, solar_az in zip(results.solar_alt, results.solar_az):
-            self.assertGreaterEqual(solar_alt, -90.0)
-            self.assertLessEqual(solar_alt, 90.0)
-            self.assertGreaterEqual(solar_az, 0.0)
-            self.assertLess(solar_az, 360.0)
+        self.assertEqual(len(results.index), len(times))
+        t = timescale.from_datetimes(times)
+        subpoint = wgs84.subpoint_of(EarthSatellite(*ISS_TLE, ts=timescale).at(t))
+        sun = (de421["sun"] - de421["earth"]).at(t).frame_xyz(itrs).m
+        expected_alt, expected_az = _local_altaz(
+            sun - subpoint.itrs_xyz.m,
+            subpoint.latitude.radians,
+            subpoint.longitude.radians,
+        )
+        self.assertTrue((expected_alt > 10).any() and (expected_alt < -10).any())
+        np.testing.assert_allclose(results.solar_alt, expected_alt, atol=0.02)
+        # as directions (the azimuth is ill-conditioned near the zenith)
+        np.testing.assert_allclose(
+            _local_direction(results.solar_alt, results.solar_az),
+            _local_direction(expected_alt, expected_az),
+            atol=5e-4,
+        )
 
     def test_collect_ground_track_altaz_without_footprint(self):
         """
@@ -240,21 +252,6 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
             "glint_angle",
         ):
             self.assertTrue(results[column].isna().all(), column)
-
-    def test_collect_ground_track_mask_limits_footprints_to_region(self):
-        """
-        Test that every returned footprint intersects the provided mask,
-        and that the mask actually excludes some of the requested times.
-        """
-        times = [
-            datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=5 * i)
-            for i in range(10)
-        ]
-        mask = Polygon([[-90, 45], [90, 45], [90, -45], [-90, -45]])
-        results = collect_ground_track(self.satellite, times, mask=mask)
-        self.assertTrue(0 < len(results.index) < len(times))
-        for geometry in results.geometry:
-            self.assertTrue(mask.intersects(geometry))
 
     def test_collect_ground_track_mask_as_geodataframe(self):
         """
@@ -352,33 +349,56 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
 
     def test_compute_ground_track(self):
         """
-        Test that ground track computation works for a single satellite and a list
-        of times.
+        Test that the ground track of a single satellite over a list of times
+        is one polygon: the union of the footprints at each time, which, for
+        a field of regard of 180 degrees, are the regions within the horizon
+        of the satellite -- an Earth central angle of arccos(R / (R + h))
+        (about 20.6 degrees) of the sub-satellite point, from an independent
+        SGP4 propagation of the TLE. Points of a 1 degree grid farther than
+        half a degree within (or beyond) the horizon of any sub-satellite
+        point lie inside (or outside) the polygon.
         """
-        results = compute_ground_track(
-            self.satellite,
-            [
-                datetime(2022, 6, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
-                for i in range(10)
-            ],
-        )
+        times = [
+            datetime(2022, 6, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
+            for i in range(10)
+        ]
+        results = compute_ground_track(self.satellite, times)
         self.assertEqual(len(results.index), 1)
-        self.assertEqual(type(results.iloc[0].geometry), Polygon)
-
-    def test_compute_ground_track_no_instr_index(self):
-        """
-        Test that ground track computation works for a single satellite and a list
-        of times with no instrument index.
-        """
-        results = compute_ground_track(
-            self.satellite,
-            [
-                datetime(2022, 6, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
-                for i in range(10)
-            ],
+        polygon = results.iloc[0].geometry
+        self.assertEqual(type(polygon), Polygon)
+        self.assertAlmostEqual(
+            polygon.area,
+            collect_ground_track(self.satellite, times).union_all().area,
+            places=6,
         )
-        self.assertEqual(len(results.index), 1)
-        self.assertEqual(type(results.iloc[0].geometry), Polygon)
+        subpoint = wgs84.geographic_position_of(
+            EarthSatellite(*ISS_TLE, ts=timescale).at(timescale.from_datetimes(times))
+        )
+        horizon = np.degrees(
+            np.arccos(EARTH_MEAN_RADIUS / (EARTH_MEAN_RADIUS + subpoint.elevation.m))
+        )
+        longitude, latitude = np.meshgrid(
+            np.arange(-180, 180, 1.0), np.arange(-89.5, 90, 1.0)
+        )
+        longitude, latitude = longitude.ravel(), latitude.ravel()
+        lat, lon = np.radians(latitude)[:, None], np.radians(longitude)[:, None]
+        lat_0, lon_0 = subpoint.latitude.radians, subpoint.longitude.radians
+        central = np.degrees(
+            np.arccos(
+                np.clip(
+                    np.sin(lat) * np.sin(lat_0)
+                    + np.cos(lat) * np.cos(lat_0) * np.cos(lon - lon_0),
+                    -1,
+                    1,
+                )
+            )
+        )
+        # the least angle beyond the horizon of any sub-satellite point
+        beyond = (central - horizon).min(axis=1)
+        inside = shapely.contains_xy(polygon, longitude, latitude)
+        self.assertGreater((beyond < -0.5).sum(), 3000)
+        self.assertTrue(inside[beyond < -0.5].all())
+        self.assertFalse(inside[beyond > 0.5].any())
 
     def test_compute_ground_track_orbits_follow_element_switch_times(self):
         """
@@ -506,28 +526,6 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
                 [datetime(2022, 6, 1, tzinfo=timezone.utc)],
             )
 
-    def test_collect_ground_pixels_returns_grid_per_time(self):
-        """
-        Test that ground pixel collection returns one point per pixel per
-        requested time, for a rectangular pixel array.
-        """
-        instrument = PointedInstrument(
-            name="Pixels",
-            cross_track_field_of_view=10.0,
-            along_track_field_of_view=10.0,
-            is_rectangular=True,
-            cross_track_pixels=3,
-            along_track_pixels=3,
-        )
-        satellite = Satellite(name="Pixels", orbit=self.orbit, instruments=[instrument])
-        times = [
-            datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
-            for i in range(3)
-        ]
-        results = collect_ground_pixels(satellite, times)
-        self.assertEqual(len(results.index), len(times) * 9)
-        self.assertTrue((results.groupby("time").size() == 9).all())
-
     def test_collect_ground_pixels_center_pixel_matches_subpoint(self):
         """
         Test that, for a nadir-pointing instrument with an odd-sized pixel
@@ -582,52 +580,6 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
         results = collect_ground_pixels(satellite, times, platform_altaz=True)
         for _, rows in results.groupby("time"):
             self.assertAlmostEqual(rows.platform_alt.max(), 90.0, places=1)
-
-    def test_collect_ground_pixels_solar_altaz_valid_range(self):
-        """
-        Test that the solar altitude/azimuth angles fall within their valid
-        ranges.
-        """
-        instrument = PointedInstrument(
-            name="Pixels",
-            cross_track_field_of_view=10.0,
-            along_track_field_of_view=10.0,
-            is_rectangular=True,
-            cross_track_pixels=2,
-            along_track_pixels=2,
-        )
-        satellite = Satellite(name="Pixels", orbit=self.orbit, instruments=[instrument])
-        times = [datetime(2022, 6, 1, tzinfo=timezone.utc)]
-        results = collect_ground_pixels(satellite, times, solar_altaz=True)
-        for solar_alt, solar_az in zip(results.solar_alt, results.solar_az):
-            self.assertGreaterEqual(solar_alt, -90.0)
-            self.assertLessEqual(solar_alt, 90.0)
-            self.assertGreaterEqual(solar_az, 0.0)
-            self.assertLess(solar_az, 360.0)
-
-    def test_collect_ground_pixels_mask_limits_pixels_to_region(self):
-        """
-        Test that every returned pixel falls within the provided mask, and
-        that the mask actually excludes some of the requested times.
-        """
-        instrument = PointedInstrument(
-            name="Pixels",
-            cross_track_field_of_view=10.0,
-            along_track_field_of_view=10.0,
-            is_rectangular=True,
-            cross_track_pixels=3,
-            along_track_pixels=3,
-        )
-        satellite = Satellite(name="Pixels", orbit=self.orbit, instruments=[instrument])
-        times = [
-            datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=5 * i)
-            for i in range(10)
-        ]
-        mask = Polygon([[-90, 45], [90, 45], [90, -45], [-90, -45]])
-        results = collect_ground_pixels(satellite, times, mask=mask)
-        self.assertTrue(0 < results.time.nunique() < len(times))
-        for geometry in results.geometry:
-            self.assertTrue(mask.contains(geometry))
 
     def test_collect_ground_pixels_footprints(self):
         """
@@ -687,6 +639,7 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
         masked = collect_ground_pixels(satellite, times, mask=mask)
         unmasked = collect_ground_pixels(satellite, times)
         expected = unmasked[[mask.intersects(g) for g in unmasked.geometry]]
+        self.assertTrue(0 < masked.time.nunique() < len(times))
         self.assertTrue(masked.time.is_monotonic_increasing)
         self.assertEqual(list(masked.time), list(expected.time))
         # the same pixels, to within rounding (the masked orbit track is
@@ -697,118 +650,6 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
             rtol=0,
             atol=1e-9,
         )
-
-    def test_collect_ground_pixels_mask_as_geodataframe(self):
-        """
-        Test that a mask passed as a GeoDataFrame (rather than a bare
-        Polygon) works the same way.
-        """
-        instrument = PointedInstrument(
-            name="Pixels",
-            cross_track_field_of_view=10.0,
-            along_track_field_of_view=10.0,
-            is_rectangular=True,
-            cross_track_pixels=3,
-            along_track_pixels=3,
-        )
-        satellite = Satellite(name="Pixels", orbit=self.orbit, instruments=[instrument])
-        times = [
-            datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=5 * i)
-            for i in range(10)
-        ]
-        polygon = Polygon([[-90, 45], [90, 45], [90, -45], [-90, -45]])
-        mask = gpd.GeoDataFrame(geometry=[polygon], crs="EPSG:4326")
-        results = collect_ground_pixels(satellite, times, mask=mask)
-        self.assertTrue(0 < results.time.nunique() < len(times))
-        for geometry in results.geometry:
-            self.assertTrue(polygon.contains(geometry))
-
-    def test_collect_ground_pixels_mask_as_geoseries(self):
-        """
-        Test that a mask passed as a GeoSeries (rather than a bare
-        Polygon) works the same way.
-        """
-        instrument = PointedInstrument(
-            name="Pixels",
-            cross_track_field_of_view=10.0,
-            along_track_field_of_view=10.0,
-            is_rectangular=True,
-            cross_track_pixels=3,
-            along_track_pixels=3,
-        )
-        satellite = Satellite(name="Pixels", orbit=self.orbit, instruments=[instrument])
-        times = [
-            datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=5 * i)
-            for i in range(10)
-        ]
-        polygon = Polygon([[-90, 45], [90, 45], [90, -45], [-90, -45]])
-        mask = gpd.GeoSeries([polygon], crs="EPSG:4326")
-        results = collect_ground_pixels(satellite, times, mask=mask)
-        self.assertTrue(0 < results.time.nunique() < len(times))
-        for geometry in results.geometry:
-            self.assertTrue(polygon.contains(geometry))
-
-    def test_collect_ground_pixels_mask_excludes_everything_at_coarse_stage(self):
-        """
-        Test that a mask far enough away to exclude every point even at
-        the (conservative) observable-period culling stage returns an empty
-        result.
-        """
-        instrument = PointedInstrument(
-            name="Pixels",
-            cross_track_field_of_view=10.0,
-            along_track_field_of_view=10.0,
-            is_rectangular=True,
-            cross_track_pixels=3,
-            along_track_pixels=3,
-        )
-        satellite = Satellite(name="Pixels", orbit=self.orbit, instruments=[instrument])
-        times = [
-            datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(seconds=i)
-            for i in range(10)
-        ]
-        mask = Polygon([[10, 89], [11, 89], [11, 89.5], [10, 89.5]])
-        results = collect_ground_pixels(satellite, times, mask=mask)
-        self.assertTrue(results.empty)
-
-    def test_collect_ground_pixels_mask_excludes_everything_at_footprint_stage(self):
-        """
-        Test that a mask close enough to pass the (conservative)
-        observable-period culling stage, but too far for any actual pixel footprint to
-        intersect, still returns an empty result.
-        """
-        instrument = PointedInstrument(
-            name="Pixels",
-            cross_track_field_of_view=10.0,
-            along_track_field_of_view=10.0,
-            is_rectangular=True,
-            cross_track_pixels=3,
-            along_track_pixels=3,
-        )
-        satellite = Satellite(name="Pixels", orbit=self.orbit, instruments=[instrument])
-        times = [
-            datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(seconds=i)
-            for i in range(10)
-        ]
-        subpoint = collect_orbit_track(satellite, [times[0]]).geometry.iloc[0]
-        mask = ShapelyPoint(subpoint.x + 0.5, subpoint.y).buffer(0.01)
-        results = collect_ground_pixels(satellite, times, mask=mask)
-        self.assertTrue(results.empty)
-
-    def test_collect_ground_pixels_empty(self):
-        """
-        Test that ground pixel collection returns an empty DataFrame when
-        no times are provided.
-        """
-        instrument = PointedInstrument(
-            name="Pixels",
-            cross_track_field_of_view=10.0,
-            along_track_field_of_view=10.0,
-            is_rectangular=True,
-        )
-        satellite = Satellite(name="Pixels", orbit=self.orbit, instruments=[instrument])
-        results = collect_ground_pixels(satellite, [])
-        self.assertTrue(results.empty)
 
     def test_collect_ground_track_repeat_cycle_far_from_epoch(self):
         """

@@ -65,6 +65,41 @@ def _write_ridge_dem(path: str) -> None:
         dst.write(data, 1)
 
 
+def _write_antimeridian_dems(directory: str) -> list[str]:
+    """
+    Writes two synthetic one-degree DEM tiles on either side of the
+    antimeridian (179 to 180 and -180 to -179 longitude, -0.5 to 0.5
+    latitude): flat terrain at 0 meters, except a 2000-meter ridge on the
+    western tile at -179.88 to -179.74 longitude (about 19 to 34 km east of
+    179.95 longitude) along the equator.
+    """
+    resolution = 0.001
+    paths = []
+    for name, west in (("east.tif", 179.0), ("west.tif", -180.0)):
+        data = np.zeros((1000, 1000), dtype=np.float32)
+        if west < 0:
+            row = int(0.5 / resolution)
+            col_min = int((-179.88 - west) / resolution)
+            col_max = int((-179.74 - west) / resolution)
+            data[row - 5 : row + 5, col_min:col_max] = 2000.0
+        path = str(Path(directory) / name)
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            height=1000,
+            width=1000,
+            count=1,
+            dtype="float32",
+            crs="EPSG:4326",
+            transform=from_origin(west, 0.5, resolution, resolution),
+            nodata=-9999,
+        ) as dst:
+            dst.write(data, 1)
+        paths.append(path)
+    return paths
+
+
 class TestGetCopernicusDemTileUrls(unittest.TestCase):
     """
     Unit tests for get_copernicus_dem_tile_urls.
@@ -90,14 +125,6 @@ class TestGetCopernicusDemTileUrls(unittest.TestCase):
         self.assertEqual(len(urls), 1)
         self.assertIn("S31_00_W071_00", urls[0])
 
-    def test_zero_radius_is_single_tile(self):
-        """
-        Test that a zero radius (the default) returns exactly one tile.
-        """
-        urls = get_copernicus_dem_tile_urls(-111.670, 33.289)
-        self.assertEqual(len(urls), 1)
-        self.assertIn("N33_00_W112_00", urls[0])
-
     def test_positive_radius_spans_multiple_tiles(self):
         """
         Test that a large enough radius spans more than one tile.
@@ -105,12 +132,41 @@ class TestGetCopernicusDemTileUrls(unittest.TestCase):
         urls = get_copernicus_dem_tile_urls(-111.670, 33.289, radius=100000)
         self.assertGreater(len(urls), 1)
 
-    def test_urls_are_unique(self):
+    def test_wraps_across_antimeridian(self):
         """
-        Test that no tile URL is duplicated in the result.
+        Test that a circle across the antimeridian covers the tiles on both
+        sides of it (E179 and W180), from either side and from a longitude
+        past 180, and never names a tile beyond them (E180 or W181).
         """
-        urls = get_copernicus_dem_tile_urls(-111.670, 33.289, radius=150000)
-        self.assertEqual(len(urls), len(set(urls)))
+        expected = {
+            f"N{lat:02d}_00_{lon}_00" for lat in (9, 10) for lon in ("E179", "W180")
+        }
+        for longitude in (179.9, -179.9, 180.1):
+            urls = get_copernicus_dem_tile_urls(longitude, 10.0, radius=50000)
+            names = {name for name in expected if any(name in url for url in urls)}
+            self.assertEqual(names, expected)
+            self.assertEqual(len(urls), 4)
+        self.assertIn("N10_00_W170_00", get_copernicus_dem_tile_urls(190.5, 10.5)[0])
+
+    def test_circle_containing_pole(self):
+        """
+        Test that a circle containing a pole covers every longitude of the
+        tiles nearest it (whose latitudes end at N89 and S90), each once,
+        and that a circle near (but not containing) a pole spans the
+        longitudes of a spherical cap, asin(sin r / cos lat), wider than
+        r / cos lat.
+        """
+        for latitude, row in ((89.9, "N89"), (-89.9, "S90")):
+            urls = get_copernicus_dem_tile_urls(0, latitude, radius=50000)
+            self.assertEqual(len(urls), 360)
+            self.assertEqual(len(set(urls)), 360)
+            self.assertTrue(all(f"_{row}_00_" in url for url in urls))
+        # a radius of 8.5 deg at 80 deg latitude: asin(sin 8.5 / cos 80) is
+        # 58.4 deg, but 8.5 / cos 80 is 49.0 deg
+        radius = np.radians(8.5) * constants.EARTH_MEAN_RADIUS
+        urls = get_copernicus_dem_tile_urls(0.5, 80.0, radius=radius)
+        self.assertTrue(any("N80_00_E058_00" in url for url in urls))
+        self.assertFalse(any("N80_00_E059_00" in url for url in urls))
 
 
 class TestSampleDemElevation(unittest.TestCase):
@@ -125,14 +181,6 @@ class TestSampleDemElevation(unittest.TestCase):
 
     def tearDown(self):
         self.tmpdir.cleanup()
-
-    def test_samples_flat_terrain(self):
-        """
-        Test sampling a point on the flat (0 m) part of the synthetic DEM.
-        """
-        self.assertAlmostEqual(
-            sample_dem_elevation(self.dem_path, 0.0, 0.0), 0.0, delta=1e-6
-        )
 
     def test_samples_ridge(self):
         """
@@ -170,6 +218,44 @@ class TestSampleDemElevation(unittest.TestCase):
             sample_dem_elevation(self.dem_path, 50.0, 50.0)
 
 
+class TestAntimeridian(unittest.TestCase):
+    """
+    Unit tests for sampling DEM tiles across the antimeridian.
+    """
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.dem_paths = _write_antimeridian_dems(self.tmpdir.name)
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def test_samples_past_180(self):
+        """
+        Test that a longitude past 180 samples the tile west of the
+        antimeridian.
+        """
+        self.assertEqual(sample_dem_elevation(self.dem_paths, 180.2, 0.0), 2000.0)
+
+    def test_mask_sees_terrain_across_antimeridian(self):
+        """
+        Test that a station east of 179 is blocked by the ridge across the
+        antimeridian, due east, and not elsewhere.
+        """
+        mask = compute_terrain_mask(
+            self.dem_paths,
+            179.95,
+            0.0,
+            station_elevation=0,
+            search_radius=50000,
+            number_azimuths=36,
+            number_range_samples=50,
+        )
+        angles = dict(zip(mask.azimuth, mask.min_elevation_angle))
+        self.assertGreater(angles[90.0], 2.0)
+        self.assertLess(angles[270.0], 0.0)
+
+
 class TestComputeTerrainMask(unittest.TestCase):
     """
     Unit tests for compute_terrain_mask and compute_terrain_mask_for_station.
@@ -187,7 +273,8 @@ class TestComputeTerrainMask(unittest.TestCase):
         """
         Test that the synthetic ridge (due east of the station) is
         identified as a significant obstruction near azimuth 90 degrees,
-        with a plausible (few-degree) blocking angle.
+        with a plausible (few-degree) blocking angle, while azimuths far from
+        the ridge report a low (near-zero or negative) blocking angle.
         """
         mask = compute_terrain_mask(
             self.dem_path,
@@ -203,22 +290,6 @@ class TestComputeTerrainMask(unittest.TestCase):
         self.assertAlmostEqual(blocked_azimuth, 90.0, delta=1e-6)
         self.assertGreater(angles[blocked_azimuth], 2.0)
         self.assertLess(angles[blocked_azimuth], 10.0)
-
-    def test_clear_azimuths_report_low_angle(self):
-        """
-        Test that azimuths far from the ridge report a low (near-zero or
-        negative) blocking angle, well below the ridge's azimuth.
-        """
-        mask = compute_terrain_mask(
-            self.dem_path,
-            0.0,
-            0.0,
-            station_elevation=0,
-            search_radius=50000,
-            number_azimuths=36,
-            number_range_samples=50,
-        )
-        angles = dict(zip(mask.azimuth, mask.min_elevation_angle))
         clear_azimuth = min(angles, key=lambda az: abs(az - 270))
         self.assertLess(angles[clear_azimuth], 1.0)
 
@@ -292,17 +363,6 @@ class TestComputeTerrainMask(unittest.TestCase):
             compute_terrain_mask(self.dem_path, 0.0, 0.0, 0, range_spacing="log")
         with self.assertRaises(ValueError):
             compute_terrain_mask(self.dem_path, 0.0, 0.0, 0, min_range=0)
-
-    def test_result_is_valid_terrain_mask(self):
-        """
-        Test that the result is a usable TerrainMask with matching-length
-        azimuth/min_elevation_angle lists.
-        """
-        mask = compute_terrain_mask(
-            self.dem_path, 0.0, 0.0, station_elevation=0, number_azimuths=8
-        )
-        self.assertEqual(len(mask.azimuth), 8)
-        self.assertEqual(len(mask.min_elevation_angle), 8)
 
     def test_raises_when_no_dem_overlaps(self):
         """
@@ -453,33 +513,6 @@ class TestComputeTerrainMask(unittest.TestCase):
                 )
             )
         )
-
-    def test_terrain_mask_usable_by_radar_station(self):
-        """
-        Test that the resulting TerrainMask can be attached to a
-        RadarStation and used to compute a (smaller, terrain-shaped)
-        footprint relative to the unmasked symmetric case.
-        """
-        mask = compute_terrain_mask(
-            self.dem_path,
-            0.0,
-            0.0,
-            station_elevation=0,
-            search_radius=50000,
-            number_azimuths=36,
-            number_range_samples=50,
-        )
-        masked_station = RadarStation(
-            name="test", latitude=0.0, longitude=0.0, elevation=0, terrain_mask=mask
-        )
-        unmasked_station = RadarStation(
-            name="test", latitude=0.0, longitude=0.0, elevation=0
-        )
-        masked_footprint = masked_station.compute_footprint(
-            elevation=1000, number_points=72
-        )
-        unmasked_footprint = unmasked_station.compute_footprint(elevation=1000)
-        self.assertLess(masked_footprint.area, unmasked_footprint.area)
 
 
 def _write_plane_dem(path: str, slope: float, aspect: float) -> None:

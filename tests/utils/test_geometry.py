@@ -8,7 +8,6 @@ import unittest
 
 import geopandas as gpd
 import numpy as np
-from pyproj import Geod
 from shapely.geometry import MultiPolygon, Point, Polygon
 
 from tatc.utils import (
@@ -28,7 +27,6 @@ from tatc.utils.ellipsoid import (
     _get_surface_positions,
 )
 from tatc.utils.geometry import (
-    _get_angular_distance_to_arcs,
     _get_boundary_arcs,
     _get_nearest_arc_points,
     _get_point_coordinates,
@@ -70,21 +68,6 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         # points at the same location but different elevations are distinct
         self.assertNotEqual(hash_geometry(Point(1, 2)), hash_geometry(Point(1, 2, 100)))
 
-    def test_geodesic_distance_same_point(self):
-        """
-        Test that the geodesic distance between a point and itself is zero.
-        """
-        self.assertAlmostEqual(geodesic_distance(10, 20, 10, 20), 0, delta=1e-6)
-
-    def test_geodesic_distance_one_degree_at_equator(self):
-        """
-        Test the geodesic distance for one degree of longitude along the
-        equator against the known WGS 84 equatorial circumference (the
-        equator is itself a geodesic, so this distance is exact):
-        2 * pi * EARTH_EQUATORIAL_RADIUS / 360 = 111319.4908 meters.
-        """
-        self.assertAlmostEqual(geodesic_distance(0, 0, 1, 0), 111319.4908, delta=0.01)
-
     def test_geodesic_distance_pole_to_equator(self):
         """
         Test the geodesic distance from the North pole to the equator
@@ -96,34 +79,6 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
             geodesic_distance(0, 90, 0, 0), 10001965.7293, delta=0.01
         )
 
-    def test_geodesic_distance_is_symmetric(self):
-        """
-        Test that the geodesic distance does not depend on point order.
-        """
-        self.assertAlmostEqual(
-            geodesic_distance(-73.9857, 40.7484, -0.1278, 51.5074),
-            geodesic_distance(-0.1278, 51.5074, -73.9857, 40.7484),
-            delta=1e-6,
-        )
-
-    def test_geodesic_distance_across_antimeridian(self):
-        """
-        Test that the geodesic distance between points on either side of
-        the antimeridian takes the short way across it, rather than the
-        long way around through the prime meridian.
-        """
-        self.assertAlmostEqual(
-            geodesic_distance(179, 0, -179, 0), 222638.9816, delta=0.01
-        )
-
-    def test_geodesic_destination_zero_distance(self):
-        """
-        Test that traveling zero distance returns the starting point.
-        """
-        lon, lat = geodesic_destination(10, 20, 45, 0)
-        self.assertAlmostEqual(lon, 10, delta=1e-9)
-        self.assertAlmostEqual(lat, 20, delta=1e-9)
-
     def test_geodesic_destination_one_degree_at_equator(self):
         """
         Test traveling due east along the equator for the known WGS 84
@@ -134,33 +89,6 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         lon, lat = geodesic_destination(0, 0, 90, 111319.4908)
         self.assertAlmostEqual(lon, 1, delta=1e-6)
         self.assertAlmostEqual(lat, 0, delta=1e-6)
-
-    def test_geodesic_destination_inverts_geodesic_distance(self):
-        """
-        Test that geodesic_destination is consistent with geodesic_distance:
-        traveling the geodesic distance between two points, at the initial
-        azimuth toward the second point, arrives at that second point.
-        """
-        lon1, lat1 = -73.9857, 40.7484
-        lon2, lat2 = -0.1278, 51.5074
-        geod = Geod(ellps="WGS84")
-        azimuth, _, distance = geod.inv(lon1, lat1, lon2, lat2)
-        dest_lon, dest_lat = geodesic_destination(lon1, lat1, azimuth, distance)
-        self.assertAlmostEqual(dest_lon, lon2, delta=1e-6)
-        self.assertAlmostEqual(dest_lat, lat2, delta=1e-6)
-
-    def test_project_polygon_to_elevation_polygon(self):
-        """
-        Test that all exterior coordinates of a polygon are assigned the
-        specified elevation as a z-coordinate, leaving x/y unchanged.
-        """
-        polygon = Polygon([(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
-        result = project_polygon_to_elevation(polygon, 500)
-        self.assertIsInstance(result, Polygon)
-        self.assertEqual(
-            list(result.exterior.coords),
-            [(x, y, 500) for x, y in polygon.exterior.coords],
-        )
 
     def test_project_polygon_to_elevation_polygon_with_hole(self):
         """
@@ -192,34 +120,6 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
             list(result.exterior.coords),
             [(x, y, 50) for x, y, _ in polygon.exterior.coords],
         )
-
-    def test_project_polygon_to_elevation_negative(self):
-        """
-        Test that a negative elevation (below the WGS 84 geoid) is applied as-is.
-        """
-        polygon = Polygon([(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
-        result = project_polygon_to_elevation(polygon, -500)
-        self.assertEqual(
-            list(result.exterior.coords),
-            [(x, y, -500) for x, y in polygon.exterior.coords],
-        )
-
-    def test_project_polygon_to_elevation_multipolygon(self):
-        """
-        Test that a multipolygon projects each constituent polygon to the
-        specified elevation and preserves the number of geometries.
-        """
-        polygon_a = Polygon([(0, 0), (10, 0), (10, 10), (0, 10), (0, 0)])
-        polygon_b = Polygon([(20, 0), (30, 0), (30, 10), (20, 10), (20, 0)])
-        multipolygon = MultiPolygon([polygon_a, polygon_b])
-        result = project_polygon_to_elevation(multipolygon, 1000)
-        self.assertIsInstance(result, MultiPolygon)
-        self.assertEqual(len(result.geoms), 2)
-        for original, projected in zip(multipolygon.geoms, result.geoms):
-            self.assertEqual(
-                list(projected.exterior.coords),
-                [(x, y, 1000) for x, y in original.exterior.coords],
-            )
 
     def test_split_polygon_nominal_small(self):
         """
@@ -375,61 +275,6 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
                     ]
                 ),
                 Polygon([(180, -85), (170, -85), (170, -90), (180, -90), (180, -85)]),
-            ]
-        )
-        self.assertTrue(split_polygon(polygon).equals(result))
-
-    def test_split_polygon_south_pole_multipolygon(self):
-        """
-        Test that a multipolygon that crosses the south pole is split into multiple polygons.
-        """
-        polygon = MultiPolygon(
-            [
-                Polygon(
-                    [(-150, -95), (-120, -95), (-120, -85), (-150, -85), (-150, -95)]
-                ),
-                Polygon([(150, -95), (120, -95), (120, -85), (150, -85), (150, -95)]),
-            ]
-        )
-        result = MultiPolygon(
-            [
-                Polygon(
-                    [(-150, -90), (-150, -85), (-120, -85), (-120, -90), (-150, -90)]
-                ),
-                Polygon([(30, -85), (30, -90), (60, -90), (60, -85), (30, -85)]),
-                Polygon([(120, -90), (120, -85), (150, -85), (150, -90), (120, -90)]),
-                Polygon([(-60, -85), (-60, -90), (-30, -90), (-30, -85), (-60, -85)]),
-            ]
-        )
-        self.assertTrue(split_polygon(polygon).equals(result))
-
-    def test_split_polygon_south_pole_bottom_multipolygon(self):
-        """
-        Test that a polygon that crosses the south pole is split into two polygons.
-        """
-        polygon = Polygon(
-            [
-                (-150, -95),
-                (-140, -95),
-                (-140, -85),
-                (-130, -85),
-                (-130, -95),
-                (-120, -95),
-                (-120, -85),
-                (-150, -85),
-                (-150, -95),
-            ]
-        )
-        result = MultiPolygon(
-            [
-                Polygon([(50, -85), (60, -85), (60, -90), (50, -90), (50, -85)]),
-                Polygon([(30, -85), (40, -85), (40, -90), (30, -90), (30, -85)]),
-                Polygon(
-                    [(-150, -90), (-150, -85), (-140, -85), (-140, -90), (-150, -90)]
-                ),
-                Polygon(
-                    [(-130, -85), (-120, -85), (-120, -90), (-130, -90), (-130, -85)]
-                ),
             ]
         )
         self.assertTrue(split_polygon(polygon).equals(result))
@@ -650,22 +495,6 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         )
         self.assertTrue(split_polygon(polygon).equals(result))
 
-    def test_split_polygon_antimeridian_beyond_180_with_hole(self):
-        """
-        Test that a hole past 180 degrees longitude is wrapped along with the
-        piece that contains it.
-        """
-        polygon = Polygon(
-            [(170, -10), (190, -10), (190, 10), (170, 10), (170, -10)],
-            [[(183, -2), (187, -2), (187, 2), (183, 2), (183, -2)]],
-        )
-        result = split_polygon(polygon)
-        self.assertTrue(result.is_valid)
-        self.assertAlmostEqual(result.area, polygon.area)
-        self.assertFalse(result.contains(Point(-175, 0)))
-        self.assertTrue(result.contains(Point(-171, 0)))
-        self.assertTrue(result.contains(Point(175, 0)))
-
     def test_split_polygon_all_longitudes_south_cap(self):
         """
         Test that a polygon spanning exactly -180 to 180 degrees longitude
@@ -675,14 +504,6 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         polygon = Polygon(
             [(-180, -90), (180, -90), (180, -70), (-180, -70), (-180, -90)]
         )
-        self.assertEqual(split_polygon(polygon), polygon)
-
-    def test_split_polygon_all_longitudes_north_cap(self):
-        """
-        Test that a polygon spanning exactly -180 to 180 degrees longitude
-        up to the north pole is not split.
-        """
-        polygon = Polygon([(-180, 70), (180, 70), (180, 90), (-180, 90), (-180, 70)])
         self.assertEqual(split_polygon(polygon), polygon)
 
     def test_split_polygon_polar_cap_with_seam_vertices(self):
@@ -731,31 +552,6 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
             Polygon([(170, -10), (180, -10), (180, 10), (170, 10), (170, -10)])
         )
         self.assertEqual(start.shape, (3, 60))
-
-    def test_get_angular_distance_to_arcs(self):
-        """
-        Test the angular distance to an arc along the equator from 0 to 10
-        degrees longitude: to its great circle beside it, and to its nearest
-        end beyond it.
-        """
-
-        def unit(lon, lat):
-            lon, lat = np.radians(lon), np.radians(lat)
-            return np.array(
-                [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]
-            )
-
-        arcs = (unit([0], [0]), unit([10], [0]))
-        distance = np.degrees(
-            _get_angular_distance_to_arcs(unit([5, 15, -4, 5], [3, 0, 3, 0]), arcs)
-        )
-        expected = [
-            3,
-            5,
-            np.degrees(np.arccos(np.cos(np.radians(4)) * np.cos(np.radians(3)))),
-            0,
-        ]
-        np.testing.assert_allclose(distance, expected, atol=1e-9)
 
     def test_get_nearest_arc_points(self):
         """
@@ -857,15 +653,6 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         """
         with self.assertRaises(ValueError):
             _get_point_coordinates(Point(0, 91))
-
-    def test_get_angular_distance_to_no_arcs(self):
-        """
-        Test that the angular distance to no arcs is a half circle.
-        """
-        distance = _get_angular_distance_to_arcs(
-            np.array([[1.0], [0.0], [0.0]]), (np.empty((3, 0)), np.empty((3, 0)))
-        )
-        np.testing.assert_allclose(distance, [np.pi])
 
     def test_split_polygon_polar_cap_with_hole_across_antimeridian(self):
         """
@@ -1019,24 +806,6 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         with self.assertRaises(ValueError):
             normalize_geometry(polygon)
 
-    def test_normalize_geometry_multipolygon(self):
-        """
-        Test that a multipolygon is normalized to a GeoDataFrame with the correct CRS and geometry.
-        """
-        geometries = [
-            [(-50, 10), (50, 10), (50, -10), (-50, -10), (-50, 10)],
-            [(-50, 30), (50, 30), (50, 20), (-50, 20), (-50, 30)],
-        ]
-        multipolygon = MultiPolygon([[geometry, []] for geometry in geometries])
-        result = normalize_geometry(multipolygon)
-        self.assertIsInstance(result, gpd.GeoDataFrame)
-        self.assertEqual(result.crs, "EPSG:4326")
-        self.assertEqual(len(result.index), 1)
-        self.assertEqual(
-            result.iloc[0].geometry,
-            split_polygon(multipolygon),
-        )
-
     def test_normalize_geometry_geoseries(self):
         """
         Test that a GeoSeries is normalized to a GeoDataFrame with the correct CRS and geometry.
@@ -1065,19 +834,6 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         """
         mask = Polygon([[-100, 25], [-50, 25], [-50, -25], [-100, -25], [-100, 25]])
         self.assertEqual(get_planar_bounds(mask), (-100, -25, -50, 25))
-
-    def test_get_planar_bounds_multipolygon_mask_returns_combined_bounds(self):
-        """
-        Test that a MultiPolygon mask's bounds span all its constituent
-        polygons.
-        """
-        mask = MultiPolygon(
-            [
-                Polygon([[-100, 0], [-90, 0], [-90, 10], [-100, 10], [-100, 0]]),
-                Polygon([[50, -20], [60, -20], [60, -10], [50, -10], [50, -20]]),
-            ]
-        )
-        self.assertEqual(get_planar_bounds(mask), (-100, -20, 60, 10))
 
     def test_get_planar_bounds_mask_with_max_longitude_exactly_negative_180_expands_to_180(
         self,

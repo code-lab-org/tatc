@@ -6,7 +6,7 @@ Unit tests for plots of the distributions of TAT-C results.
 
 import unittest
 import warnings
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import geopandas as gpd
 import numpy as np

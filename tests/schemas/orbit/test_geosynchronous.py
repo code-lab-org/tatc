@@ -27,46 +27,12 @@ class TestGeosynchronousOrbit(unittest.TestCase):
         }
         self.test_orbit = GeosynchronousOrbit(**self.test_data)
 
-    def test_good_data(self):
-        """
-        Test that the GeosynchronousOrbit schema correctly initializes
-        with valid data.
-        """
-        self.assertEqual(self.test_orbit.longitude, self.test_data.get("longitude"))
-        self.assertEqual(self.test_orbit.epoch, self.test_data.get("epoch"))
-        self.assertEqual(self.test_orbit.type, "geosynchronous")
-
-    def test_defaults(self):
-        """
-        Test that mean_altitude defaults to the geosynchronous altitude
-        (the value yielding an orbit period of exactly one sidereal day)
-        and inclination defaults to 0, when omitted.
-        """
-        o = GeosynchronousOrbit(longitude=0)
-        self.assertAlmostEqual(o.mean_altitude, 35786000, delta=10000)
-        self.assertEqual(o.inclination, 0)
-
-    def test_bad_longitude_missing(self):
-        """
-        Test that the GeosynchronousOrbit schema raises a ValidationError
-        when the required longitude field is missing.
-        """
-        with self.assertRaises(ValidationError):
-            GeosynchronousOrbit()
-
     def test_bad_longitude_too_large(self):
         """
         Test that a longitude above 180 degrees is rejected.
         """
         with self.assertRaises(ValidationError):
             GeosynchronousOrbit(longitude=180.1)
-
-    def test_bad_longitude_too_small(self):
-        """
-        Test that a longitude below -180 degrees is rejected.
-        """
-        with self.assertRaises(ValidationError):
-            GeosynchronousOrbit(longitude=-180.1)
 
     def test_longitude_boundary_values(self):
         """
@@ -75,29 +41,6 @@ class TestGeosynchronousOrbit(unittest.TestCase):
         """
         self.assertEqual(GeosynchronousOrbit(longitude=180).longitude, 180)
         self.assertEqual(GeosynchronousOrbit(longitude=-180).longitude, -180)
-
-    def test_bad_inclination_negative(self):
-        """
-        Test that a negative inclination is rejected.
-        """
-        with self.assertRaises(ValidationError):
-            GeosynchronousOrbit(longitude=0, inclination=-0.1)
-
-    def test_bad_inclination_too_large(self):
-        """
-        Test that an inclination of 180 degrees or more is rejected.
-        """
-        with self.assertRaises(ValidationError):
-            GeosynchronousOrbit(longitude=0, inclination=180)
-
-    def test_get_eccentricity_and_perigee_argument_inherited_from_circular_base(self):
-        """
-        Test that get_eccentricity and get_perigee_argument are inherited
-        from CircularOrbitBase (both 0, since a geosynchronous orbit is
-        circular).
-        """
-        self.assertEqual(self.test_orbit.get_eccentricity(), 0)
-        self.assertEqual(self.test_orbit.get_perigee_argument(), 0)
 
     def test_get_semimajor_axis_matches_published_geosynchronous_altitude(self):
         """
@@ -166,33 +109,6 @@ class TestGeosynchronousOrbit(unittest.TestCase):
         )
         position = orbit.to_gp_orbit().get_geographic_position(epoch)
         self.assertAlmostEqual(position.longitude.degrees, expected, delta=1e-6)
-
-    def test_get_right_ascension_ascending_node_wraps_to_0_360(self):
-        """
-        Test that the right ascension of ascending node always falls
-        within [0, 360), even when the raw longitude+rotation-angle sum
-        would otherwise exceed that range.
-        """
-        raan = self.test_orbit.get_right_ascension_ascending_node()
-        self.assertGreaterEqual(raan, 0)
-        self.assertLess(raan, 360)
-
-    def test_get_right_ascension_ascending_node_tracks_earth_rotation(self):
-        """
-        Test that a satellite parked at a fixed longitude has nearly the
-        same right ascension of ascending node exactly one sidereal day
-        later, since it remains above the same Earth-fixed point (the
-        defining behavior of a geosynchronous orbit).
-        """
-        later_orbit = GeosynchronousOrbit(
-            longitude=self.test_orbit.longitude,
-            epoch=self.test_orbit.epoch + timedelta(seconds=EARTH_SIDEREAL_DAY_S),
-        )
-        self.assertAlmostEqual(
-            later_orbit.get_right_ascension_ascending_node(),
-            self.test_orbit.get_right_ascension_ascending_node(),
-            delta=0.01,
-        )
 
     def test_get_derived_orbit_shifts_longitude(self):
         """

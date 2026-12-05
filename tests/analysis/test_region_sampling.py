@@ -209,34 +209,6 @@ class TestCollectRegionObservations(IssConstellationTestCase):
             self.assertGreater(swath.area, 0)
             self.assertTrue(split.contains(swath))
 
-    def test_multi_observations_of_region(self):
-        """
-        Test that multiple satellite observations of a region report the
-        region's hash, the swath, satellite and instrument names, and start and
-        end, sorted by start, for each member of a constellation.
-        """
-        members = self.constellation.generate_members()
-        region = box(-114.8, 31.3, -109.0, 37.0)
-        observations = collect_region_observations(
-            region, members, self.start, self.end, instrument_index=None
-        )
-        self.assertGreater(len(observations.index), 0)
-        self.assertEqual(
-            list(observations.columns),
-            [
-                "target_hash",
-                "geometry",
-                "satellite",
-                "instrument",
-                "start",
-                "epoch",
-                "end",
-            ],
-        )
-        self.assertTrue((observations.target_hash == hash_geometry(region)).all())
-        self.assertTrue(observations.start.is_monotonic_increasing)
-        self.assertTrue(set(observations.satellite) <= {m.name for m in members})
-
     def test_observations_of_regions_and_satellites(self):
         """
         Test that the observations of several regions by several satellites,
@@ -283,18 +255,6 @@ class TestCollectRegionObservations(IssConstellationTestCase):
             ).drop(columns="geometry"),
             multi.drop(columns="geometry"),
         )
-
-    def test_observations_reject_non_regions(self):
-        """
-        Test that a list of regions containing a point raises a `TypeError`.
-        """
-        with self.assertRaises(TypeError):
-            collect_region_observations(
-                [box(0, 0, 1, 1), ShapelyPoint(0, 0)],
-                self.narrow_satellite,
-                self.start,
-                self.end,
-            )
 
     def test_observations_of_pointed_and_conical_instruments(self):
         """

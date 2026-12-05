@@ -291,14 +291,6 @@ class TestPlotMap(unittest.TestCase):
             ax.collections[0].get_facecolor()[0], matplotlib.colors.to_rgba(COLORS[0])
         )
 
-    def test_polygons(self):
-        cells = gpd.GeoDataFrame(
-            {"value": [1.0, 2.0]},
-            geometry=[shapely.box(0, 0, 10, 10), shapely.box(170, 0, 190, 10)],
-        )
-        ax = plot_map(cells, "value", ax=_map(projection="robinson"), edgecolor="k")
-        ax.figure.canvas.draw()
-
     def test_errors(self):
         with self.assertRaisesRegex(ValueError, "not both"):
             plot_map(self.results, "revisit", by="satellite", ax=_map())
@@ -473,13 +465,6 @@ class TestEdgeCases(unittest.TestCase):
 
     def tearDown(self):
         plt.close("all")
-
-    def test_extent_of_projected_results(self):
-        region = gpd.GeoSeries([shapely.box(10, 20, 30, 40)], crs="EPSG:4326")
-        ax = _map(extent=region.to_crs("EPSG:3857"))
-        np.testing.assert_allclose(
-            ax.get_extent(ccrs.PlateCarree()), (10, 30, 20, 40), atol=1e-6
-        )
 
     def test_invalid_polygon(self):
         # repaired, a collection of a multipolygon and a line

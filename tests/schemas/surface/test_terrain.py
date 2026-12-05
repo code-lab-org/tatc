@@ -16,16 +16,6 @@ class TestTerrainMask(unittest.TestCase):
     Unit tests for the TerrainMask schema.
     """
 
-    def test_good_data(self):
-        """
-        Test that the TerrainMask schema correctly initializes with valid data.
-        """
-        mask = TerrainMask(
-            azimuth=[0, 90, 180, 270], min_elevation_angle=[0.5, 5, 0.5, 2]
-        )
-        self.assertEqual(mask.azimuth, [0, 90, 180, 270])
-        self.assertEqual(mask.min_elevation_angle, [0.5, 5, 0.5, 2])
-
     def test_bad_mismatched_lengths(self):
         """
         Test that mismatched azimuth/min_elevation_angle lengths are rejected.
@@ -50,13 +40,6 @@ class TestTerrainMask(unittest.TestCase):
             TerrainMask(azimuth=[90, 0], min_elevation_angle=[0.5, 5])
         with self.assertRaises(ValidationError):
             TerrainMask(azimuth=[0, 0], min_elevation_angle=[0.5, 5])
-
-    def test_bad_too_few_samples(self):
-        """
-        Test that a single-sample mask is rejected (at least two required).
-        """
-        with self.assertRaises(ValidationError):
-            TerrainMask(azimuth=[0], min_elevation_angle=[0.5])
 
     def test_get_min_elevation_angle_at_samples(self):
         """

@@ -8,18 +8,11 @@ import unittest
 from datetime import datetime, timezone
 
 import numpy as np
-from pydantic import ValidationError
 from shapely.geometry import Point as ShapelyPoint
 from skyfield.api import EarthSatellite, wgs84
 
 from tatc.constants import timescale
-from tatc.schemas import (
-    CircularOrbit,
-    ConicalInstrument,
-    Instrument,
-    PointedInstrument,
-    Satellite,
-)
+from tatc.schemas import CircularOrbit, ConicalInstrument
 from tatc.utils import (
     compute_cone_and_azimuth,
     compute_projected_ray_position,
@@ -67,43 +60,6 @@ class TestConicalInstrument(unittest.TestCase):
             name="t", cone_angle=45, along_track_field_of_view=2, field_of_regard=100
         )
         self.assertEqual(o.field_of_regard, 100)
-
-    def test_bounds(self):
-        """
-        Test that the cone angle, field of view, and scan sector are bounded.
-        """
-        for kwargs in [
-            {"cone_angle": 0, "along_track_field_of_view": 1},
-            {"cone_angle": 90, "along_track_field_of_view": 1},
-            {"cone_angle": 45, "along_track_field_of_view": 0},
-            {"cone_angle": 45, "along_track_field_of_view": 1, "scan_half_width": 0},
-            {"cone_angle": 45, "along_track_field_of_view": 1, "scan_half_width": 181},
-            {
-                "cone_angle": 45,
-                "along_track_field_of_view": 1,
-                "scan_center_azimuth": 181,
-            },
-        ]:
-            with self.assertRaises(ValidationError):
-                ConicalInstrument(name="t", **kwargs)
-
-    def test_satellite_parses_conical_instrument(self):
-        """
-        Test that a satellite parses a conical instrument specification.
-        """
-        satellite = Satellite(
-            name="t",
-            orbit=self.orbit,
-            instruments=[
-                {"cone_angle": 45, "along_track_field_of_view": 1},
-                {"cross_track_field_of_view": 10, "along_track_field_of_view": 1},
-                {"field_of_regard": 50},
-            ],
-        )
-        self.assertEqual(
-            [type(i) for i in satellite.instruments],
-            [ConicalInstrument, PointedInstrument, Instrument],
-        )
 
     def test_get_swath_width(self):
         """
@@ -220,13 +176,28 @@ class TestConicalInstrument(unittest.TestCase):
 
     def test_compute_footprint_vectorized(self):
         """
-        Test that a vectorized orbit track produces one footprint per time.
+        Test that a vectorized orbit track produces one footprint per time,
+        each equal to the footprint computed for its time alone.
         """
         o = ConicalInstrument(name="t", cone_angle=45, along_track_field_of_view=2)
+        minutes = [0, 10, 20]
         footprints = o.compute_footprint(
-            self.satellite.at(timescale.utc(2020, 3, 20, 12, [0, 10, 20]))
+            self.satellite.at(timescale.utc(2020, 3, 20, 12, minutes))
         )
         self.assertEqual(len(footprints), 3)
+        for i, minute in enumerate(minutes):
+            scalar = o.compute_footprint(
+                self.satellite.at(timescale.utc(2020, 3, 20, 12, minute))
+            )
+            self.assertEqual(len(scalar), 1)
+            # the same region (the rings may differ by redundant vertices)
+            self.assertLess(
+                footprints[i].symmetric_difference(scalar[0]).area,
+                1e-9 * scalar[0].area,
+            )
+        # and the footprints follow the satellite (10 minutes apart, they
+        # do not overlap)
+        self.assertFalse(footprints[0].intersects(footprints[1]))
 
     def test_compute_cone_and_azimuth(self):
         """

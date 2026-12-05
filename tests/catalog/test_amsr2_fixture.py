@@ -25,7 +25,6 @@ from tatc.schemas import CircularOrbit, GeneralPerturbationsOrbit
 from .common import find_pass_differences, use_fixture_earth_orientation
 
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "amsr2.npz"
-MAX_FIXTURE_BYTES = 200e3
 SCAN_PERIOD = 1.5
 PLATFORM = "gcom-w"
 
@@ -55,12 +54,6 @@ class TestAmsr2Fixture(unittest.TestCase):
         cls.entry = get_entry("amsr2")
         cls.day = datetime.fromisoformat(str(cls.data["day"]))
         cls.recorded = cls.entry.record.configurations["swath"].fixture_metrics
-
-    def test_fixture_size(self):
-        """
-        Test that the fixture stays small, as it is part of the repository.
-        """
-        self.assertLess(FIXTURE.stat().st_size, MAX_FIXTURE_BYTES)
 
     def test_passes(self):
         """

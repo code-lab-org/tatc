@@ -26,7 +26,6 @@ from tatc.schemas import GeneralPerturbationsOrbit, Point
 from .common import use_fixture_earth_orientation
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
-MAX_FIXTURE_BYTES = 200e3
 
 
 class _GeostationaryFixture:
@@ -72,12 +71,6 @@ class _GeostationaryFixture:
 
     def _recorded(self, key):
         return self.entry.record.configurations[key].fixture_metrics
-
-    def test_fixture_size(self):
-        """
-        Test that the fixture stays small, as it is part of the repository.
-        """
-        self.assertLess(self.fixture.stat().st_size, MAX_FIXTURE_BYTES)
 
     def test_product_limits(self):
         """

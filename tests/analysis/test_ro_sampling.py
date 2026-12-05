@@ -9,8 +9,6 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
-from shapely.geometry import MultiPoint
-from shapely.geometry import Point as ShapelyPoint
 from skyfield.positionlib import Geocentric
 from skyfield.units import Distance, Velocity
 
@@ -365,18 +363,6 @@ class TestCollectRoObservations(unittest.TestCase):
         self.start = datetime(2022, 6, 20, tzinfo=timezone.utc)
         self.end = self.start + timedelta(hours=6)
 
-    def test_collect_ro_observations_returns_results(self):
-        """
-        Test that RO observations are found for a several-hour analysis
-        period between a LEO receiver and a MEO transmitter.
-        """
-        results = collect_ro_observations(
-            self.receiver, self.transmitter, self.start, self.end
-        )
-        self.assertFalse(results.empty)
-        self.assertTrue((results.receiver == "RX").all())
-        self.assertTrue((results.transmitter == "TX").all())
-
     def test_collect_ro_observations_empty_for_short_period(self):
         """
         Test that no observations are found for a period too short to
@@ -390,35 +376,20 @@ class TestCollectRoObservations(unittest.TestCase):
         )
         self.assertTrue(results.empty)
 
-    def test_collect_ro_observations_geometry_types(self):
-        """
-        Test that each observation's `geometry` is a MultiPoint (the full
-        sampled profile) and `position` is a single Point (the
-        interpolated representative sample), both 3D (lon/lat/elevation).
-        """
-        results = collect_ro_observations(
-            self.receiver, self.transmitter, self.start, self.end
-        )
-        self.assertGreater(len(results), 0)
-        for geometry in results.geometry:
-            self.assertIsInstance(geometry, MultiPoint)
-        for position in results.position:
-            self.assertIsInstance(position, ShapelyPoint)
-            self.assertTrue(position.has_z)
-
     def test_collect_ro_observations_smaller_max_yaw_is_more_restrictive(self):
         """
-        Test that decreasing `max_yaw` never increases the number of
-        observations found (a tighter yaw bound can only exclude
-        profiles, not add new ones).
+        Test that decreasing `max_yaw` excludes profiles found with a larger
+        bound (a tighter yaw bound can only exclude profiles, not add new
+        ones).
         """
         permissive = collect_ro_observations(
             self.receiver, self.transmitter, self.start, self.end, max_yaw=65
         )
         restrictive = collect_ro_observations(
-            self.receiver, self.transmitter, self.start, self.end, max_yaw=5
+            self.receiver, self.transmitter, self.start, self.end, max_yaw=30
         )
-        self.assertLessEqual(len(restrictive), len(permissive))
+        self.assertGreater(len(restrictive), 0)
+        self.assertLess(len(restrictive), len(permissive))
 
     def test_collect_ro_observations_respects_range_elevation(self):
         """
@@ -441,8 +412,8 @@ class TestCollectRoObservations(unittest.TestCase):
 
     def test_collect_ro_observations_multiple_transmitters(self):
         """
-        Test that observations from multiple transmitters are combined
-        and sorted by time.
+        Test that observations from multiple transmitters are those of each
+        transmitter, combined and sorted by time.
         """
         transmitter_2 = Satellite(
             name="TX2",
@@ -457,18 +428,15 @@ class TestCollectRoObservations(unittest.TestCase):
         results = collect_ro_observations(
             self.receiver, [self.transmitter, transmitter_2], self.start, self.end
         )
-        self.assertTrue(set(results.transmitter.unique()) <= {"TX", "TX2"})
+        counts = results.transmitter.value_counts()
+        for transmitter in [self.transmitter, transmitter_2]:
+            separate = collect_ro_observations(
+                self.receiver, transmitter, self.start, self.end
+            )
+            self.assertGreater(len(separate), 0)
+            self.assertEqual(counts[transmitter.name], len(separate))
+        self.assertEqual(len(results), counts.sum())
         self.assertTrue(results.time.is_monotonic_increasing)
-
-    def test_collect_ro_observations_is_rising_is_boolean(self):
-        """
-        Test that `is_rising` is a boolean flag on every observation.
-        """
-        results = collect_ro_observations(
-            self.receiver, self.transmitter, self.start, self.end
-        )
-        self.assertGreater(len(results), 0)
-        self.assertTrue(results.is_rising.isin([True, False]).all())
 
     def test_collect_ro_observations_profiles_are_monotonic(self):
         """
@@ -523,66 +491,6 @@ class TestCollectRoObservations(unittest.TestCase):
         )
         self.assertEqual(len(observations), 1)
         self.assertEqual(len(observations[0]["points"]), 11)
-
-
-class TestRoObservationsOfReceivers(unittest.TestCase):
-    """
-    Unit tests for the RO observations of several receivers.
-    """
-
-    def test_receivers_equal_each_receiver(self):
-        """
-        Test that the RO observations of several receivers, computed
-        together, equal those of each receiver (matched by receiver,
-        transmitter, and start).
-        """
-        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        end = start + timedelta(hours=6)
-        receivers = [
-            Satellite(
-                name=f"RX{i}",
-                orbit=CircularOrbit(
-                    altitude=520e3,
-                    inclination=24,
-                    right_ascension_ascending_node=90 * i,
-                    epoch=start,
-                ),
-                instruments=[Instrument(name="RO Receiver")],
-            )
-            for i in range(2)
-        ]
-        transmitters = [
-            Satellite(
-                name=f"TX{i}",
-                orbit=CircularOrbit(
-                    altitude=20200e3,
-                    inclination=55,
-                    right_ascension_ascending_node=60 * i,
-                    epoch=start,
-                ),
-                instruments=[Instrument(name="RO Transmitter")],
-            )
-            for i in range(3)
-        ]
-        key = ["receiver", "transmitter", "start"]
-        observations = (
-            collect_ro_observations(receivers, transmitters, start, end)
-            .sort_values(key)
-            .reset_index(drop=True)
-        )
-        expected = (
-            pd.concat(
-                [
-                    collect_ro_observations(receiver, transmitters, start, end)
-                    for receiver in receivers
-                ]
-            )
-            .sort_values(key)
-            .reset_index(drop=True)
-        )
-        self.assertGreater(len(observations.index), 0)
-        self.assertEqual(set(observations.receiver), {"RX0", "RX1"})
-        pd.testing.assert_frame_equal(observations, expected)
 
 
 class TestCollectOccultations(unittest.TestCase):

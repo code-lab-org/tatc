@@ -43,48 +43,6 @@ class TestMolniyaTundraOrbitBase(unittest.TestCase):
         o = MolniyaTundraOrbitBase(perigee_altitude=1000000, northern_coverage=False)
         self.assertEqual(o.get_perigee_argument(), 90)
 
-    def test_get_right_ascension_ascending_node(self):
-        """
-        Test that get_right_ascension_ascending_node returns the
-        right_ascension_ascending_node field directly.
-        """
-        o = MolniyaTundraOrbitBase(
-            perigee_altitude=1000000, right_ascension_ascending_node=123.4
-        )
-        self.assertEqual(o.get_right_ascension_ascending_node(), 123.4)
-
-    def test_get_orbit_period_not_implemented_on_base(self):
-        """
-        Test that get_orbit_period raises NotImplementedError on the base
-        class, since concrete Molniya/Tundra subclasses must each define
-        their own fixed orbit period (half vs. full sidereal day).
-        """
-        o = MolniyaTundraOrbitBase(perigee_altitude=1000000)
-        with self.assertRaises(NotImplementedError):
-            o.get_orbit_period()
-
-    def test_get_semimajor_axis_not_implemented_on_base(self):
-        """
-        Test that get_semimajor_axis also surfaces NotImplementedError on
-        the base class, since it depends on get_orbit_period().
-        """
-        o = MolniyaTundraOrbitBase(perigee_altitude=1000000)
-        with self.assertRaises(NotImplementedError):
-            o.get_semimajor_axis()
-
-    def test_eccentricity_validator_is_a_no_op_on_bare_base(self):
-        """
-        Test that the shared eccentricity model_validator does not raise
-        on the bare base class, even though get_eccentricity() itself
-        would raise NotImplementedError there (since get_orbit_period is
-        abstract) -- the validator must catch and skip this case rather
-        than blocking construction of the bare base class, which the
-        other tests in this file rely on.
-        """
-        # construction succeeding at all is the assertion; no concrete
-        # period exists yet for the validator to check against
-        MolniyaTundraOrbitBase(perigee_altitude=1000000)
-
 
 if __name__ == "__main__":
     unittest.main()

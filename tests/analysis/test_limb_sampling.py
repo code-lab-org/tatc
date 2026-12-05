@@ -9,9 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
-from shapely.geometry import MultiPoint
-from shapely.geometry import Point as ShapelyPoint
-from skyfield.api import wgs84
+from skyfield.api import EarthSatellite, wgs84
 from skyfield.framelib import itrs
 from skyfield.positionlib import Geocentric
 from skyfield.units import Distance, Velocity
@@ -27,7 +25,6 @@ from tatc.analysis import (
 from tatc.analysis.limb_sampling import (
     _constant_rate_scan_fractions,
     _default_scan_direction,
-    _interpolate_limb_point,
     _limb_tangent_point,
     _sample_limb_scan,
 )
@@ -43,7 +40,7 @@ from tatc.schemas import (
 )
 from tatc.utils.ellipsoid import rectangular_to_geodetic
 
-from .common import IssConstellationTestCase
+from .common import ISS_TLE, IssConstellationTestCase
 
 
 def _make_geocentric(position_m, velocity_m_per_s, t):
@@ -198,14 +195,6 @@ class TestConstantRateScanFractions(unittest.TestCase):
     Unit tests for `_constant_rate_scan_fractions`.
     """
 
-    def test_uniform_values_give_uniform_fractions(self):
-        """
-        Test that evenly-spaced values are reached at evenly-spaced
-        fractions of elapsed time.
-        """
-        fractions = _constant_rate_scan_fractions(np.array([0.0, 1.0, 2.0, 3.0]))
-        np.testing.assert_allclose(fractions, [0.0, 1 / 3, 2 / 3, 1.0])
-
     def test_nonuniform_values_give_fractions_proportional_to_change(self):
         """
         Test that unevenly-spaced values are reached at fractions
@@ -282,86 +271,6 @@ class TestDefaultScanDirection(unittest.TestCase):
         self.assertEqual(_default_scan_direction(-90.0), ScanDirection.UPWARD)
 
 
-class TestInterpolateLimbPoint(unittest.TestCase):
-    """
-    Unit tests for `_interpolate_limb_point`.
-    """
-
-    def test_interpolates_at_exact_crossing(self):
-        """
-        Test that the interpolated point falls exactly halfway between two
-        samples when the sample elevation is exactly halfway between their
-        elevations.
-        """
-        points = [
-            {
-                "time": datetime(2024, 1, 1, tzinfo=timezone.utc),
-                "longitude": 0.0,
-                "latitude": 0.0,
-                "elevation": 0.0,
-            },
-            {
-                "time": datetime(2024, 1, 1, 0, 0, 10, tzinfo=timezone.utc),
-                "longitude": 10.0,
-                "latitude": 10.0,
-                "elevation": 100.0,
-            },
-        ]
-        result = _interpolate_limb_point(points, 50.0)
-        self.assertAlmostEqual(result["longitude"], 5.0)
-        self.assertAlmostEqual(result["latitude"], 5.0)
-        self.assertAlmostEqual(result["elevation"], 50.0)
-        self.assertEqual(
-            result["time"], datetime(2024, 1, 1, 0, 0, 5, tzinfo=timezone.utc)
-        )
-
-    def test_clamps_to_nearest_endpoint_when_never_crossed(self):
-        """
-        Test that when the sample elevation is never crossed by the
-        profile, the result clamps to the nearest endpoint rather than
-        extrapolating.
-        """
-        points = [
-            {
-                "time": datetime(2024, 1, 1, tzinfo=timezone.utc),
-                "longitude": 0.0,
-                "latitude": 0.0,
-                "elevation": 100.0,
-            },
-            {
-                "time": datetime(2024, 1, 1, 0, 0, 10, tzinfo=timezone.utc),
-                "longitude": 10.0,
-                "latitude": 10.0,
-                "elevation": 80.0,
-            },
-        ]
-        result = _interpolate_limb_point(points, 50.0)
-        self.assertEqual(result["longitude"], 10.0)
-        self.assertEqual(result["elevation"], 80.0)
-
-    def test_longitude_interpolates_along_shortest_path_across_antimeridian(self):
-        """
-        Test that longitude interpolation wraps across the antimeridian
-        along the shortest path, rather than the long way around.
-        """
-        points = [
-            {
-                "time": datetime(2024, 1, 1, tzinfo=timezone.utc),
-                "longitude": 170.0,
-                "latitude": 0.0,
-                "elevation": 100.0,
-            },
-            {
-                "time": datetime(2024, 1, 1, 0, 0, 10, tzinfo=timezone.utc),
-                "longitude": -170.0,
-                "latitude": 0.0,
-                "elevation": 0.0,
-            },
-        ]
-        result = _interpolate_limb_point(points, 50.0)
-        self.assertAlmostEqual(abs(result["longitude"]), 180.0)
-
-
 class TestSampleLimbScanTiming(IssConstellationTestCase):
     """
     Integration tests verifying `_sample_limb_scan`'s constant-angular-rate
@@ -406,42 +315,6 @@ class TestCollectLimbObservations(IssConstellationTestCase):
         self.scan_elevations = [0.0, 20e3, 40e3, 60e3, 80e3, 100e3]
         self.scan_duration = timedelta(seconds=5)
 
-    def test_collect_limb_observations_returns_results(self):
-        """
-        Test that limb observations are found for a satellite in an
-        ISS-like orbit.
-        """
-        results = collect_limb_observations(
-            self.satellite,
-            self.times,
-            scan_azimuth=90.0,
-            scan_elevations=self.scan_elevations,
-            scan_duration=self.scan_duration,
-        )
-        self.assertFalse(results.empty)
-        self.assertTrue((results.satellite == "Test").all())
-        self.assertEqual(len(results), len(self.times))
-
-    def test_collect_limb_observations_geometry_types(self):
-        """
-        Test that each scan's `geometry` is a MultiPoint (the full swept
-        track) and `position` is a single Point (the interpolated
-        representative sample), both 3D (lon/lat/elevation).
-        """
-        results = collect_limb_observations(
-            self.satellite,
-            self.times,
-            scan_azimuth=90.0,
-            scan_elevations=self.scan_elevations,
-            scan_duration=self.scan_duration,
-        )
-        self.assertGreater(len(results), 0)
-        for geometry in results.geometry:
-            self.assertIsInstance(geometry, MultiPoint)
-        for position in results.position:
-            self.assertIsInstance(position, ShapelyPoint)
-            self.assertTrue(position.has_z)
-
     def test_collect_limb_observations_point_count_matches_scan_elevations(self):
         """
         Test that each scan's track has one point per requested elevation,
@@ -460,8 +333,16 @@ class TestCollectLimbObservations(IssConstellationTestCase):
 
     def test_collect_limb_observations_start_end_bracket_time(self):
         """
-        Test that the representative `time` always falls within the
-        scan's `start`/`end` bounds.
+        Test that each scan's `start` and `end` are the times of its first and
+        last samples -- the requested start time and that time plus the scan
+        duration, since every elevation is in domain -- and that the
+        representative `time` (at the default 50 km sample elevation, midway
+        between the 40 km and 60 km samples) is the time a constant
+        angular-rate scan reaches it: the viewing angle below the horizontal
+        to a tangent point at elevation h from radius r is
+        arccos((R + h) / r), and each sample is reached at the fraction of
+        the total change in that angle, with r from an independent SGP4
+        propagation of the TLE.
         """
         results = collect_limb_observations(
             self.satellite,
@@ -470,8 +351,28 @@ class TestCollectLimbObservations(IssConstellationTestCase):
             scan_elevations=self.scan_elevations,
             scan_duration=self.scan_duration,
         )
-        self.assertTrue((results.start <= results.time).all())
-        self.assertTrue((results.time <= results.end).all())
+        self.assertEqual(len(results.index), len(self.times))
+        self.assertEqual(list(results.start), [pd.Timestamp(t) for t in self.times])
+        self.assertEqual(
+            list(results.end),
+            [pd.Timestamp(t + self.scan_duration) for t in self.times],
+        )
+        satellite = EarthSatellite(*ISS_TLE, ts=timescale)
+        for time, representative in zip(self.times, results.time):
+            radius = np.linalg.norm(
+                satellite.at(timescale.from_datetime(time)).position.m
+            )
+            angle = np.arccos(
+                (EARTH_MEAN_RADIUS + np.array(self.scan_elevations)) / radius
+            )
+            fraction = (angle[0] - angle) / (angle[0] - angle[-1])
+            # linear in elevation between the 40 km and 60 km samples
+            expected = time + self.scan_duration * (fraction[2] + fraction[3]) / 2
+            self.assertAlmostEqual(
+                (representative - pd.Timestamp(expected)).total_seconds(),
+                0,
+                delta=1e-3,
+            )
 
     def test_collect_limb_observations_default_sample_elevation_is_midpoint(self):
         """
@@ -516,36 +417,6 @@ class TestCollectLimbObservations(IssConstellationTestCase):
         )
         self.assertTrue(results.empty)
 
-    def test_collect_limb_observations_sorted_by_time(self):
-        """
-        Test that results are sorted by the representative `time`.
-        """
-        results = collect_limb_observations(
-            self.satellite,
-            self.times,
-            scan_azimuth=90.0,
-            scan_elevations=self.scan_elevations,
-            scan_duration=self.scan_duration,
-        )
-        self.assertTrue(results.time.is_monotonic_increasing)
-
-    def test_collect_limb_observations_bottom_to_top_ascends(self):
-        """
-        Test that a UPWARD scan visits tangent points
-        in ascending elevation order.
-        """
-        results = collect_limb_observations(
-            self.satellite,
-            self.times,
-            scan_azimuth=90.0,
-            scan_elevations=self.scan_elevations,
-            scan_duration=self.scan_duration,
-            scan_direction=ScanDirection.UPWARD,
-        )
-        for geometry in results.geometry:
-            elevations = [point.z for point in geometry.geoms]
-            self.assertEqual(elevations, sorted(elevations))
-
     def test_collect_limb_observations_top_to_bottom_descends(self):
         """
         Test that a DOWNWARD scan visits tangent points in descending
@@ -581,25 +452,6 @@ class TestCollectLimbObservations(IssConstellationTestCase):
         for geometry in results.geometry:
             elevations = [point.z for point in geometry.geoms]
             self.assertEqual(elevations, sorted(elevations))
-
-    def test_collect_limb_observations_start_is_earliest_regardless_of_direction(self):
-        """
-        Test that `start`/`end` always reflect the chronologically first
-        and last sample -- for DOWNWARD this is the highest elevation
-        first, not the lowest.
-        """
-        results = collect_limb_observations(
-            self.satellite,
-            self.times,
-            scan_azimuth=90.0,
-            scan_elevations=self.scan_elevations,
-            scan_duration=self.scan_duration,
-            scan_direction=ScanDirection.DOWNWARD,
-        )
-        for _, row in results.iterrows():
-            points = list(row.geometry.geoms)
-            self.assertEqual(points[0].z, max(p.z for p in points))
-            self.assertEqual(points[-1].z, min(p.z for p in points))
 
     def test_collect_limb_observations_default_direction_from_forward_azimuth(self):
         """

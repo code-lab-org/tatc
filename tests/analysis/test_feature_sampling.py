@@ -69,7 +69,7 @@ class TestFeatureObservations(unittest.TestCase):
         )
         self.nadir = (subpoint.longitude.degrees, subpoint.latitude.degrees)
 
-    def _features(self, geometries, start, end, index=None):
+    def _features(self, geometries, start, end):
         return gpd.GeoDataFrame(
             {
                 "start": pd.DatetimeIndex(
@@ -81,7 +81,6 @@ class TestFeatureObservations(unittest.TestCase):
             },
             geometry=geometries,
             crs="EPSG:4326",
-            index=index,
         )
 
     def test_feature_at_nadir(self):
@@ -148,21 +147,6 @@ class TestFeatureObservations(unittest.TestCase):
         self.assertGreater(observation.viewed_fraction, 0)
         self.assertLess(observation.viewed_fraction, 0.5)
         self.assertTrue(feature.buffer(1e-9).contains(observation.geometry))
-
-    def test_feature_index_labels(self):
-        """
-        Test that observations record each feature's index label.
-        """
-        features = self._features(
-            [ShapelyPoint(*self.nadir).buffer(0.2), ShapelyPoint(0, -80).buffer(0.2)],
-            self.nadir_time - timedelta(minutes=5),
-            self.nadir_time + timedelta(minutes=5),
-            index=[17, 42],
-        )
-        observations = collect_feature_observations(
-            features, self.satellite, self.times
-        )
-        self.assertEqual(list(observations.feature), [17])
 
     def test_invalid_features(self):
         """

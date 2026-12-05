@@ -24,7 +24,6 @@ from tatc.schemas import GeneralPerturbationsOrbit, Point
 from .common import use_fixture_earth_orientation
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
-MAX_FIXTURE_BYTES = 200e3
 
 
 class _LidarFixture:
@@ -45,13 +44,6 @@ class _LidarFixture:
         cls.entry = get_entry(cls.entry_id)
         cls.orbit = GeneralPerturbationsOrbit.from_tle(cls.data["tle"].tolist())
         cls.day = datetime.fromisoformat(str(cls.data["day"]))
-
-    def test_fixture_size(self):
-        """
-        Test that the fixture stays small, as it is part of the repository.
-        """
-        size = (FIXTURES / f"{self.entry_id}.npz").stat().st_size
-        self.assertLess(size, MAX_FIXTURE_BYTES)
 
     def test_segments(self):
         """

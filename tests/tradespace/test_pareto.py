@@ -286,17 +286,48 @@ class TestManyPoints(unittest.TestCase):
                     self._every_pair(costs, tolerance),
                 )
 
+    @staticmethod
+    def _beaten_by_any(points, others, relative=0.0):
+        """
+        Whether any of others dominates each point (in blocks of points),
+        penalized by a share of the magnitude of the point's last cost.
+        """
+        beaten = np.zeros(len(points), dtype=bool)
+        for start in range(0, len(points), 50):
+            part = points[start : start + 50, None, :]
+            penalized = np.broadcast_to(others[None], (len(part),) + others.shape)
+            penalized = penalized.copy()
+            penalized[..., -1] += relative * np.abs(part[..., -1])
+            no_worse = np.all(penalized <= part, axis=2)
+            better = np.any(penalized < part, axis=2)
+            beaten[start : start + 50] = np.any(no_worse & better, axis=1)
+        return beaten
+
     def test_many_points(self):
-        """Fronts of many points are found quickly."""
+        """
+        Fronts of many points are found quickly, and are those of comparing
+        every pair: no point dominates a point of the front, and a point of
+        the front dominates each other point.
+        """
         rng = np.random.default_rng(4)
         frame = pd.DataFrame(rng.random((20_000, 3)), columns=["a", "b", "c"])
-        front = pareto_front(frame, {"a": "min", "b": "min", "c": "max"})
+        front = pareto_front(frame, {"a": "min", "b": "min", "c": "max"}).to_numpy()
+        # costs to minimize
+        costs = frame.to_numpy() * [1, 1, -1]
         self.assertGreater(front.sum(), 0)
+        self.assertFalse(self._beaten_by_any(costs[front], costs).any())
+        self.assertTrue(self._beaten_by_any(costs[~front], costs[front]).all())
         tolerant = pareto_front(
             frame,
             Criteria({"a": "min", "b": "min", "c": "max"}, tolerances={"c": "5%"}),
-        )
+        ).to_numpy()
         self.assertTrue((tolerant >= front).all())
+        self.assertGreater(tolerant.sum(), front.sum())
+        # with c better by more than 5% of the dominated point's value; a
+        # point dominated so is also dominated so by a point of the front
+        # (no worse than its dominator, as the penalty depends only on it)
+        self.assertFalse(self._beaten_by_any(costs[tolerant], costs, 0.05).any())
+        self.assertTrue(self._beaten_by_any(costs[~tolerant], costs[front], 0.05).all())
 
 
 class TestHypervolumeProgress(unittest.TestCase):

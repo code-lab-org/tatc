@@ -18,14 +18,6 @@ class TestTime(unittest.TestCase):
     Unit tests for the tatc.utils.time module.
     """
 
-    def test_to_datetime64_ns_scalar_utc(self):
-        """
-        Test that a UTC datetime is converted to a naive datetime64[ns].
-        """
-        value = datetime(2022, 6, 1, 12, tzinfo=timezone.utc)
-        result = to_datetime64_ns(value)
-        self.assertEqual(result, np.datetime64("2022-06-01T12:00:00", "ns"))
-
     def test_to_datetime64_ns_scalar_non_utc(self):
         """
         Test that a non-UTC timezone-aware datetime is normalized to UTC

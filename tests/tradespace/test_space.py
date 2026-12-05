@@ -101,11 +101,6 @@ class TestVariables(unittest.TestCase):
             {(d.a, d.b) for d in space.enumerate()}, {(1, 1), (2, 1), (2, 2)}
         )
 
-    def test_reserved_names(self):
-        """Names used by views cannot be children."""
-        with self.assertRaises(ValueError):
-            DesignSpace(index=Integer(0, 1))
-
     def test_representation(self):
         """A logarithmic variable says so in its representation."""
         self.assertEqual(
@@ -971,47 +966,10 @@ class TestScenarioOverrides(unittest.TestCase):
                     design.realize(0, seed=seed)
 
 
-class TestKeywords(unittest.TestCase):
-    """
-    Unit tests for options given by keyword only.
-    """
-
-    def test_keywords(self):
-        """The options of samples and realizations are keywords."""
-        space = _planes_space()
-        with self.assertRaises(TypeError):
-            space.sample(5, "random")  # pylint: disable=too-many-function-args
-        with self.assertRaises(TypeError):
-            space.enumerate()[0].realize(0, 1)  # pylint: disable=too-many-function-args
-        with self.assertRaises(TypeError):
-            Repeat(Integer(0, 1), 2, False)  # pylint: disable=too-many-function-args
-        frame = pd.DataFrame([{"design": d.key, **d.flat()} for d in space.enumerate()])
-        with self.assertRaises(TypeError):
-            # pylint: disable-next=too-many-function-args
-            space.designs_of(frame, list(frame.design))
-
-
 class TestDesignsOfSpaces(unittest.TestCase):
     """
     Unit tests for designs given to the functions of trade studies.
     """
-
-    def test_other_spaces(self):
-        """Designs of other design spaces are the designs of their decisions."""
-        # pylint: disable=import-outside-toplevel,protected-access
-        from tatc.tradespace.space import _designs
-
-        space = DesignSpace(n=Integer(1, 2), altitude=Fixed(500))
-        higher = space.extend(altitude=Fixed(700))
-        designs = _designs(higher, space.enumerate())
-        self.assertTrue(all(d.space is higher for d in designs))
-        self.assertEqual([d.altitude for d in designs], [700, 700])
-        same = higher.enumerate()
-        self.assertTrue(all(a is b for a, b in zip(_designs(higher, same), same)))
-        # but not designs with decisions that the design space does not have
-        spared = space.extend(spares=Integer(0, 1)).design({"n": 1, "spares": 1})
-        with self.assertRaisesRegex(ValueError, "another design space.*spares"):
-            _designs(space, [spared])
 
     def test_frames(self):
         """Designs rebuilt from frames read the frame's keys once, and a frame

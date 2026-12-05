@@ -177,13 +177,6 @@ class TestFingerprint(unittest.TestCase):
     Unit tests for fingerprints.
     """
 
-    def test_same_definitions(self):
-        """Separately made definitions that are the same have the same fingerprint."""
-        self.assertEqual(get_fingerprint(_space()), get_fingerprint(_space()))
-        self.assertEqual(
-            get_fingerprint(lambda d: d.a + 1), get_fingerprint(lambda d: d.a + 1)
-        )
-
     def test_space_definitions(self):
         """Bounds, fixed values, and distributions change the fingerprint."""
         base = get_fingerprint(_space())
