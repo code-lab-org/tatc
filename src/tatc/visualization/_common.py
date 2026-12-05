@@ -255,7 +255,10 @@ def _times(
             if last in frame.columns
             else pd.Series(pd.NaT, index=frame.index, dtype="datetime64[ns, UTC]")
         )
-        return starts, ends.fillna(pd.Timestamp.max.tz_localize("UTC"))
+        # in nanoseconds, the unit of the latest timestamp (for ever)
+        return starts, ends.astype("datetime64[ns, UTC]").fillna(
+            pd.Timestamp.max.tz_localize("UTC")
+        )
     periods = "start" in frame.columns and "end" in frame.columns
     instants = [column for column in _INSTANTS if column in frame.columns]
     if not periods and not instants:

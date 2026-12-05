@@ -4,6 +4,9 @@
 
 Fixed:
  - `utils.mean_anomaly_to_true_anomaly` and `true_anomaly_to_mean_anomaly` solve Kepler's equation (with Newton's method) rather than approximate it with a third-order series, which erred by about 1 deg at an eccentricity of 0.4 and 11 deg at 0.74. Members of constellations of eccentric orbits (`MolniyaOrbit`, `TundraOrbit`, and `KeplerianOrbit`, by `get_derived_orbit`) were placed off their mean anomalies, a Molniya orbit's by about 9300 km; the mean anomalies of eccentric orbits converted to elements (`to_gp_orbit`) were also in error. Orbits of small eccentricities are unchanged (below 1e-6 deg at 0.01).
+ - `utils.compute_j2_raan_rate`, `compute_j2_aop_rate`, and `compute_j2_mean_motion_rate` scale J2 by the equatorial radius, to which it is normalized, rather than the mean radius, which made the rates about 0.22% too slow. The periods of `MolniyaOrbit` and `TundraOrbit`, refined by SGP4, are unchanged.
+ - `preprocess.get_copernicus_dem_tile_urls` wraps tiles across the antimeridian (rather than naming tiles such as E180 that do not exist), limits them to the tiles' latitudes (S90 to N89), covers every longitude of a circle about a pole, and spans the longitudes of a spherical cap (asin(sin r / cos lat)), which near the poles are wider than the approximation it used (r / cos lat). `preprocess.compute_terrain_mask` reads the terrain across the antimeridian from tiles on its other side, and `sample_dem_elevation` wraps longitudes past 180.
+ - Plots of results by `period` (`tatc.visualization`) no longer warn that pandas 4 will not fill missing ends of periods in microseconds.
 
 ## 3.9.1
 
