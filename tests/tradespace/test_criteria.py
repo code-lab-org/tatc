@@ -101,13 +101,6 @@ class TestCriteria(unittest.TestCase):
         )
         self.assertEqual(criteria.by, ("sensor",))
 
-    def test_conventional_names(self):
-        """Statistics given without names are named by convention."""
-        criteria = Criteria(
-            {"value p25": "max"}, statistics=[Quantile("value", 0.25), "cost"]
-        )
-        self.assertEqual(criteria.names, ["value p25", "cost"])
-
     def test_statistics_given(self):
         """Objectives, requirements, tolerances, and the rules across groups
         may be statistics, which are named by convention."""

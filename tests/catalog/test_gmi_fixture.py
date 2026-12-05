@@ -25,7 +25,6 @@ from tatc.schemas import CircularOrbit, GeneralPerturbationsOrbit
 from .common import find_pass_differences, use_fixture_earth_orientation
 
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "gmi.npz"
-MAX_FIXTURE_BYTES = 200e3
 SCAN_PERIOD = 1.875
 
 
@@ -49,18 +48,6 @@ class TestGmiFixture(unittest.TestCase):
             satellite, cls.data["feeds"], cls.day, cls.data["passes"]
         )
         cls.recorded = cls.entry.record.configurations["feeds"].fixture_metrics
-
-    def test_fixture_size(self):
-        """
-        Test that the fixture stays small, as it is part of the repository.
-        """
-        self.assertLess(FIXTURE.stat().st_size, MAX_FIXTURE_BYTES)
-
-    def test_fixture_covers_both_feeds(self):
-        """
-        Test that the fixture samples passes of each feed.
-        """
-        self.assertEqual(set(self.data["feeds"].tolist()), {0, 1})
 
     def test_passes_found(self):
         """

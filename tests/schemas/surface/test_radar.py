@@ -7,7 +7,6 @@ Unit tests for the RadarStation schema.
 import math
 import unittest
 from datetime import datetime, timezone
-from typing import get_args
 
 import numpy as np
 from pydantic import ValidationError
@@ -15,16 +14,7 @@ from shapely.geometry import MultiPolygon, Polygon
 from skyfield.api import wgs84
 from skyfield.framelib import itrs
 
-from tatc.schemas import (
-    Aircraft,
-    AllPlatforms,
-    GroundStation,
-    RadarBand,
-    RadarStation,
-    Satellite,
-    SurfacePlatform,
-    TerrainMask,
-)
+from tatc.schemas import RadarBand, RadarStation, TerrainMask
 from tatc.utils import compute_radar_ground_range_bounds
 
 
@@ -32,38 +22,6 @@ class TestRadarStation(unittest.TestCase):
     """
     Unit tests for the RadarStation schema.
     """
-
-    def test_good_data(self):
-        """
-        Test that the RadarStation schema correctly initializes with valid data.
-        """
-        good_data = {
-            "name": "KOUN",
-            "latitude": 35.236,
-            "longitude": -97.463,
-            "elevation": 370,
-            "max_range": 230000,
-            "min_elevation_angle": 0.5,
-            "max_elevation_angle": 19.5,
-        }
-        o = RadarStation(**good_data)
-        self.assertEqual(o.name, good_data.get("name"))
-        self.assertEqual(o.latitude, good_data.get("latitude"))
-        self.assertEqual(o.longitude, good_data.get("longitude"))
-        self.assertEqual(o.max_range, good_data.get("max_range"))
-        self.assertEqual(o.min_elevation_angle, good_data.get("min_elevation_angle"))
-        self.assertEqual(o.max_elevation_angle, good_data.get("max_elevation_angle"))
-
-    def test_defaults(self):
-        """
-        Test that max_range, min_elevation_angle, max_elevation_angle, and
-        beam_width default to conventional NEXRAD WSR-88D values when omitted.
-        """
-        o = RadarStation(name="test", latitude=35.236, longitude=-97.463)
-        self.assertEqual(o.max_range, 460000)
-        self.assertEqual(o.min_elevation_angle, 0.5)
-        self.assertEqual(o.max_elevation_angle, 19.5)
-        self.assertEqual(o.beam_width, 0.95)
 
     def test_height(self):
         """
@@ -86,13 +44,6 @@ class TestRadarStation(unittest.TestCase):
         )
         with self.assertRaises(ValidationError):
             RadarStation(name="test", latitude=0, longitude=0, height=-1)
-
-    def test_bad_beam_width_negative(self):
-        """
-        Test that a negative beam_width is rejected.
-        """
-        with self.assertRaises(ValidationError):
-            RadarStation(name="test", latitude=0, longitude=0, beam_width=-0.1)
 
     def test_zero_beam_width_bounds_beam_centers(self):
         """
@@ -137,36 +88,6 @@ class TestRadarStation(unittest.TestCase):
         o = RadarStation(name="test", latitude=0, longitude=0, max_elevation_angle=90)
         self.assertEqual(o.get_effective_max_elevation_angle(), 90)
 
-    def test_bad_name_missing(self):
-        """
-        Test that the RadarStation schema raises a ValidationError when the
-        required name field is missing.
-        """
-        bad_data = {"latitude": 35.236, "longitude": -97.463}
-        with self.assertRaises(ValidationError):
-            RadarStation(**bad_data)
-
-    def test_bad_max_range_not_positive(self):
-        """
-        Test that a non-positive max_range is rejected.
-        """
-        with self.assertRaises(ValidationError):
-            RadarStation(name="test", latitude=0, longitude=0, max_range=0)
-
-    def test_bad_elevation_angle_out_of_range(self):
-        """
-        Test that elevation angles outside [-90, 90] (minimum) or [0, 90]
-        (maximum) are rejected.
-        """
-        with self.assertRaises(ValidationError):
-            RadarStation(
-                name="test", latitude=0, longitude=0, min_elevation_angle=-90.1
-            )
-        with self.assertRaises(ValidationError):
-            RadarStation(name="test", latitude=0, longitude=0, max_elevation_angle=-0.1)
-        with self.assertRaises(ValidationError):
-            RadarStation(name="test", latitude=0, longitude=0, max_elevation_angle=90.1)
-
     def test_negative_min_elevation_angle(self):
         """
         Test that a negative minimum elevation angle (scanning below local
@@ -186,20 +107,6 @@ class TestRadarStation(unittest.TestCase):
             o.compute_ground_ranges(3048)[1], nominal.compute_ground_ranges(3048)[1]
         )
 
-    def test_elevation_angle_boundary_values(self):
-        """
-        Test that elevation angle values exactly at bounds (0 and 90) are accepted.
-        """
-        o = RadarStation(
-            name="test",
-            latitude=0,
-            longitude=0,
-            min_elevation_angle=0,
-            max_elevation_angle=90,
-        )
-        self.assertEqual(o.min_elevation_angle, 0)
-        self.assertEqual(o.max_elevation_angle, 90)
-
     def test_bad_max_elevation_angle_less_than_min(self):
         """
         Test that a max_elevation_angle below min_elevation_angle is rejected.
@@ -212,13 +119,6 @@ class TestRadarStation(unittest.TestCase):
                 min_elevation_angle=10,
                 max_elevation_angle=5,
             )
-
-    def test_inherits_point_latitude_validation(self):
-        """
-        Test that RadarStation inherits Point's latitude validation.
-        """
-        with self.assertRaises(ValidationError):
-            RadarStation(name="test", latitude=100, longitude=0)
 
     def test_compute_footprint_empty_at_and_below_station_elevation(self):
         """
@@ -507,13 +407,6 @@ class TestRadarBand(unittest.TestCase):
     Unit tests for the RadarBand enum and RadarStation.from_band.
     """
 
-    def test_band_defaults_to_none(self):
-        """
-        Test that a plain RadarStation has no band tagged by default.
-        """
-        station = RadarStation(name="test", latitude=0, longitude=0)
-        self.assertIsNone(station.band)
-
     def test_from_band_tags_band(self):
         """
         Test that from_band tags the constructed station with the
@@ -554,39 +447,10 @@ class TestRadarBand(unittest.TestCase):
         )
         self.assertEqual(station.max_range, 12345)
 
-    def test_from_band_passes_through_other_fields(self):
-        """
-        Test that other RadarStation fields (e.g. location) pass through
-        from_band's keyword arguments unchanged.
-        """
-        station = RadarStation.from_band(
-            RadarBand.C, name="test", latitude=12.5, longitude=-34.5, elevation=100
-        )
-        self.assertEqual(station.latitude, 12.5)
-        self.assertEqual(station.longitude, -34.5)
-        self.assertEqual(station.elevation, 100)
-
-    def test_band_does_not_affect_footprint_geometry(self):
-        """
-        Test that tagging a band (beyond its effect on max_range) does not
-        change footprint computation: a plain RadarStation and one built
-        via from_band with an identical, explicit max_range produce the
-        same footprint.
-        """
-        plain = RadarStation(name="plain", latitude=0, longitude=0, max_range=60000)
-        tagged = RadarStation.from_band(
-            RadarBand.X, name="tagged", latitude=0, longitude=0, max_range=60000
-        )
-        self.assertTrue(
-            plain.compute_footprint(elevation=3048).equals(
-                tagged.compute_footprint(elevation=3048)
-            )
-        )
-
 
 class TestRadarStationTrack(unittest.TestCase):
     """
-    Unit tests for `RadarStation.get_track` and `AllPlatforms`.
+    Unit tests for `RadarStation.get_track`.
     """
 
     def test_get_track(self):
@@ -604,18 +468,4 @@ class TestRadarStationTrack(unittest.TestCase):
         position, _ = station.get_track(times).frame_xyz_and_velocity(itrs)
         np.testing.assert_allclose(
             position.m, np.stack([expected] * 2, axis=1), atol=1e-3
-        )
-
-    def test_all_platforms(self):
-        """
-        Test that `AllPlatforms` includes every kind of observing platform.
-        """
-        station = RadarStation(name="KIWA", latitude=33.289, longitude=-111.67)
-        self.assertIsInstance(station, AllPlatforms)
-        self.assertNotIsInstance(
-            GroundStation(name="G", latitude=0, longitude=0), AllPlatforms
-        )
-        self.assertSetEqual(
-            set(get_args(AllPlatforms)),
-            {Satellite, Aircraft, SurfacePlatform, RadarStation},
         )

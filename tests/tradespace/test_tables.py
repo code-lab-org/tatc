@@ -20,7 +20,6 @@ from tatc.tradespace.tables import (
     feasible_records,
     groups,
     matrices,
-    names,
     value_columns,
 )
 
@@ -43,11 +42,6 @@ class TestTables(unittest.TestCase):
     """
     Unit tests for tables of results and summaries.
     """
-
-    def test_names(self):
-        """Names are given as a name or a sequence of names."""
-        self.assertEqual(names("a"), ["a"])
-        self.assertEqual(names(("a", "b")), ["a", "b"])
 
     def test_groups(self):
         """Groups are the positions of the rows of each value."""

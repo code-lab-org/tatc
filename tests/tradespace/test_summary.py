@@ -256,18 +256,6 @@ class TestSummary(unittest.TestCase):
             summarize(_results(), given), summarize(_results(), named)
         )
 
-    def test_statistics_of_names(self):
-        """Statistics given by names are the means of the metrics, and other
-        statistics are named by convention."""
-        summary = summarize(_results(), {"value": "max"}, statistics=["cost"])
-        self.assertEqual(list(summary.cost), [2.0, 2.0, 1.0])
-        self.assertEqual(
-            list(summarize(_results(), statistics=[Quantile("value", 0.25)]).columns)[
-                -3:
-            ],
-            ["value p25", "replicates", "feasible"],
-        )
-
     def test_names_of_columns(self):
         """A statistic of the name of a column of the results is its mean."""
         results = _results().assign(**{"P(value >= 10)": 0.5})

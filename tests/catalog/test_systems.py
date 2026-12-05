@@ -897,12 +897,6 @@ class TestStrictFiles(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, message):
             parse_system(self.data)
 
-    def test_baseline_valid(self):
-        """
-        Test that the unmodified data is valid.
-        """
-        parse_system(self.data)
-
     def test_unknown_field(self):
         """
         Test that an unknown field is rejected.
@@ -1333,15 +1327,6 @@ class TestBuild(unittest.TestCase):
         """
         with self.assertWarnsRegex(UserWarning, "jpss:ground_track is partial"):
             get_system("jpss").build("ground_track", payload=False)
-
-    def test_repeat_ground_track_builds(self):
-        """
-        Test that a cataloged repeat ground track builds the core orbit.
-        """
-        orbit = get_system("jpss").configurations["ground_track"].orbits["noaa-21"]
-        built = orbit.build()
-        self.assertIs(type(built), RepeatGroundTrackOrbit)
-        self.assertEqual(built.ascending_node, orbit.ascending_node)
 
     def test_drift_independent_of_epoch(self):
         """

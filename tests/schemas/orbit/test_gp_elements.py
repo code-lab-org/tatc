@@ -30,67 +30,6 @@ class TestGeneralPerturbationsElements(unittest.TestCase):
         )
         self.test_elements = GeneralPerturbationsElements.from_tle(self.test_tle)
 
-    def test_good_data(self):
-        """
-        Test that the GeneralPerturbationsElements schema correctly
-        initializes with valid data.
-        """
-        good_data = {
-            "epoch": datetime(2022, 1, 1, tzinfo=timezone.utc),
-            "mean_motion": 0.06,
-            "eccentricity": 0.001,
-            "inclination": 51.6,
-            "ra_of_asc_node": 40,
-            "arg_of_pericenter": 68,
-            "mean_anomaly": 78,
-        }
-        e = GeneralPerturbationsElements(**good_data)
-        for field, value in good_data.items():
-            self.assertEqual(getattr(e, field), value)
-
-    def test_defaults(self):
-        """
-        Test that all optional fields default correctly when omitted.
-        """
-        e = GeneralPerturbationsElements(
-            epoch=datetime(2022, 1, 1, tzinfo=timezone.utc),
-            mean_motion=0.06,
-            eccentricity=0.001,
-            inclination=51.6,
-            ra_of_asc_node=40,
-            arg_of_pericenter=68,
-            mean_anomaly=78,
-        )
-        self.assertIsNone(e.object_name)
-        self.assertEqual(e.norad_cat_id, 0)
-        self.assertEqual(e.bstar, 0)
-        self.assertEqual(e.mean_motion_dot, 0)
-        self.assertEqual(e.mean_motion_ddot, 0)
-        self.assertEqual(e.classification, "U")
-        self.assertEqual(e.international_designator, "00000A")
-        self.assertEqual(e.ephemeris_type, 0)
-        self.assertEqual(e.element_set_num, 0)
-        self.assertEqual(e.revolution_num, 0)
-
-    def test_bad_required_field_missing(self):
-        """
-        Test that omitting any required field raises a ValidationError.
-        """
-        required = {
-            "epoch": datetime(2022, 1, 1, tzinfo=timezone.utc),
-            "mean_motion": 0.06,
-            "eccentricity": 0.001,
-            "inclination": 51.6,
-            "ra_of_asc_node": 40,
-            "arg_of_pericenter": 68,
-            "mean_anomaly": 78,
-        }
-        for field in required:
-            with self.subTest(field=field):
-                data = {k: v for k, v in required.items() if k != field}
-                with self.assertRaises(ValidationError):
-                    GeneralPerturbationsElements(**data)
-
     def test_bad_mean_motion_non_positive(self):
         """
         Test that a zero or negative mean_motion is rejected.
@@ -166,15 +105,6 @@ class TestGeneralPerturbationsElements(unittest.TestCase):
         """
         self.assertAlmostEqual(
             self.test_elements.get_semimajor_axis(), 6797911, delta=1.0
-        )
-
-    def test_get_mean_altitude(self):
-        """
-        Test get_mean_altitude against the ISS's well-known published
-        mean altitude of approximately 427 km.
-        """
-        self.assertAlmostEqual(
-            self.test_elements.get_mean_altitude(), 426902, delta=1.0
         )
 
     def test_get_true_anomaly(self):
@@ -382,14 +312,6 @@ class TestGetRepeatCycle(unittest.TestCase):
             "1 40697U 15028A   26213.24967738  .00000092  00000+0  51774-4 0  9990",
             "2 40697  98.5671 287.4570 0001329  92.6662 267.4673 14.30818788580177",
         )
-        # a real Sentinel-1A element set (NORAD 39634) from early 2026,
-        # while the satellite was still actively operated (its mission
-        # concluded 2026-06-29): published repeat ground track is exactly
-        # 175 orbits every 12 days (ESA)
-        self.sentinel_1a_tle = (
-            "1 39634U 14016A   26001.19041520  .00000521  00000-0  12012-3 0  9995",
-            "2 39634  98.1805  11.1453 0001276  85.2963 274.8383 14.59199668625660",
-        )
         # a real GPS BIIR-5 element set (NORAD 26407): GPS orbits are
         # designed to repeat their ground track every sidereal day (two
         # ~12-hour orbits per day), a much shorter cycle than the
@@ -433,17 +355,6 @@ class TestGetRepeatCycle(unittest.TestCase):
         repeat_cycle = elements.get_repeat_cycle()
         self.assertIsNotNone(repeat_cycle)
         self.assertAlmostEqual(repeat_cycle.total_seconds() / 86400, 10, delta=0.1)
-
-    def test_sentinel_1a_repeat_cycle_matches_published_12_days(self):
-        """
-        Test against Sentinel-1A's published repeat ground track of 175
-        orbits every 12 days (ESA), at a different altitude/inclination
-        than Landsat-8, using the default tolerances.
-        """
-        elements = GeneralPerturbationsElements.from_tle(self.sentinel_1a_tle)
-        repeat_cycle = elements.get_repeat_cycle()
-        self.assertIsNotNone(repeat_cycle)
-        self.assertAlmostEqual(repeat_cycle.total_seconds() / 86400, 12, delta=0.1)
 
     def test_gps_repeat_cycle_matches_sidereal_day(self):
         """

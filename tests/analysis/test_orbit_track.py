@@ -12,7 +12,6 @@ from pyproj import Transformer
 from shapely.geometry import Polygon
 
 from tatc.analysis import OrbitCoordinate, OrbitOutput, collect_orbit_track
-from tatc.schemas import GroundStation, Point
 
 from .common import IssConstellationTestCase
 
@@ -22,47 +21,11 @@ class TestOrbitTrackAnalysis(IssConstellationTestCase):
     Unit tests for the orbit track analysis functions.
     """
 
-    def setUp(self):
-        super().setUp()
-        self.point = Point(id=0, latitude=0, longitude=0, min_elevation_angle=10)
-        self.station = GroundStation(
-            name="Station 1", latitude=0, longitude=180, min_elevation_angle=10
-        )
-
-    def test_collect_orbit_track(self):
-        """
-        Test that orbit track collection works for a single satellite and a list of times.
-        """
-        collect_orbit_track(
-            self.satellite,
-            [
-                datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=i)
-                for i in range(10)
-            ],
-        )
-
     def test_collect_orbit_track_empty(self):
         """
         Test that orbit track collection returns an empty DataFrame when no times are provided.
         """
-        collect_orbit_track(
-            self.satellite,
-            [],
-        )
-
-    def test_collect_orbit_track_with_mask(self):
-        """
-        Test that orbit track collection works for a single satellite, a list of times, and a mask.
-        """
-        mask = Polygon([[-90, 45], [-90, 45], [90, 45], [90, -45], [-90, -45]])
-        collect_orbit_track(
-            self.satellite,
-            [
-                datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=5 * i)
-                for i in range(10)
-            ],
-            mask=mask,
-        )
+        self.assertTrue(collect_orbit_track(self.satellite, []).empty)
 
     def test_collect_orbit_track_wgs84_altitude_matches_published_iss_range(self):
         """

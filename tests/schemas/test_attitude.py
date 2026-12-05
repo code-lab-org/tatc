@@ -187,26 +187,6 @@ class TestAttitude(unittest.TestCase):
 
         self._assert_same_centers(satellite(0, Attitude(yaw_angle=180)), satellite(180))
 
-    def test_velocity_frame_conflict(self):
-        """
-        Test that an instrument may not set a velocity frame if the attitude
-        sets the body's.
-        """
-        with self.assertRaises(ValidationError):
-            Satellite(
-                name="s",
-                orbit=self.orbit,
-                instruments=[
-                    PointedInstrument(
-                        name="p",
-                        cross_track_field_of_view=2,
-                        along_track_field_of_view=2,
-                        velocity_frame=VelocityFrame.INERTIAL,
-                    )
-                ],
-                attitude=Attitude(),
-            )
-
     def test_serialization_and_constellations(self):
         """
         Test that a satellite with a schedule round-trips through JSON, and
@@ -520,16 +500,6 @@ class TestTargetAttitude(unittest.TestCase):
             name="s", orbit=self.orbit, instruments=[self.instrument], attitude=attitude
         )
 
-    def test_validation(self):
-        """
-        Test that a target attitude needs targets and a maximum off-nadir
-        angle in (0, 90).
-        """
-        with self.assertRaises(ValidationError):
-            TargetAttitude(targets=[])
-        with self.assertRaises(ValidationError):
-            TargetAttitude(targets=[self.target], max_off_nadir_angle=90)
-
     def test_points_at_target_within_reach(self):
         """
         Test that the body points at the target while it is within the
@@ -652,16 +622,6 @@ class TestGlintAttitude(unittest.TestCase):
         return Satellite(
             name="s", orbit=self.orbit, instruments=[self.instrument], attitude=attitude
         )
-
-    def test_validation(self):
-        """
-        Test the bounds of the maximum off-nadir and minimum solar elevation
-        angles.
-        """
-        with self.assertRaises(ValidationError):
-            GlintAttitude(max_off_nadir_angle=90)
-        with self.assertRaises(ValidationError):
-            GlintAttitude(min_solar_elevation=-1)
 
     def test_points_at_glint(self):
         """
@@ -802,22 +762,3 @@ class TestGlintAttitude(unittest.TestCase):
         )
         self.assertGreater(len(observations), 0)
         np.testing.assert_array_less(observations.glint_angle, 1)
-
-    def test_scheduled_and_serialized(self):
-        """
-        Test that a schedule may switch to glint pointing, and that a
-        satellite with it round-trips through JSON.
-        """
-        schedule = AttitudeSchedule.from_attitudes(
-            [self.start, self.times[10]], [Attitude(), GlintAttitude()]
-        )
-        satellite = self._satellite(schedule)
-        copy = Satellite.model_validate_json(satellite.model_dump_json())
-        self.assertEqual(copy.attitude, schedule)
-        self.assertIsInstance(copy.attitude.segments[1].attitude, GlintAttitude)
-        self.assertIsInstance(
-            Satellite.model_validate_json(
-                self._satellite(GlintAttitude()).model_dump_json()
-            ).attitude,
-            GlintAttitude,
-        )

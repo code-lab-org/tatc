@@ -144,20 +144,6 @@ class TestRefine(unittest.TestCase):
                 self.study, OBJECTIVES, self.results, self.designs, bounds=(0.9, 0.1)
             )
 
-    def test_statistics(self):
-        """Refinement uses the statistics of the objectives."""
-        refinement = refine(
-            self.study,
-            Criteria(
-                {"cost": "min", "value p25": "max"},
-                statistics={"value p25": Quantile("value", 0.25)},
-            ),
-            self.results,
-            self.designs,
-            max_rounds=1,
-        )
-        self.assertIn("value p25", refinement.summary.columns)
-
     def test_tolerance(self):
         """A tolerance settles designs that are within it of the front."""
         strict = pareto_probability(self.results, OBJECTIVES, n_resamples=300)

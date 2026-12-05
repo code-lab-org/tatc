@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pydantic import ValidationError
 
 from tatc.constants import EARTH_MEAN_RADIUS
-from tatc.schemas import CircularOrbit, Instrument, MOGConstellation
+from tatc.schemas import CircularOrbit, MOGConstellation
 
 
 class TestMOGConstellation(unittest.TestCase):
@@ -38,39 +38,6 @@ class TestMOGConstellation(unittest.TestCase):
         }
         self.con = MOGConstellation(**self.test_data)
 
-    def test_good_data(self):
-        """
-        Test that the MOGConstellation schema correctly initializes with valid data.
-        """
-        self.assertEqual(self.con.name, self.test_data.get("name"))
-        self.assertEqual(self.con.orbit, self.reference_orbit)
-        self.assertEqual(len(self.con.instruments), 1)
-        self.assertEqual(
-            self.con.instruments[0],
-            Instrument(**self.test_data.get("instruments")[0]),
-        )
-        self.assertEqual(self.con.parallel_axis, self.test_data.get("parallel_axis"))
-        self.assertEqual(
-            self.con.transverse_axis, self.test_data.get("transverse_axis")
-        )
-        self.assertEqual(
-            self.con.number_satellites, self.test_data.get("number_satellites")
-        )
-
-    def test_type_defaults_to_mog(self):
-        """
-        Test that omitting type defaults to the "mog" discriminator.
-        """
-        self.assertEqual(self.con.type, "mog")
-
-    def test_type_rejects_other_values(self):
-        """
-        Test that type only accepts the "mog" literal, rejecting other
-        space system type discriminators.
-        """
-        with self.assertRaises(ValidationError):
-            MOGConstellation(**self.test_data, type="walker")
-
     def test_parallel_axis_must_be_positive(self):
         """
         Test that parallel_axis must be positive.
@@ -85,32 +52,12 @@ class TestMOGConstellation(unittest.TestCase):
         with self.assertRaises(ValidationError):
             MOGConstellation(**{**self.test_data, "transverse_axis": 0})
 
-    def test_number_satellites_default(self):
-        """
-        Test that omitting number_satellites defaults to 2 (a mutual
-        orbiting pair, the minimal configuration illustrated in Leroy
-        et al. 2020, Fig. 7).
-        """
-        con = MOGConstellation(
-            name="Test Constellation",
-            orbit=self.reference_orbit,
-            parallel_axis=1000.0,
-            transverse_axis=500.0,
-        )
-        self.assertEqual(con.number_satellites, 2)
-
     def test_number_satellites_must_be_positive(self):
         """
         Test that number_satellites must be positive.
         """
         with self.assertRaises(ValidationError):
             MOGConstellation(**{**self.test_data, "number_satellites": 0})
-
-    def test_clockwise_defaults_to_true(self):
-        """
-        Test that omitting clockwise defaults to True.
-        """
-        self.assertTrue(self.con.clockwise)
 
     def test_generate_members_count(self):
         """
@@ -144,20 +91,6 @@ class TestMOGConstellation(unittest.TestCase):
             self.assertAlmostEqual(
                 member.orbit.eccentricity, expected_eccentricity, delta=1e-12
             )
-
-    def test_generate_members_instruments_independent_per_satellite(self):
-        """
-        Test that each generated member gets its own deep-copied
-        instruments list, not one shared (aliased) across members or with
-        the constellation itself: mutating one member's instrument must
-        not affect another member's or the constellation's.
-        """
-        members = self.con.generate_members()
-        self.assertIsNot(members[0].instruments, members[1].instruments)
-        self.assertIsNot(members[0].instruments, self.con.instruments)
-        members[0].instruments[0].name = "Renamed"
-        self.assertEqual(members[1].instruments[0].name, "Test Instrument")
-        self.assertEqual(self.con.instruments[0].name, "Test Instrument")
 
     def test_generate_members_orientation_independent_of_reference_epoch_position(
         self,

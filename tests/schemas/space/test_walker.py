@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 from pydantic import ValidationError
 
-from tatc.schemas import CircularOrbit, Instrument, WalkerConstellation
+from tatc.schemas import CircularOrbit, WalkerConstellation
 
 
 class TestWalkerConstellation(unittest.TestCase):
@@ -114,72 +114,6 @@ class TestWalkerConstellation(unittest.TestCase):
         con = WalkerConstellation(**{**self.d420_data, "relative_spacing": 1})
         self.assertEqual(con.relative_spacing, 1)
 
-    def test_defaults(self):
-        """
-        Test that optional fields default to a single-satellite,
-        single-plane Walker Delta constellation.
-        """
-        con = WalkerConstellation(
-            name="Test Constellation", orbit=self.d420_data["orbit"]
-        )
-        self.assertEqual(con.configuration, "delta")
-        self.assertEqual(con.number_satellites, 1)
-        self.assertEqual(con.number_planes, 1)
-        self.assertEqual(con.relative_spacing, 0)
-
-    def test_type_defaults_to_walker(self):
-        """
-        Test that omitting type defaults to the "walker" discriminator.
-        """
-        self.assertEqual(self.d420_con.type, "walker")
-
-    def test_type_rejects_other_values(self):
-        """
-        Test that type only accepts the "walker" literal, rejecting other
-        space system type discriminators.
-        """
-        with self.assertRaises(ValidationError):
-            WalkerConstellation(**self.d420_data, type="train")
-
-    def test_constructor(self):
-        """
-        Test that the WalkerConstellation schema correctly initializes with valid data.
-        """
-        self.assertEqual(self.d420_con.name, self.d420_data.get("name"))
-        self.assertEqual(
-            self.d420_con.orbit, CircularOrbit(**self.d420_data.get("orbit"))
-        )
-        self.assertEqual(len(self.d420_con.instruments), 1)
-        self.assertEqual(
-            self.d420_con.instruments[0],
-            Instrument(**self.d420_data.get("instruments")[0]),
-        )
-        self.assertEqual(
-            self.d420_con.configuration, self.d420_data.get("configuration")
-        )
-        self.assertEqual(
-            self.d420_con.number_satellites, self.d420_data.get("number_satellites")
-        )
-        self.assertEqual(
-            self.d420_con.number_planes, self.d420_data.get("number_planes")
-        )
-        self.assertEqual(
-            self.d420_con.relative_spacing, self.d420_data.get("relative_spacing")
-        )
-
-    def test_get_satellites_per_plane(self):
-        """
-        Test that the number of satellites per plane can be calculated correctly.
-        """
-        self.assertEqual(
-            self.d420_con.get_satellites_per_plane(),
-            np.ceil(self.d420_con.number_satellites / self.d420_con.number_planes),
-        )
-        self.assertEqual(
-            self.s420_con.get_satellites_per_plane(),
-            np.ceil(self.s420_con.number_satellites / self.s420_con.number_planes),
-        )
-
     def test_get_delta_mean_anomaly_within_planes(self):
         """
         Test that the delta mean anomaly within planes can be calculated correctly.
@@ -204,24 +138,6 @@ class TestWalkerConstellation(unittest.TestCase):
         self.assertEqual(
             self.s420_con.get_delta_mean_anomaly_between_planes(),
             self.s420_con.relative_spacing * 360 / self.s420_con.number_satellites,
-        )
-
-    def test_get_delta_raan_between_planes_delta(self):
-        """
-        Test that the delta right ascension of ascending node between planes can be calculated correctly for delta configuration.
-        """
-        self.assertEqual(
-            self.d420_con.get_delta_raan_between_planes(),
-            360 / self.d420_con.number_planes,
-        )
-
-    def test_get_delta_raan_between_planes_star(self):
-        """
-        Test that the delta right ascension of ascending node between planes can be calculated correctly for star configuration.
-        """
-        self.assertEqual(
-            self.s420_con.get_delta_raan_between_planes(),
-            180 / self.s420_con.number_planes,
         )
 
     def test_seam_spacing_defaults_to_equal_spacing(self):

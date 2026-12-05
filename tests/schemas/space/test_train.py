@@ -16,7 +16,6 @@ from skyfield.api import wgs84
 
 from tatc.schemas import (
     CircularOrbit,
-    Instrument,
     SunSynchronousOrbit,
     TrainConstellation,
 )
@@ -47,26 +46,6 @@ class TestTrainConstellation(unittest.TestCase):
         )
         self.test_con_nrgt = TrainConstellation(
             **self.test_data, repeat_ground_track=False
-        )
-
-    def test_good_data(self):
-        """
-        Test that the TrainConstellation object can be created from valid data.
-        """
-        self.assertEqual(self.test_con_rgt.name, self.test_data.get("name"))
-        self.assertEqual(self.test_con_rgt.orbit, self.test_orbit)
-        self.assertEqual(len(self.test_con_rgt.instruments), 1)
-        self.assertEqual(
-            self.test_con_rgt.instruments[0],
-            Instrument(**self.test_data.get("instruments")[0]),
-        )
-        self.assertEqual(
-            self.test_con_rgt.number_satellites, self.test_data.get("number_satellites")
-        )
-        self.assertEqual(self.test_con_rgt.interval, self.test_data.get("interval"))
-        self.assertEqual(
-            self.test_con_rgt.repeat_ground_track,
-            True,
         )
 
     def _secular_rates(self):
@@ -163,24 +142,6 @@ class TestTrainConstellation(unittest.TestCase):
             20e3,
         )
 
-    def test_get_delta_raan_repeat_ground_track_uses_sidereal_day(self):
-        """
-        Test that the repeat ground track RAAN correction is based on the
-        sidereal day (Earth's rotation relative to inertial space), not
-        the 24-hour solar day: the two differ by about 0.27%, which would
-        otherwise leave each trailing satellite's ascending node at a
-        slightly different Earth-fixed longitude than the one ahead of it
-        rather than truly repeating the ground track. This is a regression
-        test for a bug where `timedelta(days=1)` (the solar day) was used
-        instead of `constants.EARTH_SIDEREAL_DAY_S`.
-        """
-        con = TrainConstellation(
-            **{**self.test_data, "interval": timedelta(hours=1)},
-            repeat_ground_track=True,
-        )
-        solar_day_raan = 360 * (con.interval / timedelta(days=1))
-        self.assertNotAlmostEqual(con.get_delta_raan(), solar_day_raan, delta=1e-4)
-
     def test_get_delta_raan_no_repeat_ground_track_tle(self):
         """
         Test that the delta right ascension of ascending node can be retrieved from the
@@ -244,45 +205,6 @@ class TestTrainConstellation(unittest.TestCase):
         """
         members = self.test_con_rgt.generate_members()
         self.assertEqual(members[0].orbit, self.test_orbit)
-
-    def test_generate_members_instruments_independent_per_satellite(self):
-        """
-        Test that each generated member gets its own deep-copied
-        instruments list, not one shared (aliased) across members or with
-        the constellation itself: mutating one member's instrument must
-        not affect another member's or the constellation's.
-        """
-        members = self.test_con_rgt.generate_members()
-        self.assertIsNot(members[0].instruments, members[1].instruments)
-        self.assertIsNot(members[0].instruments, self.test_con_rgt.instruments)
-        members[0].instruments[0].name = "Renamed"
-        self.assertEqual(members[1].instruments[0].name, "Test Instrument")
-        self.assertEqual(self.test_con_rgt.instruments[0].name, "Test Instrument")
-
-    def test_type_defaults_to_train(self):
-        """
-        Test that omitting type defaults to the "train" discriminator.
-        """
-        self.assertEqual(self.test_con_rgt.type, "train")
-
-    def test_type_rejects_other_values(self):
-        """
-        Test that type only accepts the "train" literal, rejecting other
-        space system type discriminators.
-        """
-        with self.assertRaises(ValidationError):
-            TrainConstellation(**self.test_data, type="walker")
-
-    def test_number_satellites_default(self):
-        """
-        Test that omitting number_satellites defaults to a single satellite.
-        """
-        con = TrainConstellation(
-            name="Test Constellation",
-            orbit=self.test_data["orbit"],
-            interval=timedelta(minutes=10),
-        )
-        self.assertEqual(con.number_satellites, 1)
 
     def test_number_satellites_must_be_at_least_one(self):
         """

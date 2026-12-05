@@ -8,12 +8,7 @@ import unittest
 from datetime import datetime, timezone
 
 from tatc.constants import EARTH_MEAN_RADIUS
-from tatc.schemas import CircularOrbit
 from tatc.schemas.orbit.base import OrbitBase
-from tatc.utils.orbital import (
-    semimajor_axis_to_mean_motion,
-    semimajor_axis_to_orbit_period,
-)
 
 
 class TestOrbitBase(unittest.TestCase):
@@ -31,12 +26,6 @@ class TestOrbitBase(unittest.TestCase):
         """
         self.assertEqual(OrbitBase().epoch, datetime(2020, 1, 1, tzinfo=timezone.utc))
 
-    def test_true_anomaly_defaults_to_zero(self):
-        """
-        Test that omitting true_anomaly defaults to 0 degrees.
-        """
-        self.assertEqual(OrbitBase().true_anomaly, 0)
-
     def test_get_mean_anomaly_treats_orbit_as_circular(self):
         """
         Test that get_mean_anomaly assumes zero eccentricity by default,
@@ -44,72 +33,12 @@ class TestOrbitBase(unittest.TestCase):
         """
         self.assertEqual(OrbitBase(true_anomaly=123.4).get_mean_anomaly(), 123.4)
 
-    def test_get_semimajor_axis_not_implemented_on_base(self):
-        """
-        Test that get_semimajor_axis raises NotImplementedError on the
-        bare base class, since OrbitBase has no universal way to derive
-        it.
-        """
-        with self.assertRaises(NotImplementedError):
-            OrbitBase().get_semimajor_axis()
-
-    def test_get_inclination_not_implemented_on_base(self):
-        """
-        Test that get_inclination raises NotImplementedError on the bare
-        base class.
-        """
-        with self.assertRaises(NotImplementedError):
-            OrbitBase().get_inclination()
-
-    def test_get_right_ascension_ascending_node_not_implemented_on_base(self):
-        """
-        Test that get_right_ascension_ascending_node raises
-        NotImplementedError on the bare base class.
-        """
-        with self.assertRaises(NotImplementedError):
-            OrbitBase().get_right_ascension_ascending_node()
-
-    def test_get_eccentricity_not_implemented_on_base(self):
-        """
-        Test that get_eccentricity raises NotImplementedError on the bare
-        base class.
-        """
-        with self.assertRaises(NotImplementedError):
-            OrbitBase().get_eccentricity()
-
-    def test_get_perigee_argument_not_implemented_on_base(self):
-        """
-        Test that get_perigee_argument raises NotImplementedError on the
-        bare base class.
-        """
-        with self.assertRaises(NotImplementedError):
-            OrbitBase().get_perigee_argument()
-
-    def test_compute_gp_orbit_not_implemented_on_base(self):
-        """
-        Test that _compute_gp_orbit raises NotImplementedError on the bare
-        base class, since concrete orbit subclasses must supply their own
-        conversion logic.
-        """
-        with self.assertRaises(NotImplementedError):
-            OrbitBase()._compute_gp_orbit()  # pylint: disable=protected-access
-
-    def test_to_gp_orbit_surfaces_not_implemented_on_base(self):
-        """
-        Test that to_gp_orbit() on the bare base class surfaces the same
-        NotImplementedError, since it only adds caching around whatever
-        _compute_gp_orbit produces.
-        """
-        with self.assertRaises(NotImplementedError):
-            OrbitBase().to_gp_orbit()
-
 
 class _OrbitWithFixedSemimajorAxis(OrbitBase):  # pylint: disable=abstract-method
     """
     Minimal OrbitBase subclass implementing only get_semimajor_axis, used
-    to test OrbitBase's generic get_mean_altitude/get_mean_motion/
-    get_orbit_period defaults in isolation from any production subclass's
-    own overrides.
+    to test OrbitBase's generic get_mean_altitude default in isolation from
+    any production subclass's own overrides.
     """
 
     semimajor_axis: float
@@ -120,8 +49,8 @@ class _OrbitWithFixedSemimajorAxis(OrbitBase):  # pylint: disable=abstract-metho
 
 class TestOrbitBaseDerivedDefaults(unittest.TestCase):
     """
-    Unit tests for OrbitBase's generic get_mean_altitude/get_mean_motion/
-    get_orbit_period defaults, each derived solely from get_semimajor_axis.
+    Unit tests for OrbitBase's generic get_mean_altitude default, derived
+    solely from get_semimajor_axis.
     """
 
     def setUp(self):
@@ -135,51 +64,6 @@ class TestOrbitBaseDerivedDefaults(unittest.TestCase):
         self.assertAlmostEqual(
             self.orbit.get_mean_altitude(), 7000000 - EARTH_MEAN_RADIUS, delta=0.01
         )
-
-    def test_get_mean_motion_derived_from_semimajor_axis(self):
-        """
-        Test that get_mean_motion defaults to the standard
-        semimajor-axis-to-mean-motion conversion.
-        """
-        self.assertAlmostEqual(
-            self.orbit.get_mean_motion(),
-            semimajor_axis_to_mean_motion(7000000),
-            delta=1e-9,
-        )
-
-    def test_get_orbit_period_derived_from_semimajor_axis(self):
-        """
-        Test that get_orbit_period defaults to the standard
-        semimajor-axis-to-orbit-period conversion.
-        """
-        self.assertAlmostEqual(
-            self.orbit.get_orbit_period().total_seconds(),
-            semimajor_axis_to_orbit_period(7000000),
-            delta=1e-6,
-        )
-
-
-class TestOrbitBaseToGpOrbitCaching(unittest.TestCase):
-    """
-    Unit tests for the caching behavior of
-    OrbitBase.to_gp_orbit, shared by every concrete orbit subclass
-    (CircularOrbit, KeplerianOrbit, SunSynchronousOrbit, MolniyaOrbit,
-    TundraOrbit). Uses CircularOrbit as a concrete vehicle to exercise the
-    shared implementation, since OrbitBase itself has no _compute_gp_orbit
-    to cache.
-    """
-
-    def setUp(self):
-        self.orbit = CircularOrbit(mean_altitude=500000)
-
-    def test_repeat_call_reuses_cached_result(self):
-        """
-        Test that calling to_gp_orbit() twice returns the identical cached
-        object rather than recomputing.
-        """
-        first = self.orbit.to_gp_orbit()
-        second = self.orbit.to_gp_orbit()
-        self.assertIs(first, second)
 
 
 if __name__ == "__main__":

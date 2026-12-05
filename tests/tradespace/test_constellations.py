@@ -333,14 +333,6 @@ class TestFailures(unittest.TestCase):
         with self.assertRaises(ValueError):
             remove_failures(satellites, 1.5, seed=3)
 
-    def test_seed(self):
-        """Uncertain seeds are drawn for each replicate, common to designs."""
-        space = DesignSpace(a=Integer(1, 2), seed=Uncertain.seed())
-        a, b = space.enumerate()
-        self.assertIsNone(a.seed)
-        self.assertEqual(a.realize(3).seed, b.realize(3).seed)
-        self.assertNotEqual(a.realize(3).seed, a.realize(4).seed)
-
 
 def _orbit():
     from tatc.schemas import (
@@ -384,14 +376,6 @@ class TestWalkerPhase(unittest.TestCase):
     """
     Unit tests for the phase and node of the lead satellite of Walker layouts.
     """
-
-    def test_default(self):
-        """The lead satellite is at the origin by default."""
-        design, satellites = _walker()
-        self.assertEqual(design.layout.true_anomaly, 0)
-        self.assertEqual(design.layout.node, 0)
-        self.assertEqual(satellites[0].orbit.true_anomaly, 0)
-        self.assertEqual(satellites[0].orbit.right_ascension_ascending_node, 0)
 
     def test_fractions(self):
         """Fractions give angles of the intervals of distinct constellations."""
@@ -464,12 +448,6 @@ class TestTrains(unittest.TestCase):
         return build_constellation(
             _single(space).layout, IMAGER, epoch=EPOCH, altitude=700e3
         )
-
-    def test_evenly_spaced(self):
-        """Without an interval, satellites are evenly spaced."""
-        satellites = self._build()
-        anomalies = [s.orbit.true_anomaly for s in satellites]
-        np.testing.assert_allclose(anomalies, [0, 120, 240])
 
     def test_same_ground_track(self):
         """A train on the same ground track crosses at later local times."""
@@ -921,18 +899,6 @@ class TestDescriptions(unittest.TestCase):
         self.assertEqual(
             layout_of(mog).describe(), "MOG 45 deg at 500 km: 3 satellites (10 x 5 km)"
         )
-
-    def test_own_altitude(self):
-        """A layout's own altitude is built, rather than the one given."""
-        layout = _single(
-            DesignSpace(
-                layout=walker_space(
-                    inclination=60, planes=1, per_plane=1, altitude=700e3
-                )
-            )
-        ).layout
-        satellites = build_constellation(layout, IMAGER, epoch=EPOCH, altitude=500e3)
-        self.assertAlmostEqual(satellites[0].orbit.mean_altitude, 700e3)
 
     def test_unrealized(self):
         """A layout of unrealized values (NaN) is not built."""

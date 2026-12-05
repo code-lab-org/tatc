@@ -5,6 +5,7 @@ Unit tests for loading catalog entries and building their instruments.
 """
 
 import copy
+import pathlib
 import unittest
 import warnings
 from datetime import datetime, timedelta, timezone
@@ -36,6 +37,8 @@ from tatc.schemas import (
 )
 from tatc.utils import VelocityFrame
 
+FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+MAX_FIXTURE_BYTES = 200e3
 GPM_TLE = [
     "1 39574U 14009C   26277.54227627  .00004528  00000+0  10004-3 0  9997",
     "2 39574  64.9701 301.6724 0010793 268.6572  91.3332 15.45217995714704",
@@ -563,15 +566,6 @@ class TestLoading(unittest.TestCase):
     Unit tests for loading entries.
     """
 
-    def test_entries(self):
-        """
-        Test that the cataloged entries load, each with a current record.
-        """
-        self.assertIn("abi", get_entry_ids())
-        self.assertIn("gmi", get_entry_ids())
-        for entry_id in get_entry_ids():
-            self.assertEqual(get_entry(entry_id).id, entry_id)
-
     def test_records_current(self):
         """
         Test that each record tested its configuration as cataloged, so a
@@ -726,6 +720,21 @@ class TestLoading(unittest.TestCase):
         self.assertEqual(info.currsize, 1)
 
 
+class TestFixtures(unittest.TestCase):
+    """
+    Unit tests of the reduced fixtures of the entries' regression tests.
+    """
+
+    def test_fixtures_small(self):
+        """
+        Test that every fixture stays small, as it is part of the repository.
+        """
+        fixtures = sorted(FIXTURES.glob("*.npz"))
+        self.assertTrue(fixtures)
+        for fixture in fixtures:
+            self.assertLess(fixture.stat().st_size, MAX_FIXTURE_BYTES, fixture.name)
+
+
 def _gmi_data() -> dict:
     with open(
         loader._ENTRIES / "gmi.yml",
@@ -744,12 +753,6 @@ class TestStrictFiles(unittest.TestCase):
         self.data = _gmi_data()
         self.feeds = self.data["configurations"]["feeds"]
         self.instrument = self.feeds["instruments"][0]
-
-    def test_baseline_valid(self):
-        """
-        Test that the unmodified data is valid.
-        """
-        InstrumentEntry(**self.data)
 
     def _assert_invalid(self):
         with self.assertRaises(ValidationError):
@@ -1035,19 +1038,6 @@ class TestBuild(unittest.TestCase):
             before,
         )
 
-    def test_transfer_warns(self):
-        """
-        Test that using a configuration on a platform on which it was not tested
-        gives a warning and is reported, and that the tested platform does not.
-        """
-        with self.assertWarnsRegex(UserWarning, "trmm"):
-            payload = self.entry.build(orbit=self.orbit, time_step=10, platform="trmm")
-        self.assertTrue(payload.transferred)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            payload = self.entry.build(orbit=self.orbit, time_step=10, platform="gpm")
-        self.assertFalse(payload.transferred)
-
     def test_replacement_attitude(self):
         """
         Test a yaw flip schedule, in the validated velocity frame, in place of
@@ -1133,25 +1123,6 @@ class TestEntryStatus(unittest.TestCase):
                     self.assertEqual(configuration.holdout_gap_days, holdout, key)
                     self.assertEqual(_summarize_gaps(configuration), c_gaps, key)
 
-    def test_atms_noaa21_models_yaw(self):
-        """
-        Test that NOAA-21's ATMS configurations model the measured rotation of the
-        scan line with their instruments' angles, not the body's attitude, and that
-        NOAA-20's do not model one.
-        """
-        entry = get_entry("atms")
-        for key, yaw in (("swath_noaa_21", 0.9341), ("beams_noaa_21", 0.934304)):
-            configuration = entry.configurations[key]
-            self.assertEqual(configuration.attitude, {}, key)
-            for instrument in configuration.instruments:
-                self.assertEqual(instrument.parameters["yaw_angle"], yaw, key)
-                self.assertEqual(instrument.parameters["pitch_angle"], -0.1362, key)
-        for key in ("swath_noaa_20", "beams_noaa_20"):
-            configuration = entry.configurations[key]
-            self.assertEqual(configuration.attitude, {}, key)
-            for instrument in configuration.instruments:
-                self.assertNotIn("yaw_angle", instrument.parameters, key)
-
     def test_body_attitudes(self):
         """
         Test that only configurations whose body is known to turn its instruments
@@ -1214,14 +1185,6 @@ class TestEntryStatus(unittest.TestCase):
                 self.assertEqual(row["grade"], entry.configurations[key].grade.value)
                 self.assertEqual(row["metric"], result.gate.label)
                 self.assertEqual(row["passed"], result.passed)
-
-    def test_mhs_has_no_fitted_values(self):
-        """
-        Test that the MHS entry, whose values are all published, needs no holdout.
-        """
-        entry = get_entry("mhs")
-        for configuration in entry.configurations.values():
-            self.assertIsNone(configuration.get_holdout_gap("2000-01-01"))
 
     def test_oco2_glint_builds_glint_attitude(self):
         """

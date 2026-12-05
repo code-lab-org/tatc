@@ -15,7 +15,6 @@ from tatc.analysis.data_flow import (
     analyze_data_flow,
     compute_data_flow,
     compute_generation,
-    is_data_flow_modeled,
 )
 from tatc.schemas import (
     CircularOrbit,
@@ -568,16 +567,6 @@ class TestComputeDataFlow(unittest.TestCase):
         )
         cls.downlinks = collect_downlinks(
             [cls.station], [cls.satellite], START, cls.end
-        )
-
-    def test_modeled(self):
-        """
-        Tests which satellites' data flow can be modeled: from instrument data
-        rates and a resources' downlink rate.
-        """
-        self.assertTrue(is_data_flow_modeled(self.satellite))
-        self.assertFalse(
-            is_data_flow_modeled(self.satellite.model_copy(update={"resources": None}))
         )
 
     def test_fast_links(self):

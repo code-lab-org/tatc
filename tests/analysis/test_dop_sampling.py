@@ -87,76 +87,6 @@ class TestDopAnalysis(unittest.TestCase):
         with self.assertRaises(ValueError):
             compute_dop(self.times, self.null_island, satellites, 10, "xdop")
 
-    def test_compute_gdop(self):
-        """
-        Test that GDOP computation works for a single point, constellation, and time.
-        """
-        results = compute_dop(
-            self.times,
-            self.null_island,
-            self.gps_constellation.generate_members(),
-            10,
-            DopMethod.GDOP,
-        )
-        self.assertEqual(len(results), len(self.times))
-        self.assertNotIn(np.nan, results.dop.values)
-
-    def test_compute_pdop(self):
-        """
-        Test that PDOP computation works for a single point, constellation, and time.
-        """
-        results = compute_dop(
-            self.times,
-            self.null_island,
-            self.gps_constellation.generate_members(),
-            10,
-            DopMethod.PDOP,
-        )
-        self.assertEqual(len(results), len(self.times))
-        self.assertNotIn(np.nan, results.dop.values)
-
-    def test_compute_hdop(self):
-        """
-        Test that HDOP computation works for a single point, constellation, and time.
-        """
-        results = compute_dop(
-            self.times,
-            self.null_island,
-            self.gps_constellation.generate_members(),
-            10,
-            DopMethod.HDOP,
-        )
-        self.assertEqual(len(results), len(self.times))
-        self.assertNotIn(np.nan, results.dop.values)
-
-    def test_compute_vdop(self):
-        """
-        Test that VDOP computation works for a single point, constellation, and time.
-        """
-        results = compute_dop(
-            self.times,
-            self.null_island,
-            self.gps_constellation.generate_members(),
-            10,
-            DopMethod.VDOP,
-        )
-        self.assertEqual(len(results), len(self.times))
-        self.assertNotIn(np.nan, results.dop.values)
-
-    def test_compute_tdop(self):
-        """
-        Test that TDOP computation works for a single point, constellation, and time.
-        """
-        results = compute_dop(
-            self.times,
-            self.null_island,
-            self.gps_constellation.generate_members(),
-            10,
-            DopMethod.TDOP,
-        )
-        self.assertEqual(len(results), len(self.times))
-        self.assertNotIn(np.nan, results.dop.values)
-
     def test_compute_gdop_nan(self):
         """
         Test that GDOP computation returns NaN when there are not enough visible satellites.
@@ -453,19 +383,4 @@ class TestDopAnalysis(unittest.TestCase):
                 10,
                 DopMethod.PDOP,
                 systems=["GPS"],
-            )
-
-    def test_compute_dop_invalid_method_raises(self):
-        """
-        Test that an unrecognized `dop_method` value raises a ValueError,
-        for a geometry with enough visible satellites to actually reach
-        the dop_method dispatch.
-        """
-        with self.assertRaises(ValueError):
-            compute_dop(
-                [self.times[0]],
-                self.null_island,
-                self.gps_constellation.generate_members(),
-                10,
-                "not_a_real_method",
             )

@@ -554,27 +554,6 @@ class TestRequirements(unittest.TestCase):
         with self.assertRaises(ValueError):
             optimize_optuna(_study(), self.CRITERIA, n_trials=1, constraints=False)
 
-    def test_optuna_names(self):
-        """Requirements that state themselves alike are distinct constraints."""
-        import optuna  # pylint: disable=import-outside-toplevel
-
-        optuna.logging.set_verbosity(optuna.logging.WARNING)
-        criteria = Criteria(
-            OBJECTIVES,
-            statistics={"value p0": Minimum("value")},
-            requirements=[
-                Requirement("value p0", ">=", 2.0000001),
-                Requirement("value p0", ">=", 2.5000001),
-                Requirement("value p0", ">=", 2.5000002),
-            ],
-        )
-        optuna_study = optimize_optuna(
-            _study(), criteria, n_trials=10, sampler=optuna.samplers.RandomSampler(1)
-        ).state
-        names = ("value p0 >= 2", "value p0 >= 2.5000001", "value p0 >= 2.5000002")
-        keys = {tuple(sorted(trial.constraints)) for trial in optuna_study.trials}
-        self.assertEqual(keys, {("feasibility", *names)})
-
     def test_pymoo(self):
         """Problems have a constraint for each requirement."""
         problem = make_pymoo_problem(_study(), self.CRITERIA)

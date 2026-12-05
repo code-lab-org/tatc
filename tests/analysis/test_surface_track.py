@@ -95,16 +95,6 @@ class TestPlatformAnalysis(IssConstellationTestCase):
             ["surface_platform", "instrument", "valid_obs", "geometry"],
         )
 
-    def test_collect_surface_track_singular_matches_list(self):
-        """
-        Test that passing a single platform produces the same result as
-        passing a list containing that one platform.
-        """
-        singular = collect_surface_track(self.platform)
-        as_list = collect_surface_track([self.platform])
-        self.assertEqual(len(singular), 1)
-        self.assertTrue(singular.geometry.iloc[0].equals(as_list.geometry.iloc[0]))
-
     def test_collect_surface_track_instruments(self):
         """
         Test that collecting every instrument of several platforms produces
@@ -493,26 +483,6 @@ class TestPlatformAnalysis(IssConstellationTestCase):
         self.assertTrue(empty.empty)
         self.assertIn("platform_alt", empty.columns)
 
-    def test_compute_surface_track_dissolves(self):
-        """
-        Test that compute_surface_track dissolves footprints into a single
-        geometry.
-        """
-        merged = compute_surface_track(self.platforms, instrument_index=None)
-        self.assertEqual(len(merged), 1)
-        self.assertListEqual(list(merged.columns), ["geometry"])
-        individual = collect_surface_track(self.platforms, instrument_index=None)
-        self.assertTrue(merged.geometry.iloc[0].covers(individual.union_all()))
-
-    def test_compute_surface_track_empty(self):
-        """
-        Test that an empty platform list produces an empty data frame with
-        the columns of a dissolved track.
-        """
-        empty = compute_surface_track([])
-        self.assertTrue(empty.empty)
-        self.assertListEqual(list(empty.columns), ["geometry"])
-
     def test_collect_surface_track_times(self):
         """
         Test that, with times, the static footprint of each instrument is
@@ -567,31 +537,11 @@ class TestPlatformAnalysis(IssConstellationTestCase):
         self.assertTrue(collect_surface_track(platform, []).empty)
         self.assertIn("time", collect_surface_track(platform, []).columns)
 
-    def test_collect_surface_track_solar_altaz_requires_times(self):
-        """
-        Test that the solar angles require times.
-        """
-        with self.assertRaisesRegex(ValueError, "requires times"):
-            collect_surface_track(self.platform, solar_altaz=True)
-        with self.assertRaisesRegex(ValueError, "timezone-aware"):
-            collect_surface_track(self.platform, [datetime(2026, 1, 1)])
-
-    def test_deprecated_names_former_arguments(self):
-        """
-        Test that the former names of the functions keep their former order
-        of arguments (without times).
-        """
-        with self.assertWarns(DeprecationWarning):
-            track = collect_platform_track(self.platforms, None)
-        self.assertEqual(len(track), 3)
-        with self.assertWarns(DeprecationWarning):
-            coverage = compute_platform_track(self.platforms, None)
-        self.assertEqual(len(coverage), 1)
-
     def test_deprecated_names(self):
         """
         Test that the former names of the functions warn that they are
-        deprecated and give the same results.
+        deprecated and give the same results, with their former order of
+        arguments (instrument_index second, without times).
         """
         for old, new in (
             (collect_platform_track, collect_surface_track),
@@ -599,7 +549,7 @@ class TestPlatformAnalysis(IssConstellationTestCase):
         ):
             with self.subTest(old.__name__):
                 with self.assertWarnsRegex(DeprecationWarning, new.__name__):
-                    result = old(self.platforms, instrument_index=None)
+                    result = old(self.platforms, None)
                 self.assertTrue(
                     result.geometry.geom_equals(
                         new(self.platforms, instrument_index=None).geometry

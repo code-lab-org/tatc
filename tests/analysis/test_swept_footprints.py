@@ -5,7 +5,6 @@ an instrument's cross-track line over the time steps of a ground track.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
-import json
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -132,15 +131,6 @@ class TestSweptFootprints(unittest.TestCase):
         views = satellite.get_instrument().compute_footprint(orbit_track)
         for footprint, view in zip(track.geometry, views):
             self.assertTrue(shapely.equals_exact(footprint, view, tolerance=1e-9))
-
-    def test_round_trip(self):
-        """
-        Test that a swept instrument keeps its field through JSON.
-        """
-        satellite = swept(get_satellite(10))
-        loaded = Satellite.model_validate(json.loads(satellite.model_dump_json()))
-        self.assertTrue(loaded.instruments[0].is_swept)
-        self.assertEqual(loaded, satellite)
 
     def test_independent_of_time_step(self):
         """

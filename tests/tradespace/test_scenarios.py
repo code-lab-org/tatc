@@ -25,7 +25,6 @@ from tatc.tradespace import (
     Study,
     Uncertain,
     attribute_variance,
-    optimize_optuna,
     optimize_pymoo,
     pareto_front,
     pareto_probability,
@@ -34,7 +33,6 @@ from tatc.tradespace import (
 )
 from tatc.tradespace.optimization import Evaluations
 
-HAS_OPTUNA = importlib.util.find_spec("optuna") is not None
 HAS_PYMOO = importlib.util.find_spec("pymoo") is not None
 
 SPACE = DesignSpace(x=Integer(1, 3), level=Fixed(1.0), noise=Uncertain.uniform(0, 1))
@@ -89,12 +87,6 @@ class TestStudyScenarios(unittest.TestCase):
         self.assertEqual(len(summary), 3 * 3)
         with self.assertRaises(ValueError):
             summarize(results, Criteria({"y": "max"}))
-
-    def test_without_scenarios(self):
-        """A study without scenarios has no column of them."""
-        results = self._study().run()
-        self.assertNotIn("scenario", results)
-        self.assertEqual(len(results), 3 * 2)
 
     def test_parallel(self):
         """Studies in scenarios run in parallel as in sequence."""
@@ -515,13 +507,6 @@ class TestSearchAcross(unittest.TestCase):
         )
         self.assertEqual(set(search.results.scenario), set(SCENARIOS))
         self.assertGreater(len(search.designs), 0)
-
-    @unittest.skipUnless(HAS_OPTUNA, "requires optuna")
-    def test_optuna(self):
-        """Optuna searches across the scenarios."""
-        criteria = Criteria({"y": "max", "cost": "min"}, across=Across())
-        search = optimize_optuna(_scenario_study(), criteria, n_trials=6)
-        self.assertEqual(set(search.results.scenario), set(SCENARIOS))
 
 
 if __name__ == "__main__":

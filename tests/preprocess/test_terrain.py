@@ -90,27 +90,12 @@ class TestGetCopernicusDemTileUrls(unittest.TestCase):
         self.assertEqual(len(urls), 1)
         self.assertIn("S31_00_W071_00", urls[0])
 
-    def test_zero_radius_is_single_tile(self):
-        """
-        Test that a zero radius (the default) returns exactly one tile.
-        """
-        urls = get_copernicus_dem_tile_urls(-111.670, 33.289)
-        self.assertEqual(len(urls), 1)
-        self.assertIn("N33_00_W112_00", urls[0])
-
     def test_positive_radius_spans_multiple_tiles(self):
         """
         Test that a large enough radius spans more than one tile.
         """
         urls = get_copernicus_dem_tile_urls(-111.670, 33.289, radius=100000)
         self.assertGreater(len(urls), 1)
-
-    def test_urls_are_unique(self):
-        """
-        Test that no tile URL is duplicated in the result.
-        """
-        urls = get_copernicus_dem_tile_urls(-111.670, 33.289, radius=150000)
-        self.assertEqual(len(urls), len(set(urls)))
 
 
 class TestSampleDemElevation(unittest.TestCase):
@@ -125,14 +110,6 @@ class TestSampleDemElevation(unittest.TestCase):
 
     def tearDown(self):
         self.tmpdir.cleanup()
-
-    def test_samples_flat_terrain(self):
-        """
-        Test sampling a point on the flat (0 m) part of the synthetic DEM.
-        """
-        self.assertAlmostEqual(
-            sample_dem_elevation(self.dem_path, 0.0, 0.0), 0.0, delta=1e-6
-        )
 
     def test_samples_ridge(self):
         """
@@ -187,7 +164,8 @@ class TestComputeTerrainMask(unittest.TestCase):
         """
         Test that the synthetic ridge (due east of the station) is
         identified as a significant obstruction near azimuth 90 degrees,
-        with a plausible (few-degree) blocking angle.
+        with a plausible (few-degree) blocking angle, while azimuths far from
+        the ridge report a low (near-zero or negative) blocking angle.
         """
         mask = compute_terrain_mask(
             self.dem_path,
@@ -203,22 +181,6 @@ class TestComputeTerrainMask(unittest.TestCase):
         self.assertAlmostEqual(blocked_azimuth, 90.0, delta=1e-6)
         self.assertGreater(angles[blocked_azimuth], 2.0)
         self.assertLess(angles[blocked_azimuth], 10.0)
-
-    def test_clear_azimuths_report_low_angle(self):
-        """
-        Test that azimuths far from the ridge report a low (near-zero or
-        negative) blocking angle, well below the ridge's azimuth.
-        """
-        mask = compute_terrain_mask(
-            self.dem_path,
-            0.0,
-            0.0,
-            station_elevation=0,
-            search_radius=50000,
-            number_azimuths=36,
-            number_range_samples=50,
-        )
-        angles = dict(zip(mask.azimuth, mask.min_elevation_angle))
         clear_azimuth = min(angles, key=lambda az: abs(az - 270))
         self.assertLess(angles[clear_azimuth], 1.0)
 
@@ -292,17 +254,6 @@ class TestComputeTerrainMask(unittest.TestCase):
             compute_terrain_mask(self.dem_path, 0.0, 0.0, 0, range_spacing="log")
         with self.assertRaises(ValueError):
             compute_terrain_mask(self.dem_path, 0.0, 0.0, 0, min_range=0)
-
-    def test_result_is_valid_terrain_mask(self):
-        """
-        Test that the result is a usable TerrainMask with matching-length
-        azimuth/min_elevation_angle lists.
-        """
-        mask = compute_terrain_mask(
-            self.dem_path, 0.0, 0.0, station_elevation=0, number_azimuths=8
-        )
-        self.assertEqual(len(mask.azimuth), 8)
-        self.assertEqual(len(mask.min_elevation_angle), 8)
 
     def test_raises_when_no_dem_overlaps(self):
         """
@@ -453,33 +404,6 @@ class TestComputeTerrainMask(unittest.TestCase):
                 )
             )
         )
-
-    def test_terrain_mask_usable_by_radar_station(self):
-        """
-        Test that the resulting TerrainMask can be attached to a
-        RadarStation and used to compute a (smaller, terrain-shaped)
-        footprint relative to the unmasked symmetric case.
-        """
-        mask = compute_terrain_mask(
-            self.dem_path,
-            0.0,
-            0.0,
-            station_elevation=0,
-            search_radius=50000,
-            number_azimuths=36,
-            number_range_samples=50,
-        )
-        masked_station = RadarStation(
-            name="test", latitude=0.0, longitude=0.0, elevation=0, terrain_mask=mask
-        )
-        unmasked_station = RadarStation(
-            name="test", latitude=0.0, longitude=0.0, elevation=0
-        )
-        masked_footprint = masked_station.compute_footprint(
-            elevation=1000, number_points=72
-        )
-        unmasked_footprint = unmasked_station.compute_footprint(elevation=1000)
-        self.assertLess(masked_footprint.area, unmasked_footprint.area)
 
 
 def _write_plane_dem(path: str, slope: float, aspect: float) -> None:

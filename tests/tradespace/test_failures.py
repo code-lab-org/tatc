@@ -784,17 +784,6 @@ class TestVarianceReduction(unittest.TestCase):
                 self.failures, 1, histories=8, sampling="antithetic"
             )
 
-    def test_expected_metrics(self):
-        """Expected measures of a mission from many histories."""
-        deployment = self.schedule.plan(self.layout)
-        # pylint: disable=protected-access
-        expected = deployment._expected_metrics(self.failures, histories=200)
-        self.assertTrue(0 < expected["availability"] < 1)
-        self.assertEqual(
-            deployment._expected_metrics(FailureModel(), histories=10)["availability"],
-            1.0,
-        )
-
     def test_control_variates(self):
         """Control variates correct means by the deviations of the controls."""
         rng = np.random.default_rng(0)

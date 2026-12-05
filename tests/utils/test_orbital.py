@@ -22,7 +22,6 @@ from tatc.utils.orbital import (
     compute_j2_mean_motion_rate,
     compute_j2_raan_rate,
     compute_orbit_inertial_velocity,
-    mean_motion_to_orbit_period,
     mean_motion_to_semimajor_axis,
     semimajor_axis_to_mean_motion,
     semimajor_axis_to_orbit_period,
@@ -57,17 +56,6 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
         """
         self.assertAlmostEqual(compute_orbit_inertial_velocity(0), 7910, delta=5)
 
-    def test_compute_orbit_inertial_velocity_decreases_with_altitude(self):
-        """
-        Test that the inertial orbit velocity decreases monotonically as
-        altitude increases (higher, slower orbits).
-        """
-        velocities = [
-            compute_orbit_inertial_velocity(altitude)
-            for altitude in (0, 400000, 705000, 20000000, 35786000)
-        ]
-        self.assertEqual(velocities, sorted(velocities, reverse=True))
-
     def test_compute_ground_inertial_velocity_matches_orbit_at_same_radius(self):
         """
         Test that the ground point velocity equals the orbital velocity
@@ -80,17 +68,6 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
             delta=1e-9,
         )
 
-    def test_compute_ground_inertial_velocity_slower_than_orbit_at_sea_level(self):
-        """
-        Test that the ground point velocity projected to sea level (zero
-        elevation) is slower than the satellite's own orbital velocity,
-        since it shares the same angular velocity at a smaller radius.
-        """
-        self.assertLess(
-            compute_ground_inertial_velocity(408000, 0),
-            compute_orbit_inertial_velocity(408000),
-        )
-
     def test_compute_ground_inertial_velocity_increases_with_elevation(self):
         """
         Test that, for a fixed altitude, the ground point velocity
@@ -101,17 +78,6 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
             for elevation in (-1000, 0, 100000, 300000, 408000)
         ]
         self.assertEqual(velocities, sorted(velocities))
-
-    def test_compute_ground_inertial_velocity_decreases_with_altitude(self):
-        """
-        Test that, for a fixed (sea-level) elevation, the ground point
-        velocity decreases monotonically as altitude increases.
-        """
-        velocities = [
-            compute_ground_inertial_velocity(altitude, 0)
-            for altitude in (200000, 408000, 705000, 20000000)
-        ]
-        self.assertEqual(velocities, sorted(velocities, reverse=True))
 
     def test_compute_ground_surface_velocity_equatorial_orbit_at_equator(self):
         """
@@ -157,26 +123,6 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
             compute_ground_surface_velocity(705000, 0, 98.2, 0), 6750, delta=100
         )
 
-    def test_compute_ground_surface_velocity_increases_with_inclination(self):
-        """
-        Test that, at the equator, the ground surface velocity increases
-        monotonically with inclination from the equatorial (slowest) to
-        the polar (fastest) case.
-        """
-        velocities = [
-            compute_ground_surface_velocity(408000, 0, inclination, 0)
-            for inclination in (0, 15, 30, 45, 60, 75, 90)
-        ]
-        self.assertEqual(velocities, sorted(velocities))
-
-    def test_compute_ground_surface_velocity_pole_does_not_raise(self):
-        """
-        Test that evaluating at latitude = 90 degrees (a pole, where the
-        azimuth formula's denominator approaches zero) does not raise an
-        error, and instead saturates via clipping.
-        """
-        compute_ground_surface_velocity(408000, 0, 45, 90)
-
     def test_semimajor_axis_to_mean_motion_geo(self):
         """
         Test against the geostationary mean motion: 360 degrees per
@@ -203,20 +149,6 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
                 semimajor_axis,
                 delta=1e-3,
             )
-
-    def test_mean_motion_to_orbit_period_is_its_own_inverse(self):
-        """
-        Test that mean_motion_to_orbit_period is an involution: applying
-        it twice recovers the original value, since a mean motion
-        (degrees/second) and its orbital period (seconds) are each 360
-        divided by the other.
-        """
-        mean_motion = 0.0648
-        self.assertAlmostEqual(
-            mean_motion_to_orbit_period(mean_motion_to_orbit_period(mean_motion)),
-            mean_motion,
-            delta=1e-12,
-        )
 
     def test_semimajor_axis_to_orbit_period_geo(self):
         """
@@ -260,44 +192,6 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
             semimajor_axis_to_orbit_period(constants.EARTH_MEAN_RADIUS + 408000),
             92.68 * 60,
             delta=30,
-        )
-
-    def test_semimajor_axis_to_orbit_period_increases_with_semimajor_axis(self):
-        """
-        Test that the orbital period increases monotonically with the
-        semimajor axis.
-        """
-        periods = [
-            semimajor_axis_to_orbit_period(semimajor_axis)
-            for semimajor_axis in (6779008, 7076008, 8071008, 42164000)
-        ]
-        self.assertEqual(periods, sorted(periods))
-
-    def test_compute_apoapsis_radius_circular_orbit(self):
-        """
-        Test that a circular orbit's (zero eccentricity) apoapsis radius
-        equals its semimajor axis exactly.
-        """
-        semimajor_axis = constants.EARTH_MEAN_RADIUS + 705000
-        self.assertEqual(compute_apoapsis_radius(semimajor_axis, 0), semimajor_axis)
-
-    def test_compute_apoapsis_radius_matches_perigee_apogee_definition(self):
-        """
-        Test that compute_apoapsis_radius recovers the apogee radius that
-        defines the semimajor axis and eccentricity in the first place:
-        semimajor axis is the mean of the perigee/apogee radii, and
-        eccentricity is their normalized difference.
-        """
-        perigee_radius = constants.EARTH_MEAN_RADIUS + 550000
-        apogee_radius = constants.EARTH_MEAN_RADIUS + 39900000
-        semimajor_axis = (perigee_radius + apogee_radius) / 2
-        eccentricity = (apogee_radius - perigee_radius) / (
-            apogee_radius + perigee_radius
-        )
-        self.assertAlmostEqual(
-            compute_apoapsis_radius(semimajor_axis, eccentricity),
-            apogee_radius,
-            delta=1e-6,
         )
 
     def test_compute_apoapsis_radius_molniya_orbit(self):

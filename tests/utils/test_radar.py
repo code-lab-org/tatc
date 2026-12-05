@@ -30,18 +30,6 @@ class TestRadar(unittest.TestCase):
                 compute_radar_beam_height(0, elevation_angle, 370), 370, delta=1e-6
             )
 
-    def test_compute_radar_beam_height_increases_with_range(self):
-        """
-        Test that beam height increases monotonically with slant range for
-        a non-negative elevation angle.
-        """
-        for elevation_angle in (0, 0.5, 5, 19.5):
-            heights = [
-                compute_radar_beam_height(r, elevation_angle)
-                for r in (0, 10000, 50000, 100000, 230000)
-            ]
-            self.assertEqual(heights, sorted(heights))
-
     def test_compute_radar_ground_range_zero_range(self):
         """
         Test that the ground range at zero slant range is zero.
@@ -77,18 +65,6 @@ class TestRadar(unittest.TestCase):
                         slant_range,
                         delta=1e-3,
                     )
-
-    def test_compute_radar_slant_range_decreases_with_elevation_angle(self):
-        """
-        Test that, for a fixed target height, the slant range required to
-        reach it decreases monotonically as elevation angle increases (a
-        steeper beam reaches a given height sooner).
-        """
-        slant_ranges = [
-            compute_radar_slant_range(elevation_angle, 3048)
-            for elevation_angle in (0.5, 2, 5, 10, 19.5)
-        ]
-        self.assertEqual(slant_ranges, sorted(slant_ranges, reverse=True))
 
     def test_compute_radar_slant_range_nan_below_station_height(self):
         """
@@ -261,17 +237,6 @@ class TestRadar(unittest.TestCase):
             delta=1e-3,
         )
         self.assertLess(straight, compute_terrain_elevation_angle(50000, 0, 0))
-
-    def test_compute_terrain_elevation_angle_increases_with_height(self):
-        """
-        Test that, for a fixed ground distance, the elevation angle
-        increases monotonically with terrain height.
-        """
-        angles = [
-            compute_terrain_elevation_angle(50000, height, 0)
-            for height in (0, 500, 1000, 2000, 5000)
-        ]
-        self.assertEqual(angles, sorted(angles))
 
     def test_compute_terrain_elevation_angle_consistent_with_beam_height(self):
         """

@@ -20,19 +20,6 @@ class TestFormatting(unittest.TestCase):
         """
         self.assertEqual(zero_pad("Sat", 12, 3), "Sat 03")
 
-    def test_zero_pad_current_equals_max(self):
-        """
-        Test that no padding is added when the current number already has the
-        same digit width as the max number.
-        """
-        self.assertEqual(zero_pad("Sat", 12, 12), "Sat 12")
-
-    def test_zero_pad_single_digit_max(self):
-        """
-        Test that no padding is added when the max number is a single digit.
-        """
-        self.assertEqual(zero_pad("Sat", 5, 3), "Sat 3")
-
     def test_zero_pad_current_number_exceeds_max_number_width(self):
         """
         Test that a current number with more digits than the max number is

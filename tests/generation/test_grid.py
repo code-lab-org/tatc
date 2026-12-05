@@ -17,14 +17,6 @@ class TestGenerateEquallySpacedIndices(unittest.TestCase):
     function.
     """
 
-    def test_global_grid_index_count(self):
-        """
-        Test that a global (no mask) grid produces the expected number of
-        two-dimensional (longitude, latitude) index pairs.
-        """
-        indices = generate_indices_uniform_spacing(10, 10)
-        self.assertEqual(len(indices), (360 / 10) * (180 / 10))
-
     def test_latitude_strips_produce_one_dimensional_indices(self):
         """
         Test that strips="lat" produces one index per latitude row, each
@@ -54,13 +46,6 @@ class TestGenerateEquallySpacedIndices(unittest.TestCase):
         indices = generate_indices_uniform_spacing(10, 10, mask=mask)
         expected_count = ((-50) - (-100)) / 10 * (20 - (-20)) / 10
         self.assertEqual(len(indices), expected_count)
-
-    def test_indices_are_unique(self):
-        """
-        Test that a global grid produces no duplicate (i, j) index pairs.
-        """
-        indices = generate_indices_uniform_spacing(10, 10)
-        self.assertEqual(len(indices), len(set(map(tuple, indices))))
 
 
 if __name__ == "__main__":

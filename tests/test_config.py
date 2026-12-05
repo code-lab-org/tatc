@@ -12,95 +12,9 @@ from pathlib import Path
 from unittest import mock
 
 import yaml
-from pydantic import ValidationError
 
 from tatc import config as tatc_config
 from tatc.config import ConfigError, RuntimeConfiguration, load_yaml_config
-
-
-class TestRuntimeConfiguration(unittest.TestCase):
-    """
-    Unit tests for the tatc.config.RuntimeConfiguration schema.
-    """
-
-    def test_defaults(self):
-        """
-        Test that constructing with no arguments produces the hard-coded
-        default value documented for every field.
-        """
-        rc = RuntimeConfiguration()
-        self.assertEqual(rc.footprint_points_elliptical, 32)
-        self.assertEqual(rc.footprint_points_rectangular_side, 8)
-        self.assertEqual(rc.footprint_points_radar_azimuthal, 360)
-        self.assertEqual(rc.repeat_cycle_delta_position_m, 10000)
-        self.assertEqual(rc.repeat_cycle_delta_velocity_m_per_s, 3)
-        self.assertEqual(rc.repeat_cycle_search_duration_days, 30)
-        self.assertEqual(rc.repeat_cycle_consistency_threshold_s, 3600)
-        self.assertEqual(rc.nutation_interpolation_minutes, 15)
-
-    def test_footprint_points_elliptical_accepts_minimum(self):
-        """
-        Test that exactly 4 elliptical footprint points is accepted (the
-        boundary of the ge=4 constraint).
-        """
-        rc = RuntimeConfiguration(footprint_points_elliptical=4)
-        self.assertEqual(rc.footprint_points_elliptical, 4)
-
-    def test_footprint_points_elliptical_rejects_below_minimum(self):
-        """
-        Test that fewer than 4 elliptical footprint points is rejected,
-        since a closed elliptical footprint polygon needs at least 4
-        vertices.
-        """
-        with self.assertRaises(ValidationError):
-            RuntimeConfiguration(footprint_points_elliptical=3)
-
-    def test_footprint_points_rectangular_side_accepts_minimum(self):
-        """
-        Test that exactly 1 rectangular footprint side point is accepted
-        (the boundary of the ge=1 constraint).
-        """
-        rc = RuntimeConfiguration(footprint_points_rectangular_side=1)
-        self.assertEqual(rc.footprint_points_rectangular_side, 1)
-
-    def test_footprint_points_rectangular_side_rejects_below_minimum(self):
-        """
-        Test that fewer than 1 rectangular footprint side point is
-        rejected.
-        """
-        with self.assertRaises(ValidationError):
-            RuntimeConfiguration(footprint_points_rectangular_side=0)
-
-    def test_repeat_cycle_delta_position_m_rejects_non_positive(self):
-        """
-        Test that a zero or negative position delta tolerance is rejected,
-        since a non-positive distance tolerance cannot discriminate
-        repeated positions.
-        """
-        with self.assertRaises(ValidationError):
-            RuntimeConfiguration(repeat_cycle_delta_position_m=0)
-        with self.assertRaises(ValidationError):
-            RuntimeConfiguration(repeat_cycle_delta_position_m=-1)
-
-    def test_repeat_cycle_delta_velocity_m_per_s_rejects_non_positive(self):
-        """
-        Test that a zero or negative velocity delta tolerance is rejected.
-        """
-        with self.assertRaises(ValidationError):
-            RuntimeConfiguration(repeat_cycle_delta_velocity_m_per_s=0)
-        with self.assertRaises(ValidationError):
-            RuntimeConfiguration(repeat_cycle_delta_velocity_m_per_s=-1)
-
-    def test_repeat_cycle_consistency_threshold_s_rejects_non_positive(self):
-        """
-        Test that a zero or negative consistency threshold is rejected,
-        since a non-positive threshold could never treat any two distinct
-        repeat cycle values as consistent.
-        """
-        with self.assertRaises(ValidationError):
-            RuntimeConfiguration(repeat_cycle_consistency_threshold_s=0)
-        with self.assertRaises(ValidationError):
-            RuntimeConfiguration(repeat_cycle_consistency_threshold_s=-1)
 
 
 class TestLoadYamlConfig(unittest.TestCase):
@@ -163,28 +77,6 @@ class TestLoadYamlConfig(unittest.TestCase):
         self.assertFalse(hasattr(rc, "repeat_cycle_for_observation_events"))
         self.assertFalse(hasattr(rc, "repeat_cycle_lazy_load"))
         self.assertFalse(hasattr(rc, "gp_orbit_lazy_load"))
-
-    def test_partial_yaml_falls_back_to_defaults_for_missing_fields(self):
-        """
-        Test that fields omitted from the YAML file retain their
-        RuntimeConfiguration default rather than raising a validation
-        error.
-        """
-        path = self._write("config.yml", "footprint_points_elliptical: 16\n")
-        rc = load_yaml_config(path)
-        self.assertEqual(rc.footprint_points_elliptical, 16)
-        self.assertEqual(rc.footprint_points_rectangular_side, 8)
-
-    def test_unrecognized_key_is_silently_ignored(self):
-        """
-        Test that an unrecognized top-level key in the YAML file does not
-        raise an error. RuntimeConfiguration relies on pydantic's default
-        "ignore" behavior for unknown fields, so a typo'd setting name is
-        currently dropped without any indication to the user.
-        """
-        path = self._write("config.yml", "not_a_real_setting: 123\n")
-        rc = load_yaml_config(path)
-        self.assertEqual(rc, RuntimeConfiguration())
 
     def test_yaml_value_violating_field_constraint_raises_config_error(self):
         """

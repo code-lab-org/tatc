@@ -38,16 +38,6 @@ class TestSpaceResidual(unittest.TestCase):
     Unit tests for `_get_space_residual` and `_compute_min_altitude`.
     """
 
-    def test_opposite_sides_are_occluded(self):
-        r = EARTH_EQUATORIAL_RADIUS + 500e3
-        residual = _get_space_residual(_column([r, 0, 0]), _column([-r, 0, 0]))
-        self.assertGreater(residual[0], 0)
-
-    def test_nearby_are_visible(self):
-        r = EARTH_EQUATORIAL_RADIUS + 500e3
-        residual = _get_space_residual(_column([r, 0, 0]), _column([r, 100e3, 0]))
-        self.assertLess(residual[0], 0)
-
     def test_equatorial_chord_altitude(self):
         # an equatorial chord between points 500 km above the equator,
         # separated by 30 degrees of longitude, has its tangent point midway

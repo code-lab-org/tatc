@@ -169,24 +169,11 @@ class TestObservationQuality(unittest.TestCase):
             station[["noise_scale", "resolution_along"]].isna().all(axis=None)
         )
 
-    def test_limb_observations(self):
-        """Observations without instruments (limb soundings) have a slant range only."""
-        observations = collect_limb_observations(
-            self.satellite,
-            [START + timedelta(minutes=m) for m in range(3)],
-            scan_azimuth=0,
-            scan_elevations=[10e3, 30e3, 50e3],
-            scan_duration=timedelta(seconds=20),
-        )
-        quality = compute_observation_quality(observations, self.satellite)
-        self.assertEqual(len(quality), len(observations))
-        self.assertTrue((quality.platform_range > 1000e3).all())
-        self.assertTrue(quality.noise_scale.isna().all())
-
     def test_limb_range_to_tangent_point(self):
         """
-        The slant range of a limb scan is to its representative tangent point
-        (its `position`), not to its sampled points.
+        The slant range of a limb scan (an observation without an instrument)
+        is to its representative tangent point (its `position`), not to its
+        sampled points, and it has no scaled performance.
         """
         observations = collect_limb_observations(
             self.satellite,
@@ -201,6 +188,8 @@ class TestObservationQuality(unittest.TestCase):
         )
         expected = compute_observation_quality(points, self.satellite)
         np.testing.assert_allclose(quality.platform_range, expected.platform_range)
+        # without an instrument, there is no scaled performance
+        self.assertTrue(quality.noise_scale.isna().all())
 
     def test_occultations(self):
         """

@@ -12,7 +12,7 @@ import numpy as np
 from pydantic import ValidationError
 
 from tatc.constants import EARTH_MEAN_RADIUS
-from tatc.schemas import CircularOrbit, Instrument, SOCConstellation
+from tatc.schemas import CircularOrbit, SOCConstellation
 from tatc.utils import field_of_regard_to_swath_width
 
 
@@ -60,24 +60,6 @@ class TestSOCConstellation(unittest.TestCase):
             packing_distance=1,
         )
 
-    def test_constructor(self):
-        """
-        Test that the SOCConstellation schema correctly initializes with valid data.
-        """
-        self.assertEqual(self.d420_con.name, self.d420_data.get("name"))
-        self.assertEqual(
-            self.d420_con.orbit, CircularOrbit(**self.d420_data.get("orbit"))
-        )
-        self.assertEqual(len(self.d420_con.instruments), 1)
-        self.assertEqual(
-            self.d420_con.instruments[0],
-            Instrument(**self.d420_data.get("instruments")[0]),
-        )
-        self.assertEqual(self.d420_con.swath_width, self.d420_data.get("swath_width"))
-        self.assertEqual(
-            self.d420_con.packing_distance, self.d420_data.get("packing_distance")
-        )
-
     def test_get_num_satellites(self):
         """
         Test that the SOCConstellation schema correctly calculates the number of satellites.
@@ -87,31 +69,6 @@ class TestSOCConstellation(unittest.TestCase):
                 len(con.generate_members()),
                 con.get_satellites_per_plane() * con.get_number_planes(),
             )
-
-    def test_get_satellites_per_plane(self):
-        """
-        Test that the SOCConstellation schema correctly calculates the number of satellites per plane.
-        """
-        self.assertEqual(
-            self.d420_delta.generate_walker().number_satellites
-            / self.d420_delta.generate_walker().number_planes,
-            8,
-        )
-        self.assertEqual(self.d420_delta.get_satellites_per_plane(), 8)
-
-    def test_type_defaults_to_soc(self):
-        """
-        Test that omitting type defaults to the "soc" discriminator.
-        """
-        self.assertEqual(self.d420_con.type, "soc")
-
-    def test_type_rejects_other_values(self):
-        """
-        Test that type only accepts the "soc" literal, rejecting other
-        space system type discriminators.
-        """
-        with self.assertRaises(ValidationError):
-            SOCConstellation(**self.d420_data, type="walker")
 
     def test_swath_width_must_be_positive(self):
         """

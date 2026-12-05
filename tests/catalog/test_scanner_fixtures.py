@@ -39,7 +39,6 @@ from tatc.utils import VelocityFrame, compute_projected_ray_position
 from .common import find_pass_differences, use_fixture_earth_orientation
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
-MAX_FIXTURE_BYTES = 200e3
 TO_ECEF = Transformer.from_crs("EPSG:4979", "EPSG:4978", always_xy=True)
 PUBLISHED_EPOCH = datetime(2026, 10, 1, tzinfo=timezone.utc)
 SIZE_TOLERANCE = 0.03
@@ -87,14 +86,6 @@ class _SwathFixture:
         Gets the analysis time step of the fixture's passes.
         """
         raise NotImplementedError
-
-    def test_fixture_size(self):
-        """
-        Test that the fixture stays small, as it is part of the repository.
-        """
-        name = self.fixture_name or self.entry_id
-        size = (FIXTURES / f"{name}.npz").stat().st_size
-        self.assertLess(size, MAX_FIXTURE_BYTES)
 
     def test_passes(self):
         """

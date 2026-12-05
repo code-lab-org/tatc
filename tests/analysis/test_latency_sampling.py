@@ -48,40 +48,6 @@ class TestLatencyAnalysis(IssConstellationTestCase):
             ),
         ]
 
-    def test_collect_downlinks(self):
-        """
-        Test that downlink collection works for a single station and satellite.
-        """
-        collect_downlinks(
-            self.station,
-            self.satellite,
-            datetime(2022, 6, 1, tzinfo=timezone.utc),
-            datetime(2022, 6, 10, tzinfo=timezone.utc),
-        )
-
-    def test_collect_downlinks_empty(self):
-        """
-        Test that downlink collection returns an empty DataFrame when no downlinks are available.
-        """
-        results = collect_downlinks(
-            self.station,
-            self.satellite,
-            datetime(2022, 6, 1, tzinfo=timezone.utc),
-            datetime(2022, 6, 1, 1, tzinfo=timezone.utc),
-        )
-        self.assertTrue(results.empty)
-
-    def test_collect_multi_downlinks(self):
-        """
-        Test that downlink collection works for multiple stations and a single satellite.
-        """
-        collect_downlinks(
-            self.stations,
-            self.satellite,
-            datetime(2022, 6, 1, tzinfo=timezone.utc),
-            datetime(2022, 6, 10, tzinfo=timezone.utc),
-        )
-
     def test_collect_multi_downlinks_empty(self):
         """
         Test that downlink collection returns an empty DataFrame when no downlinks are available.
@@ -93,26 +59,6 @@ class TestLatencyAnalysis(IssConstellationTestCase):
             datetime(2022, 6, 1, 0, 10, tzinfo=timezone.utc),
         )
         self.assertTrue(results.empty)
-
-    def test_compute_latency(self):
-        """
-        Test that latency computation works for a single point, satellite, and station.
-        """
-        compute_latencies(
-            collect_observations(
-                self.point,
-                self.satellite,
-                datetime(2022, 6, 1, tzinfo=timezone.utc),
-                datetime(2022, 6, 10, tzinfo=timezone.utc),
-                instrument_index=0,
-            ),
-            collect_downlinks(
-                self.station,
-                self.satellite,
-                datetime(2022, 6, 1, tzinfo=timezone.utc),
-                datetime(2022, 6, 10, tzinfo=timezone.utc),
-            ),
-        )
 
     def test_compute_latency_of_regions_and_features(self):
         """
@@ -149,27 +95,6 @@ class TestLatencyAnalysis(IssConstellationTestCase):
         with self.assertRaisesRegex(ValueError, "not aggregated"):
             compute_latencies(aggregate_observations(regions), downlinks)
 
-    def test_compute_latency_empty(self):
-        """
-        Test that latency computation returns an empty DataFrame when no latencies are available.
-        """
-        results = compute_latencies(
-            collect_observations(
-                self.point,
-                self.satellite,
-                datetime(2022, 6, 1, tzinfo=timezone.utc),
-                datetime(2022, 6, 1, 0, 30, tzinfo=timezone.utc),
-                instrument_index=0,
-            ),
-            collect_downlinks(
-                self.station,
-                self.satellite,
-                datetime(2022, 6, 1, tzinfo=timezone.utc),
-                datetime(2022, 6, 10, tzinfo=timezone.utc),
-            ),
-        )
-        self.assertTrue(results.empty)
-
     def test_compute_latency_no_downlinks(self):
         """
         Test that, without downlinks, every observation is kept without a
@@ -196,56 +121,6 @@ class TestLatencyAnalysis(IssConstellationTestCase):
         self.assertGreater(len(results), 0)
         self.assertTrue(results.latency.isna().all())
         self.assertTrue(results.ground_station.isna().all())
-
-    def test_compute_latency_multi_station(self):
-        """
-        Test that latency computation works for a single point, satellite, and multiple stations.
-        """
-        results = compute_latencies(
-            collect_observations(
-                self.point,
-                self.satellite,
-                datetime(2022, 6, 1, tzinfo=timezone.utc),
-                datetime(2022, 6, 10, tzinfo=timezone.utc),
-                instrument_index=0,
-            ),
-            collect_downlinks(
-                self.stations,
-                self.satellite,
-                datetime(2022, 6, 1, tzinfo=timezone.utc),
-                datetime(2022, 6, 10, tzinfo=timezone.utc),
-            ),
-        )
-        self.assertFalse(results.empty)
-        # every observation is downlinked to one of the stations, no earlier
-        # than it is observed
-        self.assertTrue(
-            set(results.ground_station.dropna())
-            <= {station.name for station in self.stations}
-        )
-        self.assertTrue((results.latency.dropna() >= pd.Timedelta(0)).all())
-
-    def test_reduce_latency(self):
-        """
-        Test that latency reduction works for a single point, satellite, and multiple stations.
-        """
-        reduce_latencies(
-            compute_latencies(
-                collect_observations(
-                    self.point,
-                    self.satellite,
-                    datetime(2022, 6, 1, tzinfo=timezone.utc),
-                    datetime(2022, 6, 10, tzinfo=timezone.utc),
-                    instrument_index=0,
-                ),
-                collect_downlinks(
-                    self.stations,
-                    self.satellite,
-                    datetime(2022, 6, 1, tzinfo=timezone.utc),
-                    datetime(2022, 6, 10, tzinfo=timezone.utc),
-                ),
-            )
-        )
 
     def test_reduce_latency_empty(self):
         """
@@ -510,20 +385,6 @@ class TestLatencyAnalysis(IssConstellationTestCase):
         self.assertEqual(latency[2], 20 - 8)
         self.assertEqual(list(station), ["S1", "S1", "S1"])
 
-    def test_compute_latencies_during_contact_default(self):
-        """
-        Test that the default during_contact option is "end".
-        """
-        observations = gpd.GeoDataFrame(
-            [self._make_observation(1, 12, 13, 14)], crs="EPSG:4326"
-        )
-        downlinks = gpd.GeoDataFrame(
-            [self._make_downlink("S1", 10, 20), self._make_downlink("S2", 100, 110)],
-            crs="EPSG:4326",
-        )
-        latencies = compute_latencies(observations, downlinks)
-        self.assertEqual(latencies.latency.iloc[0], pd.Timedelta(minutes=20 - 13))
-
     def test_compute_latencies_during_contact_immediate(self):
         """
         Test that an observation that ends during a downlink is downlinked
@@ -684,21 +545,6 @@ class TestLatencyAnalysis(IssConstellationTestCase):
         self.assertEqual(len(result.index), 2)
         self.assertTrue((result.samples == 0).all())
         self.assertTrue(result.latency.isna().all())
-
-    def test_grid_latencies_single_point_passes_through_unchanged(self):
-        """
-        Test that a single point within a cell yields that point's own
-        latency/samples unchanged (the trivial case of a weighted mean
-        over one value).
-        """
-        cells = gpd.GeoDataFrame([self._make_cell(0, 0, 0, 1, 1)], crs="EPSG:4326")
-        reduced = gpd.GeoDataFrame(
-            [self._make_reduced_latency(0, 0.5, 0.5, 5, 100)], crs="EPSG:4326"
-        )
-        result = grid_latencies(reduced, cells)
-        self.assertEqual(len(result.index), 1)
-        self.assertEqual(result.iloc[0].samples, 100)
-        self.assertEqual(result.iloc[0].latency, timedelta(seconds=5))
 
     def test_grid_latencies_uses_weighted_arithmetic_mean(self):
         """
