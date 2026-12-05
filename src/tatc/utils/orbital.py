@@ -343,7 +343,8 @@ def compute_j2_raan_rate(
         / 2
         * constants.EARTH_J2
         * semimajor_axis_to_mean_motion(semimajor_axis)
-        * (constants.EARTH_MEAN_RADIUS / (semimajor_axis * (1 - eccentricity**2))) ** 2
+        * (constants.EARTH_EQUATORIAL_RADIUS / (semimajor_axis * (1 - eccentricity**2)))
+        ** 2
         * np.cos(np.radians(inclination))
     )
 
@@ -380,7 +381,8 @@ def compute_j2_aop_rate(
         / 4
         * constants.EARTH_J2
         * semimajor_axis_to_mean_motion(semimajor_axis)
-        * (constants.EARTH_MEAN_RADIUS / (semimajor_axis * (1 - eccentricity**2))) ** 2
+        * (constants.EARTH_EQUATORIAL_RADIUS / (semimajor_axis * (1 - eccentricity**2)))
+        ** 2
         * (5 * np.cos(np.radians(inclination)) ** 2 - 1)
     )
 
@@ -420,7 +422,8 @@ def compute_j2_mean_motion_rate(
         / 4
         * constants.EARTH_J2
         * semimajor_axis_to_mean_motion(semimajor_axis)
-        * (constants.EARTH_MEAN_RADIUS / (semimajor_axis * (1 - eccentricity**2))) ** 2
+        * (constants.EARTH_EQUATORIAL_RADIUS / (semimajor_axis * (1 - eccentricity**2)))
+        ** 2
         * np.sqrt(1 - eccentricity**2)
         * (3 * np.cos(np.radians(inclination)) ** 2 - 1)
     )

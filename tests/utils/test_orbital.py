@@ -213,14 +213,16 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
         published altitude (705 km) and inclination (98.2 degrees), the
         RAAN precession rate should match the Earth's mean motion around
         the Sun (360 degrees per 365.2422-day year) -- this is exactly why
-        that inclination was chosen for those missions.
+        that inclination was chosen for those missions. The altitude is
+        above the equatorial radius, to which J2 is normalized (with the
+        mean radius, the rate would be about 0.3% slower).
         """
-        semimajor_axis = constants.EARTH_MEAN_RADIUS + 705000
+        semimajor_axis = constants.EARTH_EQUATORIAL_RADIUS + 705000
         sun_synchronous_rate = 360 / 365.2422 / 86400
         self.assertAlmostEqual(
-            compute_j2_raan_rate(semimajor_axis, 98.2, 0),
-            sun_synchronous_rate,
-            delta=1e-7,
+            compute_j2_raan_rate(semimajor_axis, 98.2, 0) / sun_synchronous_rate,
+            1,
+            delta=0.0015,
         )
 
     def test_compute_j2_raan_rate_zero_for_polar_orbit(self):
@@ -280,21 +282,36 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
         self.assertGreater(compute_j2_aop_rate(semimajor_axis, 45, 0), 0.0)
         self.assertLess(compute_j2_aop_rate(semimajor_axis, 90, 0), 0.0)
 
-    def test_compute_j2_mean_motion_rate_nonzero_at_critical_inclination(self):
+    def test_compute_j2_mean_motion_rate_at_critical_inclination(self):
         """
-        Test that, unlike compute_j2_aop_rate, the correction to mean
-        anomaly's rate of advance is NOT zero at the critical inclination
-        (~63.43 degrees). This is the key distinction that makes this
-        correction (not the argument of periapsis rate) the correct one
-        for computing a J2-corrected orbital period for Molniya/Tundra
-        orbits, which always use the critical inclination.
+        Test the correction to the mean anomaly's rate of advance of a
+        Molniya orbit (critical inclination, where compute_j2_aop_rate is
+        zero but this correction is not) against the secular rate of
+        Vallado (Fundamentals of Astrodynamics and Applications, eq. 9-41):
+        3/4 n J2 (R / p)^2 sqrt(1 - e^2) (3 cos^2 i - 1), with R the
+        equatorial radius to which J2 is normalized.
         """
+        semimajor_axis, eccentricity = 26600000, 0.74
+        # at the critical inclination, cos^2 i = 1/5
         critical_inclination = np.degrees(np.arccos(1 / np.sqrt(5)))
-        semimajor_axis = 26600000
-        self.assertNotAlmostEqual(
-            compute_j2_mean_motion_rate(semimajor_axis, critical_inclination, 0.74),
-            0.0,
-            delta=1e-8,
+        semilatus_rectum = semimajor_axis * (1 - eccentricity**2)
+        mean_motion = np.degrees(np.sqrt(3.986004418e14 / semimajor_axis**3))
+        expected = (
+            3
+            / 4
+            * mean_motion
+            * 1.0826261738504e-3
+            * (6378137.0 / semilatus_rectum) ** 2
+            * np.sqrt(1 - eccentricity**2)
+            * (3 / 5 - 1)
+        )
+        self.assertAlmostEqual(
+            compute_j2_mean_motion_rate(
+                semimajor_axis, critical_inclination, eccentricity
+            )
+            / expected,
+            1,
+            delta=1e-9,
         )
 
     def test_compute_j2_mean_motion_rate_zero_crossing(self):
