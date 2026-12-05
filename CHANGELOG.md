@@ -1,5 +1,10 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Fixed:
+ - `utils.mean_anomaly_to_true_anomaly` and `true_anomaly_to_mean_anomaly` solve Kepler's equation (with Newton's method) rather than approximate it with a third-order series, which erred by about 1 deg at an eccentricity of 0.4 and 11 deg at 0.74. Members of constellations of eccentric orbits (`MolniyaOrbit`, `TundraOrbit`, and `KeplerianOrbit`, by `get_derived_orbit`) were placed off their mean anomalies, a Molniya orbit's by about 9300 km; the mean anomalies of eccentric orbits converted to elements (`to_gp_orbit`) were also in error. Orbits of small eccentricities are unchanged (below 1e-6 deg at 0.01).
+
 ## 3.9.1
 
 Added the footprints of pixels projected from their fields of view (`collect_ground_pixels` with `footprints`), and documentation built on pull requests and deployed to GitHub Pages.

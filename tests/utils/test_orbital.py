@@ -324,18 +324,68 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
 
     def test_mean_anomaly_to_true_anomaly(self):
         """
-        Test that the mean anomaly can be converted to true anomaly.
+        Test that the mean anomaly is converted to the true anomaly of
+        Kepler's equation, at small eccentricities and Vallado's Example 2-1
+        (M = 235.4 deg, e = 0.4: E = 220.512074767522 deg, so that
+        tan(v/2) = sqrt((1 + e) / (1 - e)) tan(E/2) gives v = 207.164 deg).
         """
-        self.assertAlmostEqual(
-            mean_anomaly_to_true_anomaly(78.940629, 0.0001492), 78.95065818, delta=0.01
-        )
+        cases = [
+            (78.940629, 0.0001492, 78.95740915),
+            (78.940629, 0.01, 80.06789387),
+            (235.4, 0.4, 207.16399177),
+        ]
+        for mean_anomaly, eccentricity, true_anomaly in cases:
+            self.assertAlmostEqual(
+                mean_anomaly_to_true_anomaly(mean_anomaly, eccentricity),
+                true_anomaly,
+                delta=1e-6,
+            )
 
     def test_true_anomaly_to_mean_anomaly(self):
         """
-        Test that the true anomaly can be converted to mean anomaly.
+        Test that the true anomaly is converted to the mean anomaly of
+        Kepler's equation, at small eccentricities and Vallado's Example 2-1.
         """
+        cases = [
+            (78.940629, 0.0001492, 78.95740915),
+            (78.940629, 0.01, 80.06789387),
+            (235.4, 0.4, 207.16399177),
+        ]
+        for mean_anomaly, eccentricity, true_anomaly in cases:
+            self.assertAlmostEqual(
+                true_anomaly_to_mean_anomaly(true_anomaly, eccentricity),
+                mean_anomaly,
+                delta=1e-6,
+            )
+
+    def test_anomalies_of_eccentric_orbits(self):
+        """
+        Test that the conversions of anomalies invert each other and keep
+        the revolution, up to the eccentricities of Molniya orbits and beyond
+        (where Newton's method starts from apoapsis), with periapsis and
+        apoapsis fixed.
+        """
+        for eccentricity in (0.74, 0.95):
+            for mean_anomaly in np.linspace(0, 360, 73)[:-1]:
+                true_anomaly = mean_anomaly_to_true_anomaly(mean_anomaly, eccentricity)
+                self.assertGreaterEqual(true_anomaly, 0)
+                self.assertLess(true_anomaly, 360)
+                # the true anomaly leads the mean anomaly from periapsis
+                self.assertEqual(
+                    np.sign(round(true_anomaly - mean_anomaly, 9)),
+                    np.sign(round(np.sin(np.radians(mean_anomaly)), 9)),
+                )
+                self.assertAlmostEqual(
+                    true_anomaly_to_mean_anomaly(true_anomaly, eccentricity),
+                    mean_anomaly,
+                    delta=1e-9,
+                )
+            self.assertEqual(mean_anomaly_to_true_anomaly(180, eccentricity), 180)
+        # anomalies outside one revolution stay in theirs
         self.assertAlmostEqual(
-            true_anomaly_to_mean_anomaly(78.95065818, 0.0001492), 78.940629, delta=0.01
+            mean_anomaly_to_true_anomaly(360 + 235.4, 0.4),
+            360 + 207.16399177,
+            delta=1e-6,
         )
 
 

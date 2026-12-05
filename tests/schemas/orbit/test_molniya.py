@@ -195,6 +195,24 @@ class TestMolniyaOrbit(unittest.TestCase):
             delta=0.001,
         )
 
+    def test_derived_orbit_leads_by_its_mean_anomaly(self):
+        """
+        Test that a member derived a quarter (or three quarters) of the
+        mean anomaly ahead of a lead at perigee is, at the epoch, where the
+        lead is a quarter (or three quarters) of a period later, within the
+        drift of perturbations (a series approximation of Kepler's equation
+        placed them about 9300 km apart at this eccentricity).
+        """
+        lead = MolniyaOrbit(**self.test_data, true_anomaly=0.0)
+        period = lead.get_orbit_period()
+        for quarters in (1, 3):
+            member = lead.get_derived_orbit(90 * quarters, 0)
+            self.assertAlmostEqual(member.get_mean_anomaly(), 90 * quarters)
+            position = member.to_gp_orbit().get_orbit_track(lead.epoch).position.m
+            later = lead.epoch + quarters * period / 4
+            expected = lead.to_gp_orbit().get_orbit_track(later).position.m
+            self.assertLess(np.linalg.norm(position - expected), 50e3)
+
     def test_from_apogee_longitude(self):
         """
         Test that a Molniya orbit placed by longitude has its first apogee
