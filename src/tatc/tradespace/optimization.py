@@ -289,7 +289,11 @@ def optimize_optuna(
     trial per worker of the study. The default sampler is TPE, which, in
     batches, tells its pending trials the worst values evaluated so far
     (`constant_liar`), so that a batch spreads its trials rather than
-    suggesting nearly the same design several times.
+    suggesting nearly the same design several times. TPE samples each
+    decision on its own, so it searches design spaces whose decisions depend
+    on others (choices, repeated items); samplers that relate decisions
+    across trials (such as NSGA-II) relate only those every trial makes, and
+    sample the others at random.
 
     Samplers suggest designs evaluated before, especially in small design
     spaces: such trials are told the objectives of the design without
