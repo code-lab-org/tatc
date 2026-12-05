@@ -288,7 +288,23 @@ class TestOptuna(unittest.TestCase):
         found = summarize(results, statistics=list(OBJECTIVES))
         self.assertLessEqual(found.design.nunique(), 150)
         self.assertGreater(hypervolume(found, OBJECTIVES, REFERENCE), 0.9 * exact)
-        self.assertTrue(pareto_front(summary, OBJECTIVES).any())
+        # the true front spans the cheapest design (a plane of one satellite of
+        # size 0.5, of cost 0.5 + 1) to the most valuable (planes of 3, 3, and
+        # 2 satellites of size 2, the most of 8 satellites without a heavy
+        # plane of 4, of cost 7 + 7 + 5 and value 2 (2 sqrt(3) + sqrt(2)))
+        true_front = summary[pareto_front(summary, OBJECTIVES)]
+        self.assertEqual(true_front.cost.min(), 1.5)
+        most = true_front.loc[true_front.value.idxmax()]
+        self.assertEqual(most.cost, 19)
+        self.assertAlmostEqual(
+            most.value, 2 * (2 * np.sqrt(3) + np.sqrt(2)), delta=0.01
+        )
+        # the search finds the cheapest design and the single satellite of
+        # quality 1 (cost 2, value 1), both efficient
+        front = found[pareto_front(found, OBJECTIVES)].sort_values("cost")
+        self.assertEqual(front.cost.iloc[0], 1.5)
+        self.assertAlmostEqual(front.value.iloc[0], 0.5, delta=0.01)
+        self.assertEqual((front.cost.iloc[1], front.value.iloc[1]), (2, 1))
 
 
 @unittest.skipUnless(HAS_PYMOO, "requires pymoo")

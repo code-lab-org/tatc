@@ -171,7 +171,14 @@ class TestSampleAzimuths(unittest.TestCase):
             self.assertLess(abs(difference), 15)
 
     def test_conical_instrument(self):
-        """A conical instrument's beams have azimuths too."""
+        """
+        A conical instrument's beams have azimuths too: at nadir, that of the
+        view; at the edges of the scanned arc, that of the satellite's
+        along-track axis (not turned by the scan azimuth) projected along the
+        line of sight onto the ground, the direction in which the beam's
+        point on the ground moves as the satellite moves along track with the
+        beam's direction fixed.
+        """
         track = self.satellite.get_track(START)
         target = _subpoint(self.satellite, START)
         instrument = self.satellite.get_instrument(1)
@@ -182,3 +189,44 @@ class TestSampleAzimuths(unittest.TestCase):
             float(compute_ground_sample_azimuth(track, target)),
             places=6,
         )
+        # the satellite's Earth-fixed position and nadir frame (geodetic nadir,
+        # along-track axis from the Earth-fixed velocity, cross-track to the left)
+        position, velocity = track.frame_xyz_and_velocity(itrs)
+        position, velocity = np.array(position.m), np.array(velocity.m_per_s)
+        latitude, longitude = np.radians(target.latitude.degrees), np.radians(
+            target.longitude.degrees
+        )
+        nadir = -np.array(
+            [
+                np.cos(latitude) * np.cos(longitude),
+                np.cos(latitude) * np.sin(longitude),
+                np.sin(latitude),
+            ]
+        )
+        along = velocity - velocity @ nadir * nadir
+        along /= np.linalg.norm(along)
+        left = np.cross(along, nadir)
+        cone = np.radians(self.conical.cone_angle)
+        for scan in (self.conical.scan_half_width, -self.conical.scan_half_width):
+            # the beam at the edge of the scanned arc and the target it views
+            los = np.cos(cone) * nadir + np.sin(cone) * (
+                np.cos(np.radians(scan)) * along + np.sin(np.radians(scan)) * left
+            )
+            point, _ = compute_ellipsoid_intersection(position[:, None], los[:, None])
+            lon, lat, _ = rectangular_to_geodetic(point[:, 0])
+            edge = instrument.compute_sample_azimuth(track, wgs84.latlon(lat, lon))
+            # the bearing between the beam's points on the ground with the
+            # satellite moved 50 m back and forward along track
+            ends = [
+                rectangular_to_geodetic(
+                    compute_ellipsoid_intersection(
+                        (position + shift * along)[:, None], los[:, None]
+                    )[0][:, 0]
+                )
+                for shift in (-50, 50)
+            ]
+            expected, _, _ = GEOD.inv(ends[0][0], ends[0][1], ends[1][0], ends[1][1])
+            difference = (float(edge) - expected + 180) % 360 - 180
+            self.assertLess(abs(difference), 0.01, scan)
+            # off nadir, the axis turns from that at nadir (by a few degrees)
+            self.assertGreater(abs((float(edge) - float(azimuth) + 180) % 360 - 180), 1)

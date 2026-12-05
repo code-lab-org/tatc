@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
-from skyfield.api import wgs84
+from skyfield.api import EarthSatellite, wgs84
 from skyfield.framelib import itrs
 from skyfield.positionlib import Geocentric
 from skyfield.units import Distance, Velocity
@@ -40,7 +40,7 @@ from tatc.schemas import (
 )
 from tatc.utils.ellipsoid import rectangular_to_geodetic
 
-from .common import IssConstellationTestCase
+from .common import ISS_TLE, IssConstellationTestCase
 
 
 def _make_geocentric(position_m, velocity_m_per_s, t):
@@ -333,8 +333,16 @@ class TestCollectLimbObservations(IssConstellationTestCase):
 
     def test_collect_limb_observations_start_end_bracket_time(self):
         """
-        Test that the representative `time` always falls within the
-        scan's `start`/`end` bounds.
+        Test that each scan's `start` and `end` are the times of its first and
+        last samples -- the requested start time and that time plus the scan
+        duration, since every elevation is in domain -- and that the
+        representative `time` (at the default 50 km sample elevation, midway
+        between the 40 km and 60 km samples) is the time a constant
+        angular-rate scan reaches it: the viewing angle below the horizontal
+        to a tangent point at elevation h from radius r is
+        arccos((R + h) / r), and each sample is reached at the fraction of
+        the total change in that angle, with r from an independent SGP4
+        propagation of the TLE.
         """
         results = collect_limb_observations(
             self.satellite,
@@ -343,8 +351,28 @@ class TestCollectLimbObservations(IssConstellationTestCase):
             scan_elevations=self.scan_elevations,
             scan_duration=self.scan_duration,
         )
-        self.assertTrue((results.start <= results.time).all())
-        self.assertTrue((results.time <= results.end).all())
+        self.assertEqual(len(results.index), len(self.times))
+        self.assertEqual(list(results.start), [pd.Timestamp(t) for t in self.times])
+        self.assertEqual(
+            list(results.end),
+            [pd.Timestamp(t + self.scan_duration) for t in self.times],
+        )
+        satellite = EarthSatellite(*ISS_TLE, ts=timescale)
+        for time, representative in zip(self.times, results.time):
+            radius = np.linalg.norm(
+                satellite.at(timescale.from_datetime(time)).position.m
+            )
+            angle = np.arccos(
+                (EARTH_MEAN_RADIUS + np.array(self.scan_elevations)) / radius
+            )
+            fraction = (angle[0] - angle) / (angle[0] - angle[-1])
+            # linear in elevation between the 40 km and 60 km samples
+            expected = time + self.scan_duration * (fraction[2] + fraction[3]) / 2
+            self.assertAlmostEqual(
+                (representative - pd.Timestamp(expected)).total_seconds(),
+                0,
+                delta=1e-3,
+            )
 
     def test_collect_limb_observations_default_sample_elevation_is_midpoint(self):
         """

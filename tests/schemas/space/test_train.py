@@ -149,54 +149,83 @@ class TestTrainConstellation(unittest.TestCase):
         """
         self.assertEqual(self.test_con_nrgt.get_delta_raan(), 0.0)
 
-    def helper_test_generate_members(self, constellation):
+    def _first_order_j2_rates(self):
         """
-        Helper function to test that the members of a TrainConstellation object can be
-        generated correctly.
+        First-order J2 secular rates (degrees/second) of the circular test
+        orbit (Vallado, Fundamentals of Astrodynamics, Sec. 9.6), independent
+        of SGP4: of the argument of latitude, n [1 + k (1 - 3/2 sin^2 i)]
+        + n k (2 - 5/2 sin^2 i), and of the ascending node, -n k cos i, where
+        k = 3/2 J2 (R / a)^2 and n is the two-body mean motion.
         """
+        # semimajor axis (m): the mean altitude above the mean Earth radius
+        a = constants.EARTH_MEAN_RADIUS + 400000
+        n = np.sqrt(constants.EARTH_MU / a**3)
+        k = 1.5 * constants.EARTH_J2 * (constants.EARTH_EQUATORIAL_RADIUS / a) ** 2
+        sin_i = np.sin(np.radians(51.6))
+        along = n * (1 + k * (1 - 1.5 * sin_i**2)) + n * k * (2 - 2.5 * sin_i**2)
+        precession = -n * k * np.cos(np.radians(51.6))
+        return np.degrees(along), np.degrees(precession)
+
+    def helper_test_generate_members(self, constellation, delta_raan):
+        """
+        Helper function to test that the members of a TrainConstellation
+        object can be generated correctly: each trails the one ahead of it by
+        the distance along the orbit the lead travels in the 10 minute
+        interval (first-order J2 rates, about 38.99 deg; SGP4's own rates
+        differ by about 0.005 deg, while two-body motion would differ by
+        0.03 deg), with a specified difference in right ascension of
+        ascending node (degrees).
+        """
+        along, _ = self._first_order_j2_rates()
+        delta_mean_anomaly = -along * 600
         members = constellation.generate_members()
-        self.assertEqual(len(members), constellation.number_satellites)
+        self.assertEqual(len(members), 4)
         for i in range(len(members) - 1):
             self.assertAlmostEqual(
                 (
                     members[i + 1].orbit.get_mean_anomaly()
                     - members[i].orbit.get_mean_anomaly()
+                    - delta_mean_anomaly
+                    + 180
                 )
-                % 360,
-                constellation.get_delta_mean_anomaly() % 360,
-                delta=0.001,
+                % 360
+                - 180,
+                0,
+                delta=0.01,
             )
             self.assertAlmostEqual(
                 (
-                    (
-                        members[i + 1].orbit.get_right_ascension_ascending_node()
-                        - members[i].orbit.get_right_ascension_ascending_node()
-                    )
-                    % 360
-                    if constellation.orbit.type == "tle"
-                    else (
-                        members[i + 1].orbit.right_ascension_ascending_node
-                        - members[i].orbit.right_ascension_ascending_node
-                    )
-                    % 360
-                ),
-                constellation.get_delta_raan() % 360,
+                    members[i + 1].orbit.right_ascension_ascending_node
+                    - members[i].orbit.right_ascension_ascending_node
+                    - delta_raan
+                    + 180
+                )
+                % 360
+                - 180,
+                0,
                 delta=0.001,
             )
 
     def test_generate_members_repeat_ground_track_tle(self):
         """
-        Test that the members of a TrainConstellation object can be generated correctly
-        for a repeat ground track TLE orbit.
+        Test that the members of a TrainConstellation object can be generated
+        correctly for a repeat ground track on a circular orbit: each member's
+        ascending node is east of the one ahead of it by the Earth's rotation
+        during the interval (360 deg per sidereal day) less the lead orbit's
+        nodal precession (about -5.0 deg/day), about 2.542 deg.
         """
-        self.helper_test_generate_members(self.test_con_rgt)
+        _, precession = self._first_order_j2_rates()
+        self.helper_test_generate_members(
+            self.test_con_rgt, (360 / 86164.0905 - precession) * 600
+        )
 
     def test_generate_members_non_repeat_ground_track_tle(self):
         """
-        Test that the members of a TrainConstellation object can be generated correctly
-        for a non-repeat ground track TLE orbit.
+        Test that the members of a TrainConstellation object can be generated
+        correctly for a non-repeat ground track on a circular orbit: all in
+        the lead's plane.
         """
-        self.helper_test_generate_members(self.test_con_nrgt)
+        self.helper_test_generate_members(self.test_con_nrgt, 0)
 
     def test_generate_members_first_satellite_matches_lead_orbit(self):
         """

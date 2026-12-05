@@ -176,13 +176,28 @@ class TestConicalInstrument(unittest.TestCase):
 
     def test_compute_footprint_vectorized(self):
         """
-        Test that a vectorized orbit track produces one footprint per time.
+        Test that a vectorized orbit track produces one footprint per time,
+        each equal to the footprint computed for its time alone.
         """
         o = ConicalInstrument(name="t", cone_angle=45, along_track_field_of_view=2)
+        minutes = [0, 10, 20]
         footprints = o.compute_footprint(
-            self.satellite.at(timescale.utc(2020, 3, 20, 12, [0, 10, 20]))
+            self.satellite.at(timescale.utc(2020, 3, 20, 12, minutes))
         )
         self.assertEqual(len(footprints), 3)
+        for i, minute in enumerate(minutes):
+            scalar = o.compute_footprint(
+                self.satellite.at(timescale.utc(2020, 3, 20, 12, minute))
+            )
+            self.assertEqual(len(scalar), 1)
+            # the same region (the rings may differ by redundant vertices)
+            self.assertLess(
+                footprints[i].symmetric_difference(scalar[0]).area,
+                1e-9 * scalar[0].area,
+            )
+        # and the footprints follow the satellite (10 minutes apart, they
+        # do not overlap)
+        self.assertFalse(footprints[0].intersects(footprints[1]))
 
     def test_compute_cone_and_azimuth(self):
         """

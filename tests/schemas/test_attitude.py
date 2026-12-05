@@ -559,6 +559,42 @@ class TestTargetAttitude(unittest.TestCase):
         )
         np.testing.assert_array_less(distance, 1)
 
+        # the yaw turns the pointed body 180 deg about its (target-pointing)
+        # nadir axis, which reverses its cross-track axis: an instrument
+        # rolled +5 deg in the yawed body looks where one rolled -5 deg looks
+        # in the unyawed body, 60-85 km from the target (5 deg at a slant
+        # range of some 750 km, obliquely), on the other side of it from one
+        # rolled +5 deg in the unyawed body (about twice as far away)
+        def rolled_center(yaw_angle, roll_angle):
+            satellite = Satellite(
+                name="s",
+                orbit=self.orbit,
+                instruments=[
+                    self.instrument.model_copy(update={"roll_angle": roll_angle})
+                ],
+                attitude=TargetAttitude(
+                    targets=[self.target], max_off_nadir_angle=40, yaw_angle=yaw_angle
+                ),
+            )
+            center = satellite.get_instrument().compute_footprint_center(self.track)
+            return center.longitude.degrees[pointing], center.latitude.degrees[pointing]
+
+        yawed = rolled_center(180, 5)
+        np.testing.assert_array_less(
+            geodesic_distance(*yawed, *rolled_center(0, -5)), 1
+        )
+        np.testing.assert_array_less(
+            50e3,
+            geodesic_distance(
+                np.full(n, self.target.longitude),
+                np.full(n, self.target.latitude),
+                *yawed,
+            ),
+        )
+        np.testing.assert_array_less(
+            100e3, geodesic_distance(*yawed, *rolled_center(0, 5))
+        )
+
     def test_observes_off_track_target(self):
         """
         Test that a narrow instrument observes a target off its ground track

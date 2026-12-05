@@ -792,11 +792,38 @@ class TestLoading(unittest.TestCase):
 
     def test_clear_cache(self):
         """
-        Test that clearing the cache loads the catalog again.
+        Test that clearing the cache empties the caches of entries, systems,
+        spacecraft, and station tables, so that the catalog is read again into
+        new (but equal) objects.
         """
-        before = get_system("jpss")
+        # pylint: disable=protected-access
+        file = get_system("uscrn").stations.file
+        loads = {
+            "entry": lambda: loader._load_entry("viirs"),
+            "system": lambda: loader._load_system("jpss"),
+            "spacecraft": loader._get_spacecraft_systems,
+            "table": lambda: loader._read_table(file),
+        }
+        caches = [
+            loader._load_entry,
+            loader._load_system,
+            loader._get_spacecraft_systems,
+            loader._read_table,
+        ]
+        before = {key: load() for key, load in loads.items()}
+        for key, load in loads.items():
+            self.assertIs(load(), before[key], key)
         clear_cache()
-        self.assertEqual(get_system("jpss"), before)
+        for cache in caches:
+            self.assertEqual(cache.cache_info().currsize, 0, cache.__name__)
+        for key, load in loads.items():
+            after = load()
+            self.assertIsNot(after, before[key], key)
+            if key == "table":
+                self.assertTrue(after[0].equals(before[key][0]))
+                self.assertEqual(after[1], before[key][1])
+            else:
+                self.assertEqual(after, before[key], key)
 
     def test_spacecraft_by_name(self):
         """

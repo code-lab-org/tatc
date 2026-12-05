@@ -9,11 +9,13 @@ import unittest
 from datetime import datetime, timezone
 
 import numpy as np
+import shapely
 from pydantic import ValidationError
-from shapely.geometry import MultiPolygon, Polygon
+from shapely.geometry import LineString, MultiPolygon, Polygon
 from skyfield.api import wgs84
 from skyfield.framelib import itrs
 
+from tatc import constants
 from tatc.schemas import RadarBand, RadarStation, TerrainMask
 from tatc.utils import compute_radar_ground_range_bounds
 
@@ -306,11 +308,56 @@ class TestRadarStationTerrainMask(unittest.TestCase):
     def test_compute_footprint_with_terrain_mask_smaller_than_symmetric(self):
         """
         Test that a terrain-masked footprint at an elevated target is
-        smaller in area than the azimuthally symmetric (unmasked) footprint.
+        non-empty and smaller in area than the azimuthally symmetric
+        (unmasked) footprint: along a blocked azimuth, it extends only to
+        where a beam at the mask's elevation angle reaches the target
+        elevation, and along a clear azimuth to the symmetric range.
         """
-        masked = self.station.compute_footprint(elevation=3048)
+        # blocked at 5 deg toward the east (azimuth 90), clear (below the
+        # lowest beam's lower edge) toward the west (azimuth 270)
+        mask = TerrainMask(azimuth=[0, 90, 180, 270], min_elevation_angle=[0, 5, 0, 0])
+        station = RadarStation(
+            name="test", latitude=0, longitude=0, elevation=0, terrain_mask=mask
+        )
+        masked = station.compute_footprint(elevation=3048, number_points=360)
         unmasked = self.unmasked.compute_footprint(elevation=3048)
+        self.assertFalse(masked.is_empty)
         self.assertLess(masked.area, unmasked.area)
+
+        def ground_range(elevation_angle, height):
+            # 4/3 Earth model: a beam leaving at elevation angle theta reaches
+            # height h above the antenna where the central angle phi satisfies
+            # (R' + h) cos(theta + phi) = R' cos(theta) (law of sines in the
+            # triangle of Earth center, antenna, and target), and the ground
+            # range is the arc R' phi
+            radius = (
+                constants.EFFECTIVE_EARTH_RADIUS_FACTOR * constants.EARTH_MEAN_RADIUS
+            )
+            theta = math.radians(elevation_angle)
+            return radius * (
+                math.acos(radius * math.cos(theta) / (radius + height)) - theta
+            )
+
+        def extent(footprint, east):
+            # ground distance from the station (on the equator) to the far
+            # edge of the footprint along the equator: a WGS 84 geodesic
+            ray = LineString([(0, 0), (10 if east else -10, 0)])
+            bounds = shapely.force_2d(footprint).intersection(ray).bounds
+            longitude = bounds[2] if east else -bounds[0]
+            return constants.EARTH_EQUATORIAL_RADIUS * math.radians(longitude)
+
+        # blocked azimuth: the beam clears the terrain at 5 deg (34.0 km);
+        # 3048 m / tan(5 deg) is 34.8 km on a flat Earth
+        self.assertAlmostEqual(extent(masked, True), ground_range(5, 3048), delta=1)
+        # clear azimuth: the lowest beam's lower half-power edge (0.5 - 0.95 / 2
+        # = 0.025 deg), as without a mask (223.8 km)
+        lowest = self.unmasked.min_elevation_angle - self.unmasked.beam_width / 2
+        self.assertAlmostEqual(
+            extent(masked, False), ground_range(lowest, 3048), delta=1
+        )
+        self.assertAlmostEqual(
+            extent(unmasked, False), ground_range(lowest, 3048), delta=1
+        )
 
     def test_compute_footprint_with_terrain_mask_is_valid(self):
         """

@@ -170,11 +170,20 @@ class TestScreen(unittest.TestCase):
         tolerant = screen(stages, criteria, self.designs, keep=0.1)
         overridden = screen(stages, [OBJECTIVES, criteria], self.designs, keep=0.1)
         self.assertGreater(len(tolerant.designs), len(overridden.designs))
-        # the last stage ranks with the criteria's tolerance
+        # the last stage ranks with the criteria's tolerance: first are the
+        # designs that no other dominates with a value greater by more than
+        # 0.6 (of the exact metrics of the last stage, without noise)
         final = tolerant.summary
-        self.assertTrue(
-            (final.pareto_rank == 0).sum() >= pareto_front(final, OBJECTIVES).sum()
-        )
+        cost = (final.a + final.b).to_numpy()
+        value = (np.sqrt(final.a) * np.log1p(final.b)).to_numpy()
+        expected = [
+            not np.any(
+                (cost <= c) & (value - 0.6 >= v) & ((cost < c) | (value - 0.6 > v))
+            )
+            for c, v in zip(cost, value)
+        ]
+        np.testing.assert_array_equal((final.pareto_rank == 0).to_numpy(), expected)
+        self.assertGreater(sum(expected), pareto_front(final, OBJECTIVES).sum())
 
 
 class TestScreenRequirements(unittest.TestCase):

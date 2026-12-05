@@ -378,17 +378,18 @@ class TestCollectRoObservations(unittest.TestCase):
 
     def test_collect_ro_observations_smaller_max_yaw_is_more_restrictive(self):
         """
-        Test that decreasing `max_yaw` never increases the number of
-        observations found (a tighter yaw bound can only exclude
-        profiles, not add new ones).
+        Test that decreasing `max_yaw` excludes profiles found with a larger
+        bound (a tighter yaw bound can only exclude profiles, not add new
+        ones).
         """
         permissive = collect_ro_observations(
             self.receiver, self.transmitter, self.start, self.end, max_yaw=65
         )
         restrictive = collect_ro_observations(
-            self.receiver, self.transmitter, self.start, self.end, max_yaw=5
+            self.receiver, self.transmitter, self.start, self.end, max_yaw=30
         )
-        self.assertLessEqual(len(restrictive), len(permissive))
+        self.assertGreater(len(restrictive), 0)
+        self.assertLess(len(restrictive), len(permissive))
 
     def test_collect_ro_observations_respects_range_elevation(self):
         """
@@ -411,8 +412,8 @@ class TestCollectRoObservations(unittest.TestCase):
 
     def test_collect_ro_observations_multiple_transmitters(self):
         """
-        Test that observations from multiple transmitters are combined
-        and sorted by time.
+        Test that observations from multiple transmitters are those of each
+        transmitter, combined and sorted by time.
         """
         transmitter_2 = Satellite(
             name="TX2",
@@ -427,7 +428,14 @@ class TestCollectRoObservations(unittest.TestCase):
         results = collect_ro_observations(
             self.receiver, [self.transmitter, transmitter_2], self.start, self.end
         )
-        self.assertTrue(set(results.transmitter.unique()) <= {"TX", "TX2"})
+        counts = results.transmitter.value_counts()
+        for transmitter in [self.transmitter, transmitter_2]:
+            separate = collect_ro_observations(
+                self.receiver, transmitter, self.start, self.end
+            )
+            self.assertGreater(len(separate), 0)
+            self.assertEqual(counts[transmitter.name], len(separate))
+        self.assertEqual(len(results), counts.sum())
         self.assertTrue(results.time.is_monotonic_increasing)
 
     def test_collect_ro_observations_profiles_are_monotonic(self):
