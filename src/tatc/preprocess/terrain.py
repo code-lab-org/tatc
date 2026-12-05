@@ -49,6 +49,36 @@ _COPERNICUS_DEM_URL_TEMPLATE = (
 )
 
 
+def _get_search_bounds(
+    longitude: float, latitude: float, radius: float
+) -> tuple[float, float, float, float]:
+    """
+    Gets the longitude/latitude bounds of a circle about a point on a
+    sphere of the Earth's mean radius: a spherical cap, whose longitudes
+    extend asin(sin r / cos lat) about its center, or every longitude
+    (-180 to 180) if it contains a pole. Longitudes about the center are
+    not wrapped (they may extend past -180 or 180).
+
+    Args:
+        longitude (float): Longitude (decimal degrees) of the center point.
+        latitude (float): Latitude (decimal degrees) of the center point.
+        radius (float): Radius (meters) of the circle.
+
+    Returns:
+        tuple[float, float, float, float]: The minimum longitude, minimum
+        latitude, maximum longitude, and maximum latitude (decimal degrees).
+    """
+    lat_buffer = math.degrees(radius / constants.EARTH_MEAN_RADIUS)
+    min_lat = max(latitude - lat_buffer, -90.0)
+    max_lat = min(latitude + lat_buffer, 90.0)
+    if lat_buffer >= 90 - abs(latitude):
+        return -180.0, min_lat, 180.0, max_lat
+    lon_buffer = math.degrees(
+        math.asin(math.sin(math.radians(lat_buffer)) / math.cos(math.radians(latitude)))
+    )
+    return longitude - lon_buffer, min_lat, longitude + lon_buffer, max_lat
+
+
 def get_copernicus_dem_tile_urls(
     longitude: float, latitude: float, radius: float = 0
 ) -> list[str]:
@@ -71,24 +101,31 @@ def get_copernicus_dem_tile_urls(
             center point.
 
     Returns:
-        list[str]: HTTPS URLs to the covering Copernicus DEM GLO-30 tiles.
+        list[str]: HTTPS URLs to the covering Copernicus DEM GLO-30 tiles,
+            wrapped across the antimeridian (W180 to E179) and limited to
+            the tiles' latitudes (S90 to N89), each once.
     """
-    lat_buffer = math.degrees(radius / constants.EARTH_MEAN_RADIUS)
-    lon_buffer = lat_buffer / max(math.cos(math.radians(latitude)), 0.01)
-    min_lat, max_lat = latitude - lat_buffer, latitude + lat_buffer
-    min_lon, max_lon = longitude - lon_buffer, longitude + lon_buffer
-    urls = []
-    for tile_lat in range(math.floor(min_lat), math.floor(max_lat) + 1):
-        for tile_lon in range(math.floor(min_lon), math.floor(max_lon) + 1):
-            urls.append(
-                _COPERNICUS_DEM_URL_TEMPLATE.format(
-                    ns="N" if tile_lat >= 0 else "S",
-                    lat=abs(tile_lat),
-                    ew="E" if tile_lon >= 0 else "W",
-                    lon=abs(tile_lon),
-                )
+    min_lon, min_lat, max_lon, max_lat = _get_search_bounds(longitude, latitude, radius)
+    tile_lats = range(math.floor(min_lat), min(math.floor(max_lat), 89) + 1)
+    if max_lon - min_lon >= 359:
+        tile_lons = list(range(-180, 180))
+    else:
+        tile_lons = list(
+            dict.fromkeys(
+                (tile_lon + 180) % 360 - 180
+                for tile_lon in range(math.floor(min_lon), math.floor(max_lon) + 1)
             )
-    return urls
+        )
+    return [
+        _COPERNICUS_DEM_URL_TEMPLATE.format(
+            ns="N" if tile_lat >= 0 else "S",
+            lat=abs(tile_lat),
+            ew="E" if tile_lon >= 0 else "W",
+            lon=abs(tile_lon),
+        )
+        for tile_lat in tile_lats
+        for tile_lon in tile_lons
+    ]
 
 
 def _normalize_dem_path(path: str) -> str:
@@ -149,6 +186,7 @@ def sample_dem_elevation(
             specified point with valid data.
     """
     paths = [dem_paths] if isinstance(dem_paths, str) else list(dem_paths)
+    longitude = (longitude + 180) % 360 - 180
     for path in paths:
         with rasterio.open(_normalize_dem_path(path)) as dataset:
             left, bottom, right, top = dataset.bounds
@@ -221,6 +259,37 @@ def _read_windowed_tile(
         transform = rasterio.windows.transform(window, dataset.transform)
         nodata = dataset.nodata
     return array, transform, nodata
+
+
+def _read_search_region(
+    path: str, min_lon: float, min_lat: float, max_lon: float, max_lat: float
+) -> tuple[np.ndarray, rasterio.Affine, float | None] | None:
+    """
+    Reads the windowed region of a DEM source overlapping a search region
+    (see `_read_windowed_tile`), whose longitudes may extend past -180 or
+    180: a source on the other side of the antimeridian overlaps the
+    region shifted by a revolution (as the region's samples are wrapped
+    to -180 to 180).
+
+    Args:
+        path (str): A local file path or HTTP(S) URL of the DEM source.
+        min_lon (float): Minimum longitude (decimal degrees) of the region.
+        min_lat (float): Minimum latitude (decimal degrees) of the region.
+        max_lon (float): Maximum longitude (decimal degrees) of the region.
+        max_lat (float): Maximum latitude (decimal degrees) of the region.
+
+    Returns:
+        tuple[numpy.ndarray, rasterio.Affine, float | None] | None: The
+        windowed elevation array, its affine transform, and the source's
+        nodata value; or `None` if there is no overlap.
+    """
+    for shift in (0, -360, 360):
+        tile = _read_windowed_tile(
+            path, min_lon + shift, min_lat, max_lon + shift, max_lat
+        )
+        if tile is not None:
+            return tile
+    return None
 
 
 def _to_pixel_coordinates(
@@ -395,20 +464,13 @@ def compute_terrain_mask(
             f"range_spacing must be 'geometric' or 'linear', not '{range_spacing}'."
         )
     paths = [dem_paths] if isinstance(dem_paths, str) else list(dem_paths)
-    lat_buffer = math.degrees(search_radius / constants.EARTH_MEAN_RADIUS)
-    lon_buffer = lat_buffer / max(math.cos(math.radians(latitude)), 0.01)
+    min_lon, min_lat, max_lon, max_lat = _get_search_bounds(
+        longitude, latitude, search_radius
+    )
     tiles = [
         tile
         for path in paths
-        if (
-            tile := _read_windowed_tile(
-                path,
-                longitude - lon_buffer,
-                latitude - lat_buffer,
-                longitude + lon_buffer,
-                latitude + lat_buffer,
-            )
-        )
+        if (tile := _read_search_region(path, min_lon, min_lat, max_lon, max_lat))
         is not None
     ]
     if not tiles:
