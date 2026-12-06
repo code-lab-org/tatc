@@ -2,15 +2,16 @@
   "entry_id": "cris",
   "configurations": {
     "pixels_noaa_20": {
-      "digest": "14a2de8b4b2b0fc73bbbd5b728623007b4ecbb20458ddd89c86d64d29dfc9f1c",
-      "standard_version": 5,
-      "tatc_version": "3.6.0",
+      "digest": "4f1240fe480446ae35866358205c4c4533580928c14e84b6f5d6963fe690d587",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_cris.py",
       "reference": "Footprints published by the NWP SAF; fields of view of the CrIS SDR geolocation",
       "period": "2026-08-12",
       "platforms": [
         "noaa-20"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -18,15 +19,15 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 4.689623355125983
+          "value": 4.6896546935653145
         },
         {
           "name": "pixel_position_median",
-          "value": 11.338440537829161
+          "value": 9.957119224520142
         },
         {
           "name": "pixel_position_p95",
-          "value": 42.77520870271894
+          "value": 19.474965702747983
         },
         {
           "name": "pixel_position_central_median",
@@ -39,18 +40,18 @@
           "metrics": [
             {
               "name": "pixel_position_median",
-              "value": 12.265464759977313
+              "value": 10.48975620103205
             },
             {
               "name": "pixel_position_p95",
-              "value": 43.828535562194325
+              "value": 23.978950971077833
             }
           ]
         }
       },
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 10.13770124804699
+        "pixel_position_median": 9.731384875585817
       }
     },
     "swath_noaa_20": {
@@ -63,6 +64,7 @@
       "platforms": [
         "noaa-20"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",
@@ -118,15 +120,16 @@
       }
     },
     "pixels_noaa_21": {
-      "digest": "64412e8899a75bdfbedab7d28bba40d983af427bf89b402bfcd842a35db00389",
-      "standard_version": 6,
-      "tatc_version": "3.6.0",
+      "digest": "c231232ca8a3660d74c19f16358bee3c07cc26660e233b462b8b180a09be47b5",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_cris.py",
       "reference": "Footprints published by the NWP SAF; fields of view of the CrIS SDR geolocation",
       "period": "2026-10-02",
       "platforms": [
         "noaa-21"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -134,15 +137,15 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 4.689636257489127
+          "value": 4.689605918683249
         },
         {
           "name": "pixel_position_median",
-          "value": 11.443912885849798
+          "value": 10.195906418178431
         },
         {
           "name": "pixel_position_p95",
-          "value": 43.350693144990444
+          "value": 20.021232702749234
         },
         {
           "name": "pixel_position_central_median",
@@ -152,7 +155,7 @@
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 10.243232519138253
+        "pixel_position_median": 9.919519724262829
       }
     },
     "swath_noaa_21": {
@@ -165,6 +168,7 @@
       "platforms": [
         "noaa-21"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",
@@ -194,15 +198,16 @@
       }
     },
     "pixels_suomi_npp": {
-      "digest": "3a025be4b079a4362ee6904f5be92d274457bfcea1fe93d9e8aabed294473819",
-      "standard_version": 6,
-      "tatc_version": "3.6.0",
+      "digest": "5d2424d21aaca6a2e0de657cdeb640e551698138283e7c3cba6a8fb18fdd9d43",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_cris.py",
       "reference": "Footprints published by the NWP SAF; fields of view of the CrIS SDR geolocation",
       "period": "2025-08-26",
       "platforms": [
         "suomi-npp"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -210,15 +215,15 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 4.689655963562556
+          "value": 4.689654432482227
         },
         {
           "name": "pixel_position_median",
-          "value": 11.533671604424837
+          "value": 10.336767004731676
         },
         {
           "name": "pixel_position_p95",
-          "value": 43.52473412401029
+          "value": 20.33463665166828
         },
         {
           "name": "pixel_position_central_median",
@@ -228,7 +233,7 @@
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 10.80773124001334
+        "pixel_position_median": 10.414028576061579
       }
     },
     "swath_suomi_npp": {
@@ -241,6 +246,7 @@
       "platforms": [
         "suomi-npp"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",

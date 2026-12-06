@@ -2,7 +2,12 @@
 
 ## Unreleased
 
+Added:
+ - Pixel groups of `PointedInstrument`: fields `cross_track_pixel_groups` (groups of cross-track pixels whose centers are spaced evenly across the field of view), `cross_track_pixel_spacing` (the spacing of a group's pixels about its center), and `pixel_group_rotation` (the factor of a group's cross-track angle by which its pixels turn about its center, as the image of an array of detectors behind a rotating scan mirror turns).
+
 Changed:
+ - Catalog entry `cris`: the `pixels_noaa_20`, `pixels_noaa_21`, and `pixels_suomi_npp` configurations arrange the three by three fields of view of each of the 30 fields of regard about its center at their fitted pitch, turned by its scan angle, as measured (`validate_catalog_cris.py --fit` now fits the rotation). Their remaining error is scan timing; they stay partial.
+ - Validation notebook `ValidateImagerCrIS` models the rotation of the arrays of fields of view with pixel groups.
  - The unit tests no longer include tests that restate the code or repeat other tests, and check values derived independently of the code where they checked only ranges, types, or counts.
  - `tradespace.optimize_optuna` documents that samplers relating decisions across trials (such as NSGA-II) relate only the decisions every trial makes, and sample the others (of choices and repeated items) at random; the default sampler, TPE, searches each decision.
  - Validation notebook `ValidateOrbitGeneration` shows geosynchronous orbits placed at their longitudes, and lists the offset of earlier versions among the errors it found.
@@ -12,6 +17,7 @@ Fixed:
  - `utils.compute_j2_raan_rate`, `compute_j2_aop_rate`, and `compute_j2_mean_motion_rate` scale J2 by the equatorial radius, to which it is normalized, rather than the mean radius. The periods of `MolniyaOrbit` and `TundraOrbit`, refined by SGP4, are unchanged.
  - `preprocess.get_copernicus_dem_tile_urls` wraps tiles across the antimeridian (rather than naming tiles that do not exist), limits them to the tiles' latitudes, covers every longitude of a circle about a pole, and spans the longitudes of a spherical cap exactly. `preprocess.compute_terrain_mask` reads the terrain across the antimeridian from tiles on its other side, and `sample_dem_elevation` wraps longitudes past 180.
  - Plots of results by `period` (`tatc.visualization`) no longer warn that pandas 4 will not fill missing ends of periods in microseconds.
+ - Validation notebook `ValidateImagerCrIS` runs with pandas 3, which does not round tables that hold text.
  - Validation notebook `ValidateLatencyNOAA20` caches NOAA-20's element set in its own file, rather than in the file of the weather group that `ValidateOrbitGeneration` caches, which kept that notebook from running.
 
 ## 3.9.1

@@ -150,6 +150,33 @@ class PointedInstrument(Instrument):
     along_track_pixels: int = Field(
         default=1, description="Number of pixels in along-track direction.", ge=1
     )
+    cross_track_pixel_groups: int = Field(
+        default=1,
+        description="Number of groups into which the cross-track pixels divide "
+        + "evenly, whose centers are spaced evenly across the field of view (for "
+        + "example, the 30 fields of regard of CrIS, each an array of three by "
+        + "three fields of view). Each group's pixels are arranged about its "
+        + "center (see `cross_track_pixel_spacing` and `pixel_group_rotation`).",
+        ge=1,
+    )
+    cross_track_pixel_spacing: float | None = Field(
+        default=None,
+        description="Angular spacing (degrees) between the centers of "
+        + "neighboring cross-track pixels of a group (see "
+        + "`cross_track_pixel_groups`), or `None` to space all pixels evenly "
+        + "across the field of view (the field of view divided among the pixels).",
+        gt=0,
+    )
+    pixel_group_rotation: float = Field(
+        default=0,
+        description="Factor of each pixel group's cross-track angle from the view "
+        + "center by which its pixels turn about the group center, positive from "
+        + "the cross-track axis on the left of the direction of motion toward the "
+        + "along-track axis forward (for example, 1 for an array of detectors "
+        + "viewing the scene through a 45-degree mirror that rotates about the "
+        + "along-track axis, as that of CrIS, whose image turns with the scan "
+        + "angle), or 0 for groups whose pixels keep the view's axes.",
+    )
     cross_track_oversampling: float = Field(
         default=0,
         description="Fraction of pixel overlap in cross-track direction: the "
@@ -207,11 +234,14 @@ class PointedInstrument(Instrument):
     def get_cross_track_sample_spacing(self) -> float:
         """
         Gets the angular spacing (degrees) between the centers of neighboring
-        cross-track pixels: the field of view divided among the pixels.
+        cross-track pixels: the `cross_track_pixel_spacing` of a group's pixels,
+        if given, or else the field of view divided among the pixels.
 
         Returns:
             float: the cross-track sample spacing (degrees)
         """
+        if self.cross_track_pixel_spacing is not None:
+            return self.cross_track_pixel_spacing
         return self.cross_track_field_of_view / self.cross_track_pixels
 
     def get_along_track_sample_spacing(self) -> float:
@@ -466,10 +496,8 @@ class PointedInstrument(Instrument):
         Returns:
             float: the cross-track instantaneous pixel field of view (degrees)
         """
-        return (
-            self.cross_track_field_of_view
-            / self.cross_track_pixels
-            / (1 - self.cross_track_oversampling)
+        return self.get_cross_track_sample_spacing() / (
+            1 - self.cross_track_oversampling
         )
 
     def get_along_track_instantaneous_field_of_view(self) -> float:
@@ -572,6 +600,20 @@ class PointedInstrument(Instrument):
         """
         kind = "Roll" if info.field_name == "roll_angle_profile" else "Pitch"
         return _check_angle_profile(profile, kind)
+
+    @field_validator("cross_track_pixel_groups")
+    @classmethod
+    def _validate_pixel_groups(cls, groups: int, info: ValidationInfo) -> int:
+        """
+        Validates that the cross-track pixels divide evenly into the groups.
+        """
+        pixels = info.data.get("cross_track_pixels")
+        if pixels is not None and pixels % groups != 0:
+            raise ValueError(
+                f"cross_track_pixels ({pixels}) must divide evenly into "
+                f"cross_track_pixel_groups ({groups})"
+            )
+        return groups
 
     @staticmethod
     def _interpolate_angle_profile(
@@ -797,7 +839,12 @@ class PointedInstrument(Instrument):
     ) -> tuple[float, float]:
         """
         Gets a pixel's angular offsets (degrees) from the view center, across
-        track (positive left) and along track (positive forward).
+        track (positive left) and along track (positive forward): those of its
+        group's center (see `cross_track_pixel_groups`), spaced evenly across
+        the field of view, plus its offsets within the group, turned by the
+        `pixel_group_rotation` of the group's cross-track angle. The offsets
+        are composed as small angles, accurate to second order in the offsets
+        within a group.
 
         Args:
             cross_track_index (int): pixel index in cross-track dimension
@@ -807,14 +854,27 @@ class PointedInstrument(Instrument):
         Returns:
             tuple[float, float]: the cross-track and along-track offsets (degrees).
         """
-        # pixel centers are spaced evenly across the field of view
+        groups = self.cross_track_pixel_groups
+        group_pixels = self.cross_track_pixels // groups
+        group, index = divmod(cross_track_index, group_pixels)
+        # group centers are spaced evenly across the field of view
+        group_offset = (0.5 + group - groups / 2) * (
+            self.cross_track_field_of_view / groups
+        )
+        # the pixel's offsets from its group center
         cross_track_offset = (
-            0.5 + cross_track_index - self.cross_track_pixels / 2
+            0.5 + index - group_pixels / 2
         ) * self.get_cross_track_sample_spacing()
         along_track_offset = (
             self.along_track_pixels / 2 - 0.5 - along_track_index
         ) * self.get_along_track_sample_spacing()
-        return cross_track_offset, along_track_offset
+        if self.pixel_group_rotation != 0:
+            turn = np.radians(self.pixel_group_rotation * group_offset)
+            cross_track_offset, along_track_offset = (
+                cross_track_offset * np.cos(turn) - along_track_offset * np.sin(turn),
+                cross_track_offset * np.sin(turn) + along_track_offset * np.cos(turn),
+            )
+        return group_offset + float(cross_track_offset), float(along_track_offset)
 
     def get_pixel_cone_and_clock_angle(
         self, cross_track_index: int, along_track_index: int

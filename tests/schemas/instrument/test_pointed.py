@@ -95,6 +95,66 @@ class TestPointedInstrument(unittest.TestCase):
                 1.0 / (1 - oversampling),
             )
 
+    def test_pixel_groups(self):
+        """
+        Test that pixel groups are centered evenly across the field of view,
+        their pixels spaced by `cross_track_pixel_spacing` about the group
+        center (which also sets the instantaneous field of view), and that
+        the pixels must divide evenly into the groups.
+        """
+        o = PointedInstrument(
+            name="t",
+            cross_track_field_of_view=90.0,
+            along_track_field_of_view=3.0,
+            cross_track_pixels=9,
+            along_track_pixels=3,
+            cross_track_pixel_groups=3,
+            cross_track_pixel_spacing=1.0,
+            cross_track_oversampling=0.5,
+        )
+        for index, expected in enumerate([-31, -30, -29, -1, 0, 1, 29, 30, 31]):
+            self.assertAlmostEqual(o._get_pixel_offsets(index, 1)[0], expected)
+        self.assertAlmostEqual(o.get_cross_track_sample_spacing(), 1.0)
+        self.assertAlmostEqual(o.get_cross_track_instantaneous_field_of_view(), 2.0)
+        with self.assertRaises(ValidationError):
+            PointedInstrument(
+                name="t",
+                cross_track_field_of_view=90.0,
+                along_track_field_of_view=3.0,
+                cross_track_pixels=8,
+                cross_track_pixel_groups=3,
+            )
+
+    def test_pixel_group_rotation(self):
+        """
+        Test that a group's pixels turn about its center by the
+        `pixel_group_rotation` of its cross-track angle, from the left toward
+        forward: the corner pixel (left and forward) of the group 30 deg to
+        the left turns by 30 deg, that of the group 30 deg to the right by
+        -30 deg (by -15 deg with a rotation of 0.5), and the central group
+        keeps its arrangement.
+        """
+        base = dict(
+            name="t",
+            cross_track_field_of_view=90.0,
+            along_track_field_of_view=3.0,
+            cross_track_pixels=9,
+            along_track_pixels=3,
+            cross_track_pixel_groups=3,
+            cross_track_pixel_spacing=1.0,
+        )
+        for rotation in (1, 0.5):
+            o = PointedInstrument(**base, pixel_group_rotation=rotation)
+            # the forward corner pixels on the left of each group (index 2 of
+            # 3 across, from the right; index 0 along, fore to aft)
+            for group, center in [(0, -30), (1, 0), (2, 30)]:
+                cross, along = o._get_pixel_offsets(3 * group + 2, 0)
+                turn = np.radians(rotation * center)
+                self.assertAlmostEqual(cross - center, np.cos(turn) - np.sin(turn))
+                self.assertAlmostEqual(along, np.sin(turn) + np.cos(turn))
+        unrotated = PointedInstrument(**base)
+        self.assertEqual(unrotated._get_pixel_offsets(8, 0), (31.0, 1.0))
+
     def test_compute_sample_size_at_nadir(self):
         """
         Test that a pixel viewing the sub-satellite point spans about its

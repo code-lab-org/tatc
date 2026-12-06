@@ -462,6 +462,7 @@ def fit(data: dict[str, np.ndarray]) -> None:
         axis=-1,
     )[list(NADIR_FORS)].mean(axis=0)
     pitch = float(np.sort(np.hypot(*offsets.T))[1:5].mean())
+    rotation = fit_rotation(cross - scan_angles[..., None], along, measured)
     # the forward tilt of the scan plane from nadir, at every field of regard
     tilt = -np.degrees(np.arcsin(np.sum(nadir * n, axis=-1)))
     cross_track_field_of_view = N_FOR * round(spacing, 5)
@@ -474,6 +475,10 @@ def fit(data: dict[str, np.ndarray]) -> None:
     )
     print(f"pitch of fields of view: {pitch:.4f} deg")
     print(
+        "rotation of the fields of view about their field of regard, per degree "
+        f"of scan angle: {rotation:.4f}"
+    )
+    print(
         "pitch_angle (median over every 5th scan of each scan's median tilt): "
         f"{np.median(np.median(tilt[::5], axis=1)):.3f}; median over all fields of "
         f"regard: {np.median(tilt):.6f}"
@@ -481,10 +486,53 @@ def fit(data: dict[str, np.ndarray]) -> None:
     print(
         f"pixels: cross_track_field_of_view {cross_track_field_of_view:.4f}, "
         f"along_track_field_of_view {3 * round(pitch, 4):.4f}, "
-        "cross_track_oversampling "
-        f"{1 - cross_track_field_of_view / (3 * N_FOR) / FOV_DIAMETER:.6f}, "
-        f"along_track_oversampling {1 - round(pitch, 4) / FOV_DIAMETER:.6f}"
+        f"cross_track_pixel_groups {N_FOR}, "
+        f"cross_track_pixel_spacing {round(pitch, 4):.4f}, "
+        f"pixel_group_rotation {round(rotation):d}, "
+        "cross_track_oversampling and along_track_oversampling "
+        f"{1 - round(pitch, 4) / FOV_DIAMETER:.6f}"
     )
+
+
+def fit_rotation(
+    cross: np.ndarray, along: np.ndarray, scan_angles: np.ndarray
+) -> float:
+    """
+    Gets the rotation (deg per deg of scan angle) of the three by three fields of
+    view about the centers of their fields of regard, from their angles across track
+    from those centers and along track, with shape (scans, fields of regard, fields
+    of view), and the median scan angles of the fields of regard: the slope of the
+    angle by which each field of regard's median arrangement is turned from the
+    arrangement common to all, which is refined as the mean of the arrangements
+    turned back by the fitted rotation.
+    """
+    offsets = np.stack(
+        [
+            np.median(cross, axis=0),
+            np.median(along - along.mean(axis=2, keepdims=True), axis=0),
+        ],
+        axis=-1,
+    )
+
+    def turn(points: np.ndarray, angle: float) -> np.ndarray:
+        c, s = np.cos(angle), np.sin(angle)
+        return points @ np.array([[c, s], [-s, c]])
+
+    def angle_between(base: np.ndarray, points: np.ndarray) -> float:
+        return float(
+            np.arctan2(
+                np.sum(base[:, 0] * points[:, 1] - base[:, 1] * points[:, 0]),
+                np.sum(base * points),
+            )
+        )
+
+    theta = np.radians(scan_angles)
+    base = offsets[list(NADIR_FORS)].mean(axis=0)
+    for _ in range(5):
+        angles = [angle_between(base, o) for o in offsets]
+        rotation = np.polyfit(theta, angles, 1)[0]
+        base = np.mean([turn(o, -rotation * t) for o, t in zip(offsets, theta)], axis=0)
+    return float(rotation)
 
 
 def main() -> None:
