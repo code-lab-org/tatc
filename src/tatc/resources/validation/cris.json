@@ -2,7 +2,7 @@
   "entry_id": "cris",
   "configurations": {
     "pixels_noaa_20": {
-      "digest": "47513b1703a9caf9914acc8de3a308d15f3d0b4b884470813d4e13195a17bff0",
+      "digest": "21c5eb10d969e485182ceef9f9e1a5aba1d202742e914fef7fb34f1afb7a81d2",
       "standard_version": 11,
       "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_cris.py",
@@ -19,19 +19,19 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 4.6896546935653145
+          "value": 4.690223210688426
         },
         {
           "name": "pixel_position_median",
-          "value": 0.6227191829399769
+          "value": 0.49731533885401275
         },
         {
           "name": "pixel_position_p95",
-          "value": 2.7047341083500913
+          "value": 1.0202839118299136
         },
         {
           "name": "pixel_position_central_median",
-          "value": 0.49416512950922475
+          "value": 0.49462132069091846
         }
       ],
       "transfers": {
@@ -40,18 +40,18 @@
           "metrics": [
             {
               "name": "pixel_position_median",
-              "value": 5.70700575398763
+              "value": 5.786426557833971
             },
             {
               "name": "pixel_position_p95",
-              "value": 8.626358420330586
+              "value": 7.882482299558683
             }
           ]
         }
       },
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 0.6184465256317555
+        "pixel_position_median": 0.45321003165797213
       }
     },
     "swath_noaa_20": {
@@ -120,7 +120,7 @@
       }
     },
     "pixels_noaa_21": {
-      "digest": "67fb329ae5e3ae2ebdee477918fe5dfe4ab88913e7f332b74be9fe19ba552125",
+      "digest": "e9ab9a0254118a65c7a09c3313cfed79cc751a0c777c4adf8090385e23e9cc79",
       "standard_version": 11,
       "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_cris.py",
@@ -137,25 +137,25 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 4.689605918683249
+          "value": 4.6898129354814415
         },
         {
           "name": "pixel_position_median",
-          "value": 0.6623797001670892
+          "value": 0.54835498574208
         },
         {
           "name": "pixel_position_p95",
-          "value": 2.8117291751935487
+          "value": 1.3097150140766785
         },
         {
           "name": "pixel_position_central_median",
-          "value": 0.5491635921908248
+          "value": 0.5490009941432654
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 0.6461825992815182
+        "pixel_position_median": 0.547699604499978
       }
     },
     "swath_noaa_21": {
@@ -198,7 +198,7 @@
       }
     },
     "pixels_suomi_npp": {
-      "digest": "f049cec0d9b3d6c21c79c5bae12762e3c40fcfb0018bcb5cf0297f50104b0f52",
+      "digest": "da85ffd20077e98931942aa657cd46cdf96e4eec1599d131ce49a4530c4691d2",
       "standard_version": 11,
       "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_cris.py",
@@ -215,25 +215,25 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 4.689654432482227
+          "value": 4.689728668478477
         },
         {
           "name": "pixel_position_median",
-          "value": 0.6685160980520161
+          "value": 0.5903450189714197
         },
         {
           "name": "pixel_position_p95",
-          "value": 2.9975220328197993
+          "value": 1.5239010969919051
         },
         {
           "name": "pixel_position_central_median",
-          "value": 0.5882230534862896
+          "value": 0.5881530853431531
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 0.7076733876570077
+        "pixel_position_median": 0.6122426416918418
       }
     },
     "swath_suomi_npp": {

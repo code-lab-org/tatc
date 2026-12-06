@@ -72,7 +72,7 @@ configurations:
       - The swath is that of the centers of fields of regard, so it leaves out about half a footprint at each edge.
   pixels:
     grade: sample_size
-    description: The centers of IASI's 30 fields of regard, with footprints the size of one of the four pixels of each.
+    description: The four pixels of each of IASI's 30 fields of regard, an array of two by two, as 60 pixels across track and 2 along track, each field of regard sampled at its own time across the scan.
     platforms: [metop-b]
     velocity_frame: earth_fixed
     instruments:
@@ -81,35 +81,53 @@ configurations:
           name: IASI
           field_of_regard: 102
           cross_track_field_of_view: 99.96
-          along_track_field_of_view: 3.332
-          cross_track_pixels: 30
-          yaw_angle: 1.329
+          along_track_field_of_view: 2.4542
+          cross_track_pixels: 60
+          along_track_pixels: 2
+          cross_track_pixel_groups: 30
+          cross_track_pixel_spacing: 1.2434
+          pixel_group_interval: 0.2151
+          view_geometry: scan
           roll_angle: -0.0131
           is_rectangular: true
-          cross_track_oversampling: -2.9596
-          along_track_oversampling: -2.9596
+          cross_track_oversampling: -0.4776
+          along_track_oversampling: -0.458229
           scan_period: 8
         provenance:
           field_of_regard:
             kind: derived
             source: Wider than the field of view, so that it does not clip the scan
-          cross_track_field_of_view: &measured_spacing
+          cross_track_field_of_view:
             kind: measured
             source: validate_catalog_iasi.py --fit, 30 fields of regard at a fitted spacing of 3.332 deg
             platforms: [metop-b]
             period: "2026-10-03"
-          along_track_field_of_view: *measured_spacing
+          along_track_field_of_view: &measured_pixels
+            kind: measured
+            source: validate_catalog_iasi.py --fit, two pixels along track at a fitted spacing of 1.2271 deg, and 1.2434 deg across track, in the angles of the scan from the satellite at the time of their field of regard
+            platforms: [metop-b]
+            period: "2026-10-03"
           cross_track_pixels:
             kind: nominal
-            source: IASI has 30 fields of regard per scan
+            source: IASI has 30 fields of regard per scan, each an array of two by two pixels
+          along_track_pixels:
+            kind: nominal
+            source: Each field of regard of IASI is an array of two by two pixels
+          cross_track_pixel_groups:
+            kind: nominal
+            source: IASI has 30 fields of regard per scan, each an array of two by two pixels
+          cross_track_pixel_spacing: *measured_pixels
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_iasi.py --fit, the interval at which the positions of the centers of fields of regard along track, seen from the satellite at their times, do not drift across the scan, scanned from left to right (the arrays of pixels do not turn with the scan, with a fitted rotation of 0.0005 deg per deg of scan angle)
+            platforms: [metop-b]
+            period: "2026-10-03"
+          view_geometry:
+            kind: derived
+            source: IASI scans across track, so the angles of its pixels across and along track are those of its scan, and their angle along track is constant across the scan
           roll_angle:
             kind: measured
             source: validate_catalog_iasi.py --fit, the fitted offset of the scan
-            platforms: [metop-b]
-            period: "2026-10-03"
-          yaw_angle:
-            kind: measured
-            source: validate_catalog_iasi.py --fit, the yaw that places pixels projected at the middle of a scan where IASI samples them
             platforms: [metop-b]
             period: "2026-10-03"
           is_rectangular:
@@ -117,17 +135,15 @@ configurations:
             source: Models a scan line as a rectangular view
           cross_track_oversampling: &oversampling
             kind: derived
-            source: One minus the fitted spacing divided by a pixel width of 0.8415 deg, from a published 12 km at nadir from 817 km
+            source: One minus the fitted spacing of the pixels of a field of regard divided by a pixel width of 0.8415 deg, from a published 12 km at nadir from 817 km
           along_track_oversampling: *oversampling
           scan_period:
             kind: nominal
             source: IASI scans every 8 s
     limitations:
-      - The instrument's yaw of 1.329 deg (first given to the body's attitude, then to the instrument, which gives the same view) is not a physical yaw. It tilts the view so that pixels projected at the middle of a scan lie where IASI samples them, over the 6.3 s it takes to step across a scan, left to right. It moves the epochs of observations by up to 3.4 s, so use the swath configuration for times. It was fitted on 2026-10-03, with the other angles.
-      - The median position difference passes on the day tested, at 1.89 km on 2026-11-04, but was 6.38 km on 2026-11-06, over the limit of 6 km, with the same values. About 1 s of that day's difference is consistent with the offset of the product's times, at about 6.6 km/s, so the result depends on the day.
-      - Each pixel of this configuration is a field of regard, which holds four of IASI's pixels. Their array of two by two turns with the scan and is not represented, so positions are those of the center of the array, and the spacing is not that of IASI's pixels.
+      - The median position difference passes on the day tested, at 1.77 km on 2026-11-04, but was 6.47 km on 2026-11-06, over the limit of 6 km, with the same values and element set. About 1 s of that day's difference is consistent with the offset of the product's times, at about 6.6 km/s, so the result depends on the day.
+      - The pixels of a field of regard are 1.24 deg apart, closer than those of neighboring fields of regard, so no single spacing describes them, and their spacing is not measured. TAT-C's spacing of these pixels is that within a field of regard across track, and along track the larger of that within a field of regard and half the advance of a scan.
       - The pixel width comes from the published nadir footprint, so that comparison is not independent. The footprint at the swath edge, of 39 km by 20 km, is the independent one, and it comes from a secondary source.
 limitations:
-  - The fitted angles were measured on Metop-B, from positions along the ground track of the central fields of regard and heights from a later element set, as its product does not record satellite positions. On Metop-C, recorded as a transfer (2026-11-17, from the pixel positions of the IASI carbon monoxide product of the EUMETSAT Data Store, with a public element set), the swath met the gates of the coverage grade (pass recall 99.6%, epochs within 1.54 s at the 95th percentile, swath width within 2.1 km, IoU 0.993), and the pixels lay 8.2 km (median) from their projected positions, as the product's times, in whole seconds, lead the scans by about 1.1 s (median), about 7 km along the track. Using the configurations on Metop-C warns, as for any platform on which they were not validated.
+  - The fitted angles were measured on Metop-B, from positions along the ground track of the central fields of regard and heights from a later element set, as its product does not record satellite positions. On Metop-C, recorded as a transfer (2026-11-17, from the pixel positions of the IASI carbon monoxide product of the EUMETSAT Data Store, with a public element set), the swath met the gates of the coverage grade (pass recall 99.6%, epochs within 1.54 s at the 95th percentile, swath width within 2.1 km, IoU 0.993), and the centers of the fields of regard lay 8.2 km (median) from those of an earlier pixel configuration, as the product's times, in whole seconds, lead the scans by about 1.1 s (median), about 7 km along the track. The pixel configuration has not been tested on Metop-C since it modeled the four pixels of each field of regard. Using the configurations on Metop-C warns, as for any platform on which they were not validated.
   - The product holds pixel positions, over land as well as sea, for sea surface temperature rather than for radiances.
-  - The yaw of the pixels configuration was given to the body's attitude when tested, and then to the instrument, which gives the same views within 3 cm on the ground, so that the platform's instruments share the body's attitude. The records were rescored on the same held-out data, with every result unchanged.

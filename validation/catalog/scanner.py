@@ -291,7 +291,10 @@ def fit(reference: Reference, frame: str) -> None:
     """
     Prints the fitted angles of the scan: the outermost beams' angles on either side,
     the field of regard between them (centered on nadir), the spacing and offset of a
-    line fitted to the beams' angles by index, and the scan period.
+    line fitted to the beams' angles by index, and the scan period; and, for a
+    product that times each beam, the interval between the samples of consecutive
+    pixels (`pixel_group_interval`, with one pixel per group, positive scanning from
+    left to right) and the offset of the middle of a scan's samples from its time.
     """
     angles = reference.cross_track_angles(frame)
     # orient each scan so that its angles increase with the beam index (from right
@@ -311,6 +314,22 @@ def fit(reference: Reference, frame: str) -> None:
     )
     period = np.diff(reference.seconds)
     print(f"scan period: median {np.median(period):.6f} s")
+    if np.ptp(reference.beam_seconds, axis=1).max() > 0:
+        # each beam's TAT-C pixel (from the right), and the time per pixel to the left
+        pixel = np.where(
+            flipped[:, np.newaxis],
+            reference.pixels - 1 - reference.pixel[np.newaxis, :],
+            reference.pixel[np.newaxis, :],
+        )
+        rate = (reference.beam_seconds[:, -1] - reference.beam_seconds[:, 0]) / (
+            pixel[:, -1] - pixel[:, 0]
+        )
+        middle = reference.beam_seconds.mean(axis=1) - reference.seconds
+        print(
+            f"pixel_group_interval (one pixel per group): {-np.median(rate):.7f} s "
+            f"(p5 {-np.percentile(rate, 95):.7f}, p95 {-np.percentile(rate, 5):.7f}); "
+            f"middle of a scan's samples from its time: {np.median(middle):+.4f} s"
+        )
 
 
 def fit_yaw(reference: Reference, frame: str) -> None:
@@ -321,23 +340,52 @@ def fit_yaw(reference: Reference, frame: str) -> None:
     `yaw_angle`, gives), with the along-track angle at nadir, overall and by latitude
     and direction. Measured from one instrument, they are its own angles (the
     instrument's `yaw_angle` and `pitch_angle`), unless the body is known to turn
-    every instrument it carries alike.
+    every instrument it carries alike. For a product that times each beam, it also
+    prints the yaw with each beam seen from the spacecraft at its time (moved from
+    its position at the scan's time by its Earth-fixed velocity), the yaw left once
+    each pixel is sampled at its own time (see `PointedInstrument.pixel_group_interval`).
     """
     lon, lat, _ = TO_GEODETIC.transform(*reference.position.T)
-    zenith = up(lon, lat)
-    motion = reference.velocity(frame)
-    along_axis = normalize(motion - np.sum(motion * zenith, axis=-1)[:, None] * zenith)
-    left_axis = np.cross(zenith, along_axis)
-    rays = ecef(reference.lon, reference.lat) - reference.position[:, np.newaxis]
-    down = -np.sum(rays * zenith[:, np.newaxis], axis=-1)
-    along = np.sum(rays * along_axis[:, np.newaxis], axis=-1) / down
-    cross = np.sum(rays * left_axis[:, np.newaxis], axis=-1) / down
-    centered = cross - cross.mean(axis=1, keepdims=True)
-    slope = np.sum(centered * along, axis=1) / np.sum(centered**2, axis=1)
-    middle = along[:, np.argmin(np.abs(np.median(cross, axis=0)))]
-    yaw = np.degrees(np.arctan(slope))
-    pitch = np.degrees(np.arctan(middle))
     ascending = np.gradient(np.asarray(lat)) > 0
+
+    def measure(position: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        # the yaw and along-track angle at nadir (deg) of each scan, from the
+        # spacecraft's position (by scan, or by scan and beam)
+        if position.ndim == 2:
+            position = np.repeat(position[:, np.newaxis], reference.beams, axis=1)
+        p_lon, p_lat, _ = TO_GEODETIC.transform(*np.moveaxis(position, -1, 0))
+        zenith = up(np.asarray(p_lon), np.asarray(p_lat))
+        motion = reference.velocity(frame)[:, np.newaxis]
+        if frame == "inertial":
+            # the velocity at the position of each beam's time
+            motion = motion + np.cross(
+                [0, 0, EARTH_ROTATION], position - reference.position[:, np.newaxis]
+            )
+        along_axis = normalize(
+            motion - np.sum(motion * zenith, axis=-1, keepdims=True) * zenith
+        )
+        left_axis = np.cross(zenith, along_axis)
+        rays = ecef(reference.lon, reference.lat) - position
+        down = -np.sum(rays * zenith, axis=-1)
+        along = np.sum(rays * along_axis, axis=-1) / down
+        cross = np.sum(rays * left_axis, axis=-1) / down
+        centered = cross - cross.mean(axis=1, keepdims=True)
+        slope = np.sum(centered * along, axis=1) / np.sum(centered**2, axis=1)
+        middle = along[:, np.argmin(np.abs(np.median(cross, axis=0)))]
+        return np.degrees(np.arctan(slope)), np.degrees(np.arctan(middle))
+
+    yaw, pitch = measure(reference.position)
+    if np.ptp(reference.beam_seconds, axis=1).max() > 0:
+        offsets = reference.beam_seconds - reference.seconds[:, np.newaxis]
+        timed, _ = measure(
+            reference.position[:, np.newaxis]
+            + reference.velocity("earth_fixed")[:, np.newaxis] * offsets[..., None]
+        )
+        print(
+            f"{frame}: yaw with each beam seen from the spacecraft at its time "
+            f"{np.median(timed):+.4f} deg (p5 {np.percentile(timed, 5):+.4f}, "
+            f"p95 {np.percentile(timed, 95):+.4f})"
+        )
     print(
         f"{frame}: yaw {np.median(yaw):+.4f} deg (p5 {np.percentile(yaw, 5):+.4f}, "
         f"p95 {np.percentile(yaw, 95):+.4f}); along-track angle at nadir "
@@ -597,6 +645,10 @@ def measure_pixels(reference: Reference, satellite, index: int, stride: int, fra
     (of the reference's line along track) projected at the times of a sample of
     scans. TAT-C numbers pixels from the right of the motion, so each scan's beams
     are ordered by their side, which changes when the spacecraft flies backward.
+    The pixels of an instrument that samples its pixel groups at their own times
+    (see `PointedInstrument.pixel_group_interval`) are projected at those times,
+    offset from the middle of the times of their scan's beams, whose seconds the
+    rows give.
     """
     scans = np.arange(0, len(reference.time), stride)
     angles = reference.cross_track_angles(frame)[scans]
@@ -604,6 +656,12 @@ def measure_pixels(reference: Reference, satellite, index: int, stride: int, fra
     increasing = angles[:, 0] < angles[:, -1]
     instrument = satellite.get_instrument(index)
     orbit = satellite.orbit.to_gp_orbit()
+    timed = bool(np.any(instrument.get_pixel_group_time_offsets() != 0))
+    seconds = (
+        reference.beam_seconds[scans].mean(axis=1)
+        if timed
+        else reference.seconds[scans]
+    )
     rows = []
     for beam in range(reference.beams):
         pixel = np.where(
@@ -613,8 +671,15 @@ def measure_pixels(reference: Reference, satellite, index: int, stride: int, fra
         )
         for value in np.unique(pixel):
             subset = np.nonzero(pixel == value)[0]
+            offset = instrument.get_pixel_time_offset(int(value)) if timed else 0
             track = orbit.get_orbit_track(
-                list(reference.time[scans[subset]].to_pydatetime())
+                [
+                    pd.Timestamp(reference.day).to_pydatetime()
+                    + timedelta(seconds=float(s) + offset)
+                    for s in seconds[subset]
+                ]
+                if timed
+                else list(reference.time[scans[subset]].to_pydatetime())
             )
             position = instrument.compute_projected_pixel_position(
                 track, int(value), reference.line
@@ -632,7 +697,7 @@ def measure_pixels(reference: Reference, satellite, index: int, stride: int, fra
             rows.append(
                 np.stack(
                     [
-                        reference.seconds[scans[subset]],
+                        seconds[subset],
                         np.full(len(subset), value),
                         difference / 1e3,
                         reference.lat[scans[subset], beam],
@@ -682,7 +747,9 @@ class Setup:
     sizes, its references, its fixture, and the parameters of its tests. Published
     footprints too few to test the sample size gate (such as those only at nadir)
     are compared without recording the gate's metric (`gate_published`), so that
-    the configuration stays partial.
+    the configuration stays partial. Samples without a single spacing (such as
+    the arrays of pixels of a field of regard, spaced more closely within it than
+    between fields of regard) are not measured for it (`spacing`).
     """
 
     swath: str
@@ -702,6 +769,7 @@ class Setup:
     fixture_pixels: int = 200
     fixture_spacing: int = 200
     gate_published: bool = True
+    spacing: bool = True
 
 
 def validate_beams(setup: Setup, run, reference, orbit, tle) -> None:
@@ -710,7 +778,8 @@ def validate_beams(setup: Setup, run, reference, orbit, tle) -> None:
     and writes its results if the run writes: as a transfer, on a platform on which
     the configuration was not tested. A reference read otherwise than as a
     `Reference` gives its own `measure_pixels(satellite, index, setup, frame)` and
-    `measure_spacing(setup)`.
+    `measure_spacing(setup)`. The spacing of samples is measured only if the setup
+    measures it (see `Setup.spacing`).
     """
     entry = run.entry
     within, largest = score_published(
@@ -740,23 +809,44 @@ def validate_beams(setup: Setup, run, reference, orbit, tle) -> None:
     median = summarize(pixels[:, 2])["median"]
     p95 = summarize(pixels[:, 2])["p95"]
     print(f"pixel position: median {median:.3f} km, 95th percentile {p95:.3f} km")
-    if hasattr(reference, "measure_spacing"):
-        times, rows = reference.measure_spacing(setup)
-    else:
-        times, rows = measure_spacing(reference, setup.spacing_stride)
-    along, cross = compute_spacing_ratios(
-        satellite, [setup.size_instrument] * len(rows), times, rows
-    )
-    print(f"spacing, predicted / measured: {along:.4f} along, {cross:.4f} across")
+    spacing = {}
+    if setup.spacing:
+        if hasattr(reference, "measure_spacing"):
+            times, rows = reference.measure_spacing(setup)
+        else:
+            times, rows = measure_spacing(reference, setup.spacing_stride)
+        along, cross = compute_spacing_ratios(
+            satellite, [setup.size_instrument] * len(rows), times, rows
+        )
+        print(f"spacing, predicted / measured: {along:.4f} along, {cross:.4f} across")
+        spacing = {
+            "spacing_along_ratio_median": along,
+            "spacing_cross_ratio_median": cross,
+        }
     if not run.write:
         return
     fixture = fixture_metrics = None
     if not run.transfer:
         rng = np.random.default_rng(3)
-        picks = rng.choice(len(rows), setup.fixture_spacing, replace=False)
-        fixture_along, fixture_cross = compute_spacing_ratios(
-            satellite, [setup.size_instrument] * len(picks), times[picks], rows[picks]
-        )
+        fixture_spacing, spacing_metrics = {}, {}
+        if setup.spacing:
+            picks = rng.choice(len(rows), setup.fixture_spacing, replace=False)
+            fixture_along, fixture_cross = compute_spacing_ratios(
+                satellite,
+                [setup.size_instrument] * len(picks),
+                times[picks],
+                rows[picks],
+            )
+            fixture_spacing = {
+                "spacing": rows[picks],
+                "spacing_seconds": (times[picks] - pd.Timestamp(run.day))
+                .total_seconds()
+                .to_numpy(),
+            }
+            spacing_metrics = {
+                "spacing_along_ratio_median": fixture_along,
+                "spacing_cross_ratio_median": fixture_cross,
+            }
         reduced = pixels[rng.choice(len(pixels), setup.fixture_pixels, replace=False)]
         fixture = {
             "tle": np.array(tle),
@@ -768,16 +858,12 @@ def validate_beams(setup: Setup, run, reference, orbit, tle) -> None:
                 if getattr(reference, "line", 0)
                 else {}
             ),
-            "spacing": rows[picks],
-            "spacing_seconds": (times[picks] - pd.Timestamp(run.day))
-            .total_seconds()
-            .to_numpy(),
+            **fixture_spacing,
         }
         fixture_metrics = {
             **(published or {"sample_size_largest_error": largest}),
             "pixel_position_median": summarize(reduced[:, 2])["median"],
-            "spacing_along_ratio_median": fixture_along,
-            "spacing_cross_ratio_median": fixture_cross,
+            **spacing_metrics,
         }
     write_results(
         run,
@@ -788,14 +874,12 @@ def validate_beams(setup: Setup, run, reference, orbit, tle) -> None:
             {"name": "sample_size_largest_error", "value": largest},
             {"name": "pixel_position_median", "value": median},
             {"name": "pixel_position_p95", "value": p95},
-            {"name": "spacing_along_ratio_median", "value": along},
-            {"name": "spacing_cross_ratio_median", "value": cross},
+            *({"name": name, "value": value} for name, value in spacing.items()),
         ],
         transfer_metrics={
             "pixel_position_median": median,
             "pixel_position_p95": p95,
-            "spacing_along_ratio_median": along,
-            "spacing_cross_ratio_median": cross,
+            **spacing,
         },
         fixture=fixture,
         fixture_path=setup.fixture_path,

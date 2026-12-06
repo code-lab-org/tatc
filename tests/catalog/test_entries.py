@@ -91,7 +91,7 @@ EXPECTED_STATUS = {
         "partial",
         {
             "swath_aqua": ("validated", None, []),
-            "footprints_aqua": ("partial", None, ["sample_size_within_3pct"]),
+            "footprints_aqua": ("partial", 32, ["sample_size_within_3pct"]),
             "swath_metop_b": ("validated", None, []),
             "footprints_metop_b": ("validated", 30, []),
             "swath_metop_c": ("validated", None, []),

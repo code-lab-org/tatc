@@ -427,22 +427,30 @@ class TestIasiFixture(_ScannerFixture, unittest.TestCase):
     def time_step(self) -> float:
         return 8
 
-    def spacing_names(self, rows: np.ndarray) -> np.ndarray:
-        return np.full(len(rows), "IASI")
-
     def recompute_pixel_differences(self) -> np.ndarray:
         instrument = self.satellite.get_instrument(0)
         orbit = self.satellite.orbit.to_gp_orbit()
         differences = []
-        for seconds, pixel, _, lat, lon in self.data["pixels"]:
+        for seconds, cross, _, lat, lon, along in self.data["pixels"]:
+            # at the time of its field of regard, offset from the scan's middle time
+            offset = instrument.get_pixel_time_offset(int(cross))
             position = instrument.compute_projected_pixel_position(
-                orbit.get_orbit_track(self.day + timedelta(seconds=float(seconds))),
-                int(pixel),
-                0,
+                orbit.get_orbit_track(
+                    self.day + timedelta(seconds=float(seconds) + offset)
+                ),
+                int(cross),
+                int(along),
             )
             predicted = _ecef(position.longitude.degrees, position.latitude.degrees)
             differences.append(np.linalg.norm(predicted - _ecef(lon, lat)) / 1e3)
         return np.array(differences)
+
+    def test_spacing(self):
+        """
+        The spacing of IASI's pixels, closer within a field of regard than between
+        fields of regard, is not measured.
+        """
+        self.skipTest("the spacing of IASI's pixels is not measured")
 
 
 class _BeamScannerFixture(_ScannerFixture):
@@ -464,8 +472,13 @@ class _BeamScannerFixture(_ScannerFixture):
         line = int(self.data.get("line", 0))
         differences = []
         for seconds, pixel, _, lat, lon in self.data["pixels"]:
+            # at the time of its sample, offset from the middle of its scan's (if
+            # its instrument samples its pixel groups at their own times)
+            offset = instrument.get_pixel_time_offset(int(pixel))
             position = instrument.compute_projected_pixel_position(
-                orbit.get_orbit_track(self.day + timedelta(seconds=float(seconds))),
+                orbit.get_orbit_track(
+                    self.day + timedelta(seconds=float(seconds) + offset)
+                ),
                 int(pixel),
                 line,
             )

@@ -623,7 +623,8 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
         per group, scanned from left to right 2.0000005 s apart, a time finer
         than a microsecond) take those times and are projected from the
         satellite at them, with footprints about them, and that a mask keeps
-        the same pixels (culling over the span of the groups' times).
+        the same pixels (culling over the span of the groups' times), each
+        with the time of its view (the requested time).
         """
         instrument = PointedInstrument(
             name="Pixels",
@@ -652,6 +653,9 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
             rtol=0,
             atol=1e-6,
         )
+        self.assertEqual(
+            list(results.view_time), [time for time in times for _ in range(3)]
+        )
         for (time, pixel), point in zip(expected, results.geometry):
             position = instrument.compute_projected_pixel_position(
                 self.orbit.to_gp_orbit().get_orbit_track(time), pixel, 0
@@ -664,6 +668,9 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
         inside = results[[mask.intersects(g) for g in results.geometry]]
         self.assertTrue(0 < len(masked) < len(results))
         self.assertEqual(list(masked.time), list(inside.time))
+        self.assertEqual(list(masked.view_time), list(inside.view_time))
+        empty = collect_ground_pixels(satellite, [])
+        self.assertEqual(list(empty.columns[:2]), ["time", "view_time"])
 
     def test_collect_ground_pixels_mask_sorts_rows_by_time(self):
         """

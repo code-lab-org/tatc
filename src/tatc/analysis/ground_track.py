@@ -447,7 +447,12 @@ def collect_ground_pixels(
         geopandas.GeoDataFrame: The data frame of collected ground pixels results:
             for a single satellite and instrument (an integer
             `instrument_index`), sorted by time; otherwise, those of each
-            satellite and instrument, concatenated and sorted by time.
+            satellite and instrument, concatenated and sorted by time. Each
+            pixel has the time of its sample (`time`) and that of its view
+            (`view_time`, the requested time), which differ for the pixel
+            groups of instruments that sample them at their own times (see
+            `PointedInstrument.pixel_group_interval`): the pixels of a view
+            (such as a scan) share its `view_time`.
     """
     return _collect_tracks(
         satellites,

@@ -171,6 +171,11 @@ def _get_mask_geometry(mask: Mask) -> Polygon | MultiPolygon:
 PIXEL_FOOTPRINT = "footprint"
 """The column of the footprints of pixels (see `_FootprintRequest.pixel_footprints`)."""
 
+VIEW_TIME = "view_time"
+"""The column of the time of the view to which each pixel belongs (the
+requested time), from which the pixels of groups sampled at their own times
+(see `PointedInstrument.pixel_group_interval`) are offset."""
+
 
 @dataclass(frozen=True)
 class _FootprintRequest:
@@ -359,6 +364,8 @@ def _collect_tracks(
         if empty is not None:
             return empty(timed)
         track = _get_empty_track(kind, request.angles, timed=timed)
+        if request.pixels and timed:
+            track.insert(1, VIEW_TIME, pd.Series([], dtype=track["time"].dtype))
         if request.pixel_footprints is not None:
             track[PIXEL_FOOTPRINT] = gpd.GeoSeries([], crs="EPSG:4326")
         return track
@@ -725,7 +732,8 @@ def _assemble_pixels(
     from the pixel, clipped to a mask and sorted by time (see `_clip_track`).
     The pixels of groups sampled at their own times (see
     `PointedInstrument.pixel_group_interval`) are projected from the
-    platform's track at those times, which they take.
+    platform's track at those times, which they take; column `view_time`
+    holds the time of each pixel's view (the requested time).
 
     Args:
         platform (Satellite | Aircraft | SurfacePlatform): The platform,
@@ -817,14 +825,18 @@ def _assemble_pixels(
     )
     if time_list is None:
         timed = {}
-    elif group_tracks is None:
-        timed = {"time": [time_list[i] for i in index]}
     else:
+        views = [time_list[i] for i in index]
         timed = {
-            "time": [
-                time_list[i] + timedelta(seconds=float(offsets[g]))
-                for i, g in zip(index, group)
-            ]
+            "time": (
+                views
+                if group_tracks is None
+                else [
+                    view + timedelta(seconds=float(offsets[g]))
+                    for view, g in zip(views, group)
+                ]
+            ),
+            VIEW_TIME: views,
         }
     frame = gpd.GeoDataFrame(
         {

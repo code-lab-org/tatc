@@ -188,7 +188,8 @@ class PointedInstrument(Instrument):
         + "the time of the view. With one pixel per group, each pixel has its own "
         + "time, as the samples of a scanning radiometer. Applied by the analyses "
         + "of pixels (such as `tatc.analysis.collect_ground_pixels`), which give "
-        + "each pixel its own time; see `get_pixel_time_offset`.",
+        + "each pixel its own time (and the time of its view, `view_time`); see "
+        + "`get_pixel_time_offset`.",
     )
     cross_track_oversampling: float = Field(
         default=0,

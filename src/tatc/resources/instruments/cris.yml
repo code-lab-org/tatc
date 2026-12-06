@@ -91,6 +91,7 @@ configurations:
           cross_track_pixel_spacing: 1.0918
           pixel_group_rotation: 1
           pixel_group_interval: 0.2
+          view_geometry: scan
           roll_angle: -0.092556
           pitch_angle: 0.223
           is_rectangular: true
@@ -144,6 +145,9 @@ configurations:
           is_rectangular:
             kind: derived
             source: Models a scan line as a rectangular view
+          view_geometry:
+            kind: derived
+            source: CrIS scans across track, so the angles of its fields of view across and along track are those of its scan, and their angle along track is constant across the scan
           cross_track_oversampling:
             kind: derived
             source: One minus the fitted pitch divided by the published field of view of 0.963 deg
@@ -207,6 +211,7 @@ configurations:
           cross_track_pixel_spacing: 1.0946
           pixel_group_rotation: 1
           pixel_group_interval: 0.2
+          view_geometry: scan
           roll_angle: 0.038149
           pitch_angle: -0.122
           is_rectangular: true
@@ -260,6 +265,9 @@ configurations:
           is_rectangular:
             kind: derived
             source: Models a scan line as a rectangular view
+          view_geometry:
+            kind: derived
+            source: CrIS scans across track, so the angles of its fields of view across and along track are those of its scan, and their angle along track is constant across the scan
           cross_track_oversampling:
             kind: derived
             source: One minus the fitted pitch divided by the published field of view of 0.963 deg
@@ -324,6 +332,7 @@ configurations:
           cross_track_pixel_spacing: 1.0956
           pixel_group_rotation: 1
           pixel_group_interval: 0.2
+          view_geometry: scan
           roll_angle: -0.028178
           pitch_angle: 0.086
           is_rectangular: true
@@ -377,6 +386,9 @@ configurations:
           is_rectangular:
             kind: derived
             source: Models a scan line as a rectangular view
+          view_geometry:
+            kind: derived
+            source: CrIS scans across track, so the angles of its fields of view across and along track are those of its scan, and their angle along track is constant across the scan
           cross_track_oversampling:
             kind: derived
             source: One minus the fitted pitch divided by the published field of view of 0.963 deg
@@ -390,4 +402,4 @@ configurations:
       - The limitations of the pixels_noaa_20 configuration apply, as the fields of view are modeled alike.
       - Suomi NPP's CrIS ended operational use on 2025-12-23, and the satellite was retired on 2026-11-02.
 limitations:
-  - The swath_noaa_20 and pixels_noaa_20 configurations are fitted on NOAA-20, whose scan plane tilts forward by 0.223 deg, swath_noaa_21 and pixels_noaa_21 on NOAA-21, whose scan plane tilts aft by 0.122 deg, and swath_suomi_npp and pixels_suomi_npp on Suomi NPP, whose scan plane tilts forward by 0.086 deg. NOAA-20's configurations on NOAA-21 are a transfer that warns on use; on 2026-11-05, 99.85% of passes were found, with epochs within 1.12 s (95th percentile) and pixels 5.7 km from the fields of view (median), whereas NOAA-21's own swath gave epochs within 0.43 s on data held out on 2026-10-02.
+  - The swath_noaa_20 and pixels_noaa_20 configurations are fitted on NOAA-20, whose scan plane tilts forward by 0.223 deg, swath_noaa_21 and pixels_noaa_21 on NOAA-21, whose scan plane tilts aft by 0.122 deg, and swath_suomi_npp and pixels_suomi_npp on Suomi NPP, whose scan plane tilts forward by 0.086 deg. NOAA-20's configurations on NOAA-21 are a transfer that warns on use; on 2026-11-05, 99.85% of passes were found, with epochs within 1.12 s (95th percentile) and pixels 5.8 km from the fields of view (median), whereas NOAA-21's own swath gave epochs within 0.43 s on data held out on 2026-10-02.

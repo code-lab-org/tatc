@@ -328,6 +328,9 @@ class TestFootprints(IssConstellationTestCase):
         self.assertEqual(int(pixels["surface_platform"].notna().sum()), 2 * 6)
         self.assertTrue(pixels["valid_obs"].all())
         self.assertTrue(pixels["solar_alt"].notna().all())
+        # without pixel groups sampled at their own times, each pixel's time is
+        # that of its view
+        self.assertTrue((pixels["view_time"] == pixels["time"]).all())
         # the pixels of a camera looking down lie within its footprint
         footprint = collect_surface_track(self.tower).geometry.iloc[0]
         tower_pixels = pixels[pixels["surface_platform"] == "Tower"]
@@ -337,6 +340,7 @@ class TestFootprints(IssConstellationTestCase):
         # without times, the pixels of a fixed platform are static and valid
         static = collect_footprints(self.tower, pixels=True)
         self.assertNotIn("time", static.columns)
+        self.assertNotIn("view_time", static.columns)
         self.assertEqual(len(static), 6)
         self.assertTrue(static["valid_obs"].all())
         # the footprints of pixels require pixels, and lie about their centers
