@@ -8,6 +8,9 @@ Added:
 Changed:
  - Catalog entry `cris`: the `pixels_noaa_20`, `pixels_noaa_21`, and `pixels_suomi_npp` configurations arrange the three by three fields of view of each of the 30 fields of regard about its center at their fitted pitch, turned by its scan angle, and sampled at its own time, 0.2 s apart across the scan, as measured (`validate_catalog_cris.py --fit` now fits the rotation and the interval). Their pixels now pass the gate of their positions; they stay partial on the published dimensions of their footprints.
  - Validation notebook `ValidateImagerCrIS` models the rotation of the arrays of fields of view and the time of each field of regard with pixel groups.
+ - Catalog entry `atms`: the `beams_noaa_20`, `beams_noaa_21`, and `beams_suomi_npp` configurations sample each beam at its own time across the scan (one beam per pixel group), as measured from the times of the beams (`validate_catalog_atms.py --fit` now reports the interval, and the validation measures each beam from the platform at its time).
+ - Validation notebook `ValidateImagerATMS` projects each beam at its own time.
+ - Example notebook `VisualizeSensingGeometry` numbers the scans of pixels by the nearest scan time, as the pixels of a scan no longer share a time.
  - The unit tests no longer include tests that restate the code or repeat other tests, and check values derived independently of the code where they checked only ranges, types, or counts.
  - `tradespace.optimize_optuna` documents that samplers relating decisions across trials (such as NSGA-II) relate only the decisions every trial makes, and sample the others (of choices and repeated items) at random; the default sampler, TPE, searches each decision.
  - Validation notebook `ValidateOrbitGeneration` shows geosynchronous orbits placed at their longitudes, and lists the offset of earlier versions among the errors it found.

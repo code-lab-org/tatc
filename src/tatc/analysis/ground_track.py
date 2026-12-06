@@ -85,7 +85,11 @@ def _cull_orbit_track(
     # select the times whose steps overlap a period (the periods are sorted
     # and disjoint)
     sample = pd.DatetimeIndex(pd.to_datetime(times, utc=True))
-    span = pd.to_timedelta(np.asarray(half_spans, dtype=float), unit="s")
+    # in whole microseconds, the resolution of the times (half spans of pixel
+    # groups' times may be finer)
+    span = pd.to_timedelta(
+        np.round(np.asarray(half_spans, dtype=float) * 1e6), unit="us"
+    )
     left = pd.DatetimeIndex([period.left for period in periods])
     right = pd.DatetimeIndex([period.right for period in periods])
     index = np.searchsorted(left, sample + span, side="right") - 1

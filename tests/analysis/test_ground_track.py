@@ -620,10 +620,10 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
     def test_collect_ground_pixels_group_times(self):
         """
         Test that the pixels of groups sampled at their own times (one pixel
-        per group, scanned from left to right 2 s apart) take those times and
-        are projected from the satellite at them, with footprints about them,
-        and that a mask keeps the same pixels (culling over the span of the
-        groups' times).
+        per group, scanned from left to right 2.0000005 s apart, a time finer
+        than a microsecond) take those times and are projected from the
+        satellite at them, with footprints about them, and that a mask keeps
+        the same pixels (culling over the span of the groups' times).
         """
         instrument = PointedInstrument(
             name="Pixels",
@@ -632,7 +632,7 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
             is_rectangular=True,
             cross_track_pixels=3,
             cross_track_pixel_groups=3,
-            pixel_group_interval=2.0,
+            pixel_group_interval=2.0000005,
         )
         satellite = Satellite(name="Pixels", orbit=self.orbit, instruments=[instrument])
         times = [
@@ -644,9 +644,14 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
         expected = [
             (time + timedelta(seconds=offset), pixel)
             for time in times
-            for offset, pixel in [(-2, 2), (0, 1), (2, 0)]
+            for offset, pixel in [(-2.0000005, 2), (0, 1), (2.0000005, 0)]
         ]
-        self.assertEqual(list(results.time), [time for time, _ in expected])
+        np.testing.assert_allclose(
+            [(t - times[0]).total_seconds() for t in results.time],
+            [(t - times[0]).total_seconds() for t, _ in expected],
+            rtol=0,
+            atol=1e-6,
+        )
         for (time, pixel), point in zip(expected, results.geometry):
             position = instrument.compute_projected_pixel_position(
                 self.orbit.to_gp_orbit().get_orbit_track(time), pixel, 0

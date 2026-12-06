@@ -278,8 +278,12 @@ class TestAtmsFixture(_ScannerFixture, unittest.TestCase):
         orbit = self.satellite.orbit.to_gp_orbit()
         differences = []
         for seconds, pixel, _, lat, lon in self.data["pixels"]:
+            # at the beam's time, offset from the scan's middle time
+            offset = instrument.get_pixel_time_offset(int(pixel))
             position = instrument.compute_projected_pixel_position(
-                orbit.get_orbit_track(self.day + timedelta(seconds=float(seconds))),
+                orbit.get_orbit_track(
+                    self.day + timedelta(seconds=float(seconds) + offset)
+                ),
                 int(pixel),
                 0,
             )

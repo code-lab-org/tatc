@@ -81,6 +81,8 @@ configurations:
           cross_track_field_of_view: 106.752
           along_track_field_of_view: 1.112
           cross_track_pixels: 96
+          cross_track_pixel_groups: 96
+          pixel_group_interval: 0.017642625
           roll_angle: 0.04
           is_rectangular: true
           cross_track_oversampling: 0.786154
@@ -97,6 +99,14 @@ configurations:
           cross_track_pixels:
             kind: nominal
             source: ATMS has 96 Earth views per scan
+          cross_track_pixel_groups:
+            kind: derived
+            source: One beam per group, so that each beam is sampled at its own time
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_atms.py --fit, twice the median time from the start of a scan to its middle (StartTime and MidTime of the geolocation product), over 96 beams sampled in sequence from left to right
+            platforms: [noaa-20]
+            period: "2026-10-02"
           roll_angle:
             kind: measured
             source: ValidateImagerATMS, Test 2, the fitted roll
@@ -126,8 +136,6 @@ configurations:
           cross_track_oversampling: -0.010909
           along_track_oversampling: -0.010909
         provenance: *beam_provenance
-    limitations:
-      - Pixels are projected at the time of a view, so beams near the edges of a scan are displaced along track by up to about 5 km from where ATMS samples them.
   swath_noaa_21:
     grade: timing
     description: NOAA-21's swath scanned between the outermost beam centers, with a view tailored to the analysis time step.
@@ -178,6 +186,8 @@ configurations:
           cross_track_field_of_view: 106.54176
           along_track_field_of_view: 1.10981
           cross_track_pixels: 96
+          cross_track_pixel_groups: 96
+          pixel_group_interval: 0.017642625
           yaw_angle: 0.934304
           roll_angle: -0.086
           pitch_angle: -0.1362
@@ -196,6 +206,14 @@ configurations:
           cross_track_pixels:
             kind: nominal
             source: ATMS has 96 Earth views per scan
+          cross_track_pixel_groups:
+            kind: derived
+            source: One beam per group, so that each beam is sampled at its own time
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_atms.py --fit, twice the median time from the start of a scan to its middle (StartTime and MidTime of the geolocation product), over 96 beams sampled in sequence from left to right
+            platforms: [noaa-21]
+            period: "2026-11-05"
           roll_angle:
             kind: measured
             source: validate_catalog_atms.py --fit, the fitted roll
@@ -233,7 +251,6 @@ configurations:
         provenance: *noaa_21_beam_provenance
     limitations:
       - The pitch of -0.1362 deg is that of the swath_noaa_21 configuration. Its yaw of 0.9341 deg, measured as the body's, is converted to the instrument's yaw before its roll, 0.934304 deg, which gives the same view within 0.0001 deg.
-      - Pixels are projected at the time of a view, so beams near the edges of a scan are displaced along track by up to about 5 km from where ATMS samples them.
   swath_suomi_npp:
     grade: timing
     description: Suomi NPP's swath scanned between the outermost beam centers, with a view tailored to the analysis time step.
@@ -278,6 +295,8 @@ configurations:
           cross_track_field_of_view: 106.6656
           along_track_field_of_view: 1.1111
           cross_track_pixels: 96
+          cross_track_pixel_groups: 96
+          pixel_group_interval: 0.017642604
           roll_angle: -0.052
           is_rectangular: true
           cross_track_oversampling: 0.786327
@@ -294,6 +313,14 @@ configurations:
           cross_track_pixels:
             kind: nominal
             source: ATMS has 96 Earth views per scan
+          cross_track_pixel_groups:
+            kind: derived
+            source: One beam per group, so that each beam is sampled at its own time
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_atms.py --fit, twice the median time from the start of a scan to its middle (StartTime and MidTime of the geolocation product), over 96 beams sampled in sequence from left to right
+            platforms: [suomi-npp]
+            period: "2026-10-02"
           roll_angle:
             kind: measured
             source: validate_catalog_atms.py --fit, the fitted roll
@@ -324,8 +351,7 @@ configurations:
           along_track_oversampling: -0.010091
         provenance: *suomi_npp_beam_provenance
     limitations:
-      - Pixels are projected at the time of a view, so beams near the edges of a scan are displaced along track by up to about 5 km from where ATMS samples them.
       - Suomi NPP was retired on 2026-11-02, when NOAA stopped delivering its data.
 limitations:
-  - The swath_noaa_20 and beams_noaa_20 configurations are fitted on NOAA-20, swath_noaa_21 and beams_noaa_21 on NOAA-21, whose scan line is rotated by about 0.93 deg, and swath_suomi_npp and beams_suomi_npp on Suomi NPP. NOAA-20's configurations on NOAA-21 are a transfer that warns on use; on 2026-11-05, the swath's passes were all found, but its width differed by 13.9 km and epochs by up to 3.3 s (95th percentile), and pixels lay 10.5 km from the beams (median).
+  - The swath_noaa_20 and beams_noaa_20 configurations are fitted on NOAA-20, swath_noaa_21 and beams_noaa_21 on NOAA-21, whose scan line is rotated by about 0.93 deg, and swath_suomi_npp and beams_suomi_npp on Suomi NPP. NOAA-20's configurations on NOAA-21 are a transfer that warns on use; on 2026-11-05, the swath's passes were all found, but its width differed by 13.9 km and epochs by up to 3.3 s (95th percentile), and pixels lay 7.8 km from the beams (median).
   - The yaw and pitch of the swath_noaa_21 and beams_noaa_21 configurations were given to the body's attitude when tested, and then to the instrument, which gives the same views within 3 cm on the ground, so that the platform's instruments share the body's attitude. The records were rescored on the same held-out data, with pixel positions changed by less than 0.0001 km, and every other result unchanged.
