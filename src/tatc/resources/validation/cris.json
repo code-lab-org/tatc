@@ -2,7 +2,7 @@
   "entry_id": "cris",
   "configurations": {
     "pixels_noaa_20": {
-      "digest": "4f1240fe480446ae35866358205c4c4533580928c14e84b6f5d6963fe690d587",
+      "digest": "47513b1703a9caf9914acc8de3a308d15f3d0b4b884470813d4e13195a17bff0",
       "standard_version": 11,
       "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_cris.py",
@@ -23,15 +23,15 @@
         },
         {
           "name": "pixel_position_median",
-          "value": 9.957119224520142
+          "value": 0.6227191829399769
         },
         {
           "name": "pixel_position_p95",
-          "value": 19.474965702747983
+          "value": 2.7047341083500913
         },
         {
           "name": "pixel_position_central_median",
-          "value": 10.012495649217449
+          "value": 0.49416512950922475
         }
       ],
       "transfers": {
@@ -40,18 +40,18 @@
           "metrics": [
             {
               "name": "pixel_position_median",
-              "value": 10.48975620103205
+              "value": 5.70700575398763
             },
             {
               "name": "pixel_position_p95",
-              "value": 23.978950971077833
+              "value": 8.626358420330586
             }
           ]
         }
       },
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 9.731384875585817
+        "pixel_position_median": 0.6184465256317555
       }
     },
     "swath_noaa_20": {
@@ -120,7 +120,7 @@
       }
     },
     "pixels_noaa_21": {
-      "digest": "c231232ca8a3660d74c19f16358bee3c07cc26660e233b462b8b180a09be47b5",
+      "digest": "67fb329ae5e3ae2ebdee477918fe5dfe4ab88913e7f332b74be9fe19ba552125",
       "standard_version": 11,
       "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_cris.py",
@@ -141,21 +141,21 @@
         },
         {
           "name": "pixel_position_median",
-          "value": 10.195906418178431
+          "value": 0.6623797001670892
         },
         {
           "name": "pixel_position_p95",
-          "value": 20.021232702749234
+          "value": 2.8117291751935487
         },
         {
           "name": "pixel_position_central_median",
-          "value": 10.246739205574547
+          "value": 0.5491635921908248
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 9.919519724262829
+        "pixel_position_median": 0.6461825992815182
       }
     },
     "swath_noaa_21": {
@@ -198,7 +198,7 @@
       }
     },
     "pixels_suomi_npp": {
-      "digest": "5d2424d21aaca6a2e0de657cdeb640e551698138283e7c3cba6a8fb18fdd9d43",
+      "digest": "f049cec0d9b3d6c21c79c5bae12762e3c40fcfb0018bcb5cf0297f50104b0f52",
       "standard_version": 11,
       "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_cris.py",
@@ -219,21 +219,21 @@
         },
         {
           "name": "pixel_position_median",
-          "value": 10.336767004731676
+          "value": 0.6685160980520161
         },
         {
           "name": "pixel_position_p95",
-          "value": 20.33463665166828
+          "value": 2.9975220328197993
         },
         {
           "name": "pixel_position_central_median",
-          "value": 10.389272719112085
+          "value": 0.5882230534862896
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 10.414028576061579
+        "pixel_position_median": 0.7076733876570077
       }
     },
     "swath_suomi_npp": {

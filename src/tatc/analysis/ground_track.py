@@ -211,8 +211,16 @@ def _collect_satellite(
     if request.pixels:
         # before propagating the orbit
         _check_pixel_instrument(instrument)
-    # pixel arrays are views at an instant (steps of no span)
-    half_spans = np.zeros(len(times)) if request.pixels else request.half_spans
+    # pixel arrays are views at an instant (steps of no span), but for the
+    # groups of pixels sampled at their own times (spanning their offsets)
+    half_spans = (
+        np.full(
+            len(times),
+            np.max(np.abs(instrument.get_pixel_group_time_offsets())),  # type: ignore
+        )
+        if request.pixels
+        else request.half_spans
+    )
     if request.mask is not None and len(times) > 1:
         # propagate orbit only where the footprint intersects the mask,
         # reusing the footprints computed to cull it

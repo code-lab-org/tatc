@@ -723,6 +723,9 @@ def _assemble_pixels(
     validity of each observation (see `Instrument.is_valid_observation`, at
     the pixel) and the angles requested (see `_add_altaz_columns`), seen
     from the pixel, clipped to a mask and sorted by time (see `_clip_track`).
+    The pixels of groups sampled at their own times (see
+    `PointedInstrument.pixel_group_interval`) are projected from the
+    platform's track at those times, which they take.
 
     Args:
         platform (Satellite | Aircraft | SurfacePlatform): The platform,
@@ -748,10 +751,32 @@ def _assemble_pixels(
     """
     _check_pixel_instrument(instrument)
     kind = _get_platform_kind(platform)
-    arrays = instrument.compute_footprint_pixel_array(
-        track, elevation, ground_elevation=ground_elevation
+    offsets = instrument.get_pixel_group_time_offsets()  # type: ignore
+    time_list = None if times is None else list(times)
+    group_tracks = None
+    if time_list is not None and np.any(offsets != 0):
+        # the platform's track at the times of each group's samples, stacked
+        # group by group
+        stacked = platform.get_track(
+            [time + timedelta(seconds=float(o)) for o in offsets for time in time_list]
+        )
+        steps = np.arange(len(time_list))
+        group_tracks = [
+            _index_orbit_track(stacked, group * len(time_list) + steps)
+            for group in range(len(offsets))
+        ]
+    arrays = instrument.compute_footprint_pixel_array(  # type: ignore
+        track, elevation, ground_elevation=ground_elevation, group_tracks=group_tracks
     )
     points, index = shapely.get_parts(np.array(arrays, dtype=object), return_index=True)
+    # the group of each point, from its pixel (each array holds every pixel,
+    # cross-track index first)
+    pixel = np.arange(len(points)) % (
+        instrument.cross_track_pixels * instrument.along_track_pixels  # type: ignore
+    )
+    group = (pixel // instrument.along_track_pixels) // (  # type: ignore
+        instrument.cross_track_pixels // instrument.cross_track_pixel_groups  # type: ignore
+    )
     footprints = None
     if request.pixel_footprints is not None:
         # in the order of the points: by time, then by pixel
@@ -763,12 +788,13 @@ def _assemble_pixels(
                 request.pixel_footprints,
                 elevation=elevation,
                 ground_elevation=ground_elevation,
+                group_tracks=group_tracks,
             )
             for footprint in step
         ]
     if region is not None:
         inside = shapely.intersects(region, shapely.force_2d(points))
-        points, index = points[inside], index[inside]
+        points, index, group = points[inside], index[inside], group[inside]
         if footprints is not None:
             footprints = footprints[inside]
     if len(points) == 0:
@@ -779,17 +805,27 @@ def _assemble_pixels(
         shapely.get_x(points),
         np.where(np.isnan(height), elevation, height),
     )
-    rows = _index_orbit_track(track, index)
+    rows = (
+        _index_orbit_track(track, index)
+        if group_tracks is None
+        else _index_orbit_track(stacked, group * len(time_list) + index)  # type: ignore
+    )
     valid_obs = (
         np.atleast_1d(instrument.is_valid_observation(rows, target))
         if times is not None
         else np.ones(len(points), dtype=bool)
     )
-    if times is None:
+    if time_list is None:
         timed = {}
-    else:
-        time_list = list(times)
+    elif group_tracks is None:
         timed = {"time": [time_list[i] for i in index]}
+    else:
+        timed = {
+            "time": [
+                time_list[i] + timedelta(seconds=float(offsets[g]))
+                for i, g in zip(index, group)
+            ]
+        }
     frame = gpd.GeoDataFrame(
         {
             **timed,

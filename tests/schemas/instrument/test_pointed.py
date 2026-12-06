@@ -155,6 +155,31 @@ class TestPointedInstrument(unittest.TestCase):
         unrotated = PointedInstrument(**base)
         self.assertEqual(unrotated._get_pixel_offsets(8, 0), (31.0, 1.0))
 
+    def test_pixel_time_offsets(self):
+        """
+        Test that the groups of pixels are sampled `pixel_group_interval` apart,
+        centered on the time of the view, from the left for a positive interval
+        (the groups are numbered from the right), that pixels of a group share
+        its time, and that `group_tracks` must give a track for each group.
+        """
+        o = PointedInstrument(
+            name="t",
+            cross_track_field_of_view=90.0,
+            along_track_field_of_view=3.0,
+            cross_track_pixels=9,
+            cross_track_pixel_groups=3,
+            pixel_group_interval=0.2,
+        )
+        np.testing.assert_allclose(o.get_pixel_group_time_offsets(), [0.2, 0, -0.2])
+        self.assertEqual([o.get_pixel_group(i) for i in (0, 2, 3, 8)], [0, 0, 1, 2])
+        self.assertAlmostEqual(o.get_pixel_time_offset(7), -0.2)
+        reversed_scan = o.model_copy(update={"pixel_group_interval": -0.2})
+        self.assertAlmostEqual(reversed_scan.get_pixel_time_offset(7), 0.2)
+        with self.assertRaises(ValueError):
+            o.compute_footprint_pixel_array(
+                self.orbit_track, group_tracks=[self.orbit_track]
+            )
+
     def test_compute_sample_size_at_nadir(self):
         """
         Test that a pixel viewing the sub-satellite point spans about its

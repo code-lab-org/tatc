@@ -231,6 +231,16 @@ class Reference(ScanLattice):
         return self.observe_orbit(orbit, grid, ORBIT_MARGIN)
 
 
+def get_pixel_track(orbit, times, instrument, cross: int):
+    """
+    Gets the track at which a pixel is sampled: at the times of the scans offset by
+    the time of its field of regard (see `PointedInstrument.get_pixel_time_offset`),
+    as `collect_ground_pixels` projects it.
+    """
+    offset = timedelta(seconds=instrument.get_pixel_time_offset(cross))
+    return orbit.get_orbit_track([time + offset for time in times])
+
+
 def match_pixels(
     reference: Reference, instrument, orbit, stride: int
 ) -> tuple[np.ndarray, ...]:
@@ -242,10 +252,12 @@ def match_pixels(
     turned, so that matching does not hide the errors elsewhere in the scan.
     """
     scans = np.arange(0, len(reference.time), stride)
-    track = orbit.get_orbit_track(list(reference.time[scans]))
+    times = list(reference.time[scans])
 
     def position(cross: int, along: int) -> np.ndarray:
-        p = instrument.compute_projected_pixel_position(track, cross, along)
+        p = instrument.compute_projected_pixel_position(
+            get_pixel_track(orbit, times, instrument, cross), cross, along
+        )
         return ecef(p.longitude.degrees, p.latitude.degrees)
 
     def distance(cross: int, along: int, j: int, m: int) -> float:
@@ -275,16 +287,18 @@ def measure_pixels(reference: Reference, satellite, stride: int) -> np.ndarray:
     """
     Gets rows of seconds from the start of the day, cross-track and along-track
     pixel index, position difference (km) from the field of view, and the field of
-    view's latitude and longitude, for the pixels projected at the middle times of a
-    sample of scans.
+    view's latitude and longitude, for the pixels of a sample of scans, projected at
+    the times of their fields of regard (offset from the middle times of the scans,
+    whose seconds the rows give).
     """
     instrument = satellite.get_instrument(0)
     orbit = satellite.orbit.to_gp_orbit()
     cross_index, along_index = match_pixels(reference, instrument, orbit, stride)
     scans = np.arange(0, len(reference.time), stride)
-    track = orbit.get_orbit_track(list(reference.time[scans]))
+    times = list(reference.time[scans])
     rows = []
     for j in range(N_FOR):
+        track = get_pixel_track(orbit, times, instrument, int(cross_index[j, 0]))
         for m in range(N_FOV):
             position = instrument.compute_projected_pixel_position(
                 track, int(cross_index[j, m]), int(along_index[j, m])
@@ -463,6 +477,10 @@ def fit(data: dict[str, np.ndarray]) -> None:
     )[list(NADIR_FORS)].mean(axis=0)
     pitch = float(np.sort(np.hypot(*offsets.T))[1:5].mean())
     rotation = fit_rotation(cross - scan_angles[..., None], along, measured)
+    # the interval between the samples of fields of regard, positive scanning from
+    # left to right, and the offset of the middle of their samples from the middle time
+    interval = orientation * float(np.median(np.diff(seconds, axis=1)))
+    center = float(np.median(seconds.mean(axis=1)))
     # the forward tilt of the scan plane from nadir, at every field of regard
     tilt = -np.degrees(np.arcsin(np.sum(nadir * n, axis=-1)))
     cross_track_field_of_view = N_FOR * round(spacing, 5)
@@ -479,6 +497,10 @@ def fit(data: dict[str, np.ndarray]) -> None:
         f"of scan angle: {rotation:.4f}"
     )
     print(
+        f"interval between fields of regard: {interval:.4f} s (positive from left to "
+        f"right); middle of their samples from the middle time: {center:.4f} s"
+    )
+    print(
         "pitch_angle (median over every 5th scan of each scan's median tilt): "
         f"{np.median(np.median(tilt[::5], axis=1)):.3f}; median over all fields of "
         f"regard: {np.median(tilt):.6f}"
@@ -489,6 +511,7 @@ def fit(data: dict[str, np.ndarray]) -> None:
         f"cross_track_pixel_groups {N_FOR}, "
         f"cross_track_pixel_spacing {round(pitch, 4):.4f}, "
         f"pixel_group_rotation {round(rotation):d}, "
+        f"pixel_group_interval {interval:.3f}, "
         "cross_track_oversampling and along_track_oversampling "
         f"{1 - round(pitch, 4) / FOV_DIAMETER:.6f}"
     )

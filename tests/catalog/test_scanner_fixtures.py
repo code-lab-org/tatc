@@ -640,7 +640,8 @@ class TestVirsFixture(_BeamScannerFixture, unittest.TestCase):
 
 class TestCrisFixture(_ScannerFixture, unittest.TestCase):
     """
-    Regression tests of the CrIS entry, whose pixels do not meet the gates, so that
+    Regression tests of the CrIS entry, whose pixels meet the gate of their
+    positions but not that of the published dimensions of their footprints, so that
     the entry is partial.
     """
 
@@ -648,7 +649,7 @@ class TestCrisFixture(_ScannerFixture, unittest.TestCase):
     swath_key = "swath_noaa_20"
     sizes_key = "pixels_noaa_20"
     meets_published_gate = False
-    meets_pixel_gate = False
+    meets_pixel_gate = True
     footprints = (
         ("CrIS", 824, 98.7, 0, 14.0, 14.0),
         ("CrIS", 824, 98.7, 49.43, 24.0, 48.0),
@@ -662,8 +663,12 @@ class TestCrisFixture(_ScannerFixture, unittest.TestCase):
         orbit = self.satellite.orbit.to_gp_orbit()
         differences = []
         for seconds, cross, along, _, lat, lon in self.data["pixels"]:
+            # at the time of its field of regard, offset from the scan's middle time
+            offset = instrument.get_pixel_time_offset(int(cross))
             position = instrument.compute_projected_pixel_position(
-                orbit.get_orbit_track(self.day + timedelta(seconds=float(seconds))),
+                orbit.get_orbit_track(
+                    self.day + timedelta(seconds=float(seconds) + offset)
+                ),
                 int(cross),
                 int(along),
             )

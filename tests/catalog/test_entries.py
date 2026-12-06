@@ -188,19 +188,19 @@ EXPECTED_STATUS = {
             "pixels_noaa_20": (
                 "partial",
                 51,
-                ["sample_size_within_3pct", "pixel_position_median"],
+                ["sample_size_within_3pct"],
             ),
             "swath_noaa_21": ("validated", 34, []),
             "pixels_noaa_21": (
                 "partial",
                 34,
-                ["sample_size_within_3pct", "pixel_position_median"],
+                ["sample_size_within_3pct"],
             ),
             "swath_suomi_npp": ("validated", 37, []),
             "pixels_suomi_npp": (
                 "partial",
                 37,
-                ["sample_size_within_3pct", "pixel_position_median"],
+                ["sample_size_within_3pct"],
             ),
         },
         [],

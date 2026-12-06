@@ -6,6 +6,7 @@ Object schemas for off-nadir pointing instruments.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Literal
 
 import numpy as np
@@ -176,6 +177,18 @@ class PointedInstrument(Instrument):
         + "viewing the scene through a 45-degree mirror that rotates about the "
         + "along-track axis, as that of CrIS, whose image turns with the scan "
         + "angle), or 0 for groups whose pixels keep the view's axes.",
+    )
+    pixel_group_interval: float = Field(
+        default=0,
+        description="Time (seconds) between the samples of consecutive pixel "
+        + "groups (see `cross_track_pixel_groups`), centered on the time of the "
+        + "view: positive for a scan from the left of the direction of motion to "
+        + "the right (as that of CrIS, whose fields of regard are 0.2 s apart), "
+        + "negative from the right to the left, or 0 to observe all pixels at "
+        + "the time of the view. With one pixel per group, each pixel has its own "
+        + "time, as the samples of a scanning radiometer. Applied by the analyses "
+        + "of pixels (such as `tatc.analysis.collect_ground_pixels`), which give "
+        + "each pixel its own time; see `get_pixel_time_offset`.",
     )
     cross_track_oversampling: float = Field(
         default=0,
@@ -876,6 +889,75 @@ class PointedInstrument(Instrument):
             )
         return group_offset + float(cross_track_offset), float(along_track_offset)
 
+    def get_pixel_group(self, cross_track_index: int) -> int:
+        """
+        Gets the group (see `cross_track_pixel_groups`) of a cross-track pixel.
+
+        Args:
+            cross_track_index (int): pixel index in cross-track dimension
+                (right to left: index 0 is on the right of the direction of motion).
+
+        Returns:
+            int: the group index (right to left: group 0 is on the right).
+        """
+        return cross_track_index // (
+            self.cross_track_pixels // self.cross_track_pixel_groups
+        )
+
+    def get_pixel_time_offset(self, cross_track_index: int) -> float:
+        """
+        Gets the time (seconds) of a pixel's sample relative to the time of
+        the view: that of its group, spaced by `pixel_group_interval` and
+        centered on the time of the view (earliest on the left for a positive
+        interval).
+
+        Args:
+            cross_track_index (int): pixel index in cross-track dimension
+                (right to left: index 0 is on the right of the direction of motion).
+
+        Returns:
+            float: the time offset (seconds).
+        """
+        groups = self.cross_track_pixel_groups
+        group = self.get_pixel_group(cross_track_index)
+        return float(self.pixel_group_interval * ((groups - 1) / 2 - group))
+
+    def get_pixel_group_time_offsets(self) -> npt.NDArray[np.float64]:
+        """
+        Gets the time (seconds) of each pixel group's samples relative to the
+        time of the view (see `get_pixel_time_offset`).
+
+        Returns:
+            numpy.typing.NDArray: the time offsets, in the order of the groups
+                (right to left).
+        """
+        group_pixels = self.cross_track_pixels // self.cross_track_pixel_groups
+        return np.array(
+            [
+                self.get_pixel_time_offset(group * group_pixels)
+                for group in range(self.cross_track_pixel_groups)
+            ]
+        )
+
+    def _get_pixel_track(
+        self,
+        orbit_track: Geocentric,
+        group_tracks: Sequence[Geocentric] | None,
+        cross_track_index: int,
+    ) -> Geocentric:
+        """
+        Gets the track at which a pixel is projected: its group's track, if
+        given, or else the track of the view.
+        """
+        if group_tracks is None:
+            return orbit_track
+        if len(group_tracks) != self.cross_track_pixel_groups:
+            raise ValueError(
+                f"group_tracks has {len(group_tracks)} tracks, not one for each of "
+                f"the {self.cross_track_pixel_groups} pixel groups"
+            )
+        return group_tracks[self.get_pixel_group(cross_track_index)]
+
     def get_pixel_cone_and_clock_angle(
         self, cross_track_index: int, along_track_index: int
     ) -> tuple[float, float]:
@@ -908,22 +990,30 @@ class PointedInstrument(Instrument):
         orbit_track: Geocentric,
         elevation: float = 0,
         ground_elevation: float = 0,
+        group_tracks: Sequence[Geocentric] | None = None,
     ) -> list[MultiPoint]:
         """
-        Compute the instanteous footprint pixel array.
+        Compute the footprint pixel array: the pixels of the view at each
+        time, or, with `group_tracks`, the pixels of each group projected
+        from the track at its samples' times.
 
         Args:
             orbit_track (skyfield.positionlib.Geocentric): The satellite position/velocity.
             elevation (float): The elevation (meters) at which project the footprint.
             ground_elevation (float): The elevation (meters) of the ground,
                 which blocks rays toward an elevation above the instrument.
+            group_tracks (Sequence[skyfield.positionlib.Geocentric] | None): The
+                platform's track at the times of each pixel group's samples
+                (the times of `orbit_track` offset by `get_pixel_time_offset`),
+                in the order of the groups (from the right), or `None` to
+                project every pixel at `orbit_track`.
 
         Returns:
             list[shapely.geometry.MultiPoint]: The instrument pixel array(s).
         """
         points = [
             self.compute_projected_pixel_position(
-                orbit_track=orbit_track,
+                orbit_track=self._get_pixel_track(orbit_track, group_tracks, i),
                 cross_track_index=i,
                 along_track_index=j,
                 elevation=elevation,
@@ -958,6 +1048,7 @@ class PointedInstrument(Instrument):
         number_points: int | None = None,
         elevation: float = 0,
         ground_elevation: float = 0,
+        group_tracks: Sequence[Geocentric] | None = None,
     ) -> list[list[Polygon | MultiPolygon]]:
         """
         Compute the footprint of each pixel: its instantaneous field of view
@@ -981,6 +1072,11 @@ class PointedInstrument(Instrument):
             elevation (float): The elevation (meters) at which project the footprints.
             ground_elevation (float): The elevation (meters) of the ground,
                 which blocks rays toward an elevation above the instrument.
+            group_tracks (Sequence[skyfield.positionlib.Geocentric] | None): The
+                platform's track at the times of each pixel group's samples
+                (the times of `orbit_track` offset by `get_pixel_time_offset`),
+                in the order of the groups (from the right), or `None` to
+                project every pixel at `orbit_track`.
 
         Returns:
             list[list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]]:
@@ -990,27 +1086,29 @@ class PointedInstrument(Instrument):
             raise ValueError(
                 f"shape must be 'elliptical' or 'rectangular', not {shape!r}"
             )
-        roll_angle = self.get_roll_angle(orbit_track)
-        pitch_angle = self.get_pitch_angle(orbit_track)
-        by_pixel = [
-            compute_footprint(
-                orbit_track=orbit_track,
-                cross_track_field_of_view=self.get_cross_track_instantaneous_field_of_view(),
-                along_track_field_of_view=self.get_along_track_instantaneous_field_of_view(),
-                roll_angle=roll_angle,
-                pitch_angle=pitch_angle,
-                is_rectangular=shape == "rectangular",
-                number_points=number_points,
-                elevation=elevation,
-                velocity_frame=self.velocity_frame,
-                nadir_reference=self.nadir_reference,
-                view_geometry=self.view_geometry,
-                ground_elevation=ground_elevation,
-                attitude=self._attitude,
-                yaw_angle=self.yaw_angle,
-                pixel_offset=self._get_pixel_offsets(i, j),
-            )
-            for i in range(self.cross_track_pixels)
-            for j in range(self.along_track_pixels)
-        ]
+        by_pixel = []
+        for i in range(self.cross_track_pixels):
+            track = self._get_pixel_track(orbit_track, group_tracks, i)
+            roll_angle = self.get_roll_angle(track)
+            pitch_angle = self.get_pitch_angle(track)
+            by_pixel += [
+                compute_footprint(
+                    orbit_track=track,
+                    cross_track_field_of_view=self.get_cross_track_instantaneous_field_of_view(),
+                    along_track_field_of_view=self.get_along_track_instantaneous_field_of_view(),
+                    roll_angle=roll_angle,
+                    pitch_angle=pitch_angle,
+                    is_rectangular=shape == "rectangular",
+                    number_points=number_points,
+                    elevation=elevation,
+                    velocity_frame=self.velocity_frame,
+                    nadir_reference=self.nadir_reference,
+                    view_geometry=self.view_geometry,
+                    ground_elevation=ground_elevation,
+                    attitude=self._attitude,
+                    yaw_angle=self.yaw_angle,
+                    pixel_offset=self._get_pixel_offsets(i, j),
+                )
+                for j in range(self.along_track_pixels)
+            ]
         return [list(footprints) for footprints in zip(*by_pixel)]
