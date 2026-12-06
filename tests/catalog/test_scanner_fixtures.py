@@ -398,8 +398,12 @@ class TestModisFixture(_ScannerFixture, unittest.TestCase):
         orbit = self.satellite.orbit.to_gp_orbit()
         differences = []
         for seconds, frame, pixel, height, _, lat, lon in self.data["pixels"]:
+            # at the time of its frame, offset from the scan's center time
+            offset = instrument.get_pixel_time_offset(int(frame))
             position = instrument.compute_projected_pixel_position(
-                orbit.get_orbit_track(self.day + timedelta(seconds=float(seconds))),
+                orbit.get_orbit_track(
+                    self.day + timedelta(seconds=float(seconds) + offset)
+                ),
                 int(frame),
                 int(pixel),
                 elevation=float(height),

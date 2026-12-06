@@ -72,7 +72,7 @@ configurations:
       - The view is centered on nadir. The outermost frames measure 54.91 deg to the left and 55.00 deg to the right.
   pixels:
     grade: sample_size
-    description: The 1 km pixels of a scan, of 1,354 frames and 10 detectors, whose footprints grow toward the swath edges.
+    description: The 1 km pixels of a scan, of 1,354 frames and 10 detectors, each frame sampled at its own time across the scan, whose footprints grow toward the swath edges.
     platforms: [terra]
     velocity_frame: inertial
     instruments:
@@ -84,7 +84,11 @@ configurations:
           along_track_field_of_view: 0.8123
           cross_track_pixels: 1354
           along_track_pixels: 10
-          roll_angle: -0.046
+          cross_track_pixel_groups: 1354
+          pixel_group_interval: -0.000333306
+          roll_angle: -0.0457
+          pitch_angle: -0.0283
+          yaw_angle: -0.0176
           view_geometry: scan
           is_rectangular: true
           scan_period: 1.477
@@ -108,9 +112,25 @@ configurations:
           along_track_pixels:
             kind: nominal
             source: The 1 km bands have 10 detectors
+          cross_track_pixel_groups:
+            kind: derived
+            source: One group of the 10 detectors for each of the 1,354 frames, as MODIS samples each frame at its own time across the scan
+          pixel_group_interval:
+            kind: derived
+            source: The fitted spacing of the frames (0.08124 deg) over the rate at which the double-sided scan mirror turns the view, 360 deg in each scan period of 1.477 s, from frame 0 on the right (a scan from right to left). Fitted with a yaw, validate_catalog_modis.py --fit measures 334.26 us on 2026-10-04 and 334.45 us on 2026-11-05.
           roll_angle:
             kind: measured
-            source: validate_catalog_modis.py --fit, the fitted offset of the scan angle
+            source: validate_catalog_modis.py --fit, the fitted offset of the scan angle, with each frame seen from the spacecraft at its time
+            platforms: [terra]
+            period: "2026-10-04"
+          pitch_angle:
+            kind: measured
+            source: validate_catalog_modis.py --fit, the median of the detectors' mean pitch within 50 frames of the center, with each frame seen from the spacecraft at its time (-0.0389 deg on 2026-11-05)
+            platforms: [terra]
+            period: "2026-10-04"
+          yaw_angle:
+            kind: measured
+            source: validate_catalog_modis.py --fit, the yaw at which the detectors' mean pitch, with each frame seen from the spacecraft at its time, does not drift across the scan (-0.0175 deg on 2026-11-05)
             platforms: [terra]
             period: "2026-10-04"
           view_geometry:
@@ -124,7 +144,7 @@ configurations:
             source: ValidateSampleSizes, the scan period of MODIS
     limitations:
       - The pixels are of the 1 km bands, not the 250 m or 500 m bands.
-      - Pixels are projected at the center time of a scan, so those near the swath edges are displaced along track by about 1.5 km from where MODIS samples them.
+      - The yaw and pitch, of -0.018 and -0.028 deg, are measured on Terra, from its reported positions, and are below what the held-out data resolve with an element set, whose error is larger. On Aqua, fitted the same way, they are 0.013 and -0.002 deg, with a roll of -0.011 deg.
 limitations:
   - The fitted angles were measured on Terra, and tested on 2026-11-05. Terra's orbit has drifted since its last inclination adjustment in 2020, so use element sets near the analysis times.
   - On Aqua, these configurations are a transfer that warns on use. The same values were tested on one day of Aqua data, 2026-11-05, whose results are in the validation record but do not count toward the tier.
