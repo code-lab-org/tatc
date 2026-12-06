@@ -125,8 +125,6 @@ SETUP = scanner.Setup(
     pass_radius=130,
     pixel_stride=30,
     width_stride=5,
-    # the pixels of a field of regard are spaced more closely than fields of regard
-    spacing=False,
 )
 # the published width (deg) of a pixel, 12 km at nadir from 817 km
 PIXEL_WIDTH = 0.8415
@@ -371,6 +369,24 @@ class Reference(ScanLattice):
             begin=self.time[len(self.time) // 2].floor("D") + pd.Timedelta(hours=12),
             times=self.middle_time,
             floor=True,
+        )
+
+    def measure_spacing(self, setup):
+        """
+        Measures the mean spacing of the pixels (see `scanner.measure_group_spacing`),
+        closer within a field of regard than between fields of regard, from the
+        centers of the fields of regard at their times.
+        """
+        times = self.middle_time.tz_convert(None).to_numpy()[:, np.newaxis] + (
+            self.for_offsets * 1e9
+        ).astype("timedelta64[ns]")
+        return scanner.measure_group_spacing(
+            self.lat,
+            self.lon,
+            times,
+            self.contiguous_scans()[:: setup.spacing_stride],
+            N_GROUP_PIXELS,
+            2,
         )
 
     def measure_pixels(self, satellite, index: int, setup, _frame) -> np.ndarray:

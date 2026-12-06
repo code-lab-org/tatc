@@ -445,12 +445,8 @@ class TestIasiFixture(_ScannerFixture, unittest.TestCase):
             differences.append(np.linalg.norm(predicted - _ecef(lon, lat)) / 1e3)
         return np.array(differences)
 
-    def test_spacing(self):
-        """
-        The spacing of IASI's pixels, closer within a field of regard than between
-        fields of regard, is not measured.
-        """
-        self.skipTest("the spacing of IASI's pixels is not measured")
+    def spacing_names(self, rows: np.ndarray) -> np.ndarray:
+        return np.full(len(rows), "IASI")
 
 
 class _BeamScannerFixture(_ScannerFixture):
@@ -693,11 +689,8 @@ class TestCrisFixture(_ScannerFixture, unittest.TestCase):
             differences.append(np.linalg.norm(predicted - _ecef(lon, lat)) / 1e3)
         return np.array(differences)
 
-    def test_spacing(self):
-        """
-        The spacing of CrIS's samples is not measured.
-        """
-        self.skipTest("the spacing of CrIS's samples is not measured")
+    def spacing_names(self, rows: np.ndarray) -> np.ndarray:
+        return np.full(len(rows), "CrIS")
 
 
 class TestCrisNoaa21Fixture(TestCrisFixture):

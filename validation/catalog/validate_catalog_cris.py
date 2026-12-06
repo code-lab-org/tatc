@@ -53,6 +53,7 @@ from datetime import datetime, timedelta
 
 import h5py
 import numpy as np
+import pandas as pd
 from skyfield.api import wgs84
 
 from tatc.catalog.metrics import summarize
@@ -65,6 +66,7 @@ from validation_io import (
     Archive,
     ScanLattice,
     compute_published_errors,
+    compute_spacing_ratios,
     ecef,
     iet_to_utc,
     normalize,
@@ -196,6 +198,21 @@ class Reference(ScanLattice):
     def sample_seconds(self) -> np.ndarray:
         """The time of each field of regard (s from the start of the day)."""
         return self.for_seconds
+
+    def measure_spacing(self, setup: scanner.Setup):
+        """
+        Measures the mean spacing of the fields of view (see
+        `scanner.measure_group_spacing`) from the centers of the fields of regard at
+        their times, of scans whose neighbors are contiguous.
+        """
+        contiguous = self.is_next_contiguous
+        scans = np.nonzero(contiguous[:-1] & contiguous[1:])[0] + 1
+        times = self.day.tz_convert(None).to_datetime64() + (
+            self.for_seconds * 1e9
+        ).astype("timedelta64[ns]")
+        return scanner.measure_group_spacing(
+            self.lat, self.lon, times, scans[:: setup.spacing_stride], 3, 3
+        )
 
     def pass_time(self, before: int, sample: int, fraction: float):
         """Gets the time of a pass between a field of regard of a scan and the next."""
@@ -349,20 +366,34 @@ def validate_pixels(setup: scanner.Setup, run, reference: Reference, orbit, tle)
         f"central fields of view: median {np.median(central[:, 3]):.3f} km, "
         f"95th percentile {summarize(central[:, 3])['p95']:.3f} km"
     )
+    times, rows = reference.measure_spacing(setup)
+    names = [setup.size_instrument] * len(rows)
+    along, cross = compute_spacing_ratios(satellite, names, times, rows)
+    print(f"spacing, predicted / measured: {along:.4f} along, {cross:.4f} across")
     if not run.write:
         return
     fixture = fixture_metrics = None
     if not run.transfer:
         rng = np.random.default_rng(3)
         reduced = pixels[rng.choice(len(pixels), setup.fixture_pixels, replace=False)]
+        picks = rng.choice(len(rows), setup.fixture_spacing, replace=False)
+        fixture_along, fixture_cross = compute_spacing_ratios(
+            satellite, [setup.size_instrument] * len(picks), times[picks], rows[picks]
+        )
         fixture = {
             "tle": np.array(tle),
             "day": np.array(run.day.isoformat()),
             "pixels": reduced,
+            "spacing": rows[picks],
+            "spacing_seconds": (times[picks] - pd.Timestamp(run.day))
+            .total_seconds()
+            .to_numpy(),
         }
         fixture_metrics = {
             "sample_size_within_3pct": within,
             "pixel_position_median": summarize(reduced[:, 3])["median"],
+            "spacing_along_ratio_median": fixture_along,
+            "spacing_cross_ratio_median": fixture_cross,
         }
     write_results(
         run,
@@ -377,6 +408,8 @@ def validate_pixels(setup: scanner.Setup, run, reference: Reference, orbit, tle)
                 "name": "pixel_position_central_median",
                 "value": float(np.median(central[:, 3])),
             },
+            {"name": "spacing_along_ratio_median", "value": along},
+            {"name": "spacing_cross_ratio_median", "value": cross},
         ],
         transfer_metrics={
             "pixel_position_median": median,

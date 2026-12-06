@@ -28,12 +28,22 @@
         {
           "name": "pixel_position_p95",
           "value": 2.7549689998474074
+        },
+        {
+          "name": "spacing_along_ratio_median",
+          "value": 1.0002615139932693
+        },
+        {
+          "name": "spacing_cross_ratio_median",
+          "value": 0.9972142661950718
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 1.7002094490738027
+        "pixel_position_median": 1.6853959541454833,
+        "spacing_along_ratio_median": 0.9998942857978463,
+        "spacing_cross_ratio_median": 0.9971042263363925
       }
     },
     "swath": {

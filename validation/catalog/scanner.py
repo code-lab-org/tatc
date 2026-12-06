@@ -739,6 +739,41 @@ def measure_spacing(reference: Reference, stride: int):
     return times[keep], rows[keep]
 
 
+def measure_group_spacing(
+    lat: np.ndarray,
+    lon: np.ndarray,
+    times: pd.DatetimeIndex,
+    scans: np.ndarray,
+    group_pixels: int,
+    lines: int,
+):
+    """
+    Measures the mean spacing of the pixels of groups (such as the arrays of fields of
+    view of the fields of regard of an infrared sounder), from the centers of the
+    groups (latitudes and longitudes of each scan and group, sampled at `times`, of
+    the same shape): half the distance between the groups on either side across
+    track, divided among a group's pixels across track, and between the scans on
+    either side along track, divided among its lines. Gets the times, and rows of
+    latitude, longitude, along-track and cross-track spacing (km), of the groups of
+    the given scans.
+    """
+    xyz = ecef(lon, lat)
+    along = np.linalg.norm(xyz[scans + 1] - xyz[scans - 1], axis=-1) / (2e3 * lines)
+    cross = np.full(along.shape, np.nan)
+    cross[:, 1:-1] = np.linalg.norm(xyz[scans, 2:] - xyz[scans, :-2], axis=-1) / (
+        2e3 * group_pixels
+    )
+    rows = np.stack(
+        [lat[scans].ravel(), lon[scans].ravel(), along.ravel(), cross.ravel()],
+        axis=-1,
+    )
+    keep = np.isfinite(rows[:, 3])
+    return (
+        pd.DatetimeIndex(np.asarray(times)[scans].ravel(), tz="UTC")[keep],
+        rows[keep],
+    )
+
+
 @dataclass(frozen=True)
 class Setup:
     """
@@ -747,9 +782,7 @@ class Setup:
     sizes, its references, its fixture, and the parameters of its tests. Published
     footprints too few to test the sample size gate (such as those only at nadir)
     are compared without recording the gate's metric (`gate_published`), so that
-    the configuration stays partial. Samples without a single spacing (such as
-    the arrays of pixels of a field of regard, spaced more closely within it than
-    between fields of regard) are not measured for it (`spacing`).
+    the configuration stays partial.
     """
 
     swath: str
@@ -769,7 +802,6 @@ class Setup:
     fixture_pixels: int = 200
     fixture_spacing: int = 200
     gate_published: bool = True
-    spacing: bool = True
 
 
 def validate_beams(setup: Setup, run, reference, orbit, tle) -> None:
@@ -778,8 +810,7 @@ def validate_beams(setup: Setup, run, reference, orbit, tle) -> None:
     and writes its results if the run writes: as a transfer, on a platform on which
     the configuration was not tested. A reference read otherwise than as a
     `Reference` gives its own `measure_pixels(satellite, index, setup, frame)` and
-    `measure_spacing(setup)`. The spacing of samples is measured only if the setup
-    measures it (see `Setup.spacing`).
+    `measure_spacing(setup)`.
     """
     entry = run.entry
     within, largest = score_published(
@@ -809,44 +840,40 @@ def validate_beams(setup: Setup, run, reference, orbit, tle) -> None:
     median = summarize(pixels[:, 2])["median"]
     p95 = summarize(pixels[:, 2])["p95"]
     print(f"pixel position: median {median:.3f} km, 95th percentile {p95:.3f} km")
-    spacing = {}
-    if setup.spacing:
-        if hasattr(reference, "measure_spacing"):
-            times, rows = reference.measure_spacing(setup)
-        else:
-            times, rows = measure_spacing(reference, setup.spacing_stride)
-        along, cross = compute_spacing_ratios(
-            satellite, [setup.size_instrument] * len(rows), times, rows
-        )
-        print(f"spacing, predicted / measured: {along:.4f} along, {cross:.4f} across")
-        spacing = {
-            "spacing_along_ratio_median": along,
-            "spacing_cross_ratio_median": cross,
-        }
+    if hasattr(reference, "measure_spacing"):
+        times, rows = reference.measure_spacing(setup)
+    else:
+        times, rows = measure_spacing(reference, setup.spacing_stride)
+    along, cross = compute_spacing_ratios(
+        satellite, [setup.size_instrument] * len(rows), times, rows
+    )
+    print(f"spacing, predicted / measured: {along:.4f} along, {cross:.4f} across")
+    spacing = {
+        "spacing_along_ratio_median": along,
+        "spacing_cross_ratio_median": cross,
+    }
     if not run.write:
         return
     fixture = fixture_metrics = None
     if not run.transfer:
         rng = np.random.default_rng(3)
-        fixture_spacing, spacing_metrics = {}, {}
-        if setup.spacing:
-            picks = rng.choice(len(rows), setup.fixture_spacing, replace=False)
-            fixture_along, fixture_cross = compute_spacing_ratios(
-                satellite,
-                [setup.size_instrument] * len(picks),
-                times[picks],
-                rows[picks],
-            )
-            fixture_spacing = {
-                "spacing": rows[picks],
-                "spacing_seconds": (times[picks] - pd.Timestamp(run.day))
-                .total_seconds()
-                .to_numpy(),
-            }
-            spacing_metrics = {
-                "spacing_along_ratio_median": fixture_along,
-                "spacing_cross_ratio_median": fixture_cross,
-            }
+        picks = rng.choice(len(rows), setup.fixture_spacing, replace=False)
+        fixture_along, fixture_cross = compute_spacing_ratios(
+            satellite,
+            [setup.size_instrument] * len(picks),
+            times[picks],
+            rows[picks],
+        )
+        fixture_spacing = {
+            "spacing": rows[picks],
+            "spacing_seconds": (times[picks] - pd.Timestamp(run.day))
+            .total_seconds()
+            .to_numpy(),
+        }
+        spacing_metrics = {
+            "spacing_along_ratio_median": fixture_along,
+            "spacing_cross_ratio_median": fixture_cross,
+        }
         reduced = pixels[rng.choice(len(pixels), setup.fixture_pixels, replace=False)]
         fixture = {
             "tle": np.array(tle),

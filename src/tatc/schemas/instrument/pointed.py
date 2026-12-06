@@ -164,8 +164,13 @@ class PointedInstrument(Instrument):
         default=None,
         description="Angular spacing (degrees) between the centers of "
         + "neighboring cross-track pixels of a group (see "
-        + "`cross_track_pixel_groups`), or `None` to space all pixels evenly "
-        + "across the field of view (the field of view divided among the pixels).",
+        + "`cross_track_pixel_groups`), which arranges them and, with "
+        + "`cross_track_oversampling`, sets their instantaneous field of view, "
+        + "or `None` to space all pixels evenly across the field of view (the "
+        + "field of view divided among the pixels). The spacing of samples on "
+        + "the ground (`compute_sample_spacing`) is instead the mean spacing "
+        + "of all pixels, as the pixels of groups (closer within a group than "
+        + "between groups) sample the scene on average.",
         gt=0,
     )
     pixel_group_rotation: float = Field(
@@ -196,7 +201,8 @@ class PointedInstrument(Instrument):
         description="Fraction of pixel overlap in cross-track direction: the "
         + "fraction of a pixel's instantaneous field of view shared with its "
         + "neighbor (negative for a gap between pixels, as a fraction of the "
-        + "instantaneous field of view).",
+        + "instantaneous field of view), whose center is the "
+        + "`cross_track_pixel_spacing` away within a group of pixels.",
         lt=1,
     )
     along_track_oversampling: float = Field(
@@ -247,16 +253,31 @@ class PointedInstrument(Instrument):
 
     def get_cross_track_sample_spacing(self) -> float:
         """
-        Gets the angular spacing (degrees) between the centers of neighboring
-        cross-track pixels: the `cross_track_pixel_spacing` of a group's pixels,
-        if given, or else the field of view divided among the pixels.
+        Gets the mean angular spacing (degrees) between the centers of
+        neighboring cross-track pixels: the field of view divided among the
+        pixels. For pixel groups (see `cross_track_pixel_groups`), spaced more
+        closely within a group (`get_cross_track_pixel_pitch`) than between
+        groups, it is the mean of both.
 
         Returns:
             float: the cross-track sample spacing (degrees)
         """
+        return self.cross_track_field_of_view / self.cross_track_pixels
+
+    def get_cross_track_pixel_pitch(self) -> float:
+        """
+        Gets the angular spacing (degrees) between the centers of neighboring
+        cross-track pixels of a group: the `cross_track_pixel_spacing`, if
+        given, or else the field of view divided among the pixels. It arranges
+        a group's pixels and, with `cross_track_oversampling`, sets their
+        instantaneous field of view.
+
+        Returns:
+            float: the cross-track pixel pitch (degrees)
+        """
         if self.cross_track_pixel_spacing is not None:
             return self.cross_track_pixel_spacing
-        return self.cross_track_field_of_view / self.cross_track_pixels
+        return self.get_cross_track_sample_spacing()
 
     def get_along_track_sample_spacing(self) -> float:
         """
@@ -510,7 +531,7 @@ class PointedInstrument(Instrument):
         Returns:
             float: the cross-track instantaneous pixel field of view (degrees)
         """
-        return self.get_cross_track_sample_spacing() / (
+        return self.get_cross_track_pixel_pitch() / (
             1 - self.cross_track_oversampling
         )
 
@@ -878,7 +899,7 @@ class PointedInstrument(Instrument):
         # the pixel's offsets from its group center
         cross_track_offset = (
             0.5 + index - group_pixels / 2
-        ) * self.get_cross_track_sample_spacing()
+        ) * self.get_cross_track_pixel_pitch()
         along_track_offset = (
             self.along_track_pixels / 2 - 0.5 - along_track_index
         ) * self.get_along_track_sample_spacing()

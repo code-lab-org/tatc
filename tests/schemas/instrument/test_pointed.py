@@ -99,8 +99,9 @@ class TestPointedInstrument(unittest.TestCase):
         """
         Test that pixel groups are centered evenly across the field of view,
         their pixels spaced by `cross_track_pixel_spacing` about the group
-        center (which also sets the instantaneous field of view), and that
-        the pixels must divide evenly into the groups.
+        center (which also sets the instantaneous field of view), that the
+        spacing of samples is the mean spacing of all pixels, and that the
+        pixels must divide evenly into the groups.
         """
         o = PointedInstrument(
             name="t",
@@ -114,7 +115,8 @@ class TestPointedInstrument(unittest.TestCase):
         )
         for index, expected in enumerate([-31, -30, -29, -1, 0, 1, 29, 30, 31]):
             self.assertAlmostEqual(o._get_pixel_offsets(index, 1)[0], expected)
-        self.assertAlmostEqual(o.get_cross_track_sample_spacing(), 1.0)
+        self.assertAlmostEqual(o.get_cross_track_pixel_pitch(), 1.0)
+        self.assertAlmostEqual(o.get_cross_track_sample_spacing(), 10.0)
         self.assertAlmostEqual(o.get_cross_track_instantaneous_field_of_view(), 2.0)
         with self.assertRaises(ValidationError):
             PointedInstrument(
