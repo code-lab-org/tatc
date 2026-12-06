@@ -338,8 +338,12 @@ class TestViirsFixture(_ScannerFixture, unittest.TestCase):
         orbit = self.satellite.orbit.to_gp_orbit()
         differences = []
         for seconds, zone, pixel, _, lat, lon in self.data["pixels"]:
-            track = orbit.get_orbit_track(self.day + timedelta(seconds=float(seconds)))
             instrument = self.satellite.get_instrument(int(zone))
+            # at the time of its sample, offset from the scan's middle time
+            offset = instrument.get_pixel_time_offset(int(pixel))
+            track = orbit.get_orbit_track(
+                self.day + timedelta(seconds=float(seconds) + offset)
+            )
             fore, aft = (
                 instrument.compute_projected_pixel_position(track, int(pixel), detector)
                 for detector in (7, 8)

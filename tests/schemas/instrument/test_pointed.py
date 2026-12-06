@@ -162,7 +162,8 @@ class TestPointedInstrument(unittest.TestCase):
         Test that the groups of pixels are sampled `pixel_group_interval` apart,
         centered on the time of the view, from the left for a positive interval
         (the groups are numbered from the right), that pixels of a group share
-        its time, and that `group_tracks` must give a track for each group.
+        its time, that `pixel_time_offset` moves every group's time, and that
+        `group_tracks` must give a track for each group.
         """
         o = PointedInstrument(
             name="t",
@@ -177,6 +178,10 @@ class TestPointedInstrument(unittest.TestCase):
         self.assertAlmostEqual(o.get_pixel_time_offset(7), -0.2)
         reversed_scan = o.model_copy(update={"pixel_group_interval": -0.2})
         self.assertAlmostEqual(reversed_scan.get_pixel_time_offset(7), 0.2)
+        offset = o.model_copy(update={"pixel_time_offset": -0.25})
+        np.testing.assert_allclose(
+            offset.get_pixel_group_time_offsets(), [-0.05, -0.25, -0.45]
+        )
         with self.assertRaises(ValueError):
             o.compute_footprint_pixel_array(
                 self.orbit_track, group_tracks=[self.orbit_track]

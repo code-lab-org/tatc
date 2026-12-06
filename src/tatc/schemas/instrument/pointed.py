@@ -196,6 +196,15 @@ class PointedInstrument(Instrument):
         + "each pixel its own time (and the time of its view, `view_time`); see "
         + "`get_pixel_time_offset`.",
     )
+    pixel_time_offset: float = Field(
+        default=0,
+        description="Time (seconds) from the time of the view to that of the "
+        + "middle of its pixels' samples, added to the time of each pixel group "
+        + "(see `pixel_group_interval`): for example, that of a view covering one "
+        + "part of a scan (as each of the aggregation zones of VIIRS) from the "
+        + "time of the scan, sampled earlier for a negative offset. Applied by the "
+        + "analyses of pixels, as `pixel_group_interval`.",
+    )
     cross_track_oversampling: float = Field(
         default=0,
         description="Fraction of pixel overlap in cross-track direction: the "
@@ -931,7 +940,7 @@ class PointedInstrument(Instrument):
         Gets the time (seconds) of a pixel's sample relative to the time of
         the view: that of its group, spaced by `pixel_group_interval` and
         centered on the time of the view (earliest on the left for a positive
-        interval).
+        interval), offset by `pixel_time_offset`.
 
         Args:
             cross_track_index (int): pixel index in cross-track dimension
@@ -942,7 +951,10 @@ class PointedInstrument(Instrument):
         """
         groups = self.cross_track_pixel_groups
         group = self.get_pixel_group(cross_track_index)
-        return float(self.pixel_group_interval * ((groups - 1) / 2 - group))
+        return float(
+            self.pixel_group_interval * ((groups - 1) / 2 - group)
+            + self.pixel_time_offset
+        )
 
     def get_pixel_group_time_offsets(self) -> npt.NDArray[np.float64]:
         """
