@@ -38,6 +38,7 @@ from scanner import (
     Reference,
     Setup,
     fit,
+    fit_yaw,
     load_day,
     tai93_to_seconds,
     validate_beams,
@@ -108,6 +109,7 @@ def main() -> None:
     if run.fit:
         for frame in ("inertial", "earth_fixed"):
             fit(reference, frame)
+            fit_yaw(reference, frame)
         offsets = reference.beam_seconds - reference.seconds[:, np.newaxis]
         print(f"footprint times from the scan's middle: {np.median(offsets, axis=0)}")
         return

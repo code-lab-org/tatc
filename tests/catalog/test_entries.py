@@ -75,7 +75,7 @@ EXPECTED_STATUS = {
         "partial",
         {
             "swath": ("validated", None, []),
-            "footprints": ("partial", None, ["sample_size_within_3pct"]),
+            "footprints": ("partial", 31, ["sample_size_within_3pct"]),
         },
         [],
     ),
@@ -167,7 +167,7 @@ EXPECTED_STATUS = {
         "partial",
         {
             "swath_noaa_20": ("partial", 36, ["swath_width_median"]),
-            "beams_noaa_20": ("partial", None, ["sample_size_within_3pct"]),
+            "beams_noaa_20": ("partial", 36, ["sample_size_within_3pct"]),
             "swath_suomi_npp": ("validated", 35, []),
             "beams_suomi_npp": ("partial", 35, ["sample_size_within_3pct"]),
         },
