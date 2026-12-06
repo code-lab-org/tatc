@@ -409,23 +409,13 @@ class TestModisFixture(_ScannerFixture, unittest.TestCase):
         return np.array(differences)
 
 
-class TestIasiFixture(_ScannerFixture, unittest.TestCase):
+class _GroupPixelFixture(_ScannerFixture):
     """
-    Regression tests of the IASI entry, whose published footprint at the swath edge
-    does not meet the gate, so that the entry is partial.
+    Tests shared by entries whose fixtures give the pixels of pixel groups (see
+    `scanner.measure_group_pixels`), each with its indices across and along track.
     """
 
-    entry_id = "iasi"
-    sizes_key = "pixels"
-    platform = "metop-b"
-    meets_published_gate = False
-    footprints = (
-        ("IASI", 817, 98.7, 0, 12.0, 12.0),
-        ("IASI", 817, 98.7, 48.3, 20.0, 39.0),
-    )
-
-    def time_step(self) -> float:
-        return 8
+    size_instrument: str
 
     def recompute_pixel_differences(self) -> np.ndarray:
         instrument = self.satellite.get_instrument(0)
@@ -446,7 +436,27 @@ class TestIasiFixture(_ScannerFixture, unittest.TestCase):
         return np.array(differences)
 
     def spacing_names(self, rows: np.ndarray) -> np.ndarray:
-        return np.full(len(rows), "IASI")
+        return np.full(len(rows), self.size_instrument)
+
+
+class TestIasiFixture(_GroupPixelFixture, unittest.TestCase):
+    """
+    Regression tests of the IASI entry, whose published footprint at the swath edge
+    does not meet the gate, so that the entry is partial.
+    """
+
+    entry_id = "iasi"
+    sizes_key = "pixels"
+    size_instrument = "IASI"
+    platform = "metop-b"
+    meets_published_gate = False
+    footprints = (
+        ("IASI", 817, 98.7, 0, 12.0, 12.0),
+        ("IASI", 817, 98.7, 48.3, 20.0, 39.0),
+    )
+
+    def time_step(self) -> float:
+        return 8
 
 
 class _BeamScannerFixture(_ScannerFixture):
@@ -1026,11 +1036,10 @@ class TestTropics06Fixture(TestTropics03Fixture):
     meets_pixel_gate = False
 
 
-class TestIasiNgFixture(_StepBeamScannerFixture, unittest.TestCase):
+class TestIasiNgFixture(_GroupPixelFixture, unittest.TestCase):
     """
     Regression tests of the IASI-NG entry's configurations, at the period of its
-    scans, whose published pixel (only at nadir) is not gated, and whose pixels,
-    projected at the middle of a scan, miss the gate.
+    scans, whose published pixel (only at nadir) is not gated.
     """
 
     entry_id = "iasi_ng"
@@ -1038,9 +1047,10 @@ class TestIasiNgFixture(_StepBeamScannerFixture, unittest.TestCase):
     sizes_key = "fields_of_regard"
     size_instrument = "IASI-NG"
     gates_published = False
-    meets_pixel_gate = False
     footprints = (("IASI-NG", 835, 98.7, 0, 12, 12),)
-    step = 15.561
+
+    def time_step(self) -> float:
+        return 15.561
 
 
 class TestMwsFixture(_StepBeamScannerFixture, unittest.TestCase):

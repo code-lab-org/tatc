@@ -89,10 +89,8 @@ PRODUCT = "IASI_SST_METOP_B-OSISAF-L2P-v1.0"
 COX_COLLECTION = "EO:EUM:DAT:METOP:IASIL2COX"
 
 N_FORS, N_PIXELS = 30, 4
-# the pixels of a field of regard across track in the pixel configuration, and the
-# fields of regard nearest nadir
+# the pixels of a field of regard across track in the pixel configuration
 N_GROUP_PIXELS = 2
-NADIR_FORS = (14, 15)
 SCAN_PERIOD = 8.0
 FOR_PERIOD = 0.2181  # s, the slope with field of regard of the product's times
 MIDDLE = (N_FORS - 1) / 2
@@ -128,6 +126,8 @@ SETUP = scanner.Setup(
 )
 # the published width (deg) of a pixel, 12 km at nadir from 817 km
 PIXEL_WIDTH = 0.8415
+# the product's fields of regard, numbered from the left, each two by two pixels
+LAYOUT = scanner.PixelGroups(N_FORS, N_PIXELS, N_GROUP_PIXELS, 2, from_left=True)
 
 
 def reduce_granule(url: str, session, directory: pathlib.Path) -> pathlib.Path:
@@ -396,81 +396,18 @@ class Reference(ScanLattice):
         longitude, and the along-track pixel index, for the pixels of a sample of
         scans, projected at the times of their fields of regard (offset from the
         middle times of the scans, whose seconds the rows give; see
-        `PointedInstrument.get_pixel_time_offset`). Prints the median difference of
-        the pixels of some fields of regard.
+        `scanner.measure_group_pixels`).
         """
         scans = np.arange(0, len(self.time), setup.pixel_stride)
-        instrument = satellite.get_instrument(index)
-        orbit = satellite.orbit.to_gp_orbit()
-        times = [t.floor("us").to_pydatetime() for t in self.middle_time[scans]]
-        seconds = (self.middle_time[scans] - pd.Timestamp(self.day)).total_seconds()
-
-        def project(cross: int, along: int) -> np.ndarray:
-            offset = timedelta(seconds=instrument.get_pixel_time_offset(cross))
-            position = instrument.compute_projected_pixel_position(
-                orbit.get_orbit_track([time + offset for time in times]), cross, along
-            )
-            return ecef(position.longitude.degrees, position.latitude.degrees)
-
-        def measured(column: int, pixel: int) -> np.ndarray:
-            return ecef(
-                self.pixel_lon[scans, column, pixel],
-                self.pixel_lat[scans, column, pixel],
-            )
-
-        def difference(column: int, pixel: int, cross: int, along: int) -> np.ndarray:
-            return (
-                np.linalg.norm(project(cross, along) - measured(column, pixel), axis=-1)
-                / 1e3
-            )
-
-        def first_cross(column: int) -> int:
-            # TAT-C numbers pixels from the right of the motion, and IASI's fields of
-            # regard from the left
-            return N_GROUP_PIXELS * (N_FORS - 1 - column)
-
-        # each of the product's pixels is the pixel of the array closest to it at the
-        # fields of regard nearest nadir, from the centers of their arrays (which
-        # the offset of the product's times moves together)
-        candidates = [(c, a) for c in range(N_GROUP_PIXELS) for a in range(2)]
-        scores = np.zeros((N_PIXELS, len(candidates)))
-        for column in NADIR_FORS:
-            projected = [project(first_cross(column) + c, a) for c, a in candidates]
-            projected_center = np.mean(projected, axis=0)
-            measured_center = ecef(self.lon[scans, column], self.lat[scans, column])
-            for pixel in range(N_PIXELS):
-                offset = measured(column, pixel) - measured_center
-                for k, position in enumerate(projected):
-                    scores[pixel, k] += np.median(
-                        np.linalg.norm(position - projected_center - offset, axis=-1)
-                    )
-        matched = [candidates[int(k)] for k in np.argmin(scores, axis=1)]
-        if len(set(matched)) != N_PIXELS:
-            raise RuntimeError("pixels do not match distinct pixels of the array")
-        rows = []
-        for column in range(N_FORS):
-            for pixel, (c, a) in enumerate(matched):
-                cross = first_cross(column) + c
-                rows.append(
-                    np.stack(
-                        [
-                            seconds,
-                            np.full(len(scans), cross),
-                            difference(column, pixel, cross, a),
-                            self.pixel_lat[scans, column, pixel],
-                            self.pixel_lon[scans, column, pixel],
-                            np.full(len(scans), a),
-                        ],
-                        axis=-1,
-                    )
-                )
-        pixels = np.concatenate(rows)
-        for column in (0, 7, 14, 22, 29):
-            chosen = pixels[pixels[:, 1] // N_GROUP_PIXELS == N_FORS - 1 - column]
-            print(
-                f"  field of regard {column}: median {np.median(chosen[:, 2]):.2f} km"
-            )
-        return pixels
+        return scanner.measure_group_pixels(
+            satellite.get_instrument(index),
+            satellite.orbit.to_gp_orbit(),
+            [t.floor("us").to_pydatetime() for t in self.middle_time[scans]],
+            (self.middle_time[scans] - pd.Timestamp(self.day)).total_seconds(),
+            self.pixel_lat[scans],
+            self.pixel_lon[scans],
+            LAYOUT,
+        )
 
 
 def build_heights(orbit, day: datetime):
@@ -564,103 +501,17 @@ def fit_geometry(reference: Reference, orbit, day: datetime) -> None:
 
 def fit_pixels(reference: Reference, scans, position, velocity) -> None:
     """
-    Measures the values of the pixel configuration, in its earth-fixed frame, from
-    the satellite at the time of each field of regard (from its position and
-    velocity at the middle of each scan): the interval between the samples of
-    fields of regard, at which the positions of their centers along track do not
-    drift across the scan; the spacing and roll of the fields of regard; and the
-    spacing and rotation of the pixels about the centers of their fields of regard,
-    in the angles of the scan (across track in the scan plane, and along track out
-    of it).
+    Measures the values of the pixel configuration (see `scanner.fit_pixel_groups`),
+    from the satellite's position and velocity at the middle of each scan, with the
+    interval between the samples of fields of regard fitted (the product's times
+    being in whole seconds).
     """
-    index = np.arange(N_FORS) - MIDDLE
-
-    def angles(points: np.ndarray, interval: float) -> tuple[np.ndarray, np.ndarray]:
-        # the satellite at the time of each field of regard, and its scan's axes
-        spacecraft = (
-            position[:, None] + velocity[:, None] * (index * interval)[None, :, None]
-        )
-        lon, lat, _ = TO_GEODETIC.transform(*np.moveaxis(spacecraft, -1, 0))
-        zenith = up(np.asarray(lon), np.asarray(lat))
-        along_axis = normalize(
-            velocity[:, None]
-            - np.sum(velocity[:, None] * zenith, axis=-1, keepdims=True) * zenith
-        )
-        left_axis = np.cross(zenith, along_axis)
-        # broadcast over the pixels of each field of regard, if given
-        expand = (slice(None), slice(None)) + (None,) * (points.ndim - 3)
-        rays = normalize(points - spacecraft[expand])
-        cross = np.degrees(
-            np.arctan2(
-                np.sum(rays * left_axis[expand], axis=-1),
-                -np.sum(rays * zenith[expand], axis=-1),
-            )
-        )
-        along = np.degrees(np.arcsin(np.sum(rays * along_axis[expand], axis=-1)))
-        return cross, along
-
-    def drift(interval: float) -> float:
-        # the median slope (deg per field of regard) of the centers along track
-        _, along = angles(reference.xyz[scans], interval)
-        along = along - along.mean(axis=1, keepdims=True)
-        return float(np.median(along @ index / (index @ index)))
-
-    # the drift is nearly linear in the interval: two secant steps
-    interval, previous = 0.2, 0.0
-    for _ in range(2):
-        slope, earlier = drift(interval), drift(previous)
-        interval, previous = (
-            interval - slope * (interval - previous) / (slope - earlier),
-            interval,
-        )
-    cross, _ = angles(reference.xyz[scans], interval)
-    measured = np.median(cross, axis=0)
-    spacing, roll = np.polyfit(-index, measured, 1)
-    residual = measured - np.polyval([spacing, roll], -index)
-    pixels = ecef(reference.pixel_lon[scans], reference.pixel_lat[scans])
-    pixel_cross, pixel_along = angles(pixels, interval)
-    offsets = np.stack(
-        [
-            np.median(pixel_cross - pixel_cross.mean(axis=2, keepdims=True), axis=0),
-            np.median(pixel_along - pixel_along.mean(axis=2, keepdims=True), axis=0),
-        ],
-        axis=-1,
-    )
-    pixel_spacing = 2 * np.mean(np.abs(offsets), axis=(0, 1))
-    # the turn of each field of regard's arrangement from that nearest nadir
-    base = offsets[list(NADIR_FORS)].mean(axis=0)
-    turns = [
-        np.arctan2(
-            np.sum(base[:, 0] * o[:, 1] - base[:, 1] * o[:, 0]), np.sum(base * o)
-        )
-        for o in offsets
-    ]
-    rotation = np.polyfit(np.radians(measured), turns, 1)[0]
-    print(
-        f"pixels: interval between fields of regard {interval:.4f} s (positive from "
-        f"left to right; first field of regard at {measured[0]:+.2f} deg, positive "
-        f"left), drift there {drift(interval):+.6f} deg per field of regard"
-    )
-    print(
-        f"pixels: spacing of fields of regard {spacing:.4f} deg, roll {roll:+.4f} deg, "
-        f"largest residual {np.abs(residual).max():.4f} deg"
-    )
-    print(
-        f"pixels: spacing of the pixels of a field of regard {pixel_spacing[0]:.4f} deg "
-        f"across, {pixel_spacing[1]:.4f} deg along (across {2 * np.abs(offsets[..., 0]).mean(axis=1).min():.4f} "
-        f"to {2 * np.abs(offsets[..., 0]).mean(axis=1).max():.4f}, along "
-        f"{2 * np.abs(offsets[..., 1]).mean(axis=1).min():.4f} to "
-        f"{2 * np.abs(offsets[..., 1]).mean(axis=1).max():.4f} by field of regard); "
-        f"rotation {rotation:+.4f} deg per deg of scan angle"
-    )
-    print(
-        f"pixels: cross_track_field_of_view {N_FORS * round(spacing, 4):.4f}, "
-        f"along_track_field_of_view {2 * round(pixel_spacing[1], 4):.4f}, "
-        f"cross_track_pixel_groups {N_FORS}, "
-        f"cross_track_pixel_spacing {round(pixel_spacing[0], 4):.4f}, "
-        f"pixel_group_interval {interval:.4f}, roll_angle {roll:.4f}, "
-        f"cross_track_oversampling {1 - round(pixel_spacing[0], 4) / PIXEL_WIDTH:.6f}, "
-        f"along_track_oversampling {1 - round(pixel_spacing[1], 4) / PIXEL_WIDTH:.6f}"
+    scanner.fit_pixel_groups(
+        ecef(reference.pixel_lon[scans], reference.pixel_lat[scans]),
+        position,
+        velocity,
+        LAYOUT,
+        PIXEL_WIDTH,
     )
 
 

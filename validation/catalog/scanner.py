@@ -193,7 +193,10 @@ class Reference(ScanLattice):
     product's lines and samples gives the samples' indices in the product (`pixel`),
     their number (`pixels`), and the lines from one kept scan to the next
     (`line_stride`). A scan that images several lines at once gives the index along
-    track of the line it keeps (`line`, from the first, by default).
+    track of the line it keeps (`line`, from the first, by default). A product whose
+    beams are groups of pixels (such as the fields of regard of an infrared sounder)
+    gives the latitudes and longitudes of their pixels (`pixel_lat` and `pixel_lon`,
+    by scan, beam, and pixel), whose centers are the beams' positions.
     """
 
     def __init__(
@@ -221,6 +224,12 @@ class Reference(ScanLattice):
         )
         self.lat = data["lat"][valid].astype(float)
         self.lon = data["lon"][valid].astype(float)
+        self.pixel_lat = (
+            data["pixel_lat"][valid].astype(float) if "pixel_lat" in data else None
+        )
+        self.pixel_lon = (
+            data["pixel_lon"][valid].astype(float) if "pixel_lon" in data else None
+        )
         self.position = ecef(
             data["sc_lon"][valid].astype(float),
             data["sc_lat"][valid].astype(float),
@@ -772,6 +781,282 @@ def measure_group_spacing(
         pd.DatetimeIndex(np.asarray(times)[scans].ravel(), tz="UTC")[keep],
         rows[keep],
     )
+
+
+@dataclass(frozen=True)
+class PixelGroups:
+    """
+    The pixel groups of a product (such as the fields of regard of an infrared
+    sounder, each an array of pixels), and their arrangement in a pixel
+    configuration: the groups of a scan, the product's pixels of each group, a
+    group's pixels across and along track, and whether the product numbers groups
+    from the left of the motion (TAT-C numbers pixels from the right).
+    """
+
+    groups: int
+    pixels: int
+    cross: int
+    lines: int
+    from_left: bool
+
+    @property
+    def nadir(self) -> tuple[int, ...]:
+        """The groups nearest nadir, in the product's order."""
+        middle = (self.groups - 1) / 2
+        return tuple(sorted({int(np.floor(middle)), int(np.ceil(middle))}))
+
+    def first_cross(self, group: int) -> int:
+        """Gets the TAT-C cross-track index of the first pixel of a product group."""
+        column = self.groups - 1 - group if self.from_left else group
+        return self.cross * column
+
+
+def compute_group_angles(
+    points: np.ndarray,
+    position: np.ndarray,
+    velocity: np.ndarray,
+    offsets: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the angles (deg) of points in the axes of a cross-track scan, seen from the
+    spacecraft at the time of each group (moved from its position at a scan's time by
+    its Earth-fixed velocity): across track in the scan plane (positive left), and
+    along track out of it (positive forward).
+
+    Args:
+        points (numpy.ndarray): The points (m, Earth-fixed), by scan and group, and
+            by pixel, if given.
+        position (numpy.ndarray): The spacecraft's position (m) by scan.
+        velocity (numpy.ndarray): The spacecraft's Earth-fixed velocity (m/s) by scan.
+        offsets (numpy.ndarray): The time (s) of each group from a scan's time.
+
+    Returns:
+        tuple[numpy.ndarray, numpy.ndarray]: The cross-track and along-track angles.
+    """
+    spacecraft = position[:, None] + velocity[:, None] * offsets[None, :, None]
+    lon, lat, _ = TO_GEODETIC.transform(*np.moveaxis(spacecraft, -1, 0))
+    zenith = up(np.asarray(lon), np.asarray(lat))
+    along_axis = normalize(
+        velocity[:, None]
+        - np.sum(velocity[:, None] * zenith, axis=-1, keepdims=True) * zenith
+    )
+    left_axis = np.cross(zenith, along_axis)
+    # broadcast over the pixels of each group, if given
+    expand = (slice(None), slice(None)) + (None,) * (points.ndim - 3)
+    rays = normalize(points - spacecraft[expand])
+    cross = np.degrees(
+        np.arctan2(
+            np.sum(rays * left_axis[expand], axis=-1),
+            -np.sum(rays * zenith[expand], axis=-1),
+        )
+    )
+    along = np.degrees(np.arcsin(np.sum(rays * along_axis[expand], axis=-1)))
+    return cross, along
+
+
+def fit_pixel_groups(
+    pixels: np.ndarray,
+    position: np.ndarray,
+    velocity: np.ndarray,
+    layout: PixelGroups,
+    pixel_width: float,
+    interval: float | None = None,
+) -> None:
+    """
+    Prints the values of a pixel configuration of pixel groups (see
+    `PointedInstrument.cross_track_pixel_groups`), in its Earth-fixed frame, from
+    the spacecraft at the time of each group: the interval between the samples of
+    groups (fitted as that at which their angles along track do not drift across
+    the scan, unless the product's is given), the spacing and roll of the groups,
+    and the spacing and rotation of the pixels about the centers of their groups, in
+    the angles of the scan (see `compute_group_angles`). A group's angles are the
+    mean of its pixels' angles, about which the configuration arranges them, rather
+    than those of the mean of their positions, which lies farther from nadir, as the
+    ground stretches with the scan angle.
+
+    Args:
+        pixels (numpy.ndarray): The pixels (m, Earth-fixed), by scan, group, and
+            pixel (groups in the product's order).
+        position (numpy.ndarray): The spacecraft's position (m) at the middle of
+            each scan's samples.
+        velocity (numpy.ndarray): The spacecraft's Earth-fixed velocity (m/s) by scan.
+        layout (PixelGroups): The arrangement of the groups.
+        pixel_width (float): The published width (deg) of a pixel, from which the
+            oversampling of the pixels comes.
+        interval (float | None): The product's interval (s) between the samples of
+            consecutive groups, in its order, or `None` to fit it.
+    """
+    index = np.arange(layout.groups) - (layout.groups - 1) / 2
+
+    def drift(value: float) -> float:
+        # the median slope (deg per group) of the groups' angles along track
+        _, along = compute_group_angles(pixels, position, velocity, index * value)
+        along = along.mean(axis=2)
+        along = along - along.mean(axis=1, keepdims=True)
+        return float(np.median(along @ index / (index @ index)))
+
+    # the drift is nearly linear in the interval: two secant steps
+    fitted, previous = 0.2, 0.0
+    for _ in range(2):
+        slope, earlier = drift(fitted), drift(previous)
+        fitted, previous = (
+            fitted - slope * (fitted - previous) / (slope - earlier),
+            fitted,
+        )
+    chosen = fitted if interval is None else interval
+    offsets = index * chosen
+    pixel_cross, pixel_along = compute_group_angles(pixels, position, velocity, offsets)
+    measured = np.median(pixel_cross.mean(axis=2), axis=0)
+    # the groups' positions from the right, as TAT-C numbers them
+    position_index = -index if layout.from_left else index
+    spacing, roll = np.polyfit(position_index, measured, 1)
+    residual = measured - np.polyval([spacing, roll], position_index)
+    pixel_offsets = np.stack(
+        [
+            np.median(pixel_cross - pixel_cross.mean(axis=2, keepdims=True), axis=0),
+            np.median(pixel_along - pixel_along.mean(axis=2, keepdims=True), axis=0),
+        ],
+        axis=-1,
+    )
+    # the mean distance of evenly spaced pixels from their center, in spacings
+    spread = np.array(
+        [
+            np.mean(np.abs(np.arange(n) - (n - 1) / 2))
+            for n in (layout.cross, layout.lines)
+        ]
+    )
+    pixel_spacing = np.mean(np.abs(pixel_offsets), axis=(0, 1)) / spread
+    by_group = np.mean(np.abs(pixel_offsets), axis=1) / spread
+    # the turn of each group's arrangement from that nearest nadir
+    base = pixel_offsets[list(layout.nadir)].mean(axis=0)
+    turns = [
+        np.arctan2(
+            np.sum(base[:, 0] * o[:, 1] - base[:, 1] * o[:, 0]), np.sum(base * o)
+        )
+        for o in pixel_offsets
+    ]
+    rotation = np.polyfit(np.radians(measured), turns, 1)[0]
+    # positive from left to right, in TAT-C's convention
+    group_interval = chosen if layout.from_left else -chosen
+    print(
+        f"pixels: interval between groups fitted {fitted:.4f} s"
+        + ("" if interval is None else f", product's {interval:.4f} s")
+        + f" (in the product's order; first group at {measured[0]:+.2f} deg, "
+        f"positive left), drift at {chosen:.4f} s {drift(chosen):+.6f} deg per group"
+    )
+    print(
+        f"pixels: spacing of groups {spacing:.4f} deg, roll {roll:+.4f} deg, "
+        f"largest residual {np.abs(residual).max():.4f} deg"
+    )
+    print(
+        f"pixels: spacing of the pixels of a group {pixel_spacing[0]:.4f} deg "
+        f"across, {pixel_spacing[1]:.4f} deg along (across "
+        f"{by_group[:, 0].min():.4f} to {by_group[:, 0].max():.4f}, along "
+        f"{by_group[:, 1].min():.4f} to {by_group[:, 1].max():.4f} by group); "
+        f"rotation {rotation:+.4f} deg per deg of scan angle"
+    )
+    print(
+        f"pixels: cross_track_field_of_view {layout.groups * round(spacing, 4):.4f}, "
+        f"along_track_field_of_view {layout.lines * round(pixel_spacing[1], 4):.4f}, "
+        f"cross_track_pixel_groups {layout.groups}, "
+        f"cross_track_pixel_spacing {round(pixel_spacing[0], 4):.4f}, "
+        f"pixel_group_interval {group_interval:.4f}, roll_angle {roll:.4f}, "
+        f"cross_track_oversampling {1 - round(pixel_spacing[0], 4) / pixel_width:.6f}, "
+        f"along_track_oversampling {1 - round(pixel_spacing[1], 4) / pixel_width:.6f}"
+    )
+
+
+def measure_group_pixels(
+    instrument,
+    orbit,
+    times: list[datetime],
+    seconds: np.ndarray,
+    pixel_lat: np.ndarray,
+    pixel_lon: np.ndarray,
+    layout: PixelGroups,
+) -> np.ndarray:
+    """
+    Gets rows of seconds, cross-track pixel index, position difference (km) from the
+    product's pixel, that pixel's latitude and longitude, and the along-track pixel
+    index, for the pixels of groups (see `PixelGroups`) of some scans, projected at
+    the times of their groups (offset from the scans' times, whose seconds the rows
+    give; see `PointedInstrument.get_pixel_time_offset`). Each of the product's
+    pixels is the pixel of the array closest to it at the groups nearest nadir, from
+    the centers of their arrays (which an offset of the product's times moves
+    together). Prints the median difference of the pixels of some groups.
+
+    Args:
+        instrument (PointedInstrument): The instrument of the pixel configuration.
+        orbit: The orbit (with `get_orbit_track`).
+        times (list[datetime.datetime]): The times of the scans.
+        seconds (numpy.ndarray): The times of the scans, as the rows give them.
+        pixel_lat (numpy.ndarray): The latitudes (deg) of the product's pixels, by
+            scan, group, and pixel.
+        pixel_lon (numpy.ndarray): Their longitudes (deg).
+        layout (PixelGroups): The arrangement of the groups.
+
+    Returns:
+        numpy.ndarray: The rows.
+    """
+    scans = len(times)
+    center = ecef(pixel_lon, pixel_lat).mean(axis=2)
+    center_lon, center_lat, _ = TO_GEODETIC.transform(*np.moveaxis(center, -1, 0))
+    center_lon, center_lat = np.asarray(center_lon), np.asarray(center_lat)
+
+    def project(cross: int, along: int) -> np.ndarray:
+        offset = timedelta(seconds=instrument.get_pixel_time_offset(cross))
+        position = instrument.compute_projected_pixel_position(
+            orbit.get_orbit_track([time + offset for time in times]), cross, along
+        )
+        return ecef(position.longitude.degrees, position.latitude.degrees)
+
+    def measured(group: int, pixel: int) -> np.ndarray:
+        return ecef(pixel_lon[:, group, pixel], pixel_lat[:, group, pixel])
+
+    candidates = [(c, a) for c in range(layout.cross) for a in range(layout.lines)]
+    scores = np.zeros((layout.pixels, len(candidates)))
+    for group in layout.nadir:
+        first = layout.first_cross(group)
+        projected = [project(first + c, a) for c, a in candidates]
+        projected_center = np.mean(projected, axis=0)
+        measured_center = ecef(center_lon[:, group], center_lat[:, group])
+        for pixel in range(layout.pixels):
+            offset = measured(group, pixel) - measured_center
+            for k, position in enumerate(projected):
+                scores[pixel, k] += np.median(
+                    np.linalg.norm(position - projected_center - offset, axis=-1)
+                )
+    matched = [candidates[int(k)] for k in np.argmin(scores, axis=1)]
+    if len(set(matched)) != layout.pixels:
+        raise RuntimeError("pixels do not match distinct pixels of the array")
+    rows = []
+    for group in range(layout.groups):
+        for pixel, (c, a) in enumerate(matched):
+            cross = layout.first_cross(group) + c
+            difference = (
+                np.linalg.norm(project(cross, a) - measured(group, pixel), axis=-1)
+                / 1e3
+            )
+            rows.append(
+                np.stack(
+                    [
+                        seconds,
+                        np.full(scans, cross),
+                        difference,
+                        pixel_lat[:, group, pixel],
+                        pixel_lon[:, group, pixel],
+                        np.full(scans, a),
+                    ],
+                    axis=-1,
+                )
+            )
+    pixels = np.concatenate(rows)
+    for group in np.round(np.linspace(0, layout.groups - 1, 5)).astype(int):
+        chosen = pixels[
+            pixels[:, 1] // layout.cross == layout.first_cross(group) // layout.cross
+        ]
+        print(f"  field of regard {group}: median {np.median(chosen[:, 2]):.2f} km")
+    return pixels
 
 
 @dataclass(frozen=True)

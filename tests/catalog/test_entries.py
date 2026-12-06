@@ -296,12 +296,11 @@ EXPECTED_STATUS = {
     "iasi_ng": (
         "partial",
         {
-            "swath": ("validated", 30, []),
+            "swath": ("validated", 47, []),
             "fields_of_regard": (
                 "partial",
-                0,
+                17,
                 [
-                    "pixel_position_median",
                     "sample_size_within_3pct",
                     "fitted values are not tested on data at least 30 days from "
                     "their fitting data",
