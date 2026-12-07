@@ -12,7 +12,11 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import Point
 
-from tatc.analysis import compute_event_responses, compute_response_statistics
+from tatc.analysis import (
+    compute_event_responses,
+    compute_latencies,
+    compute_response_statistics,
+)
 from tatc.utils.geometry import hash_geometry
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -286,3 +290,121 @@ class TestEventResponses(unittest.TestCase):
         self.assertEqual(responses["response"].iloc[0], timedelta(hours=1))
         with self.assertRaises(ValueError):
             compute_event_responses(observations, events.drop(columns="onset"))
+
+
+def _hours(hour):
+    return pd.Timestamp(START) + pd.Timedelta(hours=hour)
+
+
+def _passes(rows):
+    """Observations of places by satellites (None for other platforms):
+    [(place, satellite, start hour, epoch hour, end hour), ...]."""
+    return gpd.GeoDataFrame(
+        {
+            "target_hash": [hash_geometry(place) for place, *_ in rows],
+            "satellite": [satellite for _, satellite, *_ in rows],
+            "start": [_hours(row[2]) for row in rows],
+            "epoch": [_hours(row[3]) for row in rows],
+            "end": [_hours(row[4]) for row in rows],
+        },
+        geometry=[place for place, *_ in rows],
+        crs="EPSG:4326",
+    )
+
+
+def _contacts(rows):
+    """Contacts of satellites: [(satellite, start hour, end hour), ...]."""
+    return gpd.GeoDataFrame(
+        {
+            "ground_station": "station",
+            "satellite": [satellite for satellite, _, _ in rows],
+            "start": [_hours(start) for _, start, _ in rows],
+            "epoch": [_hours((start + end) / 2) for _, start, end in rows],
+            "end": [_hours(end) for _, _, end in rows],
+        },
+        geometry=[Point(0, 0)] * len(rows),
+        crs="EPSG:4326",
+    )
+
+
+# satellite a passes over the place at 2, 5, and 8 h, and b at 1 h (without
+# uplinks); a radar (no satellite) observes the other place at 1.5 h
+PASSES = _passes(
+    [
+        (PLACE, "a", 1.9, 2.0, 2.1),
+        (PLACE, "a", 4.9, 5.0, 5.1),
+        (PLACE, "a", 7.9, 8.0, 8.1),
+        (PLACE, "b", 0.9, 1.0, 1.1),
+        (OTHER, None, 1.5, 1.5, 1.5),
+    ]
+)
+UPLINKS = _contacts([("a", 3.0, 3.5), ("a", 5.05, 5.2)])
+DOWNLINKS = _contacts([("a", 6.0, 6.5), ("a", 9.0, 9.5)])
+
+
+class TestCommandedResponses(unittest.TestCase):
+    """
+    Tests the responses of observations that follow commands.
+    """
+
+    def _events(self, places_onsets):
+        return gpd.GeoDataFrame(
+            {"onset": [_hours(onset) for _, onset in places_onsets]},
+            geometry=[place for place, _ in places_onsets],
+            crs="EPSG:4326",
+        )
+
+    def test_commands(self):
+        """Satellites observe an event once commanded at an uplink contact: a
+        pass in progress then is taken at once, and a satellite without
+        uplinks never; other platforms need no command."""
+        events = self._events([(PLACE, 1.0), (PLACE, 4.0), (OTHER, 0.0)])
+        plain = compute_event_responses(PASSES, events)
+        self.assertEqual(plain["first_look"][0], _hours(1.0))  # (by b)
+        found = compute_event_responses(PASSES, events, uplinks=UPLINKS)
+        # commanded at 3 h, then the passes at 5 and 8 h
+        self.assertEqual(found["commanded"][0], _hours(3.0))
+        self.assertEqual(found["first_look"][0], _hours(5.0))
+        self.assertEqual(found["looks"][0], 2)
+        # commanded at 5.05 h, during the pass that ends at 5.1 h
+        self.assertEqual(found["commanded"][1], _hours(5.05))
+        self.assertEqual(found["first_look"][1], _hours(5.05))
+        self.assertEqual(found["response"][1], pd.Timedelta(hours=1.05))
+        # the radar's observation needs no command
+        self.assertEqual(found["first_look"][2], _hours(1.5))
+        self.assertTrue(pd.isna(found["commanded"][2]))
+        # a delay of planning moves the first command to the next contact
+        delayed = compute_event_responses(
+            PASSES, events, uplinks=UPLINKS, command_delay=timedelta(hours=2.6)
+        )
+        self.assertEqual(delayed["commanded"][0], _hours(5.05))
+        self.assertEqual(delayed["first_look"][0], _hours(5.05))
+
+    def test_deliveries(self):
+        """Commanded observations are delivered by the downlinks after they
+        are taken."""
+        events = self._events([(PLACE, 1.0), (PLACE, 4.0)])
+        found = compute_event_responses(
+            PASSES, events, uplinks=UPLINKS, downlinks=DOWNLINKS
+        )
+        # taken at 5 and 5.05 h, delivered at the middle of the contact at 6 h
+        self.assertEqual(list(found["delivered"]), [_hours(6.25), _hours(6.25)])
+        with self.assertRaises(ValueError):
+            compute_event_responses(
+                PASSES.assign(downlinked=_hours(9)), events, uplinks=UPLINKS
+            )
+
+    def test_downlinks_as_latencies(self):
+        """Without commands, deliveries by the downlinks are those of the
+        observations' latencies."""
+        events = self._events([(PLACE, 0.0), (PLACE, 4.0), (PLACE, 7.0)])
+        satellites = PASSES[PASSES.satellite.notna()]
+        for during in ("end", "next", "immediate"):
+            latencies = compute_latencies(satellites, DOWNLINKS, during_contact=during)
+            expected = compute_event_responses(
+                latencies, events, time_column="observed"
+            )
+            found = compute_event_responses(
+                satellites, events, downlinks=DOWNLINKS, during_contact=during
+            )
+            pd.testing.assert_series_equal(found["delivered"], expected["delivered"])

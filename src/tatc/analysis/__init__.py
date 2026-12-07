@@ -97,6 +97,7 @@ from .sounding_targets import collect_sounding_observations
 from .space_sampling import (
     collect_space_observations,
 )
+from .commanding import compute_command_times
 from .response import (
     compute_event_responses,
     compute_response_statistics,
@@ -171,6 +172,7 @@ __all__ = [
     "compute_radar_track",
     "compute_region_access_periods",
     "compute_revisit_statistics",
+    "compute_command_times",
     "compute_event_responses",
     "compute_response_statistics",
     "collect_imaging_opportunities",

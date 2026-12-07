@@ -349,8 +349,7 @@ Trade Studies
      - The paper's best independent EO design and collaborative designs without stations found, over 16,416 designs;
        with a weak contingency (one leased site), the front of NPV and risk dominance runs to the paper's robust
        design (3 x 3 with 3 stations), and the terms that most favor collaboration are a fee of 13.75 vs. 13.49
-       million USD a month and a cost share of 0.95 vs. 0.99; NPVs higher than published (unpublished latencies);
-       command uplinks written in the notebook
+       million USD a month and a cost share of 0.95 vs. 0.99; NPVs higher than published (unpublished latencies)
        (:doc:`trade_studies/ValidateRiskDominanceFSS`)
    * - Staged deployment under demand uncertainty (`DesignSpace`, `Uncertain.seed`, `Study`, `SatelliteCost`,
        `CostModel`, `pareto_front`)
@@ -476,10 +475,6 @@ Not Modeled
   schedules (only `schedule_tasks` times slews, by an agility, between the
   images it plans).
 * Acquisition plans, downlink processing time, and data gaps.
-* Command uplinks before tasked observations, which
-  `ValidateRiskDominanceFSS` writes in the notebook (its revenue, fee, and
-  leases are computed with `Revenue` and `Economics`, and its games with
-  `Game`).
 * Reconfiguration of satellites between shells and launches shared by planes,
   which `ValidateStagedDeploymentMLSD` writes in the notebook. The failures and
   capability phases of a mission are not summarized over the scenarios of an
@@ -517,7 +512,7 @@ or added before the results above, including:
 * uncertain processes in time, stage rules decided in every scenario at once,
   cash flows and net present values, values of flexibility, the capacity
   of multibeam communications satellites, the risk dominance and viability
-  of games between actors, and exact searches of staged deployment paths,
-  which the trade studies of
+  of games between actors, exact searches of staged deployment paths, and
+  command uplinks before tasked observations, which the trade studies of
   `ValidateStagedDeploymentMLSD` and `ValidateRiskDominanceFSS` had written
   themselves.

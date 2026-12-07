@@ -100,6 +100,60 @@ class TestOpportunities(unittest.TestCase):
             self.assertGreaterEqual(row.start, requests.onset[row.request])
             self.assertLessEqual(row.end, requests.expires[row.request])
 
+    def test_commanded(self):
+        """
+        Tests that a satellite may image a request only once commanded, at
+        its first uplink contact after the onset: opportunities are the parts
+        of those without commands after the contact, and none without one.
+        """
+        requests = _requests()
+        everything = collect_imaging_opportunities(SATELLITE, requests, START, END)
+        contact = pd.Timestamp(START + timedelta(hours=8))
+        uplinks = pd.DataFrame(
+            {
+                "satellite": [SATELLITE.name],
+                "start": [contact],
+                "end": [contact + pd.Timedelta(minutes=10)],
+            }
+        )
+        commanded = collect_imaging_opportunities(
+            SATELLITE, requests, START, END, uplinks=uplinks
+        )
+        later = everything[everything["end"] > contact]
+        self.assertGreater(len(later), 0)
+        self.assertLess(len(later), len(everything))
+        self.assertEqual(len(commanded), len(later))
+        expected = later.assign(start=later["start"].clip(lower=contact))
+        pd.testing.assert_frame_equal(
+            commanded.sort_values(["request", "start"]).reset_index(drop=True)[
+                ["request", "satellite", "start", "end"]
+            ],
+            expected.sort_values(["request", "start"]).reset_index(drop=True)[
+                ["request", "satellite", "start", "end"]
+            ],
+            check_dtype=False,
+        )
+        plan = schedule_tasks(
+            SATELLITE,
+            requests,
+            START,
+            END,
+            Agility(max_rate=1e6),
+            dwell=timedelta(seconds=1),
+            uplinks=uplinks,
+        )
+        self.assertGreater(len(plan.observations), 0)
+        self.assertTrue((plan.observations["start"] >= contact).all())
+        never = uplinks.assign(start=contact + pd.Timedelta(days=2))
+        self.assertEqual(
+            len(
+                collect_imaging_opportunities(
+                    SATELLITE, requests, START, END, uplinks=never
+                )
+            ),
+            0,
+        )
+
     def test_constellations(self):
         """
         Tests that constellations are their members, and that requests
