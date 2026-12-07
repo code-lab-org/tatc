@@ -343,8 +343,8 @@ Trade Studies
      - Example link budget within 0.05 dB (power-limited rate 758 vs. 752 Mb/s); 12.7 vs. 12.8 Gb/s per satellite
        with DVB-S2 8PSK 2/3; continuous coverage, with 1,749 satellites needed for coverage alone; an EO satellite
        at 400 km always within 500 km of a relay satellite (:doc:`trade_studies/ValidateRiskDominanceFSS`)
-   * - Federated trade study (`Study`, `CostModel`, `Economics`, `Revenue`, `Game`, `compute_event_responses`,
-       `pareto_front`, `robustness`, `optimize_pymoo`)
+   * - Federated trade study (`Study`, `CostModel`, `Economics`, `Revenue`, `Game`, `strategic_outcomes`,
+       `compute_event_responses`, `pareto_front`, `robustness`, `optimize_pymoo`)
      - Same study: EO designs of highest NPV, Pareto-efficient designs by risk dominance, and economic terms
      - The paper's best independent EO design and collaborative designs without stations found, over 16,416 designs;
        with a weak contingency (one leased site), the front of NPV and risk dominance runs to the paper's robust

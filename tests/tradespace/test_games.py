@@ -13,13 +13,22 @@ import pandas as pd
 
 from tatc.tradespace import (
     Across,
+    Categorical,
     Criteria,
+    DesignSpace,
+    Fixed,
     Game,
+    Infeasible,
+    Integer,
     Payoffs,
     Quantile,
+    Study,
+    Uncertain,
     deviation_loss,
     pareto_front,
     risk_dominance,
+    robustness,
+    strategic_outcomes,
     summarize,
 )
 from tatc.tradespace.fingerprint import get_fingerprint
@@ -284,6 +293,135 @@ class TestStatistics(unittest.TestCase):
         self.assertNotEqual(
             get_fingerprint(statistic), get_fingerprint(FSS.deviation_loss("EO"))
         )
+
+
+# a system of 1 or 2 satellites, independent or collaborative, whose partner
+# collaborates or not (the scenarios), with a value of the replicate
+SPACE = DesignSpace(
+    satellites=Integer(1, 2),
+    strategy=Categorical(["independent", "collaborative"]),
+    partner=Fixed("collaborative"),
+    noise=Uncertain(lambda rng: rng.normal()),
+)
+SCENARIOS = {
+    "partner collaborates": {"partner": "collaborative"},
+    "partner defects": {"partner": "independent"},
+}
+LABELS = {
+    "scenario": {
+        "partner collaborates": "collaborative",
+        "partner defects": "independent",
+    }
+}
+
+
+def _npv(satellites, strategy, partner, noise):
+    """The NPV of a design in a strategic outcome: collaborating costs 4 and
+    earns 9 with a collaborating partner."""
+    together = strategy == "collaborative" and partner == "collaborative"
+    return 10 * satellites - 4 * (strategy == "collaborative") + 9 * together + noise
+
+
+def _evaluate(_, design):
+    if design.satellites == 2 and design.strategy == "independent":
+        if design.partner == "independent":
+            raise Infeasible("two satellites need a partner")
+    return {
+        "npv": _npv(design.satellites, design.strategy, design.partner, design.noise),
+        "satellites built": float(design.satellites),
+    }
+
+
+def _study_results():
+    return Study(
+        SPACE, lambda d: None, _evaluate, replicates=3, scenarios=SCENARIOS
+    ).run()
+
+
+class TestStrategicOutcomes(unittest.TestCase):
+    """
+    Unit tests for the payoffs of strategic outcomes from studies.
+    """
+
+    def test_outcomes(self):
+        """Each technical design and replicate has its payoff in each outcome,
+        from the designs of both strategies in both scenarios."""
+        results = _study_results()
+        outcomes = strategic_outcomes(results, "npv", labels=LABELS)
+        self.assertEqual(len(outcomes), 2 * 3)
+        noise = results.groupby("replicate").noise.first()
+        for _, row in outcomes.iterrows():
+            n, e = row.satellites, noise[row.replicate]
+            for outcome, own, partner in [
+                ("independent", "independent", "independent"),
+                ("alone", "collaborative", "independent"),
+                ("defecting", "independent", "collaborative"),
+                ("collaborative", "collaborative", "collaborative"),
+            ]:
+                if n == 2 and outcome == "independent":
+                    self.assertTrue(np.isnan(row["npv independent"]))
+                    self.assertFalse(row["feasible independent"])
+                    continue
+                self.assertAlmostEqual(row[f"npv {outcome}"], _npv(n, own, partner, e))
+                self.assertTrue(row[f"feasible {outcome}"])
+        self.assertTrue(outcomes.feasible.all())
+        # the key of the collaborative design
+        collaborative = results[results.strategy == "collaborative"]
+        self.assertEqual(set(outcomes.design), set(collaborative.design))
+
+    def test_game_of_outcomes(self):
+        """A game of the outcomes has the measures of the expected payoffs, and
+        the same results measure robustness across the scenarios."""
+        results = _study_results()
+        outcomes = strategic_outcomes(results, "npv", labels=LABELS)
+        partner = Payoffs(independent=0, alone=-2, defecting=0, collaborative=6)
+        game = Game({"system": Payoffs.of("npv"), "partner": partner})
+        summary = summarize(outcomes, Criteria({game.risk_dominance(): "min"}))
+        one = summary.set_index("satellites").loc[1]
+        # deviation losses: (4) / (4 + 5) for the system, 2 / (2 + 6) its partner's
+        expected = 0.5 * math.log((4 / 9) / (5 / 9)) + 0.5 * math.log(0.25 / 0.75)
+        self.assertAlmostEqual(one["risk dominance"], expected)
+        self.assertTrue(
+            np.isnan(summary.set_index("satellites").loc[2, "risk dominance"])
+        )
+        regret = robustness(results, {"npv": "max"})
+        self.assertIn("partner defects regret", regret.columns)
+
+    def test_partner_column(self):
+        """The partners' strategy may be a value of the designs, with scenarios
+        of other conditions."""
+        space = SPACE.extend(
+            partner=Categorical(["independent", "collaborative"]), noise=Fixed(0.0)
+        )
+        results = Study(
+            space,
+            lambda d: None,
+            _evaluate,
+            scenarios={"low": {"noise": -1.0}, "high": {"noise": 1.0}},
+        ).run()
+        outcomes = strategic_outcomes(results, "npv", partners="partner")
+        self.assertEqual(len(outcomes), 2 * 2)
+        low = outcomes[(outcomes.scenario == "low") & (outcomes.satellites == 1)]
+        self.assertAlmostEqual(low["npv collaborative"].iloc[0], 10 - 4 + 9 - 1)
+
+    def test_pairing(self):
+        """Designs of the strategies pair by their values, not by metrics that
+        differ between them, which design columns leave out."""
+        results = _study_results()
+        results["built"] = np.where(results.strategy == "collaborative", 1.0, 0.0)
+        with self.assertRaises(ValueError):
+            strategic_outcomes(results, "npv", labels=LABELS)
+        outcomes = strategic_outcomes(
+            results, "npv", labels=LABELS, design_columns=["satellites"]
+        )
+        self.assertEqual(len(outcomes), 6)
+        with self.assertRaises(ValueError):
+            strategic_outcomes(results, "npv")  # the scenarios are not labeled
+        with self.assertRaises(ValueError):
+            strategic_outcomes(results, "missing", labels=LABELS)
+        doubled = pd.concat([results, results])
+        with self.assertRaises(ValueError):
+            strategic_outcomes(doubled, "npv", labels=LABELS)
 
 
 if __name__ == "__main__":

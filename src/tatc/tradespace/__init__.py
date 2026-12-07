@@ -52,7 +52,14 @@ from .cost import (
 )
 from .criteria import Across, Criteria, Requirement
 from .deployment import DeploymentSchedule, Stage
-from .games import Game, GameStatistic, Payoffs, deviation_loss, risk_dominance
+from .games import (
+    Game,
+    GameStatistic,
+    Payoffs,
+    deviation_loss,
+    risk_dominance,
+    strategic_outcomes,
+)
 from .failures import (
     BathtubLifetime,
     ExponentialLifetime,
@@ -209,6 +216,7 @@ __all__ = [
     "risk_dominance",
     "robustness",
     "sensitivity",
+    "strategic_outcomes",
     "summarize",
     "summarize_scenarios",
     "target_curves",

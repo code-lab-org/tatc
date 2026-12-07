@@ -67,8 +67,9 @@ take one or the other:
    * - Take results (a row per replicate)
      - Take summaries (a row per design)
    * - `summarize`, `pareto_probability`, `hypervolume_progress`,
-       `robustness`, `exceedance`, `value_of_flexibility`,
-       `target_curves`, `refine`, `confirm`, `plot_means`
+       `robustness`, `strategic_outcomes`, `exceedance`,
+       `value_of_flexibility`, `target_curves`, `refine`, `confirm`,
+       `plot_means`
      - `pareto_front`, `pareto_ranks`, `hypervolume`, `sensitivity`,
        `main_effects`, `plot_designs`
 
@@ -102,7 +103,9 @@ and columns that TAT-C defines are named in snake case:
   `<column> scenarios se`, `<column> scenarios p<percent>`,
   `<column> scenarios std`, and `P(<requirement>) scenarios`.
 * measures of a game between actors (see `Game`): `risk dominance`,
-  `deviation loss <actor>`, and `gain <actor>`.
+  `deviation loss <actor>`, and `gain <actor>`, and the payoffs of strategic
+  outcomes (see `strategic_outcomes`): `<metric> <outcome>` and
+  `feasible <outcome>`.
 * cash flows of a mission (see `CashFlows.metrics`): `npv`, `income
   present`, and `<income> present` of each item of income, beside the costs
   (`cost present` and others).

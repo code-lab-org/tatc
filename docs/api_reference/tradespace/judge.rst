@@ -96,6 +96,9 @@ Games
    :members: actors, influence, risk_dominance, deviation_loss, gain, viability, evaluate
 
 .. autoclass:: tatc.tradespace.Payoffs
+   :members: of
+
+.. autofunction:: tatc.tradespace.strategic_outcomes
 
 .. autoclass:: tatc.tradespace.GameStatistic
    :members: values_of

@@ -52,7 +52,9 @@ import numpy as np
 import pandas as pd
 
 from .criteria import Requirement
+from .space import STATUS_COLUMNS
 from .statistics import Mean, Statistic, _as_statistic, _is_derived
+from .tables import _constant_columns, names
 
 Payoff = float | str | Statistic
 """A payoff: a value, a metric (whose statistic is its mean over the
@@ -60,6 +62,17 @@ replicates of a design), or a statistic of a metric (such as a quantile)."""
 
 OUTCOMES = ("independent", "alone", "defecting", "collaborative")
 """The strategic outcomes of an actor's payoffs (see `Payoffs`)."""
+
+STRATEGIES = ("independent", "collaborative")
+"""The strategies of an actor in a bipolar game."""
+
+_OUTCOME_OF = {
+    ("independent", "independent"): "independent",
+    ("collaborative", "independent"): "alone",
+    ("independent", "collaborative"): "defecting",
+    ("collaborative", "collaborative"): "collaborative",
+}
+"""The outcome of an actor's payoffs by its strategy and its partners'."""
 
 Measure = Literal["risk dominance", "deviation loss", "gain"]
 """A measure of a game (see `GameStatistic`)."""
@@ -114,6 +127,22 @@ class Payoffs:
     def __post_init__(self):
         for outcome in OUTCOMES:
             object.__setattr__(self, outcome, _payoff(getattr(self, outcome), outcome))
+
+    @classmethod
+    def of(cls, metric: str) -> Payoffs:
+        """
+        Gets the payoffs of a metric in each outcome, as columns named
+        `<metric> <outcome>` (such as of `strategic_outcomes`): `<metric>
+        independent`, `<metric> alone`, `<metric> defecting`, and `<metric>
+        collaborative`.
+
+        Args:
+            metric (str): The metric.
+
+        Returns:
+            Payoffs: the payoffs
+        """
+        return cls(*(f"{metric} {outcome}" for outcome in OUTCOMES))
 
 
 def deviation_loss(
@@ -500,3 +529,154 @@ class GameStatistic(Statistic):
         if self.actor is None:
             return f"GameStatistic(..., {self.measure!r})"
         return f"GameStatistic(..., {self.measure!r}, {self.actor!r})"
+
+
+def strategic_outcomes(  # pylint: disable=too-many-locals,too-many-arguments
+    results: pd.DataFrame,
+    metrics: str | Sequence[str],
+    *,
+    strategy: str = "strategy",
+    partners: str = "scenario",
+    labels: Mapping[str, Mapping[Any, str]] | None = None,
+    design_columns: Sequence[str] | None = None,
+) -> pd.DataFrame:
+    """
+    Gets an actor's payoffs in each strategic outcome from the results of a
+    study whose designs include the actor's strategy (a value of the
+    design, such as `Categorical(["independent", "collaborative"])`) and
+    whose scenarios are its partners' strategies (or another column of the
+    results), so that the payoffs of a game are paired by design and
+    replicate (see `Game`)::
+
+        results = Study(space, build, evaluate, scenarios={
+            "independent": {"partner": "independent"},
+            "collaborative": {"partner": "collaborative"},
+        }).run()
+        outcomes = strategic_outcomes(results, "npv")
+        game = Game({"EO": Payoffs.of("npv"), "SATCOM": Payoffs(...)})
+        summary = summarize(outcomes, Criteria({game.risk_dominance(): "min"}))
+
+    The same results measure the robustness of each design and strategy
+    across the scenarios (see `robustness`, which treats the partners'
+    strategy as nature's), and the game its risk dominance (which treats it
+    as the partners' decision).
+
+    Each technical design (the designs of both strategies with the same
+    other values) has a row per replicate (and per scenario, if the
+    partners' strategy is another column): the key of its collaborative
+    design (`design`), the `replicate`, its values, whether any outcome is
+    feasible (`feasible`, as an actor's payoff in an outcome may be another
+    design's, such as its best independent design's), each metric in each
+    outcome (`<metric> <outcome>`, `NaN` if the outcome is infeasible or not
+    evaluated, see `Payoffs.of`), and whether each outcome is feasible
+    (`feasible <outcome>`).
+
+    Args:
+        results (pandas.DataFrame): The results of a study.
+        metrics (str | Sequence[str]): The metrics of the payoffs.
+        strategy (str): The column of the actor's strategy.
+        partners (str): The column of its partners' strategy (by default,
+            the scenario).
+        labels (Mapping[str, Mapping[Any, str]] | None): The strategies of
+            values of the columns (by column, such as `{"scenario":
+            {"SATCOM defects": "independent", ...}}`) that are not named
+            `"independent"` or `"collaborative"`.
+        design_columns (Sequence[str] | None): The columns that identify a
+            technical design (by which the designs of the strategies are
+            paired), or `None` for the columns that are the same in every
+            feasible record of each design and that its infeasible records
+            keep (values of the design, not metrics), but the status columns,
+            the strategies, the metrics, and a `description`.
+
+    Returns:
+        pandas.DataFrame: a row per technical design and replicate
+
+    Raises:
+        ValueError: if the results miss a column, a strategy is not
+            labeled, a technical design lacks a design of either strategy
+            (give `design_columns`, if values that are not of the design
+            differ between them), or an outcome has several records.
+    """
+    metrics = names(metrics)
+    missing = [c for c in (strategy, partners, *metrics) if c not in results.columns]
+    if missing:
+        raise ValueError(f"the results have no columns {missing}")
+    labels = dict(labels or {})
+
+    def strategies(column: str) -> np.ndarray:
+        mapping = dict(labels.get(column, {}))
+        values = results[column].map(lambda value: mapping.get(value, value))
+        unknown = sorted(set(values) - set(STRATEGIES), key=str)
+        if unknown:
+            raise ValueError(
+                f"values of {column!r} that are not strategies: {unknown} (label "
+                + f"them as {list(STRATEGIES)}, see `labels`)"
+            )
+        return values.to_numpy()
+
+    own, others = strategies(strategy), strategies(partners)
+    if design_columns is None:
+        excluded = {*STATUS_COLUMNS, strategy, partners, *metrics, "description"}
+        feasible = results["feasible"].astype(bool).to_numpy()
+        failed = results[~feasible]
+        # values of designs, which infeasible records keep (unlike metrics)
+        design_columns = [
+            column
+            for column in _constant_columns(results[feasible], excluded)
+            if not (
+                failed[column].isna().any() and results[column][feasible].notna().all()
+            )
+        ]
+    design_columns = list(design_columns)
+    if not design_columns:
+        raise ValueError("the technical designs need columns that identify them")
+    if strategy in design_columns or partners in design_columns:
+        raise ValueError("the design columns may not include the strategies")
+    groups = [c for c in ("scenario",) if c in results.columns and c != partners]
+    index = [*design_columns, "replicate", *groups]
+    frame = results.assign(
+        _outcome=[_OUTCOME_OF[a, b] for a, b in zip(own, others)], _own=own
+    )
+    both = frame.groupby(design_columns, dropna=False, sort=False)["_own"].nunique()
+    if (both < 2).any():
+        raise ValueError(
+            f"{int((both < 2).sum())} technical designs lack a design of either "
+            + "strategy: give the `design_columns` that identify them"
+        )
+    parts = []
+    for outcome in OUTCOMES:
+        records = frame[frame["_outcome"] == outcome].set_index(index)
+        if records.index.has_duplicates:
+            raise ValueError(
+                f"the outcome {outcome!r} has several records of a design and "
+                + "replicate: select the records of one group (such as a sensor)"
+            )
+        feasible = records["feasible"].astype(bool)
+        part = records[metrics].where(feasible.to_numpy()[:, None])
+        part.columns = [f"{metric} {outcome}" for metric in metrics]
+        part[f"feasible {outcome}"] = feasible
+        parts.append(part)
+    joined = pd.concat(parts, axis=1)
+    flags = [f"feasible {outcome}" for outcome in OUTCOMES]
+    joined[flags] = joined[flags].fillna(False).astype(bool)
+    joined["feasible"] = joined[flags].any(axis=1)
+    joined = joined.reset_index()
+    collaborative = frame[frame["_own"] == "collaborative"]
+    keys = collaborative.drop_duplicates(design_columns).set_index(design_columns)
+    located = (
+        pd.Index(joined[design_columns[0]])
+        if len(design_columns) == 1
+        else pd.MultiIndex.from_frame(joined[design_columns])
+    )
+    keys = keys["design"].reindex(located)
+    joined.insert(0, "design", keys.to_numpy())
+    columns = [
+        "design",
+        "replicate",
+        *groups,
+        *design_columns,
+        "feasible",
+        *(f"{m} {o}" for o in OUTCOMES for m in metrics),
+        *flags,
+    ]
+    return joined[columns].reset_index(drop=True)
