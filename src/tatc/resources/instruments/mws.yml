@@ -67,7 +67,7 @@ configurations:
       - TAT-C observes all fields of view of a scan at one instant, whereas MWS sweeps them over part of its 2.25 s scan. The product gives one time per scan, which precedes TAT-C's epochs by about 1.1 s (median), so epochs are tested at the coverage grade only.
   beams:
     grade: sample_size
-    description: The 95 fields of view of a scan, with the beam width of each group of channels (23.8 and 31.4 GHz; 50.3 to 57.3 GHz; 89 to 229 GHz), whose footprints and spacing `compute_sample_sizes` gives. Analyze one at a time with its instrument index.
+    description: The 95 fields of view of a scan, each sampled at its own time across the scan, with the beam width of each group of channels (23.8 and 31.4 GHz; 50.3 to 57.3 GHz; 89 to 229 GHz), whose footprints and spacing `compute_sample_sizes` gives. Analyze one at a time with its instrument index.
     platforms: [metop-sga1]
     velocity_frame: earth_fixed
     grouping: alternatives
@@ -80,6 +80,8 @@ configurations:
           cross_track_field_of_view: 99.67305
           along_track_field_of_view: 1.04919
           cross_track_pixels: 95
+          cross_track_pixel_groups: 95
+          pixel_group_interval: 0.01374
           is_rectangular: true
           cross_track_oversampling: 0.617084
           along_track_oversampling: 0.617084
@@ -91,6 +93,14 @@ configurations:
           cross_track_field_of_view: *nominal_spacing
           along_track_field_of_view: *nominal_spacing
           cross_track_pixels: *nominal_spacing
+          cross_track_pixel_groups:
+            kind: derived
+            source: One field of view per group, so that each is sampled at its own time
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_mws.py --fit, the interval at which the fields of view's along-track angles, seen from the spacecraft at their times, do not drift across the scan, scanned from left to right, with their middle 1.100 s after the product's time of a scan (about 0.46 s before the first field of view)
+            platforms: [metop-sga1]
+            period: "2026-11-18"
           is_rectangular:
             kind: derived
             source: Models a scan line as a rectangular view
@@ -116,7 +126,8 @@ configurations:
           along_track_oversampling: 0.110856
         provenance: *beam_provenance
     limitations:
-      - Pixels are projected at the time the product gives for the scan, which precedes TAT-C's epochs by about 1.1 s (median; see the swath), so pixels lie about 7 km along track from where MWS samples them. On 2026-11-18, they lay 7.3 km from the fields of view (median), beyond the gate's 6 km, whereas their sizes agree with the published footprints within 2.2%. No published sampling interval gives the time of each field of view, as AMSU-A's does.
+      - No published sampling interval gives the time of each field of view, as AMSU-A's does, and the product gives one time per scan, about 0.46 s before its first field of view, so the times of the fields of view are fitted from their positions. Fitted with a yaw, the interval trades against it (0.0006 s with a yaw of 0.34 deg on 2026-11-18), which the configuration does not model.
+      - The interval was fitted on 2026-11-18, 17 days before the data held out, as the Data Store holds the product for about 30 days.
 limitations:
-  - The product does not record the satellite's position, so the fit used positions from an element set of 2026-10-17, two days before the data, whose error enters the fitted angles.
-  - The Data Store holds the product for about 30 days, so a test can only use recent days.
+  - The product does not record the satellite's position, so the fits used positions from element sets (of 2026-10-17 for the swath, two days before its data, and of 2026-11-18 for the interval of the fields of view, the day of their data), whose error enters the fitted values.
+  - The Data Store holds the product for about 30 days, so a test can only use recent days. The configurations were tested on 2026-12-05.

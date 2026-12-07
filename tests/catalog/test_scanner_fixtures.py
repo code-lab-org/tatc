@@ -1063,15 +1063,13 @@ class TestIasiNgFixture(_GroupPixelFixture, unittest.TestCase):
 
 class TestMwsFixture(_StepBeamScannerFixture, unittest.TestCase):
     """
-    Regression tests of the MWS entry's configurations, at the period of its scans,
-    whose pixels, projected at the time the product gives a scan, miss the gate.
+    Regression tests of the MWS entry's configurations, at the period of its scans.
     """
 
     entry_id = "mws"
     platform = "metop-sga1"
     sizes_key = "beams"
     size_instrument = "MWS 50.3-57.3 GHz"
-    meets_pixel_gate = False
     footprints = (
         ("MWS 23.8-31.4 GHz", 827, 98.7, 0, 39.6, 39.6),
         ("MWS 23.8-31.4 GHz", 827, 98.7, 49.312, 67.6, 132.6),

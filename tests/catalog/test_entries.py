@@ -343,7 +343,7 @@ EXPECTED_STATUS = {
         "validated",
         {
             "swath": ("validated", None, []),
-            "beams": ("validated", None, []),
+            "beams": ("validated", 31, []),
         },
         [],
     ),
@@ -381,8 +381,15 @@ EXPECTED_STATUS = {
     "mws": (
         "partial",
         {
-            "swath": ("validated", 30, []),
-            "beams": ("partial", None, ["pixel_position_median"]),
+            "swath": ("validated", 47, []),
+            "beams": (
+                "partial",
+                17,
+                [
+                    "fitted values are not tested on data at least 30 days from "
+                    "their fitting data"
+                ],
+            ),
         },
         [],
     ),

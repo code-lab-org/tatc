@@ -3,11 +3,11 @@
   "configurations": {
     "swath": {
       "digest": "ad45bae6831f1e95baa1e950bcb99850cb769541def346c8aa47d6e05375d91d",
-      "standard_version": 7,
-      "tatc_version": "3.6.0",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_mws.py",
       "reference": "MWS Level 1b (EO:EUM:DAT:0892, BUFR), positions of the fields of view",
-      "period": "2026-11-18",
+      "period": "2026-12-05",
       "platforms": [
         "metop-sga1"
       ],
@@ -15,38 +15,38 @@
       "metrics": [
         {
           "name": "pass_recall",
-          "value": 99.9673522690173
+          "value": 99.98401023345059
         },
         {
           "name": "pass_precision",
-          "value": 99.98367346938775
+          "value": 99.96802557953637
         },
         {
           "name": "epoch_p95",
-          "value": 1.7367841370000001
+          "value": 1.7472318459999998
         },
         {
           "name": "swath_width_median",
-          "value": 0.7391879105924163
+          "value": 0.7240026326498482
         },
         {
           "name": "footprint_iou_median",
-          "value": 0.998947929338247
+          "value": 0.9989433101469595
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "passes_found": 100.0,
-        "epoch_p95": 1.6819902477
+        "epoch_p95": 1.805822072
       }
     },
     "beams": {
-      "digest": "6f86d4ef389241756ce4d9281cbd4472b563036273f847f2c4f03b65b4607345",
-      "standard_version": 7,
-      "tatc_version": "3.7.0",
+      "digest": "25c19115c21ed78463e9d48a55eed48799035c01b2b73461561d8bede6be18cf",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_mws.py",
       "reference": "Footprints of the EPS-SG MWS Science Plan; positions of the fields of view of the MWS Level 1b (EO:EUM:DAT:0892, BUFR)",
-      "period": "2026-11-18",
+      "period": "2026-12-05",
       "platforms": [
         "metop-sga1"
       ],
@@ -62,27 +62,27 @@
         },
         {
           "name": "pixel_position_median",
-          "value": 7.325444557587326
+          "value": 0.48402051733618157
         },
         {
           "name": "pixel_position_p95",
-          "value": 11.211064072057994
+          "value": 0.8478732388440763
         },
         {
           "name": "spacing_along_ratio_median",
-          "value": 0.9998913352490355
+          "value": 0.9999023150539832
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9999457290440549
+          "value": 0.9999432354770296
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 7.275049081836256,
-        "spacing_along_ratio_median": 1.0000336290193765,
-        "spacing_cross_ratio_median": 0.9999328196337314
+        "pixel_position_median": 0.49702987338210947,
+        "spacing_along_ratio_median": 0.9996891395553715,
+        "spacing_cross_ratio_median": 0.9999237176968896
       }
     }
   }

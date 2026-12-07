@@ -6,14 +6,17 @@ through public TAT-C methods (see `scanner.py` for the scoring).
 
 The product does not record the satellite's position, so positions come from the
 element set nearest each day, at the times of the scans. The entry's scan angles are
-fitted on one day (run with `--fit`); running on a day at least 30 days from it tests
-the fitted angles on data held out from the fit.
+fitted on one day (run with `--fit`), with the interval between the samples of the
+fields of view and the time from a scan's time to their middle (`MIDDLE_OFFSET`),
+which the product does not give (see `scanner.fit_timing`); running on a day at least
+30 days from it tests the fitted angles on data held out from the fit.
 
 Needs the `validation` extra and a login to the EUMETSAT Data Store
-(`eumdac auth --interactive`):
+(`eumdac auth --interactive`). The swath's angles were fitted on 2026-10-19 and the
+interval of the fields of view on 2026-11-18, and both tested on 2026-12-05:
 
-    python validation/catalog/validate_catalog_mws.py <data directory> 2026-10-19 --fit
-    python validation/catalog/validate_catalog_mws.py <data directory> 2026-11-18
+    python validation/catalog/validate_catalog_mws.py <data directory> 2026-11-18 --fit
+    python validation/catalog/validate_catalog_mws.py <data directory> 2026-12-05
 
 It also validates the entry's sample size configuration (`beams`), following
 `ValidateSampleSizes`: sizes are compared with the footprints published in the
@@ -37,12 +40,16 @@ from skyfield.framelib import itrs
 
 from tatc.constants import timescale
 from tatc.schemas import GeneralPerturbationsOrbit
-from scanner import Reference, Setup, fit, validate_beams, validate_swath
+from scanner import Reference, Setup, fit, fit_timing, validate_beams, validate_swath
 from validation_io import FIXTURES, TO_GEODETIC, download_eumetsat, parse_run
 
 COLLECTION = "EO:EUM:DAT:0892"
 FIELDS_OF_VIEW = 95
 SCAN_PERIOD = 2.254
+# the time (s) from the product's time of a scan to the middle of its fields of view,
+# fitted with their interval (`scanner.fit_timing`, alone, on 2026-11-18): the
+# product's time precedes the first field of view by about 0.46 s
+MIDDLE_OFFSET = 1.100
 # published footprints: instrument, altitude (km), inclination (deg), scan angle
 # (deg), and sizes along and across track (km), from Figure 8 of the EPS-SG MWS
 # Science Plan, which states no altitude or angle: those of the beam widths of the
@@ -161,7 +168,9 @@ def main() -> None:
     if run.fit:
         for frame in ("earth_fixed", "inertial"):
             fit(reference, frame)
+        fit_timing(reference, "earth_fixed")
         return
+    reference.middle_offset = MIDDLE_OFFSET
     if SETUP.beams in run.configurations:
         validate_beams(SETUP, run, reference, orbit, tle)
     if SETUP.swath in run.configurations:

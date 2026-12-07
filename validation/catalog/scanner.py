@@ -241,6 +241,9 @@ class Reference(ScanLattice):
         self.pixels = int(data.get("pixels", self.beams))
         self.line_stride = int(data.get("line_stride", 1))
         self.line = int(data.get("line", 0))
+        # for a product that times only its scans, the time (s) from a scan's time
+        # to the middle of its beams' samples, if known (see `measure_pixels`)
+        self.middle_offset: float | None = None
         self.unit = up(self.lon, self.lat)
         period = np.diff(self.seconds)
         self.is_next_contiguous = period < 1.5 * scan_period
@@ -407,6 +410,82 @@ def fit_yaw(reference: Reference, frame: str) -> None:
             if np.any(band):
                 bands.append(f"{low:+d}..{low + 30:+d}: {np.median(yaw[band]):+.3f}")
         print(f"  {name} yaw by latitude: " + ", ".join(bands))
+
+
+def fit_timing(reference: Reference, frame: str, stride: int = 20) -> None:
+    """
+    Prints the timing of the beams of a product that times only its scans, fitted to
+    their along-track angles seen from the spacecraft at a scan's time: a beam
+    sampled a time after it is seen from there at the angle it has from the
+    spacecraft at its time (a pitch, and a yaw's angle, proportional to the sine of
+    the scan angle), less the time times the rate at which its angle changes as the
+    spacecraft moves. The fit gives the time from a scan's time to the middle of its
+    beams and the interval between consecutive beams (in the product's order), with
+    and without a pitch and a yaw, which the interval and the time can trade against.
+
+    Args:
+        reference (Reference): The product's scans.
+        frame (str): The frame of the along-track direction (`earth_fixed` or
+            `inertial`).
+        stride (int): The stride of the contiguous scans used.
+    """
+    scans = reference.contiguous_scans()[::stride]
+    position = reference.position[scans][:, np.newaxis]
+    velocity = reference.velocity(frame)[scans][:, np.newaxis]
+    earth_fixed = reference.velocity("earth_fixed")[scans][:, np.newaxis]
+    targets = ecef(reference.lon[scans], reference.lat[scans])
+
+    def angles(seconds: float) -> tuple[np.ndarray, np.ndarray]:
+        # the cross-track and along-track angles (deg) of the beams, seen from the
+        # spacecraft a time after each scan's time
+        moved = position + earth_fixed * seconds
+        lon, lat, _ = TO_GEODETIC.transform(*np.moveaxis(moved, -1, 0))
+        zenith = up(np.asarray(lon), np.asarray(lat))
+        motion = velocity
+        if frame == "inertial":
+            motion = velocity + np.cross([0, 0, EARTH_ROTATION], moved - position)
+        along_axis = normalize(
+            motion - np.sum(motion * zenith, axis=-1, keepdims=True) * zenith
+        )
+        left_axis = np.cross(zenith, along_axis)
+        rays = targets - moved
+        down = -np.sum(rays * zenith, axis=-1)
+        return (
+            np.degrees(np.arctan2(np.sum(rays * left_axis, axis=-1), down)),
+            np.degrees(np.arctan(np.sum(rays * along_axis, axis=-1) / down)),
+        )
+
+    cross, along = angles(0)
+    rate = angles(1)[1] - along
+    index = np.broadcast_to(
+        np.arange(reference.beams) - (reference.beams - 1) / 2, along.shape
+    )
+    names = ("pitch (deg)", "yaw's angle (deg)", "middle (s)", "interval (s)")
+    basis = np.stack(
+        [
+            np.ones(along.size),
+            np.sin(np.radians(cross)).ravel(),
+            -rate.ravel(),
+            -(rate * index).ravel(),
+        ],
+        axis=1,
+    )
+    side = "left" if np.median(cross[:, 0]) > 0 else "right"
+    print(f"{frame}: timing of the beams (beam 0 on the {side}):")
+    for columns, label in (
+        ([0, 1, 2, 3], "with a pitch and a yaw"),
+        ([0, 2, 3], "with a pitch"),
+        ([2, 3], "alone"),
+    ):
+        values, *_ = np.linalg.lstsq(basis[:, columns], along.ravel(), rcond=None)
+        residual = along.ravel() - basis[:, columns] @ values
+        print(
+            f"  {label}: "
+            + ", ".join(
+                f"{names[c]} {v:+.5f}" for c, v in zip(columns, values, strict=True)
+            )
+            + f"; residual rms {np.sqrt(np.mean(residual**2)):.4f} deg"
+        )
 
 
 def fit_view(
@@ -657,7 +736,8 @@ def measure_pixels(reference: Reference, satellite, index: int, stride: int, fra
     The pixels of an instrument that samples its pixel groups at their own times
     (see `PointedInstrument.pixel_group_interval`) are projected at those times,
     offset from the middle of the times of their scan's beams, whose seconds the
-    rows give.
+    rows give: that of the beams' times, or, for a product that times only its
+    scans, the scan's time offset by the reference's `middle_offset`.
     """
     scans = np.arange(0, len(reference.time), stride)
     angles = reference.cross_track_angles(frame)[scans]
@@ -666,11 +746,12 @@ def measure_pixels(reference: Reference, satellite, index: int, stride: int, fra
     instrument = satellite.get_instrument(index)
     orbit = satellite.orbit.to_gp_orbit()
     timed = bool(np.any(instrument.get_pixel_group_time_offsets() != 0))
-    seconds = (
-        reference.beam_seconds[scans].mean(axis=1)
-        if timed
-        else reference.seconds[scans]
-    )
+    if not timed:
+        seconds = reference.seconds[scans]
+    elif reference.middle_offset is not None:
+        seconds = reference.seconds[scans] + reference.middle_offset
+    else:
+        seconds = reference.beam_seconds[scans].mean(axis=1)
     rows = []
     for beam in range(reference.beams):
         pixel = np.where(
