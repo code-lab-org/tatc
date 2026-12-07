@@ -73,6 +73,21 @@ class TestPareto(unittest.TestCase):
         flipped = pareto_front(self.frame, {"cost": "max", "value": "max"})
         self.assertEqual(list(flipped[flipped].index), ["e"])
 
+    def test_ties(self):
+        """Of rows with the same objectives, the first alone is efficient if
+        asked, in each group."""
+        front = pareto_front(self.frame, self.objectives, ties="first")
+        self.assertEqual(list(front[front].index), ["a", "b", "c"])
+        reordered = self.frame.loc[list("fedcba")]
+        front = pareto_front(reordered, self.objectives, ties="first")
+        self.assertEqual(list(front[front].index), ["f", "c", "b"])
+        grouped = Criteria(self.objectives, by="sensor")
+        frame = self.frame.assign(sensor=list("xxxxxy"))
+        front = pareto_front(frame, grouped, ties="first")
+        self.assertEqual(list(front[front].index), ["a", "b", "c", "f"])
+        with self.assertRaises(ValueError):
+            pareto_front(self.frame, self.objectives, ties="last")
+
     def test_ranks(self):
         """Ranks peel successive fronts."""
         ranks = pareto_ranks(self.frame, self.objectives)

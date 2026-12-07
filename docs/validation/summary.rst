@@ -514,7 +514,8 @@ or added before the results above, including:
   of multibeam communications satellites, the risk dominance and viability
   of games between actors, exact searches of staged deployment paths,
   command uplinks before tasked observations, production in lots with
-  cumulative-average learning, ground segment costs and leases, and
-  cost-estimating relationships of a study's own, which the trade studies of
+  cumulative-average learning, ground segment costs and leases,
+  cost-estimating relationships of a study's own, and summaries of contacts
+  by station, which the trade studies of
   `ValidateStagedDeploymentMLSD` and `ValidateRiskDominanceFSS` had written
   themselves.

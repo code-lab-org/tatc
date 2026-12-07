@@ -54,6 +54,7 @@ from .latency_sampling import (
     compute_latencies,
     grid_latencies,
     reduce_latencies,
+    summarize_contacts,
 )
 from .link_sampling import (
     compute_link_rates,
@@ -189,6 +190,7 @@ __all__ = [
     "grid_latencies",
     "grid_observations",
     "reduce_latencies",
+    "summarize_contacts",
     "reduce_observations",
     "sample_field",
     "sample_profiles",
