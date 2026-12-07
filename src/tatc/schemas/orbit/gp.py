@@ -25,7 +25,7 @@ from ... import config, constants, utils
 from ..._warnings import warn
 from ...utils.cache import get_cached
 from ...utils.computation import TimeRequest, _run
-from ...utils.earth_orientation import _interpolate_nutation
+from ...utils.earth_orientation import _interpolate_earth_orientation
 from ...utils.geometry import _get_point_coordinates
 from ...utils.propagation import _find_events, _RepeatTrack
 from ...utils.time import _index_time, _to_time
@@ -868,8 +868,9 @@ class GeneralPerturbationsOrbit(BaseModel):
         Returns:
             skyfield.positionlib.Geocentric: the orbit track position/velocity
         """
-        # interpolate the costly nutation angles (see _interpolate_nutation)
-        _interpolate_nutation(t)
+        # interpolate the costly Earth orientation (see
+        # _interpolate_earth_orientation)
+        _interpolate_earth_orientation(t)
         first, last = self._get_repeat_tracks()
         # the source of each time: the element's index, or a repeat track
         sources = np.asarray(self.get_element_index(t))

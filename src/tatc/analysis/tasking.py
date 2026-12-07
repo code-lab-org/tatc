@@ -550,17 +550,20 @@ def schedule_tasks(
     period_start = pd.Timestamp(start).tz_convert("UTC")
     timelines: dict[str, list[_Image]] = {name: [] for name in by_name}
     pointings: dict[int, _Pointing] = {}
+    # each opportunity's fields (by label), read as attributes of a record
+    # rather than of a pandas row, which is far slower in the loops below
+    records = dict(zip(opportunities.index, opportunities.itertuples(index=False)))
 
     def pointing_of(index: int) -> _Pointing:
         if index not in pointings:
-            row = opportunities.loc[index]
-            satellite = by_name[row["satellite"]]
+            record = records[index]
+            satellite = by_name[record.satellite]
             pointings[index] = _Pointing(
                 satellite,
                 satellite.instruments[imagers[satellite.name]],
-                row["geometry"],
-                row["start"],
-                row["end"],
+                record.geometry,
+                record.start,
+                record.end,
                 pointing_step,
             )
         return pointings[index]
@@ -573,10 +576,10 @@ def schedule_tasks(
         # can image it before it starts)
         best: tuple[Any, int, pd.Timestamp] | None = None
         for index in by_request.get(request, []):
-            opportunity = opportunities.loc[index]
-            if best is not None and opportunity["start"] >= best[2]:
+            opportunity = records[index]
+            if best is not None and opportunity.start >= best[2]:
                 break
-            name = opportunity["satellite"]
+            name = opportunity.satellite
             fitted = _fit(
                 timelines[name],
                 opportunity,
@@ -591,7 +594,7 @@ def schedule_tasks(
         if best is None:
             continue
         index, position, time = best
-        name = opportunities.loc[index, "satellite"]
+        name = records[index].satellite
         pointing = pointing_of(index)
         finish = time + pd.Timedelta(dwell)
         timelines[name].insert(

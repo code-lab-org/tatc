@@ -753,7 +753,12 @@ def _get_swaths(
             single = (shapely.get_type_id(pairs) == 3) & (
                 bounds[:, 2] - bounds[:, 0] < 180
             )
-            parts.append(shapely.convex_hull(pairs[single]))
+            # a footprint within the convex hull of a pair is left out, as
+            # the union of fewer polygons is faster
+            within = np.zeros(len(period_views), dtype=bool)
+            within[:-1] |= single
+            within[1:] |= single
+            parts = [period_views[~within], shapely.convex_hull(pairs[single])]
         swaths.append(
             _get_polygons(
                 shapely.intersection(shapely.union_all(np.concatenate(parts)), region)

@@ -1,5 +1,17 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Changed:
+ - The numerical functions of `tatc.utils.orbital`, `observation`, `radar`, and `atmosphere` are numpy expressions rather than numba-compiled functions: they also take arrays (broadcast together, returning arrays), and need no compilation or cache on their first call. They still convert integer inputs to floats. `tatc.utils.surface.compute_number_samples` is no longer compiled. So that their results do not depend on the rounding of numpy's math functions (which differs between versions), `mean_anomaly_to_true_anomaly` and `true_anomaly_to_mean_anomaly` return the anomaly itself for a circular orbit, and `compute_radar_slant_range` computes its discriminant without cancellation (a target at the station's height is at exactly zero range).
+ - `collect_region_observations` finds the nearest points of a region's boundary (a numba-compiled function, the only one left) in parallel threads, as many as processors unless `NUMBA_NUM_THREADS` sets fewer. Importing tatc no longer imports numba (about 0.4 s); it is imported when that function is first needed.
+ - `collect_ground_pixels` and `collect_footprints` with `pixels` are about 4 times faster for many pixels, creating the points of `PointedInstrument.compute_footprint_pixel_array` together rather than one at a time.
+ - `collect_observations` is about 25% faster (before the interpolation of Earth's orientation below), building its observations' times and assembling the periods of the parts of its windows together rather than one at a time, and screening its windows by a matrix product, then exactly for only the candidates it finds.
+ - `schedule_tasks` is about 15% faster, reading its opportunities as records rather than pandas rows.
+ - `collect_region_observations` builds each swath from the convex hulls of consecutive footprints, leaving out the footprints they contain, which is about 20% faster overall (the swaths are the same, to within rounding of their vertices).
+ - `find_coincident_observations` and `aggregate_observations` are about 2 to 4 times faster, joining the names of each result's platforms and instruments together rather than one group at a time.
+ - Orbit propagation interpolates the apparent sidereal time and precession-nutation matrix (Earth's orientation), as well as the nutation angles, from the cached table of the `nutation_interpolation_minutes` runtime configuration, computing only the mean sidereal time for every time: `collect_observations` is about 25% faster and `collect_ro_observations` and `collect_space_observations` about 15%, with results changed by about a microarcsecond (times by at most a fraction of a microsecond). Setting the configuration to None still computes them for every time.
+
 ## 3.9.2
 
 Added pixel groups sampled at their own times across a scan, applied to the catalog's cross-track scanners (CrIS, IASI, IASI-NG, ATMS, AMSU-A, AIRS, MHS, MWS, CERES, TROPICS, VIIRS, MODIS, DPR, TRMM PR, and VIRS), and fixed the solution of Kepler's equation for eccentric orbits, the J2 rates, and the terrain tiles across the antimeridian.

@@ -719,28 +719,14 @@ def _get_instruments(frame: pd.DataFrame) -> np.ndarray:
     return np.full(len(frame), None, dtype=object)
 
 
-def _join_names(names: pd.Series) -> str | None:
-    """
-    Joins the names of the contributors to a combined result (such as the
-    platforms of a coincident observation), comma-separated, omitting missing
-    names (as of the platforms of another kind).
-
-    Args:
-        names (pandas.Series): The names.
-
-    Returns:
-        str | None: the joined names, or `None` if all are missing
-    """
-    present = names.dropna()
-    return ", ".join(present) if len(present) > 0 else None
-
-
 def _aggregate_names(
     grouped: pd.core.groupby.DataFrameGroupBy, column: str
 ) -> pd.Series:
     """
-    Joins the names in a column of each group of a result (see
-    `_join_names`), quickly if no name is missing.
+    Joins the names in a column of each group of a result (such as the
+    platforms of each coincident observation), comma-separated, omitting
+    missing names (as of the platforms of another kind), or `None` if all are
+    missing. Sorts the names by group once rather than slicing each group.
 
     Args:
         grouped (pandas.core.groupby.DataFrameGroupBy): The grouped result.
@@ -750,9 +736,21 @@ def _aggregate_names(
         pandas.Series: the joined names of each group
     """
     names = grouped[column]
-    if names.obj.notna().all():
-        return names.agg(", ".join)
-    return names.agg(_join_names)
+    group = names.ngroup().to_numpy()
+    present = names.obj.notna().to_numpy() & (group >= 0)
+    # the present names in order of their group, then of their rows
+    order = np.argsort(group[present], kind="stable")
+    values = names.obj.to_numpy(dtype=object)[present][order]
+    bounds = np.searchsorted(group[present][order], np.arange(1, names.ngroups))
+    # (one part, which is dropped, if there are no groups)
+    joined = [", ".join(v) if len(v) > 0 else None for v in np.split(values, bounds)]
+    return pd.Series(
+        joined[: names.ngroups],
+        index=names.size().index,
+        name=column,
+        # as the column's, if there are no groups
+        dtype=names.obj.dtype if names.ngroups == 0 else None,
+    )
 
 
 def _dissolve_footprints(

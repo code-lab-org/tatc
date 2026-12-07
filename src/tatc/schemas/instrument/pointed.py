@@ -11,9 +11,10 @@ from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
+import shapely
 from pydantic import Field, ValidationInfo, field_validator
 from shapely import MultiPolygon, Polygon
-from shapely.geometry import MultiPoint, Point
+from shapely.geometry import MultiPoint
 from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
@@ -1054,24 +1055,22 @@ class PointedInstrument(Instrument):
             for i in range(self.cross_track_pixels)
             for j in range(self.along_track_pixels)
         ]
-        # coordinates of each pixel, with shape (N,) for one or more times
-        coordinates = [
-            (
-                np.atleast_1d(point.longitude.degrees),
-                np.atleast_1d(point.latitude.degrees),
-                np.atleast_1d(point.elevation.m),
-            )
-            for point in points
-        ]
-        return [
-            MultiPoint(
-                [
-                    Point(longitude[i], latitude[i], elevation[i])
-                    for longitude, latitude, elevation in coordinates
-                ]
-            )
-            for i in range(np.size(orbit_track.t.tt))  # type: ignore
-        ]
+        # coordinates of each pixel at each time, with shape (times, pixels, 3)
+        coordinates = np.stack(
+            [
+                np.stack(
+                    [
+                        np.atleast_1d(point.longitude.degrees),
+                        np.atleast_1d(point.latitude.degrees),
+                        np.atleast_1d(point.elevation.m),
+                    ],
+                    axis=-1,
+                )
+                for point in points
+            ],
+            axis=1,
+        )
+        return list(shapely.multipoints(coordinates))
 
     def compute_pixel_footprints(
         self,
