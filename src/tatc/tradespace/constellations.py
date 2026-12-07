@@ -425,7 +425,7 @@ def soc_space(
     footprints (of a swath width, in meters) cover the Earth continuously at
     an inclination (degrees), in a Walker delta pattern for inclined orbits
     or the polar pattern for near-polar ones (`polar`, by default chosen by
-    the inclination), with a margin of overlap (`packing_distance`, 1 for
+    the inclination and footprints), with a margin of overlap (`packing_distance`, 1 for
     none). Each is a node of a design space (such as a design variable, or a
     value derived from the instrument, as the swath width of the sensor of a
     design) or a value.
@@ -454,7 +454,7 @@ def soc_space(
             orbits), in (0, 1]: less than 1 for a margin of overlap.
         polar (Any): `True` for the polar pattern, `False` for the Walker
             delta pattern, or `None` for the polar pattern of near-polar
-            orbits.
+            orbits whose footprints can cover its seam.
         altitude (Any): The altitude, or `None` for that of the design space
             outside the fragment.
         phase_fraction (Any): The phase of the lead satellite, as a fraction

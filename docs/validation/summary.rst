@@ -53,7 +53,9 @@ Orbits and Propagation
        held within 0.004 deg over 30 days (:doc:`orbits/ValidateOrbitGeneration`)
    * - Streets of coverage (`SOCConstellation`)
      - Iridium
-     - Reproduces Iridium's 6 planes of 11 satellites and its continuous coverage (:doc:`orbits/ValidateConstellationIridium`)
+     - Classical theory reproduces Iridium's 6 planes of 11 satellites; the polar pattern, designed for the footprint over
+       the equator, gives 6 planes of 12, which cover continuously (Iridium: 96% of points continuously, gaps of at most
+       15 s) (:doc:`orbits/ValidateConstellationIridium`)
 
 Instruments and Pointing
 ========================
@@ -398,6 +400,13 @@ numerical error in TAT-C:
   (and later blocks' developments) in production at the end; the two differ by
   2 to 7% of the cost of a constellation over 30 years, unevenly between
   alternatives.
+* **Near-polar streets of coverage.** The seam of near-polar planes opens by
+  at least twice their inclination's difference from 90 deg, so that
+  `SOCConstellation` chooses its polar pattern only where the footprints can
+  cover it (not for 3.5 deg footprints at 97.6 deg). It designs for the
+  footprints over the equator, where a circular orbit is lowest above the
+  ellipsoid: designs for the footprints at the mean radius (such as Iridium's)
+  leave gaps of seconds there.
 * **Navigation constellations.** Model the operational satellites (those with
   healthy broadcast ephemerides); public TLE groups include others, which make
   DOP 4 to 16% optimistic.
@@ -433,11 +442,14 @@ or added before the results above, including:
 * maintained orbits, declared repeat cycles, and element set switch alignment;
 * sun-synchronous ascending nodes (from the apparent Sun to sidereal time),
   train spacing, Molniya and Tundra periods and inclinations, and the polar
-  streets-of-coverage pattern;
+  streets-of-coverage pattern (and its seam and phasing at near-polar
+  inclinations, and its footprints over the equator);
 * refined access periods (rise and set times to a millisecond, grazing passes,
   and fields of regard on the ellipsoid);
 * `split_polygon` for regions around the poles, `grid_observations` for points
   with a single sample, and the direction of grazing occultations;
 * minimum and maximum target solar elevations, instantaneous coincidences,
   closest approaches, the `during_contact` option of `compute_latencies`, and a
-  clock per navigation system in `compute_dop`.
+  clock per navigation system in `compute_dop`;
+* worker processes of parallel studies apart from those of `joblib.Parallel`,
+  which failed after a parallel `Study`.

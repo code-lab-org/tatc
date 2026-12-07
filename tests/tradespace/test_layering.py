@@ -21,6 +21,7 @@ GENERAL = {
     "confirmation",
     "criteria",
     "dominance",
+    "executors",
     "fingerprint",
     "hashing",
     "memory",

@@ -18,6 +18,7 @@ import pandas as pd
 from pydantic import ValidationError
 
 from .alerts import _warn
+from .executors import _get_executor
 from .fingerprint import _find_stale, _fingerprint_of, get_definition, warn_stale
 from .fingerprint import describe as describe_value
 from .hashing import canonical, digest
@@ -41,43 +42,6 @@ _UNSTORED = "_unstored"
 """A key of the records of evaluations that are not stored: those that failed
 (with `errors="record"`) and designs that failed validation, which may be
 mistakes in a study's functions that its fingerprint cannot see."""
-
-
-_WORKER_TIMEOUT = 120
-"""The seconds that an idle worker process waits for evaluations before it
-exits: long enough to outlast the pauses of a study between its runs (such
-as the bootstrap of each round of `refine`), which would otherwise start new
-workers (with a warning of loky's, if evaluations arrive as a worker exits)."""
-
-
-def _get_executor(n_jobs: int) -> Executor:
-    """
-    Gets a reusable executor of `n_jobs` worker processes (from joblib's
-    loky, which serializes functions defined in notebooks and lambdas).
-    """
-    try:
-        # pylint: disable=import-outside-toplevel
-        from joblib.externals.loky import get_reusable_executor
-    except ImportError as error:
-        raise ImportError(
-            "parallel trade studies require joblib (pip install joblib), "
-            + "or pass an executor"
-        ) from error
-    # one thread per worker for the numerical libraries, whose thread pools
-    # (one thread per processor in each worker) otherwise exhaust memory
-    threads = {
-        name: "1"
-        for name in (
-            "OMP_NUM_THREADS",
-            "OPENBLAS_NUM_THREADS",
-            "MKL_NUM_THREADS",
-            "NUMEXPR_NUM_THREADS",
-            "NUMBA_NUM_THREADS",
-        )
-    }
-    return get_reusable_executor(
-        max_workers=n_jobs, env=threads, timeout=_WORKER_TIMEOUT
-    )
 
 
 class Study:
