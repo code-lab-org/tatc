@@ -405,3 +405,70 @@ class TestLocalIncidenceAngle(unittest.TestCase):
         self.assertIsInstance(angles, np.ndarray)
         np.testing.assert_allclose(angles, [30, 50, 30])
         self.assertIsInstance(compute_local_incidence_angle(40, 270), float)
+
+
+class TestCoverageGeometry(unittest.TestCase):
+    """
+    Unit tests for the geometry of a satellite's coverage at an elevation angle.
+    """
+
+    def test_triangle(self):
+        """
+        Test that the nadir angle, Earth central angle, and slant range close
+        the triangle of the Earth's center, the satellite, and the point (by the
+        law of sines and the law of cosines).
+        """
+        from tatc.utils import (  # pylint: disable=import-outside-toplevel
+            compute_earth_central_angle,
+            compute_nadir_angle,
+            compute_slant_range,
+        )
+
+        for altitude, angle in [(400e3, 40), (520e3, 50), (1150e3, 37.8), (35786e3, 5)]:
+            eta = compute_nadir_angle(altitude, angle)
+            central = compute_earth_central_angle(altitude, angle)
+            distance = compute_slant_range(altitude, angle)
+            orbit = EARTH_MEAN_RADIUS + altitude
+            # the angles of the triangle sum to 180 degrees
+            self.assertAlmostEqual(eta + central + (90 + angle), 180)
+            # the law of sines and the law of cosines
+            self.assertAlmostEqual(
+                distance / np.sin(np.radians(central)),
+                orbit / np.sin(np.radians(90 + angle)),
+                delta=1e-6 * orbit,
+            )
+            self.assertAlmostEqual(
+                distance**2,
+                EARTH_MEAN_RADIUS**2
+                + orbit**2
+                - 2 * EARTH_MEAN_RADIUS * orbit * np.cos(np.radians(central)),
+                delta=1e-6 * distance**2,
+            )
+            # half the field of regard
+            self.assertAlmostEqual(2 * eta, compute_field_of_regard(altitude, angle))
+        # at zenith, the range is the altitude
+        self.assertAlmostEqual(compute_slant_range(700e3, 90), 700e3)
+        np.testing.assert_allclose(
+            compute_slant_range(np.array([400e3, 700e3]), 90), [400e3, 700e3]
+        )
+
+    def test_area_and_min_altitude(self):
+        """
+        Test that the coverage area is the spherical cap of the central angle,
+        and that the least altitude inverts the central angle (a street of 80
+        satellites a plane at 40 deg from 222 km).
+        """
+        from tatc.utils import (  # pylint: disable=import-outside-toplevel
+            compute_coverage_area,
+            compute_earth_central_angle,
+            compute_min_altitude,
+        )
+
+        central = np.radians(compute_earth_central_angle(780e3, 8.2))
+        cap = 2 * np.pi * EARTH_MEAN_RADIUS**2 * (1 - np.cos(central))
+        self.assertAlmostEqual(compute_coverage_area(780e3, 8.2), cap, delta=1)
+        altitude = compute_min_altitude(180 / 80, 40)
+        self.assertAlmostEqual(compute_earth_central_angle(altitude, 40), 180 / 80)
+        self.assertAlmostEqual(altitude / 1e3, 222.3, places=1)
+        with self.assertRaises(ValueError):
+            compute_min_altitude(60, 40)

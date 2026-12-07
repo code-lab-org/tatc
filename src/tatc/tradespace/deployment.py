@@ -57,6 +57,7 @@ from .events import (
 )
 from .failures import FailureModel, RestorationPolicy
 from .mission import Capability, Decision, MissionHistory, Phase
+from .processes import Threshold
 from .simulation import Sampling, _check_sampling, _Sampler, _Simulation
 from .values import Values
 
@@ -88,7 +89,13 @@ class Stage:
     as a mission that does not know such values measures them: for example,
     `Stage([1], 1.0, lambda decision: decision.capability["accurate"] <
     50)`, which deploys the plane if the satellites operating then sample
-    fewer than half the points accurately.
+    fewer than half the points accurately. A rule may also read an
+    uncertain process in time (see `Uncertain.process`), such as the demand
+    for a service: a `Threshold` of it (`Stage([1], DECISIONS,
+    Threshold(design.demand, ">", capacity))`), whose stages are decided in
+    every scenario of the process at once (see
+    `Deployment.planned_scenarios`), or a function that reads it
+    (`Decision.value`), simulated one scenario at a time.
 
     Args:
         planes (Sequence[int] | int): The planes of the stage (their indices,
@@ -177,6 +184,9 @@ class Deployment:
     _planned: MissionHistory | None = field(
         default=None, init=False, repr=False, compare=False
     )
+    _scenarios: dict = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     @property
     def begin(self) -> float:
@@ -216,6 +226,8 @@ class Deployment:
         self,
         model: FailureModel | None = None,
         seed: int | Sequence[int] | None = None,
+        *,
+        scenario: int | None = None,
     ) -> MissionHistory:
         """
         Simulates the mission: the deployment, with the failures of its
@@ -245,16 +257,132 @@ class Deployment:
         until it fails (and is then restored, by a policy that restores
         failures).
 
+        The rules of stages that read uncertain processes in time (see
+        `Threshold` and `Decision.value`) read them in a `scenario` (see
+        `planned_scenarios` for every scenario at once).
+
         Args:
             model (FailureModel | None): The failures, or `None` for none.
             seed (int | Sequence[int] | None): The seed of the replicate (or
                 a sequence of integers, such as the seed and the index of a
                 history, see `simulate_many`), or `None` for no failures.
+            scenario (int | None): The scenario of the processes that the
+                rules of stages read, or `None` for the only one.
 
         Returns:
             MissionHistory: the history of the mission
         """
-        return _Simulation(self, model or FailureModel(), seed).run()
+        return _Simulation(self, model or FailureModel(), seed, scenario=scenario).run()
+
+    def scenario_count(self) -> int:
+        """
+        Gets the number of scenarios of the uncertain processes that the
+        rules of the stages read as thresholds (see `Threshold`), 1 without
+        them.
+
+        Returns:
+            int: the number of scenarios
+
+        Raises:
+            ValueError: if the thresholds read paths of different numbers of
+                scenarios.
+        """
+        counts = {
+            stage.rule.paths.count
+            for stage in self.stages
+            if isinstance(stage.rule, Threshold)
+        }
+        if len(counts) > 1:
+            raise ValueError(
+                f"the rules of the stages read paths of {sorted(counts)} scenarios"
+            )
+        return counts.pop() if counts else 1
+
+    def decisions(self, scenarios: int | None = None) -> np.ndarray:
+        """
+        Gets the time at which each stage is deployed in each scenario
+        without failures (as `MissionHistory.decided`, years from the start
+        of development, `NaN` if it is not): of stages without rules (at
+        their first time) or with thresholds of processes (see `Threshold`),
+        for every scenario at once, as the first of their decisions before
+        the end of the mission at which the threshold holds; and otherwise
+        by simulating each scenario (see `simulate`), as rules that read the
+        history or capability of the mission need.
+
+        Args:
+            scenarios (int | None): The number of scenarios, or `None` for
+                those of the thresholds (see `scenario_count`).
+
+        Returns:
+            numpy.ndarray: a row per scenario and a column per stage
+        """
+        count = self.scenario_count() if scenarios is None else int(scenarios)
+        if count < 1:
+            raise ValueError("decisions need at least one scenario")
+        decided = np.full((count, len(self.stages)), np.nan)
+        if not all(
+            stage.rule is None or isinstance(stage.rule, Threshold)
+            for stage in self.stages
+        ):
+            for k in range(count):
+                history = self.simulate(scenario=k)
+                decided[k] = [np.nan if t is None else t for t in history.decided]
+            return decided
+        begin, end = self.begin, self.end
+        for index, stage in enumerate(self.stages):
+            # the times of the decisions, as the simulation dates them
+            times = np.array([begin + time for time in stage.times])
+            times = times[times < end]
+            if len(times) == 0:
+                continue
+            if stage.rule is None:
+                decided[:, index] = times[0]
+                continue
+            found = stage.rule.decide(times - begin)
+            decided[:, index] = np.where(
+                found >= 0, times[np.maximum(found, 0)], np.nan
+            )
+        return decided
+
+    def planned_scenarios(self, scenarios: int | None = None) -> list[MissionHistory]:
+        """
+        Gets the history of the mission without failures in each scenario of
+        the uncertain processes that the rules of its stages read (see
+        `Threshold` and `decisions`), such as the demand that decides when
+        each stage of a staged deployment is deployed. Scenarios whose stages
+        are deployed at the same times share one history (the same object),
+        simulated once with these decisions, so that many scenarios (such as
+        10,000 paths of demand) cost as many simulations as the different
+        decisions they make; their costs (see `CostModel.estimate`) and
+        income (see `Economics.scenarios`) are then estimated once. The
+        histories are kept for the next call (of the same scenarios).
+
+        Args:
+            scenarios (int | None): The number of scenarios, or `None` for
+                those of the thresholds (see `scenario_count`).
+
+        Returns:
+            list[MissionHistory]: the history of each scenario
+        """
+        count = self.scenario_count() if scenarios is None else int(scenarios)
+        if count in self._scenarios:
+            return list(self._scenarios[count])
+        decided = self.decisions(count)
+        rows, inverse = np.unique(
+            np.nan_to_num(decided, nan=-np.inf), axis=0, return_inverse=True
+        )
+        histories = [
+            _Simulation(
+                self,
+                FailureModel(),
+                None,
+                fixed=[None if np.isinf(t) else float(t) for t in row],
+            ).run()
+            for row in rows
+        ]
+        planned = [histories[k] for k in np.asarray(inverse).ravel()]
+        self._scenarios = {count: planned}  # (the last, for its cash flows)
+        return list(planned)
 
     def planned(self) -> MissionHistory:
         """

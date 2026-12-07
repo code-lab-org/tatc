@@ -26,6 +26,7 @@ import pandas as pd
 from ..schemas.resources import SpacecraftResources
 from ..schemas.space import Satellite
 from ..sizing import OrbitError, SizedSpacecraft, SpacecraftSizing, size_spacecraft
+from .cashflows import Economics, Income
 from .cost import CostModel
 from .criteria import Requirement
 from .deployment import DeploymentSchedule, Stage, get_satellite_kinds
@@ -255,6 +256,12 @@ class MissionPlan:
         sizing (SpacecraftSizing | Reference | None): The assumptions by
             which to size the satellites (see `tatc.sizing.SpacecraftSizing`),
             or `None` not to size them.
+        income (Sequence[Revenue | Payment] | Reference): The income of the
+            mission (see `Economics`), such as revenue from the capability
+            of the satellites operating in each period (see
+            `Periods.metric`), whose net present value the evaluations
+            record (see `CashFlows.metrics`), with the costs, or a function
+            of the design that gives it (such as a fee of the design).
     """
 
     schedule: DeploymentSchedule | Reference
@@ -267,6 +274,7 @@ class MissionPlan:
     masses: float | Mapping[Any, float] | Reference | None = None
     scores: Reference | None = None
     sizing: SpacecraftSizing | Reference | None = None
+    income: Sequence[Income] | Reference = ()
 
     def _references(self) -> list[tuple[str, Any]]:
         """
@@ -282,6 +290,7 @@ class MissionPlan:
             ("MissionPlan stages", self.stages),
             ("MissionPlan scores", self.scores),
             ("MissionPlan sizing", self.sizing),
+            ("MissionPlan income", self.income),
         ]
         for name, value in (("growth", self.growth), ("masses", self.masses)):
             references.append((f"MissionPlan {name}", value))
@@ -474,14 +483,17 @@ class MissionPlan:
             stages=tuple(stages or ()),
             capability=capability,
         )
+        cost_model = self._cost_model_of(design)
+        income = tuple(_resolve(design, self.income, (list, tuple)) or ())
         return Mission(
             design,
             deployment,
-            self._cost_model_of(design),
+            cost_model,
             self._growth_of(design),
             failures,
             None if requirements is None else tuple(requirements),
             sizing.columns,
+            Economics(cost_model, income),
         )
 
 
@@ -608,6 +620,11 @@ class Failures:
             cost_model=mission.cost_model,
             growth=mission.growth,
             requirements=mission.requirements or (),
+            economics=(
+                mission.economics
+                if mission.economics is not None and mission.economics.income
+                else None
+            ),
         )
 
     def _summarize(self, mission: Mission) -> dict[str, float]:

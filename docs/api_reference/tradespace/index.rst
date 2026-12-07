@@ -67,7 +67,8 @@ take one or the other:
    * - Take results (a row per replicate)
      - Take summaries (a row per design)
    * - `summarize`, `pareto_probability`, `hypervolume_progress`,
-       `robustness`, `exceedance`, `refine`, `confirm`, `plot_means`
+       `robustness`, `exceedance`, `value_of_flexibility`,
+       `target_curves`, `refine`, `confirm`, `plot_means`
      - `pareto_front`, `pareto_ranks`, `hypervolume`, `sensitivity`,
        `main_effects`, `plot_designs`
 
@@ -96,7 +97,13 @@ and columns that TAT-C defines are named in snake case:
   `ObservationStudy`): `<metric> mission` (the mean over the phases of the
   mission), `<metric> time` (when the phases first meet a requirement), and,
   over the histories of its failures, `<column> histories p<percent>`,
-  `<column> histories std`, and `P(<requirement>) histories`.
+  `<column> histories std`, and `P(<requirement>) histories`, and over the
+  scenarios of uncertain processes (see `Economics.scenarios`),
+  `<column> scenarios se`, `<column> scenarios p<percent>`,
+  `<column> scenarios std`, and `P(<requirement>) scenarios`.
+* cash flows of a mission (see `CashFlows.metrics`): `npv`, `income
+  present`, and `<income> present` of each item of income, beside the costs
+  (`cost present` and others).
 * columns of judgments: `violation`, `meets_requirements`, `pareto`,
   `pareto_rank`, `pareto_probability`, `requirements_probability`,
   `pareto_trace`, `max_regret`, and the `<scenario> regret` of each scenario.

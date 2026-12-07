@@ -326,6 +326,161 @@ AllReceivers = Annotated[Receiver, Field(discriminator="type")]
 """Receivers of a ground station or relay (only radio ones for now)."""
 
 
+class MultibeamPayload(BaseModel):
+    """
+    The user payload of a communications satellite (such as of a broadband
+    constellation): spot beams that serve the cells of its footprint, each
+    with a share of the spectrum by a frequency reuse, divided into carriers
+    that share the payload's power, whose rate at the edge of coverage
+    follows from a link budget to a user terminal (see
+    `tatc.analysis.compute_satellite_capacity`). Coarse, for concept
+    studies: interference between beams and the scheduling of users are not
+    modeled (beyond the reuse and the efficiency of framing).
+
+    The gain of each beam is given (`beam_gain`), or that of a parabolic
+    antenna (`antenna_diameter`), or that of beams that share a part of the
+    field of regard (`coverage_share`: the share of the solid angle of the
+    field of regard that the beams cover together, each the same part).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["multibeam"] = Field("multibeam", description="The type of payload.")
+    band: Band = Field(..., description="The frequency band.", examples=["Ka"])
+    frequency: float | None = Field(
+        None,
+        gt=0,
+        description="The carrier frequency (hertz), or `None` for the nominal "
+        + "frequency of the band.",
+        examples=[20e9],
+    )
+    power: float = Field(
+        ...,
+        gt=0,
+        description="The radio frequency power (watts) shared by the carriers "
+        + "of the beams.",
+        examples=[200],
+    )
+    beams: PositiveInt = Field(
+        ...,
+        description="The most beams formed at once (such as by a phased array).",
+        examples=[16],
+    )
+    bandwidth: float = Field(
+        ...,
+        gt=0,
+        description="The spectrum (hertz) of the user links.",
+        examples=[2e9],
+    )
+    reuse: PositiveInt = Field(
+        1,
+        description="The frequency reuse factor: the number of parts (colors) of "
+        + "the spectrum, of which each beam uses one.",
+        examples=[4],
+    )
+    carrier_bandwidth: float = Field(
+        ...,
+        gt=0,
+        description="The bandwidth (hertz) occupied by a carrier.",
+        examples=[250e6],
+    )
+    guard_bandwidth: float = Field(
+        0,
+        ge=0,
+        description="The guard band (hertz) between carriers.",
+    )
+    beam_gain: float | None = Field(
+        None,
+        description="The gain (dBi) of each beam, if given.",
+        examples=[35],
+    )
+    antenna_diameter: float | None = Field(
+        None,
+        gt=0,
+        description="The diameter (meters) of a parabolic antenna of each beam, "
+        + "if given rather than its gain.",
+    )
+    coverage_share: float | None = Field(
+        None,
+        gt=0,
+        le=1,
+        description="The share of the solid angle of the field of regard that "
+        + "the beams cover together, if given rather than their gain.",
+        examples=[0.1],
+    )
+    antenna_efficiency: float = Field(
+        0.55,
+        gt=0,
+        le=1,
+        description="The aperture efficiency of the beams.",
+    )
+    losses: float = Field(
+        0,
+        ge=0,
+        description="The losses (dB) of the links not counted in the gain or "
+        + "the terminal's G/T, such as output backoff and line losses.",
+    )
+    margin: float = Field(
+        3,
+        ge=0,
+        description="The margin (dB) that the links must keep above the energy "
+        + "per bit to noise density of their mode.",
+    )
+    modes: list[LinkMode] = Field(
+        [],
+        description="The modulations and codes of the carriers (the fastest "
+        + "that closes is used).",
+    )
+    modem: ShannonModem | None = Field(
+        None,
+        description="A modem whose rate follows the capacity of the channel, "
+        + "for when the modes are unknown.",
+    )
+    framing_efficiency: float = Field(
+        1,
+        gt=0,
+        le=1,
+        description="The share of a carrier's rate that carries users' data, "
+        + "after the framing and guard times of multiple access (such as "
+        + "time-division multiple access).",
+    )
+
+    @model_validator(mode="after")
+    def _check_payload(self) -> MultibeamPayload:
+        given = [
+            self.beam_gain is not None,
+            self.antenna_diameter is not None,
+            self.coverage_share is not None,
+        ]
+        if sum(given) != 1:
+            raise ValueError(
+                "give exactly one of beam_gain, antenna_diameter, or coverage_share"
+            )
+        if not self.modes and self.modem is None:
+            raise ValueError("give the modes or modem of the carriers")
+        if self.carriers_per_beam() < 1:
+            raise ValueError(
+                "a beam's share of the bandwidth (bandwidth / reuse) is smaller "
+                + "than a carrier and its guard band"
+            )
+        return self
+
+    def carriers_per_beam(self) -> int:
+        """
+        Gets the carriers of each beam: as many as its share of the spectrum
+        (`bandwidth / reuse`) holds, with their guard bands.
+
+        Returns:
+            int: The number of carriers.
+        """
+        return int(
+            self.bandwidth
+            / self.reuse
+            / (self.carrier_bandwidth + self.guard_bandwidth)
+            + 1e-9
+        )
+
+
 class DataGeneration(BaseModel):
     """
     How a spacecraft generates data: at a `rate` (by default, the total data

@@ -4,7 +4,9 @@ Constellations and Missions
 
 The parts of observation studies (see `ObservationStudy`): the layouts of
 constellations, their deployment, the failures of their satellites, the
-phases and histories of their missions, and their costs. Studies use them
+phases and histories of their missions, their costs, and their cash flows
+(income and net present value) in the scenarios of uncertain processes
+in time. Studies use them
 through a `MissionPlan` and `Failures`; the rest are for analyses of their
 own.
 
@@ -51,7 +53,7 @@ Deployment
 .. autoclass:: tatc.tradespace.Stage
 
 .. autoclass:: tatc.tradespace.deployment.Deployment
-   :members: simulate, simulate_many, planned, phases, begin, end, deployed, units, stages, policy, capability
+   :members: simulate, simulate_many, planned, planned_scenarios, decisions, scenario_count, phases, begin, end, deployed, units, stages, policy, capability
 
 .. automodule:: tatc.tradespace.events
    :no-members:
@@ -63,7 +65,35 @@ Deployment
 .. autoclass:: tatc.tradespace.events.Production
 
 .. autoclass:: tatc.tradespace.mission.Decision
-   :members: time, since_launch, stage, satellites_operating, history, stages_deployed, capability
+   :members: time, since_launch, stage, satellites_operating, history, stages_deployed, capability, scenario, value
+
+Uncertain Processes
+===================
+
+.. automodule:: tatc.tradespace.processes
+   :no-members:
+
+.. autoclass:: tatc.tradespace.GeometricBrownianMotion
+   :members: from_growth
+
+.. autoclass:: tatc.tradespace.OrnsteinUhlenbeck
+
+.. autoclass:: tatc.tradespace.PoissonProcess
+
+.. autoclass:: tatc.tradespace.LogisticGrowth
+   :members: from_growth
+
+.. autoclass:: tatc.tradespace.processes.Process
+   :members: sample, expected
+
+.. autoclass:: tatc.tradespace.Paths
+   :members: values, grid, index, at, scenario, expected
+
+.. autofunction:: tatc.tradespace.processes.get_times
+
+.. autoclass:: tatc.tradespace.Threshold
+   :members: met, decide, first
+   :special-members: __call__
 
 Failures
 ========
@@ -122,6 +152,8 @@ Missions
 
 .. autofunction:: tatc.tradespace.histories.summarize_histories
 
+.. autofunction:: tatc.tradespace.summarize_scenarios
+
 .. autofunction:: tatc.tradespace.histories.allocate_histories
 
 .. automodule:: tatc.tradespace.expectations
@@ -141,7 +173,7 @@ Costs
    :no-members:
 
 .. autoclass:: tatc.tradespace.CostModel
-   :members: estimate, satellite_cost_of, draw, score_names, discount
+   :members: estimate, satellite_cost_of, draw, score_names, discount, escalation
 
 .. autoclass:: tatc.tradespace.SatelliteCost
    :members: production, blocks, total_development, total_first_unit
@@ -160,3 +192,24 @@ Costs
 
 .. autoclass:: tatc.tradespace.cost.CostEstimate
    :members: total, present_value, annual, metrics
+
+Cash Flows
+==========
+
+.. automodule:: tatc.tradespace.cashflows
+   :no-members:
+
+.. autoclass:: tatc.tradespace.Economics
+   :members: estimate, scenarios, summary, scenario_count, discount, rate, years
+
+.. autoclass:: tatc.tradespace.Revenue
+
+.. autoclass:: tatc.tradespace.Payment
+
+.. autoclass:: tatc.tradespace.Periods
+   :members: start, end, duration, since_launch, operating, by_plane, plane, value, positions, satellites, metric
+
+.. autoclass:: tatc.tradespace.CashFlows
+   :members: npv, income_present, annual, metrics
+
+.. autofunction:: tatc.tradespace.integrate

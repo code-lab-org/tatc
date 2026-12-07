@@ -2,9 +2,11 @@
 Trade Studies
 =============
 
-This notebook tests correlated cost risk, production blocks, and study periods against a published cost analysis of NSOSA constellations. Their headline results are collected in the :doc:`../summary`.
+These notebooks test correlated cost risk, production blocks, and study periods against a published cost analysis of NSOSA constellations, and perform a published trade study of a federated Earth-observation and broadband satellite system, whose designs are judged by their net present value and the risk dominance of the game between their owners, and a published trade study of staged deployment of multi-layer broadband mega-constellations under demand uncertainty, whose strategies are judged by their value of flexibility. Their headline results are collected in the :doc:`../summary`.
 
 .. toctree::
   :maxdepth: 1
 
   ValidateCostVarianceNSOSA.ipynb
+  ValidateRiskDominanceFSS.ipynb
+  ValidateStagedDeploymentMLSD.ipynb

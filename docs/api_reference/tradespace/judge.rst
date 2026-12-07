@@ -74,6 +74,10 @@ Comparisons
 
 .. autofunction:: tatc.tradespace.exceedance
 
+.. autofunction:: tatc.tradespace.value_of_flexibility
+
+.. autofunction:: tatc.tradespace.target_curves
+
 Scenarios
 =========
 

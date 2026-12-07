@@ -29,6 +29,7 @@ GENERAL = {
     "optimization",
     "pareto",
     "plotting",
+    "processes",
     "references",
     "refinement",
     "scenarios",
@@ -48,6 +49,7 @@ GENERAL = {
 
 MISSIONS = {
     "cache",
+    "cashflows",
     "constellations",
     "cost",
     "deployment",

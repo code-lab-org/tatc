@@ -11,6 +11,12 @@ from .architecture import (
     collect_platform_observations,
     evaluate_architecture,
 )
+from .capacity import (
+    SatelliteCapacity,
+    compute_beam_gain,
+    compute_coverage_solid_angle,
+    compute_satellite_capacity,
+)
 from .coincidence import (
     find_coincident_ground_track,
     find_coincident_observations,
@@ -111,6 +117,10 @@ from .surface_track import (
 )
 
 __all__ = [
+    "SatelliteCapacity",
+    "compute_beam_gain",
+    "compute_coverage_solid_angle",
+    "compute_satellite_capacity",
     "DataFlowResult",
     "analyze_data_flow",
     "compute_data_flow",

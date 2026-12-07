@@ -31,6 +31,7 @@ def evaluate_histories(
     cost_model: Any = None,
     growth: Any = 1.0,
     requirements: Sequence[Requirement] = (),
+    economics: Any = None,
 ) -> pd.DataFrame:
     """
     Evaluates histories of a mission (such as those of a replicate, see
@@ -52,6 +53,9 @@ def evaluate_histories(
         growth (float | Mapping[str, float]): The growth of the cost.
         requirements (Sequence[Requirement]): Requirements on the metrics of
             the phases, if any.
+        economics (Economics | None): The costs and income of the mission,
+            if it has income, whose cash flows (see `CashFlows.metrics`) each
+            history gives instead of its cost alone.
 
     Returns:
         pandas.DataFrame: a row per history (with its likelihood ratio,
@@ -67,7 +71,9 @@ def evaluate_histories(
         }
         if weighted:
             row["weight"] = history.weight
-        if cost_model is not None:
+        if economics is not None:
+            row.update(economics.estimate(history, growth).metrics())
+        elif cost_model is not None:
             row.update(cost_model.estimate(history, growth).metrics())
         rows.append(row)
     return pd.DataFrame(rows)
@@ -172,6 +178,65 @@ def summarize_histories(
     return summary
 
 
+def summarize_scenarios(
+    scenarios: pd.DataFrame, *, statistics: Sequence[Statistic] = ()
+) -> dict[str, float]:
+    """
+    Summarizes the scenarios of the uncertain processes of a mission (such
+    as the rows of `Economics.scenarios`, one per path of demand) as the
+    metrics of an evaluation, as `summarize_histories` summarizes histories
+    of its failures: the mean of each column over the scenarios (by the same
+    name, such as the expected `npv`), its standard error (`<column>
+    scenarios se`), and `statistics` of columns over the scenarios, named
+    after them: a `Quantile` (`<column> scenarios p<percent>`, such as
+    `"npv scenarios p5"`, the value at risk, and `"npv scenarios p95"`, the
+    value at gain), a `Probability` (`P(<column> <operator> <value>)
+    scenarios`, such as of a positive `npv`), or a `StandardDeviation`
+    (`<column> scenarios std`)::
+
+        rows = economics.scenarios(deployment)
+        return summarize_scenarios(rows, statistics=[Quantile("npv", 0.05), Quantile("npv", 0.95)])
+
+    Args:
+        scenarios (pandas.DataFrame): A row per scenario.
+        statistics (Sequence[Statistic]): Statistics of columns over the
+            scenarios: `Quantile`, `Probability`, or `StandardDeviation`.
+
+    Returns:
+        dict[str, float]: the summary
+
+    Raises:
+        TypeError: if a statistic is not one of these.
+        ValueError: if a statistic is of a column that the scenarios do not
+            have.
+    """
+    statistics = _history_statistics(statistics)
+    numeric = scenarios.select_dtypes("number")
+    unknown = sorted({s.column for s in statistics} - set(numeric.columns))
+    if unknown:
+        raise ValueError(
+            "statistics of columns that the scenarios do not have: "
+            + f"{unknown} (they have {sorted(numeric.columns)})"
+        )
+    weights = np.ones(len(numeric))
+    summary: dict[str, float] = {}
+    for column in numeric.columns:
+        values = numeric[column].to_numpy(dtype=float)
+        summary[column] = _weighted_mean(values, weights)
+        known = values[~np.isnan(values)]
+        summary[f"{column} scenarios se"] = (
+            float(np.std(known, ddof=1) / math.sqrt(len(known)))
+            if len(known) > 1 and np.isfinite(known).all()
+            else math.nan
+        )
+    for statistic in statistics:
+        values = numeric[statistic.column].to_numpy(dtype=float)
+        summary[_history_name(statistic, "scenarios")] = _weighted_statistic(
+            statistic, values, weights
+        )
+    return summary
+
+
 _HISTORY_STATISTICS = (Quantile, Probability, StandardDeviation)
 """The statistics of columns over histories (see `summarize_histories`)."""
 
@@ -196,18 +261,19 @@ def _history_statistics(statistics: Sequence[Statistic]) -> tuple[Statistic, ...
     return statistics
 
 
-def _history_name(statistic: Statistic) -> str:
+def _history_name(statistic: Statistic, over: str = "histories") -> str:
     """
     Gets the name of a statistic of a column over the histories of a
-    mission (see `summarize_histories`): `<column> histories p<percent>` of a
+    mission (see `summarize_histories`, or `over` its scenarios, see
+    `summarize_scenarios`): `<column> histories p<percent>` of a
     `Quantile`, `P(<column> <operator> <value>) histories` of a
     `Probability`, and `<column> histories std` of a `StandardDeviation`.
     """
     if isinstance(statistic, Quantile):
-        return f"{statistic.column} histories p{100 * statistic.q:g}"
+        return f"{statistic.column} {over} p{100 * statistic.q:g}"
     if isinstance(statistic, Probability):
-        return f"{statistic.name} histories"
-    return f"{statistic.column} histories std"
+        return f"{statistic.name} {over}"
+    return f"{statistic.column} {over} std"
 
 
 def _weighted_statistic(

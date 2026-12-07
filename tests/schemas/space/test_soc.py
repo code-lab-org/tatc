@@ -444,3 +444,30 @@ class TestSOCConstellation(unittest.TestCase):
         """
         with self.assertRaises(ValueError):
             self.iridium.generate_walker()
+
+
+class TestMinElevationAngle(unittest.TestCase):
+    """
+    Unit tests for streets of coverage given a minimum elevation angle.
+    """
+
+    def test_swath_of_elevation(self):
+        """The swath width follows from the minimum elevation angle at the mean
+        altitude, survives writing and reading, and conflicts are rejected."""
+        orbit = CircularOrbit(altitude=780000, inclination=86.4)
+        given = SOCConstellation(
+            name="iridium", orbit=orbit, min_elevation_angle=8.2, packing_distance=1
+        )
+        self.assertAlmostEqual(given.swath_width, iridium_swath_width(), delta=1)
+        read = SOCConstellation.model_validate_json(given.model_dump_json())
+        self.assertEqual(read.swath_width, given.swath_width)
+        with self.assertRaises(ValidationError):
+            SOCConstellation(
+                name="x",
+                orbit=orbit,
+                min_elevation_angle=8.2,
+                swath_width=1e6,
+                packing_distance=1,
+            )
+        with self.assertRaises(ValidationError):
+            SOCConstellation(name="x", orbit=orbit, packing_distance=1)

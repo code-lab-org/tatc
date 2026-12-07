@@ -34,7 +34,7 @@ Variables and Values
 .. autoclass:: tatc.tradespace.Derived
 
 .. autoclass:: tatc.tradespace.Uncertain
-   :members: uniform, normal, triangular, choice, seed
+   :members: uniform, normal, triangular, choice, seed, process
 
 .. autoclass:: tatc.tradespace.Choice
 

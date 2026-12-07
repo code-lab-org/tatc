@@ -27,7 +27,8 @@ from typing import Any
 
 from .attribution import Attribution, attribute_variance
 from .cache import SatelliteCache
-from .comparison import exceedance
+from .cashflows import CashFlows, Economics, Payment, Periods, Revenue, integrate
+from .comparison import exceedance, target_curves, value_of_flexibility
 from .confirmation import Confirmation, confirm
 from .constellations import (
     build_constellation,
@@ -74,7 +75,16 @@ from .nodes import (
 )
 from .observations import ObservationStudy, Observations, Targets
 from .optimization import Search, optimize_optuna, optimize_pymoo
+from .processes import (
+    GeometricBrownianMotion,
+    LogisticGrowth,
+    OrnsteinUhlenbeck,
+    Paths,
+    PoissonProcess,
+    Threshold,
+)
 from .pareto import hypervolume, hypervolume_progress, pareto_front, pareto_ranks
+from .histories import summarize_scenarios
 from .plans import Failures, MissionPlan
 from .plotting import (
     COLORS,
@@ -135,27 +145,39 @@ __all__ = [
     "walker_space",
     # studies
     "BathtubLifetime",
+    "CashFlows",
     "Component",
     "CostModel",
     "DeploymentSchedule",
+    "Economics",
     "ExponentialLifetime",
     "FailureModel",
     "Failures",
+    "GeometricBrownianMotion",
     "LaunchCost",
+    "LogisticGrowth",
     "MissionPlan",
     "ObservationStudy",
     "Observations",
     "OperationsCost",
+    "OrnsteinUhlenbeck",
+    "Paths",
+    "Payment",
+    "Periods",
     "PiecewiseLifetime",
+    "PoissonProcess",
     "RestorationPolicy",
     "ResultStore",
+    "Revenue",
     "SatelliteCache",
     "SatelliteCost",
     "Stage",
     "Study",
     "Targets",
+    "Threshold",
     "Triangular",
     "WeibullLifetime",
+    "integrate",
     "risk_space",
     # criteria and summaries
     "Across",
@@ -182,6 +204,9 @@ __all__ = [
     "robustness",
     "sensitivity",
     "summarize",
+    "summarize_scenarios",
+    "target_curves",
+    "value_of_flexibility",
     # refinement and searches
     "Attribution",
     "Confirmation",

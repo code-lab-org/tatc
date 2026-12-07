@@ -4,8 +4,8 @@ Validation Summary
 
 The validation notebooks compare TAT-C's analyses with data from operational
 missions: recorded orbits, geolocated samples, acquisition catalogs, and
-archives of observations, mostly from 2025 and 2026, and one compares its
-trade study capabilities with a published cost analysis. This page summarizes
+archives of observations, mostly from 2025 and 2026, and three compare its
+trade study capabilities with published studies. This page summarizes
 their headline results by capability, the modeling choices they found to
 matter, and the limits of what TAT-C models. Each result links to the notebook
 with its full method, data, and figures. Results marked as held out come from the
@@ -56,6 +56,11 @@ Orbits and Propagation
      - Classical theory reproduces Iridium's 6 planes of 11 satellites; the polar pattern, designed for the footprint over
        the equator, gives 6 planes of 12, which cover continuously (Iridium: 96% of points continuously, gaps of at most
        15 s) (:doc:`orbits/ValidateConstellationIridium`)
+   * - Streets of coverage of broadband shells (`SOCConstellation`)
+     - Anderson, Cardin, and Grogan (2022): shells at 97.6 deg, from altitude and minimum elevation angle (eqs. 18-28)
+     - The paper's planes and satellites reproduced in all 366 formations (`polar=False`), which cover continuously;
+       the polar pattern covers continuously at 90 deg with half the satellites, and is chosen by default at 97.6 deg
+       for the 214 formations whose footprints cover its seam (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
 
 Instruments and Pointing
 ========================
@@ -332,6 +337,39 @@ Trade Studies
        reproduced, and one constellation's expected cost; the third configuration's published numbers cannot be
        derived from its schedule, which costs the constellation that flies it 4% more than published and raises
        the probability above to 99.9% (:doc:`trade_studies/ValidateCostVarianceNSOSA`)
+   * - Broadband link budgets and capacity (`compute_link_rate`, `get_link_modes`, `compute_satellite_capacity`,
+       `SOCConstellation`)
+     - Stern and Grogan (2022): example link budget and SATCOM design 1 (3,280 satellites)
+     - Example link budget within 0.05 dB (power-limited rate 758 vs. 752 Mb/s); 12.7 vs. 12.8 Gb/s per satellite
+       with DVB-S2 8PSK 2/3; continuous coverage, with 1,749 satellites needed for coverage alone; an EO satellite
+       at 400 km always within 500 km of a relay satellite (:doc:`trade_studies/ValidateRiskDominanceFSS`)
+   * - Federated trade study (`Study`, `CostModel`, `Economics`, `Revenue`, `compute_event_responses`, `pareto_front`,
+       `robustness`, `optimize_pymoo`)
+     - Same study: EO designs of highest NPV, Pareto-efficient designs by risk dominance, and economic terms
+     - The paper's best independent EO design and collaborative designs without stations found, over 16,416 designs;
+       with a weak contingency (one leased site), the front of NPV and risk dominance runs to the paper's robust
+       design (3 x 3 with 3 stations), and the terms that most favor collaboration are a fee of 13.75 vs. 13.49
+       million USD a month and a cost share of 0.95 vs. 0.99; NPVs higher than published (unpublished latencies);
+       command uplinks and risk dominance written in the notebook
+       (:doc:`trade_studies/ValidateRiskDominanceFSS`)
+   * - Staged deployment under demand uncertainty (`DesignSpace`, `Uncertain.seed`, `Study`, `SatelliteCost`,
+       `CostModel`, `pareto_front`)
+     - Anderson, Cardin, and Grogan (2022): single-layer (SLSD) and multi-layer (MLSD) staged deployment of broadband
+       shells, 63,000 strategies in 10,000 demand scenarios (Table 5, Fig. 6)
+     - With capacity and costs (SSCM and MF-TDMA parameters unpublished) calibrated to the traditional optimum
+       (520 km, 50 deg, 1088 $M), the paper's satellite design is optimal for every approach, and the optimal MLSD path
+       adds layers without reconfiguring, as published; value of flexibility 30.0% (SLSD) and 34.9% (MLSD) with the
+       paper's `decodePath`, against 22.9% and 42.8%; exact searches of paths (dynamic programming) find 37.0% and
+       42.8%; `decodePath` is 7.3% above a full search on average, against 0.41%; Fig. 6's trends in discount rate,
+       reconfiguration cost, and volatility reproduced, with narrower ranges; capacity of eq. (5) and paths written
+       in the notebook (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
+   * - Staged deployment rules (`Stage`, `Threshold`, `DeploymentSchedule`, `Economics`, `integrate`,
+       `value_of_flexibility`)
+     - Same study: the optimal MLSD strategy, deployed when demand exceeds capacity, in all 10,000 scenarios
+     - Life-cycle cost within 0.03% of the paper's process in every scenario, decided at once (7,897 distinct
+       deployments in about 90 s); with production of 2,400 satellites a year, deploying at capacity leaves 8.7% of
+       demand unserved (5.1% at once), and deciding at 60% of capacity 5.2%, for 5% more cost (VoF 40.1% ± 0.1)
+       (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
 
 Modeling Guidance
 =================
@@ -400,6 +438,19 @@ numerical error in TAT-C:
   (and later blocks' developments) in production at the end; the two differ by
   2 to 7% of the cost of a constellation over 30 years, unevenly between
   alternatives.
+* **Contingencies of federations.** The payoff of a collaborative design whose
+  partner defects decides which designs are strategically robust: an Earth
+  observation system without stations that can lease six mid-latitude
+  antennas loses little (3.8 h latency, against 3.6 h with three polar
+  stations), and one that can lease one loses heavily. Design or vary the
+  contingency rather than assume it.
+* **Staged deployment.** Search deployment paths exactly rather than decode
+  them from a fixed jump in capacity: the best single-layer path starts with a
+  large stage and then jumps unevenly, and saves 37% of the traditional cost
+  against 30% for the best decoded path. Decide each stage ahead of the demand
+  it serves, by its production and launch time: a stage decided when demand
+  reaches capacity leaves demand unserved while it is produced (8.7% against
+  5.1% deployed at once).
 * **Near-polar streets of coverage.** The seam of near-polar planes opens by
   at least twice their inclination's difference from 90 deg, so that
   `SOCConstellation` chooses its polar pattern only where the footprints can
@@ -424,6 +475,15 @@ Not Modeled
   schedules (only `schedule_tasks` times slews, by an agility, between the
   images it plans).
 * Acquisition plans, downlink processing time, and data gaps.
+* Command uplinks before tasked observations and strategy dynamics between
+  the owners of federated systems (risk dominance), which
+  `ValidateRiskDominanceFSS` writes in the notebook (its revenue, fee, and
+  leases are computed with `Revenue` and `Economics`).
+* Reconfiguration of satellites between shells and launches shared by planes,
+  which `ValidateStagedDeploymentMLSD` writes in the notebook. The failures and
+  capability phases of a mission are not summarized over the scenarios of an
+  uncertain process (only its cash flows), and interference between the beams
+  of a communications satellite is not modeled (beyond frequency reuse).
 * Daily cycles of sampled fields: sampling errors model a stationary field, so
   sun-synchronous sampling of a field with a strong daily cycle has errors up
   to 25% larger than predicted, and a small bias (2 to 3% for IMERG
@@ -452,4 +512,9 @@ or added before the results above, including:
   closest approaches, the `during_contact` option of `compute_latencies`, and a
   clock per navigation system in `compute_dop`;
 * worker processes of parallel studies apart from those of `joblib.Parallel`,
-  which failed after a parallel `Study`.
+  which failed after a parallel `Study`;
+* uncertain processes in time, stage rules decided in every scenario at once,
+  cash flows and net present values, values of flexibility, and the capacity
+  of multibeam communications satellites, which the trade studies of
+  `ValidateStagedDeploymentMLSD` and `ValidateRiskDominanceFSS` had written
+  themselves.

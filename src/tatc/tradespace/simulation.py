@@ -197,8 +197,15 @@ class _Simulation:
         uniforms: Callable[[tuple, int], np.ndarray] | None = None,
         stress: float = 1.0,
         launch_stress: float = 1.0,
+        *,
+        scenario: int | None = None,
+        fixed: Sequence[float | None] | None = None,
     ):
+        # pylint: disable=too-many-arguments
         self.deployment, self.model = deployment, model
+        # the scenario of the processes the rules read, or the times at which
+        # the stages are deployed (decided before, see Deployment.planned_scenarios)
+        self.scenario, self.fixed = scenario, fixed
         self.policy = deployment.policy
         self.draws = _Draws(seed, uniforms, stress, launch_stress)
         self.end = deployment.end
@@ -226,6 +233,8 @@ class _Simulation:
     def _life(
         self, plane: int, position: int, generation: int, start: float = 0.0
     ) -> float:
+        if self.draws.seed is None:
+            return math.inf  # nothing fails without a seed
         life = self.model.life_of(self.deployment.planes[plane].kind)
         key = (0, plane, position, generation)
         return self.draws.life(life, key, self.end - start)
@@ -250,6 +259,10 @@ class _Simulation:
         for launch in self.deployment.launches:
             self._push(launch.time, "planned", launch)
         for index, stage in enumerate(self.deployment.stages):
+            if self.fixed is not None:
+                if self.fixed[index] is not None:
+                    self._push(self.fixed[index], "decide", index)
+                continue
             for time in stage.times:
                 self._push(self.deployment.begin + time, "decide", index)
         steps = 0
@@ -308,7 +321,7 @@ class _Simulation:
         if index in self.decided:
             return  # deployed at an earlier decision
         stage = self.deployment.stages[index]
-        if stage.rule is not None:
+        if stage.rule is not None and self.fixed is None:
             operating = [
                 position for position, slot in self.slots.items() if slot.up is not None
             ]
@@ -325,6 +338,7 @@ class _Simulation:
                     # pylint: disable-next=protected-access
                     else partial(capability._at, self.deployment.planes, operating)
                 ),
+                self.scenario,
             )
             if not stage.rule(decision):
                 return

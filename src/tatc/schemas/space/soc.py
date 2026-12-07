@@ -9,10 +9,12 @@ from __future__ import annotations
 import math
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from tatc.utils.formatting import zero_pad
 from tatc.utils.observation import (
+    compute_field_of_regard,
+    field_of_regard_to_swath_width,
     compute_min_elevation_angle,
     swath_width_to_field_of_regard,
 )
@@ -102,8 +104,20 @@ class SOCConstellation(BaseConstellation):
     orbit: CircularOrbit = Field(
         ..., description="Reference circular orbit for this constellation."
     )
-    swath_width: float = Field(
-        ..., description="Observation diameter (meters) at specified elevation.", gt=0
+    swath_width: float | None = Field(
+        None,
+        description="Observation diameter (meters) at specified elevation, or "
+        + "`None` for that of the minimum elevation angle.",
+        gt=0,
+    )
+    min_elevation_angle: float | None = Field(
+        None,
+        description="Minimum elevation angle (degrees) at which the footprints "
+        + "see the satellites (such as of the user terminals of a communications "
+        + "constellation), from which the swath width follows at the mean "
+        + "altitude, if not given.",
+        ge=0,
+        lt=90,
     )
     packing_distance: float = Field(
         ...,
@@ -122,6 +136,26 @@ class SOCConstellation(BaseConstellation):
         + f"{POLAR_INCLINATION_TOLERANCE} degrees of 90 degrees) whose footprints "
         + "can cover the seam (see get_polar_design).",
     )
+
+    @model_validator(mode="after")
+    def _swath_of_elevation(self) -> SOCConstellation:
+        if self.swath_width is None and self.min_elevation_angle is None:
+            raise ValueError("give either swath_width or min_elevation_angle")
+        if self.min_elevation_angle is not None:
+            altitude = self.orbit.mean_altitude
+            swath_width = float(
+                field_of_regard_to_swath_width(
+                    altitude,
+                    compute_field_of_regard(altitude, self.min_elevation_angle),
+                )
+            )
+            # (both, as of a constellation written and read again, must agree)
+            if self.swath_width is not None and abs(self.swath_width - swath_width) > 1:
+                raise ValueError(
+                    "give either swath_width or min_elevation_angle, not both"
+                )
+            self.swath_width = swath_width
+        return self
 
     def is_polar(self) -> bool:
         """

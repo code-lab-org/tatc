@@ -33,6 +33,9 @@ Communications
 .. autopydantic_model:: tatc.schemas.Receiver
   :members:
 
+.. autopydantic_model:: tatc.schemas.MultibeamPayload
+  :members: carriers_per_beam
+
 .. autopydantic_model:: tatc.schemas.LinkMode
 
 .. autopydantic_model:: tatc.schemas.ShannonModem

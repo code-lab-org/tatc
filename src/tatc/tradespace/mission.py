@@ -30,9 +30,11 @@ from .memory import Forgetful
 from .references import _given_design
 
 if TYPE_CHECKING:
+    from .cashflows import Economics
     from .cost import CostEstimate, CostModel
     from .deployment import Deployment, DeploymentSchedule
     from .plans import Failures
+    from .processes import Paths
     from .space import Design
 
 
@@ -358,6 +360,31 @@ class Decision:
     _measure: Callable[[], dict[str, float]] | None = field(
         default=None, repr=False, compare=False
     )
+    scenario: int | None = None
+    """int | None: The scenario of the uncertain processes that the mission
+    follows (see `value`), or `None` for the only one."""
+
+    def value(self, paths: Paths) -> float:
+        """
+        Gets the value of an uncertain process (see `Paths`, such as a
+        value of the design drawn by `Uncertain.process`) at the decision,
+        in the scenario of the mission: known by then, as a rule of a stage
+        may read it (see `Threshold`)::
+
+            Stage([1], DECISIONS, lambda decision: decision.value(design.demand) > capacity)
+
+        Args:
+            paths (Paths): The sample paths of the process.
+
+        Returns:
+            float: the value
+
+        Raises:
+            ValueError: if the paths have several scenarios and the mission
+                follows none (see `Deployment.simulate` and
+                `Deployment.planned_scenarios`).
+        """
+        return paths.at(self.since_launch, paths.scenario(self.scenario))
 
     @property
     def since_launch(self) -> float:
@@ -772,6 +799,11 @@ class Mission:
     sizing: Mapping[str, float] | None = None
     """Mapping[str, float] | None: The columns of the sizing of its
     satellites (see `MissionPlan.sizing`), if sized."""
+    economics: Economics | None = None
+    """Economics | None: The costs and income of the mission (see
+    `Economics` and `MissionPlan.income`), whose cash flows its evaluation
+    records if it has income (or follows several scenarios of uncertain
+    processes), or `None`."""
 
     @property
     def capability(self) -> Capability:
@@ -840,6 +872,9 @@ class Mission:
         `estimate` and `CostEstimate.metrics`) and, with requirements (or
         none, `()`), the summary of its phases (see `summarize_phases`).
         """
+        economics = self.economics
+        if economics is not None and economics.scenario_count(self.deployment) > 1:
+            return self._record_scenarios(economics)
         planned = self.deployment.planned()
         record = {"deployed": planned.deployed}
         if self.deployment.stages:
@@ -850,10 +885,29 @@ class Mission:
             # pylint: disable-next=protected-access
             record.update(self.failures._summarize(self))
             return record
-        if self.cost_model is not None:
+        if economics is not None and economics.income:
+            record.update(economics.estimate(self.deployment, self.growth).metrics())
+        elif self.cost_model is not None:
             record.update(self.estimate().metrics())
         if self.requirements is not None:
             record.update(
                 summarize_phases(self.phases(), requirements=self.requirements)
             )
+        return record
+
+    def _record_scenarios(self, economics: Economics) -> dict[str, float]:
+        """
+        Gets the metrics of a mission in several scenarios of the uncertain
+        processes that its stages or income read: the summary of its cash
+        flows over the scenarios (see `Economics.scenarios` and
+        `summarize_scenarios`), with the columns of its sizing.
+        """
+        if self.failures is not None or self.requirements is not None:
+            raise ValueError(
+                "the failures and phases of a mission in several scenarios of "
+                + "uncertain processes are not summarized: evaluate its cash "
+                + "flows (see Economics.scenarios), or a scenario at a time"
+            )
+        record = dict(self.sizing or {})
+        record.update(economics.summary(self.deployment, self.growth))
         return record

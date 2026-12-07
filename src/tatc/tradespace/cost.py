@@ -494,7 +494,13 @@ class CostModel:
 
     A cost at time `t` (years from the start of development, which begins
     `start` years after the present) has a present value of `cost / (1 +
-    discount_rate) ** (start + t)`.
+    discount_rate) ** (start + t)`. Costs are given in amounts of the
+    present (constant-year amounts), and grow with prices at an
+    `escalation_rate` (such as an inflation rate of 0.02) to their amounts
+    when paid: a cost at `t` is `amount * (1 + escalation_rate) ** (start +
+    t)` (in the dated costs and totals of an estimate, see `CostEstimate`),
+    discounted at the (nominal) discount rate. Without escalation, as by
+    default, the discount rate is a real one, of constant-year amounts.
 
     The growths of the components of satellites (see `Component`) may be
     correlated (when drawn, see `draw`): costs estimated together tend to be
@@ -516,6 +522,8 @@ class CostModel:
             development.
         correlation (float): The correlation of the scores of the components
             (see `draw`), in [0, 1].
+        escalation_rate (float): The annual escalation of costs (such as an
+            inflation rate), from the amounts of the present.
     """
 
     satellites: SatelliteCost | Mapping[Any, SatelliteCost]
@@ -524,10 +532,13 @@ class CostModel:
     discount_rate: float = 0.0
     start: float = 0.0
     correlation: float = 0.0
+    escalation_rate: float = 0.0
 
     def __post_init__(self):
         if self.discount_rate <= -1:
             raise ValueError("discount_rate must be greater than -1")
+        if self.escalation_rate <= -1:
+            raise ValueError("escalation_rate must be greater than -1")
         if not 0 <= self.correlation <= 1:
             raise ValueError("correlation must be in [0, 1]")
         components: dict[str, Component] = {}
@@ -554,6 +565,19 @@ class CostModel:
             float: the factor
         """
         return float((1 + self.discount_rate) ** -(self.start + time))
+
+    def escalation(self, time: float) -> float:
+        """
+        Gets the factor of the escalation of a cost from its amount of the
+        present to that paid at a time (see `escalation_rate`).
+
+        Args:
+            time (float): The time (years from the start of development).
+
+        Returns:
+            float: the factor
+        """
+        return float((1 + self.escalation_rate) ** (self.start + time))
 
     def satellite_cost_of(self, kind: Any = None) -> SatelliteCost:
         """
@@ -754,7 +778,10 @@ class CostModel:
             element: str, amounts: list[tuple[float, float]], kind: Any = None
         ) -> None:
             factor = _get_factor(factors, element, kind)
-            flows.extend((time, element, amount * factor) for time, amount in amounts)
+            flows.extend(
+                (time, element, amount * factor * self.escalation(time))
+                for time, amount in amounts
+            )
 
         estimate = CostEstimate()
         self._add_development(history, until, add)
@@ -774,15 +801,12 @@ class CostModel:
                 element,
                 float(sum(amount for _, kind, amount in flows if kind == element)),
             )
+        times = np.array([time for time, _, _ in flows], dtype=float)
+        amounts = np.array([amount for _, _, amount in flows], dtype=float)
+        elements = np.array([kind for _, kind, _ in flows], dtype=object)
+        present = amounts * (1 + self.discount_rate) ** -(self.start + times)
         estimate.present = {
-            element: float(
-                sum(
-                    amount * self.discount(time)
-                    for time, kind, amount in flows
-                    if kind == element
-                )
-            )
-            for element in ELEMENTS
+            element: float(present[elements == element].sum()) for element in ELEMENTS
         }
         return estimate
 
@@ -873,9 +897,15 @@ class CostModel:
         Adds the operations of each satellite while it is in orbit, and the
         fixed operations over the mission.
         """
-        for start, stop, count in history.in_orbit():
-            amount = self.operations.per_satellite_year * count * (stop - start)
-            add("operations", _spread(amount, start, stop))
+        if self.operations.per_satellite_year != 0:
+            # the satellites in orbit over the same interval together (such as
+            # those of a launch), for constellations of many satellites
+            counts: dict[tuple[float, float], int] = {}
+            for start, stop, count in history.in_orbit():
+                counts[start, stop] = counts.get((start, stop), 0) + count
+            for (start, stop), count in counts.items():
+                amount = self.operations.per_satellite_year * count * (stop - start)
+                add("operations", _spread(amount, start, stop))
         begin, end = history.begin, history.end
         add("operations", _spread(self.operations.per_year * (end - begin), begin, end))
 
