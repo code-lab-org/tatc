@@ -100,8 +100,8 @@ def main() -> None:
     # the product's time of a scan is that of its first beam, from which the beams
     # are sampled at the entry's interval
     instrument = run.entry.configurations[SETUP.beams].instruments[0].parameters
-    reference.middle_offset = (reference.beams - 1) / 2 * abs(
-        instrument.get("pixel_group_interval", 0)
+    reference.middle_offset = (
+        (reference.beams - 1) / 2 * abs(instrument.get("pixel_group_interval", 0))
     )
     tle = run.element_set()
     print(f"element set: {tle[0][:32]}", flush=True)

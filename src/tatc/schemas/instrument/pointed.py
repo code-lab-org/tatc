@@ -540,9 +540,7 @@ class PointedInstrument(Instrument):
         Returns:
             float: the cross-track instantaneous pixel field of view (degrees)
         """
-        return self.get_cross_track_pixel_pitch() / (
-            1 - self.cross_track_oversampling
-        )
+        return self.get_cross_track_pixel_pitch() / (1 - self.cross_track_oversampling)
 
     def get_along_track_instantaneous_field_of_view(self) -> float:
         """
