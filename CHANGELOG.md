@@ -1,6 +1,8 @@
 # TAT-C Change Log
 
-## Unreleased
+## 3.9.2
+
+Added pixel groups sampled at their own times across a scan, applied to the catalog's cross-track scanners (CrIS, IASI, IASI-NG, ATMS, AMSU-A, AIRS, MHS, MWS, CERES, TROPICS, VIIRS, MODIS, DPR, TRMM PR, and VIRS), and fixed the solution of Kepler's equation for eccentric orbits, the J2 rates, and the terrain tiles across the antimeridian.
 
 Added:
  - Pixel groups of `PointedInstrument`: fields `cross_track_pixel_groups` (groups of cross-track pixels whose centers are spaced evenly across the field of view), `cross_track_pixel_spacing` (the spacing of a group's pixels about its center, `get_cross_track_pixel_pitch`, which also sets their instantaneous field of view; the spacing of samples on the ground, `get_cross_track_sample_spacing` and `compute_sample_spacing`, stays the mean spacing of all pixels), `pixel_group_rotation` (the factor of a group's cross-track angle by which its pixels turn about its center, as the image of an array of detectors behind a rotating scan mirror turns), `pixel_group_interval` (the time between the samples of consecutive groups, centered on the time of the view), and `pixel_time_offset` (the time from the time of the view to the middle of its pixels' samples, as for a view covering one part of a scan). The analyses of pixels (`analysis.collect_ground_pixels` and `collect_footprints` with `pixels`) project each group's pixels from the platform at its samples' time, which they take; methods `PointedInstrument.get_pixel_time_offset` and `get_pixel_group_time_offsets` give the times, and argument `group_tracks` of `compute_footprint_pixel_array` and `compute_pixel_footprints` projects each group from its own track.
