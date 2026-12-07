@@ -278,8 +278,12 @@ class TestAtmsFixture(_ScannerFixture, unittest.TestCase):
         orbit = self.satellite.orbit.to_gp_orbit()
         differences = []
         for seconds, pixel, _, lat, lon in self.data["pixels"]:
+            # at the beam's time, offset from the scan's middle time
+            offset = instrument.get_pixel_time_offset(int(pixel))
             position = instrument.compute_projected_pixel_position(
-                orbit.get_orbit_track(self.day + timedelta(seconds=float(seconds))),
+                orbit.get_orbit_track(
+                    self.day + timedelta(seconds=float(seconds) + offset)
+                ),
                 int(pixel),
                 0,
             )
@@ -334,8 +338,12 @@ class TestViirsFixture(_ScannerFixture, unittest.TestCase):
         orbit = self.satellite.orbit.to_gp_orbit()
         differences = []
         for seconds, zone, pixel, _, lat, lon in self.data["pixels"]:
-            track = orbit.get_orbit_track(self.day + timedelta(seconds=float(seconds)))
             instrument = self.satellite.get_instrument(int(zone))
+            # at the time of its sample, offset from the scan's middle time
+            offset = instrument.get_pixel_time_offset(int(pixel))
+            track = orbit.get_orbit_track(
+                self.day + timedelta(seconds=float(seconds) + offset)
+            )
             fore, aft = (
                 instrument.compute_projected_pixel_position(track, int(pixel), detector)
                 for detector in (7, 8)
@@ -394,8 +402,12 @@ class TestModisFixture(_ScannerFixture, unittest.TestCase):
         orbit = self.satellite.orbit.to_gp_orbit()
         differences = []
         for seconds, frame, pixel, height, _, lat, lon in self.data["pixels"]:
+            # at the time of its frame, offset from the scan's center time
+            offset = instrument.get_pixel_time_offset(int(frame))
             position = instrument.compute_projected_pixel_position(
-                orbit.get_orbit_track(self.day + timedelta(seconds=float(seconds))),
+                orbit.get_orbit_track(
+                    self.day + timedelta(seconds=float(seconds) + offset)
+                ),
                 int(frame),
                 int(pixel),
                 elevation=float(height),
@@ -405,7 +417,37 @@ class TestModisFixture(_ScannerFixture, unittest.TestCase):
         return np.array(differences)
 
 
-class TestIasiFixture(_ScannerFixture, unittest.TestCase):
+class _GroupPixelFixture(_ScannerFixture):
+    """
+    Tests shared by entries whose fixtures give the pixels of pixel groups (see
+    `scanner.measure_group_pixels`), each with its indices across and along track.
+    """
+
+    size_instrument: str
+
+    def recompute_pixel_differences(self) -> np.ndarray:
+        instrument = self.satellite.get_instrument(0)
+        orbit = self.satellite.orbit.to_gp_orbit()
+        differences = []
+        for seconds, cross, _, lat, lon, along in self.data["pixels"]:
+            # at the time of its field of regard, offset from the scan's middle time
+            offset = instrument.get_pixel_time_offset(int(cross))
+            position = instrument.compute_projected_pixel_position(
+                orbit.get_orbit_track(
+                    self.day + timedelta(seconds=float(seconds) + offset)
+                ),
+                int(cross),
+                int(along),
+            )
+            predicted = _ecef(position.longitude.degrees, position.latitude.degrees)
+            differences.append(np.linalg.norm(predicted - _ecef(lon, lat)) / 1e3)
+        return np.array(differences)
+
+    def spacing_names(self, rows: np.ndarray) -> np.ndarray:
+        return np.full(len(rows), self.size_instrument)
+
+
+class TestIasiFixture(_GroupPixelFixture, unittest.TestCase):
     """
     Regression tests of the IASI entry, whose published footprint at the swath edge
     does not meet the gate, so that the entry is partial.
@@ -413,6 +455,7 @@ class TestIasiFixture(_ScannerFixture, unittest.TestCase):
 
     entry_id = "iasi"
     sizes_key = "pixels"
+    size_instrument = "IASI"
     platform = "metop-b"
     meets_published_gate = False
     footprints = (
@@ -422,23 +465,6 @@ class TestIasiFixture(_ScannerFixture, unittest.TestCase):
 
     def time_step(self) -> float:
         return 8
-
-    def spacing_names(self, rows: np.ndarray) -> np.ndarray:
-        return np.full(len(rows), "IASI")
-
-    def recompute_pixel_differences(self) -> np.ndarray:
-        instrument = self.satellite.get_instrument(0)
-        orbit = self.satellite.orbit.to_gp_orbit()
-        differences = []
-        for seconds, pixel, _, lat, lon in self.data["pixels"]:
-            position = instrument.compute_projected_pixel_position(
-                orbit.get_orbit_track(self.day + timedelta(seconds=float(seconds))),
-                int(pixel),
-                0,
-            )
-            predicted = _ecef(position.longitude.degrees, position.latitude.degrees)
-            differences.append(np.linalg.norm(predicted - _ecef(lon, lat)) / 1e3)
-        return np.array(differences)
 
 
 class _BeamScannerFixture(_ScannerFixture):
@@ -460,8 +486,13 @@ class _BeamScannerFixture(_ScannerFixture):
         line = int(self.data.get("line", 0))
         differences = []
         for seconds, pixel, _, lat, lon in self.data["pixels"]:
+            # at the time of its sample, offset from the middle of its scan's (if
+            # its instrument samples its pixel groups at their own times)
+            offset = instrument.get_pixel_time_offset(int(pixel))
             position = instrument.compute_projected_pixel_position(
-                orbit.get_orbit_track(self.day + timedelta(seconds=float(seconds))),
+                orbit.get_orbit_track(
+                    self.day + timedelta(seconds=float(seconds) + offset)
+                ),
                 int(pixel),
                 line,
             )
@@ -640,7 +671,8 @@ class TestVirsFixture(_BeamScannerFixture, unittest.TestCase):
 
 class TestCrisFixture(_ScannerFixture, unittest.TestCase):
     """
-    Regression tests of the CrIS entry, whose pixels do not meet the gates, so that
+    Regression tests of the CrIS entry, whose pixels meet the gate of their
+    positions but not that of the published dimensions of their footprints, so that
     the entry is partial.
     """
 
@@ -648,7 +680,7 @@ class TestCrisFixture(_ScannerFixture, unittest.TestCase):
     swath_key = "swath_noaa_20"
     sizes_key = "pixels_noaa_20"
     meets_published_gate = False
-    meets_pixel_gate = False
+    meets_pixel_gate = True
     footprints = (
         ("CrIS", 824, 98.7, 0, 14.0, 14.0),
         ("CrIS", 824, 98.7, 49.43, 24.0, 48.0),
@@ -662,8 +694,12 @@ class TestCrisFixture(_ScannerFixture, unittest.TestCase):
         orbit = self.satellite.orbit.to_gp_orbit()
         differences = []
         for seconds, cross, along, _, lat, lon in self.data["pixels"]:
+            # at the time of its field of regard, offset from the scan's middle time
+            offset = instrument.get_pixel_time_offset(int(cross))
             position = instrument.compute_projected_pixel_position(
-                orbit.get_orbit_track(self.day + timedelta(seconds=float(seconds))),
+                orbit.get_orbit_track(
+                    self.day + timedelta(seconds=float(seconds) + offset)
+                ),
                 int(cross),
                 int(along),
             )
@@ -671,11 +707,8 @@ class TestCrisFixture(_ScannerFixture, unittest.TestCase):
             differences.append(np.linalg.norm(predicted - _ecef(lon, lat)) / 1e3)
         return np.array(differences)
 
-    def test_spacing(self):
-        """
-        The spacing of CrIS's samples is not measured.
-        """
-        self.skipTest("the spacing of CrIS's samples is not measured")
+    def spacing_names(self, rows: np.ndarray) -> np.ndarray:
+        return np.full(len(rows), "CrIS")
 
 
 class TestCrisNoaa21Fixture(TestCrisFixture):
@@ -1011,11 +1044,10 @@ class TestTropics06Fixture(TestTropics03Fixture):
     meets_pixel_gate = False
 
 
-class TestIasiNgFixture(_StepBeamScannerFixture, unittest.TestCase):
+class TestIasiNgFixture(_GroupPixelFixture, unittest.TestCase):
     """
     Regression tests of the IASI-NG entry's configurations, at the period of its
-    scans, whose published pixel (only at nadir) is not gated, and whose pixels,
-    projected at the middle of a scan, miss the gate.
+    scans, whose published pixel (only at nadir) is not gated.
     """
 
     entry_id = "iasi_ng"
@@ -1023,22 +1055,21 @@ class TestIasiNgFixture(_StepBeamScannerFixture, unittest.TestCase):
     sizes_key = "fields_of_regard"
     size_instrument = "IASI-NG"
     gates_published = False
-    meets_pixel_gate = False
     footprints = (("IASI-NG", 835, 98.7, 0, 12, 12),)
-    step = 15.561
+
+    def time_step(self) -> float:
+        return 15.561
 
 
 class TestMwsFixture(_StepBeamScannerFixture, unittest.TestCase):
     """
-    Regression tests of the MWS entry's configurations, at the period of its scans,
-    whose pixels, projected at the time the product gives a scan, miss the gate.
+    Regression tests of the MWS entry's configurations, at the period of its scans.
     """
 
     entry_id = "mws"
     platform = "metop-sga1"
     sizes_key = "beams"
     size_instrument = "MWS 50.3-57.3 GHz"
-    meets_pixel_gate = False
     footprints = (
         ("MWS 23.8-31.4 GHz", 827, 98.7, 0, 39.6, 39.6),
         ("MWS 23.8-31.4 GHz", 827, 98.7, 49.312, 67.6, 132.6),

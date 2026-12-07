@@ -80,9 +80,9 @@
       }
     },
     "beams_noaa_20": {
-      "digest": "e20b2865d5de50f7fdb511e369d4bc27fa44f6b167fb4564161925cd63b80fff",
-      "standard_version": 7,
-      "tatc_version": "3.7.0",
+      "digest": "80a5f35a04e38ee7856f4be007d444df8b689c022de35f6b50f5033959934ad1",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_ceres.py",
       "reference": "Nadir footprints of the CERES ATBD Subsystem 4.4 (not gated); footprint positions of CER_ES8_NOAA20-FM6 Edition1, projected to the ellipsoid",
       "period": "2026-09-30",
@@ -97,11 +97,11 @@
         },
         {
           "name": "pixel_position_median",
-          "value": 3.638317939953682
+          "value": 0.5785208831103517
         },
         {
           "name": "pixel_position_p95",
-          "value": 10.742465509915183
+          "value": 1.0508769445998367
         },
         {
           "name": "spacing_along_ratio_median",
@@ -109,21 +109,21 @@
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9993548231111012
+          "value": 0.9993548619735169
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_largest_error": 3.1581040630849544,
-        "pixel_position_median": 3.269678542949759,
+        "pixel_position_median": 0.5951005919516472,
         "spacing_along_ratio_median": 1.0000291049196477,
-        "spacing_cross_ratio_median": 0.9992347442272006
+        "spacing_cross_ratio_median": 0.9992347408912494
       }
     },
     "beams_suomi_npp": {
-      "digest": "e16c046b99033bb11824a041e3cb043251a5a3ec2165d8d490f2fd9d3139945d",
-      "standard_version": 7,
-      "tatc_version": "3.7.0",
+      "digest": "14b8b6cc592b1aff7857e39957686870e45d733b9196a181c2887a9f423843b1",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_ceres.py",
       "reference": "Nadir footprints of the CERES ATBD Subsystem 4.4 (not gated); footprint positions of CER_ES8_NPP-FM5 Edition2, projected to the ellipsoid",
       "period": "2026-06-20",
@@ -134,15 +134,15 @@
       "metrics": [
         {
           "name": "sample_size_largest_error",
-          "value": 3.158104055357236
+          "value": 3.1581040630849544
         },
         {
           "name": "pixel_position_median",
-          "value": 0.7076326248532098
+          "value": 0.5183373958258052
         },
         {
           "name": "pixel_position_p95",
-          "value": 1.9449136157803466
+          "value": 0.9088603057684816
         },
         {
           "name": "spacing_along_ratio_median",
@@ -150,15 +150,15 @@
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9993475699591785
+          "value": 0.9993394252440504
         }
       ],
       "transfers": {},
       "fixture_metrics": {
-        "sample_size_largest_error": 3.158104055357236,
-        "pixel_position_median": 0.6971362294855971,
+        "sample_size_largest_error": 3.1581040630849544,
+        "pixel_position_median": 0.4944109348252341,
         "spacing_along_ratio_median": 0.9999602084838413,
-        "spacing_cross_ratio_median": 0.999402428910771
+        "spacing_cross_ratio_median": 0.9993834324747357
       }
     }
   }

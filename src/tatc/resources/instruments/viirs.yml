@@ -92,7 +92,7 @@ configurations:
             source: Models a scanned swath as a rectangular view
     limitations:
       - The view is centered on nadir. The outermost samples measure 55.92 deg to the left and 55.98 deg to the right, about 0.2 deg narrower in all than on NOAA-20.
-      - The scan line looks 0.18 deg aft at nadir (about 2.7 km), and is rotated by 0.06 deg, which are not modeled.
+      - The scan line looks 0.18 deg aft at nadir (about 2.7 km), and is rotated by 0.06 deg, which the swath does not model. The zones configuration models both, the rotation mostly as the time of each sample across the scan.
       - Epochs are tested only to about 2 s, because reference times are interpolated from granule outlines, so this configuration is at the coverage grade.
   swath_suomi_npp:
     grade: coverage
@@ -120,7 +120,7 @@ configurations:
             source: Models a scanned swath as a rectangular view
     limitations:
       - The view is centered on nadir. The outermost samples measure 56.25 deg to the left and 56.30 deg to the right, about 0.45 deg wider in all than on NOAA-20.
-      - The scan line is rotated by 0.11 deg, and looks 0.04 deg along track at nadir (about 0.6 km), which are not modeled.
+      - The scan line is rotated by 0.11 deg, and looks 0.04 deg along track at nadir (about 0.6 km), which the swath does not model. The zones configuration models both, the rotation mostly as the time of each sample across the scan.
       - Epochs are tested only to about 2 s, because reference times are interpolated from granule outlines, so this configuration is at the coverage grade.
       - Suomi NPP was retired on 2026-11-02, when NOAA stopped delivering its data.
   zones_noaa_20:
@@ -140,10 +140,25 @@ configurations:
           cross_track_pixels: 640
           along_track_pixels: 16
           roll_angle: -50.447
+          cross_track_pixel_groups: 640
+          pixel_group_interval: -0.000088267
+          pixel_time_offset: -0.250355
           view_geometry: scan
           is_rectangular: true
           scan_period: 1.786584
+          pitch_angle: 0.0814
+          yaw_angle: -0.0316
         provenance: &zone_provenance
+          pitch_angle:
+            kind: measured
+            source: validate_catalog_viirs.py --fit, the along-track angle of the scan line at nadir (inertial frame), between the two middle detectors
+            platforms: [noaa-20]
+            period: "2026-10-02"
+          yaw_angle:
+            kind: measured
+            source: validate_catalog_viirs.py --fit, the yaw of the scan line (inertial frame) with each sample seen from the spacecraft at its time
+            platforms: [noaa-20]
+            period: "2026-10-02"
           field_of_regard:
             kind: nominal
             source: The nominal scan half-angle of 56.28 deg
@@ -162,6 +177,15 @@ configurations:
             kind: nominal
             source: The moderate-resolution bands have 16 detectors
           roll_angle: *measured_zone
+          cross_track_pixel_groups:
+            kind: derived
+            source: One group for each sample, as VIIRS samples each at its own time across the scan
+          pixel_group_interval:
+            kind: derived
+            source: The zone's spacing of samples (its field of view over its pixels) over the rate at which the view turns, 360 deg in a scan period, negative as the scan runs from right to left
+          pixel_time_offset:
+            kind: derived
+            source: The zone's roll over the rate at which the view turns, 360 deg in a scan period, from the scan's middle time, at nadir (the product's MidTime, 0.2795 s after the start of the scan's Earth view, about 56.3 deg to the right)
           view_geometry:
             kind: derived
             source: A scanner keeps a constant angular extent along track (ValidateImagerVIIRS, Test 3)
@@ -180,6 +204,9 @@ configurations:
           cross_track_field_of_view: 13.056759
           cross_track_pixels: 367
           roll_angle: -38.228
+          cross_track_pixel_groups: 367
+          pixel_group_interval: -0.000176559
+          pixel_time_offset: -0.189715
         provenance: *zone_provenance
       - type: pointed
         parameters:
@@ -188,6 +215,9 @@ configurations:
           cross_track_field_of_view: 63.164032
           cross_track_pixels: 1184
           roll_angle: -0.134
+          cross_track_pixel_groups: 1184
+          pixel_group_interval: -0.000264752
+          pixel_time_offset: -0.000665
         provenance: *zone_provenance
       - type: pointed
         parameters:
@@ -196,6 +226,9 @@ configurations:
           cross_track_field_of_view: 13.091232
           cross_track_pixels: 368
           roll_angle: 37.999
+          cross_track_pixel_groups: 368
+          pixel_group_interval: -0.000176544
+          pixel_time_offset: 0.188579
         provenance: *zone_provenance
       - type: pointed
         parameters:
@@ -204,6 +237,9 @@ configurations:
           cross_track_field_of_view: 11.402749
           cross_track_pixels: 641
           roll_angle: 50.262
+          cross_track_pixel_groups: 641
+          pixel_group_interval: -0.000088282
+          pixel_time_offset: 0.249437
         provenance: *zone_provenance
     limitations:
       - The zones are of the moderate-resolution (M) bands, not the imagery (I) bands.
@@ -225,10 +261,25 @@ configurations:
           cross_track_pixels: 640
           along_track_pixels: 16
           roll_angle: -50.306
+          cross_track_pixel_groups: 640
+          pixel_group_interval: -0.000088260
+          pixel_time_offset: -0.250097
           view_geometry: scan
           is_rectangular: true
           scan_period: 1.789745
+          pitch_angle: -0.184
+          yaw_angle: 0.0223
         provenance: &noaa_21_zone_provenance
+          pitch_angle:
+            kind: measured
+            source: validate_catalog_viirs.py --fit, the along-track angle of the scan line at nadir (inertial frame), between the two middle detectors
+            platforms: [noaa-21]
+            period: "2026-11-05"
+          yaw_angle:
+            kind: measured
+            source: validate_catalog_viirs.py --fit, the yaw of the scan line (inertial frame) with each sample seen from the spacecraft at its time
+            platforms: [noaa-21]
+            period: "2026-11-05"
           field_of_regard:
             kind: nominal
             source: The nominal scan half-angle of 56.28 deg
@@ -249,6 +300,15 @@ configurations:
             kind: nominal
             source: The moderate-resolution bands have 16 detectors
           roll_angle: *noaa_21_measured_zone
+          cross_track_pixel_groups:
+            kind: derived
+            source: One group for each sample, as VIIRS samples each at its own time across the scan
+          pixel_group_interval:
+            kind: derived
+            source: The zone's spacing of samples (its field of view over its pixels) over the rate at which the view turns, 360 deg in a scan period, negative as the scan runs from right to left
+          pixel_time_offset:
+            kind: derived
+            source: The zone's roll over the rate at which the view turns, 360 deg in a scan period, from the scan's middle time, at nadir (the product's MidTime, 0.2795 s after the start of the scan's Earth view, about 56.3 deg to the right)
           view_geometry:
             kind: derived
             source: A scanner keeps a constant angular extent along track (ValidateImagerVIIRS, Test 3)
@@ -267,6 +327,9 @@ configurations:
           cross_track_field_of_view: 13.030856
           cross_track_pixels: 367
           roll_angle: -38.109
+          cross_track_pixel_groups: 367
+          pixel_group_interval: -0.000176521
+          pixel_time_offset: -0.189459
         provenance: *noaa_21_zone_provenance
       - type: pointed
         parameters:
@@ -275,6 +338,9 @@ configurations:
           cross_track_field_of_view: 63.056364
           cross_track_pixels: 1184
           roll_angle: -0.079
+          cross_track_pixel_groups: 1184
+          pixel_group_interval: -0.000264768
+          pixel_time_offset: -0.000393
         provenance: *noaa_21_zone_provenance
       - type: pointed
         parameters:
@@ -283,6 +349,9 @@ configurations:
           cross_track_field_of_view: 13.067663
           cross_track_pixels: 368
           roll_angle: 37.991
+          cross_track_pixel_groups: 368
+          pixel_group_interval: -0.000176538
+          pixel_time_offset: 0.188873
         provenance: *noaa_21_zone_provenance
       - type: pointed
         parameters:
@@ -291,6 +360,9 @@ configurations:
           cross_track_field_of_view: 11.380709
           cross_track_pixels: 641
           roll_angle: 50.232
+          cross_track_pixel_groups: 641
+          pixel_group_interval: -0.000088267
+          pixel_time_offset: 0.249729
         provenance: *noaa_21_zone_provenance
     limitations:
       - The zones are of the moderate-resolution (M) bands, not the imagery (I) bands.
@@ -313,10 +385,25 @@ configurations:
           cross_track_pixels: 640
           along_track_pixels: 16
           roll_angle: -50.591
+          cross_track_pixel_groups: 640
+          pixel_group_interval: -0.000088251
+          pixel_time_offset: -0.250043
           view_geometry: scan
           is_rectangular: true
           scan_period: 1.77928
+          pitch_angle: 0.0414
+          yaw_angle: -0.0262
         provenance: &suomi_npp_zone_provenance
+          pitch_angle:
+            kind: measured
+            source: validate_catalog_viirs.py --fit, the along-track angle of the scan line at nadir (inertial frame), between the two middle detectors
+            platforms: [suomi-npp]
+            period: "2026-10-02"
+          yaw_angle:
+            kind: measured
+            source: validate_catalog_viirs.py --fit, the yaw of the scan line (inertial frame) with each sample seen from the spacecraft at its time
+            platforms: [suomi-npp]
+            period: "2026-10-02"
           field_of_regard:
             kind: derived
             source: Contains the outermost edges of the zones, measured with validate_catalog_viirs.py --fit at 56.26 deg left and 56.30 deg right
@@ -337,6 +424,15 @@ configurations:
             kind: nominal
             source: The moderate-resolution bands have 16 detectors
           roll_angle: *suomi_npp_measured_zone
+          cross_track_pixel_groups:
+            kind: derived
+            source: One group for each sample, as VIIRS samples each at its own time across the scan
+          pixel_group_interval:
+            kind: derived
+            source: The zone's spacing of samples (its field of view over its pixels) over the rate at which the view turns, 360 deg in a scan period, negative as the scan runs from right to left
+          pixel_time_offset:
+            kind: derived
+            source: The zone's roll over the rate at which the view turns, 360 deg in a scan period, from the scan's middle time, at nadir (the product's MidTime, 0.2795 s after the start of the scan's Earth view, about 56.3 deg to the right)
           view_geometry:
             kind: derived
             source: A scanner keeps a constant angular extent along track (ValidateImagerVIIRS, Test 3)
@@ -355,6 +451,9 @@ configurations:
           cross_track_field_of_view: 13.107694
           cross_track_pixels: 367
           roll_angle: -38.323
+          cross_track_pixel_groups: 367
+          pixel_group_interval: -0.000176523
+          pixel_time_offset: -0.189409
         provenance: *suomi_npp_zone_provenance
       - type: pointed
         parameters:
@@ -363,6 +462,9 @@ configurations:
           cross_track_field_of_view: 63.424835
           cross_track_pixels: 1184
           roll_angle: -0.072
+          cross_track_pixel_groups: 1184
+          pixel_group_interval: -0.000264758
+          pixel_time_offset: -0.000356
         provenance: *suomi_npp_zone_provenance
       - type: pointed
         parameters:
@@ -371,6 +473,9 @@ configurations:
           cross_track_field_of_view: 13.143019
           cross_track_pixels: 368
           roll_angle: 38.219
+          cross_track_pixel_groups: 368
+          pixel_group_interval: -0.000176518
+          pixel_time_offset: 0.188895
         provenance: *suomi_npp_zone_provenance
       - type: pointed
         parameters:
@@ -379,6 +484,9 @@ configurations:
           cross_track_field_of_view: 11.448389
           cross_track_pixels: 641
           roll_angle: 50.533
+          cross_track_pixel_groups: 641
+          pixel_group_interval: -0.000088273
+          pixel_time_offset: 0.249757
         provenance: *suomi_npp_zone_provenance
     limitations:
       - The zones are of the moderate-resolution (M) bands, not the imagery (I) bands.
@@ -386,4 +494,4 @@ configurations:
       - The zones are measured with validate_catalog_viirs.py --fit as ValidateSampleSizes measured NOAA-20's, which it reproduces within 0.003 deg (roll) and 0.0025 deg (field of view) on NOAA-20's data.
       - Suomi NPP was retired on 2026-11-02, when NOAA stopped delivering its data.
 limitations:
-  - Each platform's configurations are fitted on its own data, NOAA-20's swath and zones with the notebooks, and NOAA-21's and Suomi NPP's with validate_catalog_viirs.py --fit. NOAA-20's configurations on NOAA-21 are a transfer that warns on use; on 2026-11-05, every pass was found, with epochs within 2.2 s (95th percentile), but the swath width differed by 21.0 km, and the zones' pixels lay 3.2 km from the samples (median), within the gate.
+  - Each platform's configurations are fitted on its own data, NOAA-20's swath and zones with the notebooks, and NOAA-21's and Suomi NPP's with validate_catalog_viirs.py --fit. NOAA-20's configurations on NOAA-21 are a transfer that warns on use; on 2026-11-05, every pass was found, with epochs within 2.2 s (95th percentile), but the swath width differed by 21.0 km, and the zones' pixels lay 4.87 km from the samples (median), within the gate, as NOAA-20's scan line looks 0.08 deg forward at nadir and NOAA-21's 0.18 deg aft.

@@ -116,6 +116,8 @@ configurations:
           cross_track_field_of_view: 121.5
           along_track_field_of_view: 1.5
           cross_track_pixels: 81
+          cross_track_pixel_groups: 81
+          pixel_group_interval: 0.0083308
           roll_angle: -2.0254
           is_rectangular: true
           cross_track_oversampling: 0.427481
@@ -128,6 +130,14 @@ configurations:
           cross_track_field_of_view: *nominal_sampling
           along_track_field_of_view: *nominal_sampling
           cross_track_pixels: *nominal_sampling
+          cross_track_pixel_groups:
+            kind: derived
+            source: One spot per group, so that each spot is sampled at its own time
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_tropics.py --fit, the median interval between the times of consecutive spots of a scan, positive as TROPICS-03's scan runs from left to right (the radiometer samples a spot every 1/120 s, TROPICS L1 Radiance ATBD); seen from the spacecraft at those times, the scan line is skewed by less than 0.05 deg
+            platforms: [tropics-03]
+            period: "2024-08-15"
           roll_angle: *measured_03
           is_rectangular:
             kind: derived
@@ -142,7 +152,7 @@ configurations:
             kind: nominal
             source: "TROPICS L1 Radiance ATBD, Table 2: \"Rotation Period ... 2\" s"
     limitations:
-      - &tropics_pixels Pixels are projected at the time of the middle spot of a scan, whereas the radiometer samples its spots over about 0.67 s, and with the roll of the swath, whereas the satellites' pointing varies from scan to scan, so pixels lie a few kilometers from the spots (median), and farther in scans flown reversed.
+      - &tropics_pixels Each spot is sampled at its own time, 1/120 s apart, centered on the middle spot of a scan, with the roll of the swath, whereas the satellites' pointing varies from scan to scan, so pixels lie a few kilometers from the spots (median), and farther in scans flown reversed, whose offset and timing lie on the other side.
   beams_tropics_05:
     grade: sample_size
     description: The 81 spots of a scan of TROPICS-05's 118 GHz band, at the roll of its swath, whose footprints and spacing `compute_sample_sizes` gives.
@@ -152,9 +162,15 @@ configurations:
       - type: pointed
         parameters:
           <<: *beam_parameters
+          pixel_group_interval: -0.0083307
           roll_angle: 1.6739
         provenance:
           <<: *beam_provenance_03
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_tropics.py --fit, the median interval between the times of consecutive spots of a scan, negative as TROPICS-05's scan runs from right to left (the radiometer samples a spot every 1/120 s, TROPICS L1 Radiance ATBD); seen from the spacecraft at those times, the scan line is skewed by less than 0.05 deg
+            platforms: [tropics-05]
+            period: "2024-08-15"
           roll_angle: *measured_05
     limitations:
       - *tropics_pixels
@@ -167,13 +183,19 @@ configurations:
       - type: pointed
         parameters:
           <<: *beam_parameters
+          pixel_group_interval: -0.0083308
           roll_angle: -0.1555
         provenance:
           <<: *beam_provenance_03
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_tropics.py --fit, the median interval between the times of consecutive spots of a scan, negative as TROPICS-06's scan runs from right to left (the radiometer samples a spot every 1/120 s, TROPICS L1 Radiance ATBD); seen from the spacecraft at those times, the scan line is skewed by less than 0.05 deg
+            platforms: [tropics-06]
+            period: "2024-08-15"
           roll_angle: *measured_06
     limitations:
       - *tropics_pixels
-      - On the held-out day (2024-10-01), the pixels lay 32.5 km from the spots (median), beyond the gate's 6 km, as the product places the satellite about 21 km ahead of every element set of the day (see the swath). They lay 10.3 km from them on 2024-09-20, and 6.0 km on the fitting day (2024-08-15), whereas TROPICS-03's and TROPICS-05's lie about 3.8 km from theirs, so the offset is that of TROPICS-06's product rather than of the configuration, which shares their sampling.
+      - On the held-out day (2024-10-01), the pixels lay 32.5 km from the spots (median), beyond the gate's 6 km, as the product places the satellite about 21 km ahead of every element set of the day (see the swath). They lay 11.1 km from them on 2024-09-20, and 6.1 km on the fitting day (2024-08-15), whereas TROPICS-03's and TROPICS-05's lie about 3.5 km from theirs, so the offset is that of TROPICS-06's product rather than of the configuration, which shares their sampling.
 limitations:
   - Each satellite's scan is off center by up to about 2 deg, on a side that differs between satellites, so each has its own configuration.
   - The satellites' pointing varies from scan to scan, the roll of the scan's edges by about 1.2 deg between the 5th and 95th percentiles, and by about 0.15 deg between days, which moves the edges of the swath by several kilometers, so swath widths differ from the view's by about 6 to 11 km (median), and the configurations are at the coverage grade, as epochs are within about 1.5 s (95th percentile).

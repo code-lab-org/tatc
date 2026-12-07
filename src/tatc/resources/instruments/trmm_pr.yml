@@ -82,7 +82,10 @@ configurations:
           cross_track_field_of_view: 34.6935
           along_track_field_of_view: 0.70803
           cross_track_pixels: 49
+          cross_track_pixel_groups: 49
+          pixel_group_interval: -0.01163
           roll_angle: -0.0269
+          yaw_angle: -0.129
           is_rectangular: true
           cross_track_oversampling: 0.002775
           along_track_oversampling: 0.002775
@@ -98,9 +101,22 @@ configurations:
           cross_track_pixels:
             kind: nominal
             source: The PR scans 49 angle bins (JAXA PR Instruction Manual, Version 7)
+          cross_track_pixel_groups:
+            kind: derived
+            source: One beam per group, so that each beam is sampled at its own time
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_trmm_pr.py --fit, the mean of the intervals at which the beams' along-track angles, seen from the spacecraft at their times, do not drift across the scan, in the product's order, flying forward on 2013-06-01 (0.01329 s) and backward on 2013-05-12 (0.00997 s), which a yaw of the scan line shifts in opposite directions; scanned from right to left flying forward, with the product's time of a scan that of the middle of its beams
+            platforms: [trmm]
+            period: "2013-05-12,2013-06-01"
           roll_angle:
             kind: measured
             source: validate_catalog_trmm_pr.py --fit, the offset of the fitted beam angles
+            platforms: [trmm]
+            period: "2013-06-01"
+          yaw_angle:
+            kind: measured
+            source: validate_catalog_trmm_pr.py --fit, the yaw of the scan line with each beam seen from the spacecraft at its time (scanner.fit_yaw), +0.129 deg (left of the scan ahead) flying forward and backward
             platforms: [trmm]
             period: "2013-06-01"
           is_rectangular:
@@ -116,10 +132,10 @@ configurations:
             platforms: [trmm]
             period: "2013-06-01"
     limitations:
-      - TAT-C projects all pixels of a scan at one instant, at the time the product gives for the scan.
-      - The published footprint (TC PRIMED documentation, after the orbit boost) is 5.0 km at nadir and at the scan's edge, whereas the beam width (0.71 deg) gives about 5.4 km across track at the edge; on data held out on 2013-07-10 (39 days from the fit), 75% of the published dimensions were within 3% (largest error 7.9%, across track at the edge), failing the sample size gate, while the projected beams were within 1.43 km (median) of the product's and the spacing within 0.1%.
+      - Each beam is sampled at its own time across the scan, with the product's time of a scan that of the middle of its beams. The roll and direction of the scan are those of TRMM flying forward (the products' `SCorientation` of 0); flying backward, both change sign, which TAT-C does not model. A pitch of the beams, under 0.05 deg, varies from day to day and is not modeled.
+      - The published footprint (TC PRIMED documentation, after the orbit boost) is 5.0 km at nadir and at the scan's edge, whereas the beam width (0.71 deg) gives about 5.4 km across track at the edge; on data held out on 2013-07-10 (39 days from the fit), 75% of the published dimensions were within 3% (largest error 7.9%, across track at the edge), failing the sample size gate, while the projected beams were within 0.80 km (median) of the product's (1.43 km with all beams projected at the scan's time) and the spacing within 0.1%.
 limitations:
-  - TRMM periodically flew backward (yaw maneuvers every two to four weeks). The scan is nearly symmetric, so the swath is unchanged, but the small roll of the beams configuration changes sign.
+  - TRMM periodically flew backward (yaw maneuvers every two to four weeks). The scan is nearly symmetric, so the swath is unchanged, but the small roll of the beams configuration changes sign, and the beams are scanned from left to right.
   - The fitted angles were measured at an altitude of about 400 km, after TRMM's orbit boost of August 2001 and before its descent from late 2014; before the boost, TRMM flew at about 350 km, with a narrower swath.
   - Products report precipitation only where the radar detects it; these configurations describe where the radar samples, not where it detects precipitation.
   - On data held out on 2013-07-10 (39 days from the fit, in forward flight), the swath predicted 99.89% of observed passes, with 99.73% of predicted passes observed, epochs within 0.48 s (95th percentile), swath width within 0.07 km (median), and swath IoU 0.997.

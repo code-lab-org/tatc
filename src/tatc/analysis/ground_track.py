@@ -85,7 +85,11 @@ def _cull_orbit_track(
     # select the times whose steps overlap a period (the periods are sorted
     # and disjoint)
     sample = pd.DatetimeIndex(pd.to_datetime(times, utc=True))
-    span = pd.to_timedelta(np.asarray(half_spans, dtype=float), unit="s")
+    # in whole microseconds, the resolution of the times (half spans of pixel
+    # groups' times may be finer)
+    span = pd.to_timedelta(
+        np.round(np.asarray(half_spans, dtype=float) * 1e6), unit="us"
+    )
     left = pd.DatetimeIndex([period.left for period in periods])
     right = pd.DatetimeIndex([period.right for period in periods])
     index = np.searchsorted(left, sample + span, side="right") - 1
@@ -211,8 +215,16 @@ def _collect_satellite(
     if request.pixels:
         # before propagating the orbit
         _check_pixel_instrument(instrument)
-    # pixel arrays are views at an instant (steps of no span)
-    half_spans = np.zeros(len(times)) if request.pixels else request.half_spans
+    # pixel arrays are views at an instant (steps of no span), but for the
+    # groups of pixels sampled at their own times (spanning their offsets)
+    half_spans = (
+        np.full(
+            len(times),
+            np.max(np.abs(instrument.get_pixel_group_time_offsets())),  # type: ignore
+        )
+        if request.pixels
+        else request.half_spans
+    )
     if request.mask is not None and len(times) > 1:
         # propagate orbit only where the footprint intersects the mask,
         # reusing the footprints computed to cull it
@@ -435,7 +447,12 @@ def collect_ground_pixels(
         geopandas.GeoDataFrame: The data frame of collected ground pixels results:
             for a single satellite and instrument (an integer
             `instrument_index`), sorted by time; otherwise, those of each
-            satellite and instrument, concatenated and sorted by time.
+            satellite and instrument, concatenated and sorted by time. Each
+            pixel has the time of its sample (`time`) and that of its view
+            (`view_time`, the requested time), which differ for the pixel
+            groups of instruments that sample them at their own times (see
+            `PointedInstrument.pixel_group_interval`): the pixels of a view
+            (such as a scan) share its `view_time`.
     """
     return _collect_tracks(
         satellites,

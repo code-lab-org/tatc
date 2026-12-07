@@ -2,15 +2,16 @@
   "entry_id": "iasi",
   "configurations": {
     "pixels": {
-      "digest": "3a835e4320bbcb81a5f072d3b1d2ed12d14b3c1f63908ac5e5d64dbd16e97762",
-      "standard_version": 6,
-      "tatc_version": "3.6.0",
+      "digest": "4cdde2e782bba2440958523ca29714d34f735e70b2756698f1facb9fa6b7b123",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_iasi.py",
       "reference": "Published footprints; pixel positions of the OSI SAF IASI sea surface temperature product",
       "period": "2026-11-04",
       "platforms": [
         "metop-b"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -18,53 +19,31 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 6.666036301197586
+          "value": 6.327363360556804
         },
         {
           "name": "pixel_position_median",
-          "value": 1.8920732859298721
+          "value": 1.7691464022682166
         },
         {
           "name": "pixel_position_p95",
-          "value": 3.9328175847257687
+          "value": 2.7549689998474074
         },
         {
           "name": "spacing_along_ratio_median",
-          "value": 0.999978200432861
+          "value": 1.0002615139932693
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9975775507546547
+          "value": 0.9972142661950718
         }
       ],
-      "transfers": {
-        "metop-c": {
-          "period": "2026-11-17",
-          "metrics": [
-            {
-              "name": "pixel_position_median",
-              "value": 8.180881918534725
-            },
-            {
-              "name": "pixel_position_p95",
-              "value": 11.367706829115837
-            },
-            {
-              "name": "spacing_along_ratio_median",
-              "value": 1.0000459390649632
-            },
-            {
-              "name": "spacing_cross_ratio_median",
-              "value": 0.9971156414724545
-            }
-          ]
-        }
-      },
+      "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 1.8465413045951906,
-        "spacing_along_ratio_median": 1.0001151908598103,
-        "spacing_cross_ratio_median": 0.9977292206571903
+        "pixel_position_median": 1.6853959541454833,
+        "spacing_along_ratio_median": 0.9998942857978463,
+        "spacing_cross_ratio_median": 0.9971042263363925
       }
     },
     "swath": {
@@ -77,6 +56,7 @@
       "platforms": [
         "metop-b"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",

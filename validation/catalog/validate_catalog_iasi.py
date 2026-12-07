@@ -4,12 +4,10 @@ temperature product (OSI SAF, distributed by NASA PO.DAAC), which holds the lati
 longitude of all four pixels of each of 30 fields of regard, over land as well as sea,
 using the exact values of the entry through public TAT-C methods.
 
-IASI steps across 30 fields of regard in about 6.3 s, every 8 s. The center of the four
-pixels of a field of regard is compared with TAT-C's pixels, as the array of four turns
-with the scan and no single rectangular view represents it. The time across the scan
-tilts the scan line relative to its position at the middle of the scan, which the pixel
-configuration represents with a constant yaw of the instrument, not a physical one. The
-swath configuration has no yaw, as IASI samples a point when it is abeam.
+IASI steps across 30 fields of regard in about 6.3 s, every 8 s, each an array of two by
+two pixels. The pixel configuration models the four pixels of each field of regard (as
+pixel groups, in the angles of the scan), sampled at the time of their field of regard
+across the scan, and each is compared with the product's pixel.
 
 The product's times are in whole seconds, and the phase of its scans changes between
 days while staying fixed within a day, so they carry an offset that differs by day. They
@@ -24,7 +22,10 @@ positions include this uncertainty.
 The entry's angles come from `--fit`, on a day of data. The product does not record
 satellite positions, and no element set is near that day, so positions come from the
 ground track of the central fields of regard and heights from a later element set, in
-the same part of an orbit whose shape is maintained. Running on a day at least 30 days
+the same part of an orbit whose shape is maintained. The interval between the samples
+of fields of regard is the one at which their positions along track, seen from the
+satellite at their times, do not drift across the scan; the spacing of the pixels of a
+field of regard is measured in the angles of the scan from the satellite at its time. Running on a day at least 30 days
 from it tests the angles on data held out from the fit. That element set, with an
 epoch of 2026-11-07, is used on both days (as registered in
 `elements/element_sets.yml`).
@@ -88,6 +89,8 @@ PRODUCT = "IASI_SST_METOP_B-OSISAF-L2P-v1.0"
 COX_COLLECTION = "EO:EUM:DAT:METOP:IASIL2COX"
 
 N_FORS, N_PIXELS = 30, 4
+# the pixels of a field of regard across track in the pixel configuration
+N_GROUP_PIXELS = 2
 SCAN_PERIOD = 8.0
 FOR_PERIOD = 0.2181  # s, the slope with field of regard of the product's times
 MIDDLE = (N_FORS - 1) / 2
@@ -119,9 +122,12 @@ SETUP = scanner.Setup(
     time_steps=(SCAN_PERIOD, 32, 128),
     pass_radius=130,
     pixel_stride=30,
-    spacing_stride=40,
     width_stride=5,
 )
+# the published width (deg) of a pixel, 12 km at nadir from 817 km
+PIXEL_WIDTH = 0.8415
+# the product's fields of regard, numbered from the left, each two by two pixels
+LAYOUT = scanner.PixelGroups(N_FORS, N_PIXELS, N_GROUP_PIXELS, 2, from_left=True)
 
 
 def reduce_granule(url: str, session, directory: pathlib.Path) -> pathlib.Path:
@@ -282,6 +288,9 @@ class Reference(ScanLattice):
         self.time = start + pd.to_timedelta(data["offset"][good], unit="s")
         pixels = ecef(longitude[good], latitude[good])
         n_scans = len(pixels)
+        # the pixels of each field of regard, in the product's order
+        self.pixel_lat = latitude[good].reshape(n_scans, N_FORS, N_PIXELS)
+        self.pixel_lon = longitude[good].reshape(n_scans, N_FORS, N_PIXELS)
         # the center of the pixels of each field of regard
         self.xyz = pixels.reshape(n_scans, N_FORS, N_PIXELS, 3).mean(axis=2)
         lon, lat, _ = TO_GEODETIC.transform(*self.xyz.reshape(-1, 3).T)
@@ -362,79 +371,43 @@ class Reference(ScanLattice):
             floor=True,
         )
 
-    def measure_pixels(self, satellite, index: int, setup, _frame) -> np.ndarray:
-        """
-        Gets rows of seconds from the start of the day, pixel index, position
-        difference (km) from the center of a field of regard, and that center's
-        latitude and longitude, for pixels projected at the middle times of a sample
-        of scans. Prints the median difference of some pixels.
-        """
-        scans = np.arange(0, len(self.time), setup.pixel_stride)
-        instrument = satellite.get_instrument(index)
-        times = self.middle_time[scans]
-        track = satellite.orbit.to_gp_orbit().get_orbit_track(
-            [t.floor("us").to_pydatetime() for t in times]
-        )
-        seconds = (times - pd.Timestamp(self.day)).total_seconds().to_numpy()
-        rows = []
-        for column in range(N_FORS):
-            # TAT-C numbers pixels from the right of the motion, and IASI from the left
-            pixel = N_FORS - 1 - column
-            position = instrument.compute_projected_pixel_position(track, pixel, 0)
-            difference = np.linalg.norm(
-                ecef(position.longitude.degrees, position.latitude.degrees)
-                - self.xyz[scans, column],
-                axis=-1,
-            )
-            rows.append(
-                np.stack(
-                    [
-                        seconds,
-                        np.full(len(scans), pixel),
-                        difference / 1e3,
-                        self.lat[scans, column],
-                        self.lon[scans, column],
-                    ],
-                    axis=-1,
-                )
-            )
-        pixels = np.concatenate(rows)
-        for pixel in (0, 7, 14, 22, 29):
-            print(
-                f"  pixel {pixel}: median "
-                f"{np.median(pixels[pixels[:, 1] == pixel, 2]):.2f} km"
-            )
-        return pixels
-
     def measure_spacing(self, setup):
         """
-        Measures the spacing of fields of regard, from half the distance between
-        those on either side. Gets the times, and rows of latitude, longitude,
-        along-track and cross-track spacing (km).
+        Measures the mean spacing of the pixels (see `scanner.measure_group_spacing`),
+        closer within a field of regard than between fields of regard, from the
+        centers of the fields of regard at their times.
         """
-        scans = self.contiguous_scans()[:: setup.spacing_stride]
-        along = np.linalg.norm(self.xyz[scans + 1] - self.xyz[scans - 1], axis=-1) / 2e3
-        cross = np.full(along.shape, np.nan)
-        cross[:, 1:-1] = (
-            np.linalg.norm(self.xyz[scans, 2:] - self.xyz[scans, :-2], axis=-1) / 2e3
+        times = self.middle_time.tz_convert(None).to_numpy()[:, np.newaxis] + (
+            self.for_offsets * 1e9
+        ).astype("timedelta64[ns]")
+        return scanner.measure_group_spacing(
+            self.lat,
+            self.lon,
+            times,
+            self.contiguous_scans()[:: setup.spacing_stride],
+            N_GROUP_PIXELS,
+            2,
         )
-        times = self.time[0] + pd.to_timedelta(
-            (
-                self.middle_seconds[scans, np.newaxis] + self.for_offsets[np.newaxis, :]
-            ).ravel(),
-            unit="s",
+
+    def measure_pixels(self, satellite, index: int, setup, _frame) -> np.ndarray:
+        """
+        Gets rows of seconds from the start of the day, cross-track pixel index,
+        position difference (km) from the product's pixel, that pixel's latitude and
+        longitude, and the along-track pixel index, for the pixels of a sample of
+        scans, projected at the times of their fields of regard (offset from the
+        middle times of the scans, whose seconds the rows give; see
+        `scanner.measure_group_pixels`).
+        """
+        scans = np.arange(0, len(self.time), setup.pixel_stride)
+        return scanner.measure_group_pixels(
+            satellite.get_instrument(index),
+            satellite.orbit.to_gp_orbit(),
+            [t.floor("us").to_pydatetime() for t in self.middle_time[scans]],
+            (self.middle_time[scans] - pd.Timestamp(self.day)).total_seconds(),
+            self.pixel_lat[scans],
+            self.pixel_lon[scans],
+            LAYOUT,
         )
-        rows = np.stack(
-            [
-                self.lat[scans].ravel(),
-                self.lon[scans].ravel(),
-                along.ravel(),
-                cross.ravel(),
-            ],
-            axis=-1,
-        )
-        keep = np.isfinite(rows[:, 3])
-        return times[keep], rows[keep]
 
 
 def build_heights(orbit, day: datetime):
@@ -522,6 +495,23 @@ def fit_geometry(reference: Reference, orbit, day: datetime) -> None:
     print(
         f"swath width: median {np.median(width) / 1e3:.1f} km, "
         f"p5 {np.percentile(width, 5) / 1e3:.1f}, p95 {np.percentile(width, 95) / 1e3:.1f}"
+    )
+    fit_pixels(reference, scans, position, velocity)
+
+
+def fit_pixels(reference: Reference, scans, position, velocity) -> None:
+    """
+    Measures the values of the pixel configuration (see `scanner.fit_pixel_groups`),
+    from the satellite's position and velocity at the middle of each scan, with the
+    interval between the samples of fields of regard fitted (the product's times
+    being in whole seconds).
+    """
+    scanner.fit_pixel_groups(
+        ecef(reference.pixel_lon[scans], reference.pixel_lat[scans]),
+        position,
+        velocity,
+        LAYOUT,
+        PIXEL_WIDTH,
     )
 
 

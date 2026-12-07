@@ -2,15 +2,16 @@
   "entry_id": "atms",
   "configurations": {
     "beams_noaa_20": {
-      "digest": "6204bdac0a0a5f41b83b74d9d919ba45e7b5b79523a76b208625e83235f47056",
-      "standard_version": 5,
-      "tatc_version": "3.6.0",
+      "digest": "7393319a31a27c5ef40b9dde73c646841e3d8f7a50277e0974224c122f22069a",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_atms.py",
       "reference": "Footprints of the TC PRIMED documentation; beam centers of the ATMS SDR geolocation",
       "period": "2026-08-12",
       "platforms": [
         "noaa-20"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -18,23 +19,23 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 1.3509096401289389
+          "value": 1.3509096401282505
         },
         {
           "name": "pixel_position_median",
-          "value": 2.902846553836423
+          "value": 0.6630903631766556
         },
         {
           "name": "pixel_position_p95",
-          "value": 4.9413017561773085
+          "value": 1.4282145419007368
         },
         {
           "name": "spacing_along_ratio_median",
-          "value": 0.9999908456504776
+          "value": 0.9999908456504824
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9996077625644662
+          "value": 0.9996077625644666
         }
       ],
       "transfers": {
@@ -43,11 +44,11 @@
           "metrics": [
             {
               "name": "pixel_position_median",
-              "value": 10.465413785361328
+              "value": 7.781856372398966
             },
             {
               "name": "pixel_position_p95",
-              "value": 26.295214680110742
+              "value": 21.74197639369119
             },
             {
               "name": "spacing_along_ratio_median",
@@ -55,14 +56,14 @@
             },
             {
               "name": "spacing_cross_ratio_median",
-              "value": 1.0013790873553656
+              "value": 1.0013790873553707
             }
           ]
         }
       },
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 2.8692399074004333,
+        "pixel_position_median": 0.6311082289460628,
         "spacing_along_ratio_median": 1.0001399678325114,
         "spacing_cross_ratio_median": 0.9991169024652665
       }
@@ -77,6 +78,7 @@
       "platforms": [
         "noaa-20"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",
@@ -132,15 +134,16 @@
       }
     },
     "beams_noaa_21": {
-      "digest": "795fd72ce756fc695cdcf3676630fa89415a2994092fe410e5b00b2531896ba6",
-      "standard_version": 6,
-      "tatc_version": "3.6.0",
+      "digest": "ed85040270729f9fafe3b92750273efdce0e966f706f993d6d08c1ac48000e23",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_atms.py",
       "reference": "Footprints of the TC PRIMED documentation; beam centers of the ATMS SDR geolocation",
       "period": "2026-10-02",
       "platforms": [
         "noaa-21"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -148,15 +151,15 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 1.3203691110387883
+          "value": 1.3203691110383664
         },
         {
           "name": "pixel_position_median",
-          "value": 3.1583143744123907
+          "value": 0.5921078071387127
         },
         {
           "name": "pixel_position_p95",
-          "value": 6.291581188982623
+          "value": 1.4494905434493912
         },
         {
           "name": "spacing_along_ratio_median",
@@ -164,13 +167,13 @@
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9994635130437314
+          "value": 0.9994635130437313
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 3.0711541327468845,
+        "pixel_position_median": 0.5751549202696085,
         "spacing_along_ratio_median": 0.9999415250211152,
         "spacing_cross_ratio_median": 0.9989961809769521
       }
@@ -185,6 +188,7 @@
       "platforms": [
         "noaa-21"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",
@@ -214,15 +218,16 @@
       }
     },
     "beams_suomi_npp": {
-      "digest": "f03be908d38cc2b0e3bd1822392e3cd956e48d6457ca9c872569054941719f19",
-      "standard_version": 6,
-      "tatc_version": "3.6.0",
+      "digest": "5a590527efd2ccca56fad64eff41218df6e6e7ca73877e3731387faa73f1f4e5",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_atms.py",
       "reference": "Footprints of the TC PRIMED documentation; beam centers of the ATMS SDR geolocation",
       "period": "2026-08-25",
       "platforms": [
         "suomi-npp"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -234,11 +239,11 @@
         },
         {
           "name": "pixel_position_median",
-          "value": 3.2813397904606196
+          "value": 0.7675392453013459
         },
         {
           "name": "pixel_position_p95",
-          "value": 6.306344571399305
+          "value": 1.567378731774
         },
         {
           "name": "spacing_along_ratio_median",
@@ -252,7 +257,7 @@
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 3.0334231732100183,
+        "pixel_position_median": 0.7327473308346768,
         "spacing_along_ratio_median": 1.0000870516906368,
         "spacing_cross_ratio_median": 0.9995557873893834
       }
@@ -267,6 +272,7 @@
       "platforms": [
         "suomi-npp"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",

@@ -53,6 +53,7 @@ from datetime import datetime, timedelta
 
 import h5py
 import numpy as np
+import pandas as pd
 from skyfield.api import wgs84
 
 from tatc.catalog.metrics import summarize
@@ -65,6 +66,7 @@ from validation_io import (
     Archive,
     ScanLattice,
     compute_published_errors,
+    compute_spacing_ratios,
     ecef,
     iet_to_utc,
     normalize,
@@ -197,6 +199,21 @@ class Reference(ScanLattice):
         """The time of each field of regard (s from the start of the day)."""
         return self.for_seconds
 
+    def measure_spacing(self, setup: scanner.Setup):
+        """
+        Measures the mean spacing of the fields of view (see
+        `scanner.measure_group_spacing`) from the centers of the fields of regard at
+        their times, of scans whose neighbors are contiguous.
+        """
+        contiguous = self.is_next_contiguous
+        scans = np.nonzero(contiguous[:-1] & contiguous[1:])[0] + 1
+        times = self.day.tz_convert(None).to_datetime64() + (
+            self.for_seconds * 1e9
+        ).astype("timedelta64[ns]")
+        return scanner.measure_group_spacing(
+            self.lat, self.lon, times, scans[:: setup.spacing_stride], 3, 3
+        )
+
     def pass_time(self, before: int, sample: int, fraction: float):
         """Gets the time of a pass between a field of regard of a scan and the next."""
         seconds = self.for_seconds[before, sample] + fraction * (
@@ -231,6 +248,16 @@ class Reference(ScanLattice):
         return self.observe_orbit(orbit, grid, ORBIT_MARGIN)
 
 
+def get_pixel_track(orbit, times, instrument, cross: int):
+    """
+    Gets the track at which a pixel is sampled: at the times of the scans offset by
+    the time of its field of regard (see `PointedInstrument.get_pixel_time_offset`),
+    as `collect_ground_pixels` projects it.
+    """
+    offset = timedelta(seconds=instrument.get_pixel_time_offset(cross))
+    return orbit.get_orbit_track([time + offset for time in times])
+
+
 def match_pixels(
     reference: Reference, instrument, orbit, stride: int
 ) -> tuple[np.ndarray, ...]:
@@ -242,10 +269,12 @@ def match_pixels(
     turned, so that matching does not hide the errors elsewhere in the scan.
     """
     scans = np.arange(0, len(reference.time), stride)
-    track = orbit.get_orbit_track(list(reference.time[scans]))
+    times = list(reference.time[scans])
 
     def position(cross: int, along: int) -> np.ndarray:
-        p = instrument.compute_projected_pixel_position(track, cross, along)
+        p = instrument.compute_projected_pixel_position(
+            get_pixel_track(orbit, times, instrument, cross), cross, along
+        )
         return ecef(p.longitude.degrees, p.latitude.degrees)
 
     def distance(cross: int, along: int, j: int, m: int) -> float:
@@ -275,16 +304,18 @@ def measure_pixels(reference: Reference, satellite, stride: int) -> np.ndarray:
     """
     Gets rows of seconds from the start of the day, cross-track and along-track
     pixel index, position difference (km) from the field of view, and the field of
-    view's latitude and longitude, for the pixels projected at the middle times of a
-    sample of scans.
+    view's latitude and longitude, for the pixels of a sample of scans, projected at
+    the times of their fields of regard (offset from the middle times of the scans,
+    whose seconds the rows give).
     """
     instrument = satellite.get_instrument(0)
     orbit = satellite.orbit.to_gp_orbit()
     cross_index, along_index = match_pixels(reference, instrument, orbit, stride)
     scans = np.arange(0, len(reference.time), stride)
-    track = orbit.get_orbit_track(list(reference.time[scans]))
+    times = list(reference.time[scans])
     rows = []
     for j in range(N_FOR):
+        track = get_pixel_track(orbit, times, instrument, int(cross_index[j, 0]))
         for m in range(N_FOV):
             position = instrument.compute_projected_pixel_position(
                 track, int(cross_index[j, m]), int(along_index[j, m])
@@ -335,20 +366,34 @@ def validate_pixels(setup: scanner.Setup, run, reference: Reference, orbit, tle)
         f"central fields of view: median {np.median(central[:, 3]):.3f} km, "
         f"95th percentile {summarize(central[:, 3])['p95']:.3f} km"
     )
+    times, rows = reference.measure_spacing(setup)
+    names = [setup.size_instrument] * len(rows)
+    along, cross = compute_spacing_ratios(satellite, names, times, rows)
+    print(f"spacing, predicted / measured: {along:.4f} along, {cross:.4f} across")
     if not run.write:
         return
     fixture = fixture_metrics = None
     if not run.transfer:
         rng = np.random.default_rng(3)
         reduced = pixels[rng.choice(len(pixels), setup.fixture_pixels, replace=False)]
+        picks = rng.choice(len(rows), setup.fixture_spacing, replace=False)
+        fixture_along, fixture_cross = compute_spacing_ratios(
+            satellite, [setup.size_instrument] * len(picks), times[picks], rows[picks]
+        )
         fixture = {
             "tle": np.array(tle),
             "day": np.array(run.day.isoformat()),
             "pixels": reduced,
+            "spacing": rows[picks],
+            "spacing_seconds": (times[picks] - pd.Timestamp(run.day))
+            .total_seconds()
+            .to_numpy(),
         }
         fixture_metrics = {
             "sample_size_within_3pct": within,
             "pixel_position_median": summarize(reduced[:, 3])["median"],
+            "spacing_along_ratio_median": fixture_along,
+            "spacing_cross_ratio_median": fixture_cross,
         }
     write_results(
         run,
@@ -363,6 +408,8 @@ def validate_pixels(setup: scanner.Setup, run, reference: Reference, orbit, tle)
                 "name": "pixel_position_central_median",
                 "value": float(np.median(central[:, 3])),
             },
+            {"name": "spacing_along_ratio_median", "value": along},
+            {"name": "spacing_cross_ratio_median", "value": cross},
         ],
         transfer_metrics={
             "pixel_position_median": median,
@@ -462,6 +509,11 @@ def fit(data: dict[str, np.ndarray]) -> None:
         axis=-1,
     )[list(NADIR_FORS)].mean(axis=0)
     pitch = float(np.sort(np.hypot(*offsets.T))[1:5].mean())
+    rotation = fit_rotation(cross - scan_angles[..., None], along, measured)
+    # the interval between the samples of fields of regard, positive scanning from
+    # left to right, and the offset of the middle of their samples from the middle time
+    interval = orientation * float(np.median(np.diff(seconds, axis=1)))
+    center = float(np.median(seconds.mean(axis=1)))
     # the forward tilt of the scan plane from nadir, at every field of regard
     tilt = -np.degrees(np.arcsin(np.sum(nadir * n, axis=-1)))
     cross_track_field_of_view = N_FOR * round(spacing, 5)
@@ -474,6 +526,14 @@ def fit(data: dict[str, np.ndarray]) -> None:
     )
     print(f"pitch of fields of view: {pitch:.4f} deg")
     print(
+        "rotation of the fields of view about their field of regard, per degree "
+        f"of scan angle: {rotation:.4f}"
+    )
+    print(
+        f"interval between fields of regard: {interval:.4f} s (positive from left to "
+        f"right); middle of their samples from the middle time: {center:.4f} s"
+    )
+    print(
         "pitch_angle (median over every 5th scan of each scan's median tilt): "
         f"{np.median(np.median(tilt[::5], axis=1)):.3f}; median over all fields of "
         f"regard: {np.median(tilt):.6f}"
@@ -481,10 +541,54 @@ def fit(data: dict[str, np.ndarray]) -> None:
     print(
         f"pixels: cross_track_field_of_view {cross_track_field_of_view:.4f}, "
         f"along_track_field_of_view {3 * round(pitch, 4):.4f}, "
-        "cross_track_oversampling "
-        f"{1 - cross_track_field_of_view / (3 * N_FOR) / FOV_DIAMETER:.6f}, "
-        f"along_track_oversampling {1 - round(pitch, 4) / FOV_DIAMETER:.6f}"
+        f"cross_track_pixel_groups {N_FOR}, "
+        f"cross_track_pixel_spacing {round(pitch, 4):.4f}, "
+        f"pixel_group_rotation {round(rotation):d}, "
+        f"pixel_group_interval {interval:.3f}, "
+        "cross_track_oversampling and along_track_oversampling "
+        f"{1 - round(pitch, 4) / FOV_DIAMETER:.6f}"
     )
+
+
+def fit_rotation(
+    cross: np.ndarray, along: np.ndarray, scan_angles: np.ndarray
+) -> float:
+    """
+    Gets the rotation (deg per deg of scan angle) of the three by three fields of
+    view about the centers of their fields of regard, from their angles across track
+    from those centers and along track, with shape (scans, fields of regard, fields
+    of view), and the median scan angles of the fields of regard: the slope of the
+    angle by which each field of regard's median arrangement is turned from the
+    arrangement common to all, which is refined as the mean of the arrangements
+    turned back by the fitted rotation.
+    """
+    offsets = np.stack(
+        [
+            np.median(cross, axis=0),
+            np.median(along - along.mean(axis=2, keepdims=True), axis=0),
+        ],
+        axis=-1,
+    )
+
+    def turn(points: np.ndarray, angle: float) -> np.ndarray:
+        c, s = np.cos(angle), np.sin(angle)
+        return points @ np.array([[c, s], [-s, c]])
+
+    def angle_between(base: np.ndarray, points: np.ndarray) -> float:
+        return float(
+            np.arctan2(
+                np.sum(base[:, 0] * points[:, 1] - base[:, 1] * points[:, 0]),
+                np.sum(base * points),
+            )
+        )
+
+    theta = np.radians(scan_angles)
+    base = offsets[list(NADIR_FORS)].mean(axis=0)
+    for _ in range(5):
+        angles = [angle_between(base, o) for o in offsets]
+        rotation = np.polyfit(theta, angles, 1)[0]
+        base = np.mean([turn(o, -rotation * t) for o, t in zip(offsets, theta)], axis=0)
+    return float(rotation)
 
 
 def main() -> None:

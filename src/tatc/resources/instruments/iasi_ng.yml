@@ -65,7 +65,7 @@ configurations:
             source: Models a scanned swath as a rectangular view
   fields_of_regard:
     grade: sample_size
-    description: The centers of IASI-NG's 14 fields of regard, with footprints the size of one of the 16 pixels of each.
+    description: The 16 pixels of each of IASI-NG's 14 fields of regard, an array of four by four, as 56 pixels across track and 4 along track, each field of regard sampled at its own time across the scan.
     platforms: [metop-sga1]
     velocity_frame: earth_fixed
     instruments:
@@ -73,32 +73,58 @@ configurations:
         parameters:
           name: IASI-NG
           field_of_regard: 102
-          cross_track_field_of_view: 100.432769
-          along_track_field_of_view: 7.173769
-          cross_track_pixels: 14
-          roll_angle: -0.1191
+          cross_track_field_of_view: 100.2008
+          along_track_field_of_view: 6.2056
+          cross_track_pixels: 56
+          along_track_pixels: 4
+          cross_track_pixel_groups: 14
+          cross_track_pixel_spacing: 1.662
+          pixel_group_interval: 0.819
+          view_geometry: scan
+          roll_angle: -0.1211
           is_rectangular: true
-          cross_track_oversampling: -7.712393
-          along_track_oversampling: -7.712393
+          cross_track_oversampling: -1.01846
+          along_track_oversampling: -0.884139
           scan_period: 15.561
         provenance:
           field_of_regard:
             kind: derived
             source: Wider than the field of view, so that it does not clip the scan
-          cross_track_field_of_view: &measured_spacing
-            kind: derived
-            source: The 14 fields of regard at the spacing of the swath's measured field of view between their outermost centers (93.259 deg over 13 intervals, 7.1738 deg)
-          along_track_field_of_view: *measured_spacing
+          cross_track_field_of_view: &measured_groups
+            kind: measured
+            source: validate_catalog_iasi_ng.py --fit, 14 fields of regard at a fitted spacing of 7.1572 deg, the mean angles of their pixels seen from the satellite at the time of each
+            platforms: [metop-sga1]
+            period: "2026-11-18"
+          along_track_field_of_view: &measured_pixels
+            kind: measured
+            source: validate_catalog_iasi_ng.py --fit, four pixels along track at a fitted spacing of 1.5514 deg, and 1.6620 deg across track, in the angles of the scan from the satellite at the time of their field of regard
+            platforms: [metop-sga1]
+            period: "2026-11-18"
           cross_track_pixels:
             kind: nominal
+            source: "IASI-NG Science Plan v1.0 (EUMETSAT, 2018), Table 2.3: \"14 Earth views\" (https://www-cdn.eumetsat.int/files/2020-04/pdf_science_epssg_iasi_ng_plan.pdf), each an array of four by four pixels"
+          along_track_pixels:
+            kind: nominal
+            source: "WMO OSCAR/Space, IASI-NG: \"4 x 4 12-km IFOV's regularly spread within the 100 x 100 km2 FOV\" (https://space.oscar.wmo.int/instruments/view/iasi_ng)"
+          cross_track_pixel_groups:
+            kind: nominal
             source: "IASI-NG Science Plan v1.0 (EUMETSAT, 2018), Table 2.3: \"14 Earth views\" (https://www-cdn.eumetsat.int/files/2020-04/pdf_science_epssg_iasi_ng_plan.pdf)"
-          roll_angle: *measured
+          cross_track_pixel_spacing: *measured_pixels
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_iasi_ng.py --fit, the product's times of the fields of regard, scanned from left to right (the positions of their centers along track, seen from the satellite at their times, do not drift across the scan at 0.8211 s; the arrays of pixels do not turn with the scan, with a fitted rotation of -0.0022 deg per deg of scan angle)
+            platforms: [metop-sga1]
+            period: "2026-11-18"
+          view_geometry:
+            kind: derived
+            source: IASI-NG scans across track, so the angles of its pixels across and along track are those of its scan, and their angle along track is constant across the scan
+          roll_angle: *measured_groups
           is_rectangular:
             kind: derived
             source: Models a scan line as a rectangular view
           cross_track_oversampling: &oversampling
             kind: derived
-            source: "One minus the spacing of fields of regard divided by a pixel width of 0.8234 deg, from the IASI-NG Science Plan, Table 2.1: \"Equivalent to circle of d = 12 km at nadir\", at the reference altitude of 835 km (the Science Plan states none)"
+            source: "One minus the fitted spacing of the pixels of a field of regard divided by a pixel width of 0.8234 deg, from the IASI-NG Science Plan, Table 2.1: \"Equivalent to circle of d = 12 km at nadir\", at the reference altitude of 835 km (the Science Plan states none)"
           along_track_oversampling: *oversampling
           scan_period:
             kind: measured
@@ -107,9 +133,10 @@ configurations:
             period: "2026-11-18"
     limitations:
       - Only the pixel at nadir is published, without an altitude, and the pixel width comes from it, so the sample size gate is not applied.
-      - Each pixel of this configuration is a field of regard, which holds 16 of IASI-NG's pixels in an array of four by four (23.83 km apart at nadir, in the Science Plan). The array is not represented, so positions are those of its center, and the spacing is not that of IASI-NG's pixels.
-      - Pixels are projected at the middle time of a scan, whereas IASI-NG samples its fields of regard about 0.82 s apart, so those near the edges of the swath are displaced along track by up to about 35 km. On 2026-11-18, the pixels lay 19.1 km from the centers of the fields of regard (median), as that displacement predicts, beyond the gate's 6 km. Unlike IASI's, the configuration has no yaw fitted to place them where IASI-NG samples them; use the swath configuration, which times each field of regard, for epochs.
+      - The pixels of a field of regard are 1.66 deg apart across track (about 24 km at nadir), closer than those of neighboring fields of regard. TAT-C's spacing of samples is their mean spacing, a quarter of that of the fields of regard across track and a quarter of the advance of a scan along track, against which it is measured from the centers of the fields of regard.
+      - On data held out on 2026-12-05, the pixels lay 2.65 km from the product's (median), and 3.77 km at the 95th percentile. Most of that is an offset along track of about 2.5 km, the projected pixels behind the product's, nearly the same at every field of regard and with the element sets of either day, as is the swath's median difference of epochs of 0.38 s that day. The product's times precede IASI-NG's samples by about 0.38 s, which is not represented as a pointing angle.
+      - The values were fitted on 2026-11-18, 17 days before the data held out, as the Data Store holds the product for about 30 days and the positions of the pixels of the swath's fitting day were not kept.
 limitations:
-  - The product does not record the satellite's position, so the fit used positions from an element set of 2026-10-17, two days before the data, whose error enters the fitted angles.
-  - Each field of regard holds 16 pixels in an array of four by four, which is not represented; positions are those of its center.
+  - The product does not record the satellite's position, so the fits used positions from element sets (of 2026-10-17 for the swath, two days before its data, and of 2026-11-18 for the pixels, the day of their data), whose error enters the fitted angles.
+  - Each field of regard holds 16 pixels in an array of four by four, which only the pixel configuration (`fields_of_regard`) represents; the swath is that between the centers of the fields of regard.
   - A day of the product is about 40 GB, so tests use the first 3.5 hours (about two orbits) of a day. The Data Store holds the product for about 30 days, so a test can only use recent days.

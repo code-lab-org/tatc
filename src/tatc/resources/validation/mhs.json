@@ -2,15 +2,16 @@
   "entry_id": "mhs",
   "configurations": {
     "beams": {
-      "digest": "291de4c0921c1c0341917876fe99e671a10e1e212e6066f5c5ee2bb79b980eba",
-      "standard_version": 5,
-      "tatc_version": "3.6.0",
+      "digest": "bc1603260b86f7069c760e736b5738de7bf47d851477fa268df7345ecacbc485",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_mhs.py",
       "reference": "Footprints of the TC PRIMED documentation; beam positions of GPM_1CMETOPCMHS version 08",
       "period": "2026-10-05",
       "platforms": [
         "metop-c"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -18,15 +19,15 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 2.3925680427563156
+          "value": 2.39256804275495
         },
         {
           "name": "pixel_position_median",
-          "value": 5.718507510883375
+          "value": 0.4198280983339866
         },
         {
           "name": "pixel_position_p95",
-          "value": 10.825275682088622
+          "value": 0.8169923144734514
         },
         {
           "name": "spacing_along_ratio_median",
@@ -43,11 +44,11 @@
           "metrics": [
             {
               "name": "pixel_position_median",
-              "value": 5.967680944473871
+              "value": 0.5349268934146614
             },
             {
               "name": "pixel_position_p95",
-              "value": 11.102676423572087
+              "value": 1.0672187820309431
             },
             {
               "name": "spacing_along_ratio_median",
@@ -62,9 +63,9 @@
       },
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 5.775344627565959,
-        "spacing_along_ratio_median": 1.0003471507269104,
-        "spacing_cross_ratio_median": 0.9996922283529703
+        "pixel_position_median": 0.41858496561102576,
+        "spacing_along_ratio_median": 1.0003471507269077,
+        "spacing_cross_ratio_median": 0.9996922283529723
       }
     },
     "swath": {
@@ -77,6 +78,7 @@
       "platforms": [
         "metop-c"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",

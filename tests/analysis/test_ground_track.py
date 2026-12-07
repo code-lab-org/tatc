@@ -617,6 +617,88 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
         with self.assertRaises(ValueError):
             collect_ground_pixels(satellite, times, footprints="square")  # type: ignore
 
+    def test_collect_ground_pixels_group_times(self):
+        """
+        Test that the pixels of groups sampled at their own times (one pixel
+        per group, scanned from left to right 2.0000005 s apart, a time finer
+        than a microsecond) take those times and are projected from the
+        satellite at them, with footprints about them, and that a mask keeps
+        the same pixels (culling over the span of the groups' times), each
+        with the time of its view (the requested time).
+        """
+        instrument = PointedInstrument(
+            name="Pixels",
+            cross_track_field_of_view=30.0,
+            along_track_field_of_view=10.0,
+            is_rectangular=True,
+            cross_track_pixels=3,
+            cross_track_pixel_groups=3,
+            pixel_group_interval=2.0000005,
+        )
+        satellite = Satellite(name="Pixels", orbit=self.orbit, instruments=[instrument])
+        times = [
+            datetime(2022, 6, 1, tzinfo=timezone.utc) + timedelta(minutes=5 * i)
+            for i in range(10)
+        ]
+        results = collect_ground_pixels(satellite, times, footprints="elliptical")
+        # the left pixel (index 2) first, the right pixel (index 0) last
+        expected = [
+            (time + timedelta(seconds=offset), pixel)
+            for time in times
+            for offset, pixel in [(-2.0000005, 2), (0, 1), (2.0000005, 0)]
+        ]
+        np.testing.assert_allclose(
+            [(t - times[0]).total_seconds() for t in results.time],
+            [(t - times[0]).total_seconds() for t, _ in expected],
+            rtol=0,
+            atol=1e-6,
+        )
+        self.assertEqual(
+            list(results.view_time), [time for time in times for _ in range(3)]
+        )
+        for (time, pixel), point in zip(expected, results.geometry):
+            position = instrument.compute_projected_pixel_position(
+                self.orbit.to_gp_orbit().get_orbit_track(time), pixel, 0
+            )
+            self.assertAlmostEqual(point.x, position.longitude.degrees, places=9)
+            self.assertAlmostEqual(point.y, position.latitude.degrees, places=9)
+        self.assertTrue(results.footprint.contains(results.geometry).all())
+        mask = Polygon([[-90, 45], [90, 45], [90, -45], [-90, -45]])
+        masked = collect_ground_pixels(satellite, times, mask=mask)
+        inside = results[[mask.intersects(g) for g in results.geometry]]
+        self.assertTrue(0 < len(masked) < len(results))
+        self.assertEqual(list(masked.time), list(inside.time))
+        self.assertEqual(list(masked.view_time), list(inside.view_time))
+        empty = collect_ground_pixels(satellite, [])
+        self.assertEqual(list(empty.columns[:2]), ["time", "view_time"])
+
+    def test_collect_ground_pixels_time_offset(self):
+        """
+        Test that the pixels of a view sampled at an offset from its time (and
+        no interval between groups) take the offset time and are projected from
+        the satellite at it, with the time of their view.
+        """
+        instrument = PointedInstrument(
+            name="Pixels",
+            cross_track_field_of_view=30.0,
+            along_track_field_of_view=10.0,
+            is_rectangular=True,
+            cross_track_pixels=3,
+            pixel_time_offset=-0.25,
+        )
+        satellite = Satellite(name="Pixels", orbit=self.orbit, instruments=[instrument])
+        times = [datetime(2022, 6, 1, tzinfo=timezone.utc)]
+        results = collect_ground_pixels(satellite, times)
+        sampled = times[0] - timedelta(seconds=0.25)
+        self.assertEqual(list(results.time), [sampled] * 3)
+        self.assertEqual(list(results.view_time), times * 3)
+        for pixel, point in zip(range(3), results.geometry):
+            position = instrument.compute_projected_pixel_position(
+                self.orbit.to_gp_orbit().get_orbit_track(sampled), pixel, 0
+            )
+            self.assertAlmostEqual(point.x, position.longitude.degrees, places=9)
+            self.assertAlmostEqual(point.y, position.latitude.degrees, places=9)
+
     def test_collect_ground_pixels_mask_sorts_rows_by_time(self):
         """
         Test that masked ground pixels are sorted by time, with the pixels at

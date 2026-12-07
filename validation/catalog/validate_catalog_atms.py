@@ -207,17 +207,22 @@ class Reference(ScanLattice):
         """
         Gets rows of seconds from the start of the day, pixel index, position
         difference (km) from the beam center, and the beam's latitude and longitude,
-        for the pixels projected at the middle times of a sample of scans.
+        for the pixels of a sample of scans, projected at their times (offset from the
+        middle times of the scans, whose seconds the rows give, see
+        `PointedInstrument.get_pixel_time_offset`), as `collect_ground_pixels`
+        projects them.
         """
         scans = np.arange(0, len(self.time), setup.pixel_stride)
         instrument = satellite.get_instrument(index)
+        orbit = satellite.orbit.to_gp_orbit()
         times = self.time[scans]
-        track = satellite.orbit.to_gp_orbit().get_orbit_track(list(times))
         seconds = (times - times[0].floor("D")).total_seconds().to_numpy()
         rows = []
         for beam in range(N_BEAMS):
             # TAT-C numbers pixels from the right of the motion, and ATMS from the left
             pixel = N_BEAMS - 1 - beam
+            offset = timedelta(seconds=instrument.get_pixel_time_offset(pixel))
+            track = orbit.get_orbit_track([time + offset for time in times])
             position = instrument.compute_projected_pixel_position(track, pixel, 0)
             difference = np.linalg.norm(
                 ecef(position.longitude.degrees, position.latitude.degrees)
@@ -294,6 +299,21 @@ def fit(day: datetime, reference: Reference) -> None:
         ),
         "inertial",
     )
+    # the interval between beams, positive if the first (beam 0) is on the left
+    first_side = np.median(
+        np.sum(
+            (
+                ecef(reference.lon[:, 0], reference.lat[:, 0])
+                - ecef(reference.lon[:, -1], reference.lat[:, -1])
+            )
+            * np.cross(normalize(reference.position), reference.velocity),
+            axis=-1,
+        )
+    )
+    interval = np.sign(first_side) * (
+        reference.beam_offsets[1] - reference.beam_offsets[0]
+    )
+    print(f"pixel_group_interval (one beam per group): {interval:.9f} s")
     zenith = up(np.asarray(lon), np.asarray(lat))
     motion = reference.velocity + np.cross([0, 0, EARTH_ROTATION], reference.position)
     along_axis = normalize(motion - np.sum(motion * zenith, axis=-1)[:, None] * zenith)

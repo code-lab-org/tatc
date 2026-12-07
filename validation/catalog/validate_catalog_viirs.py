@@ -41,7 +41,7 @@ zones).
 
 import concurrent.futures
 import pathlib
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import h5py
 import numpy as np
@@ -346,7 +346,9 @@ def measure_pixels(reference: Reference, satellite) -> np.ndarray:
     Gets rows of seconds from the start of the day, zone, pixel index in the zone,
     position difference (km) from the sample, and the sample's latitude and longitude,
     for the center detectors of the middle scans of a sample of granules, every eighth
-    sample across the scan.
+    sample across the scan, projected at the times of their samples (offset from the
+    middle times of the scans, whose seconds the rows give; see
+    `PointedInstrument.get_pixel_time_offset`).
     """
     center = N_SCANS // 2
     pixels = reference.pixels
@@ -360,13 +362,16 @@ def measure_pixels(reference: Reference, satellite) -> np.ndarray:
     ) / 2
     lat = pixels["lat_full"][ok].astype(float).mean(axis=1)
     lon = pixels["lon_full"][ok].astype(float).mean(axis=1)
-    track = satellite.orbit.to_gp_orbit().get_orbit_track(list(times))
+    orbit = satellite.orbit.to_gp_orbit()
+    view_times = [t.floor("us").to_pydatetime() for t in times]
     seconds = (times - times[0].floor("D")).total_seconds().to_numpy()
     rows = []
     for sample in COLUMNS:
         zone = int(np.searchsorted(ZONE_BOUNDS, sample, side="right") - 1)
         pixel = int(sample - ZONE_BOUNDS[zone])
         instrument = satellite.get_instrument(zone)
+        offset = timedelta(seconds=instrument.get_pixel_time_offset(pixel))
+        track = orbit.get_orbit_track([time + offset for time in view_times])
         fore, aft = (
             instrument.compute_projected_pixel_position(track, pixel, detector)
             for detector in (7, 8)
@@ -443,7 +448,9 @@ def fit(day: datetime, reference: Reference) -> None:
     Prints the angles fitted to a day in the inertial frame (with
     `scanner.fit` and `scanner.fit_yaw`), from the middle of each
     sampled scan, between its two middle detectors: those of the outermost samples,
-    and the yaw and along-track angle of the scan line.
+    and the yaw and along-track angle of the scan line, also with each sample seen
+    from the spacecraft at its time (its scan angle over the rate at which the view
+    turns, 360 deg in a scan period, from the scan's middle time, at nadir).
     """
     pixels, ok = reference.pixels, reference.ok
     lat = (pixels["lat"][:, :, 1] + pixels["lat"][:, :, 2]) / 2
@@ -480,6 +487,12 @@ def fit(day: datetime, reference: Reference) -> None:
         reference.scan_period,
     )
     scanner.fit(sampled, "inertial")
+    # each sample at its time from the scan's middle time (at nadir): the products
+    # time only scans, and the view turns through 360 deg in a scan period
+    angles = np.median(sampled.cross_track_angles("inertial"), axis=0)
+    sampled.beam_seconds = sampled.seconds[:, np.newaxis] + angles[np.newaxis, :] * (
+        reference.scan_period / 360
+    )
     scanner.fit_yaw(sampled, "inertial")
     fit_zones(reference)
 
@@ -492,8 +505,12 @@ def fit_zones(reference: Reference) -> None:
     of the inertial velocity, from the geodetic nadir): each zone of `ZONE_BOUNDS`,
     by which the tests assign samples to zones, has its pixels, a field of view of
     its pixels times its median spacing, and a roll angle at the middle of its
-    outermost samples. The bounds of runs of constant spacing are printed for
-    comparison, as a step across two zones can place one a sample to either side.
+    outermost samples. Each zone's samples are timed from the scan's middle time (at
+    nadir) at the rate at which the view turns, 360 deg in a scan period: one pixel
+    group per sample, an interval of its spacing over the rate (negative, as the
+    scan runs from right to left), and an offset of its roll over the rate. The
+    bounds of runs of constant spacing are printed for comparison, as a step across
+    two zones can place one a sample to either side.
     """
     center = N_SCANS // 2
     pixels = reference.pixels
@@ -545,13 +562,16 @@ def fit_zones(reference: Reference) -> None:
         f"zone edges {angle[-1] + step[-1] / 2:.4f} deg left, "
         f"{-angle[0] + step[0] / 2:.4f} deg right"
     )
+    rate = 360 / reference.scan_period
     for k, (a, b) in enumerate(zip(ZONE_BOUNDS[:-1], ZONE_BOUNDS[1:])):
         spacing = float(np.median(step[a : min(b, N_SAMPLES - 1)]))
+        roll = (angle[a] + angle[b - 1]) / 2
         print(
             f"  zone {k}: {b - a} pixels, cross_track_field_of_view "
             f"{(b - a) * spacing:.6f} (spacing {spacing:.7f} deg), roll_angle "
-            f"{(angle[a] + angle[b - 1]) / 2:.3f}; scan angles {angle[a]:.4f} to "
-            f"{angle[b - 1]:.4f}"
+            f"{roll:.3f}; scan angles {angle[a]:.4f} to {angle[b - 1]:.4f}; "
+            f"cross_track_pixel_groups {b - a}, pixel_group_interval "
+            f"{-spacing / rate:.9f}, pixel_time_offset {round(roll, 3) / rate:.6f}"
         )
 
 

@@ -3,11 +3,11 @@
   "configurations": {
     "swath": {
       "digest": "c60d7e9bc6823291d316da572a770f35f06dcbcbf0af2e650f01aa1fd3cee1fc",
-      "standard_version": 7,
-      "tatc_version": "3.6.0",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_iasi_ng.py",
       "reference": "IASI-NG Level 1c (EO:EUM:DAT:0892, BUFR), centers of the fields of regard, first 3.5 hours of the day",
-      "period": "2026-11-18",
+      "period": "2026-12-05",
       "platforms": [
         "metop-sga1"
       ],
@@ -15,38 +15,38 @@
       "metrics": [
         {
           "name": "pass_recall",
-          "value": 99.87834549878346
+          "value": 100.0
         },
         {
           "name": "pass_precision",
-          "value": 99.63592233009709
+          "value": 99.63636363636364
         },
         {
           "name": "epoch_p95",
-          "value": 0.460309525
+          "value": 0.4440453217499999
         },
         {
           "name": "swath_width_median",
-          "value": 2.024793806780246
+          "value": 1.7294580500976882
         },
         {
           "name": "footprint_iou_median",
-          "value": 0.9964255717655046
+          "value": 0.996470676621793
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "passes_found": 100.0,
-        "epoch_p95": 0.44443466504999996
+        "epoch_p95": 0.43837916749999994
       }
     },
     "fields_of_regard": {
-      "digest": "79d576827ece65a1f812bc68526bacecf8dbdca93e3540b6e184d1dfd7476f37",
-      "standard_version": 7,
-      "tatc_version": "3.7.0",
+      "digest": "f01962749f1233bdc6997e52b11889a177a1a413e92b1940f7ec4692fb74944d",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_iasi_ng.py",
-      "reference": "Nadir pixel of the IASI-NG Science Plan (not gated); centers of the fields of regard of the IASI-NG Level 1c (EO:EUM:DAT:0892, BUFR), first 3.5 hours of the day",
-      "period": "2026-11-18",
+      "reference": "Nadir pixel of the IASI-NG Science Plan (not gated); pixel positions of the IASI-NG Level 1c (EO:EUM:DAT:0892, BUFR), first 3.5 hours of the day",
+      "period": "2026-12-05",
       "platforms": [
         "metop-sga1"
       ],
@@ -54,31 +54,31 @@
       "metrics": [
         {
           "name": "sample_size_largest_error",
-          "value": 0.29643057690464936
+          "value": 0.2962199668609222
         },
         {
           "name": "pixel_position_median",
-          "value": 19.0699770642984
+          "value": 2.6489836297769465
         },
         {
           "name": "pixel_position_p95",
-          "value": 37.08649649769933
+          "value": 3.7734683459078684
         },
         {
           "name": "spacing_along_ratio_median",
-          "value": 1.0000311909463666
+          "value": 1.001228303912884
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9918280762246459
+          "value": 0.9869130726270054
         }
       ],
       "transfers": {},
       "fixture_metrics": {
-        "sample_size_largest_error": 0.29643057690464936,
-        "pixel_position_median": 19.058824450552123,
-        "spacing_along_ratio_median": 1.0002864900056312,
-        "spacing_cross_ratio_median": 0.9905847328746542
+        "sample_size_largest_error": 0.2962199668609222,
+        "pixel_position_median": 2.619428102732856,
+        "spacing_along_ratio_median": 1.0014582356524906,
+        "spacing_cross_ratio_median": 0.9857458974653903
       }
     }
   }

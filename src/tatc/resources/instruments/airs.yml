@@ -76,6 +76,8 @@ configurations:
           cross_track_field_of_view: 99.0
           along_track_field_of_view: 1.1
           cross_track_pixels: 90
+          cross_track_pixel_groups: 90
+          pixel_group_interval: 0.022409
           is_rectangular: true
           scan_period: 2.6666666666666665
         provenance:
@@ -87,6 +89,14 @@ configurations:
           cross_track_pixels:
             kind: nominal
             source: AIRS has 90 footprints per scan
+          cross_track_pixel_groups:
+            kind: derived
+            source: One footprint per group, so that each footprint is sampled at its own time
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_airs.py --fit, the median interval between the times of consecutive footprints (Time of the product), scanned from left to right, centered on the middle of the scan's Earth view; seen from the spacecraft at those times, the scan line is not skewed (0.004 deg)
+            platforms: [aqua]
+            period: "2026-10-04"
           is_rectangular:
             kind: derived
             source: Models a scan line as a rectangular view
@@ -94,7 +104,6 @@ configurations:
             kind: nominal
             source: AIRS scans every 8/3 s, three times for each scan of AMSU-A
     limitations:
-      - Pixels are projected at the middle time of the scan's Earth view, whereas AIRS samples its footprints up to 1.0 s before or after it.
       - At the outermost footprints, the along-track size is about 4% larger than the published 21.4 km, so fewer published dimensions are within 3% than the gate requires; the sizes at nadir and across track at the edge agree within 0.5%.
 limitations:
   - Aqua does not steer its yaw, so the configurations use the inertial frame.

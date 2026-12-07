@@ -9,10 +9,20 @@ forward orientation (the products' `SCorientation` of 0) throughout. Element set
 are read from the file of the history of TRMM's element sets in `elements/` (or
 from a file given with `--elements`).
 
+The product times only its scans, so the fit also prints the timing of the beams
+(see `scanner.fit_timing`). On one day, the interval between beams trades against a
+yaw of the scan line; the interval is the mean of those fitted on the day of the fit
+and on 2013-05-12, flying backward, between which a yaw shifts it in opposite
+directions in the product's order, and the yaw is that left with each beam at its
+own time (`scanner.fit_yaw`). The product's time of a scan is that of the middle of
+its beams. The roll and direction of the scan turn with TRMM, so the entry is that
+of TRMM flying forward.
+
 Needs the `validation` extra and an Earthdata token in `EARTHDATA_TOKEN`. Only the
 needed fields of the product's files are read, with range requests:
 
     python validation/catalog/validate_catalog_trmm_pr.py <data directory> 2013-06-01 --fit
+    python validation/catalog/validate_catalog_trmm_pr.py <data directory> 2013-05-12 --fit
     python validation/catalog/validate_catalog_trmm_pr.py <data directory> 2013-06-01
     python validation/catalog/validate_catalog_trmm_pr.py <data directory> 2013-07-10
 
@@ -36,6 +46,7 @@ from scanner import (
     Reference,
     Setup,
     fit,
+    fit_timing,
     load_day,
     validate_beams,
     validate_swath,
@@ -51,6 +62,11 @@ PRODUCT = Product(
 )
 # the scan period is measured on the day of the fit
 SCAN_PERIOD = 0.5997
+# the time (s) from a scan's time to the middle of its beams: fitted alone (without
+# a pitch), it is -0.046 s on 2013-06-01, flying forward, and -0.035 s on
+# 2013-05-12, flying backward, so the product times the middle of the beams, with a
+# small pitch
+MIDDLE = 0.0
 # published footprints: instrument, altitude (km), inclination (deg), scan angle
 # (deg), and sizes along and across track (km), from the TC PRIMED documentation,
 # after TRMM's orbit boost of August 2001; the edge of the scan is at its nominal
@@ -90,6 +106,8 @@ def main() -> None:
     if run.fit:
         for frame in ("inertial", "earth_fixed"):
             fit(reference, frame)
+        fit_timing(reference, "inertial")
+        fit_timing(reference, "inertial", middle=MIDDLE)
         return
     tle = run.element_set()
     print(f"element set: {tle[0][:32]}", flush=True)

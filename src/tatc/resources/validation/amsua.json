@@ -2,15 +2,16 @@
   "entry_id": "amsua",
   "configurations": {
     "footprints_aqua": {
-      "digest": "12c13b6d6059dce8bc645deadf845d3364840f84686bc2d5f1027c27e810a96a",
-      "standard_version": 5,
-      "tatc_version": "3.6.0",
+      "digest": "5f42ad785acb3faad47357bbe68ac46da10b34050800cbb655a42c495dafc51b",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_amsua.py",
       "reference": "Footprint published in the AIRABRAD documentation; footprint positions of AIRABRAD version 005",
       "period": "2026-11-05",
       "platforms": [
         "aqua"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -18,57 +19,36 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 10.022613068135733
+          "value": 10.022613169202943
         },
         {
           "name": "pixel_position_median",
-          "value": 4.576825537029167
+          "value": 2.0846526360819757
         },
         {
           "name": "pixel_position_p95",
-          "value": 8.791780426602307
+          "value": 3.9683795887575
         },
         {
           "name": "spacing_along_ratio_median",
-          "value": 0.9996338758131382
+          "value": 0.9996338758131289
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9958033875057757
+          "value": 0.9956201379671223
         }
       ],
       "transfers": {
-        "metop-c": {
-          "period": "2026-11-17",
-          "metrics": [
-            {
-              "name": "pixel_position_median",
-              "value": 14.040036869649207
-            },
-            {
-              "name": "pixel_position_p95",
-              "value": 62.427089701854904
-            },
-            {
-              "name": "spacing_along_ratio_median",
-              "value": 0.999986526088364
-            },
-            {
-              "name": "spacing_cross_ratio_median",
-              "value": 0.9977240951014916
-            }
-          ]
-        },
         "metop-b": {
           "period": "2026-11-17",
           "metrics": [
             {
               "name": "pixel_position_median",
-              "value": 14.263194878446242
+              "value": 14.251755002236454
             },
             {
               "name": "pixel_position_p95",
-              "value": 62.72453769999313
+              "value": 59.73027332024295
             },
             {
               "name": "spacing_along_ratio_median",
@@ -76,16 +56,37 @@
             },
             {
               "name": "spacing_cross_ratio_median",
-              "value": 0.9977119320693318
+              "value": 0.9976274068351849
+            }
+          ]
+        },
+        "metop-c": {
+          "period": "2026-11-17",
+          "metrics": [
+            {
+              "name": "pixel_position_median",
+              "value": 14.005711297604003
+            },
+            {
+              "name": "pixel_position_p95",
+              "value": 58.770536884078126
+            },
+            {
+              "name": "spacing_along_ratio_median",
+              "value": 0.999986526088364
+            },
+            {
+              "name": "spacing_cross_ratio_median",
+              "value": 0.9976362693254341
             }
           ]
         }
       },
       "fixture_metrics": {
         "sample_size_within_3pct": 0.0,
-        "pixel_position_median": 4.4112185989226536,
+        "pixel_position_median": 2.081993112104111,
         "spacing_along_ratio_median": 0.9999028700473462,
-        "spacing_cross_ratio_median": 0.9956250963916206
+        "spacing_cross_ratio_median": 0.9955443222644579
       }
     },
     "swath_aqua": {
@@ -98,6 +99,7 @@
       "platforms": [
         "aqua"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",
@@ -178,15 +180,16 @@
       }
     },
     "footprints_metop_c": {
-      "digest": "535c1888dc96aa2671abf73a1d6d9b3cc050309ff61f6a5ab5ea8e998397588c",
-      "standard_version": 7,
-      "tatc_version": "3.6.0",
+      "digest": "0158f0409ce98f818db277497d976caa413bd0138c305e17463dfad22a754750",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_amsua.py",
       "reference": "Footprints published in the ATOVS Level 1b Product Guide; footprint positions of the AMSU-A Level 1B of the EUMETSAT Data Store",
       "period": "2026-11-17",
       "platforms": [
         "metop-c"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -194,15 +197,15 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 0.8300388385747093
+          "value": 0.6689346304869614
         },
         {
           "name": "pixel_position_median",
-          "value": 1.0742029904437023
+          "value": 0.47424236514146867
         },
         {
           "name": "pixel_position_p95",
-          "value": 2.808174930544332
+          "value": 1.056239652145308
         },
         {
           "name": "spacing_along_ratio_median",
@@ -210,15 +213,15 @@
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9980254011574692
+          "value": 0.9979486547169854
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 1.021092493378846,
+        "pixel_position_median": 0.4430484309656862,
         "spacing_along_ratio_median": 0.9997676911824955,
-        "spacing_cross_ratio_median": 0.9979708561725712
+        "spacing_cross_ratio_median": 0.9978920181888391
       }
     },
     "swath_metop_c": {
@@ -231,6 +234,7 @@
       "platforms": [
         "metop-c"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",
@@ -260,15 +264,16 @@
       }
     },
     "footprints_metop_b": {
-      "digest": "1f978f4aa594714dd29a460780032564e0b1183db5e9781caa7f36cbbf92a96f",
-      "standard_version": 7,
-      "tatc_version": "3.6.0",
+      "digest": "0158f0409ce98f818db277497d976caa413bd0138c305e17463dfad22a754750",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_amsua.py",
       "reference": "Footprints published in the ATOVS Level 1b Product Guide; footprint positions of the AMSU-A Level 1B of the EUMETSAT Data Store",
       "period": "2026-11-17",
       "platforms": [
         "metop-b"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -276,15 +281,15 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 0.829844115190892
+          "value": 0.6689346304869614
         },
         {
           "name": "pixel_position_median",
-          "value": 1.067286405251093
+          "value": 0.4863226888130854
         },
         {
           "name": "pixel_position_p95",
-          "value": 2.7689258322076933
+          "value": 1.0174403102948455
         },
         {
           "name": "spacing_along_ratio_median",
@@ -292,15 +297,15 @@
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.998022230947524
+          "value": 0.9979470631912059
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 1.0120425534548199,
+        "pixel_position_median": 0.4550187370909071,
         "spacing_along_ratio_median": 1.000041611179346,
-        "spacing_cross_ratio_median": 0.9980485993570913
+        "spacing_cross_ratio_median": 0.9979848725339933
       }
     },
     "swath_metop_b": {
@@ -313,6 +318,7 @@
       "platforms": [
         "metop-b"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",

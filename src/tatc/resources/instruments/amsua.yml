@@ -81,6 +81,9 @@ configurations:
           cross_track_field_of_view: 100.0
           along_track_field_of_view: 3.3333333
           cross_track_pixels: 30
+          cross_track_pixel_groups: 30
+          pixel_group_interval: 0.202516
+          yaw_angle: -0.968
           is_rectangular: true
           cross_track_oversampling: -0.010101
           along_track_oversampling: -0.010101
@@ -94,6 +97,19 @@ configurations:
           cross_track_pixels:
             kind: nominal
             source: AMSU-A has 30 Earth views per scan
+          cross_track_pixel_groups:
+            kind: derived
+            source: One footprint per group, so that each footprint is sampled at its own time
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_amsua.py --fit, the median interval between the times of consecutive footprints (Time of the product), scanned from left to right, centered on the time the scan looks at nadir
+            platforms: [aqua]
+            period: "2026-10-04"
+          yaw_angle:
+            kind: measured
+            source: validate_catalog_amsua.py --fit, the slope of the scan line in the inertial frame with each footprint seen from the spacecraft at its time (constant within 0.003 deg over the day)
+            platforms: [aqua]
+            period: "2026-10-04"
           is_rectangular:
             kind: derived
             source: Models a scan line as a rectangular view
@@ -106,7 +122,7 @@ configurations:
             source: AMSU-A scans every 8 s
     limitations:
       - Aqua does not steer its yaw, so the configuration uses the inertial frame.
-      - Pixels are projected at the time the scan looks at nadir, whereas AMSU-A samples its footprints up to 2.94 s before or after it.
+      - Each footprint is sampled at its own time, up to 2.94 s before or after the scan looks at nadir. Seen from the spacecraft at those times, the scan line is still skewed, as a constant yaw of 0.968 deg that the configuration's instrument takes, whose cause is not known (Aqua does not steer its yaw, and the times of the footprints explain the whole skew of the scan lines of Metop's AMSU-A).
       - The product's documentation gives a footprint 45 km in diameter at nadir, about 10% larger than its published beam width of 3.3 deg gives at Aqua's nominal altitude of 705 km (about 40.6 km), so the published footprint fails the gate.
   swath_metop_b:
     grade: timing
@@ -138,18 +154,22 @@ configurations:
       - type: pointed
         parameters:
           <<: *footprint_parameters
-          yaw_angle: 1.2496
+          pixel_group_interval: 0.2
+          yaw_angle: 0
         provenance:
           <<: *footprint_provenance
-          yaw_angle:
+          pixel_group_interval: &guide_sampling
+            kind: nominal
+            source: The sampling interval of 200 ms of the ATOVS Level 1b Product Guide, scanned from left to right, centered on the time the scan looks at nadir
+          yaw_angle: &metop_no_yaw
             kind: measured
-            source: validate_catalog_amsua.py --fit, the slope of the scan line in the Earth-fixed frame
-            platforms: [metop-b]
+            source: validate_catalog_amsua.py --fit, the slope of the scan line in the Earth-fixed frame with each footprint seen from the spacecraft at its time, -0.015 deg on Metop-B and Metop-C, taken as none
+            platforms: [metop-b, metop-c]
             period: "2026-10-18"
     limitations:
       - *metop_frame
       - *metop_timing
-      - &metop_yaw Pixels are projected at the time the scan looks at nadir, whereas AMSU-A samples its footprints up to 2.9 s before or after it, as the spacecraft moves about 20 km along its track. The instrument's yaw, measured as the slope of the scan line (constant within 0.03 deg over the day, and alike on Metop-B and Metop-C), models the resulting skew of the scan line, not an attitude of the spacecraft.
+      - &metop_yaw Each footprint is sampled at its own time, up to 2.9 s before or after the scan looks at nadir, as the spacecraft moves about 20 km along its track. Seen from the spacecraft at those times, the scan line is not skewed (a yaw of -0.015 deg, alike on Metop-B and Metop-C), so the configuration has no yaw.
   swath_metop_c:
     grade: timing
     description: Metop-C's swath scanned between the outermost footprint centers, with a view tailored to the analysis time step.
@@ -171,18 +191,16 @@ configurations:
       - type: pointed
         parameters:
           <<: *footprint_parameters
-          yaw_angle: 1.2509
+          pixel_group_interval: 0.2
+          yaw_angle: 0
         provenance:
           <<: *footprint_provenance
-          yaw_angle:
-            kind: measured
-            source: validate_catalog_amsua.py --fit, the slope of the scan line in the Earth-fixed frame
-            platforms: [metop-c]
-            period: "2026-10-18"
+          pixel_group_interval: *guide_sampling
+          yaw_angle: *metop_no_yaw
     limitations:
       - *metop_frame
       - *metop_timing
       - *metop_yaw
 limitations:
-  - Aqua's configurations, tested on Metop-B and Metop-C as transfers (2026-11-17), covered the same passes (pass recall 99.95% and 99.97%, swath IoU 0.971 and 0.997, swath width within 0.41 km), but their epochs differed by up to 8.7 s (95th percentile) and their footprints were 14 km (median) and 63 km (95th percentile) from their projected positions, as the inertial frame they take from Aqua does not follow Metop's yaw steering. Metop's own configurations are selected on Metop.
+  - Aqua's configurations, tested on Metop-B and Metop-C as transfers (2026-11-17), covered the same passes (pass recall 99.95% and 99.97%, swath IoU 0.971 and 0.997, swath width within 0.41 km), but their epochs differed by up to 8.7 s (95th percentile) and their footprints were 14 km (median) and 60 km (95th percentile) from their projected positions, as the inertial frame they take from Aqua does not follow Metop's yaw steering. Metop's own configurations are selected on Metop.
   - The product of Metop's AMSU-A records no position of the spacecraft other than its altitude, so its ground position was taken as the midpoint of the two central footprints, which lie either side of nadir.
