@@ -179,6 +179,23 @@ class TestPlan(unittest.TestCase):
         with self.assertRaises(ValueError):
             DeploymentSchedule(planes_per_launch=0)
 
+    def test_stages_share_launches(self):
+        """Stages decided at the same time are deployed together, sharing
+        launches if the schedule shares them."""
+        schedule = DeploymentSchedule(
+            years=5, launch_capacity=8, planes_per_launch=None
+        )
+        stages = [Stage([1], 1.0), Stage([2], 1.0), Stage([3], 2.0)]
+        history = schedule.plan(_walker(4, 4), stages=stages).planned()
+        flown = sorted({(l.time, l.vehicle) for l in history.launches})
+        self.assertEqual([t for t, _ in flown], [0, 1, 2])
+        together = [l.plane for l in history.launches if l.time == 1]
+        self.assertEqual(sorted(together), [1, 2])
+        alone = dataclasses.replace(schedule, planes_per_launch=1)
+        separate = alone.plan(_walker(4, 4), stages=stages).planned()
+        self.assertEqual(len([l for l in separate.launches if l.time == 1]), 2)
+        self.assertTrue(all(l.vehicle is None for l in separate.launches))
+
     def test_shared_replacements_and_failures(self):
         """The satellites of a shared launch are replaced together, and a
         shared launch fails for all its planes."""

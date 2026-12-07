@@ -382,7 +382,7 @@ class OperationsCost:
 
 
 @dataclass(frozen=True)
-class GroundCost:
+class GroundCost:  # pylint: disable=too-many-instance-attributes
     """
     The cost of a ground segment: the stations a mission builds and
     operates, and the antennas it leases (such as of a ground station
@@ -399,6 +399,13 @@ class GroundCost:
     its cost model), so that they are a decision of costs as well as of
     latency.
 
+    Stations may also be staged: built only if (and when) a stage of the
+    deployment is decided (see `Stage`, such as a stage without planes
+    whose rule is a `Threshold` of a partner's defection), developed over
+    `build_years` from the decision and then operated, so that a
+    contingency is designed (and priced in the scenarios that need it, see
+    `Economics.scenarios`) rather than assumed.
+
     Args:
         stations (int): The stations built.
         development (float): The fixed cost of developing the ground
@@ -410,6 +417,11 @@ class GroundCost:
             year.
         lease_per_satellite_year (float): The cost of the leased contacts
             of each satellite operating, each year.
+        staged (Mapping[int, int] | None): The stations built at the
+            decision of each stage (by its index in the deployment's
+            stages), if any, at the costs of each station.
+        build_years (float): The time to build staged stations, from the
+            decision of their stage.
     """
 
     stations: int = 0
@@ -418,10 +430,16 @@ class GroundCost:
     per_year: float = 0.0
     per_station_year: float = 0.0
     lease_per_satellite_year: float = 0.0
+    staged: Mapping[int, int] | None = None
+    build_years: float = 0.0
 
     def __post_init__(self):
         if self.stations < 0:
             raise ValueError("stations must be non-negative")
+        if any(count < 0 or index < 0 for index, count in (self.staged or {}).items()):
+            raise ValueError("staged stations must be non-negative, of stages")
+        if self.build_years < 0:
+            raise ValueError("build_years must not be negative")
 
 
 def lease_rate(  # pylint: disable=too-many-arguments
@@ -1059,7 +1077,8 @@ class CostModel:  # pylint: disable=too-many-instance-attributes
         """
         Adds the development of the ground segment, with the satellites'
         (to the end of the first type's), its operations over the mission,
-        and the leases of each satellite while it operates.
+        the stations built at the decisions of stages (and their
+        operations), and the leases of each satellite while it operates.
         """
         ground = self.ground
         add(
@@ -1078,6 +1097,7 @@ class CostModel:  # pylint: disable=too-many-instance-attributes
                 per_year * (history.end - history.begin), history.begin, history.end
             ),
         )
+        self._add_staged_stations(history, until, add)
         if ground.lease_per_satellite_year != 0:
             # the satellites operating over the same interval together
             counts: dict[tuple[float, float], int] = {}
@@ -1087,6 +1107,36 @@ class CostModel:  # pylint: disable=too-many-instance-attributes
             for (start, stop), count in counts.items():
                 amount = ground.lease_per_satellite_year * count * (stop - start)
                 add("ground", _spread(amount, start, stop))
+
+    def _add_staged_stations(
+        self, history: MissionHistory, until: float, add: Callable[..., None]
+    ) -> None:
+        """
+        Adds the stations built at the decisions of stages (see
+        `GroundCost.staged`): developed over the build years from the
+        decision, and operated from then to the end of the mission.
+        """
+        ground = self.ground
+        stages = len(history.deployment.stages)
+        for index, count in (ground.staged or {}).items():
+            if index >= stages:
+                raise ValueError(f"staged stations of stage {index}, of {stages}")
+            decided = history.decided[index] if index < len(history.decided) else None
+            if decided is None or count == 0:
+                continue  # (a stage that is not decided builds none)
+            built = decided + ground.build_years
+            add(
+                "ground",
+                _spread(ground.per_station * count, decided, built, until),
+            )
+            add(
+                "ground",
+                _spread(
+                    ground.per_station_year * count * max(history.end - built, 0.0),
+                    built,
+                    history.end,
+                ),
+            )
 
 
 def _get_growth(growth: Growth) -> dict[str, float | dict[Any, float]]:

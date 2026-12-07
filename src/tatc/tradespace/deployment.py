@@ -62,6 +62,13 @@ from .simulation import Sampling, _check_sampling, _Sampler, _Simulation
 from .values import Values
 
 
+def _indices(value: Any) -> tuple[int, ...]:
+    """Gets planes (an index, or a sequence of them) as a tuple of indices."""
+    if isinstance(value, numbers.Integral) or np.ndim(value) == 0:
+        value = (value,)
+    return tuple(int(plane) for plane in value)
+
+
 @dataclass(frozen=True)
 class Stage:
     """
@@ -97,6 +104,13 @@ class Stage:
     `Deployment.planned_scenarios`), or a function that reads it
     (`Decision.value`), simulated one scenario at a time.
 
+    A stage without planes is a decision alone, which deploys no
+    satellites: such as to build ground stations if a partner defects (see
+    `GroundCost.staged`). Stages decided at the same time (with the same
+    lead) are deployed together, so that their planes share launches if the
+    schedule shares launches (see `DeploymentSchedule.planes_per_launch`),
+    but for stages that reconfigure planes, deployed in turn.
+
     A stage may instead reconfigure planes into its own (`reconfigure`),
     such as a shell of a constellation into a larger one: when it is
     deployed (`lead_years` after the decision), the satellites launched to
@@ -120,7 +134,8 @@ class Stage:
         planes (Sequence[int] | int): The planes of the stage (their indices,
             in the order of the layouts' planes, such as integers of numpy),
             produced in this order (on their types' lines) and launched in
-            the order they are ready.
+            the order they are ready, or none for a decision alone (such as
+            to build ground stations, see `GroundCost.staged`).
         times (float | Sequence[float]): The times of the decisions, in years
             after the first launch (a number, or a sequence or array of
             them).
@@ -145,13 +160,10 @@ class Stage:
     transfer_years: float = 0.0
 
     def __post_init__(self):
-        planes = self.planes
-        if isinstance(planes, numbers.Integral) or np.ndim(planes) == 0:
-            planes = (planes,)
-        planes = tuple(int(plane) for plane in planes)
-        if not planes:
-            raise ValueError("a stage needs planes")
-        if len(set(planes)) != len(planes) or min(planes) < 0:
+        planes = _indices(self.planes)
+        if not planes and _indices(self.reconfigure):
+            raise ValueError("a stage that reconfigures planes needs planes")
+        if len(set(planes)) != len(planes) or min(planes, default=0) < 0:
             raise ValueError("the planes of a stage must be distinct indices")
         times = self.times
         if isinstance(times, numbers.Real) or np.ndim(times) == 0:
@@ -163,10 +175,7 @@ class Stage:
             raise ValueError("lead_years must not be negative")
         if self.transfer_years < 0:
             raise ValueError("transfer_years must not be negative")
-        reconfigure = self.reconfigure
-        if isinstance(reconfigure, numbers.Integral) or np.ndim(reconfigure) == 0:
-            reconfigure = (reconfigure,)
-        reconfigure = tuple(int(plane) for plane in reconfigure)
+        reconfigure = _indices(self.reconfigure)
         if len(set(reconfigure)) != len(reconfigure) or min(reconfigure, default=0) < 0:
             raise ValueError("the planes reconfigured must be distinct indices")
         if set(reconfigure) & set(planes):

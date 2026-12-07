@@ -233,6 +233,8 @@ class _Simulation:
         # satellites moved to (see `Stage.reconfigure`)
         self.retired: set[int] = set()
         self.moved_to: dict[tuple[int, int], tuple[int, int]] = {}
+        # the planes of the stages deployed together, by decision and start
+        self.together: dict[tuple[float, float], list[int]] = {}
         self.decided: dict[int, float] = {}
 
     # --- randomness
@@ -372,7 +374,21 @@ class _Simulation:
             if not stage.rule(decision):
                 return
         self.decided[index] = time
+        if self.deployment.schedule.planes_per_launch != 1 and not stage.reconfigure:
+            # deployed with the other stages decided then (after their
+            # decisions), whose planes may share launches
+            key = (time, time + stage.lead_years)
+            if key not in self.together:
+                self._push(time, "deploy", key)
+            self.together.setdefault(key, []).extend(stage.planes)
+            return
         self._deploy(time, stage)
+
+    def _on_deploy(self, time: float, key: tuple[float, float]) -> None:
+        del time
+        planes = [p for p in self.together.pop(key) if p not in self.retired]
+        for launch in self.manifest.deploy(planes, key[1], self.end):
+            self._push(launch.time, "planned", launch)
 
     def _on_fail(self, time: float, plane: int, position: int, generation: int) -> None:
         slot = self.slots[plane, position]

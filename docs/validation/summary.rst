@@ -445,7 +445,8 @@ numerical error in TAT-C:
   observation system without stations that can lease six mid-latitude
   antennas loses little (3.8 h latency, against 3.6 h with three polar
   stations), and one that can lease one loses heavily. Design or vary the
-  contingency rather than assume it.
+  contingency rather than assume it (such as stations built if a partner
+  defects, `GroundCost(staged=...)` at the decision of a `Stage`).
 * **Staged deployment.** Search deployment paths exactly rather than decode
   them from a fixed jump in capacity: the best single-layer path starts with a
   large stage and then jumps unevenly, and saves 37% of the traditional cost
@@ -518,7 +519,8 @@ or added before the results above, including:
   command uplinks before tasked observations, production in lots with
   cumulative-average learning, ground segment costs and leases,
   cost-estimating relationships of a study's own, summaries of contacts by
-  station, launches shared by planes, and stages that reconfigure shells,
+  station, launches shared by planes, stages that reconfigure shells, and
+  ground stations built at the decisions of stages,
   which the trade studies of
   `ValidateStagedDeploymentMLSD` and `ValidateRiskDominanceFSS` had written
   themselves.

@@ -17,15 +17,20 @@ from tatc.tradespace import (
     CostModel,
     DeploymentSchedule,
     DesignSpace,
+    Economics,
     GroundCost,
     Integer,
     LaunchCost,
     MissionPlan,
     OperationsCost,
+    Paths,
+    PoissonProcess,
     Quantile,
     RestorationPolicy,
     SatelliteCost,
+    Stage,
     Study,
+    Threshold,
     Triangular,
     Uncertain,
     count_satellites,
@@ -38,6 +43,7 @@ from tatc.tradespace import (
     walker_space,
 )
 from tatc.tradespace.constellations import plane_sizes
+from tatc.tradespace.processes import get_times
 from tatc.tradespace.mission import Capability
 
 
@@ -526,6 +532,40 @@ class TestGroundCost(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             GroundCost(stations=-1)
+
+    def test_staged_stations(self):
+        """Staged stations are built at the decision of their stage (one
+        without planes), and operated from then, in the scenarios that decide
+        it."""
+        ground = GroundCost(
+            per_station=10, per_station_year=2, staged={0: 2}, build_years=0.5
+        )
+        model = CostModel(SatelliteCost(), ground=ground)
+        schedule = DeploymentSchedule(years=5)
+        decided = schedule.plan(_walker(1, 4), stages=[Stage([], 1.0)]).planned()
+        estimate = model.estimate(decided)
+        self.assertAlmostEqual(estimate.ground, 2 * 10 + 2 * 2 * (5 - 1.5))
+        built = [(t, a) for t, e, a in estimate.flows if e == "ground"]
+        self.assertEqual(built[0], (1.25, 20.0))  # (over [1, 1.5])
+        never = schedule.plan(
+            _walker(1, 4), stages=[Stage([], 1.0, lambda decision: False)]
+        ).planned()
+        self.assertEqual(model.estimate(never).ground, 0)
+        # stations built if a partner defects, in each scenario
+        partner = Paths(PoissonProcess(0.2), get_times(5, 1 / 12), 200, 3)
+        times = partner.grid[1:-1]
+        staged = schedule.plan(
+            _walker(1, 4), stages=[Stage([], times, Threshold(partner, ">=", 1))]
+        )
+        rows = Economics(model).scenarios(staged)
+        defected = np.array([partner.values[k, 1:-1].max() >= 1 for k in range(200)])
+        self.assertGreater(defected.sum(), 0)
+        self.assertTrue((rows["cost ground"][~defected] == 0).all())
+        self.assertTrue((rows["cost ground"][defected] > 0).all())
+        with self.assertRaises(ValueError):
+            model.estimate(schedule.plan(_walker(1, 4)))  # (no stage 0)
+        with self.assertRaises(ValueError):
+            GroundCost(staged={0: -1})
 
     def test_lease_rate(self):
         """The cost of a satellite's leased contacts in a year: by the minute
