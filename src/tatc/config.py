@@ -92,11 +92,12 @@ class RuntimeConfiguration(BaseModel):
         default=15,
         description=(
             "Step (minutes) of a cached table from which the IAU 2000A nutation "
-            "angles of orbit propagation times are interpolated linearly, "
-            "rather than computed by Skyfield for every time (to within about "
+            "angles, equation of the equinoxes, and precession-nutation matrix "
+            "of orbit propagation times are interpolated linearly, rather than "
+            "computed by Skyfield for every time (to within about "
             "a microarcsecond, at a small fraction of the cost), or None to "
             "compute them for every time (see "
-            "`tatc.utils.earth_orientation._interpolate_nutation`)."
+            "`tatc.utils.earth_orientation._interpolate_earth_orientation`)."
         ),
         gt=0,
     )

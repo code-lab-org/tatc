@@ -9,6 +9,7 @@ Changed:
  - `collect_observations` is about 15% faster, building its observations' times and assembling the periods of the parts of its windows together rather than one at a time.
  - `collect_region_observations` builds each swath from the convex hulls of consecutive footprints, leaving out the footprints they contain, which is about 20% faster overall (the swaths are the same, to within rounding of their vertices).
  - `find_coincident_observations` and `aggregate_observations` are about 2 to 4 times faster, joining the names of each result's platforms and instruments together rather than one group at a time.
+ - Orbit propagation interpolates the apparent sidereal time and precession-nutation matrix (Earth's orientation), as well as the nutation angles, from the cached table of the `nutation_interpolation_minutes` runtime configuration, computing only the mean sidereal time for every time: `collect_observations` is about 25% faster and `collect_ro_observations` and `collect_space_observations` about 15%, with results changed by about a microarcsecond (times by at most a fraction of a microsecond). Setting the configuration to None still computes them for every time.
 
 ## 3.9.2
 

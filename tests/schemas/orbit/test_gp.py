@@ -490,9 +490,9 @@ class TestGetOrbitTrackAtTime(unittest.TestCase):
         actual = self.multi_element_orbit.get_orbit_track_at_time(t)
         for i, (time, element) in enumerate(zip(times, expected_elements)):
             expected = element.to_skyfield().at(constants.timescale.from_datetime(time))
-            # within a millimeter (nutation angles are interpolated in
-            # propagation, see _interpolate_nutation), whereas another element
-            # differs by kilometers
+            # within a millimeter (Earth orientation is interpolated in
+            # propagation, see _interpolate_earth_orientation), whereas
+            # another element differs by kilometers
             self.assertTrue(
                 np.allclose(
                     actual.position.km[:, i], expected.position.km, rtol=0, atol=1e-6

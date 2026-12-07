@@ -16,7 +16,7 @@ from skyfield.positionlib import Geocentric
 from skyfield.timelib import Time
 
 from .. import constants
-from .earth_orientation import _interpolate_nutation
+from .earth_orientation import _interpolate_earth_orientation
 
 
 @overload
@@ -138,8 +138,8 @@ def _index_time(t: Time, index: npt.ArrayLike) -> Time:
     precession-nutation matrix: Skyfield caches these costly per-instant
     quantities (used to convert between the inertial and Earth-fixed
     frames) on a `Time`, but indexing a `Time` does not carry them over.
-    Computes them for all of `t` if not already cached (with interpolated
-    nutation angles, see `_interpolate_nutation`).
+    Computes them for all of `t` if not already cached (interpolated, see
+    `_interpolate_earth_orientation`).
 
     Args:
         t (skyfield.timelib.Time): The time(s).
@@ -149,13 +149,14 @@ def _index_time(t: Time, index: npt.ArrayLike) -> Time:
     Returns:
         skyfield.timelib.Time: the indexed time(s)
     """
-    _interpolate_nutation(t)
+    _interpolate_earth_orientation(t)
     gast, precession_nutation = t.gast, t.M
     indexed = t[index]
     indexed.gast = gast[index]
     indexed.M = precession_nutation[:, :, index]
     if "_nutation_angles_radians" in vars(t):
-        # and the nutation angles, if set or computed (see _interpolate_nutation)
+        # and the nutation angles, if set or computed (see
+        # _interpolate_earth_orientation)
         indexed._nutation_angles_radians = tuple(  # pylint: disable=protected-access
             np.asarray(angle)[index]
             for angle in t._nutation_angles_radians  # pylint: disable=protected-access
