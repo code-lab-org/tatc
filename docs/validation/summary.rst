@@ -361,10 +361,11 @@ Trade Studies
        adds layers without reconfiguring, as published; value of flexibility 30.0% (SLSD) and 34.9% (MLSD) with the
        paper's `decodePath`, against 22.9% and 42.8%; exact searches of paths (dynamic programming) find 37.0% and
        42.8%; `decodePath` is 7.3% above a full search on average, against 0.41%; Fig. 6's trends in discount rate,
-       reconfiguration cost, and volatility reproduced, with narrower ranges; capacity of eq. (5) and paths written
-       in the notebook (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
-   * - Staged deployment rules (`Stage`, `Threshold`, `DeploymentSchedule`, `Economics`, `integrate`,
-       `value_of_flexibility`)
+       reconfiguration cost, and volatility reproduced, with narrower ranges; exact single-layer search by
+       `ThresholdStaging` and `optimal_path`; capacity of eq. (5), decoded paths, and the multi-layer exhaustive
+       search written in the notebook (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
+   * - Staged deployment rules (`Stage`, `Threshold`, `threshold_stages`, `DeploymentSchedule`, `Economics`,
+       `integrate`, `value_of_flexibility`)
      - Same study: the optimal MLSD strategy, deployed when demand exceeds capacity, in all 10,000 scenarios
      - Life-cycle cost within 0.03% of the paper's process in every scenario, decided at once (7,897 distinct
        deployments in about 90 s); with production of 2,400 satellites a year, deploying at capacity leaves 8.7% of
@@ -515,7 +516,8 @@ or added before the results above, including:
   which failed after a parallel `Study`;
 * uncertain processes in time, stage rules decided in every scenario at once,
   cash flows and net present values, values of flexibility, the capacity
-  of multibeam communications satellites, and the risk dominance and
-  viability of games between actors, which the trade studies of
+  of multibeam communications satellites, the risk dominance and viability
+  of games between actors, and exact searches of staged deployment paths,
+  which the trade studies of
   `ValidateStagedDeploymentMLSD` and `ValidateRiskDominanceFSS` had written
   themselves.

@@ -95,6 +95,28 @@ Uncertain Processes
    :members: met, decide, first
    :special-members: __call__
 
+Staged Deployment Paths
+=======================
+
+.. automodule:: tatc.tradespace.staging
+   :no-members:
+
+.. autofunction:: tatc.tradespace.expected_discounts
+
+.. autoclass:: tatc.tradespace.PassageDiscounts
+   :members: later
+
+.. autoclass:: tatc.tradespace.ThresholdStaging
+   :members: weights, expected_cost, search
+
+.. autofunction:: tatc.tradespace.optimal_path
+
+.. autoclass:: tatc.tradespace.StagedPath
+
+.. autofunction:: tatc.tradespace.threshold_stages
+
+.. autodata:: tatc.tradespace.staging.Rule
+
 Failures
 ========
 

@@ -70,6 +70,14 @@ from .failures import (
     _renamed,
     policy_space,
 )
+from .staging import (
+    PassageDiscounts,
+    StagedPath,
+    ThresholdStaging,
+    expected_discounts,
+    optimal_path,
+    threshold_stages,
+)
 from .nodes import (
     Categorical,
     Choice,
@@ -179,14 +187,20 @@ __all__ = [
     "Revenue",
     "SatelliteCache",
     "SatelliteCost",
+    "PassageDiscounts",
     "Stage",
+    "StagedPath",
     "Study",
     "Targets",
     "Threshold",
+    "ThresholdStaging",
     "Triangular",
     "WeibullLifetime",
+    "expected_discounts",
     "integrate",
+    "optimal_path",
     "risk_space",
+    "threshold_stages",
     # criteria and summaries
     "Across",
     "Criteria",
