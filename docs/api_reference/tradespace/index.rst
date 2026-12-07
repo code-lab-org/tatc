@@ -101,6 +101,8 @@ and columns that TAT-C defines are named in snake case:
   scenarios of uncertain processes (see `Economics.scenarios`),
   `<column> scenarios se`, `<column> scenarios p<percent>`,
   `<column> scenarios std`, and `P(<requirement>) scenarios`.
+* measures of a game between actors (see `Game`): `risk dominance`,
+  `deviation loss <actor>`, and `gain <actor>`.
 * cash flows of a mission (see `CashFlows.metrics`): `npv`, `income
   present`, and `<income> present` of each item of income, beside the costs
   (`cost present` and others).

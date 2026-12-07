@@ -23,6 +23,7 @@ GENERAL = {
     "dominance",
     "executors",
     "fingerprint",
+    "games",
     "hashing",
     "memory",
     "nodes",

@@ -343,14 +343,14 @@ Trade Studies
      - Example link budget within 0.05 dB (power-limited rate 758 vs. 752 Mb/s); 12.7 vs. 12.8 Gb/s per satellite
        with DVB-S2 8PSK 2/3; continuous coverage, with 1,749 satellites needed for coverage alone; an EO satellite
        at 400 km always within 500 km of a relay satellite (:doc:`trade_studies/ValidateRiskDominanceFSS`)
-   * - Federated trade study (`Study`, `CostModel`, `Economics`, `Revenue`, `compute_event_responses`, `pareto_front`,
-       `robustness`, `optimize_pymoo`)
+   * - Federated trade study (`Study`, `CostModel`, `Economics`, `Revenue`, `Game`, `compute_event_responses`,
+       `pareto_front`, `robustness`, `optimize_pymoo`)
      - Same study: EO designs of highest NPV, Pareto-efficient designs by risk dominance, and economic terms
      - The paper's best independent EO design and collaborative designs without stations found, over 16,416 designs;
        with a weak contingency (one leased site), the front of NPV and risk dominance runs to the paper's robust
        design (3 x 3 with 3 stations), and the terms that most favor collaboration are a fee of 13.75 vs. 13.49
        million USD a month and a cost share of 0.95 vs. 0.99; NPVs higher than published (unpublished latencies);
-       command uplinks and risk dominance written in the notebook
+       command uplinks written in the notebook
        (:doc:`trade_studies/ValidateRiskDominanceFSS`)
    * - Staged deployment under demand uncertainty (`DesignSpace`, `Uncertain.seed`, `Study`, `SatelliteCost`,
        `CostModel`, `pareto_front`)
@@ -475,10 +475,10 @@ Not Modeled
   schedules (only `schedule_tasks` times slews, by an agility, between the
   images it plans).
 * Acquisition plans, downlink processing time, and data gaps.
-* Command uplinks before tasked observations and strategy dynamics between
-  the owners of federated systems (risk dominance), which
+* Command uplinks before tasked observations, which
   `ValidateRiskDominanceFSS` writes in the notebook (its revenue, fee, and
-  leases are computed with `Revenue` and `Economics`).
+  leases are computed with `Revenue` and `Economics`, and its games with
+  `Game`).
 * Reconfiguration of satellites between shells and launches shared by planes,
   which `ValidateStagedDeploymentMLSD` writes in the notebook. The failures and
   capability phases of a mission are not summarized over the scenarios of an
@@ -514,7 +514,8 @@ or added before the results above, including:
 * worker processes of parallel studies apart from those of `joblib.Parallel`,
   which failed after a parallel `Study`;
 * uncertain processes in time, stage rules decided in every scenario at once,
-  cash flows and net present values, values of flexibility, and the capacity
-  of multibeam communications satellites, which the trade studies of
+  cash flows and net present values, values of flexibility, the capacity
+  of multibeam communications satellites, and the risk dominance and
+  viability of games between actors, which the trade studies of
   `ValidateStagedDeploymentMLSD` and `ValidateRiskDominanceFSS` had written
   themselves.

@@ -52,6 +52,7 @@ from .cost import (
 )
 from .criteria import Across, Criteria, Requirement
 from .deployment import DeploymentSchedule, Stage
+from .games import Game, GameStatistic, Payoffs, deviation_loss, risk_dominance
 from .failures import (
     BathtubLifetime,
     ExponentialLifetime,
@@ -183,10 +184,13 @@ __all__ = [
     "Across",
     "Criteria",
     "ExponentialUtility",
+    "Game",
+    "GameStatistic",
     "LinearUtility",
     "Maximum",
     "Mean",
     "Minimum",
+    "Payoffs",
     "PiecewiseUtility",
     "Probability",
     "Quantile",
@@ -194,6 +198,7 @@ __all__ = [
     "StandardDeviation",
     "Statistic",
     "Utility",
+    "deviation_loss",
     "exceedance",
     "hypervolume",
     "hypervolume_progress",
@@ -201,6 +206,7 @@ __all__ = [
     "pareto_front",
     "pareto_probability",
     "pareto_ranks",
+    "risk_dominance",
     "robustness",
     "sensitivity",
     "summarize",
