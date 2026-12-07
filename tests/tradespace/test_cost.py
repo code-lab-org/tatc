@@ -72,6 +72,26 @@ class TestSatelliteCost(unittest.TestCase):
         with self.assertRaises(ValueError):
             SatelliteCost(development=-1)
 
+    def test_cumulative_average(self):
+        """On Wright's curve, the average cost of the first n units falls by the
+        learning rate with each doubling: 4 units cost 4 x 0.81 first units,
+        and a unit is cheaper than on the unit curve of the same rate."""
+        wright = SatelliteCost(
+            first_unit=10, learning_rate=0.9, learning_curve="cumulative"
+        )
+        self.assertAlmostEqual(wright.production(1), 10)
+        self.assertAlmostEqual(wright.production(2), 2 * 9)
+        self.assertAlmostEqual(wright.production(4), 4 * 8.1)
+        self.assertAlmostEqual(wright.production(10), 10 * 10 ** (1 + math.log2(0.9)))
+        unit = SatelliteCost(first_unit=10, learning_rate=0.9)
+        self.assertLess(wright.production(100), unit.production(100))
+        blocks = SatelliteCost(
+            first_unit=10, learning_rate=0.9, learning_curve="cumulative", block_size=2
+        )
+        self.assertAlmostEqual(blocks.production(5), 2 * 18 + 10)
+        with self.assertRaises(ValueError):
+            SatelliteCost(learning_curve="wright")
+
     def test_blocks(self):
         """The learning curve restarts with each block of production."""
         blocks = SatelliteCost(first_unit=10, learning_rate=0.9, block_size=2)

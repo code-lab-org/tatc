@@ -90,6 +90,49 @@ class TestPlan(unittest.TestCase):
         larger = schedule.plan(_walker(3, 6))
         self.assertGreater(larger.deployed, deployment.deployed)
 
+    def test_lots(self):
+        """Planes produced as lots are each produced over the lot's years, just
+        before their launches, overlapping as on parallel lines; their
+        replacements, restorations, and stages too."""
+        schedule = DeploymentSchedule(
+            years=4,
+            design_life=2.5,
+            development_years=2,
+            lot_years=1,
+            launch_interval=1 / 12,
+        )
+        deployment = schedule.plan(_walker(3, 4))
+        first = [l.time for l in deployment.launches if l.generation == 0]
+        np.testing.assert_allclose(first, [3, 3 + 1 / 12, 3 + 2 / 12])
+        lots = [b for b in deployment.production if b.purpose == "deployment"]
+        np.testing.assert_allclose([b.end for b in lots], first)
+        np.testing.assert_allclose([b.end - b.begin for b in lots], [1, 1, 1])
+        self.assertLess(lots[1].begin, lots[0].end)  # (they overlap)
+        replacements = [b for b in deployment.production if b.purpose == "replacement"]
+        self.assertEqual(len(replacements), 3)
+        np.testing.assert_allclose([b.end - b.begin for b in replacements], 1)
+        # a staged plane decided at 1.5 years after the first launch
+        staged = schedule.plan(_walker(3, 4), stages=[Stage([2], 1.5)])
+        history = staged.planned()
+        lot = [b for b in history.production if b.purpose == "deployment"][-1]
+        launch = min(l.time for l in history.launches if l.plane == 2)
+        # ready a lot after the decision (5.5), launched after the replacements'
+        # slots then (at 5.5 and 5.58), and produced just in time
+        self.assertAlmostEqual(launch, 3 + 2.5 + 2 / 12)
+        self.assertAlmostEqual(lot.end, launch)
+        self.assertAlmostEqual(lot.end - lot.begin, 1)
+        # restorations are produced as lots after the failures
+        failing = schedule.plan(_walker(3, 4)).simulate(
+            FailureModel(life=ExponentialLifetime(1.0)), seed=1
+        )
+        restored = [b for b in failing.production if b.purpose == "restoration"]
+        self.assertGreater(len(restored), 0)
+        np.testing.assert_allclose([b.end - b.begin for b in restored], 1)
+        with self.assertRaises(ValueError):
+            DeploymentSchedule(production_rate=4, lot_years=1)
+        with self.assertRaises(ValueError):
+            DeploymentSchedule(lot_years=-1)
+
     def test_launch_cadence(self):
         """Launches are at least an interval apart, a plane taking several,
         planned replacements too."""

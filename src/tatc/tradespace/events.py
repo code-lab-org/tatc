@@ -55,11 +55,25 @@ def _per_type_values(value: Any) -> list:
     return list(value.values()) if isinstance(value, Mapping) else [value]
 
 
+def _lot_years(schedule: DeploymentSchedule, kind: Any) -> float | None:
+    """
+    Gets the time to produce a lot of satellites of a type (see
+    `DeploymentSchedule.lot_years`), or `None` for production on its line.
+    """
+    if schedule.lot_years is None:
+        return None
+    return _per_type(schedule.lot_years, kind, "lot years")
+
+
 def _production_years(schedule: DeploymentSchedule, kind: Any, count: int) -> float:
     """
-    Gets the time to produce satellites of a type on its line (0 for
-    production that takes no time).
+    Gets the time to produce satellites of a type: a lot (whatever its
+    number, see `DeploymentSchedule.lot_years`), or on its line at its rate
+    (0 for production that takes no time).
     """
+    lot = _lot_years(schedule, kind)
+    if lot is not None:
+        return float(lot)
     rate = _per_type(schedule.production_rate, kind, "production rate")
     return 0.0 if rate is None else count / rate
 
@@ -261,9 +275,14 @@ class _Manifest:
     ) -> float:
         """
         Produces satellites on their type's line, from a time (after the work
-        before them), returning when they are ready.
+        before them), returning when they are ready; or, in lots (see
+        `DeploymentSchedule.lot_years`), apart from the line, from the time
+        (after the development of their type).
         """
-        begin = max(self.lines[kind], earliest)
+        if _lot_years(self.schedule, kind) is None:
+            begin = max(self.lines[kind], earliest)
+        else:
+            begin = max(self.deployment.development.get(kind, 0.0), earliest)
         ready = begin + _production_years(self.schedule, kind, count)
         self.lines[kind] = ready
         self.production.append(Production(kind, begin, ready, count, purpose))
@@ -313,16 +332,29 @@ class _Manifest:
         work before them), in order; launches each plane when they are ready
         (see `launch`), in the order the planes are ready; and adds the
         planned replacements of their satellites (see `replace`). Returns
-        the launches, then the replacements.
+        the launches, then the replacements. A plane produced as a lot (see
+        `DeploymentSchedule.lot_years`) is produced just before its first
+        launch, which may wait for a slot.
         """
+        # pylint: disable=too-many-locals
         ready = []
         for plane in planes:
             kind, size, spares = self.deployment.planes[plane]
             if size + spares > 0:
-                ready.append((self.produce(earliest, kind, size + spares), plane))
+                time = self.produce(earliest, kind, size + spares)
+                ready.append((time, plane, len(self.production) - 1))
         launches = []
-        for time, plane in sorted(ready, key=lambda item: item[0]):
-            launches.extend(self.launch(plane, time))
+        for time, plane, index in sorted(ready, key=lambda item: item[0]):
+            launched = self.launch(plane, time)
+            launches.extend(launched)
+            batch = self.production[index]
+            lot = _lot_years(self.schedule, batch.kind)
+            if lot is not None and launched[0].time > batch.end:
+                # (just in time for the launch)
+                first = launched[0].time
+                self.production[index] = Production(
+                    batch.kind, first - lot, first, batch.satellites, batch.purpose
+                )
         if end is None:  # a mission that begins at the first launch
             end = min(launch.time for launch in launches) + self.schedule.years
         return launches + self.replace(launches, end)

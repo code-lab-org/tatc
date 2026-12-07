@@ -59,7 +59,7 @@ import math
 import numbers
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -211,7 +211,12 @@ class SatelliteCost:
     the first (`first_unit`, the theoretical first unit) by a learning curve:
     unit `k` costs `first_unit * k ** log2(learning_rate)`, so that each
     doubling of the units built costs `learning_rate` times as much per unit
-    (typically 0.85 to 0.95 for satellites, 1 for no learning).
+    (typically 0.85 to 0.95 for satellites, 1 for no learning). With the
+    cumulative-average curve (Wright's, `learning_curve="cumulative"`), the
+    average cost of the first `n` units is `first_unit * n **
+    log2(learning_rate)` instead, so that `n` units cost `first_unit * n **
+    (1 + log2(learning_rate))`, which learns faster than the unit curve
+    (Crawford's) of the same rate.
 
     The costs may also be, or include, those of its components (such as its
     bus and instruments, see `Component`), each with its growth: the costs
@@ -237,6 +242,8 @@ class SatelliteCost:
         first_unit (float): The recurring cost of the first unit (besides
             that of its components).
         learning_rate (float): The learning rate, in (0, 1].
+        learning_curve (str): `"unit"` (default) or `"cumulative"` (the
+            cumulative average).
         components (Sequence[Component]): The components, if any, of
             distinct names.
         block_size (int | None): The units of each block of production, or
@@ -249,6 +256,7 @@ class SatelliteCost:
     development: float = 0.0
     first_unit: float = 0.0
     learning_rate: float = 1.0
+    learning_curve: Literal["unit", "cumulative"] = "unit"
     components: Sequence[Component] = ()
     block_size: int | None = None
     redevelopment: float = 1.0
@@ -256,6 +264,8 @@ class SatelliteCost:
     def __post_init__(self):
         if not 0 < self.learning_rate <= 1:
             raise ValueError("learning_rate must be in (0, 1]")
+        if self.learning_curve not in ("unit", "cumulative"):
+            raise ValueError("learning_curve must be 'unit' or 'cumulative'")
         if self.development < 0 or self.first_unit < 0:
             raise ValueError("costs must not be negative")
         if self.block_size is not None and (
@@ -308,6 +318,8 @@ class SatelliteCost:
         full, rest = divmod(units, size)
 
         def curve(count: int) -> float:
+            if self.learning_curve == "cumulative":
+                return float(count ** (1 + exponent)) if count > 0 else 0.0
             return float(np.sum(np.arange(1, count + 1) ** exponent))
 
         return float(self.total_first_unit * (full * curve(size) + curve(rest)))

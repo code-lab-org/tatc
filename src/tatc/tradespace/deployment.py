@@ -576,7 +576,11 @@ class DeploymentSchedule:
       of the deployment's policy. The line also produces, after the work
       before them, the spares on the ground of the policy, the planes of
       stages that are deployed, and the satellites that restore failed ones
-      (see `RestorationPolicy` and `Stage`).
+      (see `RestorationPolicy` and `Stage`). Or, with `lot_years`, the
+      satellites of each plane (and each batch of spares, restorations, and
+      replacements) are produced as a lot over that time, apart from the
+      others (as on parallel lines, or by a supplier), just before the
+      plane's first launch: the lots of planes launched in turn overlap.
     * Each plane is launched when its satellites are ready, in as many
       launches as its satellites need (given a `launch_capacity` in number
       or mass, or one per plane), at most one every `launch_interval` years,
@@ -616,6 +620,9 @@ class DeploymentSchedule:
             each type of satellite, before production.
         production_rate (float | Mapping | None): The satellites of each type
             produced a year, or `None` for production that takes no time.
+        lot_years (float | Mapping | None): The time to produce each lot of
+            satellites (of each type), whatever its number, in place of a
+            line at a rate, or `None` for a line.
         launch_interval (float): The least time between launches.
         launch_capacity (int | None): The most satellites of a launch, if
             limited.
@@ -638,6 +645,7 @@ class DeploymentSchedule:
     design_life: float | Mapping[Any, float] | None = None
     development_years: float | Mapping[Any, float] = 0.0
     production_rate: float | Mapping[Any, float] | None = None
+    lot_years: float | Mapping[Any, float] | None = None
     launch_interval: float = 0.0
     launch_capacity: int | None = None
     launch_mass_capacity: float | Callable[[int, Any], float] | None = None
@@ -663,6 +671,11 @@ class DeploymentSchedule:
             raise ValueError("production_rate must be positive")
         if any(years < 0 for years in _per_type_values(self.development_years)):
             raise ValueError("development_years must not be negative")
+        if self.lot_years is not None:
+            if self.production_rate is not None:
+                raise ValueError("give production_rate or lot_years, not both")
+            if any(years < 0 for years in _per_type_values(self.lot_years)):
+                raise ValueError("lot_years must not be negative")
 
     def launches_of(
         self,
