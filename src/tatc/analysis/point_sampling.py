@@ -369,22 +369,25 @@ def _screen_windows(
         / 2
     )
     points, steps = [], []
+    rows = np.ascontiguousarray(units.T)
     for block in range(0, middle.shape[1], _SCREEN_BLOCK):
         m = middle[:, block : block + _SCREEN_BLOCK]
-        # element-wise, so that each point's result does not depend on the others
+        h = half_step[block : block + _SCREEN_BLOCK]
+        # candidates by a matrix product against the block's largest half
+        # angle, with a margin far larger than its rounding: the few that may
+        # be screened (as every screened point-step is a candidate)
+        bound = np.cos(np.minimum(np.pi, radius + np.max(h))) - 1e-9
+        point, step = np.nonzero(rows @ m >= bound[:, None])
+        # screened element-wise, so that each point's result does not depend
+        # on the others
         cosine = (
-            units[0][:, None] * m[0]
-            + units[1][:, None] * m[1]
-            + units[2][:, None] * m[2]
+            units[0][point] * m[0][step]
+            + units[1][point] * m[1][step]
+            + units[2][point] * m[2][step]
         )
-        hits = cosine >= np.cos(
-            np.minimum(
-                np.pi, radius[:, None] + half_step[block : block + _SCREEN_BLOCK]
-            )
-        )
-        point, step = np.nonzero(hits)
-        points.append(point)
-        steps.append(step + block)
+        hit = cosine >= np.cos(np.minimum(np.pi, radius[point] + h[step]))
+        points.append(point[hit])
+        steps.append(step[hit] + block)
     point, step = np.concatenate(points), np.concatenate(steps)
     order = np.lexsort((step, point))
     point, step = point[order], step[order]
