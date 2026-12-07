@@ -5,8 +5,8 @@ authors:
   given-names: "Paul T."
   orcid: "https://orcid.org/0000-0001-8986-4806"
 title: "Tradespace Analysis Toolkit for Constellations (TAT-C)"
-version: 3.9.1
-date-released: 2026-12-05
-doi: 10.5281/zenodo.24849157
+version: 3.9.2
+date-released: 2026-12-07
+doi: 10.5281/zenodo.24947823
 url: "https://github.com/code-lab-org/tatc"
 license: "BSD-3-Clause"
