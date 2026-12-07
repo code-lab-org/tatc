@@ -7,6 +7,7 @@ Changed:
  - `collect_region_observations` finds the nearest points of a region's boundary (a numba-compiled function, the only one left) in parallel threads, as many as processors unless `NUMBA_NUM_THREADS` sets fewer. Importing tatc no longer imports numba (about 0.4 s); it is imported when that function is first needed.
  - `collect_ground_pixels` and `collect_footprints` with `pixels` are about 4 times faster for many pixels, creating the points of `PointedInstrument.compute_footprint_pixel_array` together rather than one at a time.
  - `collect_observations` is about 15% faster, building its observations' times and assembling the periods of the parts of its windows together rather than one at a time.
+ - `collect_region_observations` builds each swath from the convex hulls of consecutive footprints, leaving out the footprints they contain, which is about 20% faster overall (the swaths are the same, to within rounding of their vertices).
  - `find_coincident_observations` and `aggregate_observations` are about 2 to 4 times faster, joining the names of each result's platforms and instruments together rather than one group at a time.
 
 ## 3.9.2
