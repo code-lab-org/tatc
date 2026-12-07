@@ -131,9 +131,13 @@ def compute_radar_slant_range(
         constants.EFFECTIVE_EARTH_RADIUS_FACTOR * constants.EARTH_MEAN_RADIUS
     )
     theta = np.radians(elevation_angle)
-    discriminant = (target_height - station_height + effective_radius) ** 2 - (
-        effective_radius * np.cos(theta)
-    ) ** 2
+    height = target_height - station_height
+    # (R + h)^2 - (R cos(theta))^2, expanded so as not to cancel: a target at
+    # the station's height has a slant range of exactly 0 or -2 R sin(theta)
+    discriminant = (
+        height * (height + 2 * effective_radius)
+        + (effective_radius * np.sin(theta)) ** 2
+    )
     slant_range = -effective_radius * np.sin(theta) + np.sqrt(
         np.maximum(discriminant, 0.0)
     )

@@ -233,7 +233,13 @@ def mean_anomaly_to_true_anomaly(
         np.sqrt(1 + eccentricity) * np.sin(eccentric_anomaly / 2),
         np.sqrt(1 - eccentricity) * np.cos(eccentric_anomaly / 2),
     )
-    return np.degrees(mean_anomaly_rad + (true_anomaly_rad - wrapped))
+    # exactly the mean anomaly for a circular orbit, whatever the rounding
+    # of the trigonometric functions
+    return np.where(
+        eccentricity == 0,
+        mean_anomaly,
+        np.degrees(mean_anomaly_rad + (true_anomaly_rad - wrapped)),
+    )
 
 
 @broadcast_floats
@@ -262,7 +268,13 @@ def true_anomaly_to_mean_anomaly(
         np.sqrt(1 + eccentricity) * np.cos(wrapped / 2),
     )
     mean_anomaly_rad = eccentric_anomaly - eccentricity * np.sin(eccentric_anomaly)
-    return np.degrees(true_anomaly_rad + (mean_anomaly_rad - wrapped))
+    # exactly the true anomaly for a circular orbit, whatever the rounding of
+    # the trigonometric functions
+    return np.where(
+        eccentricity == 0,
+        true_anomaly,
+        np.degrees(true_anomaly_rad + (mean_anomaly_rad - wrapped)),
+    )
 
 
 @broadcast_floats
