@@ -217,8 +217,8 @@ EXPECTED_STATUS = {
     "dpr": (
         "validated",
         {
-            "swath": ("validated", 38, []),
-            "beams": ("validated", 38, []),
+            "swath": ("validated", 72, []),
+            "beams": ("validated", 72, []),
         },
         [],
     ),

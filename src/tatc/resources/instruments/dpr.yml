@@ -69,8 +69,8 @@ configurations:
             source: Models a scanned swath as a rectangular view
     limitations:
       - The view is centered on nadir. The outermost beams measure 17.05 deg to the left and 16.95 deg to the right.
-      - The swath is the strip the view's cross-track line sweeps (is_swept), so it does not depend on the time step. On data held out on 2026-11-10 (38 days from the fit), 99.80% of observed passes were predicted, with the swath width within 0.20 km (median), epochs within 0.60 s (95th percentile), and the swath's intersection over union 0.996 at time steps of 10 to 120 s.
-      - Swept swaths were added after the configuration's first holdout, on 2026-07-20, where views tailored to the time step departed from the swath at long time steps; the swath's intersection over union was 0.994 at 10 s and 0.984 at 30 s, but 0.942 at 120 s, failing the standard's 0.95. Rescored with swept swaths, it was 0.997 at every time step, with the other results unchanged; the configuration was then tested on 2026-11-10, a day not used before, which its record holds.
+      - The swath is the strip the view's cross-track line sweeps (is_swept), so it does not depend on the time step. On data held out on 2026-07-23 (72 days from the fit), 99.87% of observed passes were predicted, with the swath width within 0.15 km (median), epochs within 0.59 s (95th percentile), and the swath's intersection over union 0.997 at time steps of 10 to 120 s.
+      - Swept swaths were added after the configuration's first holdout, on 2026-07-20, where views tailored to the time step departed from the swath at long time steps; the swath's intersection over union was 0.994 at 10 s and 0.984 at 30 s, but 0.942 at 120 s, failing the standard's 0.95. Rescored with swept swaths, it was 0.997 at every time step, with the other results unchanged; the configuration was then tested on 2026-11-10, a day not used before (with the swath width within 0.20 km and the intersection over union 0.996), and again on 2026-07-23 with the beams configuration, which its record holds.
       - Since May 2018, the Ka-band radar scans the same 49 beams as the Ku-band radar; earlier, its matched and high-sensitivity beams covered a narrower swath, which this configuration does not represent.
   beams:
     grade: sample_size
@@ -85,7 +85,10 @@ configurations:
           cross_track_field_of_view: 34.7145
           along_track_field_of_view: 0.70846
           cross_track_pixels: 49
+          cross_track_pixel_groups: 49
+          pixel_group_interval: 0.01348
           roll_angle: 0.0517
+          pitch_angle: -0.1553
           is_rectangular: true
           cross_track_oversampling: 0.002169
           along_track_oversampling: 0.002169
@@ -101,9 +104,22 @@ configurations:
           cross_track_pixels:
             kind: nominal
             source: The DPR scans 49 beams
+          cross_track_pixel_groups:
+            kind: derived
+            source: One beam per group, so that each beam is sampled at its own time
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_dpr.py --fit, the interval at which the beams' along-track angles, seen from the spacecraft at their times, do not drift across the scan, scanned from left to right flying forward (0.01344 s on 2026-11-10, flying backward, in the product's order), with the product's time of a scan that of the middle of its beams
+            platforms: [gpm]
+            period: "2026-10-03"
           roll_angle:
             kind: measured
             source: validate_catalog_dpr.py --fit, the offset of the fitted beam angles
+            platforms: [gpm]
+            period: "2026-10-03"
+          pitch_angle:
+            kind: measured
+            source: validate_catalog_dpr.py --fit, the along-track angle of the beams seen from the spacecraft at their times, flying forward (+0.1553 deg on 2026-11-10, flying backward)
             platforms: [gpm]
             period: "2026-10-03"
           is_rectangular:
@@ -119,8 +135,8 @@ configurations:
             platforms: [gpm]
             period: "2026-10-03"
     limitations:
-      - TAT-C projects all pixels of a scan at one instant, at the time the product gives for the scan.
-      - The record holds 2026-11-10, on which the swath configuration was tested again, with pixel positions within 1.41 km (median) and 4.32 km (95th percentile); on the first holdout, 2026-07-20, they were within 0.91 km and 3.89 km.
+      - Each beam is sampled at its own time across the scan, with the product's time of a scan that of the middle of its beams. The pitch, roll, and direction of the scan are those of GPM flying forward (the products' `SCorientation` of 0); flying backward, each changes sign, which TAT-C does not model.
+      - On data held out on 2026-07-23 (72 days from the fit, flying forward), pixel positions were within 0.48 km (median) and 1.38 km (95th percentile), from 1.04 km and 4.14 km with all beams projected at the scan's time and no pitch. On 2026-11-10, flying backward, the earlier entry's were within 1.41 km and 4.32 km.
 limitations:
-  - GPM periodically flies backward (yaw flips). The scan is nearly symmetric, so the swath is unchanged, but the small roll of the beams configuration changes sign.
+  - GPM periodically flies backward (yaw flips). The scan is nearly symmetric, so the swath is unchanged, but the small roll and pitch of the beams configuration change sign, and the beams are scanned from right to left.
   - Products report precipitation only where the radar detects it; these configurations describe where the radar samples, not where it detects precipitation.

@@ -412,7 +412,9 @@ def fit_yaw(reference: Reference, frame: str) -> None:
         print(f"  {name} yaw by latitude: " + ", ".join(bands))
 
 
-def fit_timing(reference: Reference, frame: str, stride: int = 20) -> None:
+def fit_timing(
+    reference: Reference, frame: str, stride: int = 20, middle: float | None = None
+) -> None:
     """
     Prints the timing of the beams of a product that times only its scans, fitted to
     their along-track angles seen from the spacecraft at a scan's time: a beam
@@ -422,12 +424,18 @@ def fit_timing(reference: Reference, frame: str, stride: int = 20) -> None:
     spacecraft moves. The fit gives the time from a scan's time to the middle of its
     beams and the interval between consecutive beams (in the product's order), with
     and without a pitch and a yaw, which the interval and the time can trade against.
+    A narrow scan cannot separate a pitch from the time, nor a yaw from the interval,
+    on one day; days in opposite orientations (a spacecraft flying forward and
+    backward) can, as a pitch and a yaw turn with the spacecraft while the timing does
+    not. Given the time to the middle of the beams (`middle`), the fit keeps it.
 
     Args:
         reference (Reference): The product's scans.
         frame (str): The frame of the along-track direction (`earth_fixed` or
             `inertial`).
         stride (int): The stride of the contiguous scans used.
+        middle (float | None): The time (s) from a scan's time to the middle of its
+            beams, if known.
     """
     scans = reference.contiguous_scans()[::stride]
     position = reference.position[scans][:, np.newaxis]
@@ -471,14 +479,23 @@ def fit_timing(reference: Reference, frame: str, stride: int = 20) -> None:
         axis=1,
     )
     side = "left" if np.median(cross[:, 0]) > 0 else "right"
-    print(f"{frame}: timing of the beams (beam 0 on the {side}):")
+    observed = along.ravel()
+    if middle is not None:
+        observed = observed - basis[:, 2] * middle
+    print(
+        f"{frame}: timing of the beams (beam 0 on the {side}"
+        + ("" if middle is None else f", middle kept at {middle:+.4f} s")
+        + "):"
+    )
     for columns, label in (
         ([0, 1, 2, 3], "with a pitch and a yaw"),
         ([0, 2, 3], "with a pitch"),
         ([2, 3], "alone"),
     ):
-        values, *_ = np.linalg.lstsq(basis[:, columns], along.ravel(), rcond=None)
-        residual = along.ravel() - basis[:, columns] @ values
+        if middle is not None:
+            columns = [c for c in columns if c != 2]
+        values, *_ = np.linalg.lstsq(basis[:, columns], observed, rcond=None)
+        residual = observed - basis[:, columns] @ values
         print(
             f"  {label}: "
             + ", ".join(
