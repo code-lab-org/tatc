@@ -422,7 +422,7 @@ def fit_timing(
     spacecraft at its time (a pitch, and a yaw's angle, proportional to the sine of
     the scan angle), less the time times the rate at which its angle changes as the
     spacecraft moves. The fit gives the time from a scan's time to the middle of its
-    beams and the interval between consecutive beams (in the product's order), with
+    beams and the interval between consecutive samples (in the product's order), with
     and without a pitch and a yaw, which the interval and the time can trade against.
     A narrow scan cannot separate a pitch from the time, nor a yaw from the interval,
     on one day; days in opposite orientations (a spacecraft flying forward and
@@ -465,9 +465,8 @@ def fit_timing(
 
     cross, along = angles(0)
     rate = angles(1)[1] - along
-    index = np.broadcast_to(
-        np.arange(reference.beams) - (reference.beams - 1) / 2, along.shape
-    )
+    # the index of each beam's sample in the product, from the middle of the scan
+    index = np.broadcast_to(reference.pixel - (reference.pixels - 1) / 2, along.shape)
     names = ("pitch (deg)", "yaw's angle (deg)", "middle (s)", "interval (s)")
     basis = np.stack(
         [

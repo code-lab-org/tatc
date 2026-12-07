@@ -10,10 +10,20 @@ from the fit. Both days are in TRMM's forward orientation (the PR product's
 `SCorientation` of 0) throughout. Element sets are read from the file of the history
 of TRMM's element sets in `elements/` (or from a file given with `--elements`).
 
+The product times only its scans, so the fit also prints the timing of the samples
+(see `scanner.fit_timing`): on one day, the time from a scan's time to the middle of
+its samples trades against a pitch, and the interval between samples against a yaw.
+A pitch changes sign when TRMM flies backward and a time does not, so the time
+(`MIDDLE_OFFSET`) is the mean of those fitted alone on the day of the fit and on
+2013-05-12, flying backward, and the pitch is the rest; the yaw is that left with
+each sample at its own time (`scanner.fit_yaw`). The entry is that of TRMM flying
+forward.
+
 Needs the `validation` extra and an Earthdata token in `EARTHDATA_TOKEN`. The positions
 of samples are read whole, and reduced to every third scan and some samples:
 
     python validation/catalog/validate_catalog_virs.py <data directory> 2013-06-01 --fit
+    python validation/catalog/validate_catalog_virs.py <data directory> 2013-05-12 --fit
     python validation/catalog/validate_catalog_virs.py <data directory> 2013-06-01
     python validation/catalog/validate_catalog_virs.py <data directory> 2013-07-10
 
@@ -44,6 +54,7 @@ from scanner import (
     Reference,
     Setup,
     fit,
+    fit_timing,
     load_day,
     validate_beams,
     validate_swath,
@@ -89,6 +100,11 @@ def read_virs(_product, url: str, session, day: datetime, _directory) -> dict:
 PRODUCT = Product(short_name="GPM_1BVIRS", version="08", read=read_virs)
 # the scan period is measured on the day of the fit
 SCAN_PERIOD = 0.30467
+# the time (s) from a scan's time to the middle of its samples: fitted alone (without
+# a pitch), it is +0.1752 s on 2013-06-01, flying forward, and +0.0238 s on
+# 2013-05-12, flying backward; a pitch changes sign with the spacecraft and a time
+# does not, so the time is their mean and the pitch the rest
+MIDDLE_OFFSET = 0.0995
 # published footprints: instrument, altitude (km), inclination (deg), scan angle
 # (deg), and sizes along and across track (km), from the TRMM Version 7 README of GES
 # DISC, which gives a horizontal resolution of 2.4 km after TRMM's orbit boost of
@@ -173,7 +189,10 @@ def main() -> None:
         print(
             f"scan period of the product: {np.median(np.diff(reference.seconds)) / LINE_STRIDE:.6f} s"
         )
+        fit_timing(reference, "inertial", stride=5)
+        fit_timing(reference, "inertial", stride=5, middle=MIDDLE_OFFSET)
         return
+    reference.middle_offset = MIDDLE_OFFSET
     tle = run.element_set()
     print(f"element set: {tle[0][:32]}", flush=True)
     orbit = GeneralPerturbationsOrbit.from_tle(tle)
