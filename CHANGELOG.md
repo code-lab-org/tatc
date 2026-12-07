@@ -6,7 +6,7 @@ Changed:
  - The numerical functions of `tatc.utils.orbital`, `observation`, `radar`, and `atmosphere` are numpy expressions rather than numba-compiled functions: they also take arrays (broadcast together, returning arrays), and need no compilation or cache on their first call. They still convert integer inputs to floats. `tatc.utils.surface.compute_number_samples` is no longer compiled.
  - `collect_region_observations` finds the nearest points of a region's boundary (a numba-compiled function, the only one left) in parallel threads, as many as processors unless `NUMBA_NUM_THREADS` sets fewer.
  - `collect_ground_pixels` and `collect_footprints` with `pixels` are about 4 times faster for many pixels, creating the points of `PointedInstrument.compute_footprint_pixel_array` together rather than one at a time.
- - `collect_observations` builds its observations' times together rather than one at a time.
+ - `collect_observations` is about 15% faster, building its observations' times and assembling the periods of the parts of its windows together rather than one at a time.
 
 ## 3.9.2
 

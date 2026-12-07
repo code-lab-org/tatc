@@ -51,7 +51,6 @@ from .check import (
     _warn_low_perigees,
 )
 from .sampling import (
-    _assemble_periods,
     _build_observation_frame,
     _find_crossings,
     _get_empty_coverage_frame,
@@ -475,34 +474,6 @@ def _find_hidden_minima(
     return part[negative], found_time[negative], found_value[negative]
 
 
-def _merge_window_periods(
-    parts: list[list[tuple[float, float]]], window: np.ndarray
-) -> list[list[tuple[float, float]]]:
-    """
-    Merge the periods of the consecutive parts of each window that meet at a
-    boundary between parts.
-
-    Args:
-        parts (list[list[tuple[float, float]]]): The periods (seconds) of each
-            part, in order of window and time.
-        window (numpy.ndarray): The window of each part.
-
-    Returns:
-        list[list[tuple[float, float]]]: the periods of each window.
-    """
-    windows: list[list[tuple[float, float]]] = [
-        [] for _ in range(int(window.max()) + 1 if len(window) else 0)
-    ]
-    for periods, w in zip(parts, window):
-        merged = windows[w]
-        for left, right in periods:
-            if merged and merged[-1][1] == left:
-                merged[-1] = (merged[-1][0], right)
-            else:
-                merged.append((left, right))
-    return windows
-
-
 def _refine_window_periods(
     residual: Callable[[np.ndarray, np.ndarray], TimeRequest],
     window_point: np.ndarray,
@@ -555,36 +526,59 @@ def _refine_window_periods(
     part, dip_time, dip_value = yield from _find_hidden_minima(
         residual, samples, values, part_point
     )
-    sample_list, value_list = list(samples), list(values)
-    for p in np.unique(part):
-        times = np.concatenate([sample_list[p], dip_time[part == p]])
-        order = np.argsort(times, kind="stable")
-        sample_list[p] = times[order]
-        value_list[p] = np.concatenate([value_list[p], dip_value[part == p]])[order]
-    brackets = [
-        (i, j)
-        for i, value in enumerate(value_list)
-        for j in np.flatnonzero((value[:-1] <= 0) != (value[1:] <= 0))
-    ]
-    crossings = {}
-    if len(brackets) > 0:
-        bracket_point = part_point[[i for i, _ in brackets]]
+    # every sample and minimum of the parts, in order of part and time (with
+    # a part's minima after its samples at the same time)
+    sample_part = np.concatenate(
+        [np.repeat(np.arange(len(samples)), samples.shape[1]), part]
+    )
+    times = np.concatenate([samples.ravel(), dip_time])
+    residuals = np.concatenate([values.ravel(), dip_value])
+    order = np.lexsort((np.arange(len(times)), times, sample_part))
+    sample_part, times, residuals = sample_part[order], times[order], residuals[order]
+    inside = residuals <= 0
+    same = sample_part[1:] == sample_part[:-1]
+    # each change of sign between consecutive samples of a part, refined
+    bracket = np.flatnonzero(same & (inside[1:] != inside[:-1]))
+    crossing = np.array([], dtype=float)
+    if len(bracket) > 0:
+        bracket_point = part_point[sample_part[bracket]]
         crossing, _ = yield from _find_crossings(
             lambda seconds, index: residual(seconds, bracket_point[index]),
-            np.array([sample_list[i][j] for i, j in brackets]),
-            np.array([sample_list[i][j + 1] for i, j in brackets]),
+            times[bracket],
+            times[bracket + 1],
         )
-        crossings = dict(zip(brackets, crossing))
-    window_periods = _merge_window_periods(
-        _assemble_periods(sample_list, value_list, crossings), window
+    # the periods of each part start at its first sample (if inside) or a
+    # crossing inward, and end at a crossing outward or its last sample (if
+    # inside), alternately: sorted by position (twice the index of a sample,
+    # or one more for a crossing after it), the starts and ends pair up
+    first = np.ones(len(times), dtype=bool)
+    first[1:] = ~same
+    last = np.ones(len(times), dtype=bool)
+    last[:-1] = ~same
+    inward = inside[bracket + 1]
+    start_key = np.concatenate(
+        [2 * np.flatnonzero(first & inside), 2 * bracket[inward] + 1]
     )
-    period_point = np.array(
-        [window_point[w] for w, periods in enumerate(window_periods) for _ in periods],
-        dtype=int,
+    start_time = np.concatenate([times[first & inside], crossing[inward]])
+    end_key = np.concatenate(
+        [2 * bracket[~inward] + 1, 2 * np.flatnonzero(last & inside)]
     )
-    lower = np.array([left for periods in window_periods for left, _ in periods])
-    upper = np.array([right for periods in window_periods for _, right in periods])
-    return period_point, lower, upper
+    end_time = np.concatenate([crossing[~inward], times[last & inside]])
+    start_order = np.argsort(start_key, kind="stable")
+    lower = start_time[start_order]
+    upper = end_time[np.argsort(end_key, kind="stable")]
+    period_window = window[sample_part[start_key[start_order] // 2]]
+    # merge the periods of consecutive parts of a window that meet at a
+    # boundary between them
+    join = np.zeros(len(lower), dtype=bool)
+    join[1:] = (period_window[1:] == period_window[:-1]) & (upper[:-1] == lower[1:])
+    group_end = np.ones(len(lower), dtype=bool)
+    group_end[:-1] = ~join[1:]
+    return (
+        window_point[period_window[~join]],
+        lower[~join],
+        upper[group_end],
+    )
 
 
 def _get_batch_epochs(
