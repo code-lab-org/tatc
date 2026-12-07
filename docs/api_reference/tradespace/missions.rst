@@ -62,6 +62,8 @@ Deployment
 
 .. autoclass:: tatc.tradespace.events.Launch
 
+.. autofunction:: tatc.tradespace.events.count_launches
+
 .. autoclass:: tatc.tradespace.events.Production
 
 .. autoclass:: tatc.tradespace.mission.Decision
@@ -155,6 +157,8 @@ Missions
 .. autoclass:: tatc.tradespace.mission.Failure
 
 .. autoclass:: tatc.tradespace.mission.Restoration
+
+.. autoclass:: tatc.tradespace.mission.Move
 
 .. autofunction:: tatc.tradespace.mission.evaluate_phases
 

@@ -25,7 +25,7 @@ import pandas as pd
 from ..schemas import Satellite
 from .cache import get_satellite_key
 from .criteria import Requirement
-from .events import Launch, PlannedPlane, Production
+from .events import Launch, PlannedPlane, Production, count_launches
 from .memory import Forgetful
 from .references import _given_design
 
@@ -130,6 +130,26 @@ class Restoration(NamedTuple):
     or `"production"` (a satellite produced when needed)."""
 
 
+class Move(NamedTuple):
+    """
+    A satellite moved by a reconfiguration (see `Stage.reconfigure` and
+    `MissionHistory.moves`), or retired by it.
+    """
+
+    time: float
+    """float: The start of the move (years from the start of development)."""
+    plane: int
+    """int: The plane it left (its index)."""
+    position: int
+    """int: The position it left."""
+    to_plane: int | None
+    """int | None: The plane it moved to, or `None` if retired."""
+    to_position: int | None
+    """int | None: The position it moved to, or `None` if retired."""
+    arrival: float
+    """float: The time it arrived (its start, if retired)."""
+
+
 @dataclass
 class MissionHistory:
     """
@@ -158,6 +178,9 @@ class MissionHistory:
     """list[Restoration]: The restorations: their plane, position, the time
     of the failure and of the restoration, and the source (`"orbit"`,
     `"ground"`, or `"production"`)."""
+    moves: list[Move] = field(default_factory=list)
+    """list[Move]: The satellites moved by reconfigurations (see
+    `Stage.reconfigure`), and those retired by them."""
     weight: float = 1.0
     """float: The likelihood ratio of the history, drawn from stressed
     failures (see `Deployment.simulate_many`), or 1."""
@@ -209,6 +232,9 @@ class MissionHistory:
         for launch in self.launches:
             if launch.purpose == "deployment":
                 launched[launch.plane] += launch.satellites
+        for move in self.moves:  # (satellites moved into their planes)
+            if move.to_plane is not None:
+                launched[move.to_plane] += 1
         stage_of = {
             plane: index
             for index, stage in enumerate(self.deployment.stages)
@@ -223,7 +249,8 @@ class MissionHistory:
             if launched[plane] < satellites + spares:
                 return math.inf
         return max(
-            launch.time for launch in self.launches if launch.purpose == "deployment"
+            [launch.time for launch in self.launches if launch.purpose == "deployment"]
+            + [move.arrival for move in self.moves if move.to_plane is not None]
         )
 
     def in_orbit(self) -> list[tuple[float, float, int]]:
@@ -313,11 +340,13 @@ class MissionHistory:
             )
             for launch in self.launches
             if launch.purpose == "deployment"
+        ) - sum(  # (satellites retired by reconfigurations)
+            self.end - move.time for move in self.moves if move.to_plane is None
         )
         delays = [r.restored - r.failed for r in self.restorations]
         metrics = {
             "failures": float(len(self.failures)),
-            "launch failures": float(sum(launch.failed for launch in self.launches)),
+            "launch failures": float(count_launches(self.launches, failed=True)),
             "restorations": float(len(self.restorations)),
             "spares used": float(
                 sum(r.source != "production" for r in self.restorations)

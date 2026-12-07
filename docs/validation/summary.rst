@@ -363,11 +363,13 @@ Trade Studies
        reconfiguration cost, and volatility reproduced, with narrower ranges; exact single-layer search by
        `ThresholdStaging` and `optimal_path`; capacity of eq. (5), decoded paths, and the multi-layer exhaustive
        search written in the notebook (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
-   * - Staged deployment rules (`Stage`, `Threshold`, `threshold_stages`, `DeploymentSchedule`, `Economics`,
-       `integrate`, `value_of_flexibility`)
-     - Same study: the optimal MLSD strategy, deployed when demand exceeds capacity, in all 10,000 scenarios
+   * - Staged deployment rules (`Stage` with `reconfigure`, `Threshold`, `threshold_stages`, `DeploymentSchedule`
+       with `planes_per_launch`, `Economics`, `integrate`, `value_of_flexibility`)
+     - Same study: the optimal MLSD strategy, deployed when demand exceeds capacity, and the optimal SLSD strategy,
+       reconfiguring shells, in all 10,000 scenarios
      - Life-cycle cost within 0.03% of the paper's process in every scenario, decided at once (7,897 distinct
-       deployments in about 90 s); with production of 2,400 satellites a year, deploying at capacity leaves 8.7% of
+       deployments in about 160 s, launched by mass across the planes of each shell), and of the SLSD strategy by
+       reconfiguration (684.9 vs. 685.0 $M); with production of 2,400 satellites a year, deploying at capacity leaves 8.7% of
        demand unserved (5.1% at once), and deciding at 60% of capacity 5.2%, for 5% more cost (VoF 40.1% ± 0.1)
        (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
 
@@ -515,7 +517,8 @@ or added before the results above, including:
   of games between actors, exact searches of staged deployment paths,
   command uplinks before tasked observations, production in lots with
   cumulative-average learning, ground segment costs and leases,
-  cost-estimating relationships of a study's own, and summaries of contacts
-  by station, which the trade studies of
+  cost-estimating relationships of a study's own, summaries of contacts by
+  station, launches shared by planes, and stages that reconfigure shells,
+  which the trade studies of
   `ValidateStagedDeploymentMLSD` and `ValidateRiskDominanceFSS` had written
   themselves.

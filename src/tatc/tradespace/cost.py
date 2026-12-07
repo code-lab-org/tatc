@@ -67,7 +67,7 @@ import numpy as np
 import pandas as pd
 
 from .deployment import Deployment
-from .events import _per_type
+from .events import _per_type, count_launches
 from .mission import MissionHistory
 from .nodes import Uncertain
 from .space import DesignSpace
@@ -366,15 +366,19 @@ class LaunchCost:
 class OperationsCost:
     """
     The cost of operating a constellation: a fixed cost per year (such as
-    the mission operations center) and a cost per satellite and year.
+    the mission operations center), a cost per satellite and year, and a
+    cost of each satellite moved by a reconfiguration (see
+    `Stage.reconfigure`), when it starts to move.
 
     Args:
         per_year (float): The fixed cost of each year.
         per_satellite_year (float): The cost of each satellite in each year.
+        per_move (float): The cost of moving each satellite.
     """
 
     per_year: float = 0.0
     per_satellite_year: float = 0.0
+    per_move: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -1004,14 +1008,22 @@ class CostModel:  # pylint: disable=too-many-instance-attributes
         masses: Mapping[Any, float | None],
         add: Callable[..., None],
     ) -> int:
-        """Adds the price of each launch when it flies, returning the launches."""
+        """
+        Adds the price of each launch when it flies (of a shared launch,
+        once, see `Launch.vehicle`), returning the launches.
+        """
+        priced: set[int] = set()
         for launch in history.launches:
             mass = masses.get(launch.kind) or 0.0
-            price = self.launch.per_launch + launch.satellites * (
+            price = launch.satellites * (
                 self.launch.per_satellite + self.launch.per_kg * mass
             )
+            if launch.vehicle is None or launch.vehicle not in priced:
+                price += self.launch.per_launch
+                if launch.vehicle is not None:
+                    priced.add(launch.vehicle)
             add("launch", [(launch.time, price)], launch.kind)
-        return len(history.launches)
+        return count_launches(history.launches)
 
     def _add_operations(
         self, history: MissionHistory, add: Callable[..., None]
@@ -1031,6 +1043,15 @@ class CostModel:  # pylint: disable=too-many-instance-attributes
                 add("operations", _spread(amount, start, stop))
         begin, end = history.begin, history.end
         add("operations", _spread(self.operations.per_year * (end - begin), begin, end))
+        if self.operations.per_move != 0:
+            add(
+                "operations",
+                [
+                    (move.time, self.operations.per_move)
+                    for move in history.moves
+                    if move.to_plane is not None
+                ],
+            )
 
     def _add_ground(
         self, history: MissionHistory, until: float, add: Callable[..., None]

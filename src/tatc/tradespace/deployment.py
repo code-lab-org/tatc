@@ -97,6 +97,25 @@ class Stage:
     `Deployment.planned_scenarios`), or a function that reads it
     (`Decision.value`), simulated one scenario at a time.
 
+    A stage may instead reconfigure planes into its own (`reconfigure`),
+    such as a shell of a constellation into a larger one: when it is
+    deployed (`lead_years` after the decision), the satellites launched to
+    the planes reconfigured move to the positions of the stage's planes, in
+    order (by plane and position), arriving `transfer_years` later with
+    the lives they have left (see `MissionHistory.moves`); only the
+    positions they do not fill are produced and launched. The planes
+    reconfigured are then retired: their other satellites and their spares
+    in orbit stop operating, their failures are no longer restored, and
+    their planned replacements replace the satellites moved from them, in
+    their new positions (and are not launched for positions whose
+    satellites were not moved). A satellite that is not operating when the
+    reconfiguration begins does not move, and its new position awaits
+    restoration (if the policy restores failures) or its planned
+    replacement. The maneuvers cost what the cost model gives for each
+    satellite moved (see `OperationsCost.per_move`), and their velocity
+    sizes the satellites' propellant (such as `SpacecraftSizing.other_delta_v`
+    of `tatc.sizing.compute_transfer_delta_v`, in a `MissionPlan`).
+
     Args:
         planes (Sequence[int] | int): The planes of the stage (their indices,
             in the order of the layouts' planes, such as integers of numpy),
@@ -110,13 +129,20 @@ class Stage:
             time (a planned delay).
         lead_years (float): The time from a decision to the start of the
             production of the stage's satellites (such as to procure
-            long-lead items).
+            long-lead items), and of a reconfiguration.
+        reconfigure (Sequence[int] | int): The planes whose satellites move
+            into the stage's planes when it is deployed (of the same type),
+            which are then retired, or none.
+        transfer_years (float): The time the satellites of a
+            reconfiguration take to move.
     """
 
     planes: Sequence[int] | int
     times: float | Sequence[float] = 0.0
     rule: Callable[[Decision], bool] | None = None
     lead_years: float = 0.0
+    reconfigure: Sequence[int] | int = ()
+    transfer_years: float = 0.0
 
     def __post_init__(self):
         planes = self.planes
@@ -135,6 +161,17 @@ class Stage:
             raise ValueError("a stage needs times of decisions, not negative")
         if self.lead_years < 0:
             raise ValueError("lead_years must not be negative")
+        if self.transfer_years < 0:
+            raise ValueError("transfer_years must not be negative")
+        reconfigure = self.reconfigure
+        if isinstance(reconfigure, numbers.Integral) or np.ndim(reconfigure) == 0:
+            reconfigure = (reconfigure,)
+        reconfigure = tuple(int(plane) for plane in reconfigure)
+        if len(set(reconfigure)) != len(reconfigure) or min(reconfigure, default=0) < 0:
+            raise ValueError("the planes reconfigured must be distinct indices")
+        if set(reconfigure) & set(planes):
+            raise ValueError("a stage does not reconfigure its own planes")
+        object.__setattr__(self, "reconfigure", reconfigure)
         object.__setattr__(self, "planes", planes)
         object.__setattr__(self, "times", times)
 
@@ -584,7 +621,15 @@ class DeploymentSchedule:
     * Each plane is launched when its satellites are ready, in as many
       launches as its satellites need (given a `launch_capacity` in number
       or mass, or one per plane), at most one every `launch_interval` years,
-      in the order the planes are ready.
+      in the order the planes are ready. With `planes_per_launch` above 1
+      (or `None`), a launch carries the satellites of several planes of a
+      type deployed together (of the plan, or of a stage), as satellites
+      that drift from the plane of their launch to their own (or launched
+      to planes that a launcher reaches in turn): each launch is filled in
+      the order the planes are ready, up to its capacity, and flies once
+      its satellites are all ready. The records of such a launch (one for
+      each plane, see `Launch.vehicle`) are one launch, priced, counted,
+      and failing together, whose satellites are replaced together.
     * The mission lasts `years` from the first launch. Satellites are
       replaced at the end of their `design_life` (one for every type, or one
       for each; if before the end of the mission): those at the positions of
@@ -626,6 +671,9 @@ class DeploymentSchedule:
         launch_interval (float): The least time between launches.
         launch_capacity (int | None): The most satellites of a launch, if
             limited.
+        planes_per_launch (int | None): The most planes whose satellites a
+            launch carries (1, the default, for launches of one plane), or
+            `None` for any number.
         launch_mass_capacity (float | Callable | None): The most mass (kg) of
             a launch, if limited (which requires the masses of the
             satellites): a value, or a function of the index and values of a
@@ -651,6 +699,7 @@ class DeploymentSchedule:
     launch_mass_capacity: float | Callable[[int, Any], float] | None = None
     order: Callable[[int, Any], Any] | None = None
     sustained: bool = False
+    planes_per_launch: int | None = 1
 
     def __post_init__(self):
         if self.years <= 0:
@@ -664,6 +713,8 @@ class DeploymentSchedule:
             raise ValueError("launch_interval must not be negative")
         if self.launch_capacity is not None and self.launch_capacity < 1:
             raise ValueError("launch_capacity must be at least 1")
+        if self.planes_per_launch is not None and self.planes_per_launch < 1:
+            raise ValueError("planes_per_launch must be at least 1")
         if any(
             rate is not None and rate <= 0
             for rate in _per_type_values(self.production_rate)
@@ -781,11 +832,22 @@ class DeploymentSchedule:
             if self.order is not None:
                 listed.sort(key=lambda item: self.order(item[0], item[1].values))
             produced.extend(index for index, _ in listed)
-        unknown = sorted(set(staged) - set(range(len(deployment.planes))))
+        reconfigured = [plane for stage in stages for plane in stage.reconfigure]
+        unknown = sorted(
+            set(staged + reconfigured) - set(range(len(deployment.planes)))
+        )
         if unknown:
             raise ValueError(
                 f"stages of planes that the layouts do not have: {unknown}"
             )
+        for stage in stages:
+            kinds = {
+                deployment.planes[p].kind for p in stage.planes + stage.reconfigure
+            }
+            if stage.reconfigure and len(kinds) > 1:
+                raise ValueError(
+                    "a stage reconfigures planes of the type of its own planes"
+                )
         if not produced:
             raise ValueError("a deployment requires satellites (that are not staged)")
         # each type's planes produced on its line from the end of its development

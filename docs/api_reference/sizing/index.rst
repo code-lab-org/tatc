@@ -34,6 +34,8 @@ Velocity Budgets
 
 .. autofunction:: tatc.sizing.compute_disposal_delta_v
 
+.. autofunction:: tatc.sizing.compute_transfer_delta_v
+
 .. autopydantic_model:: tatc.sizing.DisposalRule
 
 .. autodata:: tatc.sizing.budget.MAX_ECCENTRICITY

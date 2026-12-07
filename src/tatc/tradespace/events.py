@@ -14,7 +14,7 @@ import heapq
 import itertools
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from .nodes import Infeasible
@@ -185,6 +185,33 @@ class Launch:
     spare in orbit replenished)."""
     failed: bool = False
     """bool: Whether the launch failed, losing its satellites."""
+    vehicle: int | None = None
+    """int | None: The launch that carries these satellites with those of
+    other planes (see `DeploymentSchedule.planes_per_launch`), or `None` for
+    a launch of these satellites alone. The records of the same vehicle are
+    one launch: priced, counted, and failing together."""
+
+
+def count_launches(launches: Sequence[Launch], failed: bool = False) -> int:
+    """
+    Counts launches, each vehicle once (see `Launch.vehicle`).
+
+    Args:
+        launches (Sequence[Launch]): The records of the launches.
+        failed (bool): Whether to count only the launches that failed.
+
+    Returns:
+        int: the number of launches
+    """
+    alone, vehicles = 0, set()
+    for launch in launches:
+        if failed and not launch.failed:
+            continue
+        if launch.vehicle is None:
+            alone += 1
+        else:
+            vehicles.add(launch.vehicle)
+    return alone + len(vehicles)
 
 
 @dataclass(frozen=True)
@@ -204,6 +231,37 @@ class Production:
     """int: The number of satellites."""
     purpose: str = "deployment"
     """str: `"deployment"`, `"replacement"`, `"restoration"`, or `"spare"`."""
+
+
+@dataclass
+class _Vehicle:
+    """A shared launch as it is filled (see `_Manifest.share`)."""
+
+    kind: Any
+    capacity: float
+    ready: float
+    loaded: int = 0
+    portions: list[tuple[int, int, int]] = field(default_factory=list)
+
+    def takes(self, kind: Any, plane: int, capacity: float, limit: int | None) -> bool:
+        """Whether it takes more satellites of a plane (of a type and
+        capacity), with at most `limit` planes."""
+        if kind != self.kind or min(self.capacity, capacity) <= self.loaded:
+            return False
+        planes = {portion[0] for portion in self.portions}
+        return limit is None or plane in planes or len(planes) < limit
+
+    def load(
+        self, plane: int, first: int, count: int, capacity: float, ready: float
+    ) -> int:
+        """Loads satellites of a plane from a position, as many as fit,
+        returning their number."""
+        self.capacity = min(self.capacity, capacity)
+        take = int(min(count, self.capacity - self.loaded))
+        self.portions.append((plane, first, take))
+        self.loaded += take
+        self.ready = max(self.ready, ready)
+        return take
 
 
 class _Manifest:
@@ -236,6 +294,14 @@ class _Manifest:
         self.production = production
         self.lines = dict(deployment.development) if lines is None else lines
         self.booked = [] if booked is None else booked
+        # the vehicles of shared launches, after those of the deployment
+        self.vehicles = itertools.count(
+            1
+            + max(
+                (l.vehicle for l in deployment.launches if l.vehicle is not None),
+                default=-1,
+            )
+        )
 
     @classmethod
     def resume(cls, deployment: Deployment, production: list[Production]) -> _Manifest:
@@ -304,17 +370,18 @@ class _Manifest:
         bisect.insort(self.booked, time)
         return time
 
-    def launch(self, plane: int, ready: float) -> list[Launch]:
+    def launch(self, plane: int, ready: float, first: int = 0) -> list[Launch]:
         """
         Launches the satellites of a plane (and its spares in orbit) when
-        they are ready: in as many launches as they need (see
+        they are ready, from a position (after those filled otherwise, such
+        as by a reconfiguration): in as many launches as they need (see
         `_split`), each at the next launch slot.
         """
         kind, size, spares = self.deployment.planes[plane]
-        launches, first = [], 0
+        launches = []
         for satellites in _split(
             self.schedule,
-            size + spares,
+            size + spares - first,
             self.deployment.masses.get(kind),
             self.plane(plane),
         ):
@@ -322,36 +389,90 @@ class _Manifest:
             first += satellites
         return launches
 
+    def share(self, ready: Sequence[tuple[float, int, int]]) -> dict[int, list[Launch]]:
+        """
+        Launches the satellites of planes (and their spares in orbit) on
+        shared launches (see `DeploymentSchedule.planes_per_launch`), in the
+        order the planes are ready: each launch is filled with the satellites
+        of planes of a type, up to its capacity (the least of its planes')
+        and number of planes, and flies at the next launch slot once they
+        are all ready (each plane from a position, see `launch`). Returns
+        the launches of each plane.
+        """
+        # pylint: disable=too-many-locals
+        limit = self.schedule.planes_per_launch
+        vehicles: list[_Vehicle] = []
+        for time, plane, first in ready:
+            kind, size, spares = self.deployment.planes[plane]
+            capacity = self.capacity(plane)
+            remaining = size + spares - first
+            while remaining > 0:
+                if not vehicles or not vehicles[-1].takes(kind, plane, capacity, limit):
+                    vehicles.append(_Vehicle(kind, capacity, time))
+                take = vehicles[-1].load(plane, first, remaining, capacity, time)
+                first, remaining = first + take, remaining - take
+        launches: dict[int, list[Launch]] = {}
+        for vehicle in vehicles:
+            time = self.slot(vehicle.ready)
+            shared = len(vehicle.portions) > 1
+            identity = next(self.vehicles) if shared else None
+            for plane, first, count in vehicle.portions:
+                launches.setdefault(plane, []).append(
+                    Launch(time, plane, vehicle.kind, first, count, vehicle=identity)
+                )
+        return launches
+
     def deploy(
-        self, planes: Sequence[int], earliest: float, end: float | None = None
+        self,
+        planes: Sequence[int],
+        earliest: float,
+        end: float | None = None,
+        filled: Mapping[int, int] | None = None,
     ) -> list[Launch]:
         """
         Deploys planes, as a plan deploys those that are not staged and a
         simulation the planes of a stage: produces the satellites of each
         (and its spares in orbit) on its type's line from a time (after the
         work before them), in order; launches each plane when they are ready
-        (see `launch`), in the order the planes are ready; and adds the
-        planned replacements of their satellites (see `replace`). Returns
+        (see `launch`, or `share` for launches shared by planes), in the
+        order the planes are ready; and adds the planned replacements of
+        their satellites (see `replace`). Returns
         the launches, then the replacements. A plane produced as a lot (see
         `DeploymentSchedule.lot_years`) is produced just before its first
-        launch, which may wait for a slot.
+        launch, which may wait for a slot. The positions of a plane that are
+        `filled` otherwise (its first ones, such as by satellites moved into
+        it, see `Stage.reconfigure`) are neither produced nor launched.
         """
         # pylint: disable=too-many-locals
+        filled = {} if filled is None else filled
         ready = []
         for plane in planes:
             kind, size, spares = self.deployment.planes[plane]
-            if size + spares > 0:
-                time = self.produce(earliest, kind, size + spares)
+            count = size + spares - filled.get(plane, 0)
+            if count > 0:
+                time = self.produce(earliest, kind, count)
                 ready.append((time, plane, len(self.production) - 1))
+        if not ready:
+            return []
+        ready.sort(key=lambda item: item[0])
+        if self.schedule.planes_per_launch == 1:
+            of_plane = {
+                plane: self.launch(plane, time, filled.get(plane, 0))
+                for time, plane, _ in ready
+            }
+        else:
+            of_plane = self.share(
+                [(time, plane, filled.get(plane, 0)) for time, plane, _ in ready]
+            )
         launches = []
-        for time, plane, index in sorted(ready, key=lambda item: item[0]):
-            launched = self.launch(plane, time)
+        for _, plane, index in ready:
+            launched = of_plane[plane]
             launches.extend(launched)
             batch = self.production[index]
             lot = _lot_years(self.schedule, batch.kind)
-            if lot is not None and launched[0].time > batch.end:
+            first = min(launch.time for launch in launched)
+            if lot is not None and first > batch.end:
                 # (just in time for the launch)
-                first = launched[0].time
                 self.production[index] = Production(
                     batch.kind, first - lot, first, batch.satellites, batch.purpose
                 )
@@ -371,30 +492,53 @@ class _Manifest:
         no slot before the end of the mission launches is not produced, but
         for a sustained constellation, whose replacements are produced after
         the end (their production begun within the development years of
-        their type after it), though not launched.
+        their type after it), though not launched. The satellites of a
+        shared launch (see `share`) are replaced together, on a shared
+        launch.
         """
+        # pylint: disable=too-many-locals
         schedule = self.schedule
         queue: list = []
         order = itertools.count()
-        for launch in launches:
-            life = _per_type(schedule.design_life, launch.kind, "design life")
+        # the positions of the layout that each launch (or shared vehicle)
+        # carries, which its replacements carry again
+        carried: dict[Any, list] = {}
+        for index, launch in enumerate(launches):
             built = self.deployment.planes[launch.plane].satellites
             count = min(launch.first + launch.satellites, built) - launch.first
-            if life is not None and count > 0:
-                item = (launch.plane, launch.kind, launch.first, count, life)
-                heapq.heappush(queue, (launch.time + life, next(order), 1, item))
+            key = (None, index) if launch.vehicle is None else launch.vehicle
+            entry = carried.setdefault(key, [launch.time, launch.kind, []])
+            if count > 0:
+                entry[2].append((launch.plane, launch.first, count))
+        for time, kind, portions in carried.values():
+            life = _per_type(schedule.design_life, kind, "design life")
+            if life is not None and portions:
+                item = (kind, tuple(portions), life)
+                heapq.heappush(queue, (time + life, next(order), 1, item))
         replacements = []
         while queue:
             need, _, generation, item = heapq.heappop(queue)
-            plane, kind, first, count, life = item
+            kind, portions, life = item
+            count = sum(portion[2] for portion in portions)
             begin = need - _production_years(schedule, kind, count)
             time = math.inf
             if need < end - 1e-9:
                 time = _next_slot(schedule, self.booked, need)
             if time < end - 1e-9:
                 bisect.insort(self.booked, time)
-                replacements.append(
-                    Launch(time, plane, kind, first, count, generation, "replacement")
+                vehicle = next(self.vehicles) if len(portions) > 1 else None
+                replacements.extend(
+                    Launch(
+                        time,
+                        plane,
+                        kind,
+                        first,
+                        carried_count,
+                        generation,
+                        "replacement",
+                        vehicle=vehicle,
+                    )
+                    for plane, first, carried_count in portions
                 )
                 following = time + life
             elif (

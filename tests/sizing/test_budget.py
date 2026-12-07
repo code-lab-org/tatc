@@ -18,6 +18,7 @@ from tatc.sizing import (
     compute_delta_v_budget,
     compute_disposal_delta_v,
     compute_propellant_mass,
+    compute_transfer_delta_v,
 )
 from tatc.utils import (
     SolarCycle,
@@ -66,6 +67,32 @@ class TestPropellant(unittest.TestCase):
             compute_hohmann_delta_v(geostationary, low),
         )
         self.assertEqual(compute_hohmann_delta_v(low, low), 0)
+
+
+class TestTransfer(unittest.TestCase):
+    """
+    Unit tests for the velocity of transfers between circular orbits.
+    """
+
+    def test_transfer(self):
+        """A Hohmann transfer between the altitudes, then a change of
+        inclination at the higher one, by its circular velocity."""
+        low, high = EARTH_MEAN_RADIUS + 500e3, EARTH_MEAN_RADIUS + 550e3
+        # the two burns of the transfer, by the vis-viva equation
+        transfer = 2 / (low + high)
+        burns = math.sqrt(EARTH_MU / low) * (math.sqrt(high * transfer) - 1) + (
+            math.sqrt(EARTH_MU / high) * (1 - math.sqrt(low * transfer))
+        )
+        self.assertAlmostEqual(compute_transfer_delta_v(500e3, 550e3), burns)
+        self.assertAlmostEqual(compute_transfer_delta_v(550e3, 500e3), burns)
+        plane = 2 * math.sqrt(EARTH_MU / high) * math.sin(math.radians(2) / 2)
+        self.assertAlmostEqual(
+            compute_transfer_delta_v(500e3, 550e3, inclination_change=-2),
+            burns + plane,
+        )
+        self.assertAlmostEqual(compute_transfer_delta_v(500e3, 500e3), 0.0)
+        with self.assertRaises(ValueError):
+            compute_transfer_delta_v(-1.0, 500e3)
 
 
 class TestDisposal(unittest.TestCase):

@@ -227,7 +227,9 @@ def exact_expectations(
     Raises:
         ExactExpectationsError: if the deployment is staged (see `Stage`),
             whose launches depend on its rules, its policy restores failures,
-            or it has more sets to enumerate than `max_sets` (raised before
+            its launches that may fail are shared by planes (and fail
+            together, see `DeploymentSchedule.planes_per_launch`), or it has
+            more sets to enumerate than `max_sets` (raised before
             any is enumerated).
     """
     # pylint: disable=too-many-locals
@@ -240,6 +242,13 @@ def exact_expectations(
         raise ExactExpectationsError(
             "exact expectations need a deployment whose policy does not restore "
             + "failures (RestorationPolicy(restore=False)): simulate histories instead"
+        )
+    if model.launch > 0 and any(
+        launch.vehicle is not None for launch in deployment.launches
+    ):
+        raise ExactExpectationsError(
+            "exact expectations need launches that fail independently, not "
+            + "launches shared by planes: simulate histories instead"
         )
     names = list(_position_names(deployment.planes, capability.names).values())
     count, groups = _launch_groups(deployment, model, _times(deployment, steps))
