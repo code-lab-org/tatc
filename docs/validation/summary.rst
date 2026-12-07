@@ -343,8 +343,8 @@ Trade Studies
      - Example link budget within 0.05 dB (power-limited rate 758 vs. 752 Mb/s); 12.7 vs. 12.8 Gb/s per satellite
        with DVB-S2 8PSK 2/3; continuous coverage, with 1,749 satellites needed for coverage alone; an EO satellite
        at 400 km always within 500 km of a relay satellite (:doc:`trade_studies/ValidateRiskDominanceFSS`)
-   * - Federated trade study (`Study`, `CostModel`, `Economics`, `Revenue`, `Game`, `strategic_outcomes`,
-       `compute_event_responses`, `pareto_front`, `robustness`, `optimize_pymoo`)
+   * - Federated trade study (`Study`, `CostModel`, `GroundCost`, `CostRelationship`, `Economics`, `Revenue`,
+       `Game`, `strategic_outcomes`, `compute_event_responses`, `pareto_front`, `robustness`, `optimize_pymoo`)
      - Same study: EO designs of highest NPV, Pareto-efficient designs by risk dominance, and economic terms
      - The paper's best independent EO design and collaborative designs without stations found, over 16,416 designs;
        with a weak contingency (one leased site), the front of NPV and risk dominance runs to the paper's robust
@@ -512,7 +512,9 @@ or added before the results above, including:
 * uncertain processes in time, stage rules decided in every scenario at once,
   cash flows and net present values, values of flexibility, the capacity
   of multibeam communications satellites, the risk dominance and viability
-  of games between actors, exact searches of staged deployment paths, and
-  command uplinks before tasked observations, which the trade studies of
+  of games between actors, exact searches of staged deployment paths,
+  command uplinks before tasked observations, production in lots with
+  cumulative-average learning, ground segment costs and leases, and
+  cost-estimating relationships of a study's own, which the trade studies of
   `ValidateStagedDeploymentMLSD` and `ValidateRiskDominanceFSS` had written
   themselves.

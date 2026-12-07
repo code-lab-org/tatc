@@ -212,8 +212,23 @@ Costs
 
 .. autoclass:: tatc.tradespace.OperationsCost
 
+.. autoclass:: tatc.tradespace.GroundCost
+
+.. autofunction:: tatc.tradespace.lease_rate
+
 .. autoclass:: tatc.tradespace.cost.CostEstimate
    :members: total, present_value, annual, metrics
+
+Cost-Estimating Relationships
+-----------------------------
+
+.. automodule:: tatc.tradespace.relationships
+   :no-members:
+
+.. autoclass:: tatc.tradespace.CostRelationship
+   :members: parameters, within, scaled, __call__
+
+.. autofunction:: tatc.tradespace.escalate
 
 Cash Flows
 ==========

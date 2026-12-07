@@ -44,10 +44,12 @@ from .constellations import (
 from .cost import (
     Component,
     CostModel,
+    GroundCost,
     LaunchCost,
     OperationsCost,
     SatelliteCost,
     Triangular,
+    lease_rate,
     risk_space,
 )
 from .criteria import Across, Criteria, Requirement
@@ -116,6 +118,7 @@ from .plotting import (
 )
 from .references import configure, value_of
 from .refinement import Refinement, refine
+from .relationships import CostRelationship, escalate
 from .scenarios import robustness
 from .screening import Screening, screen
 from .sensitivity import main_effects, sensitivity
@@ -176,6 +179,8 @@ __all__ = [
     "ObservationStudy",
     "Observations",
     "OperationsCost",
+    "GroundCost",
+    "CostRelationship",
     "OrnsteinUhlenbeck",
     "Paths",
     "Payment",
@@ -200,6 +205,8 @@ __all__ = [
     "integrate",
     "optimal_path",
     "risk_space",
+    "lease_rate",
+    "escalate",
     "threshold_stages",
     # criteria and summaries
     "Across",

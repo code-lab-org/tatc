@@ -33,6 +33,7 @@ GENERAL = {
     "processes",
     "references",
     "refinement",
+    "relationships",
     "scenarios",
     "screening",
     "sensitivity",
