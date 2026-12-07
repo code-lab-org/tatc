@@ -90,7 +90,7 @@ coverage html
 
 ### Compiled Functions
 
-One function, which finds the nearest points of a region's boundary to many directions (`_find_nearest_arc_points` in `tatc/utils/geometry.py`, for `collect_region_observations`), is compiled with numba (`njit(cache=True, parallel=True)`) and runs in parallel over the directions, on as many threads as processors unless the environment variable `NUMBA_NUM_THREADS` sets fewer (the worker processes of a tradespace study use one). Numba caches the compiled machine code in `__pycache__` directories next to the source files (or in the directory set by the `NUMBA_CACHE_DIR` environment variable), and recompiles the function if its source file changes. The other numerical functions of `tatc.utils` are numpy expressions, which accept arrays as well as floats.
+One function, which finds the nearest points of a region's boundary to many directions (`_find_nearest_arc_points` in `tatc/utils/_arcs.py`, for `collect_region_observations`), is compiled with numba (`njit(cache=True, parallel=True)`) and runs in parallel over the directions, on as many threads as processors unless the environment variable `NUMBA_NUM_THREADS` sets fewer (the worker processes of a tradespace study use one). Numba is imported only when the function is first needed, so importing tatc does not import it. Numba caches the compiled machine code in `__pycache__` directories next to the source files (or in the directory set by the `NUMBA_CACHE_DIR` environment variable), and recompiles the function if its source file changes. The other numerical functions of `tatc.utils` are numpy expressions, which accept arrays as well as floats.
 
 ### Documentation
 
