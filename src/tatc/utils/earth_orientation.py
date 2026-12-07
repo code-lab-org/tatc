@@ -1,10 +1,11 @@
 """
-Earth orientation utilities: the IAU 2000A nutation angles of Skyfield
-times, interpolated from a cached table (see the
-`nutation_interpolation_minutes` runtime configuration), and the sidereal
-time and precession-nutation matrix of several Skyfield times computed
-together. This is the only module that sets Skyfield's private
-`Time._nutation_angles_radians` attribute.
+Earth orientation utilities: the IAU 2000A nutation angles, apparent
+sidereal time, and precession-nutation matrix of Skyfield times,
+interpolated from a cached table (see the `nutation_interpolation_minutes`
+runtime configuration), and the sidereal time and precession-nutation
+matrix of several Skyfield times computed together. This is the only
+module that sets Skyfield's private `Time._nutation_angles_radians`
+attribute.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -13,44 +14,52 @@ from __future__ import annotations
 
 import numpy as np
 import numpy.typing as npt
+from skyfield.framelib import itrs
 from skyfield.nutationlib import iau2000a_radians
 from skyfield.timelib import Time
 
 from .. import config, constants
 from .._warnings import warn
 
-_NUTATION_TABLES: dict[tuple[int, float], tuple[npt.NDArray, npt.NDArray]] = {}
+_EARTH_ORIENTATION_TABLES: dict[tuple[int, float], npt.NDArray] = {}
 """
-The IAU 2000A nutation angles (radians) at each step of a TT day (with both
-ends), by the number of steps per day and the day (a whole TT Julian date).
-"""
-
-
-_NUTATION_INTERPOLATION_VERIFIED: bool | None = None
-"""
-Whether interpolated nutation angles are verified to be used by Skyfield as
-expected (see `_verify_nutation_interpolation`), once checked.
+The Earth orientation quantities at each step of a TT day (with both ends):
+the IAU 2000A nutation angles (radians), the equation of the equinoxes
+(hours), and the nine elements of the precession-nutation matrix (shape
+(12, steps + 1)), by the number of steps per day and the day (a whole TT
+Julian date).
 """
 
 
-def _interpolate_nutation(t: Time) -> None:
+_EARTH_ORIENTATION_INTERPOLATION_VERIFIED: bool | None = None
+"""
+Whether interpolated Earth orientation is verified to reproduce Skyfield's
+(see `_verify_earth_orientation_interpolation`), once checked.
+"""
+
+
+def _interpolate_earth_orientation(t: Time) -> None:
     """
-    Sets the nutation angles of a Skyfield time, if not yet computed, by
-    linear interpolation from a cached table of the IAU 2000A angles at
-    steps of the `nutation_interpolation_minutes` runtime configuration
-    (unless it is None). Skyfield computes the full IAU 2000A series for
-    every time, at a cost of about 20 microseconds per time, which
-    dominates the propagation of orbits at many times; the nutation angles
-    change slowly (their shortest significant periods are days), so
-    interpolating them at 15 minute steps changes them by about a
-    microarcsecond, at a small fraction of the cost.
+    Sets the nutation angles, apparent sidereal time, and precession-nutation
+    matrix of a Skyfield time, if not yet computed, by linear interpolation
+    from a cached table at steps of the `nutation_interpolation_minutes`
+    runtime configuration (unless it is None). Skyfield computes the full
+    IAU 2000A nutation series, the complementary terms of the equation of
+    the equinoxes, and the precession matrix for every time, at a cost of
+    about 20 microseconds per time, which dominates the propagation of
+    orbits at many times; these change slowly (the shortest significant
+    periods of nutation are days), so interpolating them at 15 minute steps
+    changes them by about a microarcsecond, at a small fraction of the cost.
+    Only the mean sidereal time (Earth's rotation) is computed for every
+    time, to which the interpolated equation of the equinoxes is added.
 
     This sets Skyfield's private `Time._nutation_angles_radians` attribute
-    (as Skyfield's own `almanac` module does to use the IAU 2000B model), so
-    it is verified once (see `_verify_nutation_interpolation`): if Skyfield
-    no longer uses that attribute as expected, nutation angles are computed
-    by Skyfield as usual, with a warning. To compute them for every time,
-    set the runtime configuration to None.
+    (as Skyfield's own `almanac` module does to use the IAU 2000B model) and
+    its cached `gast` and `M` attributes, so it is verified once (see
+    `_verify_earth_orientation_interpolation`): if the interpolated values
+    no longer reproduce Skyfield's, they are computed by Skyfield as usual,
+    with a warning. To compute them for every time, set the runtime
+    configuration to None.
 
     Args:
         t (skyfield.timelib.Time): The time(s).
@@ -58,19 +67,21 @@ def _interpolate_nutation(t: Time) -> None:
     minutes = config.get_rc().nutation_interpolation_minutes
     if (
         minutes is None
-        or "_nutation_angles_radians" in vars(t)
         or ("gast" in vars(t) and "M" in vars(t))
         or np.size(t.tt) == 0
-        or not _check_nutation_interpolation()
+        or not _check_earth_orientation_interpolation()
     ):
         return
-    _set_interpolated_nutation(t, max(1, int(round(1440 / minutes))))
+    _set_interpolated_earth_orientation(t, max(1, int(round(1440 / minutes))))
 
 
-def _set_interpolated_nutation(t: Time, steps: int) -> None:
+def _set_interpolated_earth_orientation(t: Time, steps: int) -> None:
     """
-    Sets the nutation angles of a Skyfield time by linear interpolation from
-    a cached table at a number of steps per day (see `_interpolate_nutation`).
+    Sets the nutation angles, apparent sidereal time, and precession-nutation
+    matrix of a Skyfield time by linear interpolation from a cached table at
+    a number of steps per day (see `_interpolate_earth_orientation`). The
+    table's equation of the equinoxes is the difference of Skyfield's
+    apparent and mean sidereal times.
 
     Args:
         t (skyfield.timelib.Time): The time(s).
@@ -85,56 +96,74 @@ def _set_interpolated_nutation(t: Time, steps: int) -> None:
     index = np.clip(np.floor(position).astype(int), 0, steps - 1)
     weight = position - index
     days, row = np.unique(day, return_inverse=True)
-    missing = [d for d in days if (steps, d) not in _NUTATION_TABLES]
+    missing = [d for d in days if (steps, d) not in _EARTH_ORIENTATION_TABLES]
     if len(missing) > 0:
-        d_psi, d_eps = iau2000a_radians(
-            constants.timescale.tt_jd(
-                np.repeat(missing, steps + 1),
-                np.tile(np.arange(steps + 1) / steps, len(missing)),
-            )
+        nodes = constants.timescale.tt_jd(
+            np.repeat(missing, steps + 1),
+            np.tile(np.arange(steps + 1) / steps, len(missing)),
+        )
+        d_psi, d_eps = iau2000a_radians(nodes)
+        nodes._nutation_angles_radians = (  # pylint: disable=protected-access
+            d_psi,
+            d_eps,
+        )
+        # the equation of the equinoxes (hours), within half a day
+        equinoxes = (nodes.gast - nodes.gmst + 12) % 24 - 12
+        values = np.concatenate(
+            [np.stack([d_psi, d_eps, equinoxes]), np.reshape(nodes.M, (9, -1))]
         )
         for k, d in enumerate(missing):
-            part = slice(k * (steps + 1), (k + 1) * (steps + 1))
-            _NUTATION_TABLES[(steps, d)] = (d_psi[part], d_eps[part])
-    table_psi = np.array([_NUTATION_TABLES[(steps, d)][0] for d in days])
-    table_eps = np.array([_NUTATION_TABLES[(steps, d)][1] for d in days])
+            _EARTH_ORIENTATION_TABLES[(steps, d)] = values[
+                :, k * (steps + 1) : (k + 1) * (steps + 1)
+            ]
+    table = np.concatenate(
+        [_EARTH_ORIENTATION_TABLES[(steps, d)] for d in days], axis=1
+    )
+    node = row * (steps + 1) + index
+    values = table[:, node] * (1 - weight) + table[:, node + 1] * weight
     shape = np.shape(t.tt)
     t._nutation_angles_radians = tuple(  # pylint: disable=protected-access
-        np.reshape(
-            table[row, index] * (1 - weight) + table[row, index + 1] * weight, shape
-        )[()]
-        for table in (table_psi, table_eps)
+        np.reshape(angle, shape)[()] for angle in values[:2]
     )
+    t.gast = (t.gmst + np.reshape(values[2], shape)[()]) % 24.0
+    t.M = np.reshape(values[3:], (3, 3) + shape)
 
 
-def _check_nutation_interpolation() -> bool:
+def _check_earth_orientation_interpolation() -> bool:
     """
-    Checks, once, whether Skyfield uses interpolated nutation angles as
-    expected (see `_verify_nutation_interpolation`), warning if not.
+    Checks, once, whether interpolated Earth orientation reproduces
+    Skyfield's (see `_verify_earth_orientation_interpolation`), warning if
+    not.
 
     Returns:
         bool: True, if it does
     """
-    global _NUTATION_INTERPOLATION_VERIFIED  # pylint: disable=global-statement
-    if _NUTATION_INTERPOLATION_VERIFIED is None:
-        _NUTATION_INTERPOLATION_VERIFIED = _verify_nutation_interpolation()
-        if not _NUTATION_INTERPOLATION_VERIFIED:
+    global _EARTH_ORIENTATION_INTERPOLATION_VERIFIED  # pylint: disable=global-statement
+    if _EARTH_ORIENTATION_INTERPOLATION_VERIFIED is None:
+        _EARTH_ORIENTATION_INTERPOLATION_VERIFIED = (
+            _verify_earth_orientation_interpolation()
+        )
+        if not _EARTH_ORIENTATION_INTERPOLATION_VERIFIED:
             warn(
-                "Skyfield no longer uses the nutation angles set on a time "
-                "(`Time._nutation_angles_radians`) as expected, so they are "
-                "computed for every time rather than interpolated (see the "
-                "`nutation_interpolation_minutes` runtime configuration).",
+                "Interpolated nutation angles, sidereal times, and "
+                "precession-nutation matrices no longer reproduce Skyfield's, "
+                "so they are computed for every time rather than interpolated "
+                "(see the `nutation_interpolation_minutes` runtime "
+                "configuration).",
             )
-    return _NUTATION_INTERPOLATION_VERIFIED
+    return _EARTH_ORIENTATION_INTERPOLATION_VERIFIED
 
 
-def _verify_nutation_interpolation() -> bool:
+def _verify_earth_orientation_interpolation() -> bool:
     """
-    Verifies that Skyfield uses the nutation angles set on a time
-    (`Time._nutation_angles_radians`) as expected: that setting them
-    changes its sidereal time and precession-nutation matrix, and that
-    interpolated angles (see `_set_interpolated_nutation`) reproduce those
-    computed for every time, to well within a milliarcsecond.
+    Verifies that interpolated Earth orientation (see
+    `_set_interpolated_earth_orientation`) reproduces the nutation angles,
+    apparent sidereal time, precession-nutation matrix, and rotation to the
+    Earth-fixed frame that Skyfield computes for every time, to well within
+    a milliarcsecond (1e-9 radians, hours of sidereal time, and in the
+    matrices): that Skyfield's apparent sidereal time is still its mean
+    sidereal time plus a slowly varying equation of the equinoxes, and that
+    it uses the values set on a time.
 
     Returns:
         bool: True, if verified
@@ -142,25 +171,19 @@ def _verify_nutation_interpolation() -> bool:
     try:
         jd = 2461041.5 + np.array([0.0, 0.2913, 0.5, 0.75, 0.9999])
         exact = constants.timescale.tt_jd(jd)
-        # setting the angles must change the results
-        perturbed = constants.timescale.tt_jd(jd)
-        d_psi, d_eps = iau2000a_radians(perturbed)
-        perturbed._nutation_angles_radians = (  # pylint: disable=protected-access
-            d_psi + 1e-6,
-            d_eps + 1e-6,
-        )
-        if (
-            np.max(np.abs(perturbed.gast - exact.gast)) < 1e-9
-            or np.max(np.abs(perturbed.M - exact.M)) < 1e-9
-        ):
-            return False
-        # and interpolated angles must reproduce the results (to 1e-9 hours
-        # of sidereal time and 1e-9 in the matrix, about 0.2 milliarcseconds)
         interpolated = constants.timescale.tt_jd(jd)
-        _set_interpolated_nutation(interpolated, 96)
+        _set_interpolated_earth_orientation(interpolated, 96)
+        differences = [
+            np.subtract(
+                interpolated._nutation_angles_radians,  # pylint: disable=protected-access
+                iau2000a_radians(exact),
+            ),
+            interpolated.gast - exact.gast,
+            interpolated.M - exact.M,
+            itrs.rotation_at(interpolated) - itrs.rotation_at(exact),
+        ]
         return bool(
-            np.max(np.abs(interpolated.gast - exact.gast)) < 1e-9
-            and np.max(np.abs(interpolated.M - exact.M)) < 1e-9
+            all(np.max(np.abs(difference)) < 1e-9 for difference in differences)
         )
     except Exception:  # pylint: disable=broad-exception-caught
         return False
@@ -186,7 +209,7 @@ def _share_earth_orientation(times: list[Time]) -> None:
         np.concatenate([np.reshape(t.whole, -1) for t in times]),
         np.concatenate([np.reshape(t.tt_fraction, -1) for t in times]),
     )
-    _interpolate_nutation(combined)
+    _interpolate_earth_orientation(combined)
     gast, precession_nutation = combined.gast, combined.M
     offset = 0
     for t in times:

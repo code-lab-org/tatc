@@ -2,15 +2,16 @@
   "entry_id": "modis",
   "configurations": {
     "pixels": {
-      "digest": "a518db197f63a99221d3e01edef2bb6e9e17d9e5c01951d6102e5931b86eafcc",
-      "standard_version": 5,
-      "tatc_version": "3.6.0",
+      "digest": "dacf4da005507b0861ac39522731a5bd59fdda6e96360e9f6b96913be4672766",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_modis.py",
       "reference": "Footprints published by NASA LAADS; MOD03 geolocation",
       "period": "2026-11-05",
       "platforms": [
         "terra"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -18,23 +19,23 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 0.36576978059310594
+          "value": 0.36576978063437293
         },
         {
           "name": "pixel_position_median",
-          "value": 1.6153138956517092
+          "value": 1.6041304328807633
         },
         {
           "name": "pixel_position_p95",
-          "value": 3.8453467916586126
+          "value": 2.859285862419384
         },
         {
           "name": "spacing_along_ratio_median",
-          "value": 1.0000430692662994
+          "value": 1.0000454292111072
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9999225631079388
+          "value": 0.9999140787787554
         }
       ],
       "transfers": {
@@ -43,28 +44,28 @@
           "metrics": [
             {
               "name": "pixel_position_median",
-              "value": 1.8119314703862845
+              "value": 1.8221028940988757
             },
             {
               "name": "pixel_position_p95",
-              "value": 3.8946324062800604
+              "value": 3.6949516897882866
             },
             {
               "name": "spacing_along_ratio_median",
-              "value": 0.9999624256280701
+              "value": 0.9999645358931407
             },
             {
               "name": "spacing_cross_ratio_median",
-              "value": 0.9998962197197073
+              "value": 0.9998892876203263
             }
           ]
         }
       },
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 1.5303687163298507,
-        "spacing_along_ratio_median": 1.000027663616582,
-        "spacing_cross_ratio_median": 0.9998683045414214
+        "pixel_position_median": 1.5678463452024964,
+        "spacing_along_ratio_median": 1.0000316410729324,
+        "spacing_cross_ratio_median": 0.9998444670566384
       }
     },
     "swath": {
@@ -77,6 +78,7 @@
       "platforms": [
         "terra"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",

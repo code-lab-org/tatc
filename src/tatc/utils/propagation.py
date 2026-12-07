@@ -26,7 +26,7 @@ from skyfield.toposlib import GeographicPosition
 from .. import config, constants
 from .._warnings import warn
 from .computation import TimeRequest
-from .earth_orientation import _interpolate_nutation
+from .earth_orientation import _interpolate_earth_orientation
 
 if TYPE_CHECKING:
     from ..schemas.orbit.gp_elements import GeneralPerturbationsElements
@@ -595,7 +595,7 @@ class _RepeatTrack:
             skyfield.positionlib.Geocentric: the orbit track position/velocity
         """
         shifted = self.shift(t)
-        _interpolate_nutation(shifted)
+        _interpolate_earth_orientation(shifted)
         if np.all(shifted.tt_fraction == t.tt_fraction):
             return self.satellite.at(t)  # type: ignore
         position, velocity = self.satellite.at(shifted).frame_xyz_and_velocity(itrs)

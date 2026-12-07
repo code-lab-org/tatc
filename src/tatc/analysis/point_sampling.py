@@ -51,7 +51,6 @@ from .check import (
     _warn_low_perigees,
 )
 from .sampling import (
-    _assemble_periods,
     _build_observation_frame,
     _find_crossings,
     _get_empty_coverage_frame,
@@ -370,22 +369,25 @@ def _screen_windows(
         / 2
     )
     points, steps = [], []
+    rows = np.ascontiguousarray(units.T)
     for block in range(0, middle.shape[1], _SCREEN_BLOCK):
         m = middle[:, block : block + _SCREEN_BLOCK]
-        # element-wise, so that each point's result does not depend on the others
+        h = half_step[block : block + _SCREEN_BLOCK]
+        # candidates by a matrix product against the block's largest half
+        # angle, with a margin far larger than its rounding: the few that may
+        # be screened (as every screened point-step is a candidate)
+        bound = np.cos(np.minimum(np.pi, radius + np.max(h))) - 1e-9
+        point, step = np.nonzero(rows @ m >= bound[:, None])
+        # screened element-wise, so that each point's result does not depend
+        # on the others
         cosine = (
-            units[0][:, None] * m[0]
-            + units[1][:, None] * m[1]
-            + units[2][:, None] * m[2]
+            units[0][point] * m[0][step]
+            + units[1][point] * m[1][step]
+            + units[2][point] * m[2][step]
         )
-        hits = cosine >= np.cos(
-            np.minimum(
-                np.pi, radius[:, None] + half_step[block : block + _SCREEN_BLOCK]
-            )
-        )
-        point, step = np.nonzero(hits)
-        points.append(point)
-        steps.append(step + block)
+        hit = cosine >= np.cos(np.minimum(np.pi, radius[point] + h[step]))
+        points.append(point[hit])
+        steps.append(step[hit] + block)
     point, step = np.concatenate(points), np.concatenate(steps)
     order = np.lexsort((step, point))
     point, step = point[order], step[order]
@@ -475,34 +477,6 @@ def _find_hidden_minima(
     return part[negative], found_time[negative], found_value[negative]
 
 
-def _merge_window_periods(
-    parts: list[list[tuple[float, float]]], window: np.ndarray
-) -> list[list[tuple[float, float]]]:
-    """
-    Merge the periods of the consecutive parts of each window that meet at a
-    boundary between parts.
-
-    Args:
-        parts (list[list[tuple[float, float]]]): The periods (seconds) of each
-            part, in order of window and time.
-        window (numpy.ndarray): The window of each part.
-
-    Returns:
-        list[list[tuple[float, float]]]: the periods of each window.
-    """
-    windows: list[list[tuple[float, float]]] = [
-        [] for _ in range(int(window.max()) + 1 if len(window) else 0)
-    ]
-    for periods, w in zip(parts, window):
-        merged = windows[w]
-        for left, right in periods:
-            if merged and merged[-1][1] == left:
-                merged[-1] = (merged[-1][0], right)
-            else:
-                merged.append((left, right))
-    return windows
-
-
 def _refine_window_periods(
     residual: Callable[[np.ndarray, np.ndarray], TimeRequest],
     window_point: np.ndarray,
@@ -555,36 +529,59 @@ def _refine_window_periods(
     part, dip_time, dip_value = yield from _find_hidden_minima(
         residual, samples, values, part_point
     )
-    sample_list, value_list = list(samples), list(values)
-    for p in np.unique(part):
-        times = np.concatenate([sample_list[p], dip_time[part == p]])
-        order = np.argsort(times, kind="stable")
-        sample_list[p] = times[order]
-        value_list[p] = np.concatenate([value_list[p], dip_value[part == p]])[order]
-    brackets = [
-        (i, j)
-        for i, value in enumerate(value_list)
-        for j in np.flatnonzero((value[:-1] <= 0) != (value[1:] <= 0))
-    ]
-    crossings = {}
-    if len(brackets) > 0:
-        bracket_point = part_point[[i for i, _ in brackets]]
+    # every sample and minimum of the parts, in order of part and time (with
+    # a part's minima after its samples at the same time)
+    sample_part = np.concatenate(
+        [np.repeat(np.arange(len(samples)), samples.shape[1]), part]
+    )
+    times = np.concatenate([samples.ravel(), dip_time])
+    residuals = np.concatenate([values.ravel(), dip_value])
+    order = np.lexsort((np.arange(len(times)), times, sample_part))
+    sample_part, times, residuals = sample_part[order], times[order], residuals[order]
+    inside = residuals <= 0
+    same = sample_part[1:] == sample_part[:-1]
+    # each change of sign between consecutive samples of a part, refined
+    bracket = np.flatnonzero(same & (inside[1:] != inside[:-1]))
+    crossing = np.array([], dtype=float)
+    if len(bracket) > 0:
+        bracket_point = part_point[sample_part[bracket]]
         crossing, _ = yield from _find_crossings(
             lambda seconds, index: residual(seconds, bracket_point[index]),
-            np.array([sample_list[i][j] for i, j in brackets]),
-            np.array([sample_list[i][j + 1] for i, j in brackets]),
+            times[bracket],
+            times[bracket + 1],
         )
-        crossings = dict(zip(brackets, crossing))
-    window_periods = _merge_window_periods(
-        _assemble_periods(sample_list, value_list, crossings), window
+    # the periods of each part start at its first sample (if inside) or a
+    # crossing inward, and end at a crossing outward or its last sample (if
+    # inside), alternately: sorted by position (twice the index of a sample,
+    # or one more for a crossing after it), the starts and ends pair up
+    first = np.ones(len(times), dtype=bool)
+    first[1:] = ~same
+    last = np.ones(len(times), dtype=bool)
+    last[:-1] = ~same
+    inward = inside[bracket + 1]
+    start_key = np.concatenate(
+        [2 * np.flatnonzero(first & inside), 2 * bracket[inward] + 1]
     )
-    period_point = np.array(
-        [window_point[w] for w, periods in enumerate(window_periods) for _ in periods],
-        dtype=int,
+    start_time = np.concatenate([times[first & inside], crossing[inward]])
+    end_key = np.concatenate(
+        [2 * bracket[~inward] + 1, 2 * np.flatnonzero(last & inside)]
     )
-    lower = np.array([left for periods in window_periods for left, _ in periods])
-    upper = np.array([right for periods in window_periods for _, right in periods])
-    return period_point, lower, upper
+    end_time = np.concatenate([crossing[~inward], times[last & inside]])
+    start_order = np.argsort(start_key, kind="stable")
+    lower = start_time[start_order]
+    upper = end_time[np.argsort(end_key, kind="stable")]
+    period_window = window[sample_part[start_key[start_order] // 2]]
+    # merge the periods of consecutive parts of a window that meet at a
+    # boundary between them
+    join = np.zeros(len(lower), dtype=bool)
+    join[1:] = (period_window[1:] == period_window[:-1]) & (upper[:-1] == lower[1:])
+    group_end = np.ones(len(lower), dtype=bool)
+    group_end[:-1] = ~join[1:]
+    return (
+        window_point[period_window[~join]],
+        lower[~join],
+        upper[group_end],
+    )
 
 
 def _get_batch_epochs(
@@ -678,17 +675,14 @@ def _collect_batch_observations(
     )
     # each point's own bounds, so that its result does not depend on the others
     min_radius = EARTH_POLAR_RADIUS + np.minimum(elevation, 0)
-    min_elevation_angle = np.array(
-        [
-            max(
-                0.0,
-                compute_min_elevation_angle(
-                    max_radius - radius, instrument.field_of_regard
-                )
-                - 1.0,
+    min_elevation_angle = np.maximum(
+        0.0,
+        np.atleast_1d(
+            compute_min_elevation_angle(
+                max_radius - min_radius, instrument.field_of_regard
             )
-            for radius in min_radius
-        ]
+        )
+        - 1.0,
     )
     half_angle = instrument.field_of_regard / 2
     reference = pd.Timestamp(start.astimezone(tz=timezone.utc))
@@ -762,7 +756,7 @@ def _collect_batch_observations(
             epoch_period[keep],
             epochs[keep],
         )
-        observations, orbit_track, valid_point = [], None, np.array([], dtype=int)
+        valid_index, orbit_track = np.array([], dtype=int), None
         if len(epochs) > 0:
             t = _to_time_from_offsets(reference, epochs)
             yield t
@@ -776,28 +770,19 @@ def _collect_batch_observations(
                     instrument.is_in_field_of_view(orbit_track, target)
                 )
             valid_index = np.flatnonzero(valid)
-            valid_point = epoch_point[valid_index]
-            observations = [
-                (
-                    pd.Interval(
-                        left=reference
-                        + pd.Timedelta(seconds=float(lower[epoch_period[i]])),
-                        right=reference
-                        + pd.Timedelta(seconds=float(upper[epoch_period[i]])),
-                    ),
-                    reference + pd.Timedelta(seconds=float(epochs[i])),
-                    tuple(coordinates[epoch_point[i]]),
-                )
-                for i in valid_index
-            ]
             if len(valid_index) < len(epochs):
                 orbit_track = _index_orbit_track(orbit_track, valid_index)
+        valid_point = epoch_point[valid_index]
+        valid_period = epoch_period[valid_index]
         observed = np.unique(valid_point)
         hashes = dict(
             zip(observed, _hash_geometries([geometries[p] for p in observed]))
         )
         return _build_observation_frame(
-            observations,
+            _to_timestamps(reference, lower[valid_period]),
+            _to_timestamps(reference, upper[valid_period]),
+            _to_timestamps(reference, epochs[valid_index]),
+            coordinates[valid_point],
             [hashes[p] for p in valid_point],
             [geometries[p] for p in valid_point],
             satellite,
@@ -819,6 +804,23 @@ def _collect_batch_observations(
     if len(frames) == 0:
         return _get_empty_coverage_frame(omit_solar)
     return frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True)
+
+
+def _to_timestamps(reference: pd.Timestamp, seconds: np.ndarray) -> pd.DatetimeIndex:
+    """
+    Converts offsets (seconds) from a reference time to times, truncated to
+    a nanosecond (as `pandas.Timedelta(seconds=...)`).
+
+    Args:
+        reference (pandas.Timestamp): The reference time.
+        seconds (numpy.ndarray): The offsets (seconds).
+
+    Returns:
+        pandas.DatetimeIndex: the times (in nanoseconds)
+    """
+    return reference.as_unit("ns") + pd.to_timedelta(
+        (np.asarray(seconds, dtype=float) * 1e9).astype(np.int64), unit="ns"
+    )
 
 
 def _warn_if_propagating_with_drag(

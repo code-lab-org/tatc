@@ -119,9 +119,9 @@
       }
     },
     "beams_tropics_03": {
-      "digest": "05676755fae66e2a912484884263bd55809e38054c2762e10eccb1fe1507212a",
-      "standard_version": 7,
-      "tatc_version": "3.7.0",
+      "digest": "9ca41c916c1c3b9d2fe3b41aeb9ea3e744bad944de7fd1447ecaf0a1c0a25cd7",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_tropics.py",
       "reference": "Footprints of the TROPICS L1 Radiance ATBD; 118 GHz spot positions of TROPICS03BRTTL1B",
       "period": "2024-10-01",
@@ -140,11 +140,11 @@
         },
         {
           "name": "pixel_position_median",
-          "value": 3.8440132855100035
+          "value": 3.573352390256204
         },
         {
           "name": "pixel_position_p95",
-          "value": 57.424850778871196
+          "value": 57.24690959189264
         },
         {
           "name": "spacing_along_ratio_median",
@@ -158,15 +158,15 @@
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 3.8942027506251193,
+        "pixel_position_median": 3.7209966108087027,
         "spacing_along_ratio_median": 0.9998170408033995,
         "spacing_cross_ratio_median": 0.9994237362880252
       }
     },
     "beams_tropics_05": {
-      "digest": "fd094321bb541c372a7d82e5b12e69343c1edc139afa68d19c41980df4369193",
-      "standard_version": 7,
-      "tatc_version": "3.7.0",
+      "digest": "b5684267b309c6af5737e56d20539c3ed5108a88c1ba4a34b8851366bfe9ea9f",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_tropics.py",
       "reference": "Footprints of the TROPICS L1 Radiance ATBD; 118 GHz spot positions of TROPICS05BRTTL1B",
       "period": "2024-10-01",
@@ -185,11 +185,11 @@
         },
         {
           "name": "pixel_position_median",
-          "value": 3.655187252848595
+          "value": 3.3990535816833423
         },
         {
           "name": "pixel_position_p95",
-          "value": 19.599298403371325
+          "value": 19.500865351312967
         },
         {
           "name": "spacing_along_ratio_median",
@@ -203,15 +203,15 @@
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 3.5439331439266946,
+        "pixel_position_median": 3.2022695531829175,
         "spacing_along_ratio_median": 0.9981055537947778,
         "spacing_cross_ratio_median": 0.9996461940898705
       }
     },
     "beams_tropics_06": {
-      "digest": "b4bc372dbf8aadff4ad9358f0d4b3f95de9c1f0c0bd53a082cc7fbb361873e90",
-      "standard_version": 7,
-      "tatc_version": "3.7.0",
+      "digest": "58dd7e8604cb9acde3a5f0bab83ca2f60fc4f1caff6211acfc4e5c1e93094218",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_tropics.py",
       "reference": "Footprints of the TROPICS L1 Radiance ATBD; 118 GHz spot positions of TROPICS06BRTTL1B",
       "period": "2024-10-01",
@@ -230,11 +230,11 @@
         },
         {
           "name": "pixel_position_median",
-          "value": 32.495275559453134
+          "value": 32.50009154590466
         },
         {
           "name": "pixel_position_p95",
-          "value": 49.555943743083134
+          "value": 49.29219270540401
         },
         {
           "name": "spacing_along_ratio_median",
@@ -248,7 +248,7 @@
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 32.35137615964348,
+        "pixel_position_median": 32.746353325776916,
         "spacing_along_ratio_median": 0.9941552253776195,
         "spacing_cross_ratio_median": 1.002088708310747
       }

@@ -7,13 +7,19 @@ angles on data held out from the fit. GPM's element sets are those registered in
 `elements/element_sets.yml`, or else read from the file of the history of GPM's
 element sets in `elements/` (or from a file given with `--elements`).
 
+The product times only its scans, so the fit also prints the timing of the beams
+(see `scanner.fit_timing`): the interval between beams and the pitch, with the
+product's time of a scan that of the middle of its beams, as fits on days flying
+forward and backward show. The pitch, roll, and direction of the scan turn with
+GPM, so the entry is that of GPM flying forward, as on the day of the fit, and is
+tested on days flying forward (the products' `SCorientation` of 0).
+
 Needs the `validation` extra and an Earthdata token in `EARTHDATA_TOKEN`. Only the
 needed fields of the product's files are read, with range requests:
 
     python validation/catalog/validate_catalog_dpr.py <data directory> 2026-10-03 --fit
     python validation/catalog/validate_catalog_dpr.py <data directory> 2026-10-03
-    python validation/catalog/validate_catalog_dpr.py <data directory> 2026-07-20
-    python validation/catalog/validate_catalog_dpr.py <data directory> 2026-11-10
+    python validation/catalog/validate_catalog_dpr.py <data directory> 2026-07-23
 
 Without a day, it takes that of the entry's record (or, with `--fit`, of the fit).
 
@@ -35,6 +41,7 @@ from scanner import (
     Reference,
     Setup,
     fit,
+    fit_timing,
     load_day,
     validate_beams,
     validate_swath,
@@ -50,6 +57,11 @@ PRODUCT = Product(
 )
 # the scan period is measured on the day of the fit
 SCAN_PERIOD = 0.666
+# the time (s) from a scan's time to the middle of its beams: fitted alone (without
+# a pitch), it is -0.1716 s on 2026-10-03, flying forward, and +0.1721 s on
+# 2026-11-10, flying backward, so the product times the middle of the beams and the
+# difference is a pitch, which turns with the spacecraft
+MIDDLE = 0.0
 # published footprints: instrument, altitude (km), inclination (deg), scan angle
 # (deg), and sizes along and across track (km), from the TC PRIMED documentation,
 # before and after GPM's orbit boost of November 2023; the edge of the scan is at
@@ -91,6 +103,8 @@ def main() -> None:
     if run.fit:
         for frame in ("inertial", "earth_fixed"):
             fit(reference, frame)
+        fit_timing(reference, "inertial")
+        fit_timing(reference, "inertial", middle=MIDDLE)
         return
     tle = run.element_set()
     print(f"element set: {tle[0][:32]}", flush=True)

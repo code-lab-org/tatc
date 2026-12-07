@@ -1,7 +1,9 @@
 """
 Validates the MHS catalog entry against the GPM Level 1C MHS product of Metop-C,
 using the exact values of the entry through public TAT-C methods. The entry's scan
-angles are fitted to the positions of the beams on one day (run with `--fit`):
+angles are fitted to the positions of the beams on one day (run with `--fit`), with
+the interval between the samples of the beams, which the product does not time (see
+`scanner.fit_timing`; the product's time of a scan is that of its first beam):
 running on that day checks the fit, while running on a day at least 30 days from it
 tests the fitted angles on data held out from the fit. Element sets are those
 registered in `elements/element_sets.yml`, or else read from the file of the history
@@ -36,6 +38,7 @@ from scanner import (
     Reference,
     Setup,
     fit,
+    fit_timing,
     load_day,
     validate_beams,
     validate_swath,
@@ -92,7 +95,14 @@ def main() -> None:
     if run.fit:
         for frame in ("earth_fixed", "inertial"):
             fit(reference, frame)
+        fit_timing(reference, "earth_fixed")
         return
+    # the product's time of a scan is that of its first beam, from which the beams
+    # are sampled at the entry's interval
+    instrument = run.entry.configurations[SETUP.beams].instruments[0].parameters
+    reference.middle_offset = (
+        (reference.beams - 1) / 2 * abs(instrument.get("pixel_group_interval", 0))
+    )
     tle = run.element_set()
     print(f"element set: {tle[0][:32]}", flush=True)
     orbit = GeneralPerturbationsOrbit.from_tle(tle)

@@ -34,7 +34,7 @@ from .ellipsoid import (
     geodetic_to_rectangular,
     rectangular_to_geodetic,
 )
-from .earth_orientation import _interpolate_nutation
+from .earth_orientation import _interpolate_earth_orientation
 from .geometry import (
     _build_split_polygons,
     project_polygon_to_elevation,
@@ -2046,9 +2046,9 @@ def _earth_fixed_to_geocentric(
         skyfield.positionlib.Geocentric: The position/velocity.
     """
     # the conversion to the inertial frame (here) and back to the Earth-fixed
-    # frame (to project views) needs the Earth's orientation at each time, of
-    # which the nutation angles are costly (see _interpolate_nutation)
-    _interpolate_nutation(t)
+    # frame (to project views) needs the Earth's orientation at each time,
+    # which is costly (see _interpolate_earth_orientation)
+    _interpolate_earth_orientation(t)
     r_au = position / AU_M
     v_au_per_d = velocity / AU_M * DAY_S
     # invert Skyfield's conversion to the Earth-fixed frame (see

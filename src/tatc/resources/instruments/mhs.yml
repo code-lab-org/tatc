@@ -65,7 +65,7 @@ configurations:
       - TAT-C observes all pixels of a view at one instant, whereas MHS sweeps its beams over about 1.7 s. The product gives one time per scan, so epochs are tested at the coverage grade only.
   beams:
     grade: sample_size
-    description: The 90 beam positions of a scan, whose footprints and spacing `compute_sample_sizes` gives.
+    description: The 90 beam positions of a scan, each sampled at its own time across the scan, whose footprints and spacing `compute_sample_sizes` gives.
     platforms: [metop-c]
     velocity_frame: earth_fixed
     instruments:
@@ -76,6 +76,8 @@ configurations:
           cross_track_field_of_view: 100.0
           along_track_field_of_view: 1.1111111
           cross_track_pixels: 90
+          cross_track_pixel_groups: 90
+          pixel_group_interval: 0.01916
           is_rectangular: true
           cross_track_oversampling: -0.010101
           along_track_oversampling: -0.010101
@@ -89,6 +91,14 @@ configurations:
           cross_track_pixels:
             kind: nominal
             source: MHS has 90 Earth views per scan
+          cross_track_pixel_groups:
+            kind: derived
+            source: One beam per group, so that each beam is sampled at its own time
+          pixel_group_interval:
+            kind: measured
+            source: validate_catalog_mhs.py --fit, the interval at which the beams' along-track angles, seen from the spacecraft at their times, do not drift across the scan, scanned from left to right (0.01918 s on 2026-10-05), with the product's time of a scan that of its first beam (the fitted middle of the beams, 0.858 s after it, is 44.5 intervals)
+            platforms: [metop-c]
+            period: "2026-11-05"
           is_rectangular:
             kind: derived
             source: Models a scan line as a rectangular view
@@ -100,7 +110,7 @@ configurations:
             kind: nominal
             source: MHS scans every 8/3 s
     limitations:
-      - Pixels are projected at the time the product gives for the scan, which precedes the sampling of most beams (by about 0.9 s at the median), so pixels lie about 6 km along track from where MHS samples them.
+      - The product gives one time per scan, that of its first beam, so the times of the beams are fitted from their positions; fitted with a yaw, the interval trades against it (0.0180 s with a yaw of 0.027 deg on 2026-11-05, 0.0166 s with 0.062 deg on 2026-10-05), whereas alone it is the same on both days.
 limitations:
   - Metop flies with yaw steering, so its scan is perpendicular to the ground track; the configurations use the Earth-fixed frame.
-  - These configurations were tested on Metop-C. On Metop-B, they are a transfer that warns on use; on 2026-11-05, every pass was found, with epochs within 1.74 s (95th percentile) and pixels 5.97 km from the beams (median). They were not tested on NOAA-19.
+  - These configurations were tested on Metop-C. On Metop-B, they are a transfer that warns on use; on 2026-11-05, every pass was found, with epochs within 1.74 s (95th percentile) and pixels 0.54 km from the beams (median). They were not tested on NOAA-19.

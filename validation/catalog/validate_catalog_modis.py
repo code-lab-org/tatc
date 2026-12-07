@@ -27,11 +27,16 @@ Needs the `validation` extra and a NASA Earthdata login:
 With `--fit`, it measures the angles of the entry's configurations instead, as
 `ValidateDriftMODIS` did, on Terra's day of the fit: the roll and pitch of the first
 and last detectors (inertial frame) at every fourth sampled frame of every 40th scan
-of every sixth granule, from the reported position and velocity of the spacecraft.
-The scan angle is fitted as a line in the frame, whose slope is the spacing of the
-frames and whose value at the scan's center is the roll; the along-track extent is
-the median difference of the detectors' pitch. It prints them, with the values derived
-from them, without writing.
+of every sixth granule, from the reported position and velocity of the spacecraft,
+moved to the time of each frame. The frames are sampled one after another from the
+right, at the interval of their spacing in the scan period (the double-sided mirror
+turning the view through 360 deg in a scan), which the products, timing only a scan's
+center, do not give; fitting it together with a yaw checks it. The scan angle is
+fitted as a line in the frame, whose slope is the spacing of the frames and whose
+value at the scan's center is the roll; the yaw is that at which the detectors' mean
+pitch does not drift across the scan, the pitch is their mean pitch near the center,
+and the along-track extent is the median difference of the detectors' pitch. It prints
+them, with the values derived from them, without writing.
 
 Without a day, it takes that of the entry's record (or, with `--fit`, of the fit),
 and `--configuration` tests one configuration. The element sets, with epochs about
@@ -313,17 +318,20 @@ def measure_pixels(reference: Reference, satellite, day: datetime) -> np.ndarray
     """
     Gets rows of seconds from the start of the day, frame, along-track pixel, terrain
     height (m), position difference (km), and the pixel's latitude and longitude, for
-    the first and last detectors of a sample of scans, at the center times of scans.
+    the first and last detectors of a sample of scans, projected at the times of
+    their frames (offset from the center times of the scans, whose seconds the rows
+    give; see `PointedInstrument.get_pixel_time_offset`).
     """
     scans = np.arange(0, len(reference.time), PIXEL_SCAN_STRIDE)
     instrument = satellite.get_instrument(0)
-    times = reference.time[scans]
+    times = [t.floor("us").to_pydatetime() for t in reference.time[scans]]
     orbit = satellite.orbit.to_gp_orbit()
-    track = orbit.get_orbit_track(list(times))
-    tracks = [orbit.get_orbit_track(time) for time in times]
-    seconds = (times - pd.Timestamp(day)).total_seconds().to_numpy()
+    seconds = (reference.time[scans] - pd.Timestamp(day)).total_seconds().to_numpy()
     rows = []
     for j, frame in enumerate(FRAMES):
+        offset = timedelta(seconds=instrument.get_pixel_time_offset(int(frame)))
+        frame_times = [time + offset for time in times]
+        track = orbit.get_orbit_track(frame_times)
         # TAT-C numbers pixels from the right of the motion, as MODIS numbers frames,
         # and along track from the most forward, which is the last detector
         for row, pixel in ((0, N_DETECTORS - 1), (1, 0)):
@@ -337,7 +345,10 @@ def measure_pixels(reference: Reference, satellite, day: datetime) -> np.ndarray
             # elevation is a single value, so pixels on terrain are projected singly
             for k in np.nonzero(height)[0]:
                 position = instrument.compute_projected_pixel_position(
-                    tracks[k], int(frame), pixel, elevation=float(height[k])
+                    orbit.get_orbit_track(frame_times[k]),
+                    int(frame),
+                    pixel,
+                    elevation=float(height[k]),
                 )
                 predicted_lon[k] = position.longitude.degrees
                 predicted_lat[k] = position.latitude.degrees
@@ -533,11 +544,15 @@ def validate_swath(run, reference: Reference, orbit, tle) -> None:
 
 def fit(platform: str, day: datetime, directory: pathlib.Path) -> None:
     """
-    Prints the scan angles and along-track extent of the detectors, measured from the
-    reduced granules of a day as `ValidateDriftMODIS` measured them.
+    Prints the interval between the samples of frames, scan angles, and along-track
+    extent of the detectors, measured from the reduced granules of a day as
+    `ValidateDriftMODIS` measured them, with each frame seen from the spacecraft at
+    its time (moved from its reported position at the scan's time by its Earth-fixed
+    velocity). The interval is that at which the detectors' mean pitch does not drift
+    across the scan, as the products give only the time of a scan's center.
     """
     paths = sorted((directory / f"{PRODUCTS[platform]}_{day:%Y%m%d}").glob("*.npz"))
-    rows = []
+    samples: dict[str, list] = {}
     for path in paths[::6]:
         with np.load(path) as granule:
             if "velocity" not in granule.files:
@@ -550,40 +565,97 @@ def fit(platform: str, day: datetime, directory: pathlib.Path) -> None:
                 np.linalg.norm(position, axis=1) > 6e6
             )
             for scan in np.nonzero(valid)[0][5::40]:
-                # the reported position and velocity at the scan's time, as a track
-                track = Geocentric.from_time_and_frame_vectors(
-                    timescale.tai(1993, 1, 1, 0, 0, 27 + float(granule["time"][scan])),
-                    itrs,
-                    Distance(m=position[scan]),
-                    Velocity(km_per_s=granule["velocity"][scan].astype(float) / 1e3),
-                )
                 for column in range(0, len(FRAMES), 4):
-                    (roll_1, pitch_1), (roll_10, pitch_10) = (
-                        compute_view_angles(
-                            track,
-                            wgs84.latlon(
-                                *(
-                                    float(granule[k][scan, detector, column])
-                                    for k in ("latitude", "longitude", "height")
-                                )
-                            ),
-                            velocity_frame=VelocityFrame.INERTIAL,
-                        )
-                        for detector in (0, 1)
-                    )
-                    rows.append(
-                        (FRAMES[column], (roll_1 + roll_10) / 2, pitch_10 - pitch_1)
-                    )
-    frame, roll, extent = np.array(rows, dtype=float).T
-    finite = np.isfinite(roll) & np.isfinite(extent)
-    frame, roll, extent = frame[finite], roll[finite], extent[finite]
-    spacing, offset = np.polyfit(frame - CENTER_FRAME, roll, 1)
-    residual = roll - (spacing * (frame - CENTER_FRAME) + offset)
+                    for key, value in (
+                        ("seconds", float(granule["time"][scan])),
+                        ("position", position[scan]),
+                        ("velocity", granule["velocity"][scan].astype(float)),
+                        ("frame", FRAMES[column]),
+                        *(
+                            (k, granule[k][scan, :, column].astype(float))
+                            for k in ("latitude", "longitude", "height")
+                        ),
+                    ):
+                        samples.setdefault(key, []).append(value)
+    data = {key: np.array(value) for key, value in samples.items()}
+    finite = np.all(np.isfinite(data["latitude"]), axis=1) & np.all(
+        np.isfinite(data["longitude"]), axis=1
+    )
+    data = {key: value[finite] for key, value in data.items()}
+    data["height"] = np.nan_to_num(data["height"])
+    centered = data["frame"] - CENTER_FRAME
+
+    def angles(interval: float, yaw: float = 0) -> tuple[np.ndarray, np.ndarray]:
+        # the roll and pitch of the first and last detectors (inertial frame) in a
+        # view yawed by an angle, from the spacecraft at the time of each frame
+        offset = centered * interval
+        track = Geocentric.from_time_and_frame_vectors(
+            timescale.tai(1993, 1, 1, 0, 0, 27 + data["seconds"] + offset),
+            itrs,
+            Distance(m=(data["position"] + data["velocity"] * offset[:, None]).T),
+            Velocity(km_per_s=data["velocity"].T / 1e3),
+        )
+        rolls, pitches = zip(
+            *(
+                compute_view_angles(
+                    track,
+                    wgs84.latlon(
+                        data["latitude"][:, detector],
+                        data["longitude"][:, detector],
+                        data["height"][:, detector],
+                    ),
+                    velocity_frame=VelocityFrame.INERTIAL,
+                    yaw_angle=yaw,
+                )
+                for detector in (0, 1)
+            )
+        )
+        return np.array(rolls), np.array(pitches)
+
+    def drift(interval: float, yaw: float = 0) -> float:
+        # the slope (deg per frame) of the detectors' mean pitch across the scan
+        _, pitch = angles(interval, yaw)
+        return float(np.polyfit(centered, pitch.mean(axis=0), 1)[0])
+
+    # the interval between frames from their spacing: the double-sided mirror turns
+    # the view through 360 deg in a scan period
+    roll, pitch = angles(0)
+    interval = np.polyfit(centered, roll.mean(axis=0), 1)[0] * SCAN_PERIOD / 360
+    # as a check, the interval and a yaw fitted together: the pitch of the frames
+    # seen at their times changes with the interval as `rate`, and that of a yaw as
+    # the sine of the scan angle
+    _, timed = angles(interval)
+    rate = (timed.mean(axis=0) - pitch.mean(axis=0)) / interval
+    basis = np.stack(
+        [rate, np.sin(np.radians(roll.mean(axis=0))), np.ones(len(rate))], axis=1
+    )
+    joint, *_ = np.linalg.lstsq(basis, pitch.mean(axis=0), rcond=None)
+    # the yaw at which the pitch does not drift across the scan: two secant steps
+    yaw, previous = 0.0, 0.1
+    for _ in range(2):
+        slope, earlier = drift(interval, yaw), drift(interval, previous)
+        yaw, previous = yaw - slope * (yaw - previous) / (slope - earlier), yaw
+    roll, pitch = angles(interval, yaw)
+    nadir = np.abs(centered) < 50
+    nadir_pitch = float(np.median(pitch.mean(axis=0)[nadir]))
+    roll, extent = roll.mean(axis=0), pitch[1] - pitch[0]
+    spacing, offset = np.polyfit(centered, roll, 1)
+    residual = roll - (spacing * centered + offset)
     detectors = float(np.median(extent))
     print(
-        f"{len(paths[::6])} of {len(paths)} granules, {len(roll)} samples; scan angle = "
-        f"{spacing:.5f} deg x (frame - {CENTER_FRAME}) {offset:+.3f} deg, residual "
-        f"95th percentile {np.percentile(np.abs(residual), 95):.3f} deg"
+        f"{len(paths[::6])} of {len(paths)} granules, {len(roll)} samples; interval "
+        f"between frames {interval * 1e6:.2f} us, from frame 0 on the right (fitted "
+        f"alone, {timing_only(drift, interval) * 1e6:.2f} us; with a yaw, "
+        f"{-joint[0] * 1e6:.2f} us); pixel_group_interval {-interval:.9f} (one frame "
+        f"per group)"
+    )
+    print(
+        f"yaw_angle {yaw:+.4f} deg (drift {drift(interval, yaw):+.2e} deg per frame); "
+        f"mean pitch of the detectors near nadir {nadir_pitch:+.4f} deg"
+    )
+    print(
+        f"scan angle = {spacing:.5f} deg x (frame - {CENTER_FRAME}) {offset:+.4f} deg, "
+        f"residual 95th percentile {np.percentile(np.abs(residual), 95):.3f} deg"
     )
     print(
         f"scan angles {spacing * -CENTER_FRAME + offset:.2f} to "
@@ -592,12 +664,18 @@ def fit(platform: str, day: datetime, directory: pathlib.Path) -> None:
     print(
         f"swath: field_of_regard {(N_FRAMES - 1) * round(spacing, 5):.3f} "
         f"({N_FRAMES - 1} frame spacings); pixels: cross_track_field_of_view "
-        f"{N_FRAMES * round(spacing, 5):.3f}, roll_angle {offset:.3f}"
+        f"{N_FRAMES * round(spacing, 5):.3f}, roll_angle {offset:.4f}"
     )
     print(
         f"along-track extent of detectors 1 to 10: {detectors:.4f} deg; "
         f"along_track_field_of_view {round(detectors, 4) * N_DETECTORS / (N_DETECTORS - 1):.4f}"
     )
+
+
+def timing_only(drift, interval: float) -> float:
+    """Gets the interval at which the pitch does not drift, without a yaw."""
+    at_zero, at_interval = drift(0), drift(interval)
+    return interval * at_zero / (at_zero - at_interval)
 
 
 def main() -> None:

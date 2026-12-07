@@ -78,7 +78,11 @@ configurations:
           cross_track_field_of_view: 90.0737
           along_track_field_of_view: 0.34511
           cross_track_pixels: 261
+          cross_track_pixel_groups: 261
+          pixel_group_interval: -0.000292
           roll_angle: -0.1218
+          pitch_angle: 0.0733
+          yaw_angle: 0.044
           is_rectangular: true
           scan_period: 0.30467
         provenance:
@@ -96,9 +100,25 @@ configurations:
           cross_track_pixels:
             kind: nominal
             source: The GPM-format VIRS product has 261 samples per scan
+          cross_track_pixel_groups:
+            kind: derived
+            source: One sample per group, so that each sample is taken at its own time
+          pixel_group_interval:
+            kind: derived
+            source: The fitted spacing (0.34511 deg) swept at 360 deg per scan period (0.30467 s), scanned from right to left flying forward; validate_catalog_virs.py --fit measures 0.00035 s, the mean of the intervals fitted flying forward (2013-06-01) and backward (2013-05-12), between which a yaw shifts them in opposite directions
           roll_angle:
             kind: measured
             source: validate_catalog_virs.py --fit, the offset of the fitted sample angles
+            platforms: [trmm]
+            period: "2013-06-01"
+          pitch_angle:
+            kind: measured
+            source: validate_catalog_virs.py --fit, the along-track angle of the samples seen from the spacecraft at their times, flying forward (-0.0731 deg on 2013-05-12, flying backward), with the product's time of a scan 0.0995 s before the middle of its samples
+            platforms: [trmm]
+            period: "2013-05-12,2013-06-01"
+          yaw_angle:
+            kind: measured
+            source: validate_catalog_virs.py --fit, the yaw of the scan line with each sample seen from the spacecraft at its time (scanner.fit_yaw), -0.044 deg (the left of the scan behind) flying forward, as flying backward on 2013-05-12
             platforms: [trmm]
             period: "2013-06-01"
           is_rectangular:
@@ -110,7 +130,8 @@ configurations:
             platforms: [trmm]
             period: "2013-06-01"
     limitations:
-      - TAT-C projects all pixels of a scan at one instant, at the time the product gives for the scan.
+      - Each sample is taken at its own time across the scan, with the middle of a scan's samples 0.0995 s after the time the product gives for the scan, which the product does not state; the time and the pitch are separated by days flying forward and backward, as a pitch changes sign with the spacecraft and a time does not. The roll, pitch, and direction of the scan are those of TRMM flying forward (the PR product's `SCorientation` of 0); flying backward, each changes sign, which TAT-C does not model.
+      - TRMM's pitch varies by about 0.05 deg from day to day, as the PR's beams show alike.
 limitations:
   - The products give no spacecraft positions, so the fit took them from the PR product of the same spacecraft, interpolated to the scans' times.
   - On data held out on 2013-07-10 (39 days from the fit, in forward flight), 99.81% of observed passes were predicted and 99.74% of predicted passes observed, with epochs within 0.59 s (95th percentile), swath width within 0.24 km (median), and swath IoU 0.994; the pixels were within 2.19 km (median) of the product's.

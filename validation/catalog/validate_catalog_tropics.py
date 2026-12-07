@@ -50,6 +50,7 @@ from scanner import (
     Reference,
     Setup,
     fit,
+    fit_yaw,
     load_day,
     validate_beams,
     validate_swath,
@@ -245,6 +246,7 @@ def main() -> None:
     if run.fit:
         for frame in ("inertial", "earth_fixed"):
             fit(reference, frame)
+            fit_yaw(reference, frame)
         fit_edges(reference)
         offsets = reference.beam_seconds - reference.seconds[:, np.newaxis]
         print(f"spot times from the middle spot: {np.median(offsets, axis=0)[[0, -1]]}")

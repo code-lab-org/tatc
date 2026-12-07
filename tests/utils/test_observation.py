@@ -118,10 +118,14 @@ class TestObservation(unittest.TestCase):  # pylint: disable=too-many-public-met
         saturates to the same field of view rather than raising an error.
         """
         max_look_angle = compute_field_of_regard(705000, 0) / 2
+        # at the horizon, where the field of view changes infinitely fast with
+        # the look angle, the rounding of the maximum look angle (computed
+        # through its sine) changes the field of view by about 1e-7 degrees,
+        # which depends on the math library
         self.assertAlmostEqual(
             swath_width_to_field_of_view(705000, 185815, max_look_angle),
             swath_width_to_field_of_view(705000, 185815, max_look_angle + 10),
-            delta=1e-12,
+            delta=1e-6,
         )
 
     def test_field_of_regard_to_swath_width_modis(self):
@@ -162,12 +166,17 @@ class TestObservation(unittest.TestCase):  # pylint: disable=too-many-public-met
         than raising an error or growing without bound.
         """
         max_field_of_regard = compute_field_of_regard(705000, 0)
-        self.assertEqual(
+        # at the horizon, where the swath width changes infinitely fast with
+        # the field of regard, the rounding of the maximum field of regard
+        # (computed through its sine) changes the swath width by up to about
+        # half a meter, which depends on the math library
+        self.assertAlmostEqual(
             field_of_regard_to_swath_width(705000, max_field_of_regard),
             field_of_regard_to_swath_width(705000, max_field_of_regard + 50),
+            delta=1,
         )
         self.assertEqual(
-            field_of_regard_to_swath_width(705000, max_field_of_regard),
+            field_of_regard_to_swath_width(705000, max_field_of_regard + 50),
             field_of_regard_to_swath_width(705000, 180),
         )
 

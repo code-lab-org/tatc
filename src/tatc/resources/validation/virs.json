@@ -2,15 +2,16 @@
   "entry_id": "virs",
   "configurations": {
     "pixels": {
-      "digest": "b8688736d1951d0235a24974b3cfaf6564f6b7f8f268d8cf26c8e1bb7eb70093",
-      "standard_version": 6,
-      "tatc_version": "3.6.0",
+      "digest": "e58e8b95c7a9e51189278a254e9e85ca9c451994a75a4325a1daf235175d7bcd",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_virs.py",
       "reference": "Footprint of the TRMM Version 7 README of GES DISC; sample positions of GPM_1BVIRS version 08",
       "period": "2013-07-10",
       "platforms": [
         "trmm"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -18,15 +19,15 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 1.0091652868270962
+          "value": 1.0091652869339551
         },
         {
           "name": "pixel_position_median",
-          "value": 2.189287027937991
+          "value": 1.0135993278142477
         },
         {
           "name": "pixel_position_p95",
-          "value": 4.026097199506415
+          "value": 2.831902357837069
         },
         {
           "name": "spacing_along_ratio_median",
@@ -34,27 +35,28 @@
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9995835694555084
+          "value": 0.9995834012882063
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 2.263626748871494,
-        "spacing_along_ratio_median": 0.9999832018870378,
-        "spacing_cross_ratio_median": 0.9995535402351696
+        "pixel_position_median": 1.0560861215240989,
+        "spacing_along_ratio_median": 0.9999832018870545,
+        "spacing_cross_ratio_median": 0.9995520352724604
       }
     },
     "swath": {
       "digest": "61cd341ff4c2a8cc972c0690743595a8c5181eec53f0efcef70d09e1911bc8ae",
-      "standard_version": 6,
-      "tatc_version": "3.6.0",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_virs.py",
       "reference": "GPM_1BVIRS version 08 (sample positions), with spacecraft positions of GPM_2APR version 07",
       "period": "2013-07-10",
       "platforms": [
         "trmm"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",

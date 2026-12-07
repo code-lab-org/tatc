@@ -2,15 +2,16 @@
   "entry_id": "trmm_pr",
   "configurations": {
     "beams": {
-      "digest": "dd262ee432d302cd5b1c611723d72397ef984a2e7243c409ba50494a2f44a364",
-      "standard_version": 6,
-      "tatc_version": "3.6.0",
+      "digest": "95d416e335dccf8dcc6a29e202391a118e502fc2117e416c347e94d6fd9fbbfc",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_trmm_pr.py",
       "reference": "Footprints of the TC PRIMED documentation; beam positions of GPM_2APR version 07",
       "period": "2013-07-10",
       "platforms": [
         "trmm"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -18,43 +19,44 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 7.852917384362312
+          "value": 7.85289221418044
         },
         {
           "name": "pixel_position_median",
-          "value": 1.4305026963940388
+          "value": 0.8006139366597771
         },
         {
           "name": "pixel_position_p95",
-          "value": 3.3162060306343313
+          "value": 2.5982124237774937
         },
         {
           "name": "spacing_along_ratio_median",
-          "value": 1.0004575792433081
+          "value": 1.0004575792431831
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9999036149143976
+          "value": 0.9999048498539079
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 1.4943282339928428,
+        "pixel_position_median": 0.8863614910887432,
         "spacing_along_ratio_median": 1.000529865219386,
-        "spacing_cross_ratio_median": 0.9995917448877449
+        "spacing_cross_ratio_median": 0.9995923166196243
       }
     },
     "swath": {
       "digest": "4b6091eef521f2b0a097a5111d95f16de01347d9b1acf2bee3b165b9dd6f0191",
-      "standard_version": 6,
-      "tatc_version": "3.6.0",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_trmm_pr.py",
       "reference": "GPM_2APR version 07 (beam positions of the full swath)",
       "period": "2013-07-10",
       "platforms": [
         "trmm"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",
@@ -74,7 +76,7 @@
         },
         {
           "name": "footprint_iou_median",
-          "value": 0.9972156199996317
+          "value": 0.9972156199996316
         }
       ],
       "transfers": {},

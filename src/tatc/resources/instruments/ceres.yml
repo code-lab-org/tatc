@@ -61,26 +61,40 @@ configurations:
       - The validation script was changed twice before its recorded run, without changing the entry. A run on the fitting day took both sweeps of each record as scans, whose cells crossed, and was replaced by the first sweep alone; a first run on 2026-09-30 kept every fourth footprint of a sweep, too sparse at the swath's edges to find the passes there (55.99% of predicted passes found), and was replaced by every footprint.
   beams_noaa_20:
     grade: sample_size
-    description: The 191 footprints of the first Earth sweep of each record of CERES on NOAA-20, whose sizes and spacing `compute_sample_sizes` gives.
+    description: The 191 footprints of the first Earth sweep of each record of CERES on NOAA-20, at the roll of that sweep, whose sizes and spacing `compute_sample_sizes` gives.
     platforms: [noaa-20]
     velocity_frame: inertial
     instruments:
       - type: pointed
         parameters: &beam_parameters
           name: CERES
+          roll_angle: 0.07825
           field_of_regard: 120.597018
           cross_track_field_of_view: 120.597018
           along_track_field_of_view: 2.6
           cross_track_pixels: 191
+          cross_track_pixel_groups: 191
+          pixel_group_interval: -0.01
           is_rectangular: true
           cross_track_oversampling: 0.514309
           scan_period: 6.6
         provenance: &beam_provenance
+          roll_angle:
+            kind: measured
+            source: validate_catalog_ceres.py --fit, half the difference between the outermost footprint centers of the first sweep of each record projected to the ellipsoid (60.0639 deg left, 59.9074 deg right of the geodetic nadir, inertial frame)
+            platforms: [noaa-20]
+            period: "2026-08-25"
           field_of_regard: &sampling
             kind: derived
             source: "The footprints of the Earth sweep (191, between the outermost of the swath's field of regard) at the spacing of the scan rate over the 10 ms sampling interval, 0.631398 deg, from CERES Software Bulletin 96-04: \"Normal Scan Rate 63.1398 deg/sec\" and \"660 measurements per 6.6-sec scan\" (https://webarchive.library.unt.edu/eot2008/20090825090144id_/http://asd-www.larc.nasa.gov/ceres/sw_bull/CERES_SB_96-04.pdf)"
           cross_track_field_of_view: *sampling
           cross_track_pixels: *sampling
+          cross_track_pixel_groups:
+            kind: derived
+            source: One footprint per group, so that each footprint is sampled at its own time
+          pixel_group_interval:
+            kind: nominal
+            source: "CERES Software Bulletin 96-04: \"660 measurements per 6.6-sec scan\", 10 ms apart, negative as the first sweep of each record scans from right to left; validate_catalog_ceres.py --fit measures -0.0100000 s between the times of consecutive footprints on NOAA-20 (2026-08-25) and Suomi NPP (2026-07-25)"
           along_track_field_of_view:
             kind: nominal
             source: "CERES ATBD Subsystem 4.4 (Release 2.2), section 4.4.2.2: \"The optical field-of-view (FOV) is a truncated diamond (or hexagon) and is 1.3o in the along-scan direction and 2.6o in the across-scan direction\" (https://ceres.larc.nasa.gov/documents/ATBD/pdf/r2_2/ceres-atbd2.2-s4.4.pdf)"
@@ -95,7 +109,8 @@ configurations:
             source: "CERES Software Bulletin 96-04: \"660 measurements per 6.6-sec scan\", a record of two sweeps, of which the first is compared"
     limitations:
       - &ceres_optical Only footprints at nadir are published (the optical field of view's, in the CERES ATBD, for TRMM at 350 km and EOS at 705 km, none for this orbit), so the sample size gate is not applied. Pixels are the optical field of view, a rectangle of 1.3 by 2.6 deg in place of its hexagon, whereas the footprint weighted by the point spread function is larger (17 by 27 km at half power at nadir from 705 km), and its centroid trails the optical axis by about 1 deg along the scan.
-      - &ceres_sweeps Pixels are projected at the time of the middle of the sweep, whereas CERES samples its footprints up to about 1 s before or after it, and scans are spaced by the 6.6 s record, of whose two sweeps the first is compared.
+      - &ceres_sweeps Each footprint is sampled at its own time, 10 ms apart, centered on the middle of the sweep, and scans are spaced by the 6.6 s record, of whose two sweeps the first is compared.
+      - The roll is that of the first sweep, 0.0783 deg to the left, whereas the swath, fitted with both sweeps, is centered on nadir.
   swath_suomi_npp:
     grade: coverage
     description: The swath of CERES's cross-track scan on Suomi NPP, between the outermost footprint centers, with a view tailored to the analysis time step.
@@ -132,32 +147,27 @@ configurations:
             source: Models a scanned swath as a rectangular view
     limitations:
       - The instrument's yaw of -0.2725 deg (first given to the body's attitude, then to the instrument, which gives the same view, so that the configuration shares the body's attitude of Suomi NPP's other instruments) is measured with validate_catalog_ceres.py --fit on 2026-07-25, from the slope of the footprints' along-track on their cross-track tangents (the same within 0.015 deg at every latitude, ascending and descending), in the inertial frame. The along-track angle at nadir, -0.0006 deg, is not modeled.
-      - TAT-C observes all footprints of a view at one instant, whereas CERES sweeps the Earth in about 1.9 s, as on NOAA-20.
+      - TAT-C observes all footprints of a view at one instant, whereas CERES sweeps the Earth in about 1.9 s, as on NOAA-20. The yaw stands in for this timing, as the scan line, each footprint seen from the spacecraft at its own time, is skewed by 0.0068 deg.
       - The product places footprints at the top of the atmosphere (30 km); they are compared on the ellipsoid, projected along the line of sight from the spacecraft.
       - On data held out on 2026-06-20, with an element set from a file of the history of Suomi NPP's element sets (NOAA's archive has none before 2026-08-19), 99.996% of observed passes were predicted and 99.8% of predicted passes observed, with epochs within 1.49 s (95th percentile), the swath width within 0.71 km (median), and the swath's intersection over union 0.9999. The yaw was given to the body's attitude when tested, and then to the instrument, which gives the same views; the record was rescored on the same held-out data, with the swath width, now measured with the instrument's yaw, 15 m wider than 0.70 km, and every other result unchanged.
       - The product ends on 2026-07-31, and Suomi NPP was retired on 2026-11-02.
   beams_suomi_npp:
     grade: sample_size
-    description: The 191 footprints of the first Earth sweep of each record of CERES on Suomi NPP, at the yaw and roll of its swath, whose sizes and spacing `compute_sample_sizes` gives.
+    description: The 191 footprints of the first Earth sweep of each record of CERES on Suomi NPP, at the roll of its swath, whose sizes and spacing `compute_sample_sizes` gives.
     platforms: [suomi-npp]
     velocity_frame: inertial
     instruments:
       - type: pointed
         parameters:
           <<: *beam_parameters
-          yaw_angle: -0.2725
           roll_angle: 0.1317
         provenance:
           <<: *beam_provenance
           roll_angle: *measured_suomi_npp
-          yaw_angle:
-            kind: measured
-            source: validate_catalog_ceres.py --fit, the slope of the footprints' along-track on their cross-track tangents (inertial frame)
-            platforms: [suomi-npp]
-            period: "2026-07-25"
     limitations:
       - *ceres_optical
       - *ceres_sweeps
+      - The swath's yaw of -0.2725 deg is not given to the footprints, which, each seen from the spacecraft at its own time, are skewed by 0.0068 deg (validate_catalog_ceres.py --fit on 2026-07-25, inertial frame), so the sweep's timing explains the yaw.
 limitations:
   - NOAA-20 and Suomi NPP do not steer their yaw, so the configurations use the inertial frame.
   - Only the cross-track mode is modeled. CERES instruments also scan in other modes (rotating azimuth plane or along track) on some days, and those on Terra and Aqua differ.

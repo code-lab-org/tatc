@@ -75,7 +75,7 @@ EXPECTED_STATUS = {
         "partial",
         {
             "swath": ("validated", None, []),
-            "footprints": ("partial", None, ["sample_size_within_3pct"]),
+            "footprints": ("partial", 31, ["sample_size_within_3pct"]),
         },
         [],
     ),
@@ -91,7 +91,7 @@ EXPECTED_STATUS = {
         "partial",
         {
             "swath_aqua": ("validated", None, []),
-            "footprints_aqua": ("partial", None, ["sample_size_within_3pct"]),
+            "footprints_aqua": ("partial", 32, ["sample_size_within_3pct"]),
             "swath_metop_b": ("validated", None, []),
             "footprints_metop_b": ("validated", 30, []),
             "swath_metop_c": ("validated", None, []),
@@ -167,7 +167,7 @@ EXPECTED_STATUS = {
         "partial",
         {
             "swath_noaa_20": ("partial", 36, ["swath_width_median"]),
-            "beams_noaa_20": ("partial", None, ["sample_size_within_3pct"]),
+            "beams_noaa_20": ("partial", 36, ["sample_size_within_3pct"]),
             "swath_suomi_npp": ("validated", 35, []),
             "beams_suomi_npp": ("partial", 35, ["sample_size_within_3pct"]),
         },
@@ -188,19 +188,19 @@ EXPECTED_STATUS = {
             "pixels_noaa_20": (
                 "partial",
                 51,
-                ["sample_size_within_3pct", "pixel_position_median"],
+                ["sample_size_within_3pct"],
             ),
             "swath_noaa_21": ("validated", 34, []),
             "pixels_noaa_21": (
                 "partial",
                 34,
-                ["sample_size_within_3pct", "pixel_position_median"],
+                ["sample_size_within_3pct"],
             ),
             "swath_suomi_npp": ("validated", 37, []),
             "pixels_suomi_npp": (
                 "partial",
                 37,
-                ["sample_size_within_3pct", "pixel_position_median"],
+                ["sample_size_within_3pct"],
             ),
         },
         [],
@@ -217,8 +217,8 @@ EXPECTED_STATUS = {
     "dpr": (
         "validated",
         {
-            "swath": ("validated", 38, []),
-            "beams": ("validated", 38, []),
+            "swath": ("validated", 72, []),
+            "beams": ("validated", 72, []),
         },
         [],
     ),
@@ -296,12 +296,11 @@ EXPECTED_STATUS = {
     "iasi_ng": (
         "partial",
         {
-            "swath": ("validated", 30, []),
+            "swath": ("validated", 47, []),
             "fields_of_regard": (
                 "partial",
-                0,
+                17,
                 [
-                    "pixel_position_median",
                     "sample_size_within_3pct",
                     "fitted values are not tested on data at least 30 days from "
                     "their fitting data",
@@ -344,7 +343,7 @@ EXPECTED_STATUS = {
         "validated",
         {
             "swath": ("validated", None, []),
-            "beams": ("validated", None, []),
+            "beams": ("validated", 31, []),
         },
         [],
     ),
@@ -382,8 +381,15 @@ EXPECTED_STATUS = {
     "mws": (
         "partial",
         {
-            "swath": ("validated", 30, []),
-            "beams": ("partial", None, ["pixel_position_median"]),
+            "swath": ("validated", 47, []),
+            "beams": (
+                "partial",
+                17,
+                [
+                    "fitted values are not tested on data at least 30 days from "
+                    "their fitting data"
+                ],
+            ),
         },
         [],
     ),

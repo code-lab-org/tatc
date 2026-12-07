@@ -140,8 +140,10 @@ def collect_footprints(
         pixels (bool): `True` to collect the centers of the pixels of each
                 instrument (a rectangular `PointedInstrument`, see
                 `tatc.analysis.ground_track.collect_ground_pixels`) rather
-                than its footprint: one row per pixel, with its validity and
-                angles seen from it. Radar stations have no pixels.
+                than its footprint: one row per pixel, with its validity,
+                angles seen from it, and (with times) the time of its view
+                (`view_time`, see `collect_ground_pixels`). Radar stations
+                have no pixels.
         pixel_footprints (PixelShape | None): With `pixels`, the shape of
                 each pixel's instantaneous field of view (`"elliptical"` or
                 `"rectangular"`), to include the pixel's footprint (column

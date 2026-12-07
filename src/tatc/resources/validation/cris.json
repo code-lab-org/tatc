@@ -2,15 +2,16 @@
   "entry_id": "cris",
   "configurations": {
     "pixels_noaa_20": {
-      "digest": "14a2de8b4b2b0fc73bbbd5b728623007b4ecbb20458ddd89c86d64d29dfc9f1c",
-      "standard_version": 5,
-      "tatc_version": "3.6.0",
+      "digest": "21c5eb10d969e485182ceef9f9e1a5aba1d202742e914fef7fb34f1afb7a81d2",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_cris.py",
       "reference": "Footprints published by the NWP SAF; fields of view of the CrIS SDR geolocation",
       "period": "2026-08-12",
       "platforms": [
         "noaa-20"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -18,19 +19,27 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 4.689623355125983
+          "value": 4.690223210688426
         },
         {
           "name": "pixel_position_median",
-          "value": 11.338440537829161
+          "value": 0.49731533885401275
         },
         {
           "name": "pixel_position_p95",
-          "value": 42.77520870271894
+          "value": 1.0202839118299136
         },
         {
           "name": "pixel_position_central_median",
-          "value": 10.012495649217449
+          "value": 0.49462132069091846
+        },
+        {
+          "name": "spacing_along_ratio_median",
+          "value": 1.0029276817179367
+        },
+        {
+          "name": "spacing_cross_ratio_median",
+          "value": 0.9961354078588927
         }
       ],
       "transfers": {
@@ -39,18 +48,20 @@
           "metrics": [
             {
               "name": "pixel_position_median",
-              "value": 12.265464759977313
+              "value": 5.786426557833971
             },
             {
               "name": "pixel_position_p95",
-              "value": 43.828535562194325
+              "value": 7.882482299558683
             }
           ]
         }
       },
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 10.13770124804699
+        "pixel_position_median": 0.45321003165797213,
+        "spacing_along_ratio_median": 1.0041536292644473,
+        "spacing_cross_ratio_median": 0.9962133640375217
       }
     },
     "swath_noaa_20": {
@@ -63,6 +74,7 @@
       "platforms": [
         "noaa-20"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",
@@ -118,15 +130,16 @@
       }
     },
     "pixels_noaa_21": {
-      "digest": "64412e8899a75bdfbedab7d28bba40d983af427bf89b402bfcd842a35db00389",
-      "standard_version": 6,
-      "tatc_version": "3.6.0",
+      "digest": "e9ab9a0254118a65c7a09c3313cfed79cc751a0c777c4adf8090385e23e9cc79",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_cris.py",
       "reference": "Footprints published by the NWP SAF; fields of view of the CrIS SDR geolocation",
       "period": "2026-10-02",
       "platforms": [
         "noaa-21"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -134,25 +147,35 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 4.689636257489127
+          "value": 4.6898129354814415
         },
         {
           "name": "pixel_position_median",
-          "value": 11.443912885849798
+          "value": 0.54835498574208
         },
         {
           "name": "pixel_position_p95",
-          "value": 43.350693144990444
+          "value": 1.3097150140766785
         },
         {
           "name": "pixel_position_central_median",
-          "value": 10.246739205574547
+          "value": 0.5490009941432654
+        },
+        {
+          "name": "spacing_along_ratio_median",
+          "value": 1.0030623052209422
+        },
+        {
+          "name": "spacing_cross_ratio_median",
+          "value": 0.9961827994441782
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 10.243232519138253
+        "pixel_position_median": 0.547699604499978,
+        "spacing_along_ratio_median": 1.008236444810424,
+        "spacing_cross_ratio_median": 0.9962060176714254
       }
     },
     "swath_noaa_21": {
@@ -165,6 +188,7 @@
       "platforms": [
         "noaa-21"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",
@@ -194,15 +218,16 @@
       }
     },
     "pixels_suomi_npp": {
-      "digest": "3a025be4b079a4362ee6904f5be92d274457bfcea1fe93d9e8aabed294473819",
-      "standard_version": 6,
-      "tatc_version": "3.6.0",
+      "digest": "da85ffd20077e98931942aa657cd46cdf96e4eec1599d131ce49a4530c4691d2",
+      "standard_version": 11,
+      "tatc_version": "3.9.1",
       "source": "validation/catalog/validate_catalog_cris.py",
       "reference": "Footprints published by the NWP SAF; fields of view of the CrIS SDR geolocation",
       "period": "2025-08-26",
       "platforms": [
         "suomi-npp"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "sample_size_within_3pct",
@@ -210,25 +235,35 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 4.689655963562556
+          "value": 4.689728668478477
         },
         {
           "name": "pixel_position_median",
-          "value": 11.533671604424837
+          "value": 0.5903450189714197
         },
         {
           "name": "pixel_position_p95",
-          "value": 43.52473412401029
+          "value": 1.5239010969919051
         },
         {
           "name": "pixel_position_central_median",
-          "value": 10.389272719112085
+          "value": 0.5881530853431531
+        },
+        {
+          "name": "spacing_along_ratio_median",
+          "value": 1.0031358052515449
+        },
+        {
+          "name": "spacing_cross_ratio_median",
+          "value": 0.996214174156101
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 75.0,
-        "pixel_position_median": 10.80773124001334
+        "pixel_position_median": 0.6122426416918418,
+        "spacing_along_ratio_median": 1.001936420271638,
+        "spacing_cross_ratio_median": 0.9963039355414229
       }
     },
     "swath_suomi_npp": {
@@ -241,6 +276,7 @@
       "platforms": [
         "suomi-npp"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "pass_recall",

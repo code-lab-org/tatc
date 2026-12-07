@@ -19,7 +19,7 @@ from skyfield.timelib import Time
 from ..constants import EARTH_EQUATORIAL_RADIUS, EARTH_POLAR_RADIUS
 from ..schemas import Satellite
 from ..utils.computation import TimeRequest, _run
-from ..utils.earth_orientation import _interpolate_nutation
+from ..utils.earth_orientation import _interpolate_earth_orientation
 from ..utils.ellipsoid import (
     _find_tangent_distance,
     _itrs_rotation,
@@ -143,8 +143,8 @@ def _get_pair_positions(
     cached on `t` (see `tatc.utils.time._index_time`).
     """
     size = len(t.tt)
-    # interpolate the costly nutation angles (see _interpolate_nutation)
-    _interpolate_nutation(t)
+    # interpolate the costly Earth orientation (see _interpolate_earth_orientation)
+    _interpolate_earth_orientation(t)
     rotation = _itrs_rotation(t)
     from_p = np.empty((3, size))
     to_p = np.empty((3, size))
@@ -365,7 +365,7 @@ def collect_space_observations(
         0, duration, int(duration / (min_duration / 2).total_seconds()) + 2
     )
     t = _to_time_from_offsets(start, samples)
-    _interpolate_nutation(t)
+    _interpolate_earth_orientation(t)
     rotation = _itrs_rotation(t)
     positions = [_get_positions(satellite, t, rotation) for satellite in satellites]
     values = []
