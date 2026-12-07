@@ -13,7 +13,7 @@ import geopandas as gpd
 import numpy as np
 import numpy.typing as npt
 import shapely
-from numba import njit
+from numba import njit, prange
 from pyproj import Geod
 from shapely import make_valid
 from shapely.geometry import (
@@ -795,7 +795,7 @@ def _get_nearest_arc_points(
     )
 
 
-@njit(cache=True)
+@njit(cache=True, parallel=True)
 def _find_nearest_arc_points(  # pylint: disable=too-many-arguments,too-many-locals,too-many-positional-arguments
     directions: npt.NDArray[np.float64],
     start: npt.NDArray[np.float64],
@@ -820,7 +820,8 @@ def _find_nearest_arc_points(  # pylint: disable=too-many-arguments,too-many-loc
     """
     distance = np.empty(directions.shape[1])
     nearest = np.empty_like(directions)
-    for j in range(directions.shape[1]):
+    # in parallel over the directions, each of which writes only its own results
+    for j in prange(directions.shape[1]):  # pylint: disable=not-an-iterable
         x, y, z = directions[0, j], directions[1, j], directions[2, j]
         best, sin_best, cos_best = np.inf, 0.0, -2.0
         nearest_x, nearest_y, nearest_z = x, y, z

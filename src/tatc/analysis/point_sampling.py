@@ -678,17 +678,14 @@ def _collect_batch_observations(
     )
     # each point's own bounds, so that its result does not depend on the others
     min_radius = EARTH_POLAR_RADIUS + np.minimum(elevation, 0)
-    min_elevation_angle = np.array(
-        [
-            max(
-                0.0,
-                compute_min_elevation_angle(
-                    max_radius - radius, instrument.field_of_regard
-                )
-                - 1.0,
+    min_elevation_angle = np.maximum(
+        0.0,
+        np.atleast_1d(
+            compute_min_elevation_angle(
+                max_radius - min_radius, instrument.field_of_regard
             )
-            for radius in min_radius
-        ]
+        )
+        - 1.0,
     )
     half_angle = instrument.field_of_regard / 2
     reference = pd.Timestamp(start.astimezone(tz=timezone.utc))
@@ -762,7 +759,7 @@ def _collect_batch_observations(
             epoch_period[keep],
             epochs[keep],
         )
-        observations, orbit_track, valid_point = [], None, np.array([], dtype=int)
+        valid_index, orbit_track = np.array([], dtype=int), None
         if len(epochs) > 0:
             t = _to_time_from_offsets(reference, epochs)
             yield t
@@ -776,28 +773,19 @@ def _collect_batch_observations(
                     instrument.is_in_field_of_view(orbit_track, target)
                 )
             valid_index = np.flatnonzero(valid)
-            valid_point = epoch_point[valid_index]
-            observations = [
-                (
-                    pd.Interval(
-                        left=reference
-                        + pd.Timedelta(seconds=float(lower[epoch_period[i]])),
-                        right=reference
-                        + pd.Timedelta(seconds=float(upper[epoch_period[i]])),
-                    ),
-                    reference + pd.Timedelta(seconds=float(epochs[i])),
-                    tuple(coordinates[epoch_point[i]]),
-                )
-                for i in valid_index
-            ]
             if len(valid_index) < len(epochs):
                 orbit_track = _index_orbit_track(orbit_track, valid_index)
+        valid_point = epoch_point[valid_index]
+        valid_period = epoch_period[valid_index]
         observed = np.unique(valid_point)
         hashes = dict(
             zip(observed, _hash_geometries([geometries[p] for p in observed]))
         )
         return _build_observation_frame(
-            observations,
+            _to_timestamps(reference, lower[valid_period]),
+            _to_timestamps(reference, upper[valid_period]),
+            _to_timestamps(reference, epochs[valid_index]),
+            coordinates[valid_point],
             [hashes[p] for p in valid_point],
             [geometries[p] for p in valid_point],
             satellite,
@@ -819,6 +807,23 @@ def _collect_batch_observations(
     if len(frames) == 0:
         return _get_empty_coverage_frame(omit_solar)
     return frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True)
+
+
+def _to_timestamps(reference: pd.Timestamp, seconds: np.ndarray) -> pd.DatetimeIndex:
+    """
+    Converts offsets (seconds) from a reference time to times, truncated to
+    a nanosecond (as `pandas.Timedelta(seconds=...)`).
+
+    Args:
+        reference (pandas.Timestamp): The reference time.
+        seconds (numpy.ndarray): The offsets (seconds).
+
+    Returns:
+        pandas.DatetimeIndex: the times (in nanoseconds)
+    """
+    return reference.as_unit("ns") + pd.to_timedelta(
+        (np.asarray(seconds, dtype=float) * 1e9).astype(np.int64), unit="ns"
+    )
 
 
 def _warn_if_propagating_with_drag(

@@ -165,7 +165,7 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
 
     def test_integer_inputs_match_float_inputs(self):
         """
-        Test that integer inputs, which can overflow in compiled arithmetic
+        Test that integer inputs, which could overflow in integer arithmetic
         (for example, the cube of a semimajor axis), give the same results
         as float inputs.
         """

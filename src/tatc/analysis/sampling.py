@@ -60,7 +60,10 @@ def _get_empty_coverage_frame(omit_solar: bool) -> gpd.GeoDataFrame:
 
 
 def _build_observation_frame(
-    observations: list[tuple[pd.Interval, pd.Timestamp, tuple[float, float, float]]],
+    start: pd.DatetimeIndex,
+    end: pd.DatetimeIndex,
+    epoch: pd.DatetimeIndex,
+    coordinates: np.ndarray,
     target_hash: str | list[str],
     geometry: geo.base.BaseGeometry | list[geo.base.BaseGeometry],
     satellite: Satellite,
@@ -73,9 +76,12 @@ def _build_observation_frame(
     satellite (and solar) angles of each observed point at its epoch.
 
     Args:
-        observations (list[tuple[pandas.Interval, pandas.Timestamp, tuple[float, float, float]]]):
-                Each observation's period, epoch, and observed point's longitude
-                (degrees), latitude (degrees), and elevation (meters).
+        start (pandas.DatetimeIndex): The start of each observation's period.
+        end (pandas.DatetimeIndex): The end of each observation's period.
+        epoch (pandas.DatetimeIndex): The epoch of each observation.
+        coordinates (numpy.ndarray): The observed point of each observation:
+                its longitude (degrees), latitude (degrees), and elevation
+                (meters), shape (N, 3).
         target_hash (str | list[str]): The hash of the target recorded with
                 each observation (see `tatc.utils.geometry.hash_geometry`), or
                 one hash for each observation.
@@ -91,21 +97,17 @@ def _build_observation_frame(
     Returns:
         geopandas.GeoDataFrame: The data frame with recorded observations.
     """
-    if len(observations) == 0:
+    if len(epoch) == 0:
         return _get_empty_coverage_frame(omit_solar)
-    count = len(observations)
+    count = len(epoch)
     # times in nanoseconds (as in the empty frame), whatever their source
-    epoch = pd.DatetimeIndex([epoch for _, epoch, _ in observations]).as_unit("ns")
+    epoch = pd.DatetimeIndex(epoch).as_unit("ns")
     if instrument.access_time_fixed:
         start = epoch - instrument.min_access_time / 2
         end = epoch + instrument.min_access_time / 2
     else:
-        start = pd.DatetimeIndex(
-            [period.left for period, _, _ in observations]
-        ).as_unit("ns")
-        end = pd.DatetimeIndex([period.right for period, _, _ in observations]).as_unit(
-            "ns"
-        )
+        start = pd.DatetimeIndex(start).as_unit("ns")
+        end = pd.DatetimeIndex(end).as_unit("ns")
     gdf = gpd.GeoDataFrame(
         {
             "target_hash": (
@@ -125,9 +127,7 @@ def _build_observation_frame(
         crs="EPSG:4326",
     )
     # observed point of each observation
-    longitude, latitude, elevation = np.array(
-        [target for _, _, target in observations]
-    ).T
+    longitude, latitude, elevation = np.asarray(coordinates, dtype=float).T
     topos = wgs84.latlon(latitude, longitude, elevation)
     if orbit_track is None:
         orbit_track = satellite.orbit.to_gp_orbit().get_orbit_track(gdf.epoch.tolist())

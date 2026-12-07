@@ -7,17 +7,19 @@ Observation utility functions.
 from __future__ import annotations
 
 import numpy as np
-from numba import njit
 
 from .. import constants
+from ._arrays import broadcast_floats
 from .ellipsoid import geodetic_to_rectangular
 from .orbital import compute_ground_surface_velocity, semimajor_axis_to_mean_motion
 
 
-@njit(cache=True)
+@broadcast_floats
 def swath_width_to_field_of_regard(
-    altitude: float, swath_width: float, elevation: float = 0
-) -> float:
+    altitude: float | np.ndarray,
+    swath_width: float | np.ndarray,
+    elevation: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Fast computation of the field of regard (the total angular width an
     instrument must be able to point or scan across) required to observe a
@@ -25,22 +27,19 @@ def swath_width_to_field_of_regard(
     mean Earth radius) and a circular orbit at constant altitude.
 
     Args:
-        altitude (float): Altitude (meters) above the mean Earth radius for the
-            observing instrument.
-        swath_width (float): Ground swath width (meters): the cross-track distance,
-            measured along the Earth's surface, at the specified elevation.
-        elevation (float): Elevation (meters) above the mean Earth radius of the observed swath.
+        altitude (float | numpy.ndarray): Altitude (meters) above the mean Earth radius
+            for the observing instrument.
+        swath_width (float | numpy.ndarray): Ground swath width (meters): the
+            cross-track distance, measured along the Earth's surface, at the specified
+            elevation.
+        elevation (float | numpy.ndarray): Elevation (meters) above the mean Earth
+            radius of the observed swath.
 
     Returns:
-        float: The field of regard (degrees): the full angular width, centered on
-        nadir, that the instrument must be able to point across to observe the swath.
+        float | numpy.ndarray: The field of regard (degrees): the full angular width,
+            centered on nadir, that the instrument must be able to point across to
+            observe the swath.
     """
-    # as floats, since integers can overflow when compiled
-    altitude, swath_width, elevation = (
-        altitude * 1.0,
-        swath_width * 1.0,
-        elevation * 1.0,
-    )
     # rho is the angular radius of the earth viewed by the satellite
     sin_rho = (constants.EARTH_MEAN_RADIUS + elevation) / (
         constants.EARTH_MEAN_RADIUS + altitude
@@ -52,10 +51,13 @@ def swath_width_to_field_of_regard(
     return np.degrees(2 * np.arctan(tan_eta))
 
 
-@njit(cache=True)
+@broadcast_floats
 def swath_width_to_field_of_view(
-    altitude: float, swath_width: float, look_angle: float = 0, elevation: float = 0
-) -> float:
+    altitude: float | np.ndarray,
+    swath_width: float | np.ndarray,
+    look_angle: float | np.ndarray = 0,
+    elevation: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Fast computation of the field of view (the angular extent, as seen
     from the satellite, spanning the near to far edge of a swath) required
@@ -67,31 +69,27 @@ def swath_width_to_field_of_view(
     edges of the swath.
 
     Args:
-        altitude (float): Altitude (meters) above the mean Earth radius for the
-            observing instrument.
-        swath_width (float): Ground swath width (meters): the cross-track distance,
-            measured along the Earth's surface, centered on the look angle direction.
-        look_angle (float): Off-nadir look angle (degrees), measured at the satellite,
-            to the center of the swath. Saturates at the horizon-limited maximum.
-        elevation (float): Elevation (meters) above the mean Earth radius of the observed swath.
+        altitude (float | numpy.ndarray): Altitude (meters) above the mean Earth radius
+            for the observing instrument.
+        swath_width (float | numpy.ndarray): Ground swath width (meters): the
+            cross-track distance, measured along the Earth's surface, centered on the
+            look angle direction.
+        look_angle (float | numpy.ndarray): Off-nadir look angle (degrees), measured at
+            the satellite, to the center of the swath. Saturates at the horizon-limited
+            maximum.
+        elevation (float | numpy.ndarray): Elevation (meters) above the mean Earth
+            radius of the observed swath.
 
     Returns:
-        float: The field of view (degrees): the angular extent, as seen from the
-        satellite, spanning the near to far edge of the swath.
+        float | numpy.ndarray: The field of view (degrees): the angular extent, as seen
+            from the satellite, spanning the near to far edge of the swath.
     """
-    # as floats, since integers can overflow when compiled
-    altitude, swath_width, look_angle, elevation = (
-        altitude * 1.0,
-        swath_width * 1.0,
-        look_angle * 1.0,
-        elevation * 1.0,
-    )
     # rho is the angular radius of the earth viewed by the satellite
     sin_rho = (constants.EARTH_MEAN_RADIUS + elevation) / (
         constants.EARTH_MEAN_RADIUS + altitude
     )
     # eta is the angular radius from sub-satellite point to center of view
-    sin_eta = min(sin_rho, np.sin(np.radians(look_angle)))
+    sin_eta = np.minimum(sin_rho, np.sin(np.radians(look_angle)))
     # epsilon is the satellite elevation from the center of view
     cos_epsilon = sin_eta / sin_rho
     # lambda is the Earth central angle to the center of view
@@ -108,10 +106,12 @@ def swath_width_to_field_of_view(
     return np.degrees(np.arctan(tan_eta_2) - np.arctan(tan_eta_1))
 
 
-@njit(cache=True)
+@broadcast_floats
 def field_of_regard_to_swath_width(
-    altitude: float, field_of_regard: float, elevation: float = 0
-) -> float:
+    altitude: float | np.ndarray,
+    field_of_regard: float | np.ndarray,
+    elevation: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Fast computation of the ground swath width observable for a specified
     field of regard, assuming a spherical Earth (using the mean Earth
@@ -121,28 +121,23 @@ def field_of_regard_to_swath_width(
     to the maximum observable swath width rather than growing without bound.
 
     Args:
-        altitude (float): Altitude (meters) above the mean Earth radius for the
-            observing instrument.
-        field_of_regard (float): The full angular width (degrees), centered on
-            nadir, that the instrument points or scans across.
-        elevation (float): Elevation (meters) above the mean Earth radius of the observed swath.
+        altitude (float | numpy.ndarray): Altitude (meters) above the mean Earth radius
+            for the observing instrument.
+        field_of_regard (float | numpy.ndarray): The full angular width (degrees),
+            centered on nadir, that the instrument points or scans across.
+        elevation (float | numpy.ndarray): Elevation (meters) above the mean Earth
+            radius of the observed swath.
 
     Returns:
-        float: The ground swath width (meters): the cross-track distance,
-        measured along the Earth's surface, at the specified elevation.
+        float | numpy.ndarray: The ground swath width (meters): the cross-track
+            distance, measured along the Earth's surface, at the specified elevation.
     """
-    # as floats, since integers can overflow when compiled
-    altitude, field_of_regard, elevation = (
-        altitude * 1.0,
-        field_of_regard * 1.0,
-        elevation * 1.0,
-    )
     # rho is the angular radius of the earth viewed by the satellite
     sin_rho = (constants.EARTH_MEAN_RADIUS + elevation) / (
         constants.EARTH_MEAN_RADIUS + altitude
     )
     # eta is the angular radius of the region viewable by the satellite
-    sin_eta = min(sin_rho, np.sin(np.radians(field_of_regard) / 2))
+    sin_eta = np.minimum(sin_rho, np.sin(np.radians(field_of_regard) / 2))
     # epsilon is the min satellite elevation for obs (grazing angle)
     cos_epsilon = sin_eta / sin_rho
     # lambda is the Earth central angle
@@ -150,27 +145,26 @@ def field_of_regard_to_swath_width(
     return 2 * (constants.EARTH_MEAN_RADIUS + elevation) * _lambda
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_field_of_regard(
-    altitude: float, min_elevation_angle: float, elevation: float = 0
-) -> float:
+    altitude: float | np.ndarray,
+    min_elevation_angle: float | np.ndarray,
+    elevation: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Fast computation of field of regard for observation with a minimum altitude angle.
 
     Args:
-        altitude (float): Altitude (meters) above WGS 84 datum for the observing instrument.
-        min_elevation_angle (float): The minimum elevation angle (degrees) for observation.
-        elevation (float): Elevation (meters) above WGS 84 datum to observe.
+        altitude (float | numpy.ndarray): Altitude (meters) above WGS 84 datum for the
+            observing instrument.
+        min_elevation_angle (float | numpy.ndarray): The minimum elevation angle
+            (degrees) for observation.
+        elevation (float | numpy.ndarray): Elevation (meters) above WGS 84 datum to
+            observe.
 
     Returns:
-        float: Angular width (degrees) of observation.
+        float | numpy.ndarray: Angular width (degrees) of observation.
     """
-    # as floats, since integers can overflow when compiled
-    altitude, min_elevation_angle, elevation = (
-        altitude * 1.0,
-        min_elevation_angle * 1.0,
-        elevation * 1.0,
-    )
     # rho is the angular radius of the earth viewed by the satellite
     sin_rho = (constants.EARTH_MEAN_RADIUS + elevation) / (
         constants.EARTH_MEAN_RADIUS + altitude
@@ -182,27 +176,25 @@ def compute_field_of_regard(
     return np.degrees(np.arcsin(sin_eta) * 2)
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_min_elevation_angle(
-    altitude: float, field_of_regard: float, elevation: float = 0
-) -> float:
+    altitude: float | np.ndarray,
+    field_of_regard: float | np.ndarray,
+    elevation: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Fast computation of minimum elevation angle required to observe a point.
 
     Args:
-        altitude (float): Altitude (meters) above WGS 84 datum for the observing instrument.
-        field_of_regard (float): Angular width (degrees) of observation.
-        elevation (float): Elevation (meters) above WGS 84 datum to observe.
+        altitude (float | numpy.ndarray): Altitude (meters) above WGS 84 datum for the
+            observing instrument.
+        field_of_regard (float | numpy.ndarray): Angular width (degrees) of observation.
+        elevation (float | numpy.ndarray): Elevation (meters) above WGS 84 datum to
+            observe.
 
     Returns:
-        float: The minimum elevation angle (degrees) for observation.
+        float | numpy.ndarray: The minimum elevation angle (degrees) for observation.
     """
-    # as floats, since integers can overflow when compiled
-    altitude, field_of_regard, elevation = (
-        altitude * 1.0,
-        field_of_regard * 1.0,
-        elevation * 1.0,
-    )
     # eta is the angular radius of the region viewable by the satellite
     sin_eta = np.sin(np.radians(field_of_regard) / 2)
     # rho is the angular radius of the earth viewed by the satellite
@@ -211,25 +203,27 @@ def compute_min_elevation_angle(
     )
     # epsilon is the min satellite elevation for obs (grazing angle)
     cos_epsilon = sin_eta / sin_rho
-    if cos_epsilon > 1:
-        return 0
-    return np.degrees(np.arccos(cos_epsilon))
+    # zero if the field of regard reaches the horizon
+    return np.where(
+        cos_epsilon > 1, 0.0, np.degrees(np.arccos(np.minimum(cos_epsilon, 1.0)))
+    )
 
 
-@njit(cache=True)
-def compute_max_access_time(altitude: float, min_elevation_angle: float) -> float:
+@broadcast_floats
+def compute_max_access_time(
+    altitude: float | np.ndarray, min_elevation_angle: float | np.ndarray
+) -> float | np.ndarray:
     """
     Fast computation of maximum access time to observe a point.
 
     Args:
-        altitude (float): Orbit altitude (meters).
-        min_elevation_angle (float): Minimum elevation angle (degrees) for observation.
+        altitude (float | numpy.ndarray): Orbit altitude (meters).
+        min_elevation_angle (float | numpy.ndarray): Minimum elevation angle (degrees)
+            for observation.
 
     Returns:
-        float: The maximum access time (seconds) for observation.
+        float | numpy.ndarray: The maximum access time (seconds) for observation.
     """
-    # as floats, since integers can overflow when compiled
-    altitude, min_elevation_angle = altitude * 1.0, min_elevation_angle * 1.0
     # angular distance from sub-satellite point to edge of viewable region
     earth_angle = np.degrees(
         np.arccos(
@@ -247,10 +241,12 @@ def compute_max_access_time(altitude: float, min_elevation_angle: float) -> floa
     )
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_max_transit_time(
-    mean_altitude: float, inclination: float, along_track: float
-) -> float:
+    mean_altitude: float | np.ndarray,
+    inclination: float | np.ndarray,
+    along_track: float | np.ndarray,
+) -> float | np.ndarray:
     """
     Fast computation of the maximum (conservative, worst-case) transit time
     to cover a specified along-track distance, using the slowest ground
@@ -258,31 +254,30 @@ def compute_max_transit_time(
     extreme latitude (min(inclination, 180 - inclination)), not the equator.
 
     Args:
-        mean_altitude (float): The mean orbit altitude (meters) above WGS 84 datum.
-        inclination (float): The orbit inclination (degrees).
-        along_track (float): The along track distance (meters) observed during access.
+        mean_altitude (float | numpy.ndarray): The mean orbit altitude (meters) above
+            WGS 84 datum.
+        inclination (float | numpy.ndarray): The orbit inclination (degrees).
+        along_track (float | numpy.ndarray): The along track distance (meters) observed
+            during access.
 
     Returns:
-        float: The maximum access time (seconds) to traverse the along track distance.
+        float | numpy.ndarray: The maximum access time (seconds) to traverse the along
+            track distance.
     """
-    # as floats, since integers can overflow when compiled
-    mean_altitude, inclination, along_track = (
-        mean_altitude * 1.0,
-        inclination * 1.0,
-        along_track * 1.0,
-    )
     # slowest velocity occurs at the orbit's extreme latitude
-    extreme_latitude = min(inclination, 180 - inclination)
+    extreme_latitude = np.minimum(inclination, 180 - inclination)
     v_slowest = compute_ground_surface_velocity(
         mean_altitude, 0, inclination, extreme_latitude
     )
     return along_track / v_slowest
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_min_along_track_distance(
-    mean_altitude: float, inclination: float, access_time: float
-) -> float:
+    mean_altitude: float | np.ndarray,
+    inclination: float | np.ndarray,
+    access_time: float | np.ndarray,
+) -> float | np.ndarray:
     """
     Fast computation of the minimum (conservative, worst-case) along-track
     distance observed in a specified access time, using the slowest ground
@@ -291,21 +286,18 @@ def compute_min_along_track_distance(
     equator. This is the inverse of `compute_max_transit_time`.
 
     Args:
-        mean_altitude (float): The mean orbit altitude (meters) above WGS 84 datum.
-        inclination (float): The orbit inclination (degrees).
-        access_time (float): The access time (seconds) during observation.
+        mean_altitude (float | numpy.ndarray): The mean orbit altitude (meters) above
+            WGS 84 datum.
+        inclination (float | numpy.ndarray): The orbit inclination (degrees).
+        access_time (float | numpy.ndarray): The access time (seconds) during
+            observation.
 
     Returns:
-        float: The minimum along track distance (meters) observed during the access time.
+        float | numpy.ndarray: The minimum along track distance (meters) observed during
+            the access time.
     """
-    # as floats, since integers can overflow when compiled
-    mean_altitude, inclination, access_time = (
-        mean_altitude * 1.0,
-        inclination * 1.0,
-        access_time * 1.0,
-    )
     # slowest velocity occurs at the orbit's extreme latitude
-    extreme_latitude = min(inclination, 180 - inclination)
+    extreme_latitude = np.minimum(inclination, 180 - inclination)
     v_slowest = compute_ground_surface_velocity(
         mean_altitude, 0, inclination, extreme_latitude
     )
@@ -364,9 +356,15 @@ def compute_along_track_field_of_view(
     if latitude is None:
         # sample the latitudes reached by the orbit
         extreme_latitude = min(inclination, 180 - inclination)
-        velocity = max(
-            compute_ground_surface_velocity(altitude, 0, inclination, lat)
-            for lat in np.linspace(-extreme_latitude, extreme_latitude, 181)
+        velocity = float(
+            np.max(
+                compute_ground_surface_velocity(
+                    altitude,
+                    0,
+                    inclination,
+                    np.linspace(-extreme_latitude, extreme_latitude, 181),
+                )
+            )
         )
         surface_radius = constants.EARTH_EQUATORIAL_RADIUS
     else:

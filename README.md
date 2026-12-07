@@ -79,7 +79,7 @@ pytest tests/analysis/test_point_sampling.py -k "geodataframe"
 
 The tests are written with `unittest`, so `python -m unittest` also runs them without pytest.
 
-Unit tests run numba-compiled functions (see below) compiled, which coverage cannot trace. To include them in a test coverage report, run the tests with the environment variable `NUMBA_DISABLE_JIT=1` (e.g., in bash):
+Unit tests run the numba-compiled function (see below) compiled, which coverage cannot trace. To include them in a test coverage report, run the tests with the environment variable `NUMBA_DISABLE_JIT=1` (e.g., in bash):
 ```shell
 NUMBA_DISABLE_JIT=1 coverage run -m pytest
 ```
@@ -90,10 +90,7 @@ coverage html
 
 ### Compiled Functions
 
-Numerical functions in `tatc.utils` are compiled with numba (`njit(cache=True)`), which caches the compiled machine code in `__pycache__` directories next to the source files (or in the directory set by the `NUMBA_CACHE_DIR` environment variable). Numba recompiles a function only if its own source file changes, so after editing values it uses from other modules (e.g., in `tatc/constants.py`) or other compiled functions it calls (e.g., in `tatc/utils/orbital.py`), clear the cache from the project root with:
-```shell
-python -c "import pathlib; [p.unlink() for p in pathlib.Path('src').rglob('*.nb[ci]')]"
-```
+One function, which finds the nearest points of a region's boundary to many directions (`_find_nearest_arc_points` in `tatc/utils/geometry.py`, for `collect_region_observations`), is compiled with numba (`njit(cache=True, parallel=True)`) and runs in parallel over the directions, on as many threads as processors unless the environment variable `NUMBA_NUM_THREADS` sets fewer (the worker processes of a tradespace study use one). Numba caches the compiled machine code in `__pycache__` directories next to the source files (or in the directory set by the `NUMBA_CACHE_DIR` environment variable), and recompiles the function if its source file changes. The other numerical functions of `tatc.utils` are numpy expressions, which accept arrays as well as floats.
 
 ### Documentation
 

@@ -10,36 +10,37 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
-from numba import njit
 
 from .. import constants
+from ._arrays import broadcast_floats
 
 if TYPE_CHECKING:
     from skyfield.positionlib import Geocentric
 
 
-@njit(cache=True)
-def compute_orbit_inertial_velocity(mean_altitude: float) -> float:
+@broadcast_floats
+def compute_orbit_inertial_velocity(
+    mean_altitude: float | np.ndarray,
+) -> float | np.ndarray:
     """
     Fast computation of orbit inertial velocity (the orbital speed relative
     to a non-rotating, Earth-centered frame) assuming a circular orbit
     around a spherical Earth (using the mean Earth radius).
 
     Args:
-        mean_altitude (float): Orbit mean altitude (meters) above the mean Earth radius.
+        mean_altitude (float | numpy.ndarray): Orbit mean altitude (meters) above the
+            mean Earth radius.
 
     Returns:
-        float: Inertial orbit velocity (meters/second).
+        float | numpy.ndarray: Inertial orbit velocity (meters/second).
     """
-    # as floats, since integers can overflow when compiled
-    mean_altitude = mean_altitude * 1.0
     return np.sqrt(constants.EARTH_MU / (constants.EARTH_MEAN_RADIUS + mean_altitude))
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_ground_inertial_velocity(
-    mean_altitude: float, elevation: float = 0
-) -> float:
+    mean_altitude: float | np.ndarray, elevation: float | np.ndarray = 0
+) -> float | np.ndarray:
     """
     Fast computation of the inertial velocity (relative to a non-rotating,
     Earth-centered frame) of the sub-satellite point projected onto a
@@ -50,15 +51,14 @@ def compute_ground_inertial_velocity(
     radius relative to the orbit's radius.
 
     Args:
-        mean_altitude (float): Orbit mean altitude (meters) above the mean Earth radius.
-        elevation (float): Surface elevation (meters) above the mean Earth
-            radius at which to project the ground point.
+        mean_altitude (float | numpy.ndarray): Orbit mean altitude (meters) above the
+            mean Earth radius.
+        elevation (float | numpy.ndarray): Surface elevation (meters) above the mean
+            Earth radius at which to project the ground point.
 
     Returns:
-        float: Ground point inertial velocity (meters/second).
+        float | numpy.ndarray: Ground point inertial velocity (meters/second).
     """
-    # as floats, since integers can overflow when compiled
-    mean_altitude, elevation = mean_altitude * 1.0, elevation * 1.0
     v_orbital = compute_orbit_inertial_velocity(mean_altitude)
     return (
         v_orbital
@@ -67,39 +67,35 @@ def compute_ground_inertial_velocity(
     )
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_ground_surface_velocity(
-    mean_altitude: float,
-    elevation: float = 0,
-    inclination: float = 0,
-    latitude: float = 0,
-) -> float:
+    mean_altitude: float | np.ndarray,
+    elevation: float | np.ndarray = 0,
+    inclination: float | np.ndarray = 0,
+    latitude: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Fast computation of ground surface velocity (relative to the rotating
     Earth's surface) assuming a circular orbit around a spherical Earth
     (using the mean Earth radius).
 
     Args:
-        mean_altitude (float): Orbit mean altitude (meters) above the mean Earth radius.
-        elevation (float): Surface elevation (meters) above the mean Earth
-            radius at which to project the ground point.
-        inclination (float): Orbit inclination (degrees).
-        latitude (float): Surface latitude (degrees) at which to evaluate the ground velocity.
+        mean_altitude (float | numpy.ndarray): Orbit mean altitude (meters) above the
+            mean Earth radius.
+        elevation (float | numpy.ndarray): Surface elevation (meters) above the mean
+            Earth radius at which to project the ground point.
+        inclination (float | numpy.ndarray): Orbit inclination (degrees).
+        latitude (float | numpy.ndarray): Surface latitude (degrees) at which to
+            evaluate the ground velocity.
 
     Returns:
-        float: Ground surface velocity (meters/second), relative to the rotating Earth.
+        float | numpy.ndarray: Ground surface velocity (meters/second), relative to the
+            rotating Earth.
     """
-    # as floats, since integers can overflow when compiled
-    mean_altitude, elevation, inclination, latitude = (
-        mean_altitude * 1.0,
-        elevation * 1.0,
-        inclination * 1.0,
-        latitude * 1.0,
-    )
     v_inertial = compute_ground_inertial_velocity(mean_altitude, elevation)
     # compute flight path angle beta relative to due North
     sin_beta = np.cos(np.deg2rad(inclination)) / np.cos(np.deg2rad(latitude))
-    sin_beta = max(-1.0, min(1.0, sin_beta))
+    sin_beta = np.clip(sin_beta, -1.0, 1.0)
     beta = np.arcsin(sin_beta)
     v_surface_north = v_inertial * np.cos(beta)
     v_surface_east = v_inertial * np.sin(beta)
@@ -113,25 +109,25 @@ def compute_ground_surface_velocity(
     return np.sqrt((v_surface_east - v_earth_west) ** 2 + v_surface_north**2)
 
 
-@njit(cache=True)
-def semimajor_axis_to_mean_motion(semimajor_axis: float) -> float:
+@broadcast_floats
+def semimajor_axis_to_mean_motion(
+    semimajor_axis: float | np.ndarray,
+) -> float | np.ndarray:
     """
     Fast computation of mean motion (average angular rate) from Kepler's
     third law, assuming a circular orbit around a spherical Earth.
 
     Args:
-        semimajor_axis (float): Orbit semimajor axis (meters).
+        semimajor_axis (float | numpy.ndarray): Orbit semimajor axis (meters).
 
     Returns:
-        float: Orbit mean motion (degrees/second).
+        float | numpy.ndarray: Orbit mean motion (degrees/second).
     """
-    # as floats, since integers can overflow when compiled
-    semimajor_axis = semimajor_axis * 1.0
     return np.degrees(np.sqrt(constants.EARTH_MU / semimajor_axis**3))
 
 
-@njit(cache=True)
-def mean_motion_to_orbit_period(mean_motion: float) -> float:
+@broadcast_floats
+def mean_motion_to_orbit_period(mean_motion: float | np.ndarray) -> float | np.ndarray:
     """
     Fast computation of orbital period: the time (360 degrees of mean
     motion) to complete one revolution. This function is its own inverse:
@@ -139,67 +135,67 @@ def mean_motion_to_orbit_period(mean_motion: float) -> float:
     (degrees/second), since both are 360 divided by the other.
 
     Args:
-        mean_motion (float): Orbit mean motion (degrees/second).
+        mean_motion (float | numpy.ndarray): Orbit mean motion (degrees/second).
 
     Returns:
-        float: Orbital period (seconds).
+        float | numpy.ndarray: Orbital period (seconds).
     """
-    # as floats, since integers can overflow when compiled
-    mean_motion = mean_motion * 1.0
     return 360 / mean_motion
 
 
-@njit(cache=True)
-def mean_motion_to_semimajor_axis(mean_motion: float) -> float:
+@broadcast_floats
+def mean_motion_to_semimajor_axis(
+    mean_motion: float | np.ndarray,
+) -> float | np.ndarray:
     """
     Fast computation of semimajor axis from Kepler's third law, assuming a
     circular orbit around a spherical Earth. This is the inverse of
     `semimajor_axis_to_mean_motion`.
 
     Args:
-        mean_motion (float): Orbit mean motion (degrees/second).
+        mean_motion (float | numpy.ndarray): Orbit mean motion (degrees/second).
 
     Returns:
-        float: The semimajor axis (meters).
+        float | numpy.ndarray: The semimajor axis (meters).
     """
-    # as floats, since integers can overflow when compiled
-    mean_motion = mean_motion * 1.0
     return np.cbrt(constants.EARTH_MU / (np.radians(mean_motion) ** 2))
 
 
-@njit(cache=True)
-def semimajor_axis_to_orbit_period(semimajor_axis: float) -> float:
+@broadcast_floats
+def semimajor_axis_to_orbit_period(
+    semimajor_axis: float | np.ndarray,
+) -> float | np.ndarray:
     """
     Fast computation of orbital period from Kepler's third law, assuming a
     circular orbit around a spherical Earth.
 
     Args:
-        semimajor_axis (float): Orbit semimajor axis (meters).
+        semimajor_axis (float | numpy.ndarray): Orbit semimajor axis (meters).
 
     Returns:
-        float: Orbital period (seconds).
+        float | numpy.ndarray: Orbital period (seconds).
     """
-    # as floats, since integers can overflow when compiled
-    semimajor_axis = semimajor_axis * 1.0
     return mean_motion_to_orbit_period(semimajor_axis_to_mean_motion(semimajor_axis))
 
 
-@njit(cache=True)
-def _wrap_angle(angle: float) -> float:
+@broadcast_floats
+def _wrap_angle(angle: float | np.ndarray) -> float | np.ndarray:
     """
     Wraps an angle to [-pi, pi).
 
     Args:
-        angle (float): Angle (radians).
+        angle (float | numpy.ndarray): Angle (radians).
 
     Returns:
-        float: the angle, wrapped (radians).
+        float | numpy.ndarray: the angle, wrapped (radians).
     """
     return angle - 2 * np.pi * np.floor((angle + np.pi) / (2 * np.pi))
 
 
-@njit(cache=True)
-def mean_anomaly_to_true_anomaly(mean_anomaly: float, eccentricity: float = 0) -> float:
+@broadcast_floats
+def mean_anomaly_to_true_anomaly(
+    mean_anomaly: float | np.ndarray, eccentricity: float | np.ndarray = 0
+) -> float | np.ndarray:
     """
     Computes orbit true anomaly from mean anomaly, solving Kepler's equation
     (M = E - e sin E) for the eccentric anomaly with Newton's method.
@@ -209,28 +205,29 @@ def mean_anomaly_to_true_anomaly(mean_anomaly: float, eccentricity: float = 0) -
     anomaly in [0, 360).
 
     Args:
-        mean_anomaly (float): Orbit mean anomaly (degrees).
-        eccentricity (float): Orbit eccentricity, in [0, 1).
+        mean_anomaly (float | numpy.ndarray): Orbit mean anomaly (degrees).
+        eccentricity (float | numpy.ndarray): Orbit eccentricity, in [0, 1).
 
     Returns:
-        float: Orbit true anomaly (degrees).
+        float | numpy.ndarray: Orbit true anomaly (degrees).
     """
-    # as floats, since integers can overflow when compiled
-    mean_anomaly, eccentricity = mean_anomaly * 1.0, eccentricity * 1.0
     mean_anomaly_rad = np.radians(mean_anomaly)
     wrapped = _wrap_angle(mean_anomaly_rad)
     # start from the mean anomaly, or from apoapsis for very eccentric orbits,
     # where Newton's method converges for every mean anomaly
-    if eccentricity < 0.8:
-        eccentric_anomaly = wrapped
-    else:
-        eccentric_anomaly = np.pi if wrapped >= 0 else -np.pi
+    eccentric_anomaly = np.where(
+        eccentricity < 0.8, wrapped, np.where(wrapped >= 0, np.pi, -np.pi)
+    )
+    # each element stops at its own convergence, independent of the others
+    active = np.ones(np.shape(eccentric_anomaly), dtype=bool)
     for _ in range(50):
         step = (
             eccentric_anomaly - eccentricity * np.sin(eccentric_anomaly) - wrapped
         ) / (1 - eccentricity * np.cos(eccentric_anomaly))
-        eccentric_anomaly -= step
-        if abs(step) < 1e-15:
+        step = np.where(active, step, 0.0)
+        eccentric_anomaly = eccentric_anomaly - step
+        active = active & ~(np.abs(step) < 1e-15)
+        if not np.any(active):
             break
     true_anomaly_rad = 2 * np.arctan2(
         np.sqrt(1 + eccentricity) * np.sin(eccentric_anomaly / 2),
@@ -239,8 +236,10 @@ def mean_anomaly_to_true_anomaly(mean_anomaly: float, eccentricity: float = 0) -
     return np.degrees(mean_anomaly_rad + (true_anomaly_rad - wrapped))
 
 
-@njit(cache=True)
-def true_anomaly_to_mean_anomaly(true_anomaly: float, eccentricity: float = 0) -> float:
+@broadcast_floats
+def true_anomaly_to_mean_anomaly(
+    true_anomaly: float | np.ndarray, eccentricity: float | np.ndarray = 0
+) -> float | np.ndarray:
     """
     Computes orbit mean anomaly from true anomaly, through the eccentric
     anomaly (M = E - e sin E).
@@ -250,14 +249,12 @@ def true_anomaly_to_mean_anomaly(true_anomaly: float, eccentricity: float = 0) -
     anomaly in [0, 360).
 
     Args:
-        true_anomaly (float): Orbit true anomaly (degrees).
-        eccentricity (float): Orbit eccentricity, in [0, 1).
+        true_anomaly (float | numpy.ndarray): Orbit true anomaly (degrees).
+        eccentricity (float | numpy.ndarray): Orbit eccentricity, in [0, 1).
 
     Returns:
-        float: Orbit mean anomaly (degrees).
+        float | numpy.ndarray: Orbit mean anomaly (degrees).
     """
-    # as floats, since integers can overflow when compiled
-    true_anomaly, eccentricity = true_anomaly * 1.0, eccentricity * 1.0
     true_anomaly_rad = np.radians(true_anomaly)
     wrapped = _wrap_angle(true_anomaly_rad)
     eccentric_anomaly = 2 * np.arctan2(
@@ -268,26 +265,28 @@ def true_anomaly_to_mean_anomaly(true_anomaly: float, eccentricity: float = 0) -
     return np.degrees(true_anomaly_rad + (mean_anomaly_rad - wrapped))
 
 
-@njit(cache=True)
-def compute_apoapsis_radius(semimajor_axis: float, eccentricity: float) -> float:
+@broadcast_floats
+def compute_apoapsis_radius(
+    semimajor_axis: float | np.ndarray, eccentricity: float | np.ndarray
+) -> float | np.ndarray:
     """
     Fast computation of the apoapsis radius: the maximum orbit-to-Earth's-
     center distance, at the far point of the ellipse from the focus.
 
     Args:
-        semimajor_axis (float): Orbit semimajor axis (meters).
-        eccentricity (float): Orbit eccentricity.
+        semimajor_axis (float | numpy.ndarray): Orbit semimajor axis (meters).
+        eccentricity (float | numpy.ndarray): Orbit eccentricity.
 
     Returns:
-        float: The apoapsis radius (meters).
+        float | numpy.ndarray: The apoapsis radius (meters).
     """
-    # as floats, since integers can overflow when compiled
-    semimajor_axis, eccentricity = semimajor_axis * 1.0, eccentricity * 1.0
     return semimajor_axis * (1 + eccentricity)
 
 
-@njit(cache=True)
-def compute_hohmann_delta_v(radius: float, other_radius: float) -> float:
+@broadcast_floats
+def compute_hohmann_delta_v(
+    radius: float | np.ndarray, other_radius: float | np.ndarray
+) -> float | np.ndarray:
     """
     Fast computation of the velocity (the sum of the magnitudes of its two
     burns) of a Hohmann transfer between coplanar circular orbits: a burn
@@ -295,26 +294,27 @@ def compute_hohmann_delta_v(radius: float, other_radius: float) -> float:
     apsis onto the other circular orbit.
 
     Args:
-        radius (float): The radius (meters) of the first orbit.
-        other_radius (float): The radius (meters) of the other orbit.
+        radius (float | numpy.ndarray): The radius (meters) of the first orbit.
+        other_radius (float | numpy.ndarray): The radius (meters) of the other orbit.
 
     Returns:
-        float: The velocity (meters/second).
+        float | numpy.ndarray: The velocity (meters/second).
     """
-    # as floats, since integers can overflow when compiled
-    r_1, r_2 = radius * 1.0, other_radius * 1.0
+    r_1, r_2 = radius, other_radius
     v_1 = np.sqrt(constants.EARTH_MU / r_1)
     v_2 = np.sqrt(constants.EARTH_MU / r_2)
     transfer = 2 / (r_1 + r_2)
-    return abs(v_1 * (np.sqrt(r_2 * transfer) - 1)) + abs(
+    return np.abs(v_1 * (np.sqrt(r_2 * transfer) - 1)) + np.abs(
         v_2 * (1 - np.sqrt(r_1 * transfer))
     )
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_j2_raan_rate(
-    semimajor_axis: float, inclination: float, eccentricity: float
-) -> float:
+    semimajor_axis: float | np.ndarray,
+    inclination: float | np.ndarray,
+    eccentricity: float | np.ndarray,
+) -> float | np.ndarray:
     """
     Fast computation of the secular precession rate of the right ascension
     of the ascending node (nodal regression) due to Earth's J2 oblateness
@@ -325,19 +325,14 @@ def compute_j2_raan_rate(
     mean motion around the Sun (about 360/365.2422 degrees/day).
 
     Args:
-        semimajor_axis (float): Orbit semimajor axis (meters).
-        inclination (float): Orbit inclination (degrees).
-        eccentricity (float): Orbit eccentricity.
+        semimajor_axis (float | numpy.ndarray): Orbit semimajor axis (meters).
+        inclination (float | numpy.ndarray): Orbit inclination (degrees).
+        eccentricity (float | numpy.ndarray): Orbit eccentricity.
 
     Returns:
-        float: The right ascension of ascending node precession rate (degrees/second).
+        float | numpy.ndarray: The right ascension of ascending node precession rate
+            (degrees/second).
     """
-    # as floats, since integers can overflow when compiled
-    semimajor_axis, inclination, eccentricity = (
-        semimajor_axis * 1.0,
-        inclination * 1.0,
-        eccentricity * 1.0,
-    )
     return (
         -3
         / 2
@@ -349,10 +344,12 @@ def compute_j2_raan_rate(
     )
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_j2_aop_rate(
-    semimajor_axis: float, inclination: float, eccentricity: float
-) -> float:
+    semimajor_axis: float | np.ndarray,
+    inclination: float | np.ndarray,
+    eccentricity: float | np.ndarray,
+) -> float | np.ndarray:
     """
     Fast computation of the secular precession rate of the argument of
     periapsis due to Earth's J2 oblateness perturbation. The rate is
@@ -363,19 +360,13 @@ def compute_j2_aop_rate(
     location does not drift over time.
 
     Args:
-        semimajor_axis (float): Orbit semimajor axis (meters).
-        inclination (float): Orbit inclination (degrees).
-        eccentricity (float): Orbit eccentricity.
+        semimajor_axis (float | numpy.ndarray): Orbit semimajor axis (meters).
+        inclination (float | numpy.ndarray): Orbit inclination (degrees).
+        eccentricity (float | numpy.ndarray): Orbit eccentricity.
 
     Returns:
-        float: The argument of periapsis rate (degrees/second).
+        float | numpy.ndarray: The argument of periapsis rate (degrees/second).
     """
-    # as floats, since integers can overflow when compiled
-    semimajor_axis, inclination, eccentricity = (
-        semimajor_axis * 1.0,
-        inclination * 1.0,
-        eccentricity * 1.0,
-    )
     return (
         3
         / 4
@@ -387,10 +378,12 @@ def compute_j2_aop_rate(
     )
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_j2_mean_motion_rate(
-    semimajor_axis: float, inclination: float, eccentricity: float
-) -> float:
+    semimajor_axis: float | np.ndarray,
+    inclination: float | np.ndarray,
+    eccentricity: float | np.ndarray,
+) -> float | np.ndarray:
     """
     Fast computation of the secular correction to mean anomaly's rate of
     advance (beyond the unperturbed two-body mean motion) due to Earth's
@@ -404,19 +397,13 @@ def compute_j2_mean_motion_rate(
     sum, rather than by the unperturbed mean motion alone.
 
     Args:
-        semimajor_axis (float): Orbit semimajor axis (meters).
-        inclination (float): Orbit inclination (degrees).
-        eccentricity (float): Orbit eccentricity.
+        semimajor_axis (float | numpy.ndarray): Orbit semimajor axis (meters).
+        inclination (float | numpy.ndarray): Orbit inclination (degrees).
+        eccentricity (float | numpy.ndarray): Orbit eccentricity.
 
     Returns:
-        float: The correction to the mean anomaly rate (degrees/second).
+        float | numpy.ndarray: The correction to the mean anomaly rate (degrees/second).
     """
-    # as floats, since integers can overflow when compiled
-    semimajor_axis, inclination, eccentricity = (
-        semimajor_axis * 1.0,
-        inclination * 1.0,
-        eccentricity * 1.0,
-    )
     return (
         3
         / 4

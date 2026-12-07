@@ -16,10 +16,10 @@ from typing import Literal, Union
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-from numba import njit
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..constants import STANDARD_GRAVITY, resources_dir
+from ._arrays import broadcast_floats
 
 # U.S. Standard Atmosphere (1976) layer definitions, valid from 0 to 86 km
 # geopotential altitude: for each of the seven layers, the base altitude
@@ -43,43 +43,44 @@ _MAX_ALTITUDE = 86000.0  # m, upper bound of the standard atmosphere model
 _MIN_PRESSURE = 0.3023942287612965  # Pa, pressure at _MAX_ALTITUDE (layer 6 formula)
 
 
-@njit(cache=True)
-def altitude_to_pressure(altitude: float) -> float:
+@broadcast_floats
+def altitude_to_pressure(altitude: float | np.ndarray) -> float | np.ndarray:
     """
     Fast computation of atmospheric pressure at a specified altitude, using
     the U.S. Standard Atmosphere (1976) model. Inputs outside the model's
     valid range (0 to 86 km) saturate to the pressure at the nearest bound.
 
     Args:
-        altitude (float): Altitude (meters) above mean sea level.
+        altitude (float | numpy.ndarray): Altitude (meters) above mean sea level.
 
     Returns:
-        float: Atmospheric pressure (Pa). Divide by 100 to convert to the
-            hPa (millibar) units common in atmospheric science.
+        float | numpy.ndarray: Atmospheric pressure (Pa). Divide by 100 to convert to
+            the hPa (millibar) units common in atmospheric science.
     """
-    # as floats, since integers can overflow when compiled
-    altitude = altitude * 1.0
-    h = min(max(altitude, 0.0), _MAX_ALTITUDE)
+    h = np.clip(altitude, 0.0, _MAX_ALTITUDE)
     # select the highest layer whose base altitude is at or below h
-    layer = 0
-    for i in range(1, len(_LAYER_BASE_ALTITUDE)):
-        if h >= _LAYER_BASE_ALTITUDE[i]:
-            layer = i
-    h_b = _LAYER_BASE_ALTITUDE[layer]
-    t_b = _LAYER_BASE_TEMPERATURE[layer]
-    l_b = _LAYER_LAPSE_RATE[layer]
-    p_b = _LAYER_BASE_PRESSURE[layer]
-    if l_b == 0.0:
-        return p_b * np.exp(
+    layer = np.sum(h[..., None] >= np.array(_LAYER_BASE_ALTITUDE[1:]), axis=-1)
+    h_b = np.array(_LAYER_BASE_ALTITUDE)[layer]
+    t_b = np.array(_LAYER_BASE_TEMPERATURE)[layer]
+    l_b = np.array(_LAYER_LAPSE_RATE)[layer]
+    p_b = np.array(_LAYER_BASE_PRESSURE)[layer]
+    # isothermal layers (zero lapse rate) decay exponentially
+    isothermal = l_b == 0.0
+    l_b = np.where(isothermal, 1.0, l_b)
+    return np.where(
+        isothermal,
+        p_b
+        * np.exp(
             -STANDARD_GRAVITY * _MOLAR_MASS_AIR * (h - h_b) / (_GAS_CONSTANT * t_b)
-        )
-    return p_b * (t_b / (t_b + l_b * (h - h_b))) ** (
-        STANDARD_GRAVITY * _MOLAR_MASS_AIR / (_GAS_CONSTANT * l_b)
+        ),
+        p_b
+        * (t_b / (t_b + l_b * (h - h_b)))
+        ** (STANDARD_GRAVITY * _MOLAR_MASS_AIR / (_GAS_CONSTANT * l_b)),
     )
 
 
-@njit(cache=True)
-def pressure_to_altitude(pressure: float) -> float:
+@broadcast_floats
+def pressure_to_altitude(pressure: float | np.ndarray) -> float | np.ndarray:
     """
     Fast computation of altitude at a specified atmospheric pressure, using
     the U.S. Standard Atmosphere (1976) model. This is the inverse of
@@ -87,32 +88,36 @@ def pressure_to_altitude(pressure: float) -> float:
     the pressure at 86 km) saturate to the altitude at the nearest bound.
 
     Args:
-        pressure (float): Atmospheric pressure (Pa). Multiply hPa
+        pressure (float | numpy.ndarray): Atmospheric pressure (Pa). Multiply hPa
             (millibar) values, common in atmospheric science, by 100 to
             convert to Pa.
 
     Returns:
-        float: Altitude (meters) above mean sea level.
+        float | numpy.ndarray: Altitude (meters) above mean sea level.
     """
-    # as floats, since integers can overflow when compiled
-    pressure = pressure * 1.0
-    p = min(max(pressure, _MIN_PRESSURE), _LAYER_BASE_PRESSURE[0])
+    p = np.clip(pressure, _MIN_PRESSURE, _LAYER_BASE_PRESSURE[0])
     # select the highest layer whose base pressure is at or above p
     # (pressure decreases monotonically with altitude/layer)
-    layer = 0
-    for i in range(1, len(_LAYER_BASE_PRESSURE)):
-        if p <= _LAYER_BASE_PRESSURE[i]:
-            layer = i
-    h_b = _LAYER_BASE_ALTITUDE[layer]
-    t_b = _LAYER_BASE_TEMPERATURE[layer]
-    l_b = _LAYER_LAPSE_RATE[layer]
-    p_b = _LAYER_BASE_PRESSURE[layer]
-    if l_b == 0.0:
-        return h_b - (_GAS_CONSTANT * t_b) / (
-            STANDARD_GRAVITY * _MOLAR_MASS_AIR
-        ) * np.log(p / p_b)
-    return h_b + (t_b / l_b) * (
-        (p / p_b) ** (-_GAS_CONSTANT * l_b / (STANDARD_GRAVITY * _MOLAR_MASS_AIR)) - 1
+    layer = np.sum(p[..., None] <= np.array(_LAYER_BASE_PRESSURE[1:]), axis=-1)
+    h_b = np.array(_LAYER_BASE_ALTITUDE)[layer]
+    t_b = np.array(_LAYER_BASE_TEMPERATURE)[layer]
+    l_b = np.array(_LAYER_LAPSE_RATE)[layer]
+    p_b = np.array(_LAYER_BASE_PRESSURE)[layer]
+    # isothermal layers (zero lapse rate) decay exponentially
+    isothermal = l_b == 0.0
+    l_b = np.where(isothermal, 1.0, l_b)
+    return np.where(
+        isothermal,
+        h_b
+        - (_GAS_CONSTANT * t_b)
+        / (STANDARD_GRAVITY * _MOLAR_MASS_AIR)
+        * np.log(p / p_b),
+        h_b
+        + (t_b / l_b)
+        * (
+            (p / p_b) ** (-_GAS_CONSTANT * l_b / (STANDARD_GRAVITY * _MOLAR_MASS_AIR))
+            - 1
+        ),
     )
 
 

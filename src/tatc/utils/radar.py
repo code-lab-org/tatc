@@ -19,18 +19,20 @@ from collections.abc import Callable, Iterable
 import numpy as np
 import numpy.typing as npt
 import shapely
-from numba import njit
 from shapely import make_valid
 from shapely.geometry import GeometryCollection, MultiPolygon, Point, Polygon
 
 from .. import constants
+from ._arrays import broadcast_floats
 from .geometry import geodesic_destination, project_polygon_to_elevation, split_polygon
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_radar_beam_height(
-    slant_range: float, elevation_angle: float, station_height: float = 0
-) -> float:
+    slant_range: float | np.ndarray,
+    elevation_angle: float | np.ndarray,
+    station_height: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Fast computation of the radar beam height at a
     specified slant range along a beam at a specified elevation angle,
@@ -39,21 +41,15 @@ def compute_radar_beam_height(
     `constants.EFFECTIVE_EARTH_RADIUS_FACTOR`).
 
     Args:
-        slant_range (float): Slant range (meters) along the radar beam.
-        elevation_angle (float): Radar beam elevation angle (degrees)
+        slant_range (float | numpy.ndarray): Slant range (meters) along the radar beam.
+        elevation_angle (float | numpy.ndarray): Radar beam elevation angle (degrees)
             above local horizontal.
-        station_height (float): Radar antenna height (meters).
+        station_height (float | numpy.ndarray): Radar antenna height (meters).
 
     Returns:
-        float: The beam height (meters), in the same vertical reference as
-        `station_height`.
+        float | numpy.ndarray: The beam height (meters), in the same vertical reference
+            as `station_height`.
     """
-    # as floats, since integers can overflow when compiled
-    slant_range, elevation_angle, station_height = (
-        slant_range * 1.0,
-        elevation_angle * 1.0,
-        station_height * 1.0,
-    )
     effective_radius = (
         constants.EFFECTIVE_EARTH_RADIUS_FACTOR * constants.EARTH_MEAN_RADIUS
     )
@@ -69,10 +65,12 @@ def compute_radar_beam_height(
     )
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_radar_ground_range(
-    slant_range: float, elevation_angle: float, station_height: float = 0
-) -> float:
+    slant_range: float | np.ndarray,
+    elevation_angle: float | np.ndarray,
+    station_height: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Fast computation of the ground (surface) range to the point reached by
     a specified slant range along a radar beam at a specified elevation
@@ -80,21 +78,15 @@ def compute_radar_ground_range(
     approximation.
 
     Args:
-        slant_range (float): Slant range (meters) along the radar beam.
-        elevation_angle (float): Radar beam elevation angle (degrees)
+        slant_range (float | numpy.ndarray): Slant range (meters) along the radar beam.
+        elevation_angle (float | numpy.ndarray): Radar beam elevation angle (degrees)
             above local horizontal.
-        station_height (float): Radar antenna height (meters).
+        station_height (float | numpy.ndarray): Radar antenna height (meters).
 
     Returns:
-        float: The ground range (meters), measured along the Earth's
-        surface from the station, to the point reached by `slant_range`.
+        float | numpy.ndarray: The ground range (meters), measured along the Earth's
+            surface from the station, to the point reached by `slant_range`.
     """
-    # as floats, since integers can overflow when compiled
-    slant_range, elevation_angle, station_height = (
-        slant_range * 1.0,
-        elevation_angle * 1.0,
-        station_height * 1.0,
-    )
     effective_radius = (
         constants.EFFECTIVE_EARTH_RADIUS_FACTOR * constants.EARTH_MEAN_RADIUS
     )
@@ -102,14 +94,16 @@ def compute_radar_ground_range(
     height = compute_radar_beam_height(slant_range, elevation_angle, station_height)
     sin_arg = slant_range * np.cos(theta) / (effective_radius + height - station_height)
     # guard against floating-point overshoot past 1 (mathematically sin_arg <= 1)
-    sin_arg = min(sin_arg, 1.0)
+    sin_arg = np.minimum(sin_arg, 1.0)
     return effective_radius * np.arcsin(sin_arg)
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_radar_slant_range(
-    elevation_angle: float, target_height: float, station_height: float = 0
-) -> float:
+    elevation_angle: float | np.ndarray,
+    target_height: float | np.ndarray,
+    station_height: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Fast computation of the slant range at which a radar beam at a
     specified elevation angle reaches a specified target height, using the
@@ -117,29 +111,22 @@ def compute_radar_slant_range(
     is the inverse of `compute_radar_beam_height`.
 
     Args:
-        elevation_angle (float): Radar beam elevation angle (degrees)
+        elevation_angle (float | numpy.ndarray): Radar beam elevation angle (degrees)
             above local horizontal.
-        target_height (float): Target height (meters), in the same vertical
-            reference as `station_height`.
-        station_height (float): Radar antenna height (meters).
+        target_height (float | numpy.ndarray): Target height (meters), in the same
+            vertical reference as `station_height`.
+        station_height (float | numpy.ndarray): Radar antenna height (meters).
 
     Returns:
-        float: The slant range (meters) at which the beam reaches
-        `target_height`, or `numpy.nan` if there is no real, non-negative
-        solution. A beam departing at or above local horizontal
-        (`elevation_angle >= 0`) only climbs with increasing range under
-        this model, so `target_height < station_height` always yields
-        `numpy.nan`; `target_height == station_height` yields `0`. A beam
-        departing below local horizontal (`elevation_angle < 0`) first
-        descends and then climbs, so it can cross a height twice; this
-        returns the farther (climbing) crossing.
+        float | numpy.ndarray: The slant range (meters) at which the beam reaches
+            `target_height`, or `numpy.nan` if there is no real, non-negative solution.
+            A beam departing at or above local horizontal (`elevation_angle >= 0`) only
+            climbs with increasing range under this model, so `target_height <
+            station_height` always yields `numpy.nan`; `target_height == station_height`
+            yields `0`. A beam departing below local horizontal (`elevation_angle < 0`)
+            first descends and then climbs, so it can cross a height twice; this returns
+            the farther (climbing) crossing.
     """
-    # as floats, since integers can overflow when compiled
-    elevation_angle, target_height, station_height = (
-        elevation_angle * 1.0,
-        target_height * 1.0,
-        station_height * 1.0,
-    )
     effective_radius = (
         constants.EFFECTIVE_EARTH_RADIUS_FACTOR * constants.EARTH_MEAN_RADIUS
     )
@@ -147,16 +134,19 @@ def compute_radar_slant_range(
     discriminant = (target_height - station_height + effective_radius) ** 2 - (
         effective_radius * np.cos(theta)
     ) ** 2
-    if discriminant < 0:
-        return np.nan
-    slant_range = -effective_radius * np.sin(theta) + np.sqrt(discriminant)
-    if slant_range < -1e-6:
-        # a mathematically real but non-physical (negative range) root,
-        # which can arise for target_height < station_height
-        return np.nan
-    # clamp away floating-point noise (e.g. near elevation_angle = 90) that
-    # can otherwise leave an exact-zero solution slightly negative
-    return max(slant_range, 0.0)
+    slant_range = -effective_radius * np.sin(theta) + np.sqrt(
+        np.maximum(discriminant, 0.0)
+    )
+    # no solution for a negative discriminant, nor for a mathematically real
+    # but non-physical (negative range) root, which can arise for
+    # target_height < station_height; otherwise, clamp away floating-point
+    # noise (e.g. near elevation_angle = 90) that can otherwise leave an
+    # exact-zero solution slightly negative
+    return np.where(
+        (discriminant < 0) | (slant_range < -1e-6),
+        np.nan,
+        np.maximum(slant_range, 0.0),
+    )
 
 
 def compute_radar_ground_range_bounds(
@@ -257,13 +247,15 @@ def compute_radar_ground_range_bounds(
     return (inner_ground_range, outer_ground_range)
 
 
-@njit(cache=True)
+@broadcast_floats
 def compute_terrain_elevation_angle(
-    ground_distance: float,
-    terrain_elevation: float,
-    station_elevation: float = 0,
-    effective_earth_radius_factor: float = constants.EFFECTIVE_EARTH_RADIUS_FACTOR,
-) -> float:
+    ground_distance: float | np.ndarray,
+    terrain_elevation: float | np.ndarray,
+    station_elevation: float | np.ndarray = 0,
+    effective_earth_radius_factor: (
+        float | np.ndarray
+    ) = constants.EFFECTIVE_EARTH_RADIUS_FACTOR,
+) -> float | np.ndarray:
     """
     Fast computation of the curvature-corrected elevation angle, as seen
     from a ground-based station, to a terrain point at a specified ground
@@ -278,27 +270,21 @@ def compute_terrain_elevation_angle(
     distance and elevation, not by a slant range and elevation angle.
 
     Args:
-        ground_distance (float): Ground (surface) distance (meters) to
+        ground_distance (float | numpy.ndarray): Ground (surface) distance (meters) to
             the terrain point.
-        terrain_elevation (float): Elevation (meters) of the terrain point,
-            in the same vertical reference as `station_elevation`.
-        station_elevation (float): Elevation (meters) of the station
+        terrain_elevation (float | numpy.ndarray): Elevation (meters) of the terrain
+            point, in the same vertical reference as `station_elevation`.
+        station_elevation (float | numpy.ndarray): Elevation (meters) of the station
             (antenna).
-        effective_earth_radius_factor (float): The ratio of the effective
-            Earth radius to the mean Earth radius, accounting for refraction:
-            4/3 for radio waves in a standard atmosphere (the default), or 1
-            for straight lines of sight (without refraction).
+        effective_earth_radius_factor (float | numpy.ndarray): The ratio of the
+            effective Earth radius to the mean Earth radius, accounting for refraction:
+            4/3 for radio waves in a standard atmosphere (the default), or 1 for
+            straight lines of sight (without refraction).
 
     Returns:
-        float: The elevation angle (degrees) to the terrain point, as seen
-        from the station; positive above local horizontal, negative below.
+        float | numpy.ndarray: The elevation angle (degrees) to the terrain point, as
+            seen from the station; positive above local horizontal, negative below.
     """
-    # as floats, since integers can overflow when compiled
-    ground_distance, terrain_elevation, station_elevation = (
-        ground_distance * 1.0,
-        terrain_elevation * 1.0,
-        station_elevation * 1.0,
-    )
     effective_radius = effective_earth_radius_factor * constants.EARTH_MEAN_RADIUS
     curvature_drop = ground_distance**2 / (2 * effective_radius)
     return np.degrees(
