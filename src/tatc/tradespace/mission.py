@@ -25,14 +25,16 @@ import pandas as pd
 from ..schemas import Satellite
 from .cache import get_satellite_key
 from .criteria import Requirement
-from .events import Launch, PlannedPlane, Production
+from .events import Launch, PlannedPlane, Production, count_launches
 from .memory import Forgetful
 from .references import _given_design
 
 if TYPE_CHECKING:
+    from .cashflows import Economics
     from .cost import CostEstimate, CostModel
     from .deployment import Deployment, DeploymentSchedule
     from .plans import Failures
+    from .processes import Paths
     from .space import Design
 
 
@@ -128,6 +130,26 @@ class Restoration(NamedTuple):
     or `"production"` (a satellite produced when needed)."""
 
 
+class Move(NamedTuple):
+    """
+    A satellite moved by a reconfiguration (see `Stage.reconfigure` and
+    `MissionHistory.moves`), or retired by it.
+    """
+
+    time: float
+    """float: The start of the move (years from the start of development)."""
+    plane: int
+    """int: The plane it left (its index)."""
+    position: int
+    """int: The position it left."""
+    to_plane: int | None
+    """int | None: The plane it moved to, or `None` if retired."""
+    to_position: int | None
+    """int | None: The position it moved to, or `None` if retired."""
+    arrival: float
+    """float: The time it arrived (its start, if retired)."""
+
+
 @dataclass
 class MissionHistory:
     """
@@ -156,6 +178,9 @@ class MissionHistory:
     """list[Restoration]: The restorations: their plane, position, the time
     of the failure and of the restoration, and the source (`"orbit"`,
     `"ground"`, or `"production"`)."""
+    moves: list[Move] = field(default_factory=list)
+    """list[Move]: The satellites moved by reconfigurations (see
+    `Stage.reconfigure`), and those retired by them."""
     weight: float = 1.0
     """float: The likelihood ratio of the history, drawn from stressed
     failures (see `Deployment.simulate_many`), or 1."""
@@ -207,6 +232,9 @@ class MissionHistory:
         for launch in self.launches:
             if launch.purpose == "deployment":
                 launched[launch.plane] += launch.satellites
+        for move in self.moves:  # (satellites moved into their planes)
+            if move.to_plane is not None:
+                launched[move.to_plane] += 1
         stage_of = {
             plane: index
             for index, stage in enumerate(self.deployment.stages)
@@ -221,7 +249,8 @@ class MissionHistory:
             if launched[plane] < satellites + spares:
                 return math.inf
         return max(
-            launch.time for launch in self.launches if launch.purpose == "deployment"
+            [launch.time for launch in self.launches if launch.purpose == "deployment"]
+            + [move.arrival for move in self.moves if move.to_plane is not None]
         )
 
     def in_orbit(self) -> list[tuple[float, float, int]]:
@@ -311,11 +340,13 @@ class MissionHistory:
             )
             for launch in self.launches
             if launch.purpose == "deployment"
+        ) - sum(  # (satellites retired by reconfigurations)
+            self.end - move.time for move in self.moves if move.to_plane is None
         )
         delays = [r.restored - r.failed for r in self.restorations]
         metrics = {
             "failures": float(len(self.failures)),
-            "launch failures": float(sum(launch.failed for launch in self.launches)),
+            "launch failures": float(count_launches(self.launches, failed=True)),
             "restorations": float(len(self.restorations)),
             "spares used": float(
                 sum(r.source != "production" for r in self.restorations)
@@ -358,6 +389,31 @@ class Decision:
     _measure: Callable[[], dict[str, float]] | None = field(
         default=None, repr=False, compare=False
     )
+    scenario: int | None = None
+    """int | None: The scenario of the uncertain processes that the mission
+    follows (see `value`), or `None` for the only one."""
+
+    def value(self, paths: Paths) -> float:
+        """
+        Gets the value of an uncertain process (see `Paths`, such as a
+        value of the design drawn by `Uncertain.process`) at the decision,
+        in the scenario of the mission: known by then, as a rule of a stage
+        may read it (see `Threshold`)::
+
+            Stage([1], DECISIONS, lambda decision: decision.value(design.demand) > capacity)
+
+        Args:
+            paths (Paths): The sample paths of the process.
+
+        Returns:
+            float: the value
+
+        Raises:
+            ValueError: if the paths have several scenarios and the mission
+                follows none (see `Deployment.simulate` and
+                `Deployment.planned_scenarios`).
+        """
+        return paths.at(self.since_launch, paths.scenario(self.scenario))
 
     @property
     def since_launch(self) -> float:
@@ -772,6 +828,11 @@ class Mission:
     sizing: Mapping[str, float] | None = None
     """Mapping[str, float] | None: The columns of the sizing of its
     satellites (see `MissionPlan.sizing`), if sized."""
+    economics: Economics | None = None
+    """Economics | None: The costs and income of the mission (see
+    `Economics` and `MissionPlan.income`), whose cash flows its evaluation
+    records if it has income (or follows several scenarios of uncertain
+    processes), or `None`."""
 
     @property
     def capability(self) -> Capability:
@@ -840,6 +901,9 @@ class Mission:
         `estimate` and `CostEstimate.metrics`) and, with requirements (or
         none, `()`), the summary of its phases (see `summarize_phases`).
         """
+        economics = self.economics
+        if economics is not None and economics.scenario_count(self.deployment) > 1:
+            return self._record_scenarios(economics)
         planned = self.deployment.planned()
         record = {"deployed": planned.deployed}
         if self.deployment.stages:
@@ -850,10 +914,29 @@ class Mission:
             # pylint: disable-next=protected-access
             record.update(self.failures._summarize(self))
             return record
-        if self.cost_model is not None:
+        if economics is not None and economics.income:
+            record.update(economics.estimate(self.deployment, self.growth).metrics())
+        elif self.cost_model is not None:
             record.update(self.estimate().metrics())
         if self.requirements is not None:
             record.update(
                 summarize_phases(self.phases(), requirements=self.requirements)
             )
+        return record
+
+    def _record_scenarios(self, economics: Economics) -> dict[str, float]:
+        """
+        Gets the metrics of a mission in several scenarios of the uncertain
+        processes that its stages or income read: the summary of its cash
+        flows over the scenarios (see `Economics.scenarios` and
+        `summarize_scenarios`), with the columns of its sizing.
+        """
+        if self.failures is not None or self.requirements is not None:
+            raise ValueError(
+                "the failures and phases of a mission in several scenarios of "
+                + "uncertain processes are not summarized: evaluate its cash "
+                + "flows (see Economics.scenarios), or a scenario at a time"
+            )
+        record = dict(self.sizing or {})
+        record.update(economics.summary(self.deployment, self.growth))
         return record

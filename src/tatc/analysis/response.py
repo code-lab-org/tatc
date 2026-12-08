@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from typing import Literal
 
 import geopandas as gpd
 import numpy as np
@@ -24,11 +25,21 @@ import pandas as pd
 
 from ..utils.geometry import _hash_geometries
 from .check import _check_time_window, _get_observation_times
+from .commanding import compute_command_times
 from .coverage_metrics import _get_targets
+from .latency_sampling import _find_downlinks
 
-RESPONSE_COLUMNS = ("first_look", "response", "looks", "delivered", "delivery")
+RESPONSE_COLUMNS = (
+    "commanded",
+    "first_look",
+    "response",
+    "looks",
+    "delivered",
+    "delivery",
+)
 """tuple[str, ...]: The columns that `compute_event_responses` adds to events
-(`delivered` and `delivery` only for observations with downlinks)."""
+(`commanded` only with uplinks, and `delivered` and `delivery` only for
+observations with downlinks)."""
 
 
 def _get_times(values: pd.Series) -> pd.Series:
@@ -39,11 +50,15 @@ def _get_times(values: pd.Series) -> pd.Series:
     return pd.to_datetime(values, utc=True)
 
 
-def compute_event_responses(
+def compute_event_responses(  # pylint: disable=too-many-locals,too-many-arguments
     observations: pd.DataFrame,
     events: gpd.GeoDataFrame,
     *,
     time_column: str | None = None,
+    uplinks: pd.DataFrame | None = None,
+    command_delay: timedelta = timedelta(0),
+    downlinks: pd.DataFrame | None = None,
+    during_contact: Literal["next", "end", "immediate"] = "end",
 ) -> gpd.GeoDataFrame:
     """
     Computes the response of observations to events: for each event (a place,
@@ -54,14 +69,31 @@ def compute_event_responses(
     time, if given (after which its observations do not count, as for an
     event that has ended). With the downlinks of the observations (their
     `downlinked` times, see `compute_latencies`, `compute_data_flow`, and
-    `evaluate_architecture`), it also gives the earliest delivery of the data
-    of those observations (`delivered`, which may come from a later look than
-    the first) and the time from the onset to then (`delivery`).
+    `evaluate_architecture`, or the `downlinks` themselves), it also gives
+    the earliest delivery of the data of those observations (`delivered`,
+    which may come from a later look than the first) and the time from the
+    onset to then (`delivery`).
+
+    With `uplinks` (the contacts of the satellites with ground stations or
+    relays, see `collect_downlinks` and `collect_relay_contacts`), the
+    satellites observe an event only once commanded: each receives a
+    command for the event at its first uplink contact at or after the onset
+    (plus a `command_delay`, such as to plan it, see
+    `compute_command_times`), and an observation by a satellite counts from
+    then, taken at its time or, if it is in progress when the command is
+    received (before its `end`), at once. The earliest command of the
+    satellites that observe an event's place is its `commanded` time. The
+    observations of other platforms (without a satellite, such as fixed
+    radars) need no command. Commanded observations may be taken later than
+    observed, so their deliveries follow from the `downlinks` (with
+    `during_contact`, see `compute_latencies`) rather than their
+    `downlinked` times.
 
     Args:
         observations (pandas.DataFrame): The observations, with the
             `target_hash` and time (`time_column`) of each, and optionally
-            their `downlinked` times.
+            their `downlinked` times (or, with uplinks or downlinks, their
+            `satellite` and `end`).
         events (geopandas.GeoDataFrame): The events: the place of each (its
             geometry, identified by its hash as observations identify their
             targets, so that observations of the same places are those of the
@@ -71,7 +103,18 @@ def compute_event_responses(
         time_column (str | None): The column of the times of the
             observations, or `None` (default) for the first of `epoch`,
             `time`, or `closest_time`, or else the midpoint of `start` and
-            `end`.
+            `end` (such as `"start"` for commanded observations taken as soon
+            as their targets are in view).
+        uplinks (pandas.DataFrame | None): The uplink contacts of the
+            satellites, by which they are commanded, or `None` for
+            observations that need no command.
+        command_delay (datetime.timedelta): The time from an event's onset
+            to when its command may be sent.
+        downlinks (pandas.DataFrame | None): The downlink contacts of the
+            satellites (see `collect_downlinks`), for the deliveries of the
+            observations, or `None` for their `downlinked` times, if any.
+        during_contact (str): How observations made during a downlink
+            contact are downlinked (see `compute_latencies`).
 
     Returns:
         geopandas.GeoDataFrame: the events, with the columns of their
@@ -79,31 +122,56 @@ def compute_event_responses(
             events without observations
 
     Raises:
-        ValueError: If the events have no `onset` column, or an onset is
-            missing.
+        ValueError: If the events have no `onset` column, an onset is
+            missing, or commanded observations have `downlinked` times but
+            no downlinks are given.
     """
     if "onset" not in events.columns:
         raise ValueError("events require an onset column")
     onset = _get_times(events["onset"])
     if onset.isna().any():
         raise ValueError("every event requires an onset")
+    if uplinks is not None and downlinks is None and "downlinked" in observations:
+        raise ValueError(
+            "commanded observations may be taken later than observed: give the "
+            + "downlinks for their deliveries, rather than their downlinked times"
+        )
     expires = (
         _get_times(events["expires"])
         if "expires" in events.columns
         else pd.Series(pd.NaT, index=events.index, dtype="datetime64[ns, UTC]")
     )
-    delivered = "downlinked" in observations.columns
+    times = _get_observation_times(observations, time_column)
+    platforms = uplinks is not None or downlinks is not None
+    satellites = (
+        observations["satellite"].to_numpy(dtype=object)
+        if "satellite" in observations.columns
+        else np.full(len(observations), None, dtype=object)
+    )
     looks = pd.DataFrame(
         {
             "target_hash": observations["target_hash"].to_numpy(),
-            "time": _get_observation_times(observations, time_column).array,
+            "time": times.array,
+            **(
+                {
+                    "satellite": satellites,
+                    "end": (
+                        _get_times(observations["end"]).array
+                        if "end" in observations.columns
+                        else times.array
+                    ),
+                }
+                if platforms
+                else {}
+            ),
             **(
                 {"downlinked": _get_times(observations["downlinked"]).array}
-                if delivered
+                if "downlinked" in observations.columns and downlinks is None
                 else {}
             ),
         }
     )
+    delivered = "downlinked" in looks.columns or downlinks is not None
     places = pd.DataFrame(
         {
             "event": np.arange(len(events)),
@@ -113,28 +181,97 @@ def compute_event_responses(
         }
     )
     matched = places.merge(looks, on="target_hash")
+    if uplinks is not None:
+        matched = _commanded(matched, uplinks, command_delay)
     matched = matched[
         (matched["time"] >= matched["onset"])
         & (matched["expires"].isna() | (matched["time"] <= matched["expires"]))
     ]
+    if downlinks is not None:
+        matched = matched.assign(
+            downlinked=_find_downlinks(
+                pd.DataFrame(
+                    {
+                        "satellite": matched["satellite"].to_numpy(dtype=object),
+                        "epoch": matched["time"].array,
+                        # (a commanded observation is taken at an instant)
+                        "end": (
+                            matched["time"]
+                            if uplinks is not None
+                            else matched[["time", "end"]].max(axis=1)
+                        ).array,
+                    }
+                ),
+                downlinks,
+                during_contact,
+            )["downlinked"].to_numpy()
+        )
     grouped = matched.groupby("event")
     # times in nanoseconds, whatever the units of the inputs
     first = grouped["time"].min().reindex(places["event"]).dt.as_unit("ns")
     counts = grouped.size().reindex(places["event"], fill_value=0)
     onsets = places["onset"].dt.as_unit("ns").array
-    columns = {
-        "first_look": first.array,
-        "response": first.array - onsets,
-        "looks": counts.to_numpy().astype(int),
-    }
+    columns = {}
+    if uplinks is not None:
+        commanded = grouped["commanded"].min().reindex(places["event"]).dt.as_unit("ns")
+        columns["commanded"] = commanded.array
+    columns.update(
+        {
+            "first_look": first.array,
+            "response": first.array - onsets,
+            "looks": counts.to_numpy().astype(int),
+        }
+    )
     if delivered:
-        earliest = grouped["downlinked"].min().reindex(places["event"]).dt.as_unit("ns")
+        earliest = (
+            pd.to_datetime(grouped["downlinked"].min(), utc=True)
+            .reindex(places["event"])
+            .dt.as_unit("ns")
+        )
         columns["delivered"] = earliest.array
         columns["delivery"] = earliest.array - onsets
     result = events.copy()
     for name, values in columns.items():
         result[name] = pd.Series(values, index=events.index)
     return result
+
+
+def _commanded(
+    matched: pd.DataFrame, uplinks: pd.DataFrame, delay: timedelta
+) -> pd.DataFrame:
+    """
+    Gets the observations of events that their satellites make once
+    commanded (see `compute_event_responses`): each satellite's command for
+    an event (`commanded`), and the time of each observation that ends no
+    sooner (its time, or the command's, if later). Observations of other
+    platforms need no command.
+    """
+    pairs = matched[["event", "satellite", "onset"]].drop_duplicates(
+        ["event", "satellite"]
+    )
+    tasked = pairs["satellite"].notna().to_numpy()
+    pairs = pairs.assign(
+        commanded=pd.Series(pd.NaT, index=pairs.index, dtype="datetime64[ns, UTC]")
+    )
+    received = compute_command_times(
+        pairs["satellite"].to_numpy()[tasked],
+        pairs["onset"][tasked],
+        uplinks,
+        delay=delay,
+    )
+    pairs.loc[tasked, "commanded"] = received.to_numpy()
+    matched = matched.merge(
+        pairs[["event", "satellite", "commanded"]],
+        on=["event", "satellite"],
+        how="left",
+    )
+    untasked = matched["satellite"].isna()
+    ends = matched["end"].fillna(matched["time"])
+    kept = untasked | (matched["commanded"].notna() & (ends >= matched["commanded"]))
+    matched = matched[kept.to_numpy()].copy()
+    later = matched["commanded"].notna() & (matched["commanded"] > matched["time"])
+    matched.loc[later, "time"] = matched.loc[later, "commanded"]
+    return matched
 
 
 def _get_waits(

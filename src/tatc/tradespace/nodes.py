@@ -366,6 +366,52 @@ class Uncertain(Node):
         return cls(lambda rng: int(rng.integers(2**31)), None, "seed()")
 
     @classmethod
+    def process(
+        cls,
+        process: Any,
+        years: float | None = None,
+        step: float | None = None,
+        *,
+        paths: int = 1,
+        times: Sequence[float] | None = None,
+    ) -> Uncertain:
+        """
+        Uncertain sample paths of a process in time (see
+        `tatc.tradespace.processes`): `paths` scenarios of its values every
+        `step` years to `years` (or at `times`, from 0), years from the
+        beginning of a mission, drawn from a seed of the replicate (see
+        `Paths`, whose values are drawn when first read, and once in each
+        process for the designs that share them). With common random
+        numbers, every design draws the same paths in the same replicate.
+        Its nominal value is `None`.
+
+        Args:
+            process (Process): The process (such as a
+                `GeometricBrownianMotion`).
+            years (float | None): The duration of the paths.
+            step (float | None): The step of their grid.
+            paths (int): The number of paths (scenarios).
+            times (Sequence[float] | None): The times of their grid, instead
+                of the years and step.
+        """
+        # pylint: disable-next=import-outside-toplevel
+        from .processes import Paths, get_times
+
+        grid = get_times(years, step, times)
+        if paths < 1:
+            raise ValueError("an uncertain process needs at least one path")
+        label = (
+            f"process({process!r}, {len(grid)} times to {grid[-1]:g}, paths={paths})"
+        )
+        return cls(
+            # (seeded as by `seed`, so that a process replaces a seed of paths drawn
+            # by a study's own code with the same draws)
+            lambda rng: Paths(process, grid, paths, int(rng.integers(2**31))),
+            None,
+            label,
+        )
+
+    @classmethod
     def choice(
         cls, options: Sequence, p: Sequence[float] | None = None, nominal: Any = None
     ) -> Uncertain:

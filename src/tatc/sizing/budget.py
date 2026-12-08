@@ -125,6 +125,42 @@ def compute_propellant_mass(
     return dry_mass * math.expm1(ratio)
 
 
+def compute_transfer_delta_v(
+    altitude: float, other_altitude: float, inclination_change: float = 0.0
+) -> float:
+    """
+    Computes the velocity of a transfer between circular orbits, such as of
+    a satellite reconfigured from one shell of a constellation to another
+    (see `tatc.tradespace.Stage`): a Hohmann transfer between their
+    altitudes, and a change of inclination at the higher one (where it costs
+    least, `2 v sin(di / 2)` at its circular velocity `v`). A change of the
+    right ascension of the ascending node is left to the differential
+    precession of the orbits (by drift), which takes time but no velocity.
+    Add it to a budget's other maneuvers (see `SpacecraftSizing.other_delta_v`)
+    to size the propellant of a satellite that may be reconfigured.
+
+    Args:
+        altitude (float): The altitude (meters above the mean radius) of the
+            first orbit.
+        other_altitude (float): The altitude (meters) of the other orbit.
+        inclination_change (float): The change of inclination (degrees).
+
+    Returns:
+        float: The velocity (meters per second).
+
+    Raises:
+        ValueError: If an altitude is negative.
+    """
+    if altitude < 0 or other_altitude < 0:
+        raise ValueError("the altitudes must not be negative")
+    radius = EARTH_MEAN_RADIUS + altitude
+    other = EARTH_MEAN_RADIUS + other_altitude
+    transfer = float(compute_hohmann_delta_v(radius, other))
+    higher = math.sqrt(EARTH_MU / max(radius, other))
+    plane = 2 * higher * math.sin(math.radians(abs(inclination_change)) / 2)
+    return transfer + plane
+
+
 def _get_lowering_delta_v(radius: float, perigee_radius: float) -> float:
     """
     Gets the velocity of a burn that lowers the perigee of a circular orbit

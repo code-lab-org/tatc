@@ -11,6 +11,12 @@ from .architecture import (
     collect_platform_observations,
     evaluate_architecture,
 )
+from .capacity import (
+    SatelliteCapacity,
+    compute_beam_gain,
+    compute_coverage_solid_angle,
+    compute_satellite_capacity,
+)
 from .coincidence import (
     find_coincident_ground_track,
     find_coincident_observations,
@@ -48,6 +54,7 @@ from .latency_sampling import (
     compute_latencies,
     grid_latencies,
     reduce_latencies,
+    summarize_contacts,
 )
 from .link_sampling import (
     compute_link_rates,
@@ -91,6 +98,7 @@ from .sounding_targets import collect_sounding_observations
 from .space_sampling import (
     collect_space_observations,
 )
+from .commanding import compute_command_times
 from .response import (
     compute_event_responses,
     compute_response_statistics,
@@ -111,6 +119,10 @@ from .surface_track import (
 )
 
 __all__ = [
+    "SatelliteCapacity",
+    "compute_beam_gain",
+    "compute_coverage_solid_angle",
+    "compute_satellite_capacity",
     "DataFlowResult",
     "analyze_data_flow",
     "compute_data_flow",
@@ -161,6 +173,7 @@ __all__ = [
     "compute_radar_track",
     "compute_region_access_periods",
     "compute_revisit_statistics",
+    "compute_command_times",
     "compute_event_responses",
     "compute_response_statistics",
     "collect_imaging_opportunities",
@@ -177,6 +190,7 @@ __all__ = [
     "grid_latencies",
     "grid_observations",
     "reduce_latencies",
+    "summarize_contacts",
     "reduce_observations",
     "sample_field",
     "sample_profiles",

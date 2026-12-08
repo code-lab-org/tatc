@@ -27,7 +27,8 @@ from typing import Any
 
 from .attribution import Attribution, attribute_variance
 from .cache import SatelliteCache
-from .comparison import exceedance
+from .cashflows import CashFlows, Economics, Payment, Periods, Revenue, integrate
+from .comparison import exceedance, target_curves, value_of_flexibility
 from .confirmation import Confirmation, confirm
 from .constellations import (
     build_constellation,
@@ -43,14 +44,24 @@ from .constellations import (
 from .cost import (
     Component,
     CostModel,
+    GroundCost,
     LaunchCost,
     OperationsCost,
     SatelliteCost,
     Triangular,
+    lease_rate,
     risk_space,
 )
 from .criteria import Across, Criteria, Requirement
 from .deployment import DeploymentSchedule, Stage
+from .games import (
+    Game,
+    GameStatistic,
+    Payoffs,
+    deviation_loss,
+    risk_dominance,
+    strategic_outcomes,
+)
 from .failures import (
     BathtubLifetime,
     ExponentialLifetime,
@@ -60,6 +71,14 @@ from .failures import (
     WeibullLifetime,
     _renamed,
     policy_space,
+)
+from .staging import (
+    PassageDiscounts,
+    StagedPath,
+    ThresholdStaging,
+    expected_discounts,
+    optimal_path,
+    threshold_stages,
 )
 from .nodes import (
     Categorical,
@@ -74,7 +93,16 @@ from .nodes import (
 )
 from .observations import ObservationStudy, Observations, Targets
 from .optimization import Search, optimize_optuna, optimize_pymoo
+from .processes import (
+    GeometricBrownianMotion,
+    LogisticGrowth,
+    OrnsteinUhlenbeck,
+    Paths,
+    PoissonProcess,
+    Threshold,
+)
 from .pareto import hypervolume, hypervolume_progress, pareto_front, pareto_ranks
+from .histories import summarize_scenarios
 from .plans import Failures, MissionPlan
 from .plotting import (
     COLORS,
@@ -90,6 +118,7 @@ from .plotting import (
 )
 from .references import configure, value_of
 from .refinement import Refinement, refine
+from .relationships import CostRelationship, escalate
 from .scenarios import robustness
 from .screening import Screening, screen
 from .sensitivity import main_effects, sensitivity
@@ -135,36 +164,61 @@ __all__ = [
     "walker_space",
     # studies
     "BathtubLifetime",
+    "CashFlows",
     "Component",
     "CostModel",
     "DeploymentSchedule",
+    "Economics",
     "ExponentialLifetime",
     "FailureModel",
     "Failures",
+    "GeometricBrownianMotion",
     "LaunchCost",
+    "LogisticGrowth",
     "MissionPlan",
     "ObservationStudy",
     "Observations",
     "OperationsCost",
+    "GroundCost",
+    "CostRelationship",
+    "OrnsteinUhlenbeck",
+    "Paths",
+    "Payment",
+    "Periods",
     "PiecewiseLifetime",
+    "PoissonProcess",
     "RestorationPolicy",
     "ResultStore",
+    "Revenue",
     "SatelliteCache",
     "SatelliteCost",
+    "PassageDiscounts",
     "Stage",
+    "StagedPath",
     "Study",
     "Targets",
+    "Threshold",
+    "ThresholdStaging",
     "Triangular",
     "WeibullLifetime",
+    "expected_discounts",
+    "integrate",
+    "optimal_path",
     "risk_space",
+    "lease_rate",
+    "escalate",
+    "threshold_stages",
     # criteria and summaries
     "Across",
     "Criteria",
     "ExponentialUtility",
+    "Game",
+    "GameStatistic",
     "LinearUtility",
     "Maximum",
     "Mean",
     "Minimum",
+    "Payoffs",
     "PiecewiseUtility",
     "Probability",
     "Quantile",
@@ -172,6 +226,7 @@ __all__ = [
     "StandardDeviation",
     "Statistic",
     "Utility",
+    "deviation_loss",
     "exceedance",
     "hypervolume",
     "hypervolume_progress",
@@ -179,9 +234,14 @@ __all__ = [
     "pareto_front",
     "pareto_probability",
     "pareto_ranks",
+    "risk_dominance",
     "robustness",
     "sensitivity",
+    "strategic_outcomes",
     "summarize",
+    "summarize_scenarios",
+    "target_curves",
+    "value_of_flexibility",
     # refinement and searches
     "Attribution",
     "Confirmation",

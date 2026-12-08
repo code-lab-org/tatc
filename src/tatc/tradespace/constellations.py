@@ -379,7 +379,8 @@ def _soc_of(values: Any, altitude: float, epoch: datetime | None = None):
     return SOCConstellation(
         name="soc",
         orbit=CircularOrbit(**orbit, **({} if epoch is None else {"epoch": epoch})),
-        swath_width=values.swath_width,
+        swath_width=getattr(values, "swath_width", None),
+        min_elevation_angle=getattr(values, "min_elevation_angle", None),
         packing_distance=values.packing_distance,
         polar=values.polar,
     )
@@ -410,7 +411,8 @@ def _soc_node(d: Scope) -> float:
 
 def soc_space(
     *,
-    swath_width: Any,
+    swath_width: Any = None,
+    min_elevation_angle: Any = None,
     inclination: Any = None,
     packing_distance: Any = 1.0,
     polar: Any = None,
@@ -422,10 +424,12 @@ def soc_space(
     """
     Gets a fragment of a design space of streets-of-coverage constellations
     (see `tatc.schemas.SOCConstellation`): the fewest satellites whose
-    footprints (of a swath width, in meters) cover the Earth continuously at
+    footprints (of a swath width, in meters, or of a minimum elevation angle,
+    in degrees, such as of the user terminals of a communications
+    constellation) cover the Earth continuously at
     an inclination (degrees), in a Walker delta pattern for inclined orbits
     or the polar pattern for near-polar ones (`polar`, by default chosen by
-    the inclination), with a margin of overlap (`packing_distance`, 1 for
+    the inclination and footprints), with a margin of overlap (`packing_distance`, 1 for
     none). Each is a node of a design space (such as a design variable, or a
     value derived from the instrument, as the swath width of the sensor of a
     design) or a value.
@@ -446,7 +450,10 @@ def soc_space(
     them.
 
     Args:
-        swath_width (Any): The swath width (meters) of the footprints.
+        swath_width (Any): The swath width (meters) of the footprints, or
+            `None` for that of the minimum elevation angle.
+        min_elevation_angle (Any): The minimum elevation angle (degrees) of
+            the footprints, instead of the swath width.
         inclination (Any): The inclination, by default a variable from 30 to
             90 degrees in steps of 15.
         packing_distance (Any): The relative distance between footprints
@@ -454,7 +461,7 @@ def soc_space(
             orbits), in (0, 1]: less than 1 for a margin of overlap.
         polar (Any): `True` for the polar pattern, `False` for the Walker
             delta pattern, or `None` for the polar pattern of near-polar
-            orbits.
+            orbits whose footprints can cover its seam.
         altitude (Any): The altitude, or `None` for that of the design space
             outside the fragment.
         phase_fraction (Any): The phase of the lead satellite, as a fraction
@@ -468,11 +475,22 @@ def soc_space(
 
     Returns:
         DesignSpace: the fragment
+
+    Raises:
+        ValueError: if neither or both of the swath width and minimum
+            elevation angle are given.
     """
+    if (swath_width is None) == (min_elevation_angle is None):
+        raise ValueError("give either swath_width or min_elevation_angle")
+    footprint = (
+        {"swath_width": swath_width}
+        if swath_width is not None
+        else {"min_elevation_angle": min_elevation_angle}
+    )
     children = {
         "pattern": Fixed(SOC),
         "inclination": _node(inclination, Real(30, 90, step=15)),
-        "swath_width": swath_width,
+        **footprint,
         "packing_distance": packing_distance,
         "polar": polar,
         "phase_fraction": phase_fraction,

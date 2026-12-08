@@ -339,7 +339,11 @@ class TestStages(unittest.TestCase):
             with self.subTest(stages=stages):
                 with self.assertRaises(ValueError):
                     SCHEDULE.plan(_layout(), stages=stages)
-        for arguments in (([],), ([1, 1],), ([-1],), (1, -1.0), (1, [])):
+        # (a stage without planes is a decision alone, unless it reconfigures)
+        self.assertEqual(Stage([]).planes, ())
+        with self.assertRaises(ValueError):
+            Stage([], reconfigure=[0])
+        for arguments in (([1, 1],), ([-1],), (1, -1.0), (1, [])):
             with self.subTest(arguments=arguments):
                 with self.assertRaises(ValueError):
                     Stage(*arguments)

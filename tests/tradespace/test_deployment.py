@@ -19,6 +19,8 @@ from tatc.tradespace import (
     ExponentialLifetime,
     FailureModel,
     Infeasible,
+    LaunchCost,
+    OperationsCost,
     Real,
     Requirement,
     RestorationPolicy,
@@ -89,6 +91,214 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(deployment.deployed, 3.5)
         larger = schedule.plan(_walker(3, 6))
         self.assertGreater(larger.deployed, deployment.deployed)
+
+    def test_lots(self):
+        """Planes produced as lots are each produced over the lot's years, just
+        before their launches, overlapping as on parallel lines; their
+        replacements, restorations, and stages too."""
+        schedule = DeploymentSchedule(
+            years=4,
+            design_life=2.5,
+            development_years=2,
+            lot_years=1,
+            launch_interval=1 / 12,
+        )
+        deployment = schedule.plan(_walker(3, 4))
+        first = [l.time for l in deployment.launches if l.generation == 0]
+        np.testing.assert_allclose(first, [3, 3 + 1 / 12, 3 + 2 / 12])
+        lots = [b for b in deployment.production if b.purpose == "deployment"]
+        np.testing.assert_allclose([b.end for b in lots], first)
+        np.testing.assert_allclose([b.end - b.begin for b in lots], [1, 1, 1])
+        self.assertLess(lots[1].begin, lots[0].end)  # (they overlap)
+        replacements = [b for b in deployment.production if b.purpose == "replacement"]
+        self.assertEqual(len(replacements), 3)
+        np.testing.assert_allclose([b.end - b.begin for b in replacements], 1)
+        # a staged plane decided at 1.5 years after the first launch
+        staged = schedule.plan(_walker(3, 4), stages=[Stage([2], 1.5)])
+        history = staged.planned()
+        lot = [b for b in history.production if b.purpose == "deployment"][-1]
+        launch = min(l.time for l in history.launches if l.plane == 2)
+        # ready a lot after the decision (5.5), launched after the replacements'
+        # slots then (at 5.5 and 5.58), and produced just in time
+        self.assertAlmostEqual(launch, 3 + 2.5 + 2 / 12)
+        self.assertAlmostEqual(lot.end, launch)
+        self.assertAlmostEqual(lot.end - lot.begin, 1)
+        # restorations are produced as lots after the failures
+        failing = schedule.plan(_walker(3, 4)).simulate(
+            FailureModel(life=ExponentialLifetime(1.0)), seed=1
+        )
+        restored = [b for b in failing.production if b.purpose == "restoration"]
+        self.assertGreater(len(restored), 0)
+        np.testing.assert_allclose([b.end - b.begin for b in restored], 1)
+        with self.assertRaises(ValueError):
+            DeploymentSchedule(production_rate=4, lot_years=1)
+        with self.assertRaises(ValueError):
+            DeploymentSchedule(lot_years=-1)
+
+    def test_shared_launches(self):
+        """Launches carry the satellites of several planes, filled in the
+        order the planes are ready, and fly once their satellites are ready;
+        priced and counted once."""
+        schedule = DeploymentSchedule(
+            years=5, launch_capacity=10, launch_interval=0.1, planes_per_launch=None
+        )
+        deployment = schedule.plan(_walker(4, 4))
+        carried = [
+            (l.time, l.plane, l.first, l.satellites) for l in deployment.launches
+        ]
+        self.assertEqual(
+            carried,
+            [(0, 0, 0, 4), (0, 1, 0, 4), (0, 2, 0, 2), (0.1, 2, 2, 2), (0.1, 3, 0, 4)],
+        )
+        vehicles = [l.vehicle for l in deployment.launches]
+        self.assertEqual(vehicles[:3], [vehicles[0]] * 3)
+        self.assertEqual(vehicles[3:], [vehicles[3]] * 2)
+        self.assertNotEqual(vehicles[0], vehicles[3])
+        model = CostModel(
+            SatelliteCost(), launch=LaunchCost(per_launch=50, per_satellite=1)
+        )
+        estimate = model.estimate(deployment)
+        self.assertEqual(estimate.launches, 2)
+        self.assertEqual(estimate.launch, 2 * 50 + 16)
+        # at most two planes a launch
+        pairs = dataclasses.replace(schedule, planes_per_launch=2).plan(_walker(4, 4))
+        self.assertEqual(
+            [(l.time, l.plane, l.satellites) for l in pairs.launches],
+            [(0, 0, 4), (0, 1, 4), (0.1, 2, 4), (0.1, 3, 4)],
+        )
+        # a launch waits for its last satellites
+        produced = dataclasses.replace(schedule, production_rate=8).plan(_walker(4, 4))
+        self.assertEqual(
+            [(l.time, l.plane, l.satellites) for l in produced.launches],
+            [(1.5, 0, 4), (1.5, 1, 4), (1.5, 2, 2), (2.0, 2, 2), (2.0, 3, 4)],
+        )
+        # launches of one plane each, as by default
+        alone = dataclasses.replace(schedule, planes_per_launch=1).plan(_walker(4, 4))
+        self.assertEqual(len(alone.launches), 4)
+        self.assertTrue(all(l.vehicle is None for l in alone.launches))
+        with self.assertRaises(ValueError):
+            DeploymentSchedule(planes_per_launch=0)
+
+    def test_stages_share_launches(self):
+        """Stages decided at the same time are deployed together, sharing
+        launches if the schedule shares them."""
+        schedule = DeploymentSchedule(
+            years=5, launch_capacity=8, planes_per_launch=None
+        )
+        stages = [Stage([1], 1.0), Stage([2], 1.0), Stage([3], 2.0)]
+        history = schedule.plan(_walker(4, 4), stages=stages).planned()
+        flown = sorted({(l.time, l.vehicle) for l in history.launches})
+        self.assertEqual([t for t, _ in flown], [0, 1, 2])
+        together = [l.plane for l in history.launches if l.time == 1]
+        self.assertEqual(sorted(together), [1, 2])
+        alone = dataclasses.replace(schedule, planes_per_launch=1)
+        separate = alone.plan(_walker(4, 4), stages=stages).planned()
+        self.assertEqual(len([l for l in separate.launches if l.time == 1]), 2)
+        self.assertTrue(all(l.vehicle is None for l in separate.launches))
+
+    def test_shared_replacements_and_failures(self):
+        """The satellites of a shared launch are replaced together, and a
+        shared launch fails for all its planes."""
+        schedule = DeploymentSchedule(
+            years=5, design_life=2, launch_capacity=10, planes_per_launch=None
+        )
+        deployment = schedule.plan(_walker(4, 4))
+        replacements = [l for l in deployment.launches if l.purpose == "replacement"]
+        # each launch replaced at 2 and 4, together
+        self.assertEqual(len({l.vehicle for l in replacements}), 4)
+        for vehicle in {l.vehicle for l in replacements}:
+            carried = [l for l in replacements if l.vehicle == vehicle]
+            self.assertEqual(len({l.time for l in carried}), 1)
+        first = {l.vehicle for l in deployment.launches if l.generation == 0}
+        self.assertFalse(first & {l.vehicle for l in replacements})
+        # (the same vehicles of one type, not mixing types)
+        mixed = schedule.plan({"a": _walker(1, 4), "b": _walker(1, 4)})
+        self.assertEqual(
+            len({(l.kind, l.vehicle) for l in mixed.launches if l.generation == 0}), 2
+        )
+        failures = FailureModel(launch=0.5)
+        failed_launches = 0
+        for seed in range(20):
+            history = deployment.simulate(failures, seed=seed)
+            by_vehicle = {}
+            for launch in history.launches:
+                if launch.vehicle is not None and launch.purpose != "restoration":
+                    by_vehicle.setdefault(launch.vehicle, set()).add(launch.failed)
+            self.assertTrue(all(len(states) == 1 for states in by_vehicle.values()))
+            failed = sum(True in states for states in by_vehicle.values())
+            self.assertGreaterEqual(history.metrics()["launch failures"], failed)
+            failed_launches += failed
+        self.assertGreater(failed_launches, 0)
+
+    def test_reconfiguration(self):
+        """A stage moves the satellites of planes into its own, producing and
+        launching only the positions they do not fill; the planes moved are
+        retired, and their planned replacements follow their satellites."""
+        schedule = DeploymentSchedule(years=5, design_life=2)
+        stage = Stage([1, 2], 1.0, reconfigure=0, transfer_years=0.25)
+        history = schedule.plan(_walker(3, 4), stages=[stage]).planned()
+        self.assertEqual(
+            [(m.plane, m.position, m.to_plane, m.to_position) for m in history.moves],
+            [(0, k, 1, k) for k in range(4)],
+        )
+        self.assertTrue(all(m.time == 1 and m.arrival == 1.25 for m in history.moves))
+        deployed = [l for l in history.launches if l.purpose == "deployment"]
+        self.assertEqual([(l.time, l.plane) for l in deployed], [(0, 0), (1, 2)])
+        self.assertEqual(history.deployed, 1.25)
+        # the replacements of plane 0 (at 2 and 4) replace its satellites in plane 1
+        self.assertEqual(history.operating[0, 0], [(0, 1)])
+        self.assertEqual(history.operating[1, 0], [(1.25, 2), (2, 4), (4, 5)])
+        self.assertEqual(history.operating[2, 0], [(1, 3), (3, 5)])
+        self.assertAlmostEqual(history.metrics()["availability"], 1.0 - 4 * 0.25 / 36)
+        model = CostModel(
+            SatelliteCost(first_unit=1),
+            operations=OperationsCost(per_move=2),
+        )
+        estimate = model.estimate(history)
+        self.assertEqual(estimate.operations, 4 * 2)
+        self.assertEqual(estimate.units, {None: 8 + 4 * 2 + 4})  # (and replacements)
+        # reconfiguring into fewer positions retires the others
+        shrink = Stage([1], 1.0, reconfigure=[0, 2])
+        smaller = schedule.plan(_walker(3, 4), stages=[shrink]).planned()
+        retired = [m for m in smaller.moves if m.to_plane is None]
+        self.assertEqual(
+            [(m.plane, m.position) for m in retired], [(2, k) for k in range(4)]
+        )
+        self.assertNotIn(
+            (2, 0), [k for k, v in smaller.operating.items() if v[-1][1] > 1]
+        )
+        self.assertLessEqual(smaller.metrics()["availability"], 1.0)
+        with self.assertRaises(ValueError):
+            Stage([1], 1.0, reconfigure=[1])
+        with self.assertRaises(ValueError):
+            schedule.plan(_walker(3, 4), stages=[Stage([1], 1.0, reconfigure=[5])])
+        with self.assertRaises(ValueError):
+            schedule.plan(
+                {"a": _walker(1, 4), "b": _walker(1, 4)},
+                stages=[Stage([1], 1.0, reconfigure=[0])],
+            )
+
+    def test_reconfiguration_keeps_lives(self):
+        """Moved satellites keep the lives they have left."""
+        failures = FailureModel(life=ExponentialLifetime(3.0))
+        policy = RestorationPolicy(restore=False)
+        schedule = DeploymentSchedule(years=6)
+        moved = schedule.plan(
+            _walker(2, 4),
+            policy=policy,
+            stages=[Stage([1], 1.0, reconfigure=0, transfer_years=0.25)],
+        )
+        kept = schedule.plan(_walker(2, 4), policy=policy, stages=[Stage([1], 1.0)])
+        for seed in range(5):
+            after = moved.simulate(failures, seed=seed)
+            before = kept.simulate(failures, seed=seed)
+            # the satellites of plane 0 fail at the same times in their new
+            # positions (in transfer, or after they arrive)
+            lives = sorted(
+                f.time for f in before.failures if f.plane == 0 and f.time > 1
+            )
+            arrived = sorted(f.time for f in after.failures if f.plane == 1)
+            self.assertEqual(lives, arrived)
 
     def test_launch_cadence(self):
         """Launches are at least an interval apart, a plane taking several,

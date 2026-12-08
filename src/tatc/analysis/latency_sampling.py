@@ -8,7 +8,8 @@ Methods to perform latency analysis.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Literal
+from collections.abc import Sequence
+from typing import Any, Literal
 
 import geopandas as gpd
 import numpy as np
@@ -279,6 +280,8 @@ def compute_latencies(
     observations: gpd.GeoDataFrame,
     downlinks: gpd.GeoDataFrame,
     during_contact: Literal["next", "end", "immediate"] = "end",
+    *,
+    keep: bool | Sequence[str] = False,
 ) -> gpd.GeoDataFrame:
     """
     Collect latencies between an observation and the first downlink opportunity.
@@ -310,12 +313,18 @@ def compute_latencies(
         downlinks (geopandas.GeoDataFrame): The data frame of downlink opportunities.
         during_contact (str): Downlink of observations that end during a
             downlink opportunity: `"end"` (default), `"next"`, or `"immediate"`.
+        keep (bool | Sequence[str]): Other columns of the observations to
+            keep (after the columns below), or `True` for every one (such
+            as the `start` and `end` of observations of regions, or columns
+            of a study's own); the observations' time (`epoch`, or `time`)
+            is the `observed` column.
 
     Returns:
         geopandas.GeoDataFrame: The data frame of collected latency results, sorted by the 'observed'
         column in ascending order. It includes the following columns, of
         those that the observations have (with every observation, `NaT`
-        latency without a matching downlink, as without any downlinks):
+        latency without a matching downlink, as without any downlinks), and
+        the columns kept:
 
         - 'target_hash' (str): Hash of the observation point (see
           `tatc.utils.geometry.hash_geometry`).
@@ -346,8 +355,10 @@ def compute_latencies(
         # (by default, those of satellites' observations of points)
         angles="platform_alt" in observations.columns or len(observations.columns) == 0,
     )
+    extra = _get_kept_columns(observations, keep, empty.columns)
     if observations.empty:
-        return empty
+        kept = observations[extra].iloc[:0].reset_index(drop=True)
+        return gpd.GeoDataFrame(pd.concat([empty, kept], axis=1), crs=empty.crs)
     obs = observations.copy()
     # the time of each observation, and its end (or its time, if none)
     obs["epoch"] = _get_observation_times(observations).dt.as_unit("ns").to_numpy()
@@ -366,7 +377,7 @@ def compute_latencies(
     columns = list(empty.columns)
     if "relay" in obs.columns:
         columns.insert(columns.index("ground_station") + 1, "relay")
-    obs = obs[[column for column in columns if column in obs]]
+    obs = obs[[column for column in columns if column in obs] + extra]
 
     # ensure the result is a GeoDataFrame with the observations' CRS
     obs = gpd.GeoDataFrame(
@@ -382,6 +393,125 @@ def compute_latencies(
     # sort observations by observed time
     obs = obs.sort_values(by="observed").reset_index(drop=True)
     return obs
+
+
+def _utc(time: Any) -> pd.Timestamp:
+    """Gets a time as a timezone-aware (UTC) timestamp (times without time
+    zones are UTC)."""
+    stamp = pd.Timestamp(time)
+    return stamp.tz_localize("UTC") if stamp.tz is None else stamp.tz_convert("UTC")
+
+
+def summarize_contacts(  # pylint: disable=too-many-locals
+    contacts: pd.DataFrame,
+    start: datetime,
+    end: datetime,
+    by: str | Sequence[str] | None = "ground_station",
+) -> pd.DataFrame:
+    """
+    Summarizes the contacts of satellites in a period (such as of
+    `collect_downlinks` or `collect_relay_contacts`), by group (such as of
+    each ground station, satellite, or pair of them), within the period:
+    their number and minutes, a day, the mean minutes of a contact, and the
+    longest time without a contact of the group (from the start of the
+    period to the first contact, between contacts, and from the last to the
+    end; contacts of a group may overlap, such as those of a satellite with
+    several stations). The minutes are those of every contact, as antennas
+    are used (or leased, see `tatc.tradespace.lease_rate`), whether or not
+    the contacts of a group overlap.
+
+    Args:
+        contacts (pandas.DataFrame): The contacts: the `start` and `end` of
+            each, and the columns of the groups.
+        start (datetime.datetime): The start of the period.
+        end (datetime.datetime): The end of the period.
+        by (str | Sequence[str] | None): The column (or columns) of the
+            groups, such as `"ground_station"`, `"satellite"`, or both, or
+            `None` for every contact together.
+
+    Returns:
+        pandas.DataFrame: a row per group with contacts in the period
+            (indexed by the groups, or one row without groups), and columns
+            `contacts`, `minutes`, `contacts_per_day`, `minutes_per_day`,
+            `mean_minutes`, and `longest_gap` (a `timedelta`)
+
+    Raises:
+        ValueError: if the period is empty, or the contacts lack a column.
+    """
+    begin, stop = _utc(start), _utc(end)
+    if stop <= begin:
+        raise ValueError("the period must end after its start")
+    keys = [] if by is None else [by] if isinstance(by, str) else list(by)
+    missing = [c for c in ["start", "end", *keys] if c not in contacts.columns]
+    if missing:
+        raise ValueError(f"the contacts have no columns {missing}")
+    frame = pd.DataFrame(
+        {
+            **{key: contacts[key].to_numpy() for key in keys},
+            "start": pd.to_datetime(contacts["start"], utc=True).clip(lower=begin),
+            "end": pd.to_datetime(contacts["end"], utc=True).clip(upper=stop),
+        }
+    )
+    frame = frame[frame["end"] > frame["start"]]
+    days = (stop - begin).total_seconds() / 86400
+    columns = [
+        "contacts",
+        "minutes",
+        "contacts_per_day",
+        "minutes_per_day",
+        "mean_minutes",
+        "longest_gap",
+    ]
+
+    def summary(group: pd.DataFrame) -> list[Any]:
+        group = group.sort_values("start")
+        minutes = (group["end"] - group["start"]).dt.total_seconds().sum() / 60
+        # the latest end of the contacts before each, from the start
+        reached = group["end"].cummax().shift(1).fillna(begin)
+        gaps = (group["start"] - reached).clip(lower=pd.Timedelta(0))
+        longest = max(gaps.max(), stop - group["end"].max())
+        count = len(group)
+        return [count, minutes, count / days, minutes / days, minutes / count, longest]
+
+    if not keys:
+        rows = [summary(frame)] if len(frame) else []
+        return pd.DataFrame(rows, columns=columns)
+    rows, index = [], []
+    for key, group in frame.groupby(keys if len(keys) > 1 else keys[0], sort=True):
+        index.append(key)
+        rows.append(summary(group))
+    names = (
+        pd.MultiIndex.from_tuples(index, names=keys)
+        if len(keys) > 1
+        else (pd.Index(index, name=keys[0]))
+    )
+    return pd.DataFrame(rows, index=names if rows else None, columns=columns)
+
+
+def _get_kept_columns(
+    observations: pd.DataFrame, keep: bool | Sequence[str], columns: Sequence[str]
+) -> list[str]:
+    """
+    Gets the other columns of observations to keep in their latencies (see
+    `compute_latencies`): those named, or every one if `keep` is `True`,
+    except those of the latencies and the observations' time.
+    """
+    reserved = {*columns, "relay", "epoch", "observed", "downlinked", "latency"}
+    if "epoch" not in observations.columns:
+        reserved.add("time")  # (the observations' time)
+    if keep is True:
+        return [c for c in observations.columns if c not in reserved]
+    if keep is False:
+        return []
+    if isinstance(keep, str):
+        keep = [keep]
+    missing = [c for c in keep if c not in observations.columns]
+    if missing:
+        raise ValueError(f"the observations have no columns {missing}")
+    clash = [c for c in keep if c in reserved]
+    if clash:
+        raise ValueError(f"the columns {clash} are those of the latencies")
+    return list(dict.fromkeys(keep))
 
 
 def _find_endpoint_downlinks(

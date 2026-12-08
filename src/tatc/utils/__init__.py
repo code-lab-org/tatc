@@ -63,6 +63,11 @@ from .link_budget import (
 )
 from .observation import (
     compute_along_track_field_of_view,
+    compute_coverage_area,
+    compute_earth_central_angle,
+    compute_min_altitude,
+    compute_nadir_angle,
+    compute_slant_range,
     compute_field_of_regard,
     compute_local_incidence_angle,
     compute_max_access_time,
@@ -145,6 +150,11 @@ __all__ = [
     "compute_orbit_decay",
     "compute_orbit_lifetime",
     "compute_along_track_field_of_view",
+    "compute_coverage_area",
+    "compute_earth_central_angle",
+    "compute_min_altitude",
+    "compute_nadir_angle",
+    "compute_slant_range",
     "NadirReference",
     "VelocityFrame",
     "ViewGeometry",

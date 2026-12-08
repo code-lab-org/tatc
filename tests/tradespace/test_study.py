@@ -151,6 +151,24 @@ class TestStudy(unittest.TestCase):
         columns = [c for c in sequential.columns if c != "seconds"]
         pd.testing.assert_frame_equal(sequential[columns], parallel[columns])
 
+    @unittest.skipUnless(HAS_JOBLIB, "requires joblib")
+    def test_parallel_coexists_with_joblib(self):
+        """
+        A parallel study and joblib's `Parallel` run one after the other in
+        a process (each on its own executor of worker processes).
+        """
+        # pylint: disable=import-outside-toplevel
+        from joblib import Parallel, delayed
+
+        expected = self._noise_study().run()
+        columns = [c for c in expected.columns if c != "seconds"]
+        for _ in range(2):
+            results = self._noise_study(n_jobs=2).run()
+            pd.testing.assert_frame_equal(results[columns], expected[columns])
+            self.assertEqual(
+                Parallel(n_jobs=2)(delayed(abs)(-i) for i in range(4)), [0, 1, 2, 3]
+            )
+
     def test_executor(self):
         """Evaluations run on a given executor, in the order of the designs."""
         with ThreadPoolExecutor(max_workers=3) as executor:

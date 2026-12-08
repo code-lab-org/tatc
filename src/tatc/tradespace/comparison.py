@@ -2,7 +2,9 @@
 Comparisons of designs by the replicates of a metric: the probability that
 the metric of one design exceeds that of another in the same replicate, for
 every pair of designs (such as the probability that one design costs more
-than another).
+than another); the value of flexibility of designs against a baseline, from
+the differences of paired records (`value_of_flexibility`); and the target
+curves of designs, the distributions of a metric (`target_curves`).
 
 With common random numbers (see `Design.realize`), designs share the draws
 of their uncertain parameters in each replicate, so that their metrics are
@@ -18,6 +20,7 @@ cannot see this, and judge the order of such designs unsettled.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Sequence
 
 import numpy as np
@@ -148,4 +151,190 @@ def exceedance(
                 "shared_replicates",
             ]
         )
+    return pd.concat(frames, ignore_index=True)
+
+
+def value_of_flexibility(
+    results: pd.DataFrame,
+    metric: str,
+    baseline: Design | str,
+    designs: Iterable[Design | str] | pd.DataFrame | None = None,
+    *,
+    sense: str = "min",
+    relative: bool = True,
+    pair_on: Sequence[str] | str = "replicate",
+    by: Sequence[str] | str = (),
+) -> pd.DataFrame:
+    """
+    Estimates the value of flexibility of designs (such as staged
+    deployments) against a baseline (such as a traditional deployment):
+    the mean improvement of a metric over the baseline, from the records
+    that pair them (the same replicate, or scenario, see `pair_on`), as a
+    share of the baseline's mean (`relative`, such as the share of the
+    expected life-cycle cost that a staged deployment saves) or in its
+    units, with its standard error from the paired differences (by the
+    delta method, of a share), much smaller than those of the two means
+    where the pairs share their uncertainty (such as the same paths of
+    demand, with common random numbers)::
+
+        rows = pd.concat(
+            economics.scenarios(d).assign(design=key) for key, d in deployments.items()
+        )
+        value_of_flexibility(rows.reset_index(), "cost present", "rigid", pair_on="scenario")
+
+    Args:
+        results (pandas.DataFrame): The records: a `design` (key) and the
+            columns of `pair_on` and `by`. Infeasible records (whose
+            `feasible` is false, if given), and those whose metric is
+            missing, are left out.
+        metric (str): The metric.
+        baseline (Design | str): The baseline (or its key).
+        designs (Iterable[Design | str] | pandas.DataFrame | None): The
+            designs, or `None` for every design of the records.
+        sense (str): `"min"` if less of the metric is better (such as a
+            cost), `"max"` if more is (such as a net present value).
+        relative (bool): Whether the value is a share of the baseline's
+            mean (of its magnitude) or in the units of the metric.
+        pair_on (Sequence[str] | str): The columns that pair records.
+        by (Sequence[str] | str): The columns of groups of the records (such
+            as `scenario` of a study) compared separately.
+
+    Returns:
+        pandas.DataFrame: a row per design (and group): its `design`, the
+            mean of its metric and of the baseline's (`baseline`) over
+            their pairs, the `value of flexibility`, its standard error
+            (`value of flexibility se`), and the number of `pairs`
+
+    Raises:
+        ValueError: if the records lack the metric or a column, the sense is
+            unknown, or the baseline has no records.
+    """
+    # pylint: disable=too-many-arguments,too-many-locals
+    if sense not in ("min", "max"):
+        raise ValueError('sense must be "min" or "max"')
+    pair_on, by = tuple(names(pair_on)), tuple(names(by))
+    missing = [c for c in ("design", metric, *pair_on, *by) if c not in results.columns]
+    if missing:
+        raise ValueError(f"the records lack the columns {missing}")
+    records = results
+    if "feasible" in records.columns:
+        records = records[records["feasible"].astype(bool)]
+    records = records[records[metric].notna()]
+    base = _keys_of([baseline])[0]
+    keys = (
+        list(dict.fromkeys(records["design"])) if designs is None else _keys_of(designs)
+    )
+    columns = [*by, *pair_on]
+    reference = records[records["design"] == base][[*columns, metric]]
+    if reference.empty:
+        raise ValueError(f"no records of the baseline {base!r}")
+    if reference.duplicated(columns).any():
+        raise ValueError(f"several records of the baseline in a pair of {columns}")
+    reference = reference.rename(columns={metric: "baseline"})
+    rows = []
+    for key in keys:
+        own = records[records["design"] == key][[*columns, metric]]
+        paired = own.merge(reference, on=columns) if columns else own.join(reference)
+        for group_key, group in (
+            paired.groupby(list(by), sort=False) if by else [((), paired)]
+        ):
+            a = group[metric].to_numpy(dtype=float)
+            b = group["baseline"].to_numpy(dtype=float)
+            gain = b - a if sense == "min" else a - b
+            count = len(gain)
+            row = {"design": key, **dict(zip(by, np.atleast_1d(group_key)))}
+            mean_a = float(a.mean()) if count else math.nan
+            mean_b = float(b.mean()) if count else math.nan
+            if relative:
+                scale = abs(mean_b)
+                value = float(gain.mean()) / scale if count else math.nan
+                linear = (
+                    (gain - (float(gain.mean()) / mean_b) * b) / scale
+                    if count
+                    else gain
+                )
+            else:
+                value = float(gain.mean()) if count else math.nan
+                linear = gain
+            error = (
+                float(np.std(linear, ddof=1) / math.sqrt(count))
+                if count > 1
+                else math.nan
+            )
+            row.update(
+                {
+                    metric: mean_a,
+                    "baseline": mean_b,
+                    "value of flexibility": value,
+                    "value of flexibility se": error,
+                    "pairs": count,
+                }
+            )
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def target_curves(
+    results: pd.DataFrame,
+    metric: str,
+    designs: Iterable[Design | str] | pd.DataFrame | None = None,
+    *,
+    by: Sequence[str] | str = (),
+) -> pd.DataFrame:
+    """
+    Gets the target curves of designs (the cumulative distributions of a
+    metric over their records, such as the net present value or life-cycle
+    cost over the scenarios of demand), as in analyses of flexibility in
+    engineering design: the probability that the metric is at most each of
+    its values, from which follow its values at risk and at gain (its low
+    and high quantiles) and the probability of meeting a target.
+
+    Args:
+        results (pandas.DataFrame): The records: a `design` (key), the metric,
+            and the columns of `by`. Infeasible records and missing values
+            are left out.
+        metric (str): The metric.
+        designs (Iterable[Design | str] | pandas.DataFrame | None): The
+            designs, or `None` for every design of the records.
+        by (Sequence[str] | str): The columns of groups of the records.
+
+    Returns:
+        pandas.DataFrame: a row per record of each design (and group), in
+            increasing order of the metric: the `design`, the columns of the
+            group, the metric, and the `probability` that it is at most its
+            value
+
+    Raises:
+        ValueError: if the records lack the metric or a column.
+    """
+    by = tuple(names(by))
+    missing = [c for c in ("design", metric, *by) if c not in results.columns]
+    if missing:
+        raise ValueError(f"the records lack the columns {missing}")
+    records = results
+    if "feasible" in records.columns:
+        records = records[records["feasible"].astype(bool)]
+    records = records[records[metric].notna()]
+    keys = (
+        list(dict.fromkeys(records["design"])) if designs is None else _keys_of(designs)
+    )
+    frames = []
+    for key in keys:
+        own = records[records["design"] == key]
+        for group_key, group in (
+            own.groupby(list(by), sort=False) if by else [((), own)]
+        ):
+            values = np.sort(group[metric].to_numpy(dtype=float))
+            frames.append(
+                pd.DataFrame(
+                    {
+                        "design": key,
+                        **dict(zip(by, np.atleast_1d(group_key))),
+                        metric: values,
+                        "probability": np.arange(1, len(values) + 1) / len(values),
+                    }
+                )
+            )
+    if not frames:
+        return pd.DataFrame(columns=["design", *by, metric, "probability"])
     return pd.concat(frames, ignore_index=True)

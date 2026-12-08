@@ -13,3 +13,10 @@ Responses to Given Events
 Responses to Events at Any Time
 -------------------------------
 .. autofunction:: tatc.analysis.compute_response_statistics
+
+Commands
+--------
+.. automodule:: tatc.analysis.commanding
+   :no-members:
+
+.. autofunction:: tatc.analysis.compute_command_times

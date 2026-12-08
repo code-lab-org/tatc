@@ -21,15 +21,19 @@ GENERAL = {
     "confirmation",
     "criteria",
     "dominance",
+    "executors",
     "fingerprint",
+    "games",
     "hashing",
     "memory",
     "nodes",
     "optimization",
     "pareto",
     "plotting",
+    "processes",
     "references",
     "refinement",
+    "relationships",
     "scenarios",
     "screening",
     "sensitivity",
@@ -47,6 +51,7 @@ GENERAL = {
 
 MISSIONS = {
     "cache",
+    "cashflows",
     "constellations",
     "cost",
     "deployment",
@@ -57,6 +62,7 @@ MISSIONS = {
     "mission",
     "observations",
     "plans",
+    "staging",
     "simulation",
 }
 """The modules of constellations and their missions (and the caches of their

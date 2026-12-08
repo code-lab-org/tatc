@@ -57,8 +57,16 @@ from .events import (
 )
 from .failures import FailureModel, RestorationPolicy
 from .mission import Capability, Decision, MissionHistory, Phase
+from .processes import Threshold
 from .simulation import Sampling, _check_sampling, _Sampler, _Simulation
 from .values import Values
+
+
+def _indices(value: Any) -> tuple[int, ...]:
+    """Gets planes (an index, or a sequence of them) as a tuple of indices."""
+    if isinstance(value, numbers.Integral) or np.ndim(value) == 0:
+        value = (value,)
+    return tuple(int(plane) for plane in value)
 
 
 @dataclass(frozen=True)
@@ -88,13 +96,46 @@ class Stage:
     as a mission that does not know such values measures them: for example,
     `Stage([1], 1.0, lambda decision: decision.capability["accurate"] <
     50)`, which deploys the plane if the satellites operating then sample
-    fewer than half the points accurately.
+    fewer than half the points accurately. A rule may also read an
+    uncertain process in time (see `Uncertain.process`), such as the demand
+    for a service: a `Threshold` of it (`Stage([1], DECISIONS,
+    Threshold(design.demand, ">", capacity))`), whose stages are decided in
+    every scenario of the process at once (see
+    `Deployment.planned_scenarios`), or a function that reads it
+    (`Decision.value`), simulated one scenario at a time.
+
+    A stage without planes is a decision alone, which deploys no
+    satellites: such as to build ground stations if a partner defects (see
+    `GroundCost.staged`). Stages decided at the same time (with the same
+    lead) are deployed together, so that their planes share launches if the
+    schedule shares launches (see `DeploymentSchedule.planes_per_launch`),
+    but for stages that reconfigure planes, deployed in turn.
+
+    A stage may instead reconfigure planes into its own (`reconfigure`),
+    such as a shell of a constellation into a larger one: when it is
+    deployed (`lead_years` after the decision), the satellites launched to
+    the planes reconfigured move to the positions of the stage's planes, in
+    order (by plane and position), arriving `transfer_years` later with
+    the lives they have left (see `MissionHistory.moves`); only the
+    positions they do not fill are produced and launched. The planes
+    reconfigured are then retired: their other satellites and their spares
+    in orbit stop operating, their failures are no longer restored, and
+    their planned replacements replace the satellites moved from them, in
+    their new positions (and are not launched for positions whose
+    satellites were not moved). A satellite that is not operating when the
+    reconfiguration begins does not move, and its new position awaits
+    restoration (if the policy restores failures) or its planned
+    replacement. The maneuvers cost what the cost model gives for each
+    satellite moved (see `OperationsCost.per_move`), and their velocity
+    sizes the satellites' propellant (such as `SpacecraftSizing.other_delta_v`
+    of `tatc.sizing.compute_transfer_delta_v`, in a `MissionPlan`).
 
     Args:
         planes (Sequence[int] | int): The planes of the stage (their indices,
             in the order of the layouts' planes, such as integers of numpy),
             produced in this order (on their types' lines) and launched in
-            the order they are ready.
+            the order they are ready, or none for a decision alone (such as
+            to build ground stations, see `GroundCost.staged`).
         times (float | Sequence[float]): The times of the decisions, in years
             after the first launch (a number, or a sequence or array of
             them).
@@ -103,22 +144,26 @@ class Stage:
             time (a planned delay).
         lead_years (float): The time from a decision to the start of the
             production of the stage's satellites (such as to procure
-            long-lead items).
+            long-lead items), and of a reconfiguration.
+        reconfigure (Sequence[int] | int): The planes whose satellites move
+            into the stage's planes when it is deployed (of the same type),
+            which are then retired, or none.
+        transfer_years (float): The time the satellites of a
+            reconfiguration take to move.
     """
 
     planes: Sequence[int] | int
     times: float | Sequence[float] = 0.0
     rule: Callable[[Decision], bool] | None = None
     lead_years: float = 0.0
+    reconfigure: Sequence[int] | int = ()
+    transfer_years: float = 0.0
 
     def __post_init__(self):
-        planes = self.planes
-        if isinstance(planes, numbers.Integral) or np.ndim(planes) == 0:
-            planes = (planes,)
-        planes = tuple(int(plane) for plane in planes)
-        if not planes:
-            raise ValueError("a stage needs planes")
-        if len(set(planes)) != len(planes) or min(planes) < 0:
+        planes = _indices(self.planes)
+        if not planes and _indices(self.reconfigure):
+            raise ValueError("a stage that reconfigures planes needs planes")
+        if len(set(planes)) != len(planes) or min(planes, default=0) < 0:
             raise ValueError("the planes of a stage must be distinct indices")
         times = self.times
         if isinstance(times, numbers.Real) or np.ndim(times) == 0:
@@ -128,6 +173,14 @@ class Stage:
             raise ValueError("a stage needs times of decisions, not negative")
         if self.lead_years < 0:
             raise ValueError("lead_years must not be negative")
+        if self.transfer_years < 0:
+            raise ValueError("transfer_years must not be negative")
+        reconfigure = _indices(self.reconfigure)
+        if len(set(reconfigure)) != len(reconfigure) or min(reconfigure, default=0) < 0:
+            raise ValueError("the planes reconfigured must be distinct indices")
+        if set(reconfigure) & set(planes):
+            raise ValueError("a stage does not reconfigure its own planes")
+        object.__setattr__(self, "reconfigure", reconfigure)
         object.__setattr__(self, "planes", planes)
         object.__setattr__(self, "times", times)
 
@@ -177,6 +230,9 @@ class Deployment:
     _planned: MissionHistory | None = field(
         default=None, init=False, repr=False, compare=False
     )
+    _scenarios: dict = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     @property
     def begin(self) -> float:
@@ -216,6 +272,8 @@ class Deployment:
         self,
         model: FailureModel | None = None,
         seed: int | Sequence[int] | None = None,
+        *,
+        scenario: int | None = None,
     ) -> MissionHistory:
         """
         Simulates the mission: the deployment, with the failures of its
@@ -245,16 +303,132 @@ class Deployment:
         until it fails (and is then restored, by a policy that restores
         failures).
 
+        The rules of stages that read uncertain processes in time (see
+        `Threshold` and `Decision.value`) read them in a `scenario` (see
+        `planned_scenarios` for every scenario at once).
+
         Args:
             model (FailureModel | None): The failures, or `None` for none.
             seed (int | Sequence[int] | None): The seed of the replicate (or
                 a sequence of integers, such as the seed and the index of a
                 history, see `simulate_many`), or `None` for no failures.
+            scenario (int | None): The scenario of the processes that the
+                rules of stages read, or `None` for the only one.
 
         Returns:
             MissionHistory: the history of the mission
         """
-        return _Simulation(self, model or FailureModel(), seed).run()
+        return _Simulation(self, model or FailureModel(), seed, scenario=scenario).run()
+
+    def scenario_count(self) -> int:
+        """
+        Gets the number of scenarios of the uncertain processes that the
+        rules of the stages read as thresholds (see `Threshold`), 1 without
+        them.
+
+        Returns:
+            int: the number of scenarios
+
+        Raises:
+            ValueError: if the thresholds read paths of different numbers of
+                scenarios.
+        """
+        counts = {
+            stage.rule.paths.count
+            for stage in self.stages
+            if isinstance(stage.rule, Threshold)
+        }
+        if len(counts) > 1:
+            raise ValueError(
+                f"the rules of the stages read paths of {sorted(counts)} scenarios"
+            )
+        return counts.pop() if counts else 1
+
+    def decisions(self, scenarios: int | None = None) -> np.ndarray:
+        """
+        Gets the time at which each stage is deployed in each scenario
+        without failures (as `MissionHistory.decided`, years from the start
+        of development, `NaN` if it is not): of stages without rules (at
+        their first time) or with thresholds of processes (see `Threshold`),
+        for every scenario at once, as the first of their decisions before
+        the end of the mission at which the threshold holds; and otherwise
+        by simulating each scenario (see `simulate`), as rules that read the
+        history or capability of the mission need.
+
+        Args:
+            scenarios (int | None): The number of scenarios, or `None` for
+                those of the thresholds (see `scenario_count`).
+
+        Returns:
+            numpy.ndarray: a row per scenario and a column per stage
+        """
+        count = self.scenario_count() if scenarios is None else int(scenarios)
+        if count < 1:
+            raise ValueError("decisions need at least one scenario")
+        decided = np.full((count, len(self.stages)), np.nan)
+        if not all(
+            stage.rule is None or isinstance(stage.rule, Threshold)
+            for stage in self.stages
+        ):
+            for k in range(count):
+                history = self.simulate(scenario=k)
+                decided[k] = [np.nan if t is None else t for t in history.decided]
+            return decided
+        begin, end = self.begin, self.end
+        for index, stage in enumerate(self.stages):
+            # the times of the decisions, as the simulation dates them
+            times = np.array([begin + time for time in stage.times])
+            times = times[times < end]
+            if len(times) == 0:
+                continue
+            if stage.rule is None:
+                decided[:, index] = times[0]
+                continue
+            found = stage.rule.decide(times - begin)
+            decided[:, index] = np.where(
+                found >= 0, times[np.maximum(found, 0)], np.nan
+            )
+        return decided
+
+    def planned_scenarios(self, scenarios: int | None = None) -> list[MissionHistory]:
+        """
+        Gets the history of the mission without failures in each scenario of
+        the uncertain processes that the rules of its stages read (see
+        `Threshold` and `decisions`), such as the demand that decides when
+        each stage of a staged deployment is deployed. Scenarios whose stages
+        are deployed at the same times share one history (the same object),
+        simulated once with these decisions, so that many scenarios (such as
+        10,000 paths of demand) cost as many simulations as the different
+        decisions they make; their costs (see `CostModel.estimate`) and
+        income (see `Economics.scenarios`) are then estimated once. The
+        histories are kept for the next call (of the same scenarios).
+
+        Args:
+            scenarios (int | None): The number of scenarios, or `None` for
+                those of the thresholds (see `scenario_count`).
+
+        Returns:
+            list[MissionHistory]: the history of each scenario
+        """
+        count = self.scenario_count() if scenarios is None else int(scenarios)
+        if count in self._scenarios:
+            return list(self._scenarios[count])
+        decided = self.decisions(count)
+        rows, inverse = np.unique(
+            np.nan_to_num(decided, nan=-np.inf), axis=0, return_inverse=True
+        )
+        histories = [
+            _Simulation(
+                self,
+                FailureModel(),
+                None,
+                fixed=[None if np.isinf(t) else float(t) for t in row],
+            ).run()
+            for row in rows
+        ]
+        planned = [histories[k] for k in np.asarray(inverse).ravel()]
+        self._scenarios = {count: planned}  # (the last, for its cash flows)
+        return list(planned)
 
     def planned(self) -> MissionHistory:
         """
@@ -448,11 +622,23 @@ class DeploymentSchedule:
       of the deployment's policy. The line also produces, after the work
       before them, the spares on the ground of the policy, the planes of
       stages that are deployed, and the satellites that restore failed ones
-      (see `RestorationPolicy` and `Stage`).
+      (see `RestorationPolicy` and `Stage`). Or, with `lot_years`, the
+      satellites of each plane (and each batch of spares, restorations, and
+      replacements) are produced as a lot over that time, apart from the
+      others (as on parallel lines, or by a supplier), just before the
+      plane's first launch: the lots of planes launched in turn overlap.
     * Each plane is launched when its satellites are ready, in as many
       launches as its satellites need (given a `launch_capacity` in number
       or mass, or one per plane), at most one every `launch_interval` years,
-      in the order the planes are ready.
+      in the order the planes are ready. With `planes_per_launch` above 1
+      (or `None`), a launch carries the satellites of several planes of a
+      type deployed together (of the plan, or of a stage), as satellites
+      that drift from the plane of their launch to their own (or launched
+      to planes that a launcher reaches in turn): each launch is filled in
+      the order the planes are ready, up to its capacity, and flies once
+      its satellites are all ready. The records of such a launch (one for
+      each plane, see `Launch.vehicle`) are one launch, priced, counted,
+      and failing together, whose satellites are replaced together.
     * The mission lasts `years` from the first launch. Satellites are
       replaced at the end of their `design_life` (one for every type, or one
       for each; if before the end of the mission): those at the positions of
@@ -488,9 +674,15 @@ class DeploymentSchedule:
             each type of satellite, before production.
         production_rate (float | Mapping | None): The satellites of each type
             produced a year, or `None` for production that takes no time.
+        lot_years (float | Mapping | None): The time to produce each lot of
+            satellites (of each type), whatever its number, in place of a
+            line at a rate, or `None` for a line.
         launch_interval (float): The least time between launches.
         launch_capacity (int | None): The most satellites of a launch, if
             limited.
+        planes_per_launch (int | None): The most planes whose satellites a
+            launch carries (1, the default, for launches of one plane), or
+            `None` for any number.
         launch_mass_capacity (float | Callable | None): The most mass (kg) of
             a launch, if limited (which requires the masses of the
             satellites): a value, or a function of the index and values of a
@@ -510,11 +702,13 @@ class DeploymentSchedule:
     design_life: float | Mapping[Any, float] | None = None
     development_years: float | Mapping[Any, float] = 0.0
     production_rate: float | Mapping[Any, float] | None = None
+    lot_years: float | Mapping[Any, float] | None = None
     launch_interval: float = 0.0
     launch_capacity: int | None = None
     launch_mass_capacity: float | Callable[[int, Any], float] | None = None
     order: Callable[[int, Any], Any] | None = None
     sustained: bool = False
+    planes_per_launch: int | None = 1
 
     def __post_init__(self):
         if self.years <= 0:
@@ -528,6 +722,8 @@ class DeploymentSchedule:
             raise ValueError("launch_interval must not be negative")
         if self.launch_capacity is not None and self.launch_capacity < 1:
             raise ValueError("launch_capacity must be at least 1")
+        if self.planes_per_launch is not None and self.planes_per_launch < 1:
+            raise ValueError("planes_per_launch must be at least 1")
         if any(
             rate is not None and rate <= 0
             for rate in _per_type_values(self.production_rate)
@@ -535,6 +731,11 @@ class DeploymentSchedule:
             raise ValueError("production_rate must be positive")
         if any(years < 0 for years in _per_type_values(self.development_years)):
             raise ValueError("development_years must not be negative")
+        if self.lot_years is not None:
+            if self.production_rate is not None:
+                raise ValueError("give production_rate or lot_years, not both")
+            if any(years < 0 for years in _per_type_values(self.lot_years)):
+                raise ValueError("lot_years must not be negative")
 
     def launches_of(
         self,
@@ -640,11 +841,22 @@ class DeploymentSchedule:
             if self.order is not None:
                 listed.sort(key=lambda item: self.order(item[0], item[1].values))
             produced.extend(index for index, _ in listed)
-        unknown = sorted(set(staged) - set(range(len(deployment.planes))))
+        reconfigured = [plane for stage in stages for plane in stage.reconfigure]
+        unknown = sorted(
+            set(staged + reconfigured) - set(range(len(deployment.planes)))
+        )
         if unknown:
             raise ValueError(
                 f"stages of planes that the layouts do not have: {unknown}"
             )
+        for stage in stages:
+            kinds = {
+                deployment.planes[p].kind for p in stage.planes + stage.reconfigure
+            }
+            if stage.reconfigure and len(kinds) > 1:
+                raise ValueError(
+                    "a stage reconfigures planes of the type of its own planes"
+                )
         if not produced:
             raise ValueError("a deployment requires satellites (that are not staged)")
         # each type's planes produced on its line from the end of its development

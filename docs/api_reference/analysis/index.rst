@@ -18,6 +18,7 @@ Analysis functions simulate mission operation to compute key performance metrics
   response
   tasking
   data_flow
+  capacity
   dop
   ro_coverage
   limb_coverage

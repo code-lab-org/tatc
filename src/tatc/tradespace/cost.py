@@ -33,8 +33,10 @@ between them (such as the probability that one costs more than another, see
 
 A deployment dates the costs: development of each type of satellite (and
 of each later block of its production, see `SatelliteCost.block_size`),
-production of its satellites, launches, replacements, and operations from
-launch to the end of the mission, so that each design's costs follow from
+production of its satellites, launches, replacements, operations from
+launch to the end of the mission, and the ground segment (its stations, and
+antennas leased by the contacts of the satellites operating, see
+`GroundCost`), so that each design's costs follow from
 its satellites and planes. The costs of a constellation sustained after the
 end of its mission (such as of an operational program over the period of a
 study, see `DeploymentSchedule`) are those incurred by the end, which count
@@ -59,19 +61,19 @@ import math
 import numbers
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
 
 from .deployment import Deployment
-from .events import _per_type
+from .events import _per_type, count_launches
 from .mission import MissionHistory
 from .nodes import Uncertain
 from .space import DesignSpace
 from .values import is_number
 
-ELEMENTS = ("development", "production", "launch", "operations")
+ELEMENTS = ("development", "production", "launch", "operations", "ground")
 """The elements of the cost of a constellation."""
 
 _PATH_CHARACTERS = (".", "[", "]")
@@ -211,7 +213,12 @@ class SatelliteCost:
     the first (`first_unit`, the theoretical first unit) by a learning curve:
     unit `k` costs `first_unit * k ** log2(learning_rate)`, so that each
     doubling of the units built costs `learning_rate` times as much per unit
-    (typically 0.85 to 0.95 for satellites, 1 for no learning).
+    (typically 0.85 to 0.95 for satellites, 1 for no learning). With the
+    cumulative-average curve (Wright's, `learning_curve="cumulative"`), the
+    average cost of the first `n` units is `first_unit * n **
+    log2(learning_rate)` instead, so that `n` units cost `first_unit * n **
+    (1 + log2(learning_rate))`, which learns faster than the unit curve
+    (Crawford's) of the same rate.
 
     The costs may also be, or include, those of its components (such as its
     bus and instruments, see `Component`), each with its growth: the costs
@@ -237,6 +244,8 @@ class SatelliteCost:
         first_unit (float): The recurring cost of the first unit (besides
             that of its components).
         learning_rate (float): The learning rate, in (0, 1].
+        learning_curve (str): `"unit"` (default) or `"cumulative"` (the
+            cumulative average).
         components (Sequence[Component]): The components, if any, of
             distinct names.
         block_size (int | None): The units of each block of production, or
@@ -249,6 +258,7 @@ class SatelliteCost:
     development: float = 0.0
     first_unit: float = 0.0
     learning_rate: float = 1.0
+    learning_curve: Literal["unit", "cumulative"] = "unit"
     components: Sequence[Component] = ()
     block_size: int | None = None
     redevelopment: float = 1.0
@@ -256,6 +266,8 @@ class SatelliteCost:
     def __post_init__(self):
         if not 0 < self.learning_rate <= 1:
             raise ValueError("learning_rate must be in (0, 1]")
+        if self.learning_curve not in ("unit", "cumulative"):
+            raise ValueError("learning_curve must be 'unit' or 'cumulative'")
         if self.development < 0 or self.first_unit < 0:
             raise ValueError("costs must not be negative")
         if self.block_size is not None and (
@@ -308,6 +320,8 @@ class SatelliteCost:
         full, rest = divmod(units, size)
 
         def curve(count: int) -> float:
+            if self.learning_curve == "cumulative":
+                return float(count ** (1 + exponent)) if count > 0 else 0.0
             return float(np.sum(np.arange(1, count + 1) ** exponent))
 
         return float(self.total_first_unit * (full * curve(size) + curve(rest)))
@@ -352,15 +366,132 @@ class LaunchCost:
 class OperationsCost:
     """
     The cost of operating a constellation: a fixed cost per year (such as
-    the mission operations center) and a cost per satellite and year.
+    the mission operations center), a cost per satellite and year, and a
+    cost of each satellite moved by a reconfiguration (see
+    `Stage.reconfigure`), when it starts to move.
 
     Args:
         per_year (float): The fixed cost of each year.
         per_satellite_year (float): The cost of each satellite in each year.
+        per_move (float): The cost of moving each satellite.
     """
 
     per_year: float = 0.0
     per_satellite_year: float = 0.0
+    per_move: float = 0.0
+
+
+@dataclass(frozen=True)
+class GroundCost:  # pylint: disable=too-many-instance-attributes
+    """
+    The cost of a ground segment: the stations a mission builds and
+    operates, and the antennas it leases (such as of a ground station
+    service, priced by the minute or the pass of contact). Its development
+    (a fixed cost, such as a control center or a first station, and that of
+    each station) is spread with the satellites' development (from the
+    start of development to the end of that of the first type of
+    satellite), and its operations (a fixed cost a year, and that of each
+    station) over the mission. Leased antennas are paid for each satellite
+    operating, by the cost of its contacts in a year (see `lease_rate`, from
+    the contacts of `collect_downlinks`), so that a deployment's leases grow
+    with its satellites. The stations are those of a design (such as a
+    value of the design space, read by a function of the design that gives
+    its cost model), so that they are a decision of costs as well as of
+    latency.
+
+    Stations may also be staged: built only if (and when) a stage of the
+    deployment is decided (see `Stage`, such as a stage without planes
+    whose rule is a `Threshold` of a partner's defection), developed over
+    `build_years` from the decision and then operated, so that a
+    contingency is designed (and priced in the scenarios that need it, see
+    `Economics.scenarios`) rather than assumed.
+
+    Args:
+        stations (int): The stations built.
+        development (float): The fixed cost of developing the ground
+            segment.
+        per_station (float): The cost of developing each station.
+        per_year (float): The fixed cost of operating the ground segment
+            each year.
+        per_station_year (float): The cost of operating each station each
+            year.
+        lease_per_satellite_year (float): The cost of the leased contacts
+            of each satellite operating, each year.
+        staged (Mapping[int, int] | None): The stations built at the
+            decision of each stage (by its index in the deployment's
+            stages), if any, at the costs of each station.
+        build_years (float): The time to build staged stations, from the
+            decision of their stage.
+    """
+
+    stations: int = 0
+    development: float = 0.0
+    per_station: float = 0.0
+    per_year: float = 0.0
+    per_station_year: float = 0.0
+    lease_per_satellite_year: float = 0.0
+    staged: Mapping[int, int] | None = None
+    build_years: float = 0.0
+
+    def __post_init__(self):
+        if self.stations < 0:
+            raise ValueError("stations must be non-negative")
+        if any(count < 0 or index < 0 for index, count in (self.staged or {}).items()):
+            raise ValueError("staged stations must be non-negative, of stages")
+        if self.build_years < 0:
+            raise ValueError("build_years must not be negative")
+
+
+def lease_rate(  # pylint: disable=too-many-arguments
+    contacts: pd.DataFrame,
+    start: Any,
+    end: Any,
+    *,
+    per_minute: float = 0.0,
+    per_pass: float = 0.0,
+    minimum_minutes: float = 0.0,
+    satellites: int | None = None,
+) -> float:
+    """
+    Gets the cost of leased antennas for each satellite and year (see
+    `GroundCost.lease_per_satellite_year`): of every contact of the
+    satellites in a period (such as of `collect_downlinks` with the leased
+    stations), priced by the minute (each contact billed at least
+    `minimum_minutes`) and by the pass, divided by the satellites and the
+    years of the period.
+
+    Args:
+        contacts (pandas.DataFrame): The contacts: the `start` and `end` of
+            each, and its `satellite` (unless `satellites` is given).
+        start (datetime.datetime): The start of the period of the contacts.
+        end (datetime.datetime): The end of the period of the contacts.
+        per_minute (float): The price of each minute of contact.
+        per_pass (float): The price of each contact.
+        minimum_minutes (float): The least minutes billed for a contact.
+        satellites (int | None): The satellites of the contacts, or `None`
+            for those that have contacts.
+
+    Returns:
+        float: the cost of each satellite and year
+
+    Raises:
+        ValueError: if the period is empty, or there are no satellites.
+    """
+    years = (pd.Timestamp(end) - pd.Timestamp(start)).total_seconds() / (365.25 * 86400)
+    if years <= 0:
+        raise ValueError("the period of the contacts must have a duration")
+    if satellites is None:
+        satellites = int(contacts["satellite"].nunique()) if len(contacts) else 0
+    if satellites <= 0:
+        raise ValueError("expected the satellites of the contacts")
+    if len(contacts) == 0:
+        return 0.0
+    minutes = (
+        pd.to_datetime(contacts["end"]) - pd.to_datetime(contacts["start"])
+    ).dt.total_seconds().to_numpy(dtype=float) / 60
+    billed = np.maximum(minutes, minimum_minutes)
+    total = per_minute * billed.sum() + per_pass * len(billed)
+    return float(total / satellites / years)
 
 
 def _spread(
@@ -399,6 +530,8 @@ class CostEstimate:
     """float: The cost of launches."""
     operations: float = 0.0
     """float: The cost of operations."""
+    ground: float = 0.0
+    """float: The cost of the ground segment (see `GroundCost`)."""
     units: dict[Any, int] = field(default_factory=dict)
     """dict: The units built of each type of satellite, by type (`None` for
     the satellites of a deployment of one type without a type), including
@@ -418,7 +551,13 @@ class CostEstimate:
     @property
     def total(self) -> float:
         """float: The total cost."""
-        return self.development + self.production + self.launch + self.operations
+        return (
+            self.development
+            + self.production
+            + self.launch
+            + self.operations
+            + self.ground
+        )
 
     @property
     def present_value(self) -> float:
@@ -460,7 +599,7 @@ class CostEstimate:
         """
         Gets the cost as metrics of an evaluation (see `Study`): the total
         (`cost`), each element (`cost development`, `cost production`, `cost
-        launch`, and `cost operations`), the present value of the total
+        launch`, `cost operations`, and `cost ground`), the present value of the total
         (`cost present`), and the cost of its most expensive year (`cost peak
         annual`).
 
@@ -485,7 +624,7 @@ type of satellite (a mapping of each type to its factor)."""
 
 
 @dataclass(frozen=True)
-class CostModel:
+class CostModel:  # pylint: disable=too-many-instance-attributes
     """
     A model of the life-cycle cost of constellations: the costs of their
     types of satellites, launches, and operations, applied to their
@@ -494,7 +633,13 @@ class CostModel:
 
     A cost at time `t` (years from the start of development, which begins
     `start` years after the present) has a present value of `cost / (1 +
-    discount_rate) ** (start + t)`.
+    discount_rate) ** (start + t)`. Costs are given in amounts of the
+    present (constant-year amounts), and grow with prices at an
+    `escalation_rate` (such as an inflation rate of 0.02) to their amounts
+    when paid: a cost at `t` is `amount * (1 + escalation_rate) ** (start +
+    t)` (in the dated costs and totals of an estimate, see `CostEstimate`),
+    discounted at the (nominal) discount rate. Without escalation, as by
+    default, the discount rate is a real one, of constant-year amounts.
 
     The growths of the components of satellites (see `Component`) may be
     correlated (when drawn, see `draw`): costs estimated together tend to be
@@ -516,6 +661,9 @@ class CostModel:
             development.
         correlation (float): The correlation of the scores of the components
             (see `draw`), in [0, 1].
+        escalation_rate (float): The annual escalation of costs (such as an
+            inflation rate), from the amounts of the present.
+        ground (GroundCost): The cost of the ground segment.
     """
 
     satellites: SatelliteCost | Mapping[Any, SatelliteCost]
@@ -524,10 +672,14 @@ class CostModel:
     discount_rate: float = 0.0
     start: float = 0.0
     correlation: float = 0.0
+    escalation_rate: float = 0.0
+    ground: GroundCost = GroundCost()
 
     def __post_init__(self):
         if self.discount_rate <= -1:
             raise ValueError("discount_rate must be greater than -1")
+        if self.escalation_rate <= -1:
+            raise ValueError("escalation_rate must be greater than -1")
         if not 0 <= self.correlation <= 1:
             raise ValueError("correlation must be in [0, 1]")
         components: dict[str, Component] = {}
@@ -554,6 +706,19 @@ class CostModel:
             float: the factor
         """
         return float((1 + self.discount_rate) ** -(self.start + time))
+
+    def escalation(self, time: float) -> float:
+        """
+        Gets the factor of the escalation of a cost from its amount of the
+        present to that paid at a time (see `escalation_rate`).
+
+        Args:
+            time (float): The time (years from the start of development).
+
+        Returns:
+            float: the factor
+        """
+        return float((1 + self.escalation_rate) ** (self.start + time))
 
     def satellite_cost_of(self, kind: Any = None) -> SatelliteCost:
         """
@@ -676,9 +841,12 @@ class CostModel:
         their production; each launch (including those that fail), when it
         flies; a fixed cost of operations over the mission; and the
         operations of each satellite while it is in orbit (operating, or a
-        spare waiting). The costs of types of satellites include those of
-        their components, grown by their factors (drawn, see `draw`, or
-        otherwise the means of their distributions, for expected costs). A
+        spare waiting); and the ground segment (see `GroundCost`): its
+        development, with the satellites', its operations over the mission,
+        and its leases while each satellite operates. The costs of types of
+        satellites include those of their components, grown by their factors
+        (drawn, see `draw`, or otherwise the means of their distributions,
+        for expected costs). A
         component that several types of the deployment carry is developed
         once, with the type whose development ends first (and by its growth
         factor), and produced with each type (on its learning curve). Each
@@ -723,8 +891,8 @@ class CostModel:
             deployment (Deployment | MissionHistory): The deployment (see
                 `DeploymentSchedule.plan`), or a simulated mission.
             growth (float | Mapping): A growth factor of the cost, or of each
-                element (`"development"`, `"production"`, `"launch"`, or
-                `"operations"`; others 1), and of development, production, and
+                element (`"development"`, `"production"`, `"launch"`,
+                `"operations"`, or `"ground"`; others 1), and of development, production, and
                 launches, of each type of satellite (a mapping of each type of
                 the deployment to its factor).
 
@@ -733,7 +901,7 @@ class CostModel:
 
         Raises:
             ValueError: if growth names an unknown element, is of operations
-                by type of satellite, or lacks a type of the deployment, or if
+                or the ground segment by type of satellite, or lacks a type of the deployment, or if
                 launches priced by mass lack the mass of a type.
         """
         factors = _get_growth(growth)
@@ -754,7 +922,10 @@ class CostModel:
             element: str, amounts: list[tuple[float, float]], kind: Any = None
         ) -> None:
             factor = _get_factor(factors, element, kind)
-            flows.extend((time, element, amount * factor) for time, amount in amounts)
+            flows.extend(
+                (time, element, amount * factor * self.escalation(time))
+                for time, amount in amounts
+            )
 
         estimate = CostEstimate()
         self._add_development(history, until, add)
@@ -766,6 +937,7 @@ class CostModel:
         }
         estimate.launches = self._add_launches(history, masses, add)
         self._add_operations(history, add)
+        self._add_ground(history, until, add)
         flows = [flow for flow in flows if flow[2] != 0]
         estimate.flows = sorted(flows, key=lambda flow: (flow[0], flow[1]))
         for element in ELEMENTS:
@@ -774,15 +946,12 @@ class CostModel:
                 element,
                 float(sum(amount for _, kind, amount in flows if kind == element)),
             )
+        times = np.array([time for time, _, _ in flows], dtype=float)
+        amounts = np.array([amount for _, _, amount in flows], dtype=float)
+        elements = np.array([kind for _, kind, _ in flows], dtype=object)
+        present = amounts * (1 + self.discount_rate) ** -(self.start + times)
         estimate.present = {
-            element: float(
-                sum(
-                    amount * self.discount(time)
-                    for time, kind, amount in flows
-                    if kind == element
-                )
-            )
-            for element in ELEMENTS
+            element: float(present[elements == element].sum()) for element in ELEMENTS
         }
         return estimate
 
@@ -857,14 +1026,22 @@ class CostModel:
         masses: Mapping[Any, float | None],
         add: Callable[..., None],
     ) -> int:
-        """Adds the price of each launch when it flies, returning the launches."""
+        """
+        Adds the price of each launch when it flies (of a shared launch,
+        once, see `Launch.vehicle`), returning the launches.
+        """
+        priced: set[int] = set()
         for launch in history.launches:
             mass = masses.get(launch.kind) or 0.0
-            price = self.launch.per_launch + launch.satellites * (
+            price = launch.satellites * (
                 self.launch.per_satellite + self.launch.per_kg * mass
             )
+            if launch.vehicle is None or launch.vehicle not in priced:
+                price += self.launch.per_launch
+                if launch.vehicle is not None:
+                    priced.add(launch.vehicle)
             add("launch", [(launch.time, price)], launch.kind)
-        return len(history.launches)
+        return count_launches(history.launches)
 
     def _add_operations(
         self, history: MissionHistory, add: Callable[..., None]
@@ -873,11 +1050,93 @@ class CostModel:
         Adds the operations of each satellite while it is in orbit, and the
         fixed operations over the mission.
         """
-        for start, stop, count in history.in_orbit():
-            amount = self.operations.per_satellite_year * count * (stop - start)
-            add("operations", _spread(amount, start, stop))
+        if self.operations.per_satellite_year != 0:
+            # the satellites in orbit over the same interval together (such as
+            # those of a launch), for constellations of many satellites
+            counts: dict[tuple[float, float], int] = {}
+            for start, stop, count in history.in_orbit():
+                counts[start, stop] = counts.get((start, stop), 0) + count
+            for (start, stop), count in counts.items():
+                amount = self.operations.per_satellite_year * count * (stop - start)
+                add("operations", _spread(amount, start, stop))
         begin, end = history.begin, history.end
         add("operations", _spread(self.operations.per_year * (end - begin), begin, end))
+        if self.operations.per_move != 0:
+            add(
+                "operations",
+                [
+                    (move.time, self.operations.per_move)
+                    for move in history.moves
+                    if move.to_plane is not None
+                ],
+            )
+
+    def _add_ground(
+        self, history: MissionHistory, until: float, add: Callable[..., None]
+    ) -> None:
+        """
+        Adds the development of the ground segment, with the satellites'
+        (to the end of the first type's), its operations over the mission,
+        the stations built at the decisions of stages (and their
+        operations), and the leases of each satellite while it operates.
+        """
+        ground = self.ground
+        add(
+            "ground",
+            _spread(
+                ground.development + ground.per_station * ground.stations,
+                0.0,
+                min(history.development.values(), default=0.0),
+                until,
+            ),
+        )
+        per_year = ground.per_year + ground.per_station_year * ground.stations
+        add(
+            "ground",
+            _spread(
+                per_year * (history.end - history.begin), history.begin, history.end
+            ),
+        )
+        self._add_staged_stations(history, until, add)
+        if ground.lease_per_satellite_year != 0:
+            # the satellites operating over the same interval together
+            counts: dict[tuple[float, float], int] = {}
+            for intervals in history.operating.values():
+                for interval in intervals:
+                    counts[interval] = counts.get(interval, 0) + 1
+            for (start, stop), count in counts.items():
+                amount = ground.lease_per_satellite_year * count * (stop - start)
+                add("ground", _spread(amount, start, stop))
+
+    def _add_staged_stations(
+        self, history: MissionHistory, until: float, add: Callable[..., None]
+    ) -> None:
+        """
+        Adds the stations built at the decisions of stages (see
+        `GroundCost.staged`): developed over the build years from the
+        decision, and operated from then to the end of the mission.
+        """
+        ground = self.ground
+        stages = len(history.deployment.stages)
+        for index, count in (ground.staged or {}).items():
+            if index >= stages:
+                raise ValueError(f"staged stations of stage {index}, of {stages}")
+            decided = history.decided[index] if index < len(history.decided) else None
+            if decided is None or count == 0:
+                continue  # (a stage that is not decided builds none)
+            built = decided + ground.build_years
+            add(
+                "ground",
+                _spread(ground.per_station * count, decided, built, until),
+            )
+            add(
+                "ground",
+                _spread(
+                    ground.per_station_year * count * max(history.end - built, 0.0),
+                    built,
+                    history.end,
+                ),
+            )
 
 
 def _get_growth(growth: Growth) -> dict[str, float | dict[Any, float]]:
@@ -894,8 +1153,8 @@ def _get_growth(growth: Growth) -> dict[str, float | dict[Any, float]]:
     for element in ELEMENTS:
         value = growth.get(element, 1.0)
         if isinstance(value, Mapping):
-            if element == "operations":
-                raise ValueError("the growth of operations is not by type of satellite")
+            if element in ("operations", "ground"):
+                raise ValueError(f"the growth of {element} is not by type of satellite")
             factors[element] = {kind: float(factor) for kind, factor in value.items()}
         else:
             factors[element] = float(value)

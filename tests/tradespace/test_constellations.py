@@ -917,3 +917,44 @@ class TestDescriptions(unittest.TestCase):
             design.realize(0).layout, IMAGER, epoch=EPOCH, altitude=500e3
         )
         self.assertEqual(len(built), 2)
+
+
+class TestSOCElevation(unittest.TestCase):
+    """
+    Unit tests for streets-of-coverage fragments of a minimum elevation angle.
+    """
+
+    def test_min_elevation_angle(self):
+        """A fragment of a minimum elevation angle derives the planes of the swath
+        of that angle (the 4,012 satellites of the paper's 520 km, 50 deg shell)."""
+        from tatc.tradespace import (  # pylint: disable=import-outside-toplevel
+            Categorical,
+            DesignSpace,
+            count_satellites,
+            soc_space,
+        )
+        from tatc.utils import (  # pylint: disable=import-outside-toplevel
+            compute_field_of_regard,
+            field_of_regard_to_swath_width,
+        )
+
+        swath = field_of_regard_to_swath_width(
+            520e3, compute_field_of_regard(520e3, 50)
+        )
+        by_angle = DesignSpace(
+            altitude=Categorical([520e3]),
+            layout=soc_space(min_elevation_angle=50, inclination=50, polar=False),
+        ).enumerate()[0]
+        by_swath = DesignSpace(
+            altitude=Categorical([520e3]),
+            layout=soc_space(swath_width=swath, inclination=50, polar=False),
+        ).enumerate()[0]
+        self.assertEqual(count_satellites(by_angle.layout), 4012)
+        self.assertEqual(
+            (by_angle.layout.planes, by_angle.layout.per_plane),
+            (by_swath.layout.planes, by_swath.layout.per_plane),
+        )
+        with self.assertRaises(ValueError):
+            soc_space(swath_width=swath, min_elevation_angle=50)
+        with self.assertRaises(ValueError):
+            soc_space()

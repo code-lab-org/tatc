@@ -74,6 +74,10 @@ Comparisons
 
 .. autofunction:: tatc.tradespace.exceedance
 
+.. autofunction:: tatc.tradespace.value_of_flexibility
+
+.. autofunction:: tatc.tradespace.target_curves
+
 Scenarios
 =========
 
@@ -81,6 +85,27 @@ Scenarios
    :no-members:
 
 .. autofunction:: tatc.tradespace.robustness
+
+Games
+=====
+
+.. automodule:: tatc.tradespace.games
+   :no-members:
+
+.. autoclass:: tatc.tradespace.Game
+   :members: actors, influence, risk_dominance, deviation_loss, gain, viability, evaluate
+
+.. autoclass:: tatc.tradespace.Payoffs
+   :members: of
+
+.. autofunction:: tatc.tradespace.strategic_outcomes
+
+.. autoclass:: tatc.tradespace.GameStatistic
+   :members: values_of
+
+.. autofunction:: tatc.tradespace.deviation_loss
+
+.. autofunction:: tatc.tradespace.risk_dominance
 
 Sensitivity
 ===========

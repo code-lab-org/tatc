@@ -59,6 +59,16 @@ Utility Functions
 
 .. autofunction:: tatc.utils.compute_min_elevation_angle
 
+.. autofunction:: tatc.utils.compute_nadir_angle
+
+.. autofunction:: tatc.utils.compute_earth_central_angle
+
+.. autofunction:: tatc.utils.compute_slant_range
+
+.. autofunction:: tatc.utils.compute_coverage_area
+
+.. autofunction:: tatc.utils.compute_min_altitude
+
 .. autofunction:: tatc.utils.compute_local_incidence_angle
 
 .. autofunction:: tatc.utils.semimajor_axis_to_orbit_period

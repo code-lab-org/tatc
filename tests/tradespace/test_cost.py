@@ -17,18 +17,25 @@ from tatc.tradespace import (
     CostModel,
     DeploymentSchedule,
     DesignSpace,
+    Economics,
+    GroundCost,
     Integer,
     LaunchCost,
     MissionPlan,
     OperationsCost,
+    Paths,
+    PoissonProcess,
     Quantile,
     RestorationPolicy,
     SatelliteCost,
+    Stage,
     Study,
+    Threshold,
     Triangular,
     Uncertain,
     count_satellites,
     exceedance,
+    lease_rate,
     planes_space,
     risk_space,
     sso_planes_space,
@@ -36,6 +43,7 @@ from tatc.tradespace import (
     walker_space,
 )
 from tatc.tradespace.constellations import plane_sizes
+from tatc.tradespace.processes import get_times
 from tatc.tradespace.mission import Capability
 
 
@@ -71,6 +79,26 @@ class TestSatelliteCost(unittest.TestCase):
             SatelliteCost(first_unit=10, learning_rate=1.2)
         with self.assertRaises(ValueError):
             SatelliteCost(development=-1)
+
+    def test_cumulative_average(self):
+        """On Wright's curve, the average cost of the first n units falls by the
+        learning rate with each doubling: 4 units cost 4 x 0.81 first units,
+        and a unit is cheaper than on the unit curve of the same rate."""
+        wright = SatelliteCost(
+            first_unit=10, learning_rate=0.9, learning_curve="cumulative"
+        )
+        self.assertAlmostEqual(wright.production(1), 10)
+        self.assertAlmostEqual(wright.production(2), 2 * 9)
+        self.assertAlmostEqual(wright.production(4), 4 * 8.1)
+        self.assertAlmostEqual(wright.production(10), 10 * 10 ** (1 + math.log2(0.9)))
+        unit = SatelliteCost(first_unit=10, learning_rate=0.9)
+        self.assertLess(wright.production(100), unit.production(100))
+        blocks = SatelliteCost(
+            first_unit=10, learning_rate=0.9, learning_curve="cumulative", block_size=2
+        )
+        self.assertAlmostEqual(blocks.production(5), 2 * 18 + 10)
+        with self.assertRaises(ValueError):
+            SatelliteCost(learning_curve="wright")
 
     def test_blocks(self):
         """The learning curve restarts with each block of production."""
@@ -144,6 +172,7 @@ class TestCostModel(unittest.TestCase):
                 "cost production",
                 "cost launch",
                 "cost operations",
+                "cost ground",
                 "cost present",
                 "cost peak annual",
             ],
@@ -439,6 +468,131 @@ class TestDatedCosts(unittest.TestCase):
         self.assertAlmostEqual(
             dated.metrics()["cost peak annual"], annual["total"].max()
         )
+
+
+class TestGroundCost(unittest.TestCase):
+    """
+    Unit tests for the costs of ground segments.
+    """
+
+    def setUp(self):
+        self.schedule = DeploymentSchedule(
+            years=6,
+            design_life=3,
+            launch_capacity=3,
+            development_years=2,
+            launch_interval=1,
+        )
+        self.layout = _walker(planes=3, per_plane=4)
+
+    def test_stations(self):
+        """Stations are developed with the satellites, and operated over the
+        mission."""
+        ground = GroundCost(
+            stations=3, development=20, per_station=10, per_year=4, per_station_year=2
+        )
+        model = CostModel(SatelliteCost(development=90), ground=ground)
+        dated = model.estimate(self.schedule.plan(self.layout))
+        flows = [(t, a) for t, element, a in dated.flows if element == "ground"]
+        # developed over [0, 2], with the satellites
+        self.assertEqual(flows[:2], [(0.5, 25.0), (1.5, 25.0)])
+        # operated over the mission, from its first launch at 2 to its end at 8
+        self.assertEqual(flows[2:], [(t + 0.5, 10.0) for t in range(2, 8)])
+        self.assertAlmostEqual(dated.ground, 50 + 60)
+        self.assertAlmostEqual(dated.total, 90 + 110)
+        self.assertEqual(dated.metrics()["cost ground"], dated.ground)
+        annual = dated.annual()
+        self.assertAlmostEqual(annual["ground"].sum(), dated.ground)
+        self.assertAlmostEqual(annual["total"].sum(), dated.total)
+        # (without stations, the fixed costs)
+        fixed = dataclasses.replace(
+            model, ground=dataclasses.replace(ground, stations=0)
+        )
+        self.assertAlmostEqual(
+            fixed.estimate(self.schedule.plan(self.layout)).ground, 44
+        )
+
+    def test_leases(self):
+        """Leases are paid for each satellite while it operates."""
+        model = CostModel(
+            SatelliteCost(),
+            operations=OperationsCost(per_satellite_year=1),
+            ground=GroundCost(lease_per_satellite_year=0.5),
+        )
+        dated = model.estimate(self.schedule.plan(self.layout))
+        # (without spares, each satellite operates while in orbit)
+        self.assertGreater(dated.operations, 0)
+        self.assertAlmostEqual(dated.ground, 0.5 * dated.operations)
+        grown = model.estimate(self.schedule.plan(self.layout), growth={"ground": 2})
+        self.assertAlmostEqual(grown.ground, 2 * dated.ground)
+        self.assertAlmostEqual(grown.operations, dated.operations)
+        with self.assertRaises(ValueError):
+            model.estimate(
+                self.schedule.plan(self.layout), growth={"ground": {None: 2}}
+            )
+        with self.assertRaises(ValueError):
+            GroundCost(stations=-1)
+
+    def test_staged_stations(self):
+        """Staged stations are built at the decision of their stage (one
+        without planes), and operated from then, in the scenarios that decide
+        it."""
+        ground = GroundCost(
+            per_station=10, per_station_year=2, staged={0: 2}, build_years=0.5
+        )
+        model = CostModel(SatelliteCost(), ground=ground)
+        schedule = DeploymentSchedule(years=5)
+        decided = schedule.plan(_walker(1, 4), stages=[Stage([], 1.0)]).planned()
+        estimate = model.estimate(decided)
+        self.assertAlmostEqual(estimate.ground, 2 * 10 + 2 * 2 * (5 - 1.5))
+        built = [(t, a) for t, e, a in estimate.flows if e == "ground"]
+        self.assertEqual(built[0], (1.25, 20.0))  # (over [1, 1.5])
+        never = schedule.plan(
+            _walker(1, 4), stages=[Stage([], 1.0, lambda decision: False)]
+        ).planned()
+        self.assertEqual(model.estimate(never).ground, 0)
+        # stations built if a partner defects, in each scenario
+        partner = Paths(PoissonProcess(0.2), get_times(5, 1 / 12), 200, 3)
+        times = partner.grid[1:-1]
+        staged = schedule.plan(
+            _walker(1, 4), stages=[Stage([], times, Threshold(partner, ">=", 1))]
+        )
+        rows = Economics(model).scenarios(staged)
+        defected = np.array([partner.values[k, 1:-1].max() >= 1 for k in range(200)])
+        self.assertGreater(defected.sum(), 0)
+        self.assertTrue((rows["cost ground"][~defected] == 0).all())
+        self.assertTrue((rows["cost ground"][defected] > 0).all())
+        with self.assertRaises(ValueError):
+            model.estimate(schedule.plan(_walker(1, 4)))  # (no stage 0)
+        with self.assertRaises(ValueError):
+            GroundCost(staged={0: -1})
+
+    def test_lease_rate(self):
+        """The cost of a satellite's leased contacts in a year: by the minute
+        (at least a minimum) and by the pass."""
+        start = pd.Timestamp("2025-01-01", tz="UTC")
+        contacts = pd.DataFrame(
+            {
+                "satellite": ["a", "a", "b"],
+                "start": start + pd.to_timedelta([0, 60, 120], unit="min"),
+                "end": start + pd.to_timedelta([5, 70, 120.5], unit="min"),
+            }
+        )
+        end = start + pd.Timedelta(days=2)
+        rate = lease_rate(
+            contacts, start, end, per_minute=1, per_pass=3, minimum_minutes=1
+        )
+        years = 2 / 365.25
+        self.assertAlmostEqual(rate, (5 + 10 + 1 + 3 * 3) / 2 / years)
+        self.assertAlmostEqual(
+            lease_rate(contacts, start, end, per_minute=1, satellites=4),
+            15.5 / 4 / years,
+        )
+        self.assertEqual(lease_rate(contacts.iloc[:0], start, end, satellites=2), 0)
+        with self.assertRaises(ValueError):
+            lease_rate(contacts, start, start)
+        with self.assertRaises(ValueError):
+            lease_rate(contacts.iloc[:0], start, end)
 
 
 NEW = Triangular(0.827, 2.274)

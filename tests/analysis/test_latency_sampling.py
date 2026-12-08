@@ -17,6 +17,7 @@ from tatc.analysis import (
     compute_latencies,
     grid_latencies,
     reduce_latencies,
+    summarize_contacts,
 )
 from tatc.schemas import GroundStation, Point
 from tatc.utils import hash_geometry
@@ -436,6 +437,93 @@ class TestLatencyAnalysis(IssConstellationTestCase):
         self.assertEqual(end.latency.iloc[0], pd.Timedelta(minutes=20 - 12))
         self.assertEqual(end.ground_station.iloc[0], "S2")
         self.assertTrue(pd.isna(end.relay.iloc[0]))
+
+    def test_compute_latencies_keep(self):
+        """
+        Test that the observations' other columns are kept, as named or
+        every one, with their observations.
+        """
+        observations = gpd.GeoDataFrame(
+            [
+                {**self._make_observation(0, 2, 3, 4), "request": "a"},
+                {**self._make_observation(1, 12, 13, 14), "request": "b"},
+                {**self._make_observation(2, 6, 8, 11), "request": "c"},
+            ],
+            crs="EPSG:4326",
+        )
+        downlinks = gpd.GeoDataFrame(
+            [self._make_downlink("S1", 10, 20)], crs="EPSG:4326"
+        )
+        plain = compute_latencies(observations, downlinks)
+        kept = compute_latencies(observations, downlinks, keep=["request", "end"])
+        self.assertListEqual(list(kept.columns), [*plain.columns, "request", "end"])
+        pd.testing.assert_frame_equal(kept[plain.columns], plain)
+        by_target = kept.set_index("target_hash")
+        self.assertListEqual(list(by_target.loc[[0, 1, 2], "request"]), ["a", "b", "c"])
+        pd.testing.assert_series_equal(
+            by_target.loc[[0, 1, 2], "end"],
+            observations.set_index("target_hash")["end"],
+            check_freq=False,
+        )
+        every = compute_latencies(observations, downlinks, keep=True)
+        self.assertListEqual(
+            list(every.columns), [*plain.columns, "start", "end", "request"]
+        )
+        empty = compute_latencies(observations.iloc[:0], downlinks, keep="request")
+        self.assertListEqual(list(empty.columns), [*plain.columns, "request"])
+        with self.assertRaises(ValueError):
+            compute_latencies(observations, downlinks, keep=["missing"])
+        with self.assertRaises(ValueError):
+            compute_latencies(observations, downlinks, keep=["latency"])
+
+    def test_summarize_contacts(self):
+        """
+        Test the number, minutes, and longest gaps of contacts by station,
+        by satellite (whose contacts overlap), and in all.
+        """
+        t_0 = pd.Timestamp("2022-06-01T00:00", tz="UTC")
+        rows = [
+            ("S1", "A", 10, 20),
+            ("S2", "A", 15, 25),
+            ("S1", "B", 100, 130),
+            ("S2", "A", 1430, 1450),  # (partly after the end of the day)
+        ]
+        contacts = pd.DataFrame(
+            {
+                "ground_station": [r[0] for r in rows],
+                "satellite": [r[1] for r in rows],
+                "start": [t_0 + pd.Timedelta(minutes=r[2]) for r in rows],
+                "end": [t_0 + pd.Timedelta(minutes=r[3]) for r in rows],
+            }
+        )
+        end = t_0 + pd.Timedelta(days=1)
+        stations = summarize_contacts(contacts, t_0, end)
+        self.assertListEqual(list(stations.index), ["S1", "S2"])
+        self.assertListEqual(list(stations.contacts), [2, 2])
+        self.assertListEqual(list(stations.minutes), [40.0, 20.0])
+        self.assertEqual(stations.loc["S1", "mean_minutes"], 20.0)
+        self.assertEqual(stations.loc["S1", "longest_gap"], pd.Timedelta(minutes=1310))
+        self.assertEqual(stations.loc["S2", "longest_gap"], pd.Timedelta(minutes=1405))
+        satellites = summarize_contacts(contacts, t_0, end, by="satellite")
+        # A's overlapping contacts leave gaps of 10, 1405, and 0 minutes
+        self.assertEqual(satellites.loc["A", "minutes"], 30.0)
+        self.assertEqual(satellites.loc["A", "longest_gap"], pd.Timedelta(minutes=1405))
+        pairs = summarize_contacts(
+            contacts, t_0, end, by=["ground_station", "satellite"]
+        )
+        self.assertEqual(pairs.loc[("S2", "A"), "contacts"], 2)
+        overall = summarize_contacts(
+            contacts, t_0, t_0 + pd.Timedelta(hours=12), by=None
+        )
+        self.assertEqual(overall.loc[0, "contacts"], 3)
+        self.assertEqual(overall.loc[0, "contacts_per_day"], 6)
+        self.assertEqual(overall.loc[0, "minutes_per_day"], 2 * 50)
+        self.assertEqual(overall.loc[0, "longest_gap"], pd.Timedelta(minutes=590))
+        self.assertTrue(summarize_contacts(contacts.iloc[:0], t_0, end).empty)
+        with self.assertRaises(ValueError):
+            summarize_contacts(contacts, end, t_0)
+        with self.assertRaises(ValueError):
+            summarize_contacts(contacts, t_0, end, by="relay")
 
     def test_compute_latencies_during_contact_invalid(self):
         """

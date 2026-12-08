@@ -9,6 +9,10 @@ Collect Relay Contacts
 ----------------------
 .. autofunction:: tatc.analysis.collect_relay_contacts
 
+Summarize Contacts
+------------------
+.. autofunction:: tatc.analysis.summarize_contacts
+
 Compute Latencies
 -----------------
 .. autofunction:: tatc.analysis.compute_latencies

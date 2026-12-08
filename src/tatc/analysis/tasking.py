@@ -39,6 +39,7 @@ from ..schemas.surface.point import Point
 from ..utils.geometry import _hash_geometries
 from ..utils.projection import compute_view_angles
 from .check import _check_time_window, _get_instrument_indices
+from .commanding import compute_command_times
 from .point_sampling import collect_observations
 
 _ENVELOPE_FIELDS = (
@@ -121,13 +122,15 @@ def _get_imager_index(satellite: Satellite, instrument_index: int | None) -> int
     return indices[0] if indices else None
 
 
-def collect_imaging_opportunities(
+def collect_imaging_opportunities(  # pylint: disable=too-many-arguments
     satellites,
     requests: gpd.GeoDataFrame,
     start: datetime,
     end: datetime,
     *,
     instrument_index: int | None = 0,
+    uplinks: pd.DataFrame | None = None,
+    command_delay: timedelta = timedelta(0),
 ) -> gpd.GeoDataFrame:
     """
     Collects the opportunities to image requested targets: the periods in
@@ -135,7 +138,10 @@ def collect_imaging_opportunities(
     the instrument's field of regard (a cone about nadir, the reach of the
     body's slews) and its conditions (such as a sunlit target), from the time
     from which the request may be imaged (its `onset`) to the time by which
-    it must be (its `expires` time), within the period.
+    it must be (its `expires` time), within the period. With `uplinks`, a
+    satellite may image a request only once it receives its command, at its
+    first uplink contact at or after the onset (plus a `command_delay`, see
+    `compute_command_times`).
 
     Args:
         satellites (Satellite | BaseConstellation | list): The satellites (or
@@ -150,6 +156,12 @@ def collect_imaging_opportunities(
             `tatc.schemas.LimbSounder` and `tatc.schemas.OccultationReceiver`),
             or None for each satellite's first instrument that is not a
             sounder (skipping satellites with only sounders).
+        uplinks (pandas.DataFrame | None): The uplink contacts of the
+            satellites (see `collect_downlinks` and `collect_relay_contacts`),
+            by which they are commanded, or `None` for satellites commanded
+            at the onsets.
+        command_delay (datetime.timedelta): The time from a request's onset
+            to when its command may be sent.
 
     Returns:
         geopandas.GeoDataFrame: a row per opportunity (see
@@ -199,6 +211,15 @@ def collect_imaging_opportunities(
         matched["end"] = np.minimum(
             matched["window_end"].array, last.loc[matched["request"]].array
         )
+        if uplinks is not None:
+            # not before the satellite receives its command (never, if NaT)
+            commanded = compute_command_times(
+                matched["satellite"].to_numpy(),
+                first.loc[matched["request"]].array,
+                uplinks,
+                delay=command_delay,
+            )
+            matched["start"] = np.maximum(matched["start"].array, commanded.array)
         frames.append(matched[matched["start"] < matched["end"]])
     if not frames:
         return gpd.GeoDataFrame(
@@ -473,6 +494,8 @@ def schedule_tasks(
     dwell: timedelta,
     instrument_index: int | None = 0,
     pointing_step: timedelta = timedelta(seconds=1),
+    uplinks: pd.DataFrame | None = None,
+    command_delay: timedelta = timedelta(0),
 ) -> TaskingPlan:
     """
     Schedules images of requested targets by agile satellites, each of which
@@ -523,6 +546,12 @@ def schedule_tasks(
             (satellites with only sounders image no targets).
         pointing_step (datetime.timedelta): The step at which to sample the
             pointing at each target over its opportunities.
+        uplinks (pandas.DataFrame | None): The uplink contacts of the
+            satellites, by which they receive the requests (see
+            `collect_imaging_opportunities`), or `None` for requests known
+            to the satellites at their onsets.
+        command_delay (datetime.timedelta): The time from a request's onset
+            to when its command may be sent.
 
     Returns:
         TaskingPlan: the plan
@@ -545,7 +574,13 @@ def schedule_tasks(
             # every satellite that images has an agility
             _get_agility(agility, name)
     opportunities = collect_imaging_opportunities(
-        members, requests, start, end, instrument_index=instrument_index
+        members,
+        requests,
+        start,
+        end,
+        instrument_index=instrument_index,
+        uplinks=uplinks,
+        command_delay=command_delay,
     )
     period_start = pd.Timestamp(start).tz_convert("UTC")
     timelines: dict[str, list[_Image]] = {name: [] for name in by_name}

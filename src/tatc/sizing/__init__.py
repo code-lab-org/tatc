@@ -12,6 +12,7 @@ from .budget import (
     compute_delta_v_budget,
     compute_disposal_delta_v,
     compute_propellant_mass,
+    compute_transfer_delta_v,
 )
 from .spacecraft import (
     LIFETIME_HORIZON,
@@ -27,6 +28,7 @@ __all__ = [
     "compute_delta_v_budget",
     "compute_disposal_delta_v",
     "compute_propellant_mass",
+    "compute_transfer_delta_v",
     "LIFETIME_HORIZON",
     "OrbitError",
     "SizedSpacecraft",

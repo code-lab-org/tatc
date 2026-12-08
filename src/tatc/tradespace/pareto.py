@@ -20,6 +20,7 @@ of `pareto_probability` (of the summaries of studies, see `summarize`).
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -65,7 +66,12 @@ def _get_violation(frame: pd.DataFrame, criteria: Criteria) -> np.ndarray:
     return np.where(np.isnan(violation), np.inf, violation)
 
 
-def pareto_front(summary: pd.DataFrame, criteria: Criteria | Objectives) -> pd.Series:
+def pareto_front(
+    summary: pd.DataFrame,
+    criteria: Criteria | Objectives,
+    *,
+    ties: Literal["all", "first"] = "all",
+) -> pd.Series:
     """
     Finds the Pareto-efficient (non-dominated) rows of a summary of designs
     (a row per design, such as of `summarize`, not the results of a study,
@@ -73,8 +79,10 @@ def pareto_front(summary: pd.DataFrame, criteria: Criteria | Objectives) -> pd.S
     the requirements of the criteria (by the columns of their statistics)
     and that no other row that meets them dominates, being no worse in every
     objective and better in at least one, in each group of the criteria's
-    `by`. Rows with the same objectives are all efficient if any is, and a
-    row with a missing objective (`NaN`) is not. Summaries of criteria give
+    `by`. Rows with the same objectives are all efficient if any is (`ties`
+    `"all"`), or only the first of them (`"first"`, such as of equivalent
+    designs, one of which suffices), and a row with a missing objective
+    (`NaN`) is not. Summaries of criteria give
     whether each design is efficient already (`pareto`, see `summarize`).
 
     With a tolerance of an objective (see `Criteria`), a row dominates
@@ -91,6 +99,9 @@ def pareto_front(summary: pd.DataFrame, criteria: Criteria | Objectives) -> pd.S
         summary (pandas.DataFrame): The rows (such as designs).
         criteria (Criteria | Objectives): The criteria, or the
             objectives (columns) and their directions (`"min"` or `"max"`).
+        ties (str): Whether rows with the same objectives are all efficient
+            (`"all"`) or only the first of them, in the summary's order
+            (`"first"`).
 
     Returns:
         pandas.Series: whether each row is efficient (boolean, with the
@@ -98,8 +109,11 @@ def pareto_front(summary: pd.DataFrame, criteria: Criteria | Objectives) -> pd.S
 
     Raises:
         ValueError: if the summary has several rows of a design (in a group
-            of the criteria's `by`), as the results of a study do.
+            of the criteria's `by`), as the results of a study do, or if
+            `ties` is neither `"all"` nor `"first"`.
     """
+    if ties not in ("all", "first"):
+        raise ValueError(f"ties must be 'all' or 'first', not {ties!r}")
     criteria = _as_criteria(criteria)
     check_summary(summary, criteria.by)
     front = np.zeros(len(summary), dtype=bool)
@@ -107,7 +121,13 @@ def pareto_front(summary: pd.DataFrame, criteria: Criteria | Objectives) -> pd.S
         group = summary.iloc[positions]
         meets = _get_violation(group, criteria) == 0
         costs = _get_costs(group, criteria)
-        front[positions] = efficient(costs, meets, _tolerances(criteria))
+        found = efficient(costs, meets, _tolerances(criteria))
+        if ties == "first" and found.any():
+            # the first of each set of efficient rows with the same objectives
+            rows = np.flatnonzero(found)
+            repeated = pd.DataFrame(costs[rows]).duplicated().to_numpy()
+            found[rows[repeated]] = False
+        front[np.asarray(positions)] = found
     return pd.Series(front, index=summary.index, name="pareto")
 
 
