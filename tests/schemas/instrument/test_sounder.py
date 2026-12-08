@@ -13,6 +13,7 @@ from tatc.schemas import (
     Aircraft,
     LimbSounder,
     OccultationReceiver,
+    RecordingYield,
     Satellite,
     ScanDirection,
     ScanStart,
@@ -175,6 +176,54 @@ class TestOccultationReceiver(unittest.TestCase):
             OccultationReceiver(req_self_sunlit=True)
         with self.assertRaisesRegex(TypeError, "collect_occultations"):
             OccultationReceiver().get_min_elevation_angle(700e3)
+
+    def test_recording_yield(self):
+        """
+        Test a recording yield of every occultation, of each direction, and of
+        each constellation, its serialization, and invalid yields.
+        """
+        self.assertTrue(OccultationReceiver().records_all())
+        self.assertEqual(OccultationReceiver().get_recording_yield(True), 1)
+        half = OccultationReceiver(recording_yield=0.5)
+        self.assertFalse(half.records_all())
+        self.assertEqual(half.get_recording_yield(False, "gps"), 0.5)
+        directions = OccultationReceiver(
+            recording_yield=RecordingYield(setting=0.6, rising=0.3)
+        )
+        self.assertEqual(directions.get_recording_yield(False), 0.6)
+        self.assertEqual(directions.get_recording_yield(True), 0.3)
+        receiver = OccultationReceiver(
+            constellations=["gps", "glonass"],
+            recording_yield={"gps": {"setting": 0.6, "rising": 0.3}, "glonass": 1},
+        )
+        self.assertFalse(receiver.records_all())
+        self.assertEqual(receiver.get_recording_yield(True, "gps"), 0.3)
+        self.assertEqual(receiver.get_recording_yield(True, "glonass"), 1)
+        with self.assertRaisesRegex(ValueError, "not of 'galileo'"):
+            receiver.get_recording_yield(True, "galileo")
+        with self.assertRaisesRegex(ValueError, "not of None"):
+            receiver.get_recording_yield(True)
+        self.assertTrue(
+            OccultationReceiver(
+                constellations=["gps"], recording_yield={"gps": 1}
+            ).records_all()
+        )
+        adapter = TypeAdapter(AllInstruments)
+        self.assertEqual(
+            adapter.validate_python(receiver.model_dump(mode="json")), receiver
+        )
+        with self.assertRaises(ValidationError):
+            OccultationReceiver(recording_yield=1.5)
+        with self.assertRaises(ValidationError):
+            OccultationReceiver(recording_yield={"setting": 0.5, "other": 0.5})
+        with self.assertRaises(ValidationError):
+            RecordingYield(rising=-0.1)
+        with self.assertRaisesRegex(ValidationError, "one of each constellation"):
+            OccultationReceiver(constellations=["gps"], recording_yield={"glonass": 1})
+        with self.assertRaisesRegex(ValidationError, "one of each constellation"):
+            OccultationReceiver(
+                constellations=["gps", "glonass"], recording_yield={"gps": 1}
+            )
 
 
 class TestSounderPlatforms(unittest.TestCase):

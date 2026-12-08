@@ -25,6 +25,7 @@ from tatc.schemas import (
     GeneralPerturbationsOrbit,
     Instrument,
     OccultationReceiver,
+    RecordingYield,
     Satellite,
 )
 from tatc.utils import compute_vnb_frame
@@ -597,6 +598,119 @@ class TestCollectOccultations(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not an OccultationReceiver"):
             collect_occultations(
                 satellite, self.transmitters, self.start, self.end, instrument_index=1
+            )
+
+    def _with_yield(self, recording_yield, constellations=()) -> list[Satellite]:
+        """The receivers, with a recording yield."""
+        return [
+            satellite.model_copy(
+                update={
+                    "instruments": [
+                        satellite.instruments[0].model_copy(
+                            update={
+                                "recording_yield": recording_yield,
+                                "constellations": list(constellations),
+                            }
+                        )
+                    ]
+                }
+            )
+            for satellite in self.receivers
+        ]
+
+    @staticmethod
+    def _keys(observations: pd.DataFrame) -> set:
+        return set(
+            zip(
+                observations.receiver,
+                observations.transmitter,
+                observations.is_rising,
+                observations.time,
+            )
+        )
+
+    def test_recording_yield(self):
+        """
+        Test that receivers record each occultation with their recording yield,
+        drawn the same whatever the other receivers and transmitters, unless the
+        seed differs.
+        """
+        everything = collect_occultations(
+            self.receivers, self.transmitters, self.start, self.end
+        )
+        half = collect_occultations(
+            self._with_yield(0.5), self.transmitters, self.start, self.end
+        )
+        self.assertLess(self._keys(half), self._keys(everything))
+        self.assertGreater(len(half), 0.25 * len(everything))
+        self.assertLess(len(half), 0.75 * len(everything))
+        # common random numbers: each receiver and transmitter analyzed alone
+        alone = pd.concat(
+            [
+                collect_occultations(receiver, transmitter, self.start, self.end)
+                for receiver in self._with_yield(0.5)
+                for transmitter in self.transmitters
+            ]
+        )
+        self.assertEqual(self._keys(alone), self._keys(half))
+        reseeded = collect_occultations(
+            self._with_yield(0.5), self.transmitters, self.start, self.end, seed=1
+        )
+        self.assertNotEqual(self._keys(reseeded), self._keys(half))
+        setting = collect_occultations(
+            self._with_yield(RecordingYield(setting=1, rising=0)),
+            self.transmitters,
+            self.start,
+            self.end,
+        )
+        self.assertEqual(
+            self._keys(setting),
+            self._keys(everything[~everything.is_rising.astype(bool)]),
+        )
+        none = collect_occultations(
+            self._with_yield(0), self.transmitters, self.start, self.end
+        )
+        self.assertTrue(none.empty)
+        self.assertIn("instrument", none.columns)
+
+    def test_recording_yield_by_constellation(self):
+        """
+        Test that a recording yield by constellation identifies transmitters as
+        catalog spacecraft, by their names.
+        """
+        transmitters = [
+            satellite.model_copy(update={"name": name})
+            for satellite, name in zip(
+                self.transmitters,
+                ["GPS BIIR-5", "GPS BIIR-8", "Cosmos 2433 (GLONASS 720)"],
+            )
+        ]
+        everything = collect_occultations(
+            self.receivers, transmitters, self.start, self.end
+        )
+        gps = collect_occultations(
+            self._with_yield({"gps": 1, "glonass": 0}, ["gps", "glonass"]),
+            transmitters,
+            self.start,
+            self.end,
+        )
+        self.assertEqual(
+            self._keys(gps),
+            self._keys(everything[everything.transmitter.str.startswith("GPS")]),
+        )
+        with self.assertRaisesRegex(ValueError, "no recording yield of 'glonass'"):
+            collect_occultations(
+                self._with_yield({"gps": 0.5}, ["gps"]),
+                transmitters,
+                self.start,
+                self.end,
+            )
+        with self.assertRaisesRegex(ValueError, "not a catalog spacecraft"):
+            collect_occultations(
+                self._with_yield({"gps": 0.5}, ["gps"]),
+                self.transmitters,
+                self.start,
+                self.end,
             )
 
 

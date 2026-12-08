@@ -12,7 +12,7 @@ from __future__ import annotations
 import functools
 import json
 import pathlib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -331,7 +331,9 @@ def get_system(system_id: str) -> SystemEntry:
 
 def get_transmitters(
     receiver: OccultationReceiver | Satellite | str | Sequence[str],
-    epoch: datetime,
+    epoch: datetime | None = None,
+    *,
+    element_sets: Mapping[int, Sequence[str]] | None = None,
 ) -> list[Satellite]:
     """
     Builds the transmitters of radio occultation receivers: the satellites of
@@ -339,25 +341,36 @@ def get_transmitters(
     `tatc.schemas.OccultationReceiver.constellations`), with idealized orbits
     (see `tatc.catalog.SatelliteSystem.build`): their planes, with each
     satellite's node and phase relative to the others, at an epoch (such as
-    the start of an analysis). The transmitters of
-    `tatc.analysis.collect_occultations` may instead be satellites of current
-    element sets.
+    the start of an analysis). With `element_sets` (such as those of
+    `tatc.utils.read_element_sets`), they are instead the satellites of the
+    systems that have element sets (by NORAD catalog number), neither retired
+    nor in storage, with the orbits of their element sets. The transmitters
+    are named by their spacecraft, which identifies the constellation of
+    each (as a receiver's `recording_yield` by constellation needs).
 
     Args:
         receiver (OccultationReceiver | Satellite | str | Sequence[str]): The
             receiver, a satellite (whose receivers' constellations are
             tracked), or the identifiers of the constellations (such as
             `"gps"` or `["gps", "galileo"]`).
-        epoch (datetime.datetime): The epoch of the orbits.
+        epoch (datetime.datetime | None): The epoch of the idealized orbits,
+            without element sets.
+        element_sets (Mapping[int, Sequence[str]] | None): The lines of the
+            element sets of the transmitters, by NORAD catalog number, if their
+            orbits are not idealized.
 
     Returns:
         list[Satellite]: The transmitters, by constellation.
 
     Raises:
         KeyError: If a constellation is not a catalog system.
-        ValueError: If there are no constellations, or a constellation is not
-            a navigation system (whose `role` is `transmitting`).
+        ValueError: If there are no constellations, a constellation is not a
+            navigation system (whose `role` is `transmitting`), neither or
+            both of an epoch and element sets are given, or no satellite of a
+            constellation has element sets.
     """
+    if (epoch is None) == (element_sets is None):
+        raise ValueError("give an epoch or element sets (not both)")
     if isinstance(receiver, str):
         constellations = [receiver]
     elif isinstance(receiver, OccultationReceiver):
@@ -378,6 +391,12 @@ def get_transmitters(
     for system in systems:
         if system.role != "transmitting":
             raise ValueError(f"{system.id} is not a navigation system")
+    if element_sets is not None:
+        return [
+            satellite
+            for system in systems
+            for satellite in system.build(element_sets=element_sets)
+        ]
     return [satellite for system in systems for satellite in system.build(epoch=epoch)]
 
 

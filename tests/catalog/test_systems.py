@@ -49,6 +49,7 @@ from shapely.geometry import box
 from tatc.schemas import (
     Attitude,
     CircularOrbit,
+    GeneralPerturbationsOrbit,
     GroundStation,
     InSituInstrument,
     GeosynchronousOrbit,
@@ -1524,6 +1525,71 @@ class TestBuild(unittest.TestCase):
             get_system("tropics").build(epoch=EPOCH, payload=False)
         with self.assertRaisesRegex(ValueError, "configuration"):
             system.build("other", epoch=EPOCH)
+
+    def test_build_with_element_sets(self):
+        """
+        Test that satellites built with element sets have their orbits, found
+        by NORAD catalog number, with their cataloged instruments, and by
+        default only those with element sets, with a warning naming the
+        others.
+        """
+        fm1 = [
+            "1 44349U 19036L   26133.43946791  .00001791  00000+0  12841-3 0  9997",
+            "2 44349  23.9973 266.6258 0001005 114.4280 245.6325 14.96358639379448",
+            "1 44349U 19036L   26133.63952034  .00001774  00000+0  12691-3 0  9990",
+            "2 44349  23.9973 265.2775 0000995 115.5361 244.5242 14.96359077379472",
+        ]
+        fm2 = [
+            "1 44351U 19036N   26133.01739227  .00001808  00000+0  12991-3 0  9993",
+            "2 44351  23.9988  25.8870 0000766 129.8456 230.2112 14.96347867378310",
+        ]
+        # an element set of a satellite of no system is ignored
+        other = [
+            "1 25544U 98067A   26133.50000000  .00010000  00000+0  18000-3 0  9990",
+            "2 25544  51.6400 100.0000 0005000  90.0000 270.0000 15.50000000400000",
+        ]
+        element_sets = {44349: fm1, 44351: fm2, 25544: other}
+        cosmic = get_system("cosmic_2")
+        with self.assertWarnsRegex(UserWarning, "FM5"):
+            satellites = cosmic.build(element_sets=element_sets, payload=True)
+        self.assertEqual(
+            [s.name for s in satellites],
+            ["FORMOSAT-7/COSMIC-2 FM1", "FORMOSAT-7/COSMIC-2 FM2"],
+        )
+        self.assertEqual(satellites[0].orbit, GeneralPerturbationsOrbit.from_tle(fm1))
+        self.assertEqual(len(satellites[0].orbit.elements), 2)
+        self.assertIsInstance(satellites[0].instruments[0], OccultationReceiver)
+        self.assertEqual(satellites[0].resources.launch_mass, 277.8)
+        (fm2_only,) = cosmic.build(
+            element_sets=element_sets, members="formosat-7-2", payload=False
+        )
+        self.assertEqual(fm2_only.orbit, GeneralPerturbationsOrbit.from_tle(fm2))
+        with self.assertRaisesRegex(ValueError, "no element sets"):
+            cosmic.build(
+                element_sets=element_sets, members="formosat-7-4", payload=False
+            )
+        for kwargs in (
+            {"epoch": EPOCH},
+            {"configuration": "plane"},
+            {"grade": "plane"},
+        ):
+            with self.assertRaisesRegex(ValueError, "element sets give the orbits"):
+                cosmic.build(element_sets=element_sets, payload=False, **kwargs)
+        with self.assertRaisesRegex(ValueError, "has element sets"):
+            cosmic.build(element_sets={25544: other}, payload=False)
+        # transmitters, by the element sets of their systems
+        gps = [
+            "1 40294U 14068A   26131.03024580 -.00000070  00000+0  00000+0 0  9999",
+            "2 40294  56.9632  32.3866 0065909  69.3046 291.4283  2.00573942 84460",
+        ]
+        with self.assertWarnsRegex(UserWarning, "no element sets"):
+            (transmitter,) = get_transmitters("gps", element_sets={40294: gps})
+        self.assertEqual(transmitter.name, "GPS BIIF-8")
+        self.assertEqual(transmitter.orbit, GeneralPerturbationsOrbit.from_tle(gps))
+        with self.assertRaisesRegex(ValueError, "not both"):
+            get_transmitters("gps")
+        with self.assertRaisesRegex(ValueError, "not both"):
+            get_transmitters("gps", EPOCH, element_sets={40294: gps})
 
     def test_select_configuration(self):
         """

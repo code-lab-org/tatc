@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import Any, ClassVar, Literal, NoReturn
+from typing import Annotated, Any, ClassVar, Literal, NoReturn
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -288,6 +288,52 @@ class LimbSounder(_Sounder):
         return times
 
 
+class RecordingYield(BaseModel):
+    """
+    The shares of the occultations of a receiver that it records, of setting
+    and of rising occultations: a receiver tracks some transmitters and not
+    others (as its channels allow), loses some signals, and its profiles fail
+    some quality checks, so it records fewer profiles than the occultations
+    that its geometry allows.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    setting: float = Field(
+        default=1,
+        ge=0,
+        le=1,
+        description="The share of setting occultations recorded.",
+        examples=[0.6],
+    )
+    rising: float = Field(
+        default=1,
+        ge=0,
+        le=1,
+        description="The share of rising occultations recorded.",
+        examples=[0.3],
+    )
+
+    def get_share(self, is_rising: bool) -> float:
+        """
+        Gets the share of the occultations of a direction recorded.
+
+        Args:
+            is_rising (bool): True, for rising occultations.
+
+        Returns:
+            float: The share.
+        """
+        return self.rising if is_rising else self.setting
+
+
+def _as_recording_yield(value: float | RecordingYield) -> RecordingYield:
+    """Gets a recording yield given as one share of both directions, or both."""
+    if isinstance(value, RecordingYield):
+        return value
+    return RecordingYield(setting=value, rising=value)
+
+
 class OccultationReceiver(_Sounder):
     """
     Radio occultation receiver, which tracks the signals of navigation satellites
@@ -332,6 +378,22 @@ class OccultationReceiver(_Sounder):
         ge=timedelta(0),
         description="The minimum duration of a valid occultation.",
     )
+    recording_yield: (
+        Annotated[float, Field(ge=0, le=1)]
+        | RecordingYield
+        | dict[str, Annotated[float, Field(ge=0, le=1)] | RecordingYield]
+    ) = Field(
+        default=1,
+        description="The share of occultations recorded (see `RecordingYield`): "
+        + "one share, the shares of setting and rising occultations, or those of "
+        + "each of the `constellations` tracked, by identifier, whose "
+        + "transmitters are identified by their names, as catalog spacecraft "
+        + "(see `tatc.catalog.get_transmitters`). An analysis keeps each "
+        + "occultation with its probability (see "
+        + "`tatc.analysis.collect_occultations`). By default (1), every "
+        + "occultation is recorded.",
+        examples=[0.5, {"gps": {"setting": 0.6, "rising": 0.3}, "glonass": 0.5}],
+    )
 
     @model_validator(mode="after")
     def _check_elevations(self) -> "OccultationReceiver":
@@ -339,3 +401,66 @@ class OccultationReceiver(_Sounder):
         if not lower < self.sample_elevation < upper:
             raise ValueError("the sample elevation is within the range of elevations")
         return self
+
+    @model_validator(mode="after")
+    def _check_recording_yield(self) -> "OccultationReceiver":
+        if isinstance(self.recording_yield, dict) and set(self.recording_yield) != set(
+            self.constellations
+        ):
+            raise ValueError(
+                "a recording yield by constellation has one of each constellation "
+                f"tracked ({sorted(self.constellations)}), not "
+                f"{sorted(self.recording_yield)}"
+            )
+        return self
+
+    def records_all(self) -> bool:
+        """
+        Gets whether the receiver records every occultation (its recording
+        yield is 1 for every constellation and direction).
+
+        Returns:
+            bool: True, if it records every occultation.
+        """
+        values = (
+            self.recording_yield.values()
+            if isinstance(self.recording_yield, dict)
+            else [self.recording_yield]
+        )
+        return all(
+            _as_recording_yield(value).setting == 1
+            and _as_recording_yield(value).rising == 1
+            for value in values
+        )
+
+    def get_recording_yield(
+        self, is_rising: bool, constellation: str | None = None
+    ) -> float:
+        """
+        Gets the share of a direction's occultations recorded, of a
+        constellation's transmitters if the yield is given by constellation.
+
+        Args:
+            is_rising (bool): True, for rising occultations.
+            constellation (str | None): The identifier of the transmitter's
+                constellation (one of `constellations`), needed if the yield
+                is given by constellation.
+
+        Returns:
+            float: The share.
+
+        Raises:
+            ValueError: If the yield is given by constellation and the
+                constellation is not one of them.
+        """
+        yields = self.recording_yield
+        if not isinstance(yields, dict):
+            return _as_recording_yield(yields).get_share(is_rising)
+        # pylint: disable-next=unsupported-membership-test
+        if constellation not in yields:
+            raise ValueError(
+                f"{self.name!r} has a recording yield of the constellations "
+                f"{sorted(yields)}, not of {constellation!r}"
+            )
+        # pylint: disable-next=unsubscriptable-object
+        return _as_recording_yield(yields[constellation]).get_share(is_rising)

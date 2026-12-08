@@ -381,13 +381,18 @@ Trade Studies
        24% (a fifth to a quarter of them); best designs at low (OSSE 7) and high latitudes (OSSE 9) as published, ranks correlated 0.93 to 1.00;
        the most profiles from OSSE 9 rather than the paper's OSSE 6 (by 2%), from the reduction at 800 km
        (:doc:`trade_studies/ValidateProfileCountsRO`)
-   * - Ionospheric profiles of real receivers (`collect_occultations`)
+   * - Ionospheric profiles of real receivers (`collect_occultations`, `SatelliteSystem.build` with `element_sets`)
      - COSMIC-2 (14 May 2026) and COSMIC (13 March 2015, and 44 days of its orbit raising in 2006 and 2007): profiles
        of CDAAC
      - Shares by latitude region within 3.4 points; 30% to 71% of TAT-C's occultations recorded, by transmitter and
        direction (COSMIC-2: GPS setting 58%, rising 30%, GLONASS 47 to 49%; COSMIC: setting 71%); the same receivers
        recorded 9.7% fewer profiles at 814 km than at 530 km (95% interval -0.1% to 18.6%; 16.7% with days of few
        profiles), against TAT-C's 6.6% and the paper's 24 to 27% (:doc:`trade_studies/ValidateProfileCountsRO`)
+   * - Recording yields of occultation receivers (`OccultationReceiver.recording_yield`, `RecordingYield`)
+     - Dietrich et al. (2024), Fig. 6b, with COSMIC-2's recording yields of ionospheric profiles (14 May 2026)
+     - 0.86 to 0.87 times the paper's profiles at 520 km and 1.05 to 1.12 times at 800 km (1.9 to 2.5 times without
+       yields); shares by latitude region within 2.4 points; the reduction at 800 km unchanged (7.0% and 6.3%)
+       (:doc:`trade_studies/ValidateProfileCountsRO`)
 
 Modeling Guidance
 =================

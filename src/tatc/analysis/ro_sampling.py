@@ -6,6 +6,8 @@ Methods to perform radio occultation (RO) coverage analysis.
 
 from __future__ import annotations
 
+import functools
+import hashlib
 from datetime import datetime, timedelta
 
 import geopandas as gpd
@@ -698,6 +700,107 @@ def _group_receivers(
     return [members for rounds in groups.values() for members in rounds]
 
 
+@functools.lru_cache(maxsize=None)
+def _get_constellation(transmitter: str) -> str:
+    """
+    Gets the identifier of the catalog system of a transmitter, by its name.
+    """
+    # pylint: disable-next=import-outside-toplevel
+    from ..catalog.loader import get_spacecraft_system
+
+    try:
+        return get_spacecraft_system(transmitter).id
+    except KeyError as error:
+        raise ValueError(
+            f"transmitter {transmitter!r} is not a catalog spacecraft, so the "
+            "constellation of a receiver's recording yield by constellation is "
+            "unknown (build transmitters with tatc.catalog.get_transmitters, or "
+            "give one recording yield of every constellation)"
+        ) from error
+
+
+def _get_recording_yields(
+    frame: pd.DataFrame, receivers: dict[str, OccultationReceiver]
+) -> np.ndarray:
+    """
+    Gets the share of the occultations of each row of a frame that its
+    receiver records (see `OccultationReceiver.get_recording_yield`).
+    """
+    # pylint: disable-next=import-outside-toplevel
+    from ..catalog.loader import get_system
+
+    keys: dict[tuple[str, str], str] = {}
+    yields = np.ones(len(frame))
+    for i, (satellite, transmitter, is_rising) in enumerate(
+        zip(frame["receiver"], frame["transmitter"], frame["is_rising"])
+    ):
+        receiver = receivers[satellite]
+        if not isinstance(receiver.recording_yield, dict):
+            yields[i] = receiver.get_recording_yield(bool(is_rising))
+            continue
+        constellation = _get_constellation(transmitter)
+        if (satellite, constellation) not in keys:
+            # the constellation as the receiver names it (an identifier or alias)
+            named = [
+                key
+                for key in receiver.recording_yield
+                if get_system(key).id == constellation
+            ]
+            if not named:
+                raise ValueError(
+                    f"receiver {receiver.name!r} of {satellite!r} has no "
+                    f"recording yield of {constellation!r}, the constellation "
+                    f"of transmitter {transmitter!r}"
+                )
+            keys[(satellite, constellation)] = named[0]
+        yields[i] = receiver.get_recording_yield(
+            bool(is_rising), keys[(satellite, constellation)]
+        )
+    return yields
+
+
+def _draw_recordings(frame: pd.DataFrame, seed: int) -> np.ndarray:
+    """
+    Draws a number uniform in [0, 1) for each occultation of a frame, from a
+    hash of its receiver, instrument, transmitter, direction, and time (to the
+    nearest minute), so that an occultation has the same draw whatever the
+    other receivers and transmitters of an analysis (and nearly whatever its
+    time step).
+    """
+    minutes = np.round(
+        (pd.to_datetime(frame["time"], utc=True) - pd.Timestamp(0, tz="UTC"))
+        / pd.Timedelta(minutes=1)
+    ).astype(np.int64)
+    draws = np.empty(len(frame))
+    for i, key in enumerate(
+        zip(
+            frame["receiver"],
+            frame["instrument"],
+            frame["transmitter"],
+            frame["is_rising"].astype(bool),
+            minutes,
+        )
+    ):
+        digest = hashlib.blake2b(
+            repr((seed, *key)).encode("utf-8"), digest_size=8
+        ).digest()
+        draws[i] = int.from_bytes(digest, "big") / 2**64
+    return draws
+
+
+def _record_occultations(
+    frame: gpd.GeoDataFrame, receivers: dict[str, OccultationReceiver], seed: int
+) -> gpd.GeoDataFrame:
+    """
+    Keeps the occultations of a frame that their receivers record, each with
+    its recording yield as its probability.
+    """
+    if frame.empty or all(receiver.records_all() for receiver in receivers.values()):
+        return frame
+    kept = _draw_recordings(frame, seed) < _get_recording_yields(frame, receivers)
+    return frame[kept].reset_index(drop=True)
+
+
 def collect_occultations(
     receivers: Satellite | list[Satellite],
     transmitters: Satellite | list[Satellite],
@@ -705,6 +808,7 @@ def collect_occultations(
     end: datetime,
     instrument_index: int | None = None,
     time_step: timedelta = timedelta(seconds=10),
+    seed: int = 0,
 ) -> gpd.GeoDataFrame:
     """
     Collects the radio occultations of the occultation receivers that
@@ -715,6 +819,17 @@ def collect_occultations(
     a receiver's `constellations` (see `tatc.catalog.get_transmitters`), or
     those of current element sets. Each receiver's view is measured from the
     inertial velocity, without the attitude of its satellite's body.
+
+    A receiver whose `recording_yield` is less than 1 records each occultation
+    with that probability (of its direction, and of its transmitter's
+    constellation if given by constellation, identified by the transmitter's
+    name as a catalog spacecraft). Whether it is recorded is drawn from a hash
+    of the `seed`, the receiver, the transmitter, the direction, and the time
+    (to the nearest minute), so that an occultation is recorded or not
+    whatever the other receivers and transmitters of the analysis: the
+    occultations of a constellation analyzed alone are those it has in a
+    larger architecture, as common random numbers. Another seed draws them
+    again.
 
     Args:
         receivers (Satellite | list[Satellite]): The satellites that carry the
@@ -728,10 +843,16 @@ def collect_occultations(
             carries.
         time_step (datetime.timedelta): The time step with which each
             occultation is sampled.
+        seed (int): The seed of the draws of the occultations recorded by
+            receivers whose recording yield is less than 1.
 
     Returns:
         geopandas.GeoDataFrame: The occultations, by time, with the `receiver`
             (the satellite) and `instrument` (the receiver's name) of each.
+
+    Raises:
+        ValueError: If a receiver's recording yield is given by constellation
+            and a transmitter is not a catalog spacecraft of one of them.
     """
     receivers = _check_satellites(receivers, "receivers")
     transmitters = _check_satellites(transmitters, "transmitters")
@@ -753,6 +874,10 @@ def collect_occultations(
         if not frame.empty:
             names = {satellite.name: sounder.name for satellite, sounder in members}
             frame.insert(1, "instrument", frame["receiver"].map(names))
+            frame = _record_occultations(
+                frame, {satellite.name: sounder for satellite, sounder in members}, seed
+            )
+        if not frame.empty:
             frames.append(frame)
     if len(frames) == 0:
         return _get_empty_ro_frame(instrument=True)

@@ -17,6 +17,7 @@ from .atmosphere import (
     interpolate_density,
     pressure_to_altitude,
 )
+from .element_sets import read_element_sets
 from .ellipsoid import (
     compute_ellipsoid_intersection,
     compute_tangent_point,
@@ -159,6 +160,7 @@ __all__ = [
     "VelocityFrame",
     "ViewGeometry",
     "align_element_switches",
+    "read_element_sets",
     "MAX_DENSITY_ALTITUDE",
     "MIN_DENSITY_ALTITUDE",
     "SOLAR_ACTIVITY_LEVELS",

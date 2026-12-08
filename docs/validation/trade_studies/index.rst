@@ -2,7 +2,7 @@
 Trade Studies
 =============
 
-These notebooks test correlated cost risk, production blocks, and study periods against a published cost analysis of NSOSA constellations, and perform a published trade study of a federated Earth-observation and broadband satellite system, whose designs are judged by their net present value and the risk dominance of the game between their owners, and a published trade study of staged deployment of multi-layer broadband mega-constellations under demand uncertainty, whose strategies are judged by their value of flexibility, and a published observing system simulation study of radio occultation constellations for the ionosphere, whose designs are judged by their daily profile counts by latitude region, compared with the profiles that COSMIC and COSMIC-2 recorded. Their headline results are collected in the :doc:`../summary`.
+These notebooks test correlated cost risk, production blocks, and study periods against a published cost analysis of NSOSA constellations, and perform a published trade study of a federated Earth-observation and broadband satellite system, whose designs are judged by their net present value and the risk dominance of the game between their owners, and a published trade study of staged deployment of multi-layer broadband mega-constellations under demand uncertainty, whose strategies are judged by their value of flexibility, and a published observing system simulation study of radio occultation constellations for the ionosphere, whose designs are judged by their daily profile counts by latitude region, compared with the profiles that COSMIC and COSMIC-2 recorded, and with COSMIC-2's recording yields. Their headline results are collected in the :doc:`../summary`.
 
 .. toctree::
   :maxdepth: 1
