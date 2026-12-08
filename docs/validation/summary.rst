@@ -4,7 +4,7 @@ Validation Summary
 
 The validation notebooks compare TAT-C's analyses with data from operational
 missions: recorded orbits, geolocated samples, acquisition catalogs, and
-archives of observations, mostly from 2025 and 2026, and three compare its
+archives of observations, mostly from 2025 and 2026, and four compare its
 trade study capabilities with published studies. This page summarizes
 their headline results by capability, the modeling choices they found to
 matter, and the limits of what TAT-C models. Each result links to the notebook
@@ -372,6 +372,15 @@ Trade Studies
        reconfiguration (684.9 vs. 685.0 $M); with production of 2,400 satellites a year, deploying at capacity leaves 8.7% of
        demand unserved (5.1% at once), and deciding at 60% of capacity 5.2%, for 5% more cost (VoF 40.1% ± 0.1)
        (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
+   * - Observation counts of radio occultation constellations (`collect_occultations`, `WalkerConstellation`,
+       `get_transmitters`, `DesignSpace`, `Study`, `Criteria`, `pareto_front`)
+     - Dietrich et al. (2024): 10 designs of one or two constellations of 6 satellites at 520 or 800 km and 24 or
+       72 deg, their daily ionospheric profiles from GPS and GLONASS by latitude region (Table 1, Fig. 6b)
+     - Shares of profiles by latitude region within 3.1 points; 1.9 times the profiles at 520 km (setting
+       occultations alone within 6%); 6.9% and 6.3% fewer at 800 km, from the orbital period, against the paper's 27% and
+       24% (a fifth to a quarter of them); best designs at low (OSSE 7) and high latitudes (OSSE 9) as published, ranks correlated 0.93 to 1.00;
+       the most profiles from OSSE 9 rather than the paper's OSSE 6 (by 2%), from the reduction at 800 km
+       (:doc:`trade_studies/ValidateProfileCountsRO`)
 
 Modeling Guidance
 =================
