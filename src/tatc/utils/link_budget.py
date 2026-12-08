@@ -3,9 +3,11 @@ Coarse radio link budgets: the rate at which a transmitter can send data to a
 receiver over a distance, from free-space path loss, a clear-sky atmospheric
 loss scaled from zenith by elevation, and the energy per bit to noise
 density that the link's modulation and coding require (or the capacity of
-its channel less a gap). Suited to concept studies with few known
-parameters: rain fades, interference, and polarization are not modeled
-(beyond the losses and margin given).
+its channel less a gap), with interference given as a carrier to
+interference ratio. Suited to concept studies with few known parameters:
+rain fades and polarization are not modeled (beyond the losses and margin
+given), but an attenuation computed elsewhere (such as from ITU-R P.618 at
+an availability) can replace the clear-sky loss.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -91,7 +93,7 @@ def get_band(band: str) -> BandDefaults:
 
 
 def get_link_modes(
-    standard: Literal["dvb-s2", "ccsds"],
+    standard: Literal["dvb-s2", "dvb-s2x", "ccsds"],
     symbol_rate: float,
     names: Sequence[str] | None = None,
     implementation_loss: float = 0,
@@ -102,11 +104,13 @@ def get_link_modes(
     efficiency (information bits per symbol), and the energy per bit to noise
     density it requires is its published threshold plus an implementation
     loss. The thresholds of DVB-S2 (ETSI EN 302 307-1) are ideal, for normal
-    frames without pilots; those of CCSDS codes are at the error rates their
-    sources state.
+    frames without pilots; those of DVB-S2X (ETSI EN 302 307-2, the modes of
+    64, 128, and 256 points of broadband links among them) are ideal, for
+    normal frames of an AWGN linear channel, and include DVB-S2's; those of
+    CCSDS codes are at the error rates their sources state.
 
     Args:
-        standard (Literal["dvb-s2", "ccsds"]): The standard.
+        standard (Literal["dvb-s2", "dvb-s2x", "ccsds"]): The standard.
         symbol_rate (float): The symbol rate (symbols per second).
         names (Sequence[str] | None): The names of the modes to get, or `None`
             for all of them.
@@ -128,7 +132,10 @@ def get_link_modes(
         raise ValueError(
             f"unknown standard {standard!r}; known standards are {sorted(standards)}"
         )
-    table = {mode["name"]: mode for mode in standards[standard]["modes"]}
+    table = {}
+    for included in standards[standard].get("includes", []):
+        table |= {mode["name"]: mode for mode in standards[included]["modes"]}
+    table |= {mode["name"]: mode for mode in standards[standard]["modes"]}
     if names is None:
         names = list(table)
     unknown = [name for name in names if name not in table]
@@ -242,6 +249,61 @@ def compute_carrier_to_noise_density(
         - BOLTZMANN_CONSTANT
     )
     return float(cn0) if np.ndim(cn0) == 0 else cn0
+
+
+def combine_carrier_ratios(*ratios: npt.ArrayLike) -> float | npt.NDArray:
+    """
+    Combines carrier to noise and carrier to interference ratios (dB) of a
+    link, in the same bandwidth, into its carrier to noise plus interference,
+    `-10 log10(sum(10 ** (-ratio / 10)))`: the noise and each interference
+    add as powers.
+
+    Args:
+        *ratios (numpy.typing.ArrayLike): The ratios (dB), such as C/N, C/ACI,
+            C/ASI, C/XPI, and C/IM.
+
+    Returns:
+        float | numpy.typing.NDArray: The carrier to noise plus interference
+            (dB).
+    """
+    if not ratios:
+        raise ValueError("give at least one ratio")
+    total = sum(10 ** (-np.asarray(ratio, dtype=float) / 10) for ratio in ratios)
+    combined = -10 * np.log10(total)
+    return float(combined) if np.ndim(combined) == 0 else combined
+
+
+def compute_carrier_to_noise_and_interference_density(
+    carrier_to_noise_density: npt.ArrayLike,
+    carrier_to_interference: npt.ArrayLike,
+    bandwidth: float,
+) -> float | npt.NDArray:
+    """
+    Computes the carrier to noise plus interference density (dB-Hz) of a
+    link, `C/(N0+I0)`, from its carrier to noise density and its carrier to
+    interference ratio in a bandwidth (as a density, `C/I0 = C/I + 10
+    log10(B)`): the density on which its modes close when interference
+    limits it (see `compute_mode_rate`).
+
+    Args:
+        carrier_to_noise_density (numpy.typing.ArrayLike): The carrier to noise
+            density (dB-Hz).
+        carrier_to_interference (numpy.typing.ArrayLike): The carrier to
+            interference ratio (dB), of all interference combined (see
+            `combine_carrier_ratios`).
+        bandwidth (float): The bandwidth (hertz) of the carrier to
+            interference ratio.
+
+    Returns:
+        float | numpy.typing.NDArray: The carrier to noise plus interference
+            density (dB-Hz).
+    """
+    if not bandwidth > 0:
+        raise ValueError("the bandwidth must be positive")
+    return combine_carrier_ratios(
+        carrier_to_noise_density,
+        np.asarray(carrier_to_interference, dtype=float) + 10 * np.log10(bandwidth),
+    )
 
 
 def compute_mode_rate(
@@ -380,6 +442,7 @@ def compute_link_rate(
     receiver: Receiver | None,
     distance: npt.ArrayLike,
     elevation: npt.ArrayLike | None = None,
+    attenuation: npt.ArrayLike | None = None,
 ) -> float | npt.NDArray:
     """
     Computes the rate at which a transmitter sends data to a receiver. If
@@ -387,7 +450,9 @@ def compute_link_rate(
     `Receiver.has_budget`), the rate is that of the fastest mode that closes
     the link with the transmitter's margin (or of its modem), from the
     carrier to noise density over the distance, with the atmospheric loss at
-    the elevation angle for a ground station's receiver. Otherwise, it is the
+    the elevation angle for a ground station's receiver, and the
+    transmitter's interference, if any (see
+    `compute_carrier_to_noise_and_interference_density`). Otherwise, it is the
     highest rate the transmitter sends (see `Transmitter.get_max_data_rate`).
     Either way, it is at most the receiver's `max_data_rate`.
 
@@ -399,6 +464,11 @@ def compute_link_rate(
         elevation (numpy.typing.ArrayLike | None): The elevation angle
             (degrees) of the transmitter seen from a ground station, or `None`
             for a link between satellites (without an atmosphere).
+        attenuation (numpy.typing.ArrayLike | None): The attenuation (dB) of
+            the atmosphere along the path, in place of the clear-sky loss at
+            the elevation angle (such as the attenuation exceeded a fraction
+            of the time from ITU-R P.618, by a package such as ITU-Rpy), or
+            `None` for the clear-sky loss.
 
     Returns:
         float | numpy.typing.NDArray: The rate (bits per second), 0 where the
@@ -410,7 +480,9 @@ def compute_link_rate(
         losses = np.asarray(
             compute_free_space_path_loss(distance, frequency), dtype=float
         ) + (transmitter.losses + receiver.losses)
-        if elevation is not None:
+        if attenuation is not None:
+            losses = losses + np.asarray(attenuation, dtype=float)
+        elif elevation is not None:
             zenith = receiver.zenith_attenuation
             if zenith is None:
                 zenith = get_band(receiver.band).zenith_attenuation
@@ -418,6 +490,10 @@ def compute_link_rate(
         cn0 = compute_carrier_to_noise_density(
             get_eirp(transmitter), losses, get_g_over_t(receiver, frequency)
         )
+        if transmitter.carrier_to_interference is not None:
+            cn0 = compute_carrier_to_noise_and_interference_density(
+                cn0, transmitter.carrier_to_interference, transmitter.get_bandwidth()
+            )
         if transmitter.modes:
             rate = compute_mode_rate(cn0, transmitter.modes, transmitter.margin)
         else:

@@ -11,6 +11,20 @@ from .architecture import (
     collect_platform_observations,
     evaluate_architecture,
 )
+from .broadband import (
+    AttenuationTable,
+    StationSelection,
+    compute_earth_fixed_positions,
+    compute_network_throughput,
+    compute_satellite_demand,
+    compute_station_geometry,
+    compute_station_link_rates,
+    correlate_rain,
+    count_satellites_in_view,
+    get_grid_links,
+    sample_exceedances,
+    select_ground_stations,
+)
 from .capacity import (
     SatelliteCapacity,
     compute_beam_gain,
@@ -119,6 +133,18 @@ from .surface_track import (
 )
 
 __all__ = [
+    "AttenuationTable",
+    "StationSelection",
+    "compute_earth_fixed_positions",
+    "compute_network_throughput",
+    "compute_satellite_demand",
+    "compute_station_geometry",
+    "compute_station_link_rates",
+    "correlate_rain",
+    "count_satellites_in_view",
+    "get_grid_links",
+    "sample_exceedances",
+    "select_ground_stations",
     "SatelliteCapacity",
     "compute_beam_gain",
     "compute_coverage_solid_angle",

@@ -155,6 +155,22 @@ class Transmitter(BaseModel):
         description="The margin (dB) that the link must keep above the "
         + "energy per bit to noise density its mode requires.",
     )
+    carrier_to_interference: float | None = Field(
+        None,
+        description="The carrier to interference ratio (dB) of the link, of "
+        + "all interference combined (such as adjacent channels and "
+        + "satellites, cross-polarization, and intermodulation), in its "
+        + "`bandwidth`, or `None` for a link without interference.",
+        examples=[20],
+    )
+    bandwidth: float | None = Field(
+        None,
+        gt=0,
+        description="The bandwidth (hertz) of the carrier, in which its "
+        + "`carrier_to_interference` is given (the modem's bandwidth, if not "
+        + "given).",
+        examples=[500e6],
+    )
     modes: list[LinkMode] = Field(
         [],
         description="The modulations and codes of the link (one for a fixed "
@@ -188,7 +204,23 @@ class Transmitter(BaseModel):
                 )
         if not self.modes and self.modem is None and self.max_data_rate is None:
             raise ValueError("give at least one of modes, modem, or max_data_rate")
+        if self.carrier_to_interference is not None and self.get_bandwidth() is None:
+            raise ValueError(
+                "the carrier_to_interference requires the bandwidth (or a modem)"
+            )
         return self
+
+    def get_bandwidth(self) -> float | None:
+        """
+        Gets the bandwidth (hertz) of the carrier: its `bandwidth`, or its
+        modem's, if given.
+
+        Returns:
+            float | None: The bandwidth, or `None` if not given.
+        """
+        if self.bandwidth is not None:
+            return self.bandwidth
+        return self.modem.bandwidth if self.modem is not None else None
 
     def get_name(self) -> str:
         """
@@ -334,8 +366,10 @@ class MultibeamPayload(BaseModel):
     that share the payload's power, whose rate at the edge of coverage
     follows from a link budget to a user terminal (see
     `tatc.analysis.compute_satellite_capacity`). Coarse, for concept
-    studies: interference between beams and the scheduling of users are not
-    modeled (beyond the reuse and the efficiency of framing).
+    studies: interference is a carrier to interference ratio of every link
+    (`carrier_to_interference`, such as from the other beams), not computed
+    from the beams' patterns, and the scheduling of users is not modeled
+    (beyond the reuse and the efficiency of framing).
 
     The gain of each beam is given (`beam_gain`), or that of a parabolic
     antenna (`antenna_diameter`), or that of beams that share a part of the
@@ -425,6 +459,14 @@ class MultibeamPayload(BaseModel):
         ge=0,
         description="The margin (dB) that the links must keep above the energy "
         + "per bit to noise density of their mode.",
+    )
+    carrier_to_interference: float | None = Field(
+        None,
+        description="The carrier to interference ratio (dB) of the links, of "
+        + "all interference combined (such as from the other beams and "
+        + "satellites, cross-polarization, and intermodulation), in a "
+        + "carrier's bandwidth, or `None` for links without interference.",
+        examples=[18],
     )
     modes: list[LinkMode] = Field(
         [],

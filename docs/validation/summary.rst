@@ -372,6 +372,31 @@ Trade Studies
        reconfiguration (684.9 vs. 685.0 $M); with production of 2,400 satellites a year, deploying at capacity leaves 8.7% of
        demand unserved (5.1% at once), and deciding at 60% of capacity 5.2%, for 5% more cost (VoF 40.1% ± 0.1)
        (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
+   * - Broadband link budgets with interference and DVB-S2X (`compute_free_space_path_loss`, `compute_antenna_gain`,
+       `combine_carrier_ratios`, `get_link_modes("dvb-s2x")`, `compute_mode_rate`, `MultibeamPayload` with
+       `carrier_to_interference`, `compute_satellite_capacity`)
+     - del Portillo, Cameron, and Crawley (2019): gateway uplinks and user downlinks of Telesat, OneWeb, and SpaceX
+       (Tables 5, 6, and 8)
+     - From the published C/N, with the interference combined and DVB-S2X's modes, every link reproduced:
+       Eb/(N0+I0) within 0.09 dB, required Eb/N0 within 0.03 dB, rates within 0.2 Mb/s; the published C/N does not
+       follow from its EIRP, losses, and G/T (-6.0 to +2.6 dB), and two gateway MODCODs are mislabeled; the published
+       modes are the fastest that close at margins of about 0.6-0.8 dB; peak rates a satellite within 0.5-3.8%;
+       SpaceX's user payload 26.9-33.7 Gb/s with the published interference and fade, 30.6-38.2 Gb/s without
+       (paper's rate: 21.6-27.0; filing: 17-23); Anderson et al.'s Starlink budget combines SpaceX's gateway and user
+       links (:doc:`trade_studies/ValidateThroughputMegaConstellations`)
+   * - Constellation throughput (`compute_earth_fixed_positions`, `count_satellites_in_view`,
+       `compute_satellite_demand`, `select_ground_stations`, `compute_station_link_rates`, `get_grid_links`,
+       `compute_network_throughput`, `AttenuationTable`, `sample_exceedances`)
+     - Same study: satellites in line of sight (Fig. 4), demand from GPWv4 population (eq. 1), ground stations
+       (Fig. 10), and total system throughput over ISLs and gateways (Tables 7 and 9)
+     - Satellites in line of sight reproduced (SpaceX 24 at the equator, 56-57 near 50 deg); Telesat within 6-15%
+       of Table 7, saturating at 40 stations (paper: 42); OneWeb at its ceiling of demand (1.83 vs. 1.56 Tb/s),
+       lowered from 2.43 Tb/s by its fixed beams; SpaceX 46-130% higher (35.7 vs. 23.7 Tb/s at its ceiling of
+       demand), limited by the stations' antennas with ISLs; weather sampled from ITU-Rpy's attenuations (correlated
+       as P.1853's rain) lowers the throughputs by 1% or less, and every station at its attenuation exceeded 5% or
+       0.5% of the time by 0-5% and 0-8% (Telesat 17-32% at 99.5% with 30-40 stations); coverage at 99% availability
+       (eq. 2) within 0.4 points of a clear sky; the published attenuations are ITU-R's at Boston exceeded 5-8% of
+       the time, not the captions' 0.5-1% (:doc:`trade_studies/ValidateThroughputMegaConstellations`)
 
 Modeling Guidance
 =================
@@ -461,6 +486,22 @@ numerical error in TAT-C:
   footprints over the equator, where a circular orbit is lowest above the
   ellipsoid: designs for the footprints at the mean radius (such as Iridium's)
   leave gaps of seconds there.
+* **Interference-limited links.** Broadband gateway and user links are often
+  limited by interference (C/I of 18 to 21 dB): give it
+  (`Transmitter.carrier_to_interference`,
+  `MultibeamPayload.carrier_to_interference`), or the capacity of a satellite
+  is overstated (by 9% for SpaceX's user payload). Such a link's margin
+  understates its tolerance to fades, which lower C/N but not C/I (7 dB
+  beyond the published attenuation for a margin of 1 dB).
+* **Rain fades.** Links are at a clear sky unless an attenuation is given
+  (the `attenuation` of `compute_link_rate` and
+  `compute_station_link_rates`), such as one exceeded a percentage of the time
+  from ITU-R P.618 by ITU-Rpy (`pip install itur`, not a dependency of
+  TAT-C), tabulated at stations by `AttenuationTable`. Throughputs at every
+  station's attenuation at an availability are lower bounds, since rain does
+  not fall at every station at once; sample weather instead
+  (`sample_exceedances`) for typical throughputs. Ka-band links at low
+  elevations are the most affected.
 * **Navigation constellations.** Model the operational satellites (those with
   healthy broadcast ephemerides); public TLE groups include others, which make
   DOP 4 to 16% optimistic.
@@ -483,6 +524,14 @@ Not Modeled
   capability phases of a mission are not summarized over the scenarios of an
   uncertain process (only its cash flows), and interference between the beams
   of a communications satellite is not modeled (beyond frequency reuse).
+* Rain and cloud fades (ITU-R P.618) within TAT-C: links are at a clear sky
+  (beyond their losses and margin) unless attenuations computed elsewhere
+  are given. Sampled weather moves every component of the attenuation
+  (gases, clouds, rain, scintillation) with one process, at the time and
+  spatial correlations of rain, rather than synthesizing each as P.1853
+  does.
+  Interference is a given carrier to interference ratio, not computed from
+  beam patterns, and network flows share antennas rather than assigning them.
 * Daily cycles of sampled fields: sampling errors model a stationary field, so
   sun-synchronous sampling of a field with a strong daily cycle has errors up
   to 25% larger than predicted, and a small bias (2 to 3% for IMERG
