@@ -4,6 +4,7 @@ Unit tests for the throughput of broadband constellations.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import importlib.util
 import math
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -33,6 +34,7 @@ from tatc.utils import (
 )
 
 R = EARTH_MEAN_RADIUS
+HAS_SCIPY = importlib.util.find_spec("scipy") is not None
 START = datetime(2020, 1, 1, tzinfo=timezone.utc)
 
 
@@ -196,6 +198,7 @@ class TestAttenuation(unittest.TestCase):
         with self.assertRaises(ValueError):
             AttenuationTable.from_function(_linear, [0, 1], [0], [10, 30], [1, 2])
 
+    @unittest.skipUnless(HAS_SCIPY, "requires scipy")
     def test_samples(self):
         # independent times (days apart) and stations: uniform percentages
         days = [START + timedelta(days=i) for i in range(400)]
@@ -232,6 +235,7 @@ class TestAttenuation(unittest.TestCase):
             sample_exceedances(seconds, [0], [0], rate=0)
 
 
+@unittest.skipUnless(HAS_SCIPY, "requires scipy")
 class TestDemand(unittest.TestCase):
     """Demand of satellites from population."""
 
@@ -360,6 +364,7 @@ class TestGrid(unittest.TestCase):
             get_grid_links(walker)
 
 
+@unittest.skipUnless(HAS_SCIPY, "requires scipy")
 class TestThroughput(unittest.TestCase):
     """Maximum flows over networks of satellites and stations."""
 
