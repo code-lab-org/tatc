@@ -351,8 +351,8 @@ Trade Studies
        design (3 x 3 with 3 stations), and the terms that most favor collaboration are a fee of 13.75 vs. 13.49
        million USD a month and a cost share of 0.95 vs. 0.99; NPVs higher than published (unpublished latencies)
        (:doc:`trade_studies/ValidateRiskDominanceFSS`)
-   * - Staged deployment under demand uncertainty (`DesignSpace`, `Uncertain.seed`, `Study`, `SatelliteCost`,
-       `CostModel`, `pareto_front`)
+   * - Staged deployment under demand uncertainty (`DesignSpace`, `Uncertain.process`, `Study`, `SatelliteCost`,
+       `CostModel`, `pareto_front`, `expected_discounts`, `ThresholdStaging`)
      - Anderson, Cardin, and Grogan (2022): single-layer (SLSD) and multi-layer (MLSD) staged deployment of broadband
        shells, 63,000 strategies in 10,000 demand scenarios (Table 5, Fig. 6)
      - With capacity and costs (SSCM and MF-TDMA parameters unpublished) calibrated to the traditional optimum
