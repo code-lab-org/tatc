@@ -330,9 +330,7 @@ def _select_element_sets(
                 f"{source} has no element sets within {within} of {middle}"
             )
         return [line for epoch in sorted(near) for line in near[epoch]]
-    return list(
-        min(sets, key=lambda item: abs((item[0] - middle).total_seconds()))[1]
-    )
+    return list(min(sets, key=lambda item: abs((item[0] - middle).total_seconds()))[1])
 
 
 @functools.cache
