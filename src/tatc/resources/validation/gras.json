@@ -2,9 +2,9 @@
   "entry_id": "gras",
   "configurations": {
     "occultations": {
-      "digest": "bed9dda9a78e357126d3d7613e7965b4e69b2ebe69d3569281e99283bf0a2f59",
-      "standard_version": 7,
-      "tatc_version": "3.6.0",
+      "digest": "de361d6df936c37af862725338cf80e814d960266dd260dc38eb9fb93a35f136",
+      "standard_version": 11,
+      "tatc_version": "3.9.2",
       "source": "validation/catalog/validate_catalog_gras.py",
       "reference": "UCAR Metop occultations (AWS GNSS RO database, v1.1) and calibrated phase files (receiver and transmitter positions), and refractivity profiles",
       "period": "2026-06-12",
@@ -12,6 +12,7 @@
         "metop-b",
         "metop-c"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "occultation_recall",
@@ -19,11 +20,11 @@
         },
         {
           "name": "tangent_position_median",
-          "value": 0.2787654047027667
+          "value": 0.2787654047032976
         },
         {
           "name": "tangent_position_p95",
-          "value": 0.8170319414828271
+          "value": 0.8170319414828624
         },
         {
           "name": "epoch_median",
@@ -51,16 +52,28 @@
         },
         {
           "name": "profile_position_median",
-          "value": 11.367511682712607
+          "value": 11.367511682711548
         },
         {
           "name": "recorded_share_gps",
           "value": 72.33620119126407
+        },
+        {
+          "name": "recorded_share_gps_setting",
+          "value": 81.63804491413474
+        },
+        {
+          "name": "recorded_share_gps_rising",
+          "value": 62.9973474801061
+        },
+        {
+          "name": "recording_yield_error_max",
+          "value": 2.3619550858652527
         }
       ],
       "transfers": {},
       "fixture_metrics": {
-        "tangent_position_median": 0.3064720431530868,
+        "tangent_position_median": 0.30647204315167154,
         "epoch_p95": 0.15087134999999993
       }
     }

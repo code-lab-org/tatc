@@ -1248,6 +1248,51 @@ class TestBuild(unittest.TestCase):
         self.assertEqual(receiver.constellations, ["gps"])
         self.assertEqual(receiver.resources.mass, 30)
 
+    def test_occultation_recording_yield(self):
+        """
+        Test that the receivers of the catalog's occultation entries have their
+        recording yields (of each constellation tracked, with provenance), and
+        record every occultation when not `recorded`, and that the yield is part of
+        a configuration's digest.
+        """
+        for entry_id in ("tgrs", "gras"):
+            configuration = get_entry(entry_id).configurations["occultations"]
+            sounding = configuration.sounding
+            self.assertEqual(
+                set(sounding.recording_yield), set(sounding.constellations)
+            )
+            self.assertEqual(sounding.provenance["recording_yield"].kind, "measured")
+            receiver = sounding.construct_instrument("RO")
+            self.assertFalse(receiver.records_all())
+            self.assertEqual(receiver.recording_yield, sounding.recording_yield)
+            self.assertTrue(
+                sounding.construct_instrument("RO", recorded=False).records_all()
+            )
+            data = sounding.model_dump()
+            with self.assertRaisesRegex(ValidationError, "one of each constellation"):
+                type(sounding).model_validate(
+                    {
+                        **data,
+                        "recording_yield": {"beidou": data["recording_yield"]["gps"]},
+                    }
+                )
+            provenance = {
+                k: v for k, v in data["provenance"].items() if k != "recording_yield"
+            }
+            with self.assertRaisesRegex(ValidationError, "provenance"):
+                type(sounding).model_validate({**data, "provenance": provenance})
+            uncataloged = configuration.model_copy(
+                update={
+                    "sounding": type(sounding).model_validate(
+                        {**data, "recording_yield": None, "provenance": provenance}
+                    )
+                }
+            )
+            self.assertTrue(
+                uncataloged.sounding.construct_instrument("RO").records_all()
+            )
+            self.assertNotEqual(uncataloged.digest, configuration.digest)
+
     def test_get_transmitters(self):
         """
         Test that the transmitters of a receiver, a satellite, or constellations

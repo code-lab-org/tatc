@@ -16,12 +16,18 @@ transmitter's Earth-fixed positions.
   identified transmitter of the constellations tracked, over the day) include one of
   the same receiver, transmitter, and direction within 60 s (`occultation_recall`).
   Predicted occultations that were not recorded are not errors, as receivers track
-  transmitters selectively; their share is reported but not gated.
+  transmitters selectively; the share recorded of each constellation and direction
+  (`recorded_share_<constellation>_<direction>`) is reported but not gated, as is its
+  largest difference from the entry's recording yield (`recording_yield_error_max`,
+  in points). Occultations are predicted without the recording yield.
 * In a sample of occultations, the straight line between the recorded positions gives
   the time and tangent point at the sample elevation, which are compared with the
   predicted occultation's time and position (`epoch_p95`, `tangent_position_median`).
 
-The sample elevation and maximum yaw come from `--fit`, on a day of data. The
+The sample elevation, maximum yaw, and recording yield come from `--fit`, on a day of
+data. The recording yield is the share of the predicted occultations of each
+constellation and direction that were recorded (with a calibrated phase file), rounded
+to two decimals. The
 sample elevation is the median elevation of the straight line at a point of each of a
 sample of UCAR's refractivity profiles, which each script chooses (`PROFILE_POINTS`):
 the profile's reference point (`refLongitude`, `refLatitude`, about 13 km above the
@@ -308,9 +314,17 @@ def fold(yaw) -> np.ndarray:
 
 
 def predict(sounding, receiver, transmitter, start, end) -> pd.DataFrame:
-    """Predicts the occultations of a receiver and transmitter in a period."""
+    """
+    Predicts every occultation of a receiver and transmitter in a period (without
+    the recording yield).
+    """
     return sounding.collect_observations(
-        receiver, transmitter, start, end, time_step=timedelta(seconds=1)
+        receiver,
+        transmitter,
+        start,
+        end,
+        time_step=timedelta(seconds=1),
+        recorded=False,
     )
 
 
@@ -326,12 +340,31 @@ def predict_near(sounding, receiver, transmitter, time, is_rising):
         time - FIXTURE_WINDOW,
         time + FIXTURE_WINDOW,
         time_step=timedelta(seconds=1),
+        recorded=False,
     )
     found = found[found.is_rising == is_rising]
     if found.empty:
         return None
     k = int(np.argmin(np.abs((found.time - pd.Timestamp(time)).dt.total_seconds())))
     return found.time.iloc[k].to_pydatetime(), found.position.iloc[k]
+
+
+def recorded_shares(predicted: pd.DataFrame, pairs: pd.DataFrame) -> dict:
+    """
+    Gets the share of the predicted occultations recorded (paired with a recorded
+    one), by constellation and direction.
+    """
+    recorded = pd.Series(False, index=predicted.index)
+    recorded[pairs.predicted] = True
+    constellations = predicted.transmitter.str[0].map(CONSTELLATIONS)
+    direction = np.where(predicted.is_rising.astype(bool), "rising", "setting")
+    shares = recorded.groupby([constellations, direction]).mean()
+    return {
+        constellation: {
+            d: float(shares[(constellation, d)]) for d in ("setting", "rising")
+        }
+        for constellation in sorted(set(constellations))
+    }
 
 
 def pair(predicted: pd.DataFrame, observed: pd.DataFrame) -> pd.DataFrame:
@@ -569,17 +602,6 @@ def validate_occultations(
         ),
         flush=True,
     )
-    if run.fit:
-        print(
-            json.dumps(
-                {
-                    "sample_elevation": elevation,
-                    "max_yaw": float(np.ceil(folded.max())),
-                }
-            )
-        )
-        return
-
     # the predicted occultations of every receiver and transmitter over the day
     results = Parallel(n_jobs=N_JOBS)(
         delayed(predict)(
@@ -594,6 +616,22 @@ def validate_occultations(
     )
     predicted = pd.concat([r for r in results if len(r)], ignore_index=True)
     pairs = pair(predicted, observed)
+    shares = recorded_shares(predicted, pairs)
+    if run.fit:
+        print(
+            json.dumps(
+                {
+                    "sample_elevation": elevation,
+                    "max_yaw": float(np.ceil(folded.max())),
+                    "receivers": receivers,
+                    "recording_yield": {
+                        constellation: {d: round(v, 2) for d, v in by_direction.items()}
+                        for constellation, by_direction in shares.items()
+                    },
+                }
+            )
+        )
+        return
     recall = 100 * len(pairs) / len(observed)
     precision = {
         CONSTELLATIONS[code]: float(
@@ -656,7 +694,26 @@ def validate_occultations(
         "sample_elevation_error": (profile_elevation - elevation) / 1e3,
         "profile_position_median": float(accuracy.profile_distance.median()),
         **{f"recorded_share_{name}": value for name, value in precision.items()},
+        **{
+            f"recorded_share_{constellation}_{d}": 100 * value
+            for constellation, by_direction in shares.items()
+            for d, value in by_direction.items()
+        },
     }
+    if sounding.recording_yield is not None:
+        # the largest difference (points) of the day's recorded shares from the
+        # entry's recording yields
+        metrics["recording_yield_error_max"] = float(
+            100
+            * max(
+                abs(
+                    shares[constellation][d]
+                    - sounding.recording_yield[constellation].get_share(d == "rising")
+                )
+                for constellation in shares
+                for d in ("setting", "rising")
+            )
+        )
     print(json.dumps({CONFIGURATION: metrics}), flush=True)
     if not run.write:
         return
