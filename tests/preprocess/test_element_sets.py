@@ -1,0 +1,115 @@
+"""
+Unit tests for the tatc.preprocess.element_sets module.
+
+@author Paul T. Grogan <paul.grogan@asu.edu>
+"""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tatc.preprocess import satellites_from_element_sets
+from tatc.schemas import Instrument
+
+ICEYE = (
+    "1 43800U 18099AU  25239.26220130  .00006739  00000+0  38626-3 0  9991",
+    "2 43800  97.4805 293.4821 0010087 235.5908 124.4370 15.12871731368304",
+)
+CAPELLA = (
+    "1 59444U 24066C   25239.03278444  .00014939  00000+0  11404-2 0  9994",
+    "2 59444  45.6078 357.2866 0006537 218.3037 141.7381 15.01931525 68078",
+)
+ISS = (
+    "1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927",
+    "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537",
+)
+TEXT = "\n".join(
+    ["ICEYE-X2", *ICEYE, "CAPELLA-14 (ACADIA-4)", *CAPELLA, "0 ISS (ZARYA)", *ISS]
+)
+
+
+class TestSatellitesFromElementSets(unittest.TestCase):
+    """
+    Unit tests for satellites from element sets.
+    """
+
+    def test_names(self):
+        """Element sets are selected by names, ignoring case, or catalog numbers."""
+        satellites = satellites_from_element_sets(TEXT)
+        self.assertEqual(
+            [s.name for s in satellites],
+            ["ICEYE-X2", "CAPELLA-14 (ACADIA-4)", "ISS (ZARYA)"],
+        )
+        capella = satellites_from_element_sets(TEXT, names="capella")
+        self.assertEqual([s.name for s in capella], ["CAPELLA-14 (ACADIA-4)"])
+        self.assertEqual(capella[0].orbit.get_catalog_number(), 59444)
+        either = satellites_from_element_sets(
+            TEXT, names="^ICEYE", catalog_numbers=[25544]
+        )
+        self.assertEqual([s.name for s in either], ["ICEYE-X2", "ISS (ZARYA)"])
+        with self.assertRaisesRegex(ValueError, r"names \['FLOCK'\]"):
+            satellites_from_element_sets(TEXT, names=["ICEYE", "FLOCK"])
+        with self.assertRaisesRegex(ValueError, r"catalog numbers \[1\]"):
+            satellites_from_element_sets(TEXT, catalog_numbers=1)
+
+    def test_sources(self):
+        """Element sets are read from paths, lines, and sets without names."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sets.tle"
+            path.write_text(TEXT, encoding="utf-8")
+            self.assertEqual(len(satellites_from_element_sets(path)), 3)
+            self.assertEqual(len(satellites_from_element_sets(str(path))), 3)
+        unnamed = satellites_from_element_sets([*ICEYE, *CAPELLA])
+        self.assertEqual([s.name for s in unnamed], ["43800", "59444"])
+        with self.assertRaisesRegex(ValueError, "line 2"):
+            satellites_from_element_sets("\n".join([ICEYE[0], CAPELLA[0], CAPELLA[1]]))
+
+    def test_omm(self):
+        """Orbit mean-elements messages are read as JSON and CSV."""
+        satellites = satellites_from_element_sets(TEXT)
+        messages = [s.orbit.elements[0].to_omm_dict() for s in satellites]
+        from_json = satellites_from_element_sets(json.dumps(messages), names="ISS")
+        self.assertEqual(from_json[0].name, "ISS (ZARYA)")
+        self.assertEqual(
+            from_json[0].orbit.get_epoch(), satellites[2].orbit.get_epoch()
+        )
+        header = list(messages[0])
+        rows = [",".join(header)] + [
+            ",".join(f'"{m[key]}"' for key in header) for m in messages
+        ]
+        from_csv = satellites_from_element_sets(
+            "\n".join(rows), catalog_numbers=[43800]
+        )
+        self.assertEqual(from_csv[0].name, "ICEYE-X2")
+
+    def test_histories(self):
+        """The sets of a satellite are the elements of its orbit, named by the
+        latest, and a name of several satellites takes their catalog numbers."""
+        later = (
+            "1 43800U 18099AU  25240.26220130  .00006739  00000+0  38626-3 0  9992",
+            ICEYE[1],
+        )
+        history = "\n".join(["ICEYE-X2", *ICEYE, "ICEYE-X2 (RENAMED)", *later])
+        satellites = satellites_from_element_sets(history)
+        self.assertEqual(len(satellites), 1)
+        self.assertEqual(satellites[0].name, "ICEYE-X2 (RENAMED)")
+        self.assertEqual(len(satellites[0].orbit.elements), 2)
+        twins = "\n".join(["SAT", *ICEYE, "SAT", *CAPELLA])
+        self.assertEqual(
+            [s.name for s in satellites_from_element_sets(twins)],
+            ["SAT (43800)", "SAT (59444)"],
+        )
+
+    def test_options(self):
+        """Satellites carry the instruments given, and may ignore drag."""
+        instrument = Instrument(name="camera", field_of_regard=30)
+        satellites = satellites_from_element_sets(
+            TEXT, names="ICEYE", instruments=[instrument], remove_drag=True
+        )
+        self.assertEqual(satellites[0].instruments[0].name, "camera")
+        self.assertTrue(satellites[0].orbit.remove_drag)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -29,6 +29,8 @@ Variables and Values
 
 .. autoclass:: tatc.tradespace.Categorical
 
+.. autoclass:: tatc.tradespace.Subset
+
 .. autoclass:: tatc.tradespace.Fixed
 
 .. autoclass:: tatc.tradespace.Derived

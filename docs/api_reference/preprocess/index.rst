@@ -7,7 +7,8 @@ tools. The terrain and raster functions require the optional `preprocess`
 dependencies (``pip install tatc[preprocess]``); the airborne functions read
 the outputs of HyPlan, installed with the optional `airborne` dependencies
 (``pip install tatc[airborne]``); the feature functions require the optional
-`osse` dependencies (``pip install tatc[osse]``).
+`osse` dependencies (``pip install tatc[osse]``); the satellite functions
+require no other dependencies.
 
 Terrain Masks
 =============
@@ -58,6 +59,17 @@ Add Local Incidence Angles
 --------------------------
 
 .. autofunction:: tatc.preprocess.add_local_incidence_angles
+
+Satellites
+==========
+
+Satellites are built from files of element sets, such as a catalog's group of
+an operator's fleet, selected by name or catalog number.
+
+Satellites from Element Sets
+----------------------------
+
+.. autofunction:: tatc.preprocess.satellites_from_element_sets
 
 Rasters
 =======

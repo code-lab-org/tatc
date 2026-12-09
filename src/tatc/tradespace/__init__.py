@@ -89,6 +89,7 @@ from .nodes import (
     Integer,
     Real,
     Repeat,
+    Subset,
     Uncertain,
 )
 from .observations import ObservationStudy, Observations, Targets
@@ -149,6 +150,7 @@ __all__ = [
     "Integer",
     "Real",
     "Repeat",
+    "Subset",
     "Uncertain",
     "build_constellation",
     "configure",

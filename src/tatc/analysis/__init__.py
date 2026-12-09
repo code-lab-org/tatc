@@ -49,6 +49,7 @@ from .ground_track import (
     compute_ground_track,
 )
 from .latency_sampling import (
+    collect_contact_gaps,
     collect_downlinks,
     collect_relay_contacts,
     compute_latencies,
@@ -191,6 +192,7 @@ __all__ = [
     "grid_observations",
     "reduce_latencies",
     "summarize_contacts",
+    "collect_contact_gaps",
     "reduce_observations",
     "sample_field",
     "sample_profiles",

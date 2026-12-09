@@ -13,6 +13,10 @@ Summarize Contacts
 ------------------
 .. autofunction:: tatc.analysis.summarize_contacts
 
+Collect Contact Gaps
+--------------------
+.. autofunction:: tatc.analysis.collect_contact_gaps
+
 Compute Latencies
 -----------------
 .. autofunction:: tatc.analysis.compute_latencies

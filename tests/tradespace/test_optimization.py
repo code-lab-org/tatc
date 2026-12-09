@@ -22,6 +22,7 @@ from tatc.tradespace import (
     Repeat,
     Requirement,
     Study,
+    Subset,
     Uncertain,
     hypervolume,
     optimize_optuna,
@@ -476,6 +477,54 @@ class TestPymoo(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_OPTUNA, "requires optuna")
+class TestSubsetSearches(unittest.TestCase):
+    """
+    Unit tests for searches of subsets of options, every proposal of which is
+    a set of distinct options.
+    """
+
+    WEIGHTS = dict(zip(range(30), np.random.default_rng(0).random(30)))
+
+    def _study(self):
+        space = DesignSpace(chosen=Subset(list(self.WEIGHTS), 5))
+        return Study(
+            space,
+            lambda d: d.chosen,
+            lambda chosen: {"value": sum(self.WEIGHTS[i] for i in chosen)},
+        )
+
+    def _best(self):
+        return sum(sorted(self.WEIGHTS.values())[-5:])
+
+    @unittest.skipUnless(HAS_PYMOO, "requires pymoo")
+    def test_pymoo(self):
+        """A genetic algorithm proposes only distinct sets, near the best."""
+        from pymoo.algorithms.soo.nonconvex.ga import (  # pylint: disable=import-outside-toplevel
+            GA,
+        )
+
+        search = optimize_pymoo(
+            self._study(),
+            {"value": "max"},
+            algorithm=GA(pop_size=20),
+            termination=("n_gen", 20),
+            seed=1,
+        )
+        results = search.results
+        self.assertTrue(results.feasible.all())
+        self.assertTrue((results.chosen.map(len) == 5).all())
+        self.assertGreater(results.value.max(), 0.97 * self._best())
+
+    @unittest.skipUnless(HAS_OPTUNA, "requires optuna")
+    def test_optuna(self):
+        """Optuna suggests the keys of the options."""
+        search = optimize_optuna(self._study(), {"value": "max"}, n_trials=40, seed=1)
+        results = search.results
+        self.assertTrue(results.feasible.all())
+        self.assertTrue(all(len(set(chosen)) == 5 for chosen in results.chosen))
+        self.assertGreater(results.value.max(), 0.8 * self._best())
+
+
 class TestOptunaConstraints(unittest.TestCase):
     """
     Unit tests for constraints in searches with Optuna.

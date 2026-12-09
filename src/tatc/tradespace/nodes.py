@@ -1,6 +1,7 @@
 """
-Nodes of design spaces: design variables, fixed, derived, and uncertain
-values, choices, and repetitions (see `tatc.tradespace.DesignSpace`).
+Nodes of design spaces: design variables (including subsets of options),
+fixed, derived, and uncertain values, choices, and repetitions (see
+`tatc.tradespace.DesignSpace`).
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -66,8 +67,12 @@ class _Domain:
     The values a variable may take where it is decided: a finite list of
     levels, or a continuous interval. The kind (`"real"`, `"integer"`, or
     `"categorical"`) and the step between levels inform optimizers, as does
-    whether categorical levels depend on earlier decisions (`dynamic`).
+    whether categorical levels depend on earlier decisions (`dynamic`). The
+    key of an option of a subset (see `Subset`) is a continuous domain on
+    [0, 1] of kind `"subset"`.
     """
+
+    # pylint: disable=too-many-instance-attributes
 
     levels: list | None = None
     low: float = 0.0
@@ -76,6 +81,8 @@ class _Domain:
     kind: str = "categorical"
     step: float | None = None
     dynamic: bool = False
+    option: Any = None
+    """The option whose key a domain of `kind` `"subset"` is (see `Subset`)."""
 
     def from_unit(self, u: float) -> Any:
         """
@@ -248,6 +255,76 @@ class Categorical(Variable):
 
     def __repr__(self) -> str:
         return f"Categorical({self.options!r})"
+
+
+class Subset(Variable):
+    """
+    A design variable that takes a set of `size` distinct options of a list
+    (for example, `n` of the candidate ground stations of a network). Its
+    value is a tuple of the chosen options in the order of the list, so that
+    sets that differ only in the order of their options are the same design.
+    Options should be distinct numbers, strings, or booleans, which identify
+    designs (see `Design.key`).
+
+    The number of options may be a design variable of its own (an `Integer`
+    or a `Categorical` of integers), which a design decides first, and whose
+    value is also given as the column `<path>.size` of a design's values by
+    path (see `Design.flat`). A set of more options than the list has is
+    infeasible.
+
+    An enumeration walks each set once (`math.comb(len(options), size)`
+    sets of each size). Samples and optimizers that encode designs in a unit
+    hypercube (see `optimize_pymoo`) give each option a key in [0, 1] and
+    choose the `size` options of the largest keys (a random-key encoding), so
+    that every point of the hypercube is a set of distinct options, random
+    keys give a uniform choice of the sets, and the options of a set change
+    gradually with its keys (as by the crossover and mutation of a genetic
+    algorithm), also as its size changes. Optuna suggests each option's key
+    (see `optimize_optuna`).
+
+    Args:
+        options (Sequence): The options, which must be distinct.
+        size (int | Integer | Categorical): The number of options of a set: a
+            number, or a design variable of integers.
+    """
+
+    def __init__(self, options: Sequence, size: int | Integer | Categorical):
+        if callable(options) or isinstance(options, (str, bytes)):
+            raise TypeError(f"the options of a subset are a sequence, not {options!r}")
+        self.options = list(options)
+        if len(set(map(canonical, self.options))) < len(self.options):
+            raise ValueError("the options of a subset must be distinct")
+        if isinstance(size, bool) or not isinstance(
+            size, (numbers.Integral, Integer, Categorical)
+        ):
+            raise TypeError(
+                "the size of a subset is a number or an Integer or Categorical "
+                + f"design variable, not {size!r}"
+            )
+        if isinstance(size, numbers.Integral):
+            if not 0 <= size <= len(self.options):
+                raise ValueError(
+                    f"the size of a subset of {len(self.options)} options must be "
+                    + f"from 0 to {len(self.options)}, not {size}"
+                )
+            size = int(size)
+        self.size = size
+
+    def domain(self, scope: Scope) -> _Domain:
+        """
+        Gets the options of the subset, as the levels of a domain (which are
+        not the values of the subset, see `Subset`).
+
+        Args:
+            scope (Scope): The values decided so far.
+
+        Returns:
+            _Domain: the domain
+        """
+        return _Domain(levels=list(self.options))
+
+    def __repr__(self) -> str:
+        return f"Subset({self.options!r}, size={self.size!r})"
 
 
 class Fixed(Node):

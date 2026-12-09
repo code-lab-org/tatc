@@ -372,8 +372,8 @@ Trade Studies
        reconfiguration (684.9 vs. 685.0 $M); with production of 2,400 satellites a year, deploying at capacity leaves 8.7% of
        demand unserved (5.1% at once), and deciding at 60% of capacity 5.2%, for 5% more cost (VoF 40.1% ± 0.1)
        (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
-   * - Ground station selection (`collect_downlinks`, `summarize_contacts`; integer programs written in the
-       notebook, solved with SciPy's HiGHS)
+   * - Ground station selection (`satellites_from_element_sets`, `collect_downlinks`, `summarize_contacts`; integer
+       programs written in the notebook, solved with SciPy's HiGHS)
      - Kim, Eddy, Srinivas, and Kochenderfer (2025): Walker-Star constellations with KSAT and Atlas (Table IV), and
        Capella, ICEYE, and Flock with five providers' 86 stations (Tables VI and VII)
      - Table IV's six stations give the optimal maximum gap (0.919 vs. 0.9 h); optimal data a year within 1.5 to 4%
@@ -381,15 +381,16 @@ Trade Studies
        solved exactly, Flock's in 4 minutes, which the paper solved only heuristically; least maximum gaps of 1.20, 1.44,
        and 1.20 h, against the paper's "optimal" 1.42 h for Capella and heuristic gaps 1.2 to 1.9 times the optima
        (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
-   * - Provider networks, surrogate windows, and searches of station sets (`DesignSpace`, `Repeat`, `Categorical`,
-       `Study`, `optimize_pymoo`)
+   * - Provider networks, surrogate windows, and searches of station sets (`summarize_contacts`, `DesignSpace`,
+       `Subset`, `Repeat`, `Study`, `optimize_pymoo`)
      - Eddy, Ho, and Kochenderfer (2025): random satellites and Table I's costs, optimal networks against those of one
        or two providers (Section III), and the length of the surrogate window (Appendix B)
      - The optimum downlinks 93 to 134% more than the average one-provider network (the paper: over 300%); 187 to 222%
        more with the minutes of contacts priced as seconds, as the paper's code does; the paper's cost increases (5 to
        25%) not reproduced; the cheapest network is one provider's, as cheap as the best one-provider network; contact
        statistics of 100 satellites steady from 1 to 180 days, but a week's min-max-gap stations give 8% longer gaps in
-       later weeks; genetic searches within 2.5% of the optimal data and 0 to 22% of the optimal gaps
+       later weeks; genetic searches within 7% of the optimal data (2.8% for Capella) and 0 to 34% of the optimal gaps,
+       no better as a `Subset` than as a `Repeat` of distinct stations
        (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
 
 Modeling Guidance
