@@ -19,6 +19,7 @@ import requests
 import yaml
 
 from tatc.catalog import SatelliteSystem, get_system, get_system_ids
+from tatc.utils import read_element_sets
 
 ELEMENT_SET_FOLDER = pathlib.Path(__file__).resolve().parents[1] / "elements"
 ELEMENT_SET_REGISTRY = ELEMENT_SET_FOLDER / "element_sets.yml"
@@ -275,21 +276,23 @@ ARCHIVES = {
 }
 
 
+_read_element_set_file = functools.cache(read_element_sets)
+
+
 def _parse_element_sets(path: pathlib.Path, norad_id: int) -> list[tuple]:
-    """Gets the epochs and two-line element sets of a satellite in a file."""
-    lines = [
-        line.rstrip()
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.startswith(("1 ", "2 "))
+    """
+    Gets the epochs (UTC, naive) and two-line element sets of a satellite in a
+    file, in order of epoch (the last of any sets with the same epoch).
+    """
+    lines = _read_element_set_file(path).get(norad_id, [])
+    return [
+        (
+            datetime(2000 + int(first[18:20]), 1, 1)
+            + timedelta(days=float(first[20:32]) - 1),
+            [first, second],
+        )
+        for first, second in zip(lines[::2], lines[1::2], strict=True)
     ]
-    sets = []
-    for first, second in zip(lines[::2], lines[1::2], strict=True):
-        if int(first[2:7]) != norad_id:
-            continue
-        year, days = int(first[18:20]), float(first[20:32])
-        epoch = datetime(2000 + year, 1, 1) + timedelta(days=days - 1)
-        sets.append((epoch, [first, second]))
-    return sets
 
 
 def read_element_set_file(
@@ -327,7 +330,9 @@ def _select_element_sets(
                 f"{source} has no element sets within {within} of {middle}"
             )
         return [line for epoch in sorted(near) for line in near[epoch]]
-    return min(sets, key=lambda item: abs((item[0] - middle).total_seconds()))[1]
+    return list(
+        min(sets, key=lambda item: abs((item[0] - middle).total_seconds()))[1]
+    )
 
 
 @functools.cache

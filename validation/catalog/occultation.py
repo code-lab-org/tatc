@@ -64,8 +64,9 @@ from skyfield.positionlib import Geocentric
 from tatc.analysis.ro_sampling import _tangent_point_geometry
 from tatc.constants import timescale
 from tatc.schemas import GeneralPerturbationsOrbit, Satellite
-from tatc.utils import compute_tangent_point, compute_vnb_frame
+from tatc.utils import compute_tangent_point, compute_vnb_frame, read_element_sets
 from validation_io import write_results
+from validation_io.archives import _get_norad_ids
 
 CONFIGURATION = "occultations"
 CONSTELLATIONS = {"G": "gps", "R": "glonass", "E": "galileo"}
@@ -96,42 +97,20 @@ GEOD = Geod(ellps="WGS84")
 TO_GEODETIC = Transformer.from_crs("EPSG:4978", "EPSG:4979", always_xy=True)
 
 
-def read_element_sets(paths) -> tuple[dict, dict]:
+def identify(positions, element_sets: dict[int, list[str]]) -> tuple:
     """
-    Reads files of element sets: the element sets of each NORAD catalog number, by
-    epoch, and the satellites' names.
-    """
-    lines = [
-        line.rstrip()
-        for path in paths
-        for line in pathlib.Path(path).read_text().splitlines()
-        if line.strip()
-    ]
-    element_sets, names = collections.defaultdict(dict), {}
-    for i in range(0, len(lines), 3):
-        line1, line2 = lines[i + 1], lines[i + 2]
-        names[line1[2:7]] = lines[i][2:].strip()
-        element_sets[line1[2:7]][float(line1[18:32])] = [line1, line2]
-    return element_sets, names
-
-
-def to_lines(sets: dict) -> list[str]:
-    """Gets the lines of element sets, in the order of their epochs."""
-    return sum((sets[epoch] for epoch in sorted(sets)), [])
-
-
-def identify(positions, element_sets) -> tuple:
-    """
-    Identifies the satellite whose element sets best reproduce recorded Earth-fixed
+    Identifies the satellite whose element sets (by NORAD catalog number, as
+    `tatc.utils.read_element_sets` reads them) best reproduce recorded Earth-fixed
     positions [(time, m)], keeping its element sets within `MAX_ERROR` of all of
-    them: the NORAD catalog number, the kept element sets, and the median error.
+    them: the NORAD catalog number, the lines of the kept element sets, and the
+    median error.
     """
     times = timescale.from_datetimes([t for t, _ in positions])
     rotation = itrs.rotation_at(times)
     recorded = np.array([p for _, p in positions]).T
 
-    def errors(sets):
-        orbit = GeneralPerturbationsOrbit.from_tle(to_lines(sets))
+    def errors(lines):
+        orbit = GeneralPerturbationsOrbit.from_tle(lines)
         p = np.einsum(
             "ij...,j...->i...",
             rotation,
@@ -139,16 +118,20 @@ def identify(positions, element_sets) -> tuple:
         )
         return np.linalg.norm(p - recorded, axis=0) / 1e3
 
+    def pairs(lines):
+        return [lines[i : i + 2] for i in range(0, len(lines), 2)]
+
     best = {
-        norad: min(np.median(errors({e: s})) for e, s in sets.items())
-        for norad, sets in element_sets.items()
+        norad: min(np.median(errors(tle)) for tle in pairs(lines))
+        for norad, lines in element_sets.items()
     }
     norad = min(best, key=best.get)
-    kept = {
-        e: s
-        for e, s in element_sets[norad].items()
-        if errors({e: s}).max() <= MAX_ERROR
-    }
+    kept = [
+        line
+        for tle in pairs(element_sets[norad])
+        if errors(tle).max() <= MAX_ERROR
+        for line in tle
+    ]
     return norad, kept, float(np.median(errors(kept))) if kept else np.nan
 
 
@@ -520,7 +503,8 @@ def validate_occultations(
     )
 
     # identify receivers and transmitters
-    element_sets, names = read_element_sets(element_files[key])
+    element_sets = read_element_sets(*element_files[key])
+    spacecraft = {norad: name for name, norad in _get_norad_ids().items()}
     recorded = collections.defaultdict(list)
     for r in sample._data:
         phase = read_phase(local(r))
@@ -535,11 +519,11 @@ def validate_occultations(
     satellites, lines, errors = {}, {}, {}
     for k, (norad, kept, error) in zip(keys, identified):
         if kept:
-            lines[k] = to_lines(kept)
+            lines[k] = kept
             satellites[k] = Satellite(
                 name=k, orbit=GeneralPerturbationsOrbit.from_tle(lines[k])
             )
-            errors[k] = (norad, names[norad], error)
+            errors[k] = (norad, spacecraft.get(norad), error)
     receivers = sorted(k for k in satellites if k.startswith(receiver_prefix))
     transmitters = sorted(k for k in satellites if k[0] in tracked)
     print(
