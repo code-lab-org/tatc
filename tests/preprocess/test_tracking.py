@@ -349,6 +349,47 @@ class TestLinkFeaturesByDistance(unittest.TestCase):
             [(0, 1, "split"), (0, 2, "split"), (1, 3, "merged"), (2, 3, "merged")],
         )
 
+    def test_optimal_matching(self):
+        """Where a near pair would leave its features' other neighbors
+        unmatched, the optimal matching continues both tracks."""
+        points = self._points(
+            [(0, 1, 0.0, 0.0), (0, 2, 1.0, 0.0), (1, 1, 0.6, 0.0), (1, 2, 1.5, 0.0)]
+        )
+        greedy = link_features_by_distance(points, max_speed=22.0)
+        self.assertEqual(list(zip(greedy["parent"], greedy["child"])), [(1, 2)])
+        optimal = link_features_by_distance(points, max_speed=22.0, method="optimal")
+        self.assertEqual(
+            list(zip(optimal["parent"], optimal["child"])), [(0, 2), (1, 3)]
+        )
+        with self.assertRaises(ValueError):
+            link_features_by_distance(points, max_speed=22.0, method="nearest")
+
+    def test_predicted_motion(self):
+        """Predicted from their motion, features that pass each other keep
+        their identities, and one that speeds up past the greatest speed is
+        followed."""
+        crossing = self._points(
+            [(h, 1, -0.05 + 0.3 * h, 0.0) for h in range(4)]
+            + [(h, 2, 1.05 - 0.3 * h, 0.0) for h in range(4)]
+        )
+        crossing["name"] = ["x"] * 4 + ["y"] * 4
+        name = crossing["name"]
+        for predict, kept in ((False, False), (True, True)):
+            links = link_features_by_distance(crossing, max_speed=10.0, predict=predict)
+            self.assertEqual(len(links), 6)
+            same = (
+                name.loc[links["parent"]].to_numpy()
+                == name.loc[links["child"]].to_numpy()
+            )
+            self.assertEqual(bool(same.all()), kept)
+        faster = self._points(
+            [(0, 1, 0.0, 0.0), (1, 1, 0.3, 0.0), (2, 1, 0.75, 0.0), (3, 1, 1.3, 0.0)]
+        )
+        self.assertEqual(len(link_features_by_distance(faster, max_speed=10.0)), 1)
+        self.assertEqual(
+            len(link_features_by_distance(faster, max_speed=10.0, predict=True)), 3
+        )
+
     def test_features_without_centroids_or_any(self):
         """Features without centroids are not linked; without features,
         there are no links."""

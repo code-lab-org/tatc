@@ -541,14 +541,77 @@ def link_features(
     )
 
 
+def _match_greedy(candidates: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Matches parents and children one to one, the nearest pairs first."""
+    used_parents, used_children, parent, child = set(), set(), [], []
+    for p, c in zip(candidates["parent"], candidates["child"]):
+        if p not in used_parents and c not in used_children:
+            used_parents.add(p)
+            used_children.add(c)
+            parent.append(p)
+            child.append(c)
+    return np.asarray(parent, dtype=int), np.asarray(child, dtype=int)
+
+
+def _assign(
+    row: np.ndarray, column: np.ndarray, distance: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Assigns rows to columns among the pairs given (with their distances), as
+    many as can be, of the least total distance: pairs that are not given
+    cost more than all pairs given together.
+    """
+    # pylint: disable=import-outside-toplevel
+    from scipy.optimize import linear_sum_assignment
+
+    rows, group_row = np.unique(row, return_inverse=True)
+    columns, group_column = np.unique(column, return_inverse=True)
+    cost = np.full((len(rows), len(columns)), distance.sum() + 1.0)
+    allowed = np.zeros(cost.shape, dtype=bool)
+    cost[group_row, group_column] = distance
+    allowed[group_row, group_column] = True
+    assigned_row, assigned_column = linear_sum_assignment(cost)
+    keep = allowed[assigned_row, assigned_column]
+    return rows[assigned_row[keep]], columns[assigned_column[keep]]
+
+
+def _match_optimal(candidates: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Matches parents and children one to one, as many as can be, and of those
+    matchings, the one of the least total distance: an assignment (Hungarian
+    method) of each connected group of candidate pairs, in which pairs that
+    are not candidates cost more than all candidates together.
+    """
+    # pylint: disable=import-outside-toplevel
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    parents, row = np.unique(candidates["parent"].to_numpy(), return_inverse=True)
+    children, column = np.unique(candidates["child"].to_numpy(), return_inverse=True)
+    size = len(parents) + len(children)
+    _, component = connected_components(
+        coo_matrix(
+            (np.ones(len(row)), (row, len(parents) + column)), shape=(size, size)
+        ),
+        directed=False,
+    )
+    distance = candidates["distance"].to_numpy()
+    groups = pd.Series(np.arange(len(row))).groupby(component[row]).indices
+    matched = [_assign(row[g], column[g], distance[g]) for g in groups.values()]
+    return (
+        np.concatenate([parents[rows] for rows, _ in matched]),
+        np.concatenate([children[columns] for _, columns in matched]),
+    )
+
+
 def _match_nearest(
-    candidates: pd.DataFrame, one_to_one: bool
+    candidates: pd.DataFrame, one_to_one: bool, method: str
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Matches parents and children (positions) among candidate pairs, by their
     distances (nearest first, then by the order of the parents and
-    children): one to one (greedily), or each child to its nearest parent and
-    each parent to its nearest child.
+    children): one to one (greedily or optimally), or each child to its
+    nearest parent and each parent to its nearest child.
     """
     ranked = candidates.sort_values(
         ["distance", "parent_order", "child_order"], kind="stable"
@@ -561,14 +624,58 @@ def _match_nearest(
             ]
         ).drop_duplicates(["parent", "child"])
         return nearest["parent"].to_numpy(), nearest["child"].to_numpy()
-    used_parents, used_children, parent, child = set(), set(), [], []
-    for p, c in zip(ranked["parent"], ranked["child"]):
-        if p not in used_parents and c not in used_children:
-            used_parents.add(p)
-            used_children.add(c)
-            parent.append(p)
-            child.append(c)
-    return np.asarray(parent, dtype=int), np.asarray(child, dtype=int)
+    if method == "optimal":
+        return _match_optimal(ranked)
+    return _match_greedy(ranked)
+
+
+def _rotate(vectors: np.ndarray, axes: np.ndarray, angles: np.ndarray) -> np.ndarray:
+    """Rotates unit vectors about unit axes by angles (radians, Rodrigues)."""
+    cos, sin = np.cos(angles)[:, None], np.sin(angles)[:, None]
+    along = np.sum(axes * vectors, axis=1, keepdims=True)
+    return vectors * cos + np.cross(axes, vectors) * sin + axes * along * (1 - cos)
+
+
+def _get_motions(
+    vectors: np.ndarray, parent: np.ndarray, child: np.ndarray, seconds: float
+) -> dict[int, tuple[np.ndarray, float]]:
+    """
+    Gets the motion of each child (by position) that continues its parent:
+    the axis of its rotation about the center of the Earth from its parent,
+    and its angular speed (radians per second).
+    """
+    continued = (pd.Series(parent).map(pd.Series(parent).value_counts()) == 1) & (
+        pd.Series(child).map(pd.Series(child).value_counts()) == 1
+    )
+    parent, child = parent[continued.to_numpy()], child[continued.to_numpy()]
+    cross = np.cross(vectors[parent], vectors[child])
+    norm = np.linalg.norm(cross, axis=1)
+    angle = np.arctan2(norm, np.sum(vectors[parent] * vectors[child], axis=1))
+    axes = np.divide(
+        cross, norm[:, None], out=np.zeros_like(cross), where=norm[:, None] > 0
+    )
+    return {
+        int(c): (axis, float(a / seconds) if seconds > 0 else 0.0)
+        for c, axis, a in zip(child, axes, angle)
+    }
+
+
+def _predict(
+    vectors: np.ndarray,
+    parent: np.ndarray,
+    motions: Mapping[int, tuple[np.ndarray, float]],
+    seconds: float,
+) -> np.ndarray:
+    """Gets the places (unit vectors) of parents (positions) after a time,
+    moved by their motions, if any."""
+    origins = vectors[parent]
+    moving = [i for i, k in enumerate(parent) if int(k) in motions]
+    if moving:
+        axes = np.array([motions[int(parent[i])][0] for i in moving])
+        angles = np.array([motions[int(parent[i])][1] * seconds for i in moving])
+        origins = origins.copy()
+        origins[moving] = _rotate(origins[moving], axes, angles)
+    return origins
 
 
 def link_features_by_distance(
@@ -576,6 +683,9 @@ def link_features_by_distance(
     max_speed: float,
     max_gap: timedelta | None = None,
     one_to_one: bool = True,
+    *,
+    method: Literal["greedy", "optimal"] = "greedy",
+    predict: bool = False,
     changes: (
         Sequence[str] | Mapping[str, Literal["relative", "difference"]] | None
     ) = None,
@@ -586,13 +696,28 @@ def link_features_by_distance(
     the centers of cyclones or eddies, or features that move more than their
     size each frame): a parent and child are linked if the child is within
     `max_speed` of the parent (the great-circle distance on the mean sphere
-    over the time between them). Each child is linked to its nearest parent
-    one to one (`one_to_one=True`, the nearest pairs first, so that features
-    only continue), or else each child to its nearest parent and each parent
-    to its nearest child (so that features also split and merge). Each link
-    is of a type of transition by the links of its parent and child (see
-    `TransitionType`), with the changes of the features' values (see
-    `link_features`).
+    over the time between them). Each child is linked to a parent one to one
+    (`one_to_one=True`, so that features only continue), or else each child
+    to its nearest parent and each parent to its nearest child (so that
+    features also split and merge). Each link is of a type of transition by
+    the links of its parent and child (see `TransitionType`), with the
+    changes of the features' values (see `link_features`).
+
+    One to one, features are matched greedily (`method="greedy"`: the
+    nearest pairs first, as long as neither feature is matched), or
+    optimally (`method="optimal"`: as many pairs as can be, and of those
+    matchings, the one of the least total distance, by the Hungarian method),
+    which differ where features are dense: a near pair matched greedily may
+    leave its features' other neighbors unmatched, ending one track and
+    starting another, which the optimal matching continues (with a feature's
+    second nearest neighbor, perhaps).
+
+    With `predict=True`, a parent that continued its own parent is searched
+    from where it would be if it kept moving as it did (along a great
+    circle, at the same angular speed), and others from where they are: so
+    that `max_speed` bounds the change of a feature's motion from frame to
+    frame, rather than its motion, and features moving steadily faster than
+    `max_speed`, or past each other, are followed.
 
     Frames more than `max_gap` apart are not linked (with a warning). Gives
     each link's `parent` and `child` (the index of the features),
@@ -607,7 +732,7 @@ def link_features_by_distance(
             and `lat` of each (and `label`, if any, to order features of the
             same time).
         max_speed (float): The greatest speed (meters per second) from a
-            parent to a child.
+            parent (or its predicted place) to a child.
         max_gap (datetime.timedelta | None): The longest time between
             consecutive times to link, or `None` for the features' durations
             (from `start` to `end`), or without them, the median step between
@@ -615,6 +740,10 @@ def link_features_by_distance(
         one_to_one (bool): `True` to link features one to one, or `False` to
             link each child to its nearest parent and each parent to its
             nearest child.
+        method (str): How features are matched one to one: `"greedy"` or
+            `"optimal"`.
+        predict (bool): `True` to search for the children of parents that
+            continued from where their motion predicts.
         changes (Sequence[str] | Mapping[str, str] | None): The changes of
             the features' values of each link (see `link_features`), or
             `None` for none.
@@ -622,11 +751,13 @@ def link_features_by_distance(
     Returns:
         pandas.DataFrame: the links
     """
-    # pylint: disable=import-outside-toplevel,too-many-locals
+    # pylint: disable=import-outside-toplevel,too-many-locals,too-many-arguments
     from scipy.spatial import cKDTree
 
     if not max_speed > 0:
         raise ValueError(f"max_speed must be positive, not {max_speed}")
+    if method not in ("greedy", "optimal"):
+        raise ValueError(f"method must be 'greedy' or 'optimal', not {method!r}")
     kinds = _get_changes(features, changes)
     times = pd.to_datetime(features["time"], utc=True).reset_index(drop=True)
     if times.isna().any():
@@ -639,6 +770,7 @@ def link_features_by_distance(
     order = _get_order(features).to_numpy()
     frames = times[placed].groupby(times[placed]).indices
     frames = {key: np.flatnonzero(placed)[value] for key, value in frames.items()}
+    motions: dict[int, tuple[np.ndarray, float]] = {}
     parents, children = [], []
     for first, second in _get_frame_pairs(
         frame_times, _get_max_gap(features, max_gap, frame_times)
@@ -648,9 +780,10 @@ def link_features_by_distance(
         if len(p) == 0 or len(c) == 0:
             continue
         seconds = (frame_times[second] - frame_times[first]).total_seconds()
+        origins = _predict(vectors, p, motions, seconds)
         angle = max_speed * seconds / constants.EARTH_MEAN_RADIUS
         chord = 2 * np.sin(min(angle, np.pi) / 2) * (1 + 1e-12)
-        pairs = cKDTree(vectors[p]).sparse_distance_matrix(
+        pairs = cKDTree(origins).sparse_distance_matrix(
             cKDTree(vectors[c]), chord, output_type="ndarray"
         )
         if len(pairs) == 0:
@@ -664,11 +797,15 @@ def link_features_by_distance(
                 "distance": distance[within],
             }
         )
+        if candidates.empty:
+            continue
         candidates["parent_order"] = order[candidates["parent"]]
         candidates["child_order"] = order[candidates["child"]]
-        matched = _match_nearest(candidates, one_to_one)
+        matched = _match_nearest(candidates, one_to_one, method)
         parents.append(matched[0])
         children.append(matched[1])
+        if predict:
+            motions.update(_get_motions(vectors, matched[0], matched[1], seconds))
     if not parents or not sum(len(p) for p in parents):
         return _get_empty_links(kinds, ())
     index = features.index.to_numpy()
