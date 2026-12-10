@@ -36,7 +36,10 @@ from .data_flow import (
     is_data_flow_modeled,
 )
 from .dop_sampling import DopMethod, compute_dop
-from .feature_sampling import collect_feature_observations
+from .feature_sampling import (
+    collect_feature_observations,
+    summarize_lineage_observations,
+)
 from .field_sampling import sample_field, sample_profiles
 from .footprints import (
     collect_footprint_observations,
@@ -191,6 +194,7 @@ __all__ = [
     "grid_observations",
     "reduce_latencies",
     "summarize_contacts",
+    "summarize_lineage_observations",
     "reduce_observations",
     "sample_field",
     "sample_profiles",

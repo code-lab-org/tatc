@@ -119,3 +119,41 @@ Find Features
 -------------
 
 .. autofunction:: tatc.preprocess.find_features
+
+Feature Tracking
+================
+
+Features of consecutive frames that overlap are linked, each link of a type
+of transition (:class:`tatc.preprocess.TransitionType`), by the criteria of
+:class:`tatc.preprocess.TrackingCriteria`; linked features form lineages,
+whose branches name how they split and merge, and whose observations
+:func:`tatc.analysis.summarize_lineage_observations` summarizes. The rules
+are those of the Graph Feature Tracking framework (GFT) of Esmaeili and
+Grogan, which tracks storm clusters of a nature run as a property graph.
+
+Link Features
+-------------
+
+.. autofunction:: tatc.preprocess.link_features
+
+Assign Lineages
+---------------
+
+.. autofunction:: tatc.preprocess.assign_lineages
+
+Tracking Criteria
+-----------------
+
+.. autopydantic_model:: tatc.preprocess.TrackingCriteria
+
+Transition Type
+---------------
+
+.. autoclass:: tatc.preprocess.TransitionType
+   :members:
+
+Feature Graph
+-------------
+
+.. autoclass:: tatc.preprocess.FeatureGraph
+   :members:

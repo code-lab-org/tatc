@@ -435,3 +435,73 @@ def collect_feature_observations(
     return observations.sort_values(["feature", "time"], kind="stable").reset_index(
         drop=True
     )
+
+
+def summarize_lineage_observations(
+    observations: pd.DataFrame,
+    features: pd.DataFrame,
+    by: str | list[str] | None = None,
+) -> pd.DataFrame:
+    """
+    Summarizes the observations of features by their lineages (see
+    `tatc.preprocess.assign_lineages`): for each lineage, its number of
+    features, how many were observed (and their fraction), and its first
+    observed feature (the earliest, and of features of the same time, the
+    first observed): the time of that observation (`first_time`), and the
+    feature's `age` and `relative_age` (`first_age` and
+    `first_relative_age`). Every lineage is summarized, and one that was not
+    observed has no first observed feature.
+
+    Args:
+        observations (pandas.DataFrame): The observations of the features (as
+            `collect_feature_observations` gives them, with each `feature`
+            by its index label in `features`, and its `time`).
+        features (pandas.DataFrame): The features, with the `lineage`,
+            `time`, `age`, and `relative_age` of each.
+        by (str | list[str] | None): The columns of the observations by which
+            to summarize them separately (such as `"satellite"`, for each
+            satellite's observations), or `None` to summarize all of them
+            together.
+
+    Returns:
+        pandas.DataFrame: the summary of each lineage (and group), with
+            `lineage`, (the groups,) `features`, `observed_features`,
+            `observed_fraction`, `first_time`, `first_age`, and
+            `first_relative_age`
+    """
+    by = [by] if isinstance(by, str) else list(by or [])
+    unknown = ~observations["feature"].isin(features.index)
+    if unknown.any():
+        raise ValueError(f"{int(unknown.sum())} observations are of unknown features")
+    counts = features.groupby("lineage").size().rename("features")
+    seen = observations[["feature", "time"] + by].copy()
+    seen["time"] = pd.to_datetime(seen["time"], utc=True)
+    member = features.loc[seen["feature"]]
+    seen["lineage"] = member["lineage"].to_numpy()
+    seen["feature_time"] = pd.to_datetime(member["time"], utc=True).to_numpy()
+    seen["age"] = member["age"].to_numpy()
+    seen["relative_age"] = member["relative_age"].to_numpy()
+    keys = ["lineage"] + by
+    first = (
+        seen.sort_values(["feature_time", "time"], kind="stable")
+        .groupby(keys, sort=False, dropna=False)
+        .first()
+    )
+    observed = seen.groupby(keys, dropna=False)["feature"].nunique()
+    if by:
+        groups = seen[by].drop_duplicates()
+        index = pd.MultiIndex.from_frame(
+            pd.merge(counts.index.to_frame(index=False), groups, how="cross")
+        )
+    else:
+        index = counts.index
+    summary = pd.DataFrame(index=index)
+    summary["features"] = counts.reindex(index.get_level_values("lineage")).to_numpy()
+    summary["observed_features"] = (
+        observed.reindex(index).fillna(0).astype(int).to_numpy()
+    )
+    summary["observed_fraction"] = summary["observed_features"] / summary["features"]
+    summary["first_time"] = first["time"].reindex(index).to_numpy()
+    summary["first_age"] = first["age"].reindex(index).to_numpy()
+    summary["first_relative_age"] = first["relative_age"].reindex(index).to_numpy()
+    return summary.reset_index()

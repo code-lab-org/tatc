@@ -17,6 +17,7 @@ import numpy as np
 import numpy.typing as npt
 
 from .. import constants
+from .surface import compute_cell_areas
 
 LATITUDE_NAMES = ("lat", "latitude", "XLAT", "latCell", "nav_lat")
 """The usual names of the latitudes of a field's grid."""
@@ -389,7 +390,8 @@ class FieldGrid:
         grid's dimensions named `cell_area`, `area`, or `areaCell` (as of an
         MPAS mesh), if given (see `_area_scale` for its units); or else, of a
         regular grid, the area between
-        the midpoints of neighboring latitudes and longitudes; of a
+        the midpoints of neighboring latitudes and longitudes (exactly, on
+        the mean sphere, see `tatc.utils.compute_cell_areas`); of a
         curvilinear grid, the area spanned by the steps to neighboring cells
         along each dimension; and of an unstructured grid, a square of the
         cell's diagonal (twice its reach squared).
@@ -412,15 +414,7 @@ class FieldGrid:
                     ).astype(float)
         radius = constants.EARTH_MEAN_RADIUS
         if self.kind == "regular":
-            row_step = _coordinate_steps(self.latitude)
-            column_step = _coordinate_steps(self.longitude)
-            areas = (
-                radius**2
-                * np.radians(row_step)[:, None]
-                * np.radians(column_step)[None, :]
-                * np.cos(np.radians(self.latitude))[:, None]
-            )
-            return np.abs(areas).ravel()
+            return compute_cell_areas(self.latitude, self.longitude).ravel()
         if self.kind == "curvilinear":
             vectors = unit_vectors(self.longitude, self.latitude).reshape(
                 self.shape + (3,)
@@ -550,17 +544,6 @@ class FieldGrid:
             count = min(total, 2 * count)
         found = np.isfinite(distance) & (distance <= chord[:, None])
         return np.where(found, self.valid[np.minimum(index, total - 1)], -1)
-
-
-def _coordinate_steps(values: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-    """Gets the spacing of a coordinate at each value: the distance between
-    the midpoints to its neighbors (in their sorted order)."""
-    if len(values) < 2:
-        return np.ones(len(values))
-    order = np.argsort(values, kind="stable")
-    steps = np.empty(len(values))
-    steps[order] = np.gradient(values[order])
-    return steps
 
 
 def _median_step(values: npt.NDArray[np.float64]) -> float:

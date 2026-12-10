@@ -5,7 +5,8 @@ a digital elevation model), which require `pip install tatc[preprocess]`, and
 the trajectories and instruments of aircraft from flight plans, recordings,
 and sensor models (e.g. those of HyPlan, installed with
 `pip install tatc[airborne]`), and the features of the fields of nature runs
-(such as storms), which require `pip install tatc[osse]`. Each module is imported when first used, so
+(such as storms) and their tracks over time, which require
+`pip install tatc[osse]`. Each module is imported when first used, so
 that it requires only its own dependencies.
 """
 
@@ -13,12 +14,17 @@ from typing import Any
 
 _MODULES = {
     "aircraft_from_hyplan": "airborne",
+    "assign_lineages": "tracking",
     "estimate_attitude": "airborne",
+    "FeatureGraph": "tracking",
     "instrument_from_sensor": "airborne",
+    "link_features": "tracking",
     "sample_flight_plan": "airborne",
     "states_from_iwg1": "airborne",
     "find_features": "features",
     "trajectory_from_waypoints": "airborne",
+    "TrackingCriteria": "tracking",
+    "TransitionType": "tracking",
     "read_raster_weights": "raster",
     "add_local_incidence_angles": "terrain",
     "compute_terrain_mask": "terrain",
@@ -44,6 +50,8 @@ def __getattr__(name: str) -> Any:
         from . import raster as source
     elif module == "terrain":
         from . import terrain as source
+    elif module == "tracking":
+        from . import tracking as source
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return getattr(source, name)
