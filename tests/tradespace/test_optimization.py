@@ -477,7 +477,6 @@ class TestPymoo(unittest.TestCase):
             optimize_pymoo(_study(), OBJECTIVES, max_designs=0)
 
 
-@unittest.skipUnless(HAS_OPTUNA, "requires optuna")
 class TestSubsetSearches(unittest.TestCase):
     """
     Unit tests for searches of subsets of options, every proposal of which is
@@ -641,6 +640,7 @@ class TestSubsetOperators(unittest.TestCase):
         self.assertIn("Subset", type(default.state.algorithm.mating.crossover).__name__)
 
 
+@unittest.skipUnless(HAS_OPTUNA, "requires optuna")
 class TestOptunaConstraints(unittest.TestCase):
     """
     Unit tests for constraints in searches with Optuna.
