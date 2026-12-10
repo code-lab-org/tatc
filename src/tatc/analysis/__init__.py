@@ -100,6 +100,7 @@ from .space_sampling import (
     collect_space_observations,
 )
 from .commanding import compute_command_times
+from .contact_scheduling import schedule_contacts
 from .response import (
     compute_event_responses,
     compute_response_statistics,
@@ -192,6 +193,7 @@ __all__ = [
     "grid_observations",
     "reduce_latencies",
     "summarize_contacts",
+    "schedule_contacts",
     "collect_contact_gaps",
     "reduce_observations",
     "sample_field",

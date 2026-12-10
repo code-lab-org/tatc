@@ -124,7 +124,8 @@ tradespace = [
     "joblib",
     "matplotlib",
     "optuna",
-    "pymoo"
+    "pymoo",
+    "scipy >= 1.9"
 ]
 validation = [
     "tatc[examples,preprocess]",

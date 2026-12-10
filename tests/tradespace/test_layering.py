@@ -64,6 +64,7 @@ MISSIONS = {
     "observations",
     "plans",
     "staging",
+    "stations",
     "simulation",
 }
 """The modules of constellations and their missions (and the caches of their

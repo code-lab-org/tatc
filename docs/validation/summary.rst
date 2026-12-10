@@ -372,8 +372,8 @@ Trade Studies
        reconfiguration (684.9 vs. 685.0 $M); with production of 2,400 satellites a year, deploying at capacity leaves 8.7% of
        demand unserved (5.1% at once), and deciding at 60% of capacity 5.2%, for 5% more cost (VoF 40.1% ± 0.1)
        (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
-   * - Ground station selection (`satellites_from_element_sets`, `collect_downlinks`, `summarize_contacts`; integer
-       programs written in the notebook, solved with SciPy's HiGHS)
+   * - Ground station selection (`satellites_from_element_sets`, `collect_downlinks`, `summarize_contacts`,
+       `select_ground_stations`, solved with SciPy's HiGHS; the catalog's `commercial_ground_stations`)
      - Kim, Eddy, Srinivas, and Kochenderfer (2025): Walker-Star constellations with KSAT and Atlas (Table IV), and
        Capella, ICEYE, and Flock with five providers' 86 stations (Tables VI and VII)
      - Table IV's six stations give the optimal maximum gap (0.919 vs. 0.9 h); optimal data a year within 1.5 to 4%
@@ -381,8 +381,9 @@ Trade Studies
        solved exactly, Flock's in 4 minutes, which the paper solved only heuristically; least maximum gaps of 1.20, 1.44,
        and 1.20 h, against the paper's "optimal" 1.42 h for Capella and heuristic gaps 1.2 to 1.9 times the optima
        (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
-   * - Provider networks, surrogate windows, and searches of station sets (`summarize_contacts`, `DesignSpace`,
-       `Subset`, `Repeat`, `Study`, `optimize_pymoo`, `make_pymoo_operators`)
+   * - Provider networks, surrogate windows, and searches of station sets (`select_ground_stations`,
+       `GroundServicePrices`, `price_ground_services`, `summarize_contacts`, `schedule_contacts`, `DesignSpace`, `Subset`,
+       `Repeat`, `Study`, `optimize_pymoo`, `make_pymoo_operators`)
      - Eddy, Ho, and Kochenderfer (2025): random satellites and Table I's costs, optimal networks against those of one
        or two providers (Section III), and the length of the surrogate window (Appendix B)
      - The optimum downlinks 93 to 134% more than the average one-provider network (the paper: over 300%); 187 to 222%

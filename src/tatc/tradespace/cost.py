@@ -394,10 +394,13 @@ class GroundCost:  # pylint: disable=too-many-instance-attributes
     station) over the mission. Leased antennas are paid for each satellite
     operating, by the cost of its contacts in a year (see `lease_rate`, from
     the contacts of `collect_downlinks`), so that a deployment's leases grow
-    with its satellites. The stations are those of a design (such as a
-    value of the design space, read by a function of the design that gives
-    its cost model), so that they are a decision of costs as well as of
-    latency.
+    with its satellites, and their licenses (such as with each leased
+    station) are paid for each satellite launched. The stations are those of
+    a design (such as a value of the design space, read by a function of the
+    design that gives its cost model), so that they are a decision of costs
+    as well as of latency. The costs of a ground station service (its
+    integration, setup, licenses, monthly fees, and contacts) are those of
+    `GroundCost.from_services`.
 
     Stations may also be staged: built only if (and when) a stage of the
     deployment is decided (see `Stage`, such as a stage without planes
@@ -417,6 +420,9 @@ class GroundCost:  # pylint: disable=too-many-instance-attributes
             year.
         lease_per_satellite_year (float): The cost of the leased contacts
             of each satellite operating, each year.
+        license_per_satellite (float): The cost of the licenses of each
+            satellite launched (such as with each leased station), paid at
+            its launch.
         staged (Mapping[int, int] | None): The stations built at the
             decision of each stage (by its index in the deployment's
             stages), if any, at the costs of each station.
@@ -430,6 +436,7 @@ class GroundCost:  # pylint: disable=too-many-instance-attributes
     per_year: float = 0.0
     per_station_year: float = 0.0
     lease_per_satellite_year: float = 0.0
+    license_per_satellite: float = 0.0
     staged: Mapping[int, int] | None = None
     build_years: float = 0.0
 
@@ -440,6 +447,48 @@ class GroundCost:  # pylint: disable=too-many-instance-attributes
             raise ValueError("staged stations must be non-negative, of stages")
         if self.build_years < 0:
             raise ValueError("build_years must not be negative")
+
+    @classmethod
+    def from_services(
+        cls, costs: pd.DataFrame, satellites: int, **fields: Any
+    ) -> GroundCost:
+        """
+        Gets the cost of a ground segment of leased stations from the costs
+        of the ground station services of a network (see
+        `price_ground_services`, for the satellites of its contacts): the
+        providers' integration and the stations' setup as its development,
+        the stations' monthly fees as its operations, and the licenses and
+        contacts of each satellite (as the satellites operating and
+        launched grow, so do they).
+
+        Args:
+            costs (pandas.DataFrame): The costs of the services (see
+                `price_ground_services`).
+            satellites (int): The satellites of the contacts priced.
+            **fields: Other fields of the cost (such as of stations built).
+
+        Returns:
+            GroundCost: the cost of the ground segment
+
+        Raises:
+            ValueError: if there are no satellites, or a field is given that
+                the services set.
+        """
+        if satellites <= 0:
+            raise ValueError("expected the satellites of the contacts")
+        totals = costs[
+            ["integration", "setup", "licenses", "fees_per_year", "usage_per_year"]
+        ].sum()
+        values = {
+            "development": float(totals["integration"] + totals["setup"]),
+            "per_year": float(totals["fees_per_year"]),
+            "license_per_satellite": float(totals["licenses"] / satellites),
+            "lease_per_satellite_year": float(totals["usage_per_year"] / satellites),
+        }
+        given = sorted(set(values) & set(fields))
+        if given:
+            raise ValueError(f"the services set the fields {given}")
+        return cls(**values, **fields)
 
 
 def lease_rate(  # pylint: disable=too-many-arguments
@@ -492,6 +541,178 @@ def lease_rate(  # pylint: disable=too-many-arguments
     billed = np.maximum(minutes, minimum_minutes)
     total = per_minute * billed.sum() + per_pass * len(billed)
     return float(total / satellites / years)
+
+
+@dataclass(frozen=True)
+class GroundServicePrices:
+    """
+    The prices of a ground station service (ground station as a service,
+    GSaaS) of a provider (see `price_ground_services`): an integration of
+    the mission with the provider, the setup and monthly fee of each station
+    leased (paid whether or not it is used), a license of each satellite at
+    each station, and the contacts, priced by the minute (each billed at
+    least `minimum_minutes`) or by the pass. Prices of a station may differ
+    from those of others of its provider (see `price_ground_services`).
+
+    Args:
+        integration (float): The cost of integrating with the provider (once).
+        setup (float): The cost of setting up each station (once).
+        per_month (float): The fee of each station each month.
+        license (float): The license of each satellite at each station
+            (once).
+        per_minute (float): The price of each minute of contact.
+        per_pass (float): The price of each contact.
+        minimum_minutes (float): The least minutes billed for a contact.
+    """
+
+    integration: float = 0.0
+    setup: float = 0.0
+    per_month: float = 0.0
+    license: float = 0.0
+    per_minute: float = 0.0
+    per_pass: float = 0.0
+    minimum_minutes: float = 0.0
+
+    def __post_init__(self):
+        if any(value < 0 for value in dataclasses.astuple(self)):
+            raise ValueError("the prices must not be negative")
+
+
+def _get_station_prices(
+    stations: Mapping[str, Any] | Sequence[str],
+    prices: GroundServicePrices | Mapping[Any, GroundServicePrices],
+) -> pd.DataFrame:
+    """
+    Gets the provider and prices of each leased station (see
+    `price_ground_services`).
+    """
+    if isinstance(stations, Mapping):
+        providers = dict(stations)
+    elif isinstance(stations, str):
+        raise TypeError("expected a sequence or mapping of stations")
+    else:
+        providers = {name: None for name in stations}
+    rows = []
+    for name, provider in providers.items():
+        if isinstance(prices, GroundServicePrices):
+            price = prices
+        elif name in prices:
+            price = prices[name]
+        elif provider in prices:
+            price = prices[provider]
+        else:
+            raise ValueError(f"no prices of station {name!r} (of {provider!r})")
+        rows.append({"station": name, "provider": provider, **vars(price)})
+    columns = ["station", "provider", *vars(GroundServicePrices())]
+    return pd.DataFrame(rows, columns=columns)
+
+
+def price_ground_services(  # pylint: disable=too-many-arguments,too-many-locals
+    contacts: pd.DataFrame,
+    start: Any,
+    end: Any,
+    stations: Mapping[str, Any] | Sequence[str],
+    prices: GroundServicePrices | Mapping[Any, GroundServicePrices],
+    *,
+    licenses: Literal["contacted", "all"] = "contacted",
+    satellites: Sequence[str] | None = None,
+) -> pd.DataFrame:
+    """
+    Prices the ground station services of a network of leased stations for
+    the contacts of satellites in a period (such as of `collect_downlinks`,
+    or those scheduled by `tatc.analysis.schedule_contacts`, which uses the
+    contacts it schedules), by provider: its costs once (the integration of
+    each provider with stations, the setup of each station, and the licenses
+    of satellites at stations) and each year (the monthly fees of each
+    station, and its contacts in the period scaled to a year), as Eddy, Ho,
+    and Kochenderfer (2025) price a network. `GroundCost.from_services`
+    gives the cost of the ground segment of a mission.
+
+    Args:
+        contacts (pandas.DataFrame): The contacts: the `start`, `end`,
+            `satellite`, and `ground_station` of each (those of other
+            stations are ignored).
+        start (datetime.datetime): The start of the period of the contacts.
+        end (datetime.datetime): The end of the period of the contacts.
+        stations (Mapping[str, Any] | Sequence[str]): The leased stations:
+            their names, or the provider of each by name.
+        prices (GroundServicePrices | Mapping[Any, GroundServicePrices]):
+            The prices of every station, or of each provider (or station) by
+            name, a station's own over its provider's.
+        licenses (str): The licenses of each satellite: at the stations it
+            contacts (`"contacted"`), or at every station (`"all"`).
+        satellites (Sequence[str] | None): The satellites licensed at every
+            station (with `"all"`), or `None` for those of the contacts.
+
+    Returns:
+        pandas.DataFrame: a row of each provider (indexed by `provider`,
+            `None` for stations without one), with its `stations`,
+            `licensed` (pairs of satellite and station), `contacts`,
+            `minutes`, and costs: `integration`, `setup`, `licenses`,
+            `fees_per_year`, `usage_per_year`, `once` (the sum of the
+            first three), and `per_year` (the sum of the last two)
+
+    Raises:
+        ValueError: if the period is empty, a station has no prices, or
+            licenses are not `"contacted"` or `"all"`.
+    """
+    years = (pd.Timestamp(end) - pd.Timestamp(start)).total_seconds() / (365.25 * 86400)
+    if years <= 0:
+        raise ValueError("the period of the contacts must have a duration")
+    if licenses not in ("contacted", "all"):
+        raise ValueError(f"licenses must be 'contacted' or 'all', not {licenses!r}")
+    table = _get_station_prices(stations, prices).set_index("station")
+    used = contacts[contacts["ground_station"].isin(table.index)]
+    minutes = (
+        pd.to_datetime(used["end"]) - pd.to_datetime(used["start"])
+    ).dt.total_seconds().to_numpy(dtype=float) / 60
+    price = table.loc[used["ground_station"]]
+    billed = np.maximum(minutes, price["minimum_minutes"].to_numpy())
+    usage = (
+        pd.DataFrame(
+            {
+                "station": used["ground_station"].to_numpy(),
+                "contacts": 1,
+                "minutes": minutes,
+                "usage": price["per_minute"].to_numpy() * billed
+                + price["per_pass"].to_numpy(),
+            }
+        )
+        .groupby("station")[["contacts", "minutes", "usage"]]
+        .sum()
+    )
+    if licenses == "all":
+        names = contacts["satellite"].unique() if satellites is None else satellites
+        table["licensed"] = len(pd.unique(np.asarray(names, dtype=object)))
+    else:
+        table["licensed"] = (
+            used.groupby("ground_station")["satellite"].nunique().reindex(table.index)
+        )
+    table = table.join(usage).fillna({"licensed": 0, "contacts": 0, "minutes": 0})
+    table = table.fillna({"usage": 0.0})
+    table["licenses"] = table["license"] * table["licensed"]
+    table["fees_per_year"] = table["per_month"] * 12
+    table["usage_per_year"] = table["usage"] / years
+    table["stations"] = 1
+    table["provider"] = table["provider"].astype(object)
+    grouped = table.groupby("provider", dropna=False, sort=True)
+    costs = grouped[
+        [
+            "stations",
+            "licensed",
+            "contacts",
+            "minutes",
+            "setup",
+            "licenses",
+            "fees_per_year",
+            "usage_per_year",
+        ]
+    ].sum()
+    costs.insert(4, "integration", grouped["integration"].max())
+    costs[["licensed", "contacts"]] = costs[["licensed", "contacts"]].astype(int)
+    costs["once"] = costs["integration"] + costs["setup"] + costs["licenses"]
+    costs["per_year"] = costs["fees_per_year"] + costs["usage_per_year"]
+    return costs
 
 
 def _spread(
@@ -1098,6 +1319,14 @@ class CostModel:  # pylint: disable=too-many-instance-attributes
             ),
         )
         self._add_staged_stations(history, until, add)
+        if ground.license_per_satellite != 0:
+            add(
+                "ground",
+                [
+                    (launch.time, ground.license_per_satellite * launch.satellites)
+                    for launch in history.launches
+                ],
+            )
         if ground.lease_per_satellite_year != 0:
             # the satellites operating over the same interval together
             counts: dict[tuple[float, float], int] = {}
