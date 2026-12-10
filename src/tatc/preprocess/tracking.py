@@ -2,8 +2,9 @@
 Methods to track the features of a nature run over time (such as the storms
 that `tatc.preprocess.find_features` finds at each time): to link the
 features of consecutive frames that overlap (`link_features`), each link of a
-type of transition (a feature persists unchanged or varied in size, splits,
-merges, or both), and to group linked features into lineages, with each
+type of transition by the links of its parent and child (a feature
+continues, splits, merges, or both), with the changes of the features' values
+(such as their areas), and to group linked features into lineages, with each
 feature's branch of its lineage and its age (`assign_lineages`). Features and
 their links form a graph (`FeatureGraph`), whose lineages the features'
 observations (see `tatc.analysis.collect_feature_observations`) sample (see
@@ -23,11 +24,11 @@ from __future__ import annotations
 
 import os
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 import geopandas as gpd
 import numpy as np
@@ -45,13 +46,15 @@ from .features import _get_time_dimension
 class TransitionType(str, Enum):
     """
     The type of transition of a link from a feature (the parent) to a feature
-    of the next frame (the child).
+    of the next frame (the child), by the links of each: whether the parent
+    has several children, the child several parents, both, or neither. How
+    the features change (in area, intensity, or any other value) is not a
+    type, but the changes of the link (see `link_features`).
     """
 
-    UNCHANGED = "unchanged"
-    """The child continues the parent, with about the same area."""
-    VARIED_IN_SIZE = "varied_in_size"
-    """The child continues the parent, with a different area."""
+    CONTINUED = "continued"
+    """The child continues the parent, its only parent, of which it is the
+    only child."""
     SPLIT = "split"
     """The parent splits into several children, this one among them."""
     MERGED = "merged"
@@ -79,11 +82,11 @@ class TrackingCriteria(BaseModel):
     parent of the greatest intersection over union (IoU) if that exceeds
     `persistence_iou`; a parent splits if it covers more than `overlap` of
     the area of each of several children, and several parents merge if each
-    covers more than `overlap` of the child's area. A value must exceed a
-    criterion by more than `tolerance`, so that values tied with a criterion
-    (as of one cell against two cells of the same area, an IoU of exactly
-    one half) are not above it, however the last bit of their arithmetic
-    rounds.
+    covers more than `overlap` of the child's area (see `TransitionType`). A
+    value must exceed a criterion by more than `tolerance`, so that values
+    tied with a criterion (as of one cell against two cells of the same
+    area, an IoU of exactly one half) are not above it, however the last bit
+    of their arithmetic rounds.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -102,12 +105,6 @@ class TrackingCriteria(BaseModel):
         description="The fraction of a child's area covered by a parent above "
         + "which the parent splits into it (one of several children) or merges "
         + "into it (one of several parents).",
-    )
-    size_change: float = Field(
-        0.2,
-        ge=0,
-        description="The change of area of a persistent child, relative to its "
-        + "parent's, above which it varied in size.",
     )
     tolerance: float = Field(
         1e-9,
@@ -167,15 +164,13 @@ def _overlaps(parent: np.ndarray, child: np.ndarray, areas: np.ndarray) -> pd.Da
 def _classify(pairs: pd.DataFrame, criteria: TrackingCriteria) -> pd.DataFrame:
     """
     Gets the links of the overlapping pairs of a parent and a child frame,
-    with their type of transition, IoU, overlap (of the child's area), and
-    change of area (relative to the parent's). A child persists its parent
-    of the greatest IoU (the first parent of ties) if it is above the
-    persistence criterion (unchanged, or varied in size if its change of area
-    is above the size criterion); a parent whose overlap of several children
-    is above the overlap criterion splits into each (whether or not one of
-    them persists it); a child of several such parents is merged from each
-    that does not split; and a split child that is also merged is
-    split-merged.
+    with their type of transition, IoU, and overlap (of the child's area). A
+    pair is linked if the child persists its parent (the parent of the
+    greatest IoU, the first of ties, if it is above the persistence
+    criterion), or if the parent covers the child (its overlap is above the
+    overlap criterion) and it covers other children or other parents cover
+    the child. Each link's type is by the links of its parent and child (see
+    `_get_types`).
     """
     tolerance = criteria.tolerance
     union = pairs["parent_area"] + pairs["child_area"] - pairs["intersection"]
@@ -187,21 +182,14 @@ def _classify(pairs: pd.DataFrame, criteria: TrackingCriteria) -> pd.DataFrame:
             / pairs["child_area"].where(pairs["child_area"] > 0, 1),
             0,
         ),
-        area_change=np.where(
-            pairs["parent_area"] > 0,
-            np.abs(pairs["child_area"] - pairs["parent_area"])
-            / pairs["parent_area"].where(pairs["parent_area"] > 0, 1),
-            0,
-        ),
     )
     covers = pairs["overlap"].to_numpy() > criteria.overlap + tolerance
     covering = pairs[covers]
-    splits = covering.groupby("parent_label")["child_label"].transform("size") > 1
-    merges = covering.groupby("child_label")["parent_label"].transform("size") > 1
-    split = np.zeros(len(pairs), dtype=bool)
-    merged = np.zeros(len(pairs), dtype=bool)
-    split[np.flatnonzero(covers)[splits.to_numpy()]] = True
-    merged[np.flatnonzero(covers)[merges.to_numpy()]] = True
+    several = (
+        covering.groupby("parent_label")["child_label"].transform("size") > 1
+    ) | (covering.groupby("child_label")["parent_label"].transform("size") > 1)
+    linked = np.zeros(len(pairs), dtype=bool)
+    linked[np.flatnonzero(covers)[several.to_numpy()]] = True
     # each child's parent of the greatest IoU (the first of ties)
     best = (
         pairs.sort_values(
@@ -211,29 +199,76 @@ def _classify(pairs: pd.DataFrame, criteria: TrackingCriteria) -> pd.DataFrame:
         .head(1)
         .index
     )
-    persists = np.zeros(len(pairs), dtype=bool)
-    persists[pairs.index.get_indexer(best)] = (
+    linked[pairs.index.get_indexer(best)] |= (
         pairs.loc[best, "iou"].to_numpy() > criteria.persistence_iou + tolerance
     )
-    varied = pairs["area_change"].to_numpy() > criteria.size_change + tolerance
-    kind = np.select(
-        [split & merged, split, merged, persists & varied, persists],
+    links = pairs[linked]
+    return links.assign(type=_get_types(links["parent_label"], links["child_label"]))
+
+
+def _get_types(parent: pd.Series, child: pd.Series) -> np.ndarray:
+    """
+    Gets the type of transition of each link (by its parent and child) from
+    the links of its parent and child: split if its parent has several
+    children, merged if its child has several parents, split-merged if both,
+    and continued if neither.
+    """
+    split = (child.groupby(parent).transform("size") > 1).to_numpy()
+    merged = (parent.groupby(child).transform("size") > 1).to_numpy()
+    return np.select(
+        [split & merged, split, merged],
         [
-            t.value
-            for t in (
-                TransitionType.SPLIT_MERGED,
-                TransitionType.SPLIT,
-                TransitionType.MERGED,
-                TransitionType.VARIED_IN_SIZE,
-                TransitionType.UNCHANGED,
-            )
+            TransitionType.SPLIT_MERGED.value,
+            TransitionType.SPLIT.value,
+            TransitionType.MERGED.value,
         ],
-        default="",
+        default=TransitionType.CONTINUED.value,
     )
-    return pairs.assign(type=kind)[kind != ""]
 
 
-def _get_empty_links() -> pd.DataFrame:
+_ChangeKind = Literal["relative", "difference"]
+"""How a link's change of a value is computed: `"relative"`, the child's
+value less the parent's over the magnitude of the parent's, or
+`"difference"`, the child's value less the parent's."""
+
+
+def _get_changes(
+    changes: Sequence[str] | Mapping[str, _ChangeKind] | None,
+) -> dict[str, _ChangeKind]:
+    """Gets the kind of each change of the links, by the column changed."""
+    if changes is None:
+        return {}
+    if isinstance(changes, str):
+        changes = [changes]
+    if not isinstance(changes, Mapping):
+        changes = {column: "relative" for column in changes}
+    kinds = {}
+    for column, kind in changes.items():
+        if kind not in ("relative", "difference"):
+            raise ValueError(
+                f"the change of {column!r} must be 'relative' or 'difference', "
+                + f"not {kind!r}"
+            )
+        kinds[str(column)] = kind
+    return kinds
+
+
+def _compute_change(parent: np.ndarray, child: np.ndarray, kind: _ChangeKind) -> Any:
+    """Computes the changes of values from parents to children (relative
+    changes are not a number where the parent's value is zero)."""
+    difference = child - parent
+    if kind == "difference":
+        return difference
+    magnitude = np.abs(parent.astype(float))
+    return np.divide(
+        difference.astype(float),
+        magnitude,
+        out=np.full(len(difference), np.nan),
+        where=magnitude > 0,
+    )
+
+
+def _get_empty_links(changes: Mapping[str, _ChangeKind]) -> pd.DataFrame:
     """Gets a data frame of no links, with the columns of links."""
     return pd.DataFrame(
         {
@@ -244,8 +279,8 @@ def _get_empty_links() -> pd.DataFrame:
             "type": pd.Series(dtype=str),
             "iou": pd.Series(dtype=float),
             "overlap": pd.Series(dtype=float),
-            "area_change": pd.Series(dtype=float),
             "speed_m_s": pd.Series(dtype=float),
+            **{f"{column}_change": pd.Series(dtype=float) for column in changes},
         }
     )
 
@@ -256,15 +291,29 @@ def link_features(
     criteria: TrackingCriteria | None = None,
     max_gap: timedelta | None = None,
     dimensions: Mapping[str, str] | None = None,
+    changes: Sequence[str] | Mapping[str, Literal["relative", "difference"]] | None = (
+        "area_m2",
+    ),
 ) -> pd.DataFrame:
     """
     Links the features of consecutive frames (such as of
     `tatc.preprocess.find_features`) that overlap, by the areas of the cells
-    they share (see `TrackingCriteria`): a child persists the parent it most
-    overlaps (`"unchanged"`, or `"varied_in_size"`), a parent splits into
-    several children (`"split"`), several parents merge into a child
-    (`"merged"`), or a split child also merges (`"split_merged"`); see
-    `TransitionType`.
+    they share (see `TrackingCriteria`), each link of a type of transition
+    by the links of its parent and child (see `TransitionType`): a child
+    continues its only parent (`"continued"`), a parent splits into several
+    children (`"split"`), several parents merge into a child (`"merged"`),
+    or a split child also merges (`"split_merged"`).
+
+    How features change from parent to child is not a type, but the
+    `changes` of each link: of their areas, by default, or of any other
+    values of the features (such as `max_precip` or `integral_precip` of
+    `find_features`). A relative change is the child's value less the
+    parent's over the magnitude of the parent's (signed: positive as a
+    feature grows; not a number where the parent's value is zero), and a
+    difference is the child's value less the parent's (as for values that
+    may be zero or change sign, such as anomalies). For example, the links
+    that GFT calls varied in size are continued links whose absolute
+    `area_m2_change` is above 0.2.
 
     Cells are weighted by their areas (as `find_features` weighs them, with
     the labels' coordinates, such as a `cell_area` coordinate). Frames more
@@ -273,10 +322,11 @@ def link_features(
     Gives each link's `parent` and `child` (the index of the features),
     `parent_time` and `child_time`, `type` of transition, intersection over
     union (`iou`), `overlap` (the fraction of the child's area that the
-    parent covers), `area_change` (the change of area relative to the
-    parent's), and `speed_m_s` (the WGS 84 geodesic distance between their
-    centroids, over the time between them), sorted by the parents' and
-    children's times and labels.
+    parent covers), `speed_m_s` (the WGS 84 geodesic distance between their
+    centroids, over the time between them, a motion only of continued
+    links), and the change of each value (`{column}_change`, such as
+    `area_m2_change`), sorted by the parents' and children's times and
+    labels.
 
     Args:
         features (geopandas.GeoDataFrame): The features, with the `frame`,
@@ -293,14 +343,29 @@ def link_features(
         dimensions (Mapping[str, str] | None): The names of the labels'
             `time` dimension and of its latitudes (`lat`) and longitudes
             (`lon`), if not the defaults.
+        changes (Sequence[str] | Mapping[str, str] | None): The columns of
+            the features whose relative changes to give, or a mapping of
+            each column to its kind of change (`"relative"` or
+            `"difference"`), or `None` for none.
 
     Returns:
         pandas.DataFrame: the links
     """
-    # pylint: disable=too-many-locals
+    # pylint: disable=too-many-locals,too-many-arguments,too-many-positional-arguments
     criteria = criteria or TrackingCriteria()
+    kinds = _get_changes(changes)
+    missing = [column for column in kinds if column not in features]
+    if missing:
+        raise ValueError(f"the features have no columns {missing} to change")
+    relative = [
+        column
+        for column, kind in kinds.items()
+        if kind == "relative" and not pd.api.types.is_numeric_dtype(features[column])
+    ]
+    if relative:
+        raise ValueError(f"relative changes need numeric columns, not {relative}")
     if len(features) == 0:
-        return _get_empty_links()
+        return _get_empty_links(kinds)
     dimensions = dict(dimensions or {})
     time_dim = _get_time_dimension(labels, dimensions.get("time"))
     grid = FieldGrid.from_field(
@@ -328,7 +393,7 @@ def link_features(
                 )
             )
     if not links:
-        return _get_empty_links()
+        return _get_empty_links(kinds)
     links = pd.concat(links, ignore_index=True)
     # the features of each link, by their frames and labels
     index = pd.Series(
@@ -369,10 +434,15 @@ def link_features(
             "type": links["type"].to_numpy(),
             "iou": links["iou"].to_numpy(),
             "overlap": links["overlap"].to_numpy(),
-            "area_change": links["area_change"].to_numpy(),
             "speed_m_s": np.divide(
                 distance, seconds, out=np.zeros(len(links)), where=seconds > 0
             ),
+            **{
+                f"{column}_change": _compute_change(
+                    parents[column].to_numpy(), children[column].to_numpy(), kind
+                )
+                for column, kind in kinds.items()
+            },
             "_parent_label": links["parent_label"].to_numpy(),
             "_child_label": links["child_label"].to_numpy(),
         }
@@ -633,6 +703,9 @@ class FeatureGraph:
         max_gap: timedelta | None = None,
         dimensions: Mapping[str, str] | None = None,
         max_branch_length: int | None = 1000,
+        changes: (
+            Sequence[str] | Mapping[str, Literal["relative", "difference"]] | None
+        ) = ("area_m2",),
     ) -> "FeatureGraph":
         """
         Tracks features: links them (`link_features`) and assigns them to
@@ -648,11 +721,13 @@ class FeatureGraph:
             dimensions (Mapping[str, str] | None): The names of the labels'
                 dimensions.
             max_branch_length (int | None): The longest name of a branch.
+            changes (Sequence[str] | Mapping[str, str] | None): The changes
+                of the features' values of each link (see `link_features`).
 
         Returns:
             FeatureGraph: the graph
         """
-        links = link_features(features, labels, criteria, max_gap, dimensions)
+        links = link_features(features, labels, criteria, max_gap, dimensions, changes)
         return cls(assign_lineages(features, links, max_branch_length), links)
 
     def lineage(self, lineage: int) -> "FeatureGraph":

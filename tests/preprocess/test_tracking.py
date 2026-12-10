@@ -71,7 +71,8 @@ def _types(features, links):
 
 def _oracle(parent, child, areas, criteria):
     """The types of links of two frames of labels, by the loops of the Graph
-    Feature Tracking framework (dense matrices, phase by phase)."""
+    Feature Tracking framework (dense matrices, phase by phase), with its
+    unchanged and varied in size links continued."""
     n0, n1 = int(parent.max()), int(child.max())
     if n0 == 0 or n1 == 0:
         return {}
@@ -89,10 +90,7 @@ def _oracle(parent, child, areas, criteria):
     for j in range(n1):
         i = best[j]
         if iou[i, j] > criteria.persistence_iou + tol:
-            change = abs(c_area[j] - p_area[i]) / p_area[i]
-            edges[(i, j)] = (
-                "varied_in_size" if change > criteria.size_change + tol else "unchanged"
-            )
+            edges[(i, j)] = "continued"
     for i in range(n0):
         kids = np.flatnonzero(ov[i] > criteria.overlap + tol)
         if len(kids) > 1:
@@ -118,18 +116,47 @@ class TestLinkFeatures(unittest.TestCase):
     Unit tests for `link_features`.
     """
 
-    def test_unchanged_and_varied_in_size(self):
-        """A feature that keeps its cells is unchanged; one that grows by a
-        quarter (IoU 0.8) varied in size."""
+    def test_continued_whatever_its_change_of_area(self):
+        """A feature that keeps its cells, grows by a quarter (IoU 0.8), or
+        shrinks back continues; its signed change of area is a column."""
         block = _block(range(1, 3), range(1, 3))
-        features, links = _links([block, block, block + [(1, 3)]])
-        self.assertEqual(
-            list(links["type"]),
-            [TransitionType.UNCHANGED.value, TransitionType.VARIED_IN_SIZE.value],
-        )
+        features, links = _links([block, block, block + [(1, 3)], block])
+        self.assertEqual(list(links["type"]), [TransitionType.CONTINUED.value] * 3)
         self.assertEqual(links["iou"].iloc[0], 1.0)
-        self.assertEqual(list(links["parent"]), [0, 1])
-        self.assertEqual(list(links["child"]), [1, 2])
+        self.assertEqual(list(links["parent"]), [0, 1, 2])
+        self.assertEqual(list(links["child"]), [1, 2, 3])
+        area = features["area_m2"].to_numpy()
+        np.testing.assert_allclose(
+            links["area_m2_change"], (area[1:] - area[:-1]) / area[:-1]
+        )
+        self.assertEqual(links["area_m2_change"].iloc[0], 0.0)
+        self.assertGreater(links["area_m2_change"].iloc[1], 0.2)
+        self.assertLess(links["area_m2_change"].iloc[2], -0.2)
+
+    def test_changes_of_other_values(self):
+        """Changes of any column: relative (not a number from zero) or
+        differences; none, or of columns the features lack, raise."""
+        block = _block(range(1, 3), range(1, 3))
+        features, labels = find_features(
+            _mask([block, block, block]), connectivity=2, return_labels=True
+        )
+        features["intensity"] = [0.0, 2.0, 1.0]
+        links = link_features(
+            features, labels, changes={"intensity": "difference", "area_m2": "relative"}
+        )
+        self.assertEqual(list(links["intensity_change"]), [2.0, -1.0])
+        self.assertEqual(list(links["area_m2_change"]), [0.0, 0.0])
+        links = link_features(features, labels, changes=["intensity"])
+        self.assertTrue(np.isnan(links["intensity_change"].iloc[0]))
+        self.assertEqual(links["intensity_change"].iloc[1], -0.5)
+        links = link_features(features, labels, changes=None)
+        self.assertFalse(any(c.endswith("_change") for c in links.columns))
+        with self.assertRaises(ValueError):
+            link_features(features, labels, changes=["depth"])
+        with self.assertRaises(ValueError):
+            link_features(features, labels, changes=["time"])
+        with self.assertRaises(ValueError):
+            link_features(features, labels, changes={"intensity": "ratio"})
 
     def test_iou_of_one_half_does_not_persist(self):
         """One cell against two of the same area: an IoU of exactly one half
@@ -139,7 +166,7 @@ class TestLinkFeatures(unittest.TestCase):
         _, links = _links(
             [[(2, 2)], [(2, 2), (2, 3)]], TrackingCriteria(persistence_iou=0.49)
         )
-        self.assertEqual(list(links["type"]), [TransitionType.VARIED_IN_SIZE.value])
+        self.assertEqual(list(links["type"]), [TransitionType.CONTINUED.value])
 
     def test_overlap_tied_with_its_criterion_does_not_merge(self):
         """Two parents each covering a quarter of a child merge only if the
@@ -221,6 +248,7 @@ class TestLinkFeatures(unittest.TestCase):
         self.assertTrue(features.empty)
         self.assertTrue(links.empty)
         self.assertIn("speed_m_s", links.columns)
+        self.assertIn("area_m2_change", links.columns)
 
     def test_labels_of_other_features_raise(self):
         """Labels that are not among the features raise."""
@@ -263,8 +291,8 @@ class TestAssignLineages(unittest.TestCase):
                 ("both", 2, 3, 2.0, 2.0),
             ],
             [
-                ("a", "b", "unchanged"),
-                ("x", "x2", "varied_in_size"),
+                ("a", "b", "continued"),
+                ("x", "x2", "continued"),
                 ("b", "near", "split"),
                 ("b", "far", "split"),
                 ("b", "both", "split_merged"),
@@ -302,7 +330,7 @@ class TestAssignLineages(unittest.TestCase):
                 ("m2", 3, 1, 5.5, 0.0),
             ],
             [
-                ("old", "old2", "unchanged"),
+                ("old", "old2", "continued"),
                 ("young", "m", "merged"),
                 ("old2", "m", "merged"),
                 ("p", "m2", "merged"),
@@ -372,7 +400,7 @@ class TestAssignLineages(unittest.TestCase):
 
     def test_links_of_unknown_features_raise(self):
         """Links between features that are not given raise."""
-        features, links = _graph([("a", 0, 1, 0.0, 0.0)], [("a", "b", "unchanged")])
+        features, links = _graph([("a", 0, 1, 0.0, 0.0)], [("a", "b", "continued")])
         with self.assertRaises(ValueError):
             assign_lineages(features, links)
 

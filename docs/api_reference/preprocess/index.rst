@@ -123,9 +123,12 @@ Find Features
 Feature Tracking
 ================
 
-Features of consecutive frames that overlap are linked, each link of a type
-of transition (:class:`tatc.preprocess.TransitionType`), by the criteria of
-:class:`tatc.preprocess.TrackingCriteria`; linked features form lineages,
+Features of consecutive frames that overlap are linked, by the criteria of
+:class:`tatc.preprocess.TrackingCriteria`, each link of a type of transition
+by the links of its parent and child
+(:class:`tatc.preprocess.TransitionType`: continued, split, merged, or
+split-merged), with the changes of the features' values (such as their
+areas) from parent to child; linked features form lineages,
 whose branches name how they split and merge, and whose observations
 :func:`tatc.analysis.summarize_lineage_observations` summarizes. The rules
 are those of the Graph Feature Tracking framework (GFT) of Esmaeili and
