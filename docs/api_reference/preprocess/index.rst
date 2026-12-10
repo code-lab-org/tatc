@@ -124,12 +124,14 @@ Feature Tracking
 ================
 
 Features of consecutive frames that overlap are linked, by the criteria of
-:class:`tatc.preprocess.TrackingCriteria`, each link of a type of transition
-by the links of its parent and child
-(:class:`tatc.preprocess.TransitionType`: continued, split, merged, or
-split-merged), with the changes of the features' values (such as their
-areas) from parent to child; linked features form lineages,
-whose branches name how they split and merge, and whose observations
+:class:`tatc.preprocess.TrackingCriteria` (or features that are near, such as
+points, by their distances), each link of a type of transition by the links
+of its parent and child (:class:`tatc.preprocess.TransitionType`: continued,
+split, merged, or split-merged; :func:`tatc.preprocess.classify_links`
+classifies links found any way), with the changes of the features' values
+(such as their areas) from parent to child. Linked features form lineages,
+whose branches name how they split and merge, which are censored if they may
+start or end beyond the record in time or space, and whose observations
 :func:`tatc.analysis.summarize_lineage_observations` summarizes. The rules
 are those of the Graph Feature Tracking framework (GFT) of Esmaeili and
 Grogan, which tracks storm clusters of a nature run as a property graph.
@@ -138,6 +140,21 @@ Link Features
 -------------
 
 .. autofunction:: tatc.preprocess.link_features
+
+Link Features by Distance
+-------------------------
+
+.. autofunction:: tatc.preprocess.link_features_by_distance
+
+Classify Links
+--------------
+
+.. autofunction:: tatc.preprocess.classify_links
+
+Add Censoring
+-------------
+
+.. autofunction:: tatc.preprocess.add_censoring
 
 Assign Lineages
 ---------------

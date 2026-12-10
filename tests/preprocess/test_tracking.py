@@ -16,9 +16,12 @@ from tatc.preprocess import (
     FeatureGraph,
     TrackingCriteria,
     TransitionType,
+    add_censoring,
     assign_lineages,
+    classify_links,
     find_features,
     link_features,
+    link_features_by_distance,
 )
 from tatc.utils import compute_cell_areas
 
@@ -29,10 +32,10 @@ LAT = np.arange(0.0, 8.0, 1.0)
 LON = np.arange(0.0, 12.0, 1.0)
 
 
-def _mask(frames, hours=None):
+def _mask(frames, hours=None, lat=LAT, lon=LON):
     """A mask (time, lat, lon) of the cells given for each frame, as (row,
     column) pairs, hourly unless `hours` are given."""
-    data = np.zeros((len(frames), len(LAT), len(LON)), dtype=bool)
+    data = np.zeros((len(frames), len(lat), len(lon)), dtype=bool)
     for frame, cells in enumerate(frames):
         for row, column in cells:
             data[frame, row, column] = True
@@ -42,7 +45,7 @@ def _mask(frames, hours=None):
     return xr.DataArray(
         data,
         dims=("time", "lat", "lon"),
-        coords={"time": times.tz_localize(None), "lat": LAT, "lon": LON},
+        coords={"time": times.tz_localize(None), "lat": lat, "lon": lon},
     )
 
 
@@ -218,6 +221,39 @@ class TestLinkFeatures(unittest.TestCase):
             }
             self.assertEqual(found, expected)
 
+    def test_overlap_of_each_area(self):
+        """A small feature absorbed by a large one merges into it, and one
+        shed by it splits from it, by the overlap of the area given: of the
+        child (shed only), the parent (absorbed only), the smaller (both), or
+        the larger (neither)."""
+        big = _block(range(1, 5), range(1, 5))
+        whole = big + [(1, 5), (1, 6)]
+        absorbed, shed = [big + [(1, 6)], whole], [whole, big + [(1, 6)]]
+        expected = {
+            "child": (["continued"], ["split", "split"]),
+            "parent": (["merged", "merged"], ["continued"]),
+            "smaller": (["merged", "merged"], ["split", "split"]),
+            "larger": (["continued"], ["continued"]),
+        }
+        for overlap_of, (absorbing, shedding) in expected.items():
+            criteria = TrackingCriteria(overlap_of=overlap_of)
+            _, links = _links(absorbed, criteria)
+            self.assertEqual(list(links["type"]), absorbing, overlap_of)
+            _, links = _links(shed, criteria)
+            self.assertEqual(list(links["type"]), shedding, overlap_of)
+
+    def test_continuation_by_overlap(self):
+        """A feature that moves more than half its size (IoU 0.25, overlaps
+        0.4) continues by its overlap, not by its IoU."""
+        frames = [_block(range(1, 3), range(1, 6)), _block(range(1, 3), range(4, 9))]
+        _, links = _links(frames)
+        self.assertTrue(links.empty)
+        _, links = _links(frames, TrackingCriteria(continuation="overlap"))
+        self.assertEqual(list(links["type"]), ["continued"])
+        self.assertAlmostEqual(links["iou"].iloc[0], 0.25, places=3)
+        self.assertAlmostEqual(links["overlap"].iloc[0], 0.4, places=3)
+        self.assertAlmostEqual(links["parent_overlap"].iloc[0], 0.4, places=3)
+
     def test_frames_apart_are_not_linked(self):
         """Frames further apart than the features' durations are not linked."""
         block = _block(range(1, 3), range(1, 3))
@@ -258,6 +294,159 @@ class TestLinkFeatures(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             link_features(features.iloc[:1], labels)
+
+
+class TestLinkFeaturesByDistance(unittest.TestCase):
+    """
+    Unit tests for `link_features_by_distance`.
+    """
+
+    @staticmethod
+    def _points(rows):
+        """Points (hour, label, lon, lat) as features."""
+        points = pd.DataFrame(rows, columns=["hour", "label", "lon", "lat"])
+        points["time"] = pd.Timestamp("2005-07-18", tz="UTC") + pd.to_timedelta(
+            points["hour"], unit="h"
+        )
+        points["value"] = np.arange(len(points), dtype=float) + 1
+        return points
+
+    def test_one_to_one_within_reach(self):
+        """Each child continues its nearest parent one to one, the nearest
+        pairs first, within the greatest speed."""
+        points = self._points(
+            [
+                (0, 1, 0.0, 0.0),
+                (0, 2, 1.0, 0.0),
+                (1, 1, 0.9, 0.0),
+                (1, 2, 0.1, 0.0),
+                (1, 3, 5.0, 0.0),
+            ]
+        )
+        links = link_features_by_distance(points, max_speed=50.0, changes=["value"])
+        self.assertEqual(sorted(zip(links["parent"], links["child"])), [(0, 3), (1, 2)])
+        self.assertEqual(list(links["type"]), ["continued", "continued"])
+        self.assertEqual(list(links["value_change"]), [3.0, 0.5])
+        _, _, distance = Geod(ellps="WGS84").inv(0.0, 0.0, 0.1, 0.0)
+        self.assertAlmostEqual(links["speed_m_s"].iloc[0], distance / 3600)
+        self.assertTrue(link_features_by_distance(points, max_speed=1.0).empty)
+
+    def test_splits_and_merges(self):
+        """Not one to one, each child links to its nearest parent and each
+        parent to its nearest child, so that features split and merge."""
+        points = self._points(
+            [
+                (0, 1, 0.0, 0.0),
+                (1, 1, -0.2, 0.0),
+                (1, 2, 0.3, 0.0),
+                (2, 1, 0.0, 0.0),
+                (2, 2, 3.0, 0.0),
+            ]
+        )
+        links = link_features_by_distance(points, max_speed=20.0, one_to_one=False)
+        self.assertEqual(
+            list(zip(links["parent"], links["child"], links["type"])),
+            [(0, 1, "split"), (0, 2, "split"), (1, 3, "merged"), (2, 3, "merged")],
+        )
+
+    def test_features_without_centroids_or_any(self):
+        """Features without centroids are not linked; without features,
+        there are no links."""
+        points = self._points([(0, 1, 0.0, 0.0), (1, 1, np.nan, 0.0)])
+        self.assertTrue(link_features_by_distance(points, max_speed=50.0).empty)
+        links = link_features_by_distance(points.iloc[:0], max_speed=50.0)
+        self.assertIn("speed_m_s", links.columns)
+        with self.assertRaises(ValueError):
+            link_features_by_distance(points, max_speed=0.0)
+
+
+class TestClassifyLinks(unittest.TestCase):
+    """
+    Unit tests for `classify_links`.
+    """
+
+    def test_types_by_the_links_of_parents_and_children(self):
+        """Types follow the links of each parent and child, and lineages of
+        links without types are assigned by them."""
+        links = pd.DataFrame(
+            [("a", "b"), ("b", "c"), ("b", "d"), ("x", "d"), ("x", "y")],
+            columns=["parent", "child"],
+            index=[5, 6, 7, 8, 9],
+        )
+        typed = classify_links(links)
+        self.assertEqual(
+            list(typed["type"]),
+            ["continued", "split", "split_merged", "split_merged", "split"],
+        )
+        self.assertEqual(list(typed.index), [5, 6, 7, 8, 9])
+        features, _ = _graph(
+            [
+                ("a", 0, 1, 0.0, 0.0),
+                ("x", 1, 2, 2.0, 0.0),
+                ("b", 1, 1, 0.0, 0.0),
+                ("c", 2, 1, -1.0, 0.0),
+                ("d", 2, 2, 1.0, 0.0),
+                ("y", 2, 3, 3.0, 0.0),
+            ],
+            [],
+        )
+        pd.testing.assert_frame_equal(
+            assign_lineages(features, links), assign_lineages(features, typed)
+        )
+
+
+class TestAddCensoring(unittest.TestCase):
+    """
+    Unit tests for `add_censoring`.
+    """
+
+    def test_frames_and_boundary(self):
+        """Features of the first and last frames, and next to gaps, have no
+        previous or next frame; those at the edge of a regional grid are on
+        its boundary."""
+        frames = [[(3, 5)], [(3, 0)], [(3, 5)], [(3, 5)]]
+        features, labels = find_features(
+            _mask(frames, hours=[0, 1, 3, 4]), connectivity=2, return_labels=True
+        )
+        censored = add_censoring(features, labels)
+        self.assertEqual(
+            list(censored["no_previous_frame"]), [True, False, True, False]
+        )
+        self.assertEqual(list(censored["no_next_frame"]), [False, True, False, True])
+        self.assertEqual(list(censored["on_boundary"]), [False, True, False, False])
+        without = add_censoring(features)
+        self.assertNotIn("on_boundary", without.columns)
+        self.assertEqual(list(without["no_next_frame"]), [False, True, False, True])
+
+    def test_global_grid_has_no_boundary(self):
+        """A grid around the globe, to its polar cells, has no boundary."""
+        lat, lon = np.arange(-75.0, 76.0, 30.0), np.arange(0.0, 360.0, 30.0)
+        frames = [[(0, 0), (5, 11)], [(0, 0)]]
+        features, labels = find_features(
+            _mask(frames, lat=lat, lon=lon), connectivity=1, return_labels=True
+        )
+        self.assertFalse(add_censoring(features, labels)["on_boundary"].any())
+
+    def test_censored_lineages(self):
+        """A lineage from the first to the last frame is censored at both
+        ends, one that grows to the boundary at its end, and one within the
+        record and domain at neither."""
+        frames = [
+            [(3, 5)],
+            [(3, 5)] + _block(range(5, 7), range(8, 11)),
+            [(3, 5), (1, 1)] + _block(range(5, 7), range(8, 12)),
+            [(3, 5), (1, 1)],
+            [(3, 5)],
+        ]
+        graph = FeatureGraph.track(
+            *find_features(_mask(frames), connectivity=2, return_labels=True)
+        )
+        lineages = graph.features.groupby("lineage")[
+            ["censored_start", "censored_end"]
+        ].first()
+        self.assertEqual(lineages.loc[1].tolist(), [True, True])
+        self.assertEqual(lineages.loc[2].tolist(), [False, True])
+        self.assertEqual(lineages.loc[3].tolist(), [False, False])
 
 
 def _graph(rows, links):

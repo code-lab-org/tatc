@@ -13,12 +13,15 @@ that it requires only its own dependencies.
 from typing import Any
 
 _MODULES = {
+    "add_censoring": "tracking",
     "aircraft_from_hyplan": "airborne",
-    "assign_lineages": "tracking",
+    "assign_lineages": "lineages",
+    "classify_links": "tracking",
     "estimate_attitude": "airborne",
-    "FeatureGraph": "tracking",
+    "FeatureGraph": "lineages",
     "instrument_from_sensor": "airborne",
     "link_features": "tracking",
+    "link_features_by_distance": "tracking",
     "sample_flight_plan": "airborne",
     "states_from_iwg1": "airborne",
     "find_features": "features",
@@ -52,6 +55,8 @@ def __getattr__(name: str) -> Any:
         from . import terrain as source
     elif module == "tracking":
         from . import tracking as source
+    elif module == "lineages":
+        from . import lineages as source
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return getattr(source, name)

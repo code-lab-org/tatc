@@ -72,6 +72,21 @@ class TestSummarizeLineageObservations(unittest.TestCase):
         self.assertEqual(summary.loc[(1, "b"), "observed_features"], 0)
         self.assertEqual(summary.loc[(2, "b"), "observed_fraction"], 1.0)
 
+    def test_censoring_of_lineages(self):
+        """The censoring of lineages, if any, is in their summaries."""
+        features = _features().assign(
+            censored_start=[True, True, True, False],
+            censored_end=[False, False, False, True],
+        )
+        observations = pd.DataFrame({"feature": [12], "time": [T]})
+        summary = summarize_lineage_observations(observations, features).set_index(
+            "lineage"
+        )
+        self.assertEqual(list(summary["censored_start"]), [True, False])
+        self.assertEqual(list(summary["censored_end"]), [False, True])
+        summary = summarize_lineage_observations(observations, _features())
+        self.assertNotIn("censored_start", summary.columns)
+
     def test_unknown_features_raise(self):
         """Observations of features that are not given raise."""
         observations = pd.DataFrame({"feature": [99], "time": [T]})

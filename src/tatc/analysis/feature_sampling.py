@@ -450,7 +450,10 @@ def summarize_lineage_observations(
     first observed): the time of that observation (`first_time`), and the
     feature's `age` and `relative_age` (`first_age` and
     `first_relative_age`). Every lineage is summarized, and one that was not
-    observed has no first observed feature.
+    observed has no first observed feature. With the censoring of lineages
+    (`censored_start` and `censored_end`, see
+    `tatc.preprocess.assign_lineages`), each summary has it, as ages of
+    lineages that started before the record are too short.
 
     Args:
         observations (pandas.DataFrame): The observations of the features (as
@@ -467,7 +470,7 @@ def summarize_lineage_observations(
         pandas.DataFrame: the summary of each lineage (and group), with
             `lineage`, (the groups,) `features`, `observed_features`,
             `observed_fraction`, `first_time`, `first_age`, and
-            `first_relative_age`
+            `first_relative_age` (and `censored_start` and `censored_end`)
     """
     by = [by] if isinstance(by, str) else list(by or [])
     unknown = ~observations["feature"].isin(features.index)
@@ -504,4 +507,10 @@ def summarize_lineage_observations(
     summary["first_time"] = first["time"].reindex(index).to_numpy()
     summary["first_age"] = first["age"].reindex(index).to_numpy()
     summary["first_relative_age"] = first["relative_age"].reindex(index).to_numpy()
+    for column in ("censored_start", "censored_end"):
+        if column in features:
+            censored = features.groupby("lineage")[column].any()
+            summary[column] = censored.reindex(
+                index.get_level_values("lineage")
+            ).to_numpy()
     return summary.reset_index()
