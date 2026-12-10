@@ -692,6 +692,35 @@ def _unit_paths(node: Node, path: str) -> list[str]:
     return []
 
 
+def _subset_paths(node: Node, path: str) -> list[tuple[str, Subset]]:
+    """
+    Gets the subsets of a node and their paths, as in the paths of its
+    decisions (see `_unit_paths`): in each item of a repetition up to its
+    largest count, and in every branch of a choice.
+    """
+    if isinstance(node, Subset):
+        return [(path, node)]
+    if isinstance(node, Group):
+        return [
+            found
+            for name, child in node.children.items()
+            for found in _subset_paths(child, _join(path, name))
+        ]
+    if isinstance(node, Choice):
+        return [
+            found
+            for name, branch in node.branches.items()
+            for found in _subset_paths(branch, _join(path, name))
+        ]
+    if isinstance(node, Repeat):
+        return [
+            found
+            for k in range(_largest_count(node.count, path))
+            for found in _subset_paths(node.item, _join(path, k))
+        ]
+    return []
+
+
 def _largest_count(count: Any, path: str) -> int:
     """
     Gets the largest count of a repetition (see `_unit_paths`), which must

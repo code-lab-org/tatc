@@ -382,15 +382,16 @@ Trade Studies
        and 1.20 h, against the paper's "optimal" 1.42 h for Capella and heuristic gaps 1.2 to 1.9 times the optima
        (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
    * - Provider networks, surrogate windows, and searches of station sets (`summarize_contacts`, `DesignSpace`,
-       `Subset`, `Repeat`, `Study`, `optimize_pymoo`)
+       `Subset`, `Repeat`, `Study`, `optimize_pymoo`, `make_pymoo_operators`)
      - Eddy, Ho, and Kochenderfer (2025): random satellites and Table I's costs, optimal networks against those of one
        or two providers (Section III), and the length of the surrogate window (Appendix B)
      - The optimum downlinks 93 to 134% more than the average one-provider network (the paper: over 300%); 187 to 222%
        more with the minutes of contacts priced as seconds, as the paper's code does; the paper's cost increases (5 to
        25%) not reproduced; the cheapest network is one provider's, as cheap as the best one-provider network; contact
        statistics of 100 satellites steady from 1 to 180 days, but a week's min-max-gap stations give 8% longer gaps in
-       later weeks; genetic searches within 7% of the optimal data (2.8% for Capella) and 0 to 34% of the optimal gaps,
-       no better as a `Subset` than as a `Repeat` of distinct stations
+       later weeks; genetic searches of a `Subset` with operators of sets find both Walker-Star optima with every seed,
+       Capella's data within 2.8% and its gaps 17 to 23% longer, better than with operators of real variables or a
+       `Repeat` of distinct stations
        (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
 
 Modeling Guidance

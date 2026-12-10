@@ -27,6 +27,7 @@ GENERAL = {
     "hashing",
     "memory",
     "nodes",
+    "operators",
     "optimization",
     "pareto",
     "plotting",

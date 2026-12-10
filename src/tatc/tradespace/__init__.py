@@ -94,6 +94,7 @@ from .nodes import (
 )
 from .observations import ObservationStudy, Observations, Targets
 from .optimization import Search, optimize_optuna, optimize_pymoo
+from .operators import make_pymoo_operators
 from .processes import (
     GeometricBrownianMotion,
     LogisticGrowth,
@@ -252,6 +253,7 @@ __all__ = [
     "Search",
     "attribute_variance",
     "confirm",
+    "make_pymoo_operators",
     "optimize_optuna",
     "optimize_pymoo",
     "refine",
