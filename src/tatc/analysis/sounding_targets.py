@@ -16,8 +16,8 @@ import pandas as pd
 import shapely
 from shapely import geometry as geo
 
-from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import LimbSounder, OccultationReceiver, Satellite
+from ..utils._grids import great_circle_distances
 from ..utils.geometry import _get_point_coordinates, hash_geometry
 from .architecture import _split_targets
 from .check import (
@@ -85,22 +85,6 @@ def _collect_soundings(
     if not frames:
         return pd.DataFrame(columns=columns)
     return pd.concat(frames, ignore_index=True)
-
-
-def _get_distances(
-    longitude: np.ndarray, latitude: np.ndarray, point: tuple[float, float]
-) -> np.ndarray:
-    """
-    Gets the great-circle distances (meters, on a sphere of the Earth's mean
-    radius) from a point (longitude and latitude) to positions.
-    """
-    lon0, lat0 = np.radians(point)
-    lon, lat = np.radians(longitude), np.radians(latitude)
-    haversine = (
-        np.sin((lat - lat0) / 2) ** 2
-        + np.cos(lat0) * np.cos(lat) * np.sin((lon - lon0) / 2) ** 2
-    )
-    return 2 * EARTH_MEAN_RADIUS * np.arcsin(np.sqrt(np.clip(haversine, 0, 1)))
 
 
 def collect_sounding_observations(
@@ -178,7 +162,7 @@ def collect_sounding_observations(
     rows = []
     for point in points:
         target = geo.Point(*_get_point_coordinates(point))
-        near = _get_distances(longitude, latitude, (target.x, target.y)) <= radius
+        near = great_circle_distances(target.x, target.y, longitude, latitude) <= radius
         rows.append((hash_geometry(target), [target] * int(near.sum()), near))
     for region in regions:
         inside = shapely.contains_xy(region, longitude, latitude)

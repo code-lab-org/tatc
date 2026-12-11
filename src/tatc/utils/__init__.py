@@ -126,7 +126,7 @@ from .radar import (
     compute_radar_slant_range,
     compute_terrain_elevation_angle,
 )
-from .surface import compute_number_samples
+from .surface import compute_cell_areas, compute_number_samples
 from .time import to_datetime64_ns
 
 __all__ = [
@@ -190,6 +190,7 @@ __all__ = [
     "compute_max_transit_time",
     "compute_min_along_track_distance",
     "compute_min_elevation_angle",
+    "compute_cell_areas",
     "compute_number_samples",
     "compute_orbit_inertial_velocity",
     "compute_projected_ray_position",

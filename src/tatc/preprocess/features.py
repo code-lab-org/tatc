@@ -344,7 +344,6 @@ def find_features(
         )
     # a regular grid in the order of its coordinates
     indexers: dict[str, np.ndarray] = {}
-    around = False
     if grid.kind == "regular":
         indexers = {
             grid.dims[0]: np.argsort(grid.latitude, kind="stable"),
@@ -356,8 +355,7 @@ def find_features(
             grid.latitude[indexers[grid.dims[0]]],
             grid.longitude[indexers[grid.dims[1]]],
         )
-        step = np.median(np.diff(grid.longitude)) if len(grid.longitude) > 1 else 0
-        around = len(grid.longitude) * step >= 360 - 1e-6
+    around = grid.goes_around
     ordered = mask.isel(indexers).transpose(time_dim, *grid.dims)
     values = {
         name: np.asarray(

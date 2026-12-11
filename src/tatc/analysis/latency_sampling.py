@@ -19,6 +19,7 @@ from shapely import geometry as geo
 from ..schemas import GroundStation, Satellite
 from ..schemas.architecture import Relay
 from ..utils.computation import _run_together
+from ..utils.time import _to_utc_timestamp
 from .check import (
     _check_satellites,
     _check_time_window,
@@ -395,13 +396,6 @@ def compute_latencies(
     return obs
 
 
-def _utc(time: Any) -> pd.Timestamp:
-    """Gets a time as a timezone-aware (UTC) timestamp (times without time
-    zones are UTC)."""
-    stamp = pd.Timestamp(time)
-    return stamp.tz_localize("UTC") if stamp.tz is None else stamp.tz_convert("UTC")
-
-
 def summarize_contacts(  # pylint: disable=too-many-locals
     contacts: pd.DataFrame,
     start: datetime,
@@ -438,7 +432,7 @@ def summarize_contacts(  # pylint: disable=too-many-locals
     Raises:
         ValueError: if the period is empty, or the contacts lack a column.
     """
-    begin, stop = _utc(start), _utc(end)
+    begin, stop = _to_utc_timestamp(start), _to_utc_timestamp(end)
     if stop <= begin:
         raise ValueError("the period must end after its start")
     keys = [] if by is None else [by] if isinstance(by, str) else list(by)

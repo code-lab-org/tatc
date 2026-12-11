@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 
 from tatc import constants
-from tatc.utils import compute_number_samples
+from tatc.utils import compute_cell_areas, compute_number_samples
 
 
 class TestSurface(unittest.TestCase):
@@ -65,3 +65,31 @@ class TestSurface(unittest.TestCase):
         """
         with self.assertRaises(ValueError):
             compute_number_samples(-2000000)
+
+    def test_compute_cell_areas_of_the_globe_and_a_band(self):
+        """
+        Test that the cells of a global grid (centered on the poles, whose
+        cells are caps within them) cover the sphere, and the cells of a band
+        of latitudes cover the band, exactly.
+        """
+        radius = constants.EARTH_MEAN_RADIUS
+        areas = compute_cell_areas(
+            np.arange(-90, 90.1, 0.5), np.arange(-180, 180, 0.625)
+        )
+        self.assertAlmostEqual(areas.sum() / (4 * np.pi * radius**2), 1.0, delta=1e-12)
+        band = compute_cell_areas(
+            np.arange(-66.5, 66.6, 0.5), np.arange(-180, 180, 0.5)
+        )
+        exact = 2 * np.pi * radius**2 * 2 * np.sin(np.radians(66.75))
+        self.assertAlmostEqual(band.sum() / exact, 1.0, delta=1e-12)
+
+    def test_compute_cell_areas_in_any_order(self):
+        """
+        Test that cells of coordinates in any order (such as latitudes from
+        north to south) have the areas of their positions.
+        """
+        latitude, longitude = np.arange(0.0, 5.0), np.arange(10.0, 13.0)
+        areas = compute_cell_areas(latitude, longitude)
+        flipped = compute_cell_areas(latitude[::-1], longitude[::-1])
+        np.testing.assert_allclose(flipped, areas[::-1, ::-1])
+        self.assertTrue(np.all(np.diff(areas[:, 0]) < 0))
