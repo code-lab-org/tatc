@@ -10,6 +10,7 @@ disposal rule.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from datetime import datetime
 from functools import lru_cache
@@ -18,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from ..constants import EARTH_MEAN_RADIUS, STANDARD_GRAVITY
 from ..schemas.orbit import AllOrbits
-from ..schemas.resources import SpacecraftResources
+from ..schemas.resources import InstrumentResources, SpacecraftResources
 from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
 from ..utils.atmosphere import MIN_DENSITY_ALTITUDE, SolarActivity, SolarCycle
@@ -364,17 +365,105 @@ def size_spacecraft(
             the thrusters than the arrays give, or tanks whose mass grows
             without bound with their propellant.
     """
-    # pylint: disable=too-many-locals,too-many-branches,too-many-statements
     sizing = SpacecraftSizing() if sizing is None else sizing
     given = (
         SpacecraftResources() if spacecraft.resources is None else spacecraft.resources
     )
-    payload = spacecraft.get_payload_resources()
-    base_mass, sized_mass = _get_base_mass(given, sizing, payload.mass)
-    given_power = _first(given.power, sizing.power)
+    values = _get_values(given, sizing, spacecraft.get_payload_resources(), design_life)
+    orbit = spacecraft.orbit
+    start = orbit.get_epoch() if start is None else start
+    perigee = _check_orbit(orbit, values.specific_impulse is not None)
+    power = _size_power(values, sizing, orbit, start)
+
+    dry_mass, budget, propellant = _size_mass(values, sizing, power, orbit, start)
+    lifetime = _get_lifetime(orbit, dry_mass / power.drag, values.life, sizing, start)
+
+    violations: dict[str, float] = {}
+    if values.specific_impulse is None:
+        violations.update(
+            _get_decay_violations(lifetime, values.life, sizing.disposal, perigee)
+        )
+    launch_mass = dry_mass + propellant
+    if given.launch_mass is not None:
+        if dry_mass > given.launch_mass:
+            violations["mass"] = dry_mass / given.launch_mass - 1
+        else:
+            launch_mass = given.launch_mass
+            if propellant > launch_mass - dry_mass:
+                violations["propellant"] = 1 - (launch_mass - dry_mass) / propellant
+    if power.power is not None and power.use > power.power:
+        violations["power"] = power.use / power.power - 1
+    return SizedSpacecraft(
+        resources=SpacecraftResources(
+            **{
+                **given.model_dump(),
+                "dry_mass": dry_mass,
+                "launch_mass": launch_mass,
+                "power": power.power,
+                "design_life": values.life,
+                "drag_area": values.drag_area,
+                "drag_coefficient": values.drag_coefficient,
+                "specific_impulse": values.specific_impulse,
+            }
+        ),
+        ballistic_coefficient=dry_mass / power.drag,
+        lifetime=lifetime,
+        budget=budget,
+        propellant_mass=propellant,
+        payload_power=values.payload_power,
+        propulsion_power=power.propulsion,
+        power_system=power.system,
+        violations=violations,
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class _Values:
+    """
+    The values by which to size a spacecraft (see `size_spacecraft`): its
+    own, if given, or else the sizing's.
+    """
+
+    # pylint: disable=too-many-instance-attributes
+    mass: float
+    """The dry mass (kg), before the power system and propulsion hardware."""
+    sized_mass: bool
+    """Whether the dry mass is sized by the payload's fraction (to which the
+    power system and propulsion hardware add)."""
+    power: float | None
+    """The given power (watts), the whole spacecraft's."""
+    bus_power: float | None
+    """The power (watts) sized by the payload's fraction, without a given
+    power, to which the thrusters' power adds."""
+    life: float
+    """The design life (years)."""
+    drag_area: float | None
+    """The drag area (square meters)."""
+    drag_coefficient: float | None
+    """The drag coefficient."""
+    drag: float
+    """The drag area times its coefficient (square meters) of the body."""
+    specific_impulse: float | None
+    """The specific impulse (seconds), or `None` without propulsion."""
+    payload_power: float | None
+    """The power (watts) of its payload, if given."""
+
+
+def _get_values(
+    given: SpacecraftResources,
+    sizing: SpacecraftSizing,
+    payload: InstrumentResources,
+    design_life: float | None,
+) -> _Values:
+    """
+    Gets the values by which to size a spacecraft from its resources, its
+    sizing, and its payload's resources.
+    """
+    mass, sized_mass = _get_base_mass(given, sizing, payload.mass)
+    power = _first(given.power, sizing.power)
     bus_power = None
     if (
-        given_power is None
+        power is None
         and sizing.payload_power_fraction is not None
         and payload.power is not None
     ):
@@ -390,139 +479,23 @@ def size_spacecraft(
     if drag_area is not None:
         drag = _first(drag_coefficient, DEFAULT_DRAG_COEFFICIENT) * drag_area
     elif sizing.ballistic_coefficient is not None:
-        drag = base_mass / sizing.ballistic_coefficient
+        drag = mass / sizing.ballistic_coefficient
     else:
         raise ValueError(
             "the drag area is not given: give it (in the spacecraft's resources or "
             + "the sizing), or a ballistic coefficient"
         )
-    specific_impulse = _first(given.specific_impulse, sizing.specific_impulse)
-
-    orbit = spacecraft.orbit
-    start = orbit.get_epoch() if start is None else start
-    activity = sizing.activity
-    cycle_start = start if isinstance(activity, SolarCycle) else None
-    semimajor_axis = orbit.get_semimajor_axis()
-    eccentricity = orbit.get_eccentricity()
-    inclination = orbit.get_inclination()
-    perigee = semimajor_axis * (1 - eccentricity) - EARTH_MEAN_RADIUS
-    if perigee < MIN_DENSITY_ALTITUDE:
-        raise OrbitError(
-            f"the perigee ({perigee / 1e3:.4g} km) is below "
-            + f"{MIN_DENSITY_ALTITUDE / 1e3:.4g} km, where an orbit reenters"
-        )
-    if specific_impulse is not None and eccentricity > MAX_ECCENTRICITY:
-        raise OrbitError(
-            "the velocity budgets of propulsion are of near-circular orbits "
-            + f"(eccentricity at most {MAX_ECCENTRICITY}), not {eccentricity:.4f}"
-        )
-
-    # the power (watts) of the thrusters per drag area (times its coefficient)
-    power_per_drag = None
-    if specific_impulse is not None and sizing.thruster_efficiency is not None:
-        power_per_drag = (
-            compute_drag_acceleration(
-                semimajor_axis - EARTH_MEAN_RADIUS,
-                inclination,
-                1.0,
-                duration=life,
-                activity=activity,
-                start=start,
-            )
-            * STANDARD_GRAVITY
-            * specific_impulse
-            / (2 * sizing.thruster_efficiency)
-        )
-    sized_power = None
-    if sizing.power_system is not None:
-        # a given power is the load; a sized one grows with the arrays' drag
-        load, growth = given_power, 0.0
-        if bus_power is not None:
-            growth = power_per_drag or 0.0
-            load = bus_power + growth * drag
-        sized_power = _size_power_system(
-            sizing.power_system, orbit, life, start, load, growth
-        )
-        drag += sizing.power_system.drag_coefficient * sized_power.array_area
-    propulsion_power = None if power_per_drag is None else power_per_drag * drag
-    power = given_power if bus_power is None else bus_power + (propulsion_power or 0.0)
-
-    dry_mass, budget, propellant = base_mass, None, 0.0
-    if sized_mass:
-        dry_mass += 0.0 if sized_power is None else sized_power.mass
-        dry_mass += sizing.thruster_specific_mass * (propulsion_power or 0.0)
-    if specific_impulse is not None:
-        dry_mass, budget, propellant = _size_propellant(
-            orbit,
-            dry_mass,
-            drag,
-            life,
-            start,
-            specific_impulse,
-            sizing,
-            sizing.tank_fraction if sized_mass else 0.0,
-        )
-    ballistic_coefficient = dry_mass / drag
-
-    rule = sizing.disposal
-    # a horizon beyond the disposal limit, so that an infinite lifetime exceeds it
-    horizon = LIFETIME_HORIZON
-    if rule is not None:
-        horizon = max(horizon, life + 2 * rule.limit)
-    lifetime = _compute_lifetime(
-        float(semimajor_axis),
-        float(eccentricity),
-        float(inclination),
-        float(ballistic_coefficient),
-        activity,
-        cycle_start,
-        horizon,
-    )
-    violations: dict[str, float] = {}
-    if specific_impulse is None:
-        if lifetime < life:
-            violations["decay"] = (life - lifetime) / life
-        if rule is not None and perigee <= rule.region_altitude:
-            if rule.perigee_altitude is not None:
-                # a controlled reentry needs propulsion
-                violations["disposal"] = 1.0
-            elif lifetime - life > rule.limit:
-                remaining = min(lifetime, horizon) - life
-                violations["disposal"] = (remaining - rule.limit) / rule.limit
-    launch_mass = dry_mass + propellant
-    if given.launch_mass is not None:
-        if dry_mass > given.launch_mass:
-            violations["mass"] = dry_mass / given.launch_mass - 1
-        else:
-            launch_mass = given.launch_mass
-            available = given.launch_mass - dry_mass
-            if propellant > available:
-                violations["propellant"] = (propellant - available) / propellant
-    use = [value for value in (payload.power, propulsion_power) if value is not None]
-    if power is not None and use and sum(use) > power:
-        violations["power"] = sum(use) / power - 1
-    resources = SpacecraftResources(
-        **{
-            **given.model_dump(),
-            "dry_mass": dry_mass,
-            "launch_mass": launch_mass,
-            "power": power,
-            "design_life": life,
-            "drag_area": drag_area,
-            "drag_coefficient": drag_coefficient,
-            "specific_impulse": specific_impulse,
-        }
-    )
-    return SizedSpacecraft(
-        resources=resources,
-        ballistic_coefficient=ballistic_coefficient,
-        lifetime=lifetime,
-        budget=budget,
-        propellant_mass=propellant,
+    return _Values(
+        mass=mass,
+        sized_mass=sized_mass,
+        power=power,
+        bus_power=bus_power,
+        life=life,
+        drag_area=drag_area,
+        drag_coefficient=drag_coefficient,
+        drag=drag,
+        specific_impulse=_first(given.specific_impulse, sizing.specific_impulse),
         payload_power=payload.power,
-        propulsion_power=propulsion_power,
-        power_system=sized_power,
-        violations=violations,
     )
 
 
@@ -550,32 +523,175 @@ def _get_base_mass(
     return payload_mass / sizing.payload_mass_fraction, True
 
 
-def _size_propellant(
+def _check_orbit(orbit: AllOrbits, propulsion: bool) -> float:
+    """
+    Checks that sizing models an orbit (see `size_spacecraft`), and gets its
+    perigee altitude (meters above the mean radius).
+    """
+    eccentricity = orbit.get_eccentricity()
+    perigee = orbit.get_semimajor_axis() * (1 - eccentricity) - EARTH_MEAN_RADIUS
+    if perigee < MIN_DENSITY_ALTITUDE:
+        raise OrbitError(
+            f"the perigee ({perigee / 1e3:.4g} km) is below "
+            + f"{MIN_DENSITY_ALTITUDE / 1e3:.4g} km, where an orbit reenters"
+        )
+    if propulsion and eccentricity > MAX_ECCENTRICITY:
+        raise OrbitError(
+            "the velocity budgets of propulsion are of near-circular orbits "
+            + f"(eccentricity at most {MAX_ECCENTRICITY}), not {eccentricity:.4f}"
+        )
+    return float(perigee)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Power:
+    """
+    The power of a spacecraft (see `size_spacecraft`).
+    """
+
+    power: float | None
+    """The whole power (watts), given or sized, if either."""
+    propulsion: float | None
+    """The power (watts) of its electric thrusters, if any."""
+    use: float
+    """The power (watts) its payload and thrusters use, of those given."""
+    system: SizedPowerSystem | None
+    """Its arrays and battery, if sized."""
+    drag: float
+    """The drag area times its coefficient (square meters) of its body and
+    arrays."""
+
+
+def _size_power(
+    values: _Values, sizing: SpacecraftSizing, orbit: AllOrbits, start: datetime
+) -> _Power:
+    """
+    Sizes the power of a spacecraft: of its electric thrusters, at the
+    largest drag over its life, and its arrays and battery, whose drag adds
+    to its body's.
+    """
+    # the power (watts) of the thrusters per drag area (times its coefficient)
+    per_drag = None
+    if values.specific_impulse is not None and sizing.thruster_efficiency is not None:
+        per_drag = (
+            compute_drag_acceleration(
+                orbit.get_semimajor_axis() - EARTH_MEAN_RADIUS,
+                orbit.get_inclination(),
+                1.0,
+                duration=values.life,
+                activity=sizing.activity,
+                start=start,
+            )
+            * STANDARD_GRAVITY
+            * values.specific_impulse
+            / (2 * sizing.thruster_efficiency)
+        )
+    drag, system = values.drag, None
+    if sizing.power_system is not None:
+        # a given power is the load; a sized one grows with the arrays' drag
+        load, growth = values.power, 0.0
+        if values.bus_power is not None:
+            growth = per_drag or 0.0
+            load = values.bus_power + growth * drag
+        system = _size_power_system(
+            sizing.power_system, orbit, values.life, start, load, growth
+        )
+        drag += sizing.power_system.drag_coefficient * system.array_area
+    propulsion = None if per_drag is None else per_drag * drag
+    power = values.power
+    if values.bus_power is not None:
+        power = values.bus_power + (propulsion or 0.0)
+    use = (values.payload_power or 0.0) + (propulsion or 0.0)
+    return _Power(power=power, propulsion=propulsion, use=use, system=system, drag=drag)
+
+
+def _get_horizon(life: float, rule: DisposalRule | None) -> float:
+    """
+    Gets the horizon (years) of the lifetime of an orbit: beyond the
+    disposal limit, so that an infinite lifetime exceeds it.
+    """
+    return (
+        LIFETIME_HORIZON
+        if rule is None
+        else max(LIFETIME_HORIZON, life + 2 * rule.limit)
+    )
+
+
+def _get_lifetime(
     orbit: AllOrbits,
-    fixed_mass: float,
-    drag: float,
+    ballistic_coefficient: float,
     life: float,
-    start: datetime,
-    specific_impulse: float,
     sizing: SpacecraftSizing,
-    tank_fraction: float,
-) -> tuple[float, DeltaVBudget, float]:
+    start: datetime,
+) -> float:
     """
-    Sizes the dry mass of a spacecraft, with tanks of a fraction of its
-    propellant, and the velocity budget and propellant of its drag area
-    (times its coefficient). For a budget, the propellant is linear in the
-    dry mass (see `_split_budget`: the drag's impulse is the same at any dry
-    mass, and the rest scales with it), so the dry mass with its tanks is
-    exact; the budget changes with the dry mass only by its disposal (by the
-    ballistic coefficient), over which it iterates.
+    Gets the lifetime (years) of the orbit of a spacecraft without
+    propulsion, from the start of its life.
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    activity = sizing.activity
+    return _compute_lifetime(
+        float(orbit.get_semimajor_axis()),
+        float(orbit.get_eccentricity()),
+        float(orbit.get_inclination()),
+        float(ballistic_coefficient),
+        activity,
+        start if isinstance(activity, SolarCycle) else None,
+        _get_horizon(life, sizing.disposal),
+    )
+
+
+def _get_decay_violations(
+    lifetime: float, life: float, rule: DisposalRule | None, perigee: float
+) -> dict[str, float]:
+    """
+    Gets the violations of a spacecraft without propulsion: an orbit that
+    decays within its life, or outlasts its disposal rule's limit (see
+    `SizedSpacecraft.violations`).
+    """
+    violations = {}
+    if lifetime < life:
+        violations["decay"] = (life - lifetime) / life
+    if rule is not None and perigee <= rule.region_altitude:
+        if rule.perigee_altitude is not None:
+            # a controlled reentry needs propulsion
+            violations["disposal"] = 1.0
+        elif lifetime - life > rule.limit:
+            remaining = min(lifetime, _get_horizon(life, rule)) - life
+            violations["disposal"] = (remaining - rule.limit) / rule.limit
+    return violations
+
+
+def _size_mass(
+    values: _Values,
+    sizing: SpacecraftSizing,
+    power: _Power,
+    orbit: AllOrbits,
+    start: datetime,
+) -> tuple[float, DeltaVBudget | None, float]:
+    """
+    Sizes the dry mass of a spacecraft, and the velocity budget and
+    propellant of its propulsion, if any. A sized dry mass adds the arrays
+    and battery, the thrusters, and tanks of a fraction of the propellant.
+    For a budget, the propellant is linear in the dry mass (see
+    `_split_budget`: the drag's impulse is the same at any dry mass, and the
+    rest scales with it), so the dry mass with its tanks is exact; the budget
+    changes with the dry mass only by its disposal (by the ballistic
+    coefficient), over which it iterates.
+    """
+    fixed_mass, tank_fraction = values.mass, 0.0
+    if values.sized_mass:
+        fixed_mass += 0.0 if power.system is None else power.system.mass
+        fixed_mass += sizing.thruster_specific_mass * (power.propulsion or 0.0)
+        tank_fraction = sizing.tank_fraction
+    specific_impulse = values.specific_impulse
+    if specific_impulse is None:
+        return fixed_mass, None, 0.0
     dry_mass = fixed_mass
     for _ in range(_MAX_MASS_ITERATIONS):
         budget = compute_delta_v_budget(
             orbit,
-            dry_mass / drag,
-            life,
+            dry_mass / power.drag,
+            values.life,
             activity=sizing.activity,
             start=start,
             disposal=sizing.disposal,
