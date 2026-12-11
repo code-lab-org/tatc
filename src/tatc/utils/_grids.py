@@ -245,6 +245,16 @@ class FieldGrid:
             return (len(self.latitude), len(self.longitude))
         return self.latitude.shape
 
+    @property
+    def goes_around(self) -> bool:
+        """bool: Whether a regular grid goes around the globe in longitude:
+        its longitudes, as many as there are, at their median spacing, span
+        360 degrees (a single longitude does not)."""
+        if self.kind != "regular" or len(self.longitude) < 2:
+            return False
+        step = np.median(np.diff(np.sort(np.asarray(self.longitude, dtype=float))))
+        return bool(len(self.longitude) * step >= 360 - 1e-6)
+
     def cells(self) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
         """Gets the latitudes and longitudes of every cell, flattened in the
         order of the horizontal dimensions."""

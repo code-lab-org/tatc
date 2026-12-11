@@ -479,11 +479,12 @@ def summarize_lineage_observations(
     counts = features.groupby("lineage").size().rename("features")
     seen = observations[["feature", "time"] + by].copy()
     seen["time"] = pd.to_datetime(seen["time"], utc=True)
-    member = features.loc[seen["feature"]]
-    seen["lineage"] = member["lineage"].to_numpy()
-    seen["feature_time"] = pd.to_datetime(member["time"], utc=True).to_numpy()
-    seen["age"] = member["age"].to_numpy()
-    seen["relative_age"] = member["relative_age"].to_numpy()
+    # the lineage, time, and ages of each observation's feature
+    member = features.loc[seen["feature"], ["lineage", "time", "age", "relative_age"]]
+    seen = seen.join(
+        member.rename(columns={"time": "feature_time"}).set_axis(seen.index)
+    )
+    seen["feature_time"] = pd.to_datetime(seen["feature_time"], utc=True)
     keys = ["lineage"] + by
     first = (
         seen.sort_values(["feature_time", "time"], kind="stable")
@@ -504,9 +505,8 @@ def summarize_lineage_observations(
         observed.reindex(index).fillna(0).astype(int).to_numpy()
     )
     summary["observed_fraction"] = summary["observed_features"] / summary["features"]
-    summary["first_time"] = first["time"].reindex(index).to_numpy()
-    summary["first_age"] = first["age"].reindex(index).to_numpy()
-    summary["first_relative_age"] = first["relative_age"].reindex(index).to_numpy()
+    for column in ("time", "age", "relative_age"):
+        summary[f"first_{column}"] = first[column].reindex(index).to_numpy()
     for column in ("censored_start", "censored_end"):
         if column in features:
             censored = features.groupby("lineage")[column].any()

@@ -164,44 +164,36 @@ def _prepare_labels(
 
 
 def _get_frame_pairs(
-    times: pd.DatetimeIndex, max_gap: pd.Timedelta, warn_gaps: bool = True
+    times: pd.DatetimeIndex,
+    features: pd.DataFrame,
+    max_gap: timedelta | None,
+    warn_gaps: bool = True,
 ) -> list[tuple[int, int]]:
     """
     Gets the pairs of consecutive frames (positions, in the order of their
-    times) to link: those at most `max_gap` apart. Warns of the gaps.
+    times) to link: those at most `max_gap` apart, or without it, the
+    features' median duration (from `start` to `end`), or else the median
+    step between the frames' times. Warns of the gaps.
     """
-    order = np.argsort(times.as_unit("ns").asi8, kind="stable")
-    pairs, gaps = [], []
-    for first, second in zip(order[:-1], order[1:]):
-        if times[second] - times[first] <= max_gap:
-            pairs.append((int(first), int(second)))
-        else:
-            gaps.append((times[first], times[second]))
-    if gaps and warn_gaps:
-        warn(
-            f"{len(gaps)} gaps longer than {max_gap} between frames are not "
-            + f"linked, e.g. from {gaps[0][0]} to {gaps[0][1]}"
-        )
-    return pairs
-
-
-def _get_max_gap(
-    features: pd.DataFrame, max_gap: timedelta | None, times: pd.DatetimeIndex
-) -> pd.Timedelta:
-    """
-    Gets the longest time between frames to link: given, or the features'
-    median duration (from `start` to `end`), or else the median step between
-    the frames' times.
-    """
+    nanoseconds = times.as_unit("ns").asi8
+    order = np.argsort(nanoseconds, kind="stable")
+    steps = np.diff(nanoseconds[order])
     if max_gap is not None:
-        return pd.Timedelta(max_gap)
-    if "start" in features and "end" in features and len(features):
-        return pd.Timedelta(
-            np.median((features["end"] - features["start"]).dt.total_seconds()),
-            unit="s",
+        limit = pd.Timedelta(max_gap)
+    elif "start" in features and "end" in features and len(features):
+        duration = (features["end"] - features["start"]).dt.total_seconds()
+        limit = pd.Timedelta(np.median(duration), unit="s")
+    else:
+        distinct = steps[steps > 0]
+        limit = pd.Timedelta(int(np.median(distinct)) if len(distinct) else 0)
+    near = steps <= limit.value
+    if warn_gaps and not near.all():
+        gap = np.flatnonzero(~near)[0]
+        warn(
+            f"{int((~near).sum())} gaps longer than {limit} between frames are "
+            + f"not linked, e.g. from {times[order[gap]]} to {times[order[gap + 1]]}"
         )
-    steps = np.diff(np.unique(times.as_unit("ns").asi8))
-    return pd.Timedelta(int(np.median(steps)) if len(steps) else 0, unit="ns")
+    return [(int(f), int(s)) for f, s in zip(order[:-1][near], order[1:][near])]
 
 
 def _get_overlaps(
@@ -497,9 +489,7 @@ def link_features(
     ordered, grid, times = _prepare_labels(labels, dimensions)
     areas = grid.cell_areas(labels)
     selected = []
-    for first, second in _get_frame_pairs(
-        times, _get_max_gap(features, max_gap, times)
-    ):
+    for first, second in _get_frame_pairs(times, features, max_gap):
         pairs = _get_overlaps(
             np.asarray(ordered[first].to_numpy(), dtype=np.int64).ravel(),
             np.asarray(ordered[second].to_numpy(), dtype=np.int64).ravel(),
@@ -743,9 +733,7 @@ def link_features_by_distance(
     # the motion of each feature (by position) that continued: none, by default
     axes, rates = np.zeros((len(features), 3)), np.zeros(len(features))
     parents, children = [np.array([], dtype=int)], [np.array([], dtype=int)]
-    for first, second in _get_frame_pairs(
-        frame_times, _get_max_gap(features, max_gap, frame_times)
-    ):
+    for first, second in _get_frame_pairs(frame_times, features, max_gap):
         p = frames.get(frame_times[first], np.array([], dtype=int))
         c = frames.get(frame_times[second], np.array([], dtype=int))
         if len(p) == 0 or len(c) == 0:
@@ -798,8 +786,7 @@ def _get_boundary_cells(grid: FieldGrid) -> np.ndarray:
     for row in sorted({int(np.argmin(latitude)), int(np.argmax(latitude))}):
         if abs(latitude[row]) + lat_step / 2 < 90 - 1e-6:
             edge[row, :] = True
-    lon_step = np.median(np.diff(np.sort(longitude))) if len(longitude) > 1 else 0
-    if len(longitude) * lon_step < 360 - 1e-6:
+    if not grid.goes_around:
         edge[:, [int(np.argmin(longitude)), int(np.argmax(longitude))]] = True
     return edge
 
@@ -856,9 +843,7 @@ def add_censoring(
         touching = pd.MultiIndex.from_arrays(
             [frame_times[frame], edge[frame, cell].astype(int)]
         ).unique()
-    pairs = _get_frame_pairs(
-        frame_times, _get_max_gap(features, max_gap, frame_times), warn_gaps=False
-    )
+    pairs = _get_frame_pairs(frame_times, features, max_gap, warn_gaps=False)
     result = features.copy()
     result["no_previous_frame"] = ~times.isin(frame_times[[s for _, s in pairs]])
     result["no_next_frame"] = ~times.isin(frame_times[[f for f, _ in pairs]])

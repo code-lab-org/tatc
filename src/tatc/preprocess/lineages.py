@@ -44,7 +44,7 @@ from .tracking import (
     link_features,
 )
 
-_SPLITS = (TransitionType.SPLIT.value, TransitionType.SPLIT_MERGED.value)
+_SPLITS = (TransitionType.SPLIT, TransitionType.SPLIT_MERGED)
 """The types of the links of a parent that splits."""
 
 _SHORT_BRANCH_KEEP = 30
@@ -56,36 +56,25 @@ of children mirrored about their parent) are ordered by longitude and
 latitude, however the last bit of their distances rounds."""
 
 
-def _leading_number(name: Any) -> float:
-    """Gets the leading number of a lineage's name, for tie-breaks."""
-    digits = ""
-    for character in str(name).strip():
-        if not character.isdigit():
-            break
-        digits += character
-    return float(digits) if digits else float("inf")
-
-
-# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
+# pylint: disable-next=too-many-locals
 def _name_lineages(
     order: list,
-    time: dict,
-    lon: dict,
-    lat: dict,
+    places: dict,
     parents: dict,
     children: dict,
     max_branch_length: int | None,
 ) -> tuple[dict, dict]:
     """
-    Assigns the lineage and branch of each feature, in the order given (by
-    time). See `assign_lineages`.
+    Assigns the lineage (a number) and branch of each feature, in the order
+    given (by time), from its parents (each with whether it splits) and
+    their children. Lineages are numbered in the order they start, so that
+    of several, the one that started first (of ties, the lowest number) is
+    the lowest. See `assign_lineages`.
     """
-    branch: dict = {}
     lineage: dict = {}
-    lineage_start: dict = {}
+    branch: dict = {}
     shortened: dict = {}
-    suffixes: dict = {}
-    counter = 0
+    letters: dict = {}
 
     def fit(name: str) -> str:
         if max_branch_length is None or len(name) <= max_branch_length:
@@ -97,72 +86,44 @@ def _name_lineages(
     def nearest_first(origin, others: list) -> list:
         # by distance from the origin (ties within the tolerance by longitude,
         # then latitude; unknown distances last)
-        distance = great_circle_distances(
-            lon[origin], lat[origin], [lon[k] for k in others], [lat[k] for k in others]
-        )
+        lon, lat = np.array([places[k] for k in others], dtype=float).reshape(-1, 2).T
+        distance = great_circle_distances(*places[origin], lon, lat)
         distance = np.where(np.isnan(distance), np.inf, distance)
         tie, first, keys = 0, None, {}
         for i in np.argsort(distance, kind="stable"):
             if first is None or distance[i] - first > _DISTANCE_TOLERANCE:
                 tie, first = tie + 1, distance[i]
-            keys[i] = (tie, lon[others[i]], lat[others[i]])
+            keys[i] = (tie, lon[i], lat[i])
         return [others[i] for i in sorted(keys, key=keys.get)]
 
-    def suffix(parent, child) -> str:
-        # children by distance from the parent
-        if parent not in suffixes:
-            kids = nearest_first(parent, children.get(parent, []))
-            position: dict = {}
-            for i, kid in enumerate(kids):
-                position.setdefault(kid, i)
-            suffixes[parent] = position
-        i = suffixes[parent].get(child)
-        if i is None:
-            return "A"
+    def letter(parent, child) -> str:
+        # the child's letter, by its distance from the parent
+        if parent not in letters:
+            kids = nearest_first(parent, children[parent])
+            letters[parent] = {kid: i for i, kid in reversed(list(enumerate(kids)))}
+        i = letters[parent][child]
         return chr(65 + i) if i < 26 else f"_{i + 1}"
 
-    def oldest(info: list) -> Any:
-        # the lineage of the parents that started first (then the lowest number)
-        start: dict = {}
-        for p in info:
-            s = lineage_start.get(p["lineage"], time[p["id"]])
-            if p["lineage"] not in start or s < start[p["lineage"]]:
-                start[p["lineage"]] = s
-        return min(start, key=lambda r: (start[r], _leading_number(r)))
-
+    count = 0
     for node in order:
-        info = [
-            {"id": p, "branch": branch[p], "lineage": lineage[p], "type": t}
-            for p, t in sorted(parents.get(node, []), key=lambda x: str(x[0]))
-            if p in branch
-        ]
-        if not info:
-            counter += 1
-            branch[node] = lineage[node] = str(counter)
-            lineage_start[str(counter)] = time[node]
+        known = sorted(
+            ((p, splits) for p, splits in parents.get(node, []) if p in branch),
+            key=lambda pair: str(pair[0]),
+        )
+        if not known:
+            count += 1
+            lineage[node], branch[node] = count, str(count)
             continue
-        split = [p for p in info if p["type"] in _SPLITS]
-        if (
-            len(info) == 1
-            and not split
-            and info[0]["type"] != TransitionType.MERGED.value
-        ):
-            branch[node], lineage[node] = info[0]["branch"], info[0]["lineage"]
-        elif len(info) == 1 and split:
-            branch[node] = fit(info[0]["branch"] + suffix(info[0]["id"], node))
-            lineage[node] = info[0]["lineage"]
-        elif not split:
-            branch[node] = fit("-".join(sorted({p["branch"] for p in info})))
-            lineage[node] = oldest(info)
-        else:
-            chosen = oldest(info)
-            candidates = [p for p in split if p["lineage"] == chosen] or split
-            nearest = nearest_first(node, [p["id"] for p in candidates])[0]
-            best = next(p for p in candidates if p["id"] == nearest)
-            name = best["branch"] + suffix(best["id"], node)
-            others = sorted({p["branch"] for p in info if p["id"] != best["id"]})
-            branch[node] = fit("-".join([name] + others) if others else name)
-            lineage[node] = chosen
+        lineage[node] = min(lineage[p] for p, _ in known)
+        split = [p for p, splits in known if splits]
+        if not split:
+            branch[node] = fit("-".join(sorted({branch[p] for p, _ in known})))
+            continue
+        # the nearest split parent of the lineage (or of any), with its letter
+        candidates = [p for p in split if lineage[p] == lineage[node]] or split
+        best = nearest_first(node, candidates)[0]
+        others = sorted({branch[p] for p, _ in known if p != best})
+        branch[node] = fit("-".join([branch[best] + letter(best, node)] + others))
     return lineage, branch
 
 
@@ -249,16 +210,11 @@ def assign_lineages(
     parents: dict = defaultdict(list)
     children: dict = defaultdict(list)
     for parent, child, kind in zip(links["parent"], links["child"], links["type"]):
-        parents[child].append((parent, TransitionType(kind).value))
+        parents[child].append((parent, TransitionType(kind) in _SPLITS))
         children[parent].append(child)
+    places = zip(features["lon"].astype(float), features["lat"].astype(float))
     lineage, branch = _name_lineages(
-        order,
-        dict(zip(features.index, times)),
-        dict(zip(features.index, features["lon"].astype(float))),
-        dict(zip(features.index, features["lat"].astype(float))),
-        parents,
-        children,
-        max_branch_length,
+        order, dict(zip(features.index, places)), parents, children, max_branch_length
     )
     result = features.copy()
     result["lineage"] = pd.Series(lineage).reindex(features.index).astype(int)
