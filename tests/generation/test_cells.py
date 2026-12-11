@@ -5,13 +5,78 @@ Unit tests for the cell generation functions.
 
 import unittest
 
-from shapely.geometry import Polygon
+import numpy as np
+from shapely.geometry import Polygon, box
 
+from tatc.constants import EARTH_MEAN_RADIUS
 from tatc.generation import (
+    generate_cells_equal_area,
     generate_cells_uniform_angular_spacing,
     generate_cells_uniform_spacing,
 )
 from tatc.utils import hash_geometry
+
+
+def _spherical_areas(cells):
+    """
+    Gets the areas (square meters) of cells bounded by longitude and
+    latitude on a sphere of Earth's mean radius.
+    """
+    bounds = cells.geometry.bounds
+    return (
+        np.radians(bounds.maxx - bounds.minx)
+        * (np.sin(np.radians(bounds.maxy)) - np.sin(np.radians(bounds.miny)))
+        * EARTH_MEAN_RADIUS**2
+    ).to_numpy()
+
+
+class TestEqualAreaCells(unittest.TestCase):
+    """
+    Unit tests for the equal-area cell generator.
+    """
+
+    def test_cells_cover_the_sphere_with_about_equal_areas(self):
+        """
+        Test that the cells tile the sphere, each with an area near the
+        square of the distance, and equal areas within each band.
+        """
+        distance = 500e3
+        cells = generate_cells_equal_area(distance)
+        areas = _spherical_areas(cells)
+        self.assertAlmostEqual(areas.sum() / (4 * np.pi * EARTH_MEAN_RADIUS**2), 1)
+        np.testing.assert_allclose(areas / distance**2, 1, atol=0.05)
+        bands = cells.geometry.bounds.miny.round(9)
+        for south in bands.unique():
+            in_band = areas[(bands == south).to_numpy()]
+            np.testing.assert_allclose(in_band, in_band[0])
+        self.assertEqual(
+            list(cells.cell_id), [hash_geometry(g) for g in cells.geometry]
+        )
+        self.assertTrue(cells.cell_id.is_unique)
+
+    def test_mask_clips_cells(self):
+        """
+        Test that a mask leaves out the cells outside it and clips those
+        across its edges, keeping its area.
+        """
+        mask = box(-180, -85, 180, 85)
+        cells = generate_cells_equal_area(500e3, mask=mask)
+        bounds = cells.geometry.bounds
+        self.assertAlmostEqual(bounds.miny.min(), -85)
+        self.assertAlmostEqual(bounds.maxy.max(), 85)
+        self.assertAlmostEqual(
+            _spherical_areas(cells).sum()
+            / (4 * np.pi * EARTH_MEAN_RADIUS**2 * np.sin(np.radians(85))),
+            1,
+        )
+        self.assertTrue(cells.geometry.has_z.all())
+
+    def test_invalid_distance_raises(self):
+        """
+        Test that a distance that is not positive raises a ValueError.
+        """
+        with self.assertRaises(ValueError):
+            generate_cells_equal_area(0)
 
 
 class TestCellGenerators(unittest.TestCase):
