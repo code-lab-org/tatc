@@ -400,12 +400,13 @@ Trade Studies
      - Crisp et al. (2021): optical and SAR satellites from 150 to 800 km with electric propulsion (Tables 4 and 6,
        Figs. 4 to 6, digitized from the paper's vector paths)
      - The paper's drag is TAT-C's thermosphere at high solar activity (within 0.65% at an index of 0.9, with the drag
-       areas of its body and arrays), and Maxwell's flat-plate coefficients give it within 6%; its propellant is eq.
-       (9)'s, which the rocket equation overstated by 10% at 330 km; calibrated at 800 km, TAT-C's sizing of thrusters,
-       solar arrays, and batteries reproduces VHR-2's and SAR-2's masses (within 2% above 450 km and 2.4% rms) and least-mass
-       altitudes within 15 km (315 vs. 330 and 355 vs. 370 km), and VHR-2's propulsion power within 3%; the cases with
-       current materials (VHR-1 and SAR-1) are reproduced only above 500 to 600 km, and need 2.2 to 4 times the drag of
-       Maxwell's model relative to those with novel materials
+       areas of its body and arrays), and ADBSat's Maxwell coefficients of its front and arrays exceed it by 3 to 26%;
+       its propellant is eq. (9)'s, which the rocket equation overstated by 10% at 330 km; calibrated at 800 km, TAT-C's
+       sizing of thrusters, solar arrays, and batteries reproduces VHR-2's and SAR-2's masses (within 2.4% above 450 km
+       and 2.4% rms), least-mass altitudes within 15 km (320 vs. 330 and 355 vs. 370 km), VHR-2's lowest altitude (163
+       vs. 160 km), and its propulsion power within 2%; with a fitted factor of the drag, VHR-2 (1.25), SAR-1 (1.23),
+       and VHR-1 (4.10) are reproduced within 1.1 to 4% rms, but VHR-1's factor is 3.3 times VHR-2's, which no
+       accommodation gives for one geometry
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
 
 Modeling Guidance
@@ -527,8 +528,9 @@ Not Modeled
   of a communications satellite is not modeled (beyond frequency reuse).
 * Drag coefficients from geometry: `size_spacecraft` takes drag coefficients
   as given, so the drag of very low orbits depends on a study's own
-  coefficients (flat-plate coefficients of free-molecular flow reproduce one
-  published design within 6%, but not another of current materials).
+  coefficients (flat-plate coefficients of free-molecular flow reproduce
+  published designs within a drag factor of 1.25, but not an optical design
+  of current materials, which needs 4.1).
 * Daily cycles of sampled fields: sampling errors model a stationary field, so
   sun-synchronous sampling of a field with a strong daily cycle has errors up
   to 25% larger than predicted, and a small bias (2 to 3% for IMERG
