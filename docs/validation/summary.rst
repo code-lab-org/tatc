@@ -394,6 +394,20 @@ Trade Studies
        Capella's data within 2.8% and its gaps 17 to 23% longer, better than with operators of real variables or a
        `Repeat` of distinct stations
        (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
+   * - Altitude sizing of very low orbits (`compute_atmospheric_density`, `compute_drag_acceleration`,
+       `size_spacecraft`, `compute_budget_propellant_mass`, `PowerSystem`, `compute_longest_eclipse_fraction`,
+       `InstrumentPerformance`)
+     - Crisp et al. (2021): optical and SAR satellites from 150 to 800 km with electric propulsion (Tables 4 and 6,
+       Figs. 4 to 6, digitized from the paper's vector paths)
+     - The paper's drag is TAT-C's thermosphere at high solar activity (within 0.65% at an index of 0.9, with the drag
+       areas of its body and arrays), and ADBSat's Maxwell coefficients of its front and arrays exceed it by 3 to 26%;
+       its propellant is eq. (9)'s, which the rocket equation overstated by 10% at 330 km; calibrated at 800 km, TAT-C's
+       sizing of thrusters, solar arrays, and batteries reproduces VHR-2's and SAR-2's masses (within 2.4% above 450 km
+       and 2.4% rms), least-mass altitudes within 15 km (320 vs. 330 and 355 vs. 370 km), VHR-2's lowest altitude (163
+       vs. 160 km), and its propulsion power within 2%; with a fitted factor of the drag, VHR-2 (1.25), SAR-1 (1.23),
+       and VHR-1 (4.10) are reproduced within 1.1 to 4% rms, but VHR-1's factor is 3.3 times VHR-2's, which no
+       accommodation gives for one geometry
+       (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
 
 Modeling Guidance
 =================
@@ -486,6 +500,13 @@ numerical error in TAT-C:
 * **Navigation constellations.** Model the operational satellites (those with
   healthy broadcast ephemerides); public TLE groups include others, which make
   DOP 4 to 16% optimistic.
+* **Drag compensation.** Size the propellant and power of drag compensation at
+  high solar activity (`SpacecraftSizing(activity="high")`), the conservative
+  density of conceptual design, which is 2.7 times TAT-C's default moderate
+  density at 330 km. Below about 300 km, the electric thrusters of the
+  published optical design use more power than its 400 W payload, so size
+  their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
+  arrays' drag) rather than a power fraction of the payload's alone.
 
 Not Modeled
 ===========
@@ -505,6 +526,11 @@ Not Modeled
   capability phases of a mission are not summarized over the scenarios of an
   uncertain process (only its cash flows), and interference between the beams
   of a communications satellite is not modeled (beyond frequency reuse).
+* Drag coefficients from geometry: `size_spacecraft` takes drag coefficients
+  as given, so the drag of very low orbits depends on a study's own
+  coefficients (flat-plate coefficients of free-molecular flow reproduce
+  published designs within a drag factor of 1.25, but not an optical design
+  of current materials, which needs 4.1).
 * Daily cycles of sampled fields: sampling errors model a stationary field, so
   sun-synchronous sampling of a field with a strong daily cycle has errors up
   to 25% larger than predicted, and a small bias (2 to 3% for IMERG
@@ -545,4 +571,9 @@ or added before the results above, including:
   ground stations built at the decisions of stages,
   which the trade studies of
   `ValidateStagedDeploymentMLSD` and `ValidateRiskDominanceFSS` had written
-  themselves.
+  themselves;
+* the propellant of drag compensation, an impulse over the exhaust velocity
+  rather than the rocket equation (which overstated it by 10% at 330 km and
+  40% at 200 km), the power of electric thrusters at the largest drag of a
+  life, and solar arrays, batteries, and propulsion hardware sized with them,
+  which `ValidateAltitudeSizingVLEO` found missing.

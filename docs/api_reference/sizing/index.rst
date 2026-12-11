@@ -6,7 +6,9 @@ Sizing functions estimate what a spacecraft needs to keep its orbit for its
 life: the velocity to raise its orbit from a launch's injection, to hold it
 against drag, and to dispose of it, and the propellant these take; and size
 spacecraft from their payloads by assumptions a study states, checking that
-their orbits last their lives and meet their disposal rules. The drag
+their orbits last their lives and meet their disposal rules, with the
+power of electric thrusters and the solar arrays and batteries that give
+it. The drag
 of the thermosphere and the decay of orbits are utility functions (see
 :func:`tatc.utils.compute_atmospheric_density` and
 :func:`tatc.utils.compute_orbit_lifetime`).
@@ -24,6 +26,25 @@ Spacecraft
 .. autodata:: tatc.sizing.spacecraft.LIFETIME_HORIZON
 
 .. autoexception:: tatc.sizing.OrbitError
+
+Power Systems
+-------------
+
+.. autofunction:: tatc.sizing.size_power_system
+
+.. autopydantic_model:: tatc.sizing.PowerSystem
+   :members: get_eclipse_fraction, get_array_power, get_area_per_power
+
+.. autopydantic_model:: tatc.sizing.SizedPowerSystem
+   :members: mass
+
+.. autofunction:: tatc.sizing.compute_eclipse_fraction
+
+.. autofunction:: tatc.sizing.compute_longest_eclipse_fraction
+
+.. autodata:: tatc.sizing.power.SOLAR_IRRADIANCE
+
+.. autodata:: tatc.sizing.power.FLOW_ALIGNED_ORIENTATION
 
 Velocity Budgets
 ----------------
@@ -44,3 +65,5 @@ Propellant
 ----------
 
 .. autofunction:: tatc.sizing.compute_propellant_mass
+
+.. autofunction:: tatc.sizing.compute_budget_propellant_mass

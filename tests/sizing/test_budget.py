@@ -15,6 +15,7 @@ from tatc.schemas import CircularOrbit, KeplerianOrbit
 from tatc.sizing import (
     DeltaVBudget,
     DisposalRule,
+    compute_budget_propellant_mass,
     compute_delta_v_budget,
     compute_disposal_delta_v,
     compute_propellant_mass,
@@ -51,6 +52,84 @@ class TestPropellant(unittest.TestCase):
             compute_propellant_mass(150, 10, 0)
         with self.assertRaises(ValueError):
             compute_propellant_mass(-1, 10, 220)
+
+    def test_drag_impulse(self):
+        """
+        Tests that the propellant of holding an orbit against drag is the
+        impulse of the drag (the dry mass times the drag's velocity) over the
+        exhaust velocity, which the rocket equation of the same velocity
+        overstates by (exp(x) - 1) / x.
+        """
+        exhaust = 4000 * STANDARD_GRAVITY
+        budget = DeltaVBudget(drag=7140.6)
+        propellant = compute_budget_propellant_mass(250, budget, 4000)
+        self.assertAlmostEqual(propellant, 250 * 7140.6 / exhaust)
+        x = propellant / 250
+        self.assertAlmostEqual(
+            compute_propellant_mass(250, budget.total, 4000) / propellant,
+            math.expm1(x) / x,
+        )
+        # drag far beyond the exhaust velocity takes a finite impulse
+        self.assertTrue(
+            math.isfinite(
+                compute_budget_propellant_mass(250, DeltaVBudget(drag=2e6), 220)
+            )
+        )
+
+    def test_budget_order(self):
+        """
+        Tests that disposal takes propellant from the dry mass, and raising
+        and other maneuvers with the propellant of drag and disposal aboard.
+        """
+        self.assertAlmostEqual(
+            compute_budget_propellant_mass(160, DeltaVBudget(disposal=50), 220),
+            compute_propellant_mass(160, 50, 220),
+        )
+        self.assertAlmostEqual(
+            compute_budget_propellant_mass(160, DeltaVBudget(raising=80), 220),
+            compute_propellant_mass(160, 80, 220),
+        )
+        budget = DeltaVBudget(raising=80, drag=100, disposal=50, other=10)
+        before_disposal = 160 + compute_propellant_mass(160, 50, 220)
+        before_drag = before_disposal + 160 * 100 / (220 * STANDARD_GRAVITY)
+        start = before_drag + compute_propellant_mass(before_drag, 90, 220)
+        self.assertAlmostEqual(
+            compute_budget_propellant_mass(160, budget, 220), start - 160
+        )
+
+    def test_budget_margin(self):
+        """
+        Tests that the margin scales each part of a budget, and is a maneuver
+        at the start of a budget of no other velocity.
+        """
+        parts = {"raising": 80, "drag": 100, "disposal": 50, "other": 10}
+        margined = DeltaVBudget(**parts, margin=0.1 * sum(parts.values()))
+        scaled = DeltaVBudget(**{k: 1.1 * v for k, v in parts.items()})
+        self.assertAlmostEqual(
+            compute_budget_propellant_mass(160, margined, 220),
+            compute_budget_propellant_mass(160, scaled, 220),
+        )
+        self.assertAlmostEqual(
+            compute_budget_propellant_mass(160, DeltaVBudget(margin=20), 220),
+            compute_propellant_mass(160, 20, 220),
+        )
+
+    def test_budget_limits(self):
+        """
+        Tests the propellant of budgets that no finite mass gives, of no dry
+        mass, and of invalid values.
+        """
+        for budget in (DeltaVBudget(raising=2e6), DeltaVBudget(disposal=2e6)):
+            self.assertEqual(compute_budget_propellant_mass(150, budget, 220), math.inf)
+        self.assertEqual(
+            compute_budget_propellant_mass(0, DeltaVBudget(raising=2e6, drag=10), 220),
+            0,
+        )
+        self.assertEqual(compute_budget_propellant_mass(150, DeltaVBudget(), 220), 0)
+        with self.assertRaises(ValueError):
+            compute_budget_propellant_mass(-1, DeltaVBudget(drag=10), 220)
+        with self.assertRaises(ValueError):
+            compute_budget_propellant_mass(150, DeltaVBudget(drag=10), 0)
 
     def test_hohmann_transfer(self):
         """

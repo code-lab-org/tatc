@@ -1,0 +1,4129 @@
+figure,case,subsystem,quantity,altitude,value
+4,VHR-1,total,mass,270.0,3122.75
+4,VHR-1,total,mass,275.0,2564.98
+4,VHR-1,total,mass,280.0,2050.16
+4,VHR-1,total,mass,285.0,1800.30
+4,VHR-1,total,mass,290.0,1562.80
+4,VHR-1,total,mass,295.0,1412.34
+4,VHR-1,total,mass,300.0,1265.91
+4,VHR-1,total,mass,305.0,1149.90
+4,VHR-1,total,mass,310.0,1036.48
+4,VHR-1,total,mass,315.0,972.70
+4,VHR-1,total,mass,320.0,910.88
+4,VHR-1,total,mass,325.0,864.01
+4,VHR-1,total,mass,330.0,817.80
+4,VHR-1,total,mass,335.0,782.14
+4,VHR-1,total,mass,340.0,746.91
+4,VHR-1,total,mass,345.0,719.84
+4,VHR-1,total,mass,350.0,693.03
+4,VHR-1,total,mass,355.0,672.29
+4,VHR-1,total,mass,360.0,651.71
+4,VHR-1,total,mass,365.0,636.10
+4,VHR-1,total,mass,370.0,620.59
+4,VHR-1,total,mass,375.0,608.69
+4,VHR-1,total,mass,380.0,596.85
+4,VHR-1,total,mass,385.0,588.35
+4,VHR-1,total,mass,390.0,579.89
+4,VHR-1,total,mass,395.0,574.26
+4,VHR-1,total,mass,400.0,568.66
+4,VHR-1,total,mass,405.0,565.80
+4,VHR-1,total,mass,410.0,562.95
+4,VHR-1,total,mass,415.0,561.93
+4,VHR-1,total,mass,420.0,560.91
+4,VHR-1,total,mass,425.0,561.43
+4,VHR-1,total,mass,430.0,561.96
+4,VHR-1,total,mass,435.0,563.95
+4,VHR-1,total,mass,440.0,565.94
+4,VHR-1,total,mass,445.0,569.67
+4,VHR-1,total,mass,450.0,573.41
+4,VHR-1,total,mass,455.0,578.34
+4,VHR-1,total,mass,460.0,583.27
+4,VHR-1,total,mass,465.0,589.53
+4,VHR-1,total,mass,470.0,595.80
+4,VHR-1,total,mass,475.0,603.30
+4,VHR-1,total,mass,480.0,610.80
+4,VHR-1,total,mass,485.0,619.13
+4,VHR-1,total,mass,490.0,627.46
+4,VHR-1,total,mass,495.0,637.28
+4,VHR-1,total,mass,500.0,647.12
+4,VHR-1,total,mass,505.0,657.67
+4,VHR-1,total,mass,510.0,668.24
+4,VHR-1,total,mass,515.0,679.85
+4,VHR-1,total,mass,520.0,691.47
+4,VHR-1,total,mass,525.0,704.14
+4,VHR-1,total,mass,530.0,716.83
+4,VHR-1,total,mass,535.0,730.49
+4,VHR-1,total,mass,540.0,744.18
+4,VHR-1,total,mass,545.0,758.85
+4,VHR-1,total,mass,550.0,773.55
+4,VHR-1,total,mass,555.0,789.13
+4,VHR-1,total,mass,560.0,804.72
+4,VHR-1,total,mass,565.0,821.31
+4,VHR-1,total,mass,570.0,837.91
+4,VHR-1,total,mass,575.0,855.51
+4,VHR-1,total,mass,580.0,873.13
+4,VHR-1,total,mass,585.0,890.98
+4,VHR-1,total,mass,590.0,908.85
+4,VHR-1,total,mass,595.0,928.34
+4,VHR-1,total,mass,600.0,947.86
+4,VHR-1,total,mass,605.0,968.34
+4,VHR-1,total,mass,610.0,988.84
+4,VHR-1,total,mass,615.0,1010.14
+4,VHR-1,total,mass,620.0,1031.45
+4,VHR-1,total,mass,625.0,1053.11
+4,VHR-1,total,mass,630.0,1074.79
+4,VHR-1,total,mass,635.0,1097.97
+4,VHR-1,total,mass,640.0,1121.19
+4,VHR-1,total,mass,645.0,1145.55
+4,VHR-1,total,mass,650.0,1169.92
+4,VHR-1,total,mass,655.0,1194.22
+4,VHR-1,total,mass,660.0,1218.55
+4,VHR-1,total,mass,665.0,1244.84
+4,VHR-1,total,mass,670.0,1271.18
+4,VHR-1,total,mass,675.0,1298.56
+4,VHR-1,total,mass,680.0,1325.95
+4,VHR-1,total,mass,685.0,1353.03
+4,VHR-1,total,mass,690.0,1380.15
+4,VHR-1,total,mass,695.0,1409.51
+4,VHR-1,total,mass,700.0,1438.95
+4,VHR-1,total,mass,705.0,1469.41
+4,VHR-1,total,mass,710.0,1499.91
+4,VHR-1,total,mass,715.0,1531.10
+4,VHR-1,total,mass,720.0,1562.32
+4,VHR-1,total,mass,725.0,1593.63
+4,VHR-1,total,mass,730.0,1624.99
+4,VHR-1,total,mass,735.0,1658.61
+4,VHR-1,total,mass,740.0,1692.30
+4,VHR-1,total,mass,745.0,1726.73
+4,VHR-1,total,mass,750.0,1761.22
+4,VHR-1,total,mass,755.0,1796.98
+4,VHR-1,total,mass,760.0,1832.80
+4,VHR-1,total,mass,765.0,1869.79
+4,VHR-1,total,mass,770.0,1906.81
+4,VHR-1,total,mass,775.0,1943.39
+4,VHR-1,total,mass,780.0,1980.02
+4,VHR-1,total,mass,785.0,2019.26
+4,VHR-1,total,mass,790.0,2058.58
+4,VHR-1,total,mass,795.0,2098.64
+4,VHR-1,total,mass,800.0,2136.75
+4,VHR-2,total,mass,160.0,2662.09
+4,VHR-2,total,mass,165.0,2088.02
+4,VHR-2,total,mass,170.0,1597.30
+4,VHR-2,total,mass,175.0,1366.34
+4,VHR-2,total,mass,180.0,1133.98
+4,VHR-2,total,mass,185.0,1003.41
+4,VHR-2,total,mass,190.0,877.43
+4,VHR-2,total,mass,195.0,794.08
+4,VHR-2,total,mass,200.0,710.21
+4,VHR-2,total,mass,210.0,601.76
+4,VHR-2,total,mass,220.0,523.55
+4,VHR-2,total,mass,225.0,492.84
+4,VHR-2,total,mass,230.0,468.55
+4,VHR-2,total,mass,235.0,446.26
+4,VHR-2,total,mass,240.0,424.10
+4,VHR-2,total,mass,245.0,404.98
+4,VHR-2,total,mass,250.0,385.99
+4,VHR-2,total,mass,255.0,374.11
+4,VHR-2,total,mass,260.0,362.31
+4,VHR-2,total,mass,265.0,351.81
+4,VHR-2,total,mass,270.0,341.35
+4,VHR-2,total,mass,275.0,333.30
+4,VHR-2,total,mass,280.0,325.28
+4,VHR-2,total,mass,295.0,308.96
+4,VHR-2,total,mass,310.0,298.92
+4,VHR-2,total,mass,325.0,295.78
+4,VHR-2,total,mass,330.0,295.55
+4,VHR-2,total,mass,335.0,296.35
+4,VHR-2,total,mass,340.0,297.14
+4,VHR-2,total,mass,345.0,298.85
+4,VHR-2,total,mass,350.0,300.56
+4,VHR-2,total,mass,355.0,303.38
+4,VHR-2,total,mass,360.0,306.19
+4,VHR-2,total,mass,365.0,309.80
+4,VHR-2,total,mass,370.0,313.39
+4,VHR-2,total,mass,375.0,317.67
+4,VHR-2,total,mass,390.0,332.56
+4,VHR-2,total,mass,405.0,351.07
+4,VHR-2,total,mass,420.0,372.67
+4,VHR-2,total,mass,425.0,380.60
+4,VHR-2,total,mass,430.0,388.53
+4,VHR-2,total,mass,435.0,397.44
+4,VHR-2,total,mass,440.0,406.37
+4,VHR-2,total,mass,445.0,415.98
+4,VHR-2,total,mass,450.0,425.60
+4,VHR-2,total,mass,455.0,435.66
+4,VHR-2,total,mass,460.0,445.73
+4,VHR-2,total,mass,465.0,456.53
+4,VHR-2,total,mass,470.0,467.34
+4,VHR-2,total,mass,475.0,481.14
+4,VHR-2,total,mass,480.0,490.91
+4,VHR-2,total,mass,485.0,503.08
+4,VHR-2,total,mass,500.0,541.66
+4,VHR-2,total,mass,515.0,583.23
+4,VHR-2,total,mass,530.0,627.55
+4,VHR-2,total,mass,545.0,676.38
+4,VHR-2,total,mass,560.0,727.44
+4,VHR-2,total,mass,575.0,783.08
+4,VHR-2,total,mass,585.0,822.55
+4,VHR-2,total,mass,590.0,840.77
+4,VHR-2,total,mass,595.0,862.66
+4,VHR-2,total,mass,600.0,882.78
+4,VHR-2,total,mass,605.0,903.80
+4,VHR-2,total,mass,610.0,924.84
+4,VHR-2,total,mass,615.0,946.64
+4,VHR-2,total,mass,620.0,968.48
+4,VHR-2,total,mass,625.0,992.03
+4,VHR-2,total,mass,630.0,1015.61
+4,VHR-2,total,mass,635.0,1037.16
+4,VHR-2,total,mass,645.0,1087.79
+4,VHR-2,total,mass,660.0,1163.50
+4,VHR-2,total,mass,670.0,1217.32
+4,VHR-2,total,mass,675.0,1244.44
+4,VHR-2,total,mass,680.0,1271.60
+4,VHR-2,total,mass,685.0,1300.36
+4,VHR-2,total,mass,700.0,1387.03
+4,VHR-2,total,mass,710.0,1448.55
+4,VHR-2,total,mass,715.0,1480.49
+4,VHR-2,total,mass,720.0,1509.32
+4,VHR-2,total,mass,725.0,1544.26
+4,VHR-2,total,mass,735.0,1612.15
+4,VHR-2,total,mass,740.0,1643.68
+4,VHR-2,total,mass,745.0,1678.81
+4,VHR-2,total,mass,750.0,1713.96
+4,VHR-2,total,mass,760.0,1785.44
+4,VHR-2,total,mass,765.0,1820.30
+4,VHR-2,total,mass,770.0,1854.59
+4,VHR-2,total,mass,775.0,1895.71
+4,VHR-2,total,mass,785.0,1973.75
+4,VHR-2,total,mass,790.0,2011.15
+4,VHR-2,total,mass,800.0,2088.59
+4,VHR-3,total,mass,300.0,749.70
+4,VHR-3,total,mass,305.0,709.26
+4,VHR-3,total,mass,310.0,667.21
+4,VHR-3,total,mass,315.0,645.82
+4,VHR-3,total,mass,320.0,625.00
+4,VHR-3,total,mass,325.0,621.43
+4,VHR-3,total,mass,330.0,618.02
+4,VHR-3,total,mass,335.0,619.24
+4,VHR-3,total,mass,340.0,620.46
+4,VHR-3,total,mass,345.0,625.09
+4,VHR-3,total,mass,350.0,629.74
+4,VHR-3,total,mass,355.0,636.78
+4,VHR-3,total,mass,360.0,643.83
+4,VHR-3,total,mass,365.0,652.72
+4,VHR-3,total,mass,370.0,661.64
+4,VHR-3,total,mass,375.0,672.20
+4,VHR-3,total,mass,380.0,682.79
+4,VHR-3,total,mass,385.0,695.10
+4,VHR-3,total,mass,390.0,707.44
+4,VHR-3,total,mass,395.0,721.00
+4,VHR-3,total,mass,400.0,734.59
+4,VHR-3,total,mass,405.0,749.28
+4,VHR-3,total,mass,410.0,764.01
+4,VHR-3,total,mass,415.0,779.84
+4,VHR-3,total,mass,420.0,795.70
+4,VHR-3,total,mass,425.0,812.56
+4,VHR-3,total,mass,430.0,829.45
+4,VHR-3,total,mass,435.0,847.32
+4,VHR-3,total,mass,440.0,865.21
+4,VHR-3,total,mass,445.0,883.74
+4,VHR-3,total,mass,450.0,902.30
+4,VHR-3,total,mass,455.0,922.18
+4,VHR-3,total,mass,460.0,942.09
+4,VHR-3,total,mass,465.0,962.90
+4,VHR-3,total,mass,470.0,983.74
+4,VHR-3,total,mass,475.0,1005.15
+4,VHR-3,total,mass,480.0,1026.58
+4,VHR-3,total,mass,485.0,1049.35
+4,VHR-3,total,mass,490.0,1072.15
+4,VHR-3,total,mass,495.0,1095.81
+4,VHR-3,total,mass,500.0,1119.50
+4,VHR-3,total,mass,505.0,1143.70
+4,VHR-3,total,mass,510.0,1167.93
+4,VHR-3,total,mass,515.0,1193.57
+4,VHR-3,total,mass,520.0,1219.25
+4,VHR-3,total,mass,525.0,1245.88
+4,VHR-3,total,mass,530.0,1272.53
+4,VHR-3,total,mass,535.0,1299.57
+4,VHR-3,total,mass,540.0,1326.67
+4,VHR-3,total,mass,545.0,1355.29
+4,VHR-3,total,mass,550.0,1383.96
+4,VHR-3,total,mass,555.0,1413.54
+4,VHR-3,total,mass,560.0,1443.16
+4,VHR-3,total,mass,565.0,1473.77
+4,VHR-3,total,mass,570.0,1504.41
+4,VHR-3,total,mass,575.0,1535.35
+4,VHR-3,total,mass,580.0,1566.32
+4,VHR-3,total,mass,585.0,1599.05
+4,VHR-3,total,mass,590.0,1631.83
+4,VHR-3,total,mass,595.0,1665.48
+4,VHR-3,total,mass,600.0,1699.19
+4,VHR-3,total,mass,605.0,1734.03
+4,VHR-3,total,mass,610.0,1768.93
+4,VHR-3,total,mass,615.0,1804.86
+4,VHR-3,total,mass,620.0,1840.84
+4,VHR-3,total,mass,625.0,1877.91
+4,VHR-3,total,mass,630.0,1915.00
+4,VHR-3,total,mass,635.0,1952.14
+4,VHR-3,total,mass,640.0,1989.33
+4,VHR-3,total,mass,645.0,2028.57
+4,VHR-3,total,mass,650.0,2067.89
+4,VHR-3,total,mass,655.0,2108.35
+4,VHR-3,total,mass,660.0,2148.86
+4,VHR-3,total,mass,665.0,2190.26
+4,VHR-3,total,mass,670.0,2231.72
+4,VHR-3,total,mass,675.0,2274.53
+4,VHR-3,total,mass,680.0,2317.38
+4,VHR-3,total,mass,685.0,2361.37
+4,VHR-3,total,mass,690.0,2405.41
+4,VHR-3,total,mass,695.0,2450.63
+4,VHR-3,total,mass,700.0,2495.92
+4,VHR-3,total,mass,705.0,2542.42
+4,VHR-3,total,mass,710.0,2588.96
+4,VHR-3,total,mass,715.0,2636.68
+4,VHR-3,total,mass,720.0,2684.45
+4,VHR-3,total,mass,725.0,2733.47
+4,VHR-3,total,mass,730.0,2782.56
+4,VHR-3,total,mass,735.0,2832.89
+4,VHR-3,total,mass,740.0,2883.27
+4,VHR-3,total,mass,745.0,2934.92
+4,VHR-3,total,mass,750.0,2986.63
+4,VHR-3,total,mass,755.0,3039.53
+4,VHR-3,total,mass,760.0,3092.55
+4,VHR-3,total,mass,765.0,3148.72
+4,VHR-3,total,mass,770.0,3204.97
+4,VHR-3,total,mass,775.0,3261.16
+4,VHR-3,total,mass,780.0,3317.38
+4,VHR-3,total,mass,785.0,3374.58
+4,VHR-3,total,mass,790.0,3431.81
+4,VHR-3,total,mass,795.0,3490.46
+4,VHR-4,total,mass,180.0,329.46
+4,VHR-4,total,mass,185.0,298.89
+4,VHR-4,total,mass,190.0,266.82
+4,VHR-4,total,mass,195.0,253.80
+4,VHR-4,total,mass,200.0,241.11
+4,VHR-4,total,mass,205.0,234.94
+4,VHR-4,total,mass,210.0,228.82
+4,VHR-4,total,mass,215.0,227.10
+4,VHR-4,total,mass,220.0,225.39
+4,VHR-4,total,mass,225.0,226.07
+4,VHR-4,total,mass,230.0,226.75
+4,VHR-4,total,mass,245.0,234.26
+4,VHR-4,total,mass,260.0,246.09
+4,VHR-4,total,mass,275.0,262.68
+4,VHR-4,total,mass,280.0,268.71
+4,VHR-4,total,mass,285.0,275.47
+4,VHR-4,total,mass,290.0,282.22
+4,VHR-4,total,mass,295.0,289.58
+4,VHR-4,total,mass,300.0,296.95
+4,VHR-4,total,mass,305.0,305.08
+4,VHR-4,total,mass,310.0,313.22
+4,VHR-4,total,mass,320.0,332.31
+4,VHR-4,total,mass,325.0,339.89
+4,VHR-4,total,mass,340.0,369.08
+4,VHR-4,total,mass,355.0,401.41
+4,VHR-4,total,mass,370.0,436.28
+4,VHR-4,total,mass,385.0,474.29
+4,VHR-4,total,mass,400.0,514.88
+4,VHR-4,total,mass,415.0,558.73
+4,VHR-4,total,mass,420.0,572.45
+4,VHR-4,total,mass,430.0,605.24
+4,VHR-4,total,mass,435.0,620.37
+4,VHR-4,total,mass,445.0,655.13
+4,VHR-4,total,mass,450.0,669.72
+4,VHR-4,total,mass,460.0,707.85
+4,VHR-4,total,mass,475.0,764.90
+4,VHR-4,total,mass,490.0,824.23
+4,VHR-4,total,mass,505.0,887.66
+4,VHR-4,total,mass,520.0,954.36
+4,VHR-4,total,mass,525.0,978.96
+4,VHR-4,total,mass,530.0,1000.60
+4,VHR-4,total,mass,535.0,1025.02
+4,VHR-4,total,mass,540.0,1049.48
+4,VHR-4,total,mass,545.0,1074.28
+4,VHR-4,total,mass,550.0,1099.11
+4,VHR-4,total,mass,560.0,1151.48
+4,VHR-4,total,mass,575.0,1232.41
+4,VHR-4,total,mass,580.0,1261.97
+4,VHR-4,total,mass,585.0,1288.66
+4,VHR-4,total,mass,590.0,1316.99
+4,VHR-4,total,mass,595.0,1344.76
+4,VHR-4,total,mass,600.0,1376.58
+4,VHR-4,total,mass,615.0,1468.58
+4,VHR-4,total,mass,620.0,1500.45
+4,VHR-4,total,mass,625.0,1533.18
+4,VHR-4,total,mass,630.0,1562.43
+4,VHR-4,total,mass,640.0,1631.79
+4,VHR-4,total,mass,645.0,1667.00
+4,VHR-4,total,mass,650.0,1701.55
+4,VHR-4,total,mass,655.0,1734.61
+4,VHR-4,total,mass,665.0,1810.18
+4,VHR-4,total,mass,670.0,1847.21
+4,VHR-4,total,mass,675.0,1884.18
+4,VHR-4,total,mass,690.0,1999.14
+4,VHR-4,total,mass,695.0,2036.17
+4,VHR-4,total,mass,700.0,2079.82
+4,VHR-4,total,mass,705.0,2123.53
+4,VHR-4,total,mass,710.0,2162.84
+4,VHR-4,total,mass,720.0,2250.63
+4,VHR-4,total,mass,725.0,2291.98
+4,VHR-4,total,mass,735.0,2380.95
+4,VHR-4,total,mass,740.0,2426.06
+4,VHR-4,total,mass,745.0,2472.06
+4,VHR-4,total,mass,750.0,2519.15
+4,VHR-4,total,mass,755.0,2565.57
+4,VHR-4,total,mass,765.0,2661.87
+4,VHR-4,total,mass,775.0,2760.83
+4,VHR-4,total,mass,780.0,2806.59
+4,VHR-4,total,mass,785.0,2863.85
+4,VHR-4,total,mass,790.0,2912.99
+4,VHR-4,total,mass,795.0,2971.15
+4,VHR-4,total,mass,800.0,3017.09
+4,VHR-1,lowest mass,mass,420.0,560.92
+4,VHR-2,lowest mass,mass,330.0,295.57
+4,VHR-3,lowest mass,mass,330.0,618.03
+4,VHR-4,lowest mass,mass,220.0,225.40
+5,VHR-2,payload,mass,155.0,8.60
+5,VHR-2,payload,mass,160.0,9.44
+5,VHR-2,payload,mass,165.0,10.39
+5,VHR-2,payload,mass,170.0,11.34
+5,VHR-2,payload,mass,175.0,12.39
+5,VHR-2,payload,mass,180.0,13.45
+5,VHR-2,payload,mass,185.0,14.63
+5,VHR-2,payload,mass,190.0,15.81
+5,VHR-2,payload,mass,195.0,17.13
+5,VHR-2,payload,mass,200.0,18.45
+5,VHR-2,payload,mass,205.0,19.90
+5,VHR-2,payload,mass,210.0,21.35
+5,VHR-2,payload,mass,215.0,22.96
+5,VHR-2,payload,mass,220.0,24.57
+5,VHR-2,payload,mass,225.0,26.30
+5,VHR-2,payload,mass,230.0,28.04
+5,VHR-2,payload,mass,235.0,29.95
+5,VHR-2,payload,mass,240.0,31.86
+5,VHR-2,payload,mass,245.0,33.94
+5,VHR-2,payload,mass,250.0,36.01
+5,VHR-2,payload,mass,255.0,38.27
+5,VHR-2,payload,mass,260.0,40.52
+5,VHR-2,payload,mass,265.0,42.95
+5,VHR-2,payload,mass,270.0,45.38
+5,VHR-2,payload,mass,275.0,47.99
+5,VHR-2,payload,mass,280.0,50.60
+5,VHR-2,payload,mass,285.0,53.41
+5,VHR-2,payload,mass,290.0,56.22
+5,VHR-2,payload,mass,295.0,59.22
+5,VHR-2,payload,mass,300.0,62.23
+5,VHR-2,payload,mass,305.0,65.46
+5,VHR-2,payload,mass,310.0,68.70
+5,VHR-2,payload,mass,315.0,72.13
+5,VHR-2,payload,mass,320.0,75.57
+5,VHR-2,payload,mass,325.0,79.21
+5,VHR-2,payload,mass,330.0,82.86
+5,VHR-2,payload,mass,335.0,86.74
+5,VHR-2,payload,mass,340.0,90.62
+5,VHR-2,payload,mass,345.0,94.74
+5,VHR-2,payload,mass,350.0,98.85
+5,VHR-2,payload,mass,355.0,103.21
+5,VHR-2,payload,mass,360.0,107.58
+5,VHR-2,payload,mass,365.0,112.19
+5,VHR-2,payload,mass,370.0,116.80
+5,VHR-2,payload,mass,375.0,121.65
+5,VHR-2,payload,mass,380.0,126.50
+5,VHR-2,payload,mass,385.0,131.63
+5,VHR-2,payload,mass,390.0,136.76
+5,VHR-2,payload,mass,395.0,142.16
+5,VHR-2,payload,mass,400.0,147.56
+5,VHR-2,payload,mass,405.0,153.23
+5,VHR-2,payload,mass,410.0,158.90
+5,VHR-2,payload,mass,415.0,164.85
+5,VHR-2,payload,mass,420.0,170.81
+5,VHR-2,payload,mass,425.0,177.07
+5,VHR-2,payload,mass,430.0,183.32
+5,VHR-2,payload,mass,435.0,189.85
+5,VHR-2,payload,mass,440.0,196.38
+5,VHR-2,payload,mass,445.0,203.25
+5,VHR-2,payload,mass,450.0,210.11
+5,VHR-2,payload,mass,455.0,217.26
+5,VHR-2,payload,mass,460.0,224.42
+5,VHR-2,payload,mass,465.0,231.89
+5,VHR-2,payload,mass,470.0,239.36
+5,VHR-2,payload,mass,475.0,247.16
+5,VHR-2,payload,mass,480.0,254.96
+5,VHR-2,payload,mass,485.0,263.10
+5,VHR-2,payload,mass,490.0,271.23
+5,VHR-2,payload,mass,495.0,279.71
+5,VHR-2,payload,mass,500.0,288.19
+5,VHR-2,payload,mass,505.0,297.00
+5,VHR-2,payload,mass,510.0,305.82
+5,VHR-2,payload,mass,515.0,314.99
+5,VHR-2,payload,mass,520.0,324.16
+5,VHR-2,payload,mass,525.0,333.69
+5,VHR-2,payload,mass,530.0,343.23
+5,VHR-2,payload,mass,535.0,353.13
+5,VHR-2,payload,mass,540.0,363.04
+5,VHR-2,payload,mass,545.0,373.30
+5,VHR-2,payload,mass,550.0,383.57
+5,VHR-2,payload,mass,555.0,394.24
+5,VHR-2,payload,mass,560.0,404.92
+5,VHR-2,payload,mass,565.0,415.95
+5,VHR-2,payload,mass,570.0,426.99
+5,VHR-2,payload,mass,575.0,438.41
+5,VHR-2,payload,mass,580.0,449.84
+5,VHR-2,payload,mass,585.0,461.68
+5,VHR-2,payload,mass,590.0,473.52
+5,VHR-2,payload,mass,595.0,485.77
+5,VHR-2,payload,mass,600.0,498.01
+5,VHR-2,payload,mass,605.0,510.67
+5,VHR-2,payload,mass,610.0,523.33
+5,VHR-2,payload,mass,615.0,536.41
+5,VHR-2,payload,mass,620.0,549.48
+5,VHR-2,payload,mass,625.0,563.00
+5,VHR-2,payload,mass,630.0,576.52
+5,VHR-2,payload,mass,635.0,590.46
+5,VHR-2,payload,mass,640.0,604.41
+5,VHR-2,payload,mass,645.0,618.79
+5,VHR-2,payload,mass,650.0,633.16
+5,VHR-2,payload,mass,655.0,648.01
+5,VHR-2,payload,mass,660.0,662.85
+5,VHR-2,payload,mass,665.0,678.14
+5,VHR-2,payload,mass,670.0,693.43
+5,VHR-2,payload,mass,675.0,709.18
+5,VHR-2,payload,mass,680.0,724.94
+5,VHR-2,payload,mass,685.0,741.17
+5,VHR-2,payload,mass,690.0,757.40
+5,VHR-2,payload,mass,695.0,774.11
+5,VHR-2,payload,mass,700.0,790.81
+5,VHR-2,payload,mass,705.0,808.01
+5,VHR-2,payload,mass,710.0,825.21
+5,VHR-2,payload,mass,715.0,842.89
+5,VHR-2,payload,mass,720.0,860.56
+5,VHR-2,payload,mass,725.0,878.74
+5,VHR-2,payload,mass,730.0,896.93
+5,VHR-2,payload,mass,735.0,915.61
+5,VHR-2,payload,mass,740.0,934.29
+5,VHR-2,payload,mass,745.0,953.48
+5,VHR-2,payload,mass,750.0,972.67
+5,VHR-2,payload,mass,755.0,992.39
+5,VHR-2,payload,mass,760.0,1012.12
+5,VHR-2,payload,mass,765.0,1032.36
+5,VHR-2,payload,mass,770.0,1052.60
+5,VHR-2,payload,mass,775.0,1073.36
+5,VHR-2,payload,mass,780.0,1094.12
+5,VHR-2,payload,mass,785.0,1115.44
+5,VHR-2,payload,mass,790.0,1136.76
+5,VHR-2,payload,mass,795.0,1158.61
+5,VHR-2,payload,mass,800.0,1180.46
+5,VHR-2,propulsion,mass,155.0,3951.55
+5,VHR-2,propulsion,mass,160.0,2143.98
+5,VHR-2,propulsion,mass,165.0,1709.27
+5,VHR-2,propulsion,mass,170.0,1274.77
+5,VHR-2,propulsion,mass,175.0,1079.43
+5,VHR-2,propulsion,mass,180.0,884.11
+5,VHR-2,propulsion,mass,185.0,774.30
+5,VHR-2,propulsion,mass,190.0,664.50
+5,VHR-2,propulsion,mass,195.0,592.11
+5,VHR-2,propulsion,mass,200.0,519.74
+5,VHR-2,propulsion,mass,205.0,471.89
+5,VHR-2,propulsion,mass,210.0,424.05
+5,VHR-2,propulsion,mass,215.0,388.79
+5,VHR-2,propulsion,mass,220.0,353.55
+5,VHR-2,propulsion,mass,225.0,328.13
+5,VHR-2,propulsion,mass,230.0,302.71
+5,VHR-2,propulsion,mass,235.0,281.41
+5,VHR-2,propulsion,mass,240.0,260.11
+5,VHR-2,propulsion,mass,245.0,241.23
+5,VHR-2,propulsion,mass,250.0,222.34
+5,VHR-2,propulsion,mass,255.0,209.47
+5,VHR-2,propulsion,mass,260.0,196.60
+5,VHR-2,propulsion,mass,265.0,184.58
+5,VHR-2,propulsion,mass,270.0,172.56
+5,VHR-2,propulsion,mass,275.0,162.42
+5,VHR-2,propulsion,mass,280.0,152.28
+5,VHR-2,propulsion,mass,285.0,143.59
+5,VHR-2,propulsion,mass,290.0,134.90
+5,VHR-2,propulsion,mass,295.0,127.43
+5,VHR-2,propulsion,mass,300.0,119.95
+5,VHR-2,propulsion,mass,305.0,113.42
+5,VHR-2,propulsion,mass,310.0,106.90
+5,VHR-2,propulsion,mass,315.0,101.25
+5,VHR-2,propulsion,mass,320.0,95.60
+5,VHR-2,propulsion,mass,325.0,90.65
+5,VHR-2,propulsion,mass,330.0,85.69
+5,VHR-2,propulsion,mass,335.0,81.33
+5,VHR-2,propulsion,mass,340.0,76.96
+5,VHR-2,propulsion,mass,345.0,73.12
+5,VHR-2,propulsion,mass,350.0,69.28
+5,VHR-2,propulsion,mass,355.0,65.86
+5,VHR-2,propulsion,mass,360.0,62.44
+5,VHR-2,propulsion,mass,365.0,59.40
+5,VHR-2,propulsion,mass,370.0,56.36
+5,VHR-2,propulsion,mass,375.0,53.68
+5,VHR-2,propulsion,mass,380.0,51.00
+5,VHR-2,propulsion,mass,385.0,48.57
+5,VHR-2,propulsion,mass,390.0,46.14
+5,VHR-2,propulsion,mass,395.0,43.97
+5,VHR-2,propulsion,mass,400.0,41.81
+5,VHR-2,propulsion,mass,405.0,39.88
+5,VHR-2,propulsion,mass,410.0,37.95
+5,VHR-2,propulsion,mass,415.0,36.21
+5,VHR-2,propulsion,mass,420.0,34.48
+5,VHR-2,propulsion,mass,425.0,32.90
+5,VHR-2,propulsion,mass,430.0,31.33
+5,VHR-2,propulsion,mass,435.0,29.93
+5,VHR-2,propulsion,mass,440.0,28.54
+5,VHR-2,propulsion,mass,445.0,27.25
+5,VHR-2,propulsion,mass,450.0,25.97
+5,VHR-2,propulsion,mass,455.0,24.82
+5,VHR-2,propulsion,mass,460.0,23.68
+5,VHR-2,propulsion,mass,465.0,22.64
+5,VHR-2,propulsion,mass,470.0,21.60
+5,VHR-2,propulsion,mass,475.0,20.67
+5,VHR-2,propulsion,mass,480.0,19.74
+5,VHR-2,propulsion,mass,485.0,18.88
+5,VHR-2,propulsion,mass,490.0,18.03
+5,VHR-2,propulsion,mass,495.0,17.26
+5,VHR-2,propulsion,mass,500.0,16.49
+5,VHR-2,propulsion,mass,505.0,15.77
+5,VHR-2,propulsion,mass,510.0,15.06
+5,VHR-2,propulsion,mass,515.0,14.43
+5,VHR-2,propulsion,mass,520.0,13.80
+5,VHR-2,propulsion,mass,525.0,13.22
+5,VHR-2,propulsion,mass,530.0,12.63
+5,VHR-2,propulsion,mass,535.0,12.09
+5,VHR-2,propulsion,mass,540.0,11.55
+5,VHR-2,propulsion,mass,545.0,11.09
+5,VHR-2,propulsion,mass,550.0,10.62
+5,VHR-2,propulsion,mass,555.0,10.16
+5,VHR-2,propulsion,mass,560.0,9.69
+5,VHR-2,propulsion,mass,565.0,9.32
+5,VHR-2,propulsion,mass,570.0,8.94
+5,VHR-2,propulsion,mass,575.0,8.58
+5,VHR-2,propulsion,mass,580.0,8.23
+5,VHR-2,propulsion,mass,585.0,7.89
+5,VHR-2,propulsion,mass,590.0,7.55
+5,VHR-2,propulsion,mass,595.0,7.24
+5,VHR-2,propulsion,mass,600.0,6.94
+5,VHR-2,propulsion,mass,605.0,6.65
+5,VHR-2,propulsion,mass,610.0,6.37
+5,VHR-2,propulsion,mass,615.0,6.12
+5,VHR-2,propulsion,mass,620.0,5.87
+5,VHR-2,propulsion,mass,625.0,5.63
+5,VHR-2,propulsion,mass,630.0,5.40
+5,VHR-2,propulsion,mass,635.0,5.19
+5,VHR-2,propulsion,mass,640.0,4.97
+5,VHR-2,propulsion,mass,645.0,4.77
+5,VHR-2,propulsion,mass,650.0,4.58
+5,VHR-2,propulsion,mass,655.0,4.40
+5,VHR-2,propulsion,mass,660.0,4.22
+5,VHR-2,propulsion,mass,665.0,4.06
+5,VHR-2,propulsion,mass,670.0,3.90
+5,VHR-2,propulsion,mass,675.0,3.76
+5,VHR-2,propulsion,mass,680.0,3.61
+5,VHR-2,propulsion,mass,685.0,3.47
+5,VHR-2,propulsion,mass,690.0,3.33
+5,VHR-2,propulsion,mass,695.0,3.20
+5,VHR-2,propulsion,mass,700.0,3.08
+5,VHR-2,propulsion,mass,705.0,2.95
+5,VHR-2,propulsion,mass,710.0,2.82
+5,VHR-2,propulsion,mass,715.0,2.72
+5,VHR-2,propulsion,mass,720.0,2.61
+5,VHR-2,propulsion,mass,725.0,2.52
+5,VHR-2,propulsion,mass,730.0,2.43
+5,VHR-2,propulsion,mass,735.0,2.34
+5,VHR-2,propulsion,mass,740.0,2.25
+5,VHR-2,propulsion,mass,745.0,2.16
+5,VHR-2,propulsion,mass,750.0,2.07
+5,VHR-2,propulsion,mass,755.0,2.00
+5,VHR-2,propulsion,mass,760.0,1.93
+5,VHR-2,propulsion,mass,765.0,1.86
+5,VHR-2,propulsion,mass,770.0,1.79
+5,VHR-2,propulsion,mass,775.0,1.72
+5,VHR-2,propulsion,mass,780.0,1.65
+5,VHR-2,propulsion,mass,785.0,1.59
+5,VHR-2,propulsion,mass,790.0,1.54
+5,VHR-2,propulsion,mass,795.0,1.48
+5,VHR-2,propulsion,mass,800.0,1.43
+5,VHR-2,"guidance, navigation, and control",mass,160.0,60.91
+5,VHR-2,"guidance, navigation, and control",mass,165.0,50.21
+5,VHR-2,"guidance, navigation, and control",mass,170.0,39.52
+5,VHR-2,"guidance, navigation, and control",mass,175.0,34.64
+5,VHR-2,"guidance, navigation, and control",mass,180.0,29.76
+5,VHR-2,"guidance, navigation, and control",mass,185.0,26.95
+5,VHR-2,"guidance, navigation, and control",mass,190.0,24.14
+5,VHR-2,"guidance, navigation, and control",mass,195.0,22.32
+5,VHR-2,"guidance, navigation, and control",mass,200.0,20.49
+5,VHR-2,"guidance, navigation, and control",mass,205.0,19.33
+5,VHR-2,"guidance, navigation, and control",mass,210.0,18.17
+5,VHR-2,"guidance, navigation, and control",mass,215.0,17.27
+5,VHR-2,"guidance, navigation, and control",mass,220.0,16.38
+5,VHR-2,"guidance, navigation, and control",mass,225.0,15.77
+5,VHR-2,"guidance, navigation, and control",mass,230.0,15.16
+5,VHR-2,"guidance, navigation, and control",mass,235.0,14.61
+5,VHR-2,"guidance, navigation, and control",mass,240.0,14.06
+5,VHR-2,"guidance, navigation, and control",mass,245.0,13.55
+5,VHR-2,"guidance, navigation, and control",mass,250.0,13.05
+5,VHR-2,"guidance, navigation, and control",mass,255.0,12.84
+5,VHR-2,"guidance, navigation, and control",mass,260.0,12.62
+5,VHR-2,"guidance, navigation, and control",mass,265.0,12.32
+5,VHR-2,"guidance, navigation, and control",mass,270.0,12.02
+5,VHR-2,"guidance, navigation, and control",mass,275.0,11.75
+5,VHR-2,"guidance, navigation, and control",mass,280.0,11.48
+5,VHR-2,"guidance, navigation, and control",mass,285.0,11.28
+5,VHR-2,"guidance, navigation, and control",mass,290.0,11.09
+5,VHR-2,"guidance, navigation, and control",mass,295.0,10.89
+5,VHR-2,"guidance, navigation, and control",mass,300.0,10.69
+5,VHR-2,"guidance, navigation, and control",mass,305.0,10.57
+5,VHR-2,"guidance, navigation, and control",mass,310.0,10.44
+5,VHR-2,"guidance, navigation, and control",mass,315.0,10.34
+5,VHR-2,"guidance, navigation, and control",mass,320.0,10.23
+5,VHR-2,"guidance, navigation, and control",mass,325.0,10.14
+5,VHR-2,"guidance, navigation, and control",mass,330.0,10.05
+5,VHR-2,"guidance, navigation, and control",mass,335.0,10.01
+5,VHR-2,"guidance, navigation, and control",mass,340.0,9.98
+5,VHR-2,"guidance, navigation, and control",mass,345.0,9.96
+5,VHR-2,"guidance, navigation, and control",mass,350.0,9.94
+5,VHR-2,"guidance, navigation, and control",mass,355.0,9.94
+5,VHR-2,"guidance, navigation, and control",mass,360.0,9.94
+5,VHR-2,"guidance, navigation, and control",mass,365.0,10.00
+5,VHR-2,"guidance, navigation, and control",mass,370.0,10.05
+5,VHR-2,"guidance, navigation, and control",mass,375.0,10.12
+5,VHR-2,"guidance, navigation, and control",mass,380.0,10.19
+5,VHR-2,"guidance, navigation, and control",mass,385.0,10.30
+5,VHR-2,"guidance, navigation, and control",mass,390.0,10.41
+5,VHR-2,"guidance, navigation, and control",mass,395.0,10.55
+5,VHR-2,"guidance, navigation, and control",mass,400.0,10.69
+5,VHR-2,"guidance, navigation, and control",mass,405.0,10.87
+5,VHR-2,"guidance, navigation, and control",mass,410.0,11.05
+5,VHR-2,"guidance, navigation, and control",mass,415.0,11.25
+5,VHR-2,"guidance, navigation, and control",mass,420.0,11.44
+5,VHR-2,"guidance, navigation, and control",mass,425.0,11.69
+5,VHR-2,"guidance, navigation, and control",mass,430.0,11.94
+5,VHR-2,"guidance, navigation, and control",mass,435.0,12.23
+5,VHR-2,"guidance, navigation, and control",mass,440.0,12.52
+5,VHR-2,"guidance, navigation, and control",mass,445.0,12.84
+5,VHR-2,"guidance, navigation, and control",mass,450.0,13.16
+5,VHR-2,"guidance, navigation, and control",mass,455.0,13.52
+5,VHR-2,"guidance, navigation, and control",mass,460.0,13.88
+5,VHR-2,"guidance, navigation, and control",mass,465.0,14.31
+5,VHR-2,"guidance, navigation, and control",mass,470.0,14.73
+5,VHR-2,"guidance, navigation, and control",mass,475.0,15.18
+5,VHR-2,"guidance, navigation, and control",mass,480.0,15.63
+5,VHR-2,"guidance, navigation, and control",mass,485.0,16.13
+5,VHR-2,"guidance, navigation, and control",mass,490.0,16.63
+5,VHR-2,"guidance, navigation, and control",mass,495.0,17.18
+5,VHR-2,"guidance, navigation, and control",mass,500.0,17.74
+5,VHR-2,"guidance, navigation, and control",mass,505.0,18.38
+5,VHR-2,"guidance, navigation, and control",mass,510.0,19.03
+5,VHR-2,"guidance, navigation, and control",mass,515.0,19.69
+5,VHR-2,"guidance, navigation, and control",mass,520.0,20.35
+5,VHR-2,"guidance, navigation, and control",mass,525.0,21.08
+5,VHR-2,"guidance, navigation, and control",mass,530.0,21.82
+5,VHR-2,"guidance, navigation, and control",mass,535.0,22.62
+5,VHR-2,"guidance, navigation, and control",mass,540.0,23.43
+5,VHR-2,"guidance, navigation, and control",mass,545.0,24.27
+5,VHR-2,"guidance, navigation, and control",mass,550.0,25.10
+5,VHR-2,"guidance, navigation, and control",mass,555.0,26.07
+5,VHR-2,"guidance, navigation, and control",mass,560.0,27.04
+5,VHR-2,"guidance, navigation, and control",mass,565.0,28.04
+5,VHR-2,"guidance, navigation, and control",mass,570.0,29.04
+5,VHR-2,"guidance, navigation, and control",mass,575.0,30.13
+5,VHR-2,"guidance, navigation, and control",mass,580.0,31.22
+5,VHR-2,"guidance, navigation, and control",mass,585.0,32.42
+5,VHR-2,"guidance, navigation, and control",mass,590.0,33.62
+5,VHR-2,"guidance, navigation, and control",mass,595.0,34.89
+5,VHR-2,"guidance, navigation, and control",mass,600.0,36.16
+5,VHR-2,"guidance, navigation, and control",mass,605.0,37.53
+5,VHR-2,"guidance, navigation, and control",mass,610.0,38.91
+5,VHR-2,"guidance, navigation, and control",mass,615.0,40.36
+5,VHR-2,"guidance, navigation, and control",mass,620.0,41.81
+5,VHR-2,"guidance, navigation, and control",mass,625.0,43.42
+5,VHR-2,"guidance, navigation, and control",mass,630.0,45.03
+5,VHR-2,"guidance, navigation, and control",mass,635.0,46.67
+5,VHR-2,"guidance, navigation, and control",mass,640.0,48.32
+5,VHR-2,"guidance, navigation, and control",mass,645.0,50.16
+5,VHR-2,"guidance, navigation, and control",mass,650.0,52.00
+5,VHR-2,"guidance, navigation, and control",mass,655.0,53.92
+5,VHR-2,"guidance, navigation, and control",mass,660.0,55.83
+5,VHR-2,"guidance, navigation, and control",mass,665.0,57.85
+5,VHR-2,"guidance, navigation, and control",mass,670.0,59.87
+5,VHR-2,"guidance, navigation, and control",mass,675.0,62.09
+5,VHR-2,"guidance, navigation, and control",mass,680.0,64.30
+5,VHR-2,"guidance, navigation, and control",mass,685.0,66.59
+5,VHR-2,"guidance, navigation, and control",mass,690.0,68.88
+5,VHR-2,"guidance, navigation, and control",mass,695.0,71.38
+5,VHR-2,"guidance, navigation, and control",mass,700.0,73.89
+5,VHR-2,"guidance, navigation, and control",mass,705.0,76.48
+5,VHR-2,"guidance, navigation, and control",mass,710.0,79.07
+5,VHR-2,"guidance, navigation, and control",mass,715.0,81.88
+5,VHR-2,"guidance, navigation, and control",mass,720.0,84.69
+5,VHR-2,"guidance, navigation, and control",mass,725.0,87.69
+5,VHR-2,"guidance, navigation, and control",mass,730.0,90.70
+5,VHR-2,"guidance, navigation, and control",mass,735.0,93.79
+5,VHR-2,"guidance, navigation, and control",mass,740.0,96.88
+5,VHR-2,"guidance, navigation, and control",mass,745.0,100.25
+5,VHR-2,"guidance, navigation, and control",mass,750.0,103.61
+5,VHR-2,"guidance, navigation, and control",mass,755.0,107.15
+5,VHR-2,"guidance, navigation, and control",mass,760.0,110.69
+5,VHR-2,"guidance, navigation, and control",mass,765.0,114.36
+5,VHR-2,"guidance, navigation, and control",mass,770.0,118.02
+5,VHR-2,"guidance, navigation, and control",mass,775.0,122.01
+5,VHR-2,"guidance, navigation, and control",mass,780.0,125.99
+5,VHR-2,"guidance, navigation, and control",mass,785.0,130.18
+5,VHR-2,"guidance, navigation, and control",mass,790.0,134.37
+5,VHR-2,"guidance, navigation, and control",mass,795.0,138.68
+5,VHR-2,"guidance, navigation, and control",mass,800.0,142.98
+5,VHR-2,communications,mass,160.0,1.43
+5,VHR-2,communications,mass,165.0,1.57
+5,VHR-2,communications,mass,170.0,1.72
+5,VHR-2,communications,mass,175.0,1.86
+5,VHR-2,communications,mass,180.0,2.00
+5,VHR-2,communications,mass,185.0,2.20
+5,VHR-2,communications,mass,190.0,2.39
+5,VHR-2,communications,mass,195.0,2.57
+5,VHR-2,communications,mass,200.0,2.75
+5,VHR-2,communications,mass,205.0,2.97
+5,VHR-2,communications,mass,210.0,3.18
+5,VHR-2,communications,mass,215.0,3.43
+5,VHR-2,communications,mass,220.0,3.68
+5,VHR-2,communications,mass,225.0,3.93
+5,VHR-2,communications,mass,230.0,4.18
+5,VHR-2,communications,mass,235.0,4.49
+5,VHR-2,communications,mass,240.0,4.79
+5,VHR-2,communications,mass,245.0,5.08
+5,VHR-2,communications,mass,250.0,5.37
+5,VHR-2,communications,mass,255.0,5.72
+5,VHR-2,communications,mass,260.0,6.08
+5,VHR-2,communications,mass,265.0,6.44
+5,VHR-2,communications,mass,270.0,6.80
+5,VHR-2,communications,mass,275.0,7.19
+5,VHR-2,communications,mass,280.0,7.58
+5,VHR-2,communications,mass,285.0,7.99
+5,VHR-2,communications,mass,290.0,8.40
+5,VHR-2,communications,mass,295.0,8.89
+5,VHR-2,communications,mass,300.0,9.37
+5,VHR-2,communications,mass,305.0,9.83
+5,VHR-2,communications,mass,310.0,10.30
+5,VHR-2,communications,mass,315.0,10.80
+5,VHR-2,communications,mass,320.0,11.30
+5,VHR-2,communications,mass,325.0,11.87
+5,VHR-2,communications,mass,330.0,12.44
+5,VHR-2,communications,mass,335.0,13.02
+5,VHR-2,communications,mass,340.0,13.59
+5,VHR-2,communications,mass,345.0,14.20
+5,VHR-2,communications,mass,350.0,14.81
+5,VHR-2,communications,mass,355.0,15.49
+5,VHR-2,communications,mass,360.0,16.17
+5,VHR-2,communications,mass,365.0,16.84
+5,VHR-2,communications,mass,370.0,17.52
+5,VHR-2,communications,mass,375.0,18.26
+5,VHR-2,communications,mass,380.0,18.99
+5,VHR-2,communications,mass,385.0,19.76
+5,VHR-2,communications,mass,390.0,20.53
+5,VHR-2,communications,mass,395.0,21.33
+5,VHR-2,communications,mass,400.0,22.14
+5,VHR-2,communications,mass,405.0,22.98
+5,VHR-2,communications,mass,410.0,23.82
+5,VHR-2,communications,mass,415.0,24.73
+5,VHR-2,communications,mass,420.0,25.64
+5,VHR-2,communications,mass,425.0,26.55
+5,VHR-2,communications,mass,430.0,27.47
+5,VHR-2,communications,mass,435.0,28.47
+5,VHR-2,communications,mass,440.0,29.47
+5,VHR-2,communications,mass,445.0,30.49
+5,VHR-2,communications,mass,450.0,31.51
+5,VHR-2,communications,mass,455.0,32.58
+5,VHR-2,communications,mass,460.0,33.65
+5,VHR-2,communications,mass,465.0,34.78
+5,VHR-2,communications,mass,470.0,35.91
+5,VHR-2,communications,mass,475.0,37.07
+5,VHR-2,communications,mass,480.0,38.23
+5,VHR-2,communications,mass,485.0,39.47
+5,VHR-2,communications,mass,490.0,40.70
+5,VHR-2,communications,mass,495.0,41.95
+5,VHR-2,communications,mass,500.0,43.20
+5,VHR-2,communications,mass,505.0,44.53
+5,VHR-2,communications,mass,510.0,45.85
+5,VHR-2,communications,mass,515.0,47.23
+5,VHR-2,communications,mass,520.0,48.60
+5,VHR-2,communications,mass,525.0,50.05
+5,VHR-2,communications,mass,530.0,51.50
+5,VHR-2,communications,mass,535.0,52.97
+5,VHR-2,communications,mass,540.0,54.43
+5,VHR-2,communications,mass,545.0,56.01
+5,VHR-2,communications,mass,550.0,57.58
+5,VHR-2,communications,mass,555.0,59.17
+5,VHR-2,communications,mass,560.0,60.76
+5,VHR-2,communications,mass,565.0,62.41
+5,VHR-2,communications,mass,570.0,64.05
+5,VHR-2,communications,mass,575.0,65.77
+5,VHR-2,communications,mass,580.0,67.49
+5,VHR-2,communications,mass,585.0,69.26
+5,VHR-2,communications,mass,590.0,71.03
+5,VHR-2,communications,mass,595.0,72.87
+5,VHR-2,communications,mass,600.0,74.71
+5,VHR-2,communications,mass,605.0,76.59
+5,VHR-2,communications,mass,610.0,78.47
+5,VHR-2,communications,mass,615.0,80.45
+5,VHR-2,communications,mass,620.0,82.44
+5,VHR-2,communications,mass,625.0,84.44
+5,VHR-2,communications,mass,630.0,86.44
+5,VHR-2,communications,mass,635.0,88.57
+5,VHR-2,communications,mass,640.0,90.70
+5,VHR-2,communications,mass,645.0,92.84
+5,VHR-2,communications,mass,650.0,94.99
+5,VHR-2,communications,mass,655.0,97.21
+5,VHR-2,communications,mass,660.0,99.42
+5,VHR-2,communications,mass,665.0,101.73
+5,VHR-2,communications,mass,670.0,104.04
+5,VHR-2,communications,mass,675.0,106.40
+5,VHR-2,communications,mass,680.0,108.76
+5,VHR-2,communications,mass,685.0,111.17
+5,VHR-2,communications,mass,690.0,113.58
+5,VHR-2,communications,mass,695.0,116.11
+5,VHR-2,communications,mass,700.0,118.63
+5,VHR-2,communications,mass,705.0,121.22
+5,VHR-2,communications,mass,710.0,123.81
+5,VHR-2,communications,mass,715.0,126.44
+5,VHR-2,communications,mass,720.0,129.07
+5,VHR-2,communications,mass,725.0,131.81
+5,VHR-2,communications,mass,730.0,134.55
+5,VHR-2,communications,mass,735.0,137.35
+5,VHR-2,communications,mass,740.0,140.16
+5,VHR-2,communications,mass,745.0,143.02
+5,VHR-2,communications,mass,750.0,145.88
+5,VHR-2,communications,mass,755.0,148.85
+5,VHR-2,communications,mass,760.0,151.82
+5,VHR-2,communications,mass,765.0,154.86
+5,VHR-2,communications,mass,770.0,157.90
+5,VHR-2,communications,mass,775.0,161.01
+5,VHR-2,communications,mass,780.0,164.12
+5,VHR-2,communications,mass,785.0,167.32
+5,VHR-2,communications,mass,790.0,170.52
+5,VHR-2,communications,mass,795.0,173.81
+5,VHR-2,communications,mass,800.0,177.10
+5,VHR-2,thermal,mass,160.0,1.43
+5,VHR-2,thermal,mass,165.0,1.57
+5,VHR-2,thermal,mass,170.0,1.72
+5,VHR-2,thermal,mass,175.0,1.88
+5,VHR-2,thermal,mass,180.0,2.04
+5,VHR-2,thermal,mass,185.0,2.20
+5,VHR-2,thermal,mass,190.0,2.36
+5,VHR-2,thermal,mass,195.0,2.57
+5,VHR-2,thermal,mass,200.0,2.79
+5,VHR-2,thermal,mass,205.0,3.00
+5,VHR-2,thermal,mass,210.0,3.22
+5,VHR-2,thermal,mass,215.0,3.45
+5,VHR-2,thermal,mass,220.0,3.68
+5,VHR-2,thermal,mass,225.0,3.93
+5,VHR-2,thermal,mass,230.0,4.18
+5,VHR-2,thermal,mass,235.0,4.49
+5,VHR-2,thermal,mass,240.0,4.79
+5,VHR-2,thermal,mass,245.0,5.11
+5,VHR-2,thermal,mass,250.0,5.44
+5,VHR-2,thermal,mass,255.0,5.76
+5,VHR-2,thermal,mass,260.0,6.08
+5,VHR-2,thermal,mass,265.0,6.45
+5,VHR-2,thermal,mass,270.0,6.83
+5,VHR-2,thermal,mass,275.0,7.22
+5,VHR-2,thermal,mass,280.0,7.62
+5,VHR-2,thermal,mass,285.0,8.03
+5,VHR-2,thermal,mass,290.0,8.44
+5,VHR-2,thermal,mass,295.0,8.89
+5,VHR-2,thermal,mass,300.0,9.34
+5,VHR-2,thermal,mass,305.0,9.82
+5,VHR-2,thermal,mass,310.0,10.30
+5,VHR-2,thermal,mass,315.0,10.82
+5,VHR-2,thermal,mass,320.0,11.34
+5,VHR-2,thermal,mass,325.0,11.87
+5,VHR-2,thermal,mass,330.0,12.41
+5,VHR-2,thermal,mass,335.0,13.00
+5,VHR-2,thermal,mass,340.0,13.59
+5,VHR-2,thermal,mass,345.0,14.21
+5,VHR-2,thermal,mass,350.0,14.84
+5,VHR-2,thermal,mass,355.0,15.49
+5,VHR-2,thermal,mass,360.0,16.13
+5,VHR-2,thermal,mass,365.0,16.81
+5,VHR-2,thermal,mass,370.0,17.49
+5,VHR-2,thermal,mass,375.0,18.22
+5,VHR-2,thermal,mass,380.0,18.96
+5,VHR-2,thermal,mass,385.0,19.72
+5,VHR-2,thermal,mass,390.0,20.49
+5,VHR-2,thermal,mass,395.0,21.31
+5,VHR-2,thermal,mass,400.0,22.14
+5,VHR-2,thermal,mass,405.0,23.00
+5,VHR-2,thermal,mass,410.0,23.85
+5,VHR-2,thermal,mass,415.0,24.73
+5,VHR-2,thermal,mass,420.0,25.61
+5,VHR-2,thermal,mass,425.0,26.55
+5,VHR-2,thermal,mass,430.0,27.50
+5,VHR-2,thermal,mass,435.0,28.47
+5,VHR-2,thermal,mass,440.0,29.43
+5,VHR-2,thermal,mass,445.0,30.47
+5,VHR-2,thermal,mass,450.0,31.51
+5,VHR-2,thermal,mass,455.0,32.60
+5,VHR-2,thermal,mass,460.0,33.69
+5,VHR-2,thermal,mass,465.0,34.78
+5,VHR-2,thermal,mass,470.0,35.87
+5,VHR-2,thermal,mass,475.0,37.07
+5,VHR-2,thermal,mass,480.0,38.27
+5,VHR-2,thermal,mass,485.0,39.48
+5,VHR-2,thermal,mass,490.0,40.70
+5,VHR-2,thermal,mass,495.0,41.97
+5,VHR-2,thermal,mass,500.0,43.24
+5,VHR-2,thermal,mass,505.0,44.56
+5,VHR-2,thermal,mass,510.0,45.89
+5,VHR-2,thermal,mass,515.0,47.26
+5,VHR-2,thermal,mass,520.0,48.64
+5,VHR-2,thermal,mass,525.0,50.07
+5,VHR-2,thermal,mass,530.0,51.50
+5,VHR-2,thermal,mass,535.0,52.98
+5,VHR-2,thermal,mass,540.0,54.47
+5,VHR-2,thermal,mass,545.0,56.01
+5,VHR-2,thermal,mass,550.0,57.54
+5,VHR-2,thermal,mass,555.0,59.14
+5,VHR-2,thermal,mass,560.0,60.73
+5,VHR-2,thermal,mass,565.0,62.39
+5,VHR-2,thermal,mass,570.0,64.05
+5,VHR-2,thermal,mass,575.0,65.77
+5,VHR-2,thermal,mass,580.0,67.49
+5,VHR-2,thermal,mass,585.0,69.26
+5,VHR-2,thermal,mass,590.0,71.03
+5,VHR-2,thermal,mass,595.0,72.85
+5,VHR-2,thermal,mass,600.0,74.68
+5,VHR-2,thermal,mass,605.0,76.61
+5,VHR-2,thermal,mass,610.0,78.54
+5,VHR-2,thermal,mass,615.0,80.49
+5,VHR-2,thermal,mass,620.0,82.44
+5,VHR-2,thermal,mass,625.0,84.48
+5,VHR-2,thermal,mass,630.0,86.51
+5,VHR-2,thermal,mass,635.0,88.59
+5,VHR-2,thermal,mass,640.0,90.66
+5,VHR-2,thermal,mass,645.0,92.81
+5,VHR-2,thermal,mass,650.0,94.95
+5,VHR-2,thermal,mass,655.0,97.19
+5,VHR-2,thermal,mass,660.0,99.43
+5,VHR-2,thermal,mass,665.0,101.71
+5,VHR-2,thermal,mass,670.0,104.00
+5,VHR-2,thermal,mass,675.0,106.36
+5,VHR-2,thermal,mass,680.0,108.72
+5,VHR-2,thermal,mass,685.0,111.17
+5,VHR-2,thermal,mass,690.0,113.62
+5,VHR-2,thermal,mass,695.0,116.13
+5,VHR-2,thermal,mass,700.0,118.63
+5,VHR-2,thermal,mass,705.0,121.20
+5,VHR-2,thermal,mass,710.0,123.78
+5,VHR-2,thermal,mass,715.0,126.44
+5,VHR-2,thermal,mass,720.0,129.11
+5,VHR-2,thermal,mass,725.0,131.83
+5,VHR-2,thermal,mass,730.0,134.54
+5,VHR-2,thermal,mass,735.0,137.33
+5,VHR-2,thermal,mass,740.0,140.12
+5,VHR-2,thermal,mass,745.0,143.02
+5,VHR-2,thermal,mass,750.0,145.92
+5,VHR-2,thermal,mass,755.0,148.87
+5,VHR-2,thermal,mass,760.0,151.82
+5,VHR-2,thermal,mass,765.0,154.86
+5,VHR-2,thermal,mass,770.0,157.90
+5,VHR-2,thermal,mass,775.0,161.01
+5,VHR-2,thermal,mass,780.0,164.12
+5,VHR-2,thermal,mass,785.0,167.32
+5,VHR-2,thermal,mass,790.0,170.52
+5,VHR-2,thermal,mass,795.0,173.80
+5,VHR-2,thermal,mass,800.0,177.07
+5,VHR-2,electrical power system,mass,160.0,372.94
+5,VHR-2,electrical power system,mass,165.0,309.23
+5,VHR-2,electrical power system,mass,170.0,245.54
+5,VHR-2,electrical power system,mass,175.0,216.66
+5,VHR-2,electrical power system,mass,180.0,187.79
+5,VHR-2,electrical power system,mass,185.0,171.50
+5,VHR-2,electrical power system,mass,190.0,155.22
+5,VHR-2,electrical power system,mass,195.0,144.24
+5,VHR-2,electrical power system,mass,200.0,133.26
+5,VHR-2,electrical power system,mass,205.0,126.16
+5,VHR-2,electrical power system,mass,210.0,119.06
+5,VHR-2,electrical power system,mass,215.0,113.78
+5,VHR-2,electrical power system,mass,220.0,108.51
+5,VHR-2,electrical power system,mass,225.0,104.59
+5,VHR-2,electrical power system,mass,230.0,100.68
+5,VHR-2,electrical power system,mass,235.0,97.46
+5,VHR-2,electrical power system,mass,240.0,94.24
+5,VHR-2,electrical power system,mass,245.0,91.47
+5,VHR-2,electrical power system,mass,250.0,88.70
+5,VHR-2,electrical power system,mass,255.0,86.64
+5,VHR-2,electrical power system,mass,260.0,84.58
+5,VHR-2,electrical power system,mass,265.0,82.74
+5,VHR-2,electrical power system,mass,270.0,80.90
+5,VHR-2,electrical power system,mass,275.0,79.38
+5,VHR-2,electrical power system,mass,280.0,77.86
+5,VHR-2,electrical power system,mass,285.0,76.55
+5,VHR-2,electrical power system,mass,290.0,75.25
+5,VHR-2,electrical power system,mass,295.0,74.10
+5,VHR-2,electrical power system,mass,300.0,72.96
+5,VHR-2,electrical power system,mass,305.0,71.97
+5,VHR-2,electrical power system,mass,310.0,70.99
+5,VHR-2,electrical power system,mass,315.0,70.13
+5,VHR-2,electrical power system,mass,320.0,69.28
+5,VHR-2,electrical power system,mass,325.0,68.51
+5,VHR-2,electrical power system,mass,330.0,67.74
+5,VHR-2,electrical power system,mass,335.0,67.06
+5,VHR-2,electrical power system,mass,340.0,66.38
+5,VHR-2,electrical power system,mass,345.0,65.79
+5,VHR-2,electrical power system,mass,350.0,65.20
+5,VHR-2,electrical power system,mass,355.0,64.68
+5,VHR-2,electrical power system,mass,360.0,64.16
+5,VHR-2,electrical power system,mass,365.0,63.71
+5,VHR-2,electrical power system,mass,370.0,63.27
+5,VHR-2,electrical power system,mass,375.0,62.86
+5,VHR-2,electrical power system,mass,380.0,62.44
+5,VHR-2,electrical power system,mass,385.0,62.10
+5,VHR-2,electrical power system,mass,390.0,61.76
+5,VHR-2,electrical power system,mass,395.0,61.42
+5,VHR-2,electrical power system,mass,400.0,61.09
+5,VHR-2,electrical power system,mass,405.0,60.80
+5,VHR-2,electrical power system,mass,410.0,60.51
+5,VHR-2,electrical power system,mass,415.0,60.26
+5,VHR-2,electrical power system,mass,420.0,60.01
+5,VHR-2,electrical power system,mass,425.0,59.78
+5,VHR-2,electrical power system,mass,430.0,59.55
+5,VHR-2,electrical power system,mass,435.0,59.33
+5,VHR-2,electrical power system,mass,440.0,59.12
+5,VHR-2,electrical power system,mass,445.0,58.92
+5,VHR-2,electrical power system,mass,450.0,58.72
+5,VHR-2,electrical power system,mass,455.0,58.56
+5,VHR-2,electrical power system,mass,460.0,58.40
+5,VHR-2,electrical power system,mass,465.0,58.28
+5,VHR-2,electrical power system,mass,470.0,58.15
+5,VHR-2,electrical power system,mass,475.0,58.01
+5,VHR-2,electrical power system,mass,480.0,57.87
+5,VHR-2,electrical power system,mass,485.0,57.76
+5,VHR-2,electrical power system,mass,490.0,57.65
+5,VHR-2,electrical power system,mass,495.0,57.56
+5,VHR-2,electrical power system,mass,500.0,57.47
+5,VHR-2,electrical power system,mass,505.0,57.38
+5,VHR-2,electrical power system,mass,510.0,57.29
+5,VHR-2,electrical power system,mass,515.0,57.22
+5,VHR-2,electrical power system,mass,520.0,57.15
+5,VHR-2,electrical power system,mass,525.0,57.10
+5,VHR-2,electrical power system,mass,530.0,57.04
+5,VHR-2,electrical power system,mass,535.0,57.01
+5,VHR-2,electrical power system,mass,540.0,56.97
+5,VHR-2,electrical power system,mass,545.0,56.94
+5,VHR-2,electrical power system,mass,550.0,56.90
+5,VHR-2,electrical power system,mass,555.0,56.90
+5,VHR-2,electrical power system,mass,560.0,56.90
+5,VHR-2,electrical power system,mass,565.0,56.88
+5,VHR-2,electrical power system,mass,570.0,56.87
+5,VHR-2,electrical power system,mass,575.0,56.85
+5,VHR-2,electrical power system,mass,580.0,56.83
+5,VHR-2,electrical power system,mass,585.0,56.83
+5,VHR-2,electrical power system,mass,590.0,56.83
+5,VHR-2,electrical power system,mass,595.0,56.88
+5,VHR-2,electrical power system,mass,600.0,56.94
+5,VHR-2,electrical power system,mass,605.0,56.94
+5,VHR-2,electrical power system,mass,610.0,56.94
+5,VHR-2,electrical power system,mass,615.0,56.97
+5,VHR-2,electrical power system,mass,620.0,57.01
+5,VHR-2,electrical power system,mass,625.0,57.04
+5,VHR-2,electrical power system,mass,630.0,57.08
+5,VHR-2,electrical power system,mass,635.0,57.11
+5,VHR-2,electrical power system,mass,640.0,57.15
+5,VHR-2,electrical power system,mass,645.0,57.21
+5,VHR-2,electrical power system,mass,650.0,57.26
+5,VHR-2,electrical power system,mass,655.0,57.33
+5,VHR-2,electrical power system,mass,660.0,57.40
+5,VHR-2,electrical power system,mass,665.0,57.45
+5,VHR-2,electrical power system,mass,670.0,57.51
+5,VHR-2,electrical power system,mass,675.0,57.58
+5,VHR-2,electrical power system,mass,680.0,57.65
+5,VHR-2,electrical power system,mass,685.0,57.74
+5,VHR-2,electrical power system,mass,690.0,57.83
+5,VHR-2,electrical power system,mass,695.0,57.90
+5,VHR-2,electrical power system,mass,700.0,57.97
+5,VHR-2,electrical power system,mass,705.0,58.04
+5,VHR-2,electrical power system,mass,710.0,58.12
+5,VHR-2,electrical power system,mass,715.0,58.22
+5,VHR-2,electrical power system,mass,720.0,58.33
+5,VHR-2,electrical power system,mass,725.0,58.42
+5,VHR-2,electrical power system,mass,730.0,58.51
+5,VHR-2,electrical power system,mass,735.0,58.64
+5,VHR-2,electrical power system,mass,740.0,58.76
+5,VHR-2,electrical power system,mass,745.0,58.85
+5,VHR-2,electrical power system,mass,750.0,58.94
+5,VHR-2,electrical power system,mass,755.0,59.05
+5,VHR-2,electrical power system,mass,760.0,59.15
+5,VHR-2,electrical power system,mass,765.0,59.24
+5,VHR-2,electrical power system,mass,770.0,59.33
+5,VHR-2,electrical power system,mass,775.0,59.44
+5,VHR-2,electrical power system,mass,780.0,59.55
+5,VHR-2,electrical power system,mass,785.0,59.67
+5,VHR-2,electrical power system,mass,790.0,59.80
+5,VHR-2,electrical power system,mass,795.0,59.92
+5,VHR-2,electrical power system,mass,800.0,60.05
+5,VHR-2,structure and mechanisms,mass,160.0,12.77
+5,VHR-2,structure and mechanisms,mass,165.0,12.32
+5,VHR-2,structure and mechanisms,mass,170.0,11.87
+5,VHR-2,structure and mechanisms,mass,175.0,11.75
+5,VHR-2,structure and mechanisms,mass,180.0,11.62
+5,VHR-2,structure and mechanisms,mass,185.0,11.68
+5,VHR-2,structure and mechanisms,mass,190.0,11.73
+5,VHR-2,structure and mechanisms,mass,195.0,11.82
+5,VHR-2,structure and mechanisms,mass,200.0,11.91
+5,VHR-2,structure and mechanisms,mass,205.0,12.14
+5,VHR-2,structure and mechanisms,mass,210.0,12.37
+5,VHR-2,structure and mechanisms,mass,215.0,12.66
+5,VHR-2,structure and mechanisms,mass,220.0,12.95
+5,VHR-2,structure and mechanisms,mass,225.0,13.23
+5,VHR-2,structure and mechanisms,mass,230.0,13.52
+5,VHR-2,structure and mechanisms,mass,235.0,13.88
+5,VHR-2,structure and mechanisms,mass,240.0,14.23
+5,VHR-2,structure and mechanisms,mass,245.0,14.63
+5,VHR-2,structure and mechanisms,mass,250.0,15.02
+5,VHR-2,structure and mechanisms,mass,255.0,15.43
+5,VHR-2,structure and mechanisms,mass,260.0,15.84
+5,VHR-2,structure and mechanisms,mass,265.0,16.34
+5,VHR-2,structure and mechanisms,mass,270.0,16.84
+5,VHR-2,structure and mechanisms,mass,275.0,17.35
+5,VHR-2,structure and mechanisms,mass,280.0,17.85
+5,VHR-2,structure and mechanisms,mass,285.0,18.40
+5,VHR-2,structure and mechanisms,mass,290.0,18.95
+5,VHR-2,structure and mechanisms,mass,295.0,19.53
+5,VHR-2,structure and mechanisms,mass,300.0,20.10
+5,VHR-2,structure and mechanisms,mass,305.0,20.69
+5,VHR-2,structure and mechanisms,mass,310.0,21.28
+5,VHR-2,structure and mechanisms,mass,315.0,21.99
+5,VHR-2,structure and mechanisms,mass,320.0,22.71
+5,VHR-2,structure and mechanisms,mass,325.0,23.53
+5,VHR-2,structure and mechanisms,mass,330.0,24.35
+5,VHR-2,structure and mechanisms,mass,335.0,25.18
+5,VHR-2,structure and mechanisms,mass,340.0,26.00
+5,VHR-2,structure and mechanisms,mass,345.0,26.82
+5,VHR-2,structure and mechanisms,mass,350.0,27.65
+5,VHR-2,structure and mechanisms,mass,355.0,28.72
+5,VHR-2,structure and mechanisms,mass,360.0,29.79
+5,VHR-2,structure and mechanisms,mass,365.0,30.85
+5,VHR-2,structure and mechanisms,mass,370.0,31.90
+5,VHR-2,structure and mechanisms,mass,375.0,32.90
+5,VHR-2,structure and mechanisms,mass,380.0,33.90
+5,VHR-2,structure and mechanisms,mass,385.0,35.19
+5,VHR-2,structure and mechanisms,mass,390.0,36.48
+5,VHR-2,structure and mechanisms,mass,395.0,37.73
+5,VHR-2,structure and mechanisms,mass,400.0,38.98
+5,VHR-2,structure and mechanisms,mass,405.0,40.34
+5,VHR-2,structure and mechanisms,mass,410.0,41.70
+5,VHR-2,structure and mechanisms,mass,415.0,43.20
+5,VHR-2,structure and mechanisms,mass,420.0,44.70
+5,VHR-2,structure and mechanisms,mass,425.0,46.04
+5,VHR-2,structure and mechanisms,mass,430.0,47.39
+5,VHR-2,structure and mechanisms,mass,435.0,49.16
+5,VHR-2,structure and mechanisms,mass,440.0,50.93
+5,VHR-2,structure and mechanisms,mass,445.0,52.77
+5,VHR-2,structure and mechanisms,mass,450.0,54.61
+5,VHR-2,structure and mechanisms,mass,455.0,56.31
+5,VHR-2,structure and mechanisms,mass,460.0,58.01
+5,VHR-2,structure and mechanisms,mass,465.0,59.87
+5,VHR-2,structure and mechanisms,mass,470.0,61.73
+5,VHR-2,structure and mechanisms,mass,475.0,63.96
+5,VHR-2,structure and mechanisms,mass,480.0,66.20
+5,VHR-2,structure and mechanisms,mass,485.0,68.24
+5,VHR-2,structure and mechanisms,mass,490.0,70.28
+5,VHR-2,structure and mechanisms,mass,495.0,72.80
+5,VHR-2,structure and mechanisms,mass,500.0,75.32
+5,VHR-2,structure and mechanisms,mass,505.0,77.66
+5,VHR-2,structure and mechanisms,mass,510.0,80.00
+5,VHR-2,structure and mechanisms,mass,515.0,82.40
+5,VHR-2,structure and mechanisms,mass,520.0,84.79
+5,VHR-2,structure and mechanisms,mass,525.0,87.32
+5,VHR-2,structure and mechanisms,mass,530.0,89.84
+5,VHR-2,structure and mechanisms,mass,535.0,92.93
+5,VHR-2,structure and mechanisms,mass,540.0,96.03
+5,VHR-2,structure and mechanisms,mass,545.0,98.78
+5,VHR-2,structure and mechanisms,mass,550.0,101.53
+5,VHR-2,structure and mechanisms,mass,555.0,104.47
+5,VHR-2,structure and mechanisms,mass,560.0,107.40
+5,VHR-2,structure and mechanisms,mass,565.0,110.92
+5,VHR-2,structure and mechanisms,mass,570.0,114.44
+5,VHR-2,structure and mechanisms,mass,575.0,117.57
+5,VHR-2,structure and mechanisms,mass,580.0,120.70
+5,VHR-2,structure and mechanisms,mass,585.0,123.96
+5,VHR-2,structure and mechanisms,mass,590.0,127.21
+5,VHR-2,structure and mechanisms,mass,595.0,131.30
+5,VHR-2,structure and mechanisms,mass,600.0,135.38
+5,VHR-2,structure and mechanisms,mass,605.0,138.84
+5,VHR-2,structure and mechanisms,mass,610.0,142.30
+5,VHR-2,structure and mechanisms,mass,615.0,145.86
+5,VHR-2,structure and mechanisms,mass,620.0,149.42
+5,VHR-2,structure and mechanisms,mass,625.0,154.04
+5,VHR-2,structure and mechanisms,mass,630.0,158.65
+5,VHR-2,structure and mechanisms,mass,635.0,162.48
+5,VHR-2,structure and mechanisms,mass,640.0,166.30
+5,VHR-2,structure and mechanisms,mass,645.0,171.24
+5,VHR-2,structure and mechanisms,mass,650.0,176.17
+5,VHR-2,structure and mechanisms,mass,655.0,180.25
+5,VHR-2,structure and mechanisms,mass,660.0,184.33
+5,VHR-2,structure and mechanisms,mass,665.0,189.46
+5,VHR-2,structure and mechanisms,mass,670.0,194.59
+5,VHR-2,structure and mechanisms,mass,675.0,199.10
+5,VHR-2,structure and mechanisms,mass,680.0,203.61
+5,VHR-2,structure and mechanisms,mass,685.0,209.04
+5,VHR-2,structure and mechanisms,mass,690.0,214.47
+5,VHR-2,structure and mechanisms,mass,695.0,219.25
+5,VHR-2,structure and mechanisms,mass,700.0,224.03
+5,VHR-2,structure and mechanisms,mass,705.0,229.87
+5,VHR-2,structure and mechanisms,mass,710.0,235.72
+5,VHR-2,structure and mechanisms,mass,715.0,241.89
+5,VHR-2,structure and mechanisms,mass,720.0,248.06
+5,VHR-2,structure and mechanisms,mass,725.0,253.25
+5,VHR-2,structure and mechanisms,mass,730.0,258.43
+5,VHR-2,structure and mechanisms,mass,735.0,264.81
+5,VHR-2,structure and mechanisms,mass,740.0,271.20
+5,VHR-2,structure and mechanisms,mass,745.0,278.03
+5,VHR-2,structure and mechanisms,mass,750.0,284.86
+5,VHR-2,structure and mechanisms,mass,755.0,290.35
+5,VHR-2,structure and mechanisms,mass,760.0,295.84
+5,VHR-2,structure and mechanisms,mass,765.0,302.78
+5,VHR-2,structure and mechanisms,mass,770.0,309.72
+5,VHR-2,structure and mechanisms,mass,775.0,317.14
+5,VHR-2,structure and mechanisms,mass,780.0,324.56
+5,VHR-2,structure and mechanisms,mass,785.0,332.18
+5,VHR-2,structure and mechanisms,mass,790.0,339.79
+5,VHR-2,structure and mechanisms,mass,795.0,345.61
+5,VHR-2,structure and mechanisms,mass,800.0,351.42
+5,VHR-2,payload,power,155.0,399.98
+5,VHR-2,payload,power,160.0,399.98
+5,VHR-2,payload,power,165.0,399.98
+5,VHR-2,payload,power,170.0,399.98
+5,VHR-2,payload,power,175.0,399.98
+5,VHR-2,payload,power,180.0,399.98
+5,VHR-2,payload,power,185.0,399.98
+5,VHR-2,payload,power,190.0,399.98
+5,VHR-2,payload,power,195.0,399.98
+5,VHR-2,payload,power,200.0,399.98
+5,VHR-2,payload,power,205.0,399.98
+5,VHR-2,payload,power,210.0,399.98
+5,VHR-2,payload,power,215.0,399.98
+5,VHR-2,payload,power,220.0,399.98
+5,VHR-2,payload,power,225.0,399.98
+5,VHR-2,payload,power,230.0,399.98
+5,VHR-2,payload,power,235.0,399.98
+5,VHR-2,payload,power,240.0,399.98
+5,VHR-2,payload,power,245.0,399.98
+5,VHR-2,payload,power,250.0,399.98
+5,VHR-2,payload,power,255.0,399.98
+5,VHR-2,payload,power,260.0,399.98
+5,VHR-2,payload,power,265.0,399.98
+5,VHR-2,payload,power,270.0,399.98
+5,VHR-2,payload,power,275.0,399.98
+5,VHR-2,payload,power,280.0,399.98
+5,VHR-2,payload,power,285.0,399.98
+5,VHR-2,payload,power,290.0,399.98
+5,VHR-2,payload,power,295.0,399.98
+5,VHR-2,payload,power,300.0,399.98
+5,VHR-2,payload,power,305.0,399.98
+5,VHR-2,payload,power,310.0,399.98
+5,VHR-2,payload,power,315.0,399.98
+5,VHR-2,payload,power,320.0,399.98
+5,VHR-2,payload,power,325.0,399.98
+5,VHR-2,payload,power,330.0,399.98
+5,VHR-2,payload,power,335.0,399.98
+5,VHR-2,payload,power,340.0,399.98
+5,VHR-2,payload,power,345.0,399.98
+5,VHR-2,payload,power,350.0,399.98
+5,VHR-2,payload,power,355.0,399.98
+5,VHR-2,payload,power,360.0,399.98
+5,VHR-2,payload,power,365.0,399.98
+5,VHR-2,payload,power,370.0,399.98
+5,VHR-2,payload,power,375.0,399.98
+5,VHR-2,payload,power,380.0,399.98
+5,VHR-2,payload,power,385.0,399.98
+5,VHR-2,payload,power,390.0,399.98
+5,VHR-2,payload,power,395.0,399.98
+5,VHR-2,payload,power,400.0,399.98
+5,VHR-2,payload,power,405.0,399.98
+5,VHR-2,payload,power,410.0,399.98
+5,VHR-2,payload,power,415.0,399.98
+5,VHR-2,payload,power,420.0,399.98
+5,VHR-2,payload,power,425.0,399.98
+5,VHR-2,payload,power,430.0,399.98
+5,VHR-2,payload,power,435.0,399.98
+5,VHR-2,payload,power,440.0,399.98
+5,VHR-2,payload,power,445.0,399.98
+5,VHR-2,payload,power,450.0,399.98
+5,VHR-2,payload,power,455.0,399.98
+5,VHR-2,payload,power,460.0,399.98
+5,VHR-2,payload,power,465.0,399.98
+5,VHR-2,payload,power,470.0,399.98
+5,VHR-2,payload,power,475.0,399.98
+5,VHR-2,payload,power,480.0,399.98
+5,VHR-2,payload,power,485.0,399.98
+5,VHR-2,payload,power,490.0,399.98
+5,VHR-2,payload,power,495.0,399.98
+5,VHR-2,payload,power,500.0,399.98
+5,VHR-2,payload,power,505.0,399.98
+5,VHR-2,payload,power,510.0,399.98
+5,VHR-2,payload,power,515.0,399.98
+5,VHR-2,payload,power,520.0,399.98
+5,VHR-2,payload,power,525.0,399.98
+5,VHR-2,payload,power,530.0,399.98
+5,VHR-2,payload,power,535.0,399.98
+5,VHR-2,payload,power,540.0,399.98
+5,VHR-2,payload,power,545.0,399.98
+5,VHR-2,payload,power,550.0,399.98
+5,VHR-2,payload,power,555.0,399.98
+5,VHR-2,payload,power,560.0,399.98
+5,VHR-2,payload,power,565.0,399.98
+5,VHR-2,payload,power,570.0,399.98
+5,VHR-2,payload,power,575.0,399.98
+5,VHR-2,payload,power,580.0,399.98
+5,VHR-2,payload,power,585.0,399.98
+5,VHR-2,payload,power,590.0,399.98
+5,VHR-2,payload,power,595.0,399.98
+5,VHR-2,payload,power,600.0,399.98
+5,VHR-2,payload,power,605.0,399.98
+5,VHR-2,payload,power,610.0,399.98
+5,VHR-2,payload,power,615.0,399.98
+5,VHR-2,payload,power,620.0,399.98
+5,VHR-2,payload,power,625.0,399.98
+5,VHR-2,payload,power,630.0,399.98
+5,VHR-2,payload,power,635.0,399.98
+5,VHR-2,payload,power,640.0,399.98
+5,VHR-2,payload,power,645.0,399.98
+5,VHR-2,payload,power,650.0,399.98
+5,VHR-2,payload,power,655.0,399.98
+5,VHR-2,payload,power,660.0,399.98
+5,VHR-2,payload,power,665.0,399.98
+5,VHR-2,payload,power,670.0,399.98
+5,VHR-2,payload,power,675.0,399.98
+5,VHR-2,payload,power,680.0,399.98
+5,VHR-2,payload,power,685.0,399.98
+5,VHR-2,payload,power,690.0,399.98
+5,VHR-2,payload,power,695.0,399.98
+5,VHR-2,payload,power,700.0,399.98
+5,VHR-2,payload,power,705.0,399.98
+5,VHR-2,payload,power,710.0,399.98
+5,VHR-2,payload,power,715.0,399.98
+5,VHR-2,payload,power,720.0,399.98
+5,VHR-2,payload,power,725.0,399.98
+5,VHR-2,payload,power,730.0,399.98
+5,VHR-2,payload,power,735.0,399.98
+5,VHR-2,payload,power,740.0,399.98
+5,VHR-2,payload,power,745.0,399.98
+5,VHR-2,payload,power,750.0,399.98
+5,VHR-2,payload,power,755.0,399.98
+5,VHR-2,payload,power,760.0,399.98
+5,VHR-2,payload,power,765.0,399.98
+5,VHR-2,payload,power,770.0,399.98
+5,VHR-2,payload,power,775.0,399.98
+5,VHR-2,payload,power,780.0,399.98
+5,VHR-2,payload,power,785.0,399.98
+5,VHR-2,payload,power,790.0,399.98
+5,VHR-2,payload,power,795.0,399.98
+5,VHR-2,payload,power,800.0,399.98
+5,VHR-2,propulsion,power,170.0,4126.68
+5,VHR-2,propulsion,power,175.0,3493.96
+5,VHR-2,propulsion,power,180.0,2861.51
+5,VHR-2,propulsion,power,185.0,2506.14
+5,VHR-2,propulsion,power,190.0,2150.77
+5,VHR-2,propulsion,power,195.0,1916.58
+5,VHR-2,propulsion,power,200.0,1682.39
+5,VHR-2,propulsion,power,205.0,1527.46
+5,VHR-2,propulsion,power,210.0,1372.55
+5,VHR-2,propulsion,power,215.0,1258.50
+5,VHR-2,propulsion,power,220.0,1144.45
+5,VHR-2,propulsion,power,225.0,1062.09
+5,VHR-2,propulsion,power,230.0,979.73
+5,VHR-2,propulsion,power,235.0,910.80
+5,VHR-2,propulsion,power,240.0,841.87
+5,VHR-2,propulsion,power,245.0,780.76
+5,VHR-2,propulsion,power,250.0,719.66
+5,VHR-2,propulsion,power,255.0,678.00
+5,VHR-2,propulsion,power,260.0,636.34
+5,VHR-2,propulsion,power,265.0,597.46
+5,VHR-2,propulsion,power,270.0,558.58
+5,VHR-2,propulsion,power,275.0,525.73
+5,VHR-2,propulsion,power,280.0,492.87
+5,VHR-2,propulsion,power,285.0,464.78
+5,VHR-2,propulsion,power,290.0,436.68
+5,VHR-2,propulsion,power,295.0,412.45
+5,VHR-2,propulsion,power,300.0,388.21
+5,VHR-2,propulsion,power,305.0,367.16
+5,VHR-2,propulsion,power,310.0,346.11
+5,VHR-2,propulsion,power,315.0,327.80
+5,VHR-2,propulsion,power,320.0,309.49
+5,VHR-2,propulsion,power,325.0,293.45
+5,VHR-2,propulsion,power,330.0,277.40
+5,VHR-2,propulsion,power,335.0,263.29
+5,VHR-2,propulsion,power,340.0,249.18
+5,VHR-2,propulsion,power,345.0,236.74
+5,VHR-2,propulsion,power,350.0,224.29
+5,VHR-2,propulsion,power,355.0,213.22
+5,VHR-2,propulsion,power,360.0,202.15
+5,VHR-2,propulsion,power,365.0,192.34
+5,VHR-2,propulsion,power,370.0,182.53
+5,VHR-2,propulsion,power,375.0,173.77
+5,VHR-2,propulsion,power,380.0,165.01
+5,VHR-2,propulsion,power,385.0,157.21
+5,VHR-2,propulsion,power,390.0,149.41
+5,VHR-2,propulsion,power,395.0,142.43
+5,VHR-2,propulsion,power,400.0,135.46
+5,VHR-2,propulsion,power,405.0,129.16
+5,VHR-2,propulsion,power,410.0,122.85
+5,VHR-2,propulsion,power,415.0,117.24
+5,VHR-2,propulsion,power,420.0,111.63
+5,VHR-2,propulsion,power,425.0,106.56
+5,VHR-2,propulsion,power,430.0,101.48
+5,VHR-2,propulsion,power,435.0,96.92
+5,VHR-2,propulsion,power,440.0,92.36
+5,VHR-2,propulsion,power,445.0,88.27
+5,VHR-2,propulsion,power,450.0,84.18
+5,VHR-2,propulsion,power,455.0,80.43
+5,VHR-2,propulsion,power,460.0,76.67
+5,VHR-2,propulsion,power,465.0,73.32
+5,VHR-2,propulsion,power,470.0,69.97
+5,VHR-2,propulsion,power,475.0,66.93
+5,VHR-2,propulsion,power,480.0,63.88
+5,VHR-2,propulsion,power,485.0,61.11
+5,VHR-2,propulsion,power,490.0,58.34
+5,VHR-2,propulsion,power,495.0,55.86
+5,VHR-2,propulsion,power,500.0,53.38
+5,VHR-2,propulsion,power,505.0,51.10
+5,VHR-2,propulsion,power,510.0,48.82
+5,VHR-2,propulsion,power,515.0,46.74
+5,VHR-2,propulsion,power,520.0,44.66
+5,VHR-2,propulsion,power,525.0,42.78
+5,VHR-2,propulsion,power,530.0,40.91
+5,VHR-2,propulsion,power,535.0,39.21
+5,VHR-2,propulsion,power,540.0,37.51
+5,VHR-2,propulsion,power,545.0,35.94
+5,VHR-2,propulsion,power,550.0,34.38
+5,VHR-2,propulsion,power,555.0,32.95
+5,VHR-2,propulsion,power,560.0,31.52
+5,VHR-2,propulsion,power,565.0,30.24
+5,VHR-2,propulsion,power,570.0,28.97
+5,VHR-2,propulsion,power,575.0,27.79
+5,VHR-2,propulsion,power,580.0,26.60
+5,VHR-2,propulsion,power,585.0,25.53
+5,VHR-2,propulsion,power,590.0,24.46
+5,VHR-2,propulsion,power,595.0,23.45
+5,VHR-2,propulsion,power,600.0,22.44
+5,VHR-2,propulsion,power,605.0,21.55
+5,VHR-2,propulsion,power,610.0,20.66
+5,VHR-2,propulsion,power,615.0,19.83
+5,VHR-2,propulsion,power,620.0,19.00
+5,VHR-2,propulsion,power,625.0,18.26
+5,VHR-2,propulsion,power,630.0,17.53
+5,VHR-2,propulsion,power,635.0,16.83
+5,VHR-2,propulsion,power,640.0,16.14
+5,VHR-2,propulsion,power,645.0,15.49
+5,VHR-2,propulsion,power,650.0,14.84
+5,VHR-2,propulsion,power,655.0,14.28
+5,VHR-2,propulsion,power,660.0,13.73
+5,VHR-2,propulsion,power,665.0,13.17
+5,VHR-2,propulsion,power,670.0,12.61
+5,VHR-2,propulsion,power,675.0,12.14
+5,VHR-2,propulsion,power,680.0,11.67
+5,VHR-2,propulsion,power,685.0,11.20
+5,VHR-2,propulsion,power,690.0,10.73
+5,VHR-2,propulsion,power,695.0,10.34
+5,VHR-2,propulsion,power,700.0,9.95
+5,VHR-2,propulsion,power,705.0,9.56
+5,VHR-2,propulsion,power,710.0,9.17
+5,VHR-2,propulsion,power,715.0,8.85
+5,VHR-2,propulsion,power,720.0,8.53
+5,VHR-2,propulsion,power,725.0,8.20
+5,VHR-2,propulsion,power,730.0,7.88
+5,VHR-2,propulsion,power,735.0,7.56
+5,VHR-2,propulsion,power,740.0,7.24
+5,VHR-2,propulsion,power,745.0,7.00
+5,VHR-2,propulsion,power,750.0,6.75
+5,VHR-2,propulsion,power,755.0,6.51
+5,VHR-2,propulsion,power,760.0,6.26
+5,VHR-2,propulsion,power,765.0,6.01
+5,VHR-2,propulsion,power,770.0,5.77
+5,VHR-2,propulsion,power,775.0,5.58
+5,VHR-2,propulsion,power,780.0,5.40
+5,VHR-2,propulsion,power,785.0,5.21
+5,VHR-2,propulsion,power,790.0,5.02
+5,VHR-2,propulsion,power,795.0,4.84
+5,VHR-2,propulsion,power,800.0,4.65
+5,VHR-2,"guidance, navigation, and control",power,170.0,43.99
+5,VHR-2,"guidance, navigation, and control",power,175.0,41.67
+5,VHR-2,"guidance, navigation, and control",power,180.0,39.34
+5,VHR-2,"guidance, navigation, and control",power,185.0,37.80
+5,VHR-2,"guidance, navigation, and control",power,190.0,36.25
+5,VHR-2,"guidance, navigation, and control",power,195.0,35.21
+5,VHR-2,"guidance, navigation, and control",power,200.0,34.16
+5,VHR-2,"guidance, navigation, and control",power,205.0,33.51
+5,VHR-2,"guidance, navigation, and control",power,210.0,32.86
+5,VHR-2,"guidance, navigation, and control",power,215.0,32.34
+5,VHR-2,"guidance, navigation, and control",power,220.0,31.83
+5,VHR-2,"guidance, navigation, and control",power,225.0,31.49
+5,VHR-2,"guidance, navigation, and control",power,230.0,31.16
+5,VHR-2,"guidance, navigation, and control",power,235.0,30.87
+5,VHR-2,"guidance, navigation, and control",power,240.0,30.58
+5,VHR-2,"guidance, navigation, and control",power,245.0,30.33
+5,VHR-2,"guidance, navigation, and control",power,250.0,30.09
+5,VHR-2,"guidance, navigation, and control",power,255.0,30.00
+5,VHR-2,"guidance, navigation, and control",power,260.0,29.91
+5,VHR-2,"guidance, navigation, and control",power,265.0,29.82
+5,VHR-2,"guidance, navigation, and control",power,270.0,29.73
+5,VHR-2,"guidance, navigation, and control",power,275.0,29.71
+5,VHR-2,"guidance, navigation, and control",power,280.0,29.68
+5,VHR-2,"guidance, navigation, and control",power,285.0,29.66
+5,VHR-2,"guidance, navigation, and control",power,290.0,29.64
+5,VHR-2,"guidance, navigation, and control",power,295.0,29.71
+5,VHR-2,"guidance, navigation, and control",power,300.0,29.77
+5,VHR-2,"guidance, navigation, and control",power,305.0,29.86
+5,VHR-2,"guidance, navigation, and control",power,310.0,29.95
+5,VHR-2,"guidance, navigation, and control",power,315.0,30.09
+5,VHR-2,"guidance, navigation, and control",power,320.0,30.22
+5,VHR-2,"guidance, navigation, and control",power,325.0,30.38
+5,VHR-2,"guidance, navigation, and control",power,330.0,30.54
+5,VHR-2,"guidance, navigation, and control",power,335.0,30.74
+5,VHR-2,"guidance, navigation, and control",power,340.0,30.94
+5,VHR-2,"guidance, navigation, and control",power,345.0,31.16
+5,VHR-2,"guidance, navigation, and control",power,350.0,31.38
+5,VHR-2,"guidance, navigation, and control",power,355.0,31.67
+5,VHR-2,"guidance, navigation, and control",power,360.0,31.97
+5,VHR-2,"guidance, navigation, and control",power,365.0,32.28
+5,VHR-2,"guidance, navigation, and control",power,370.0,32.59
+5,VHR-2,"guidance, navigation, and control",power,375.0,32.95
+5,VHR-2,"guidance, navigation, and control",power,380.0,33.30
+5,VHR-2,"guidance, navigation, and control",power,385.0,33.68
+5,VHR-2,"guidance, navigation, and control",power,390.0,34.06
+5,VHR-2,"guidance, navigation, and control",power,395.0,34.49
+5,VHR-2,"guidance, navigation, and control",power,400.0,34.91
+5,VHR-2,"guidance, navigation, and control",power,405.0,35.41
+5,VHR-2,"guidance, navigation, and control",power,410.0,35.90
+5,VHR-2,"guidance, navigation, and control",power,415.0,36.37
+5,VHR-2,"guidance, navigation, and control",power,420.0,36.84
+5,VHR-2,"guidance, navigation, and control",power,425.0,37.33
+5,VHR-2,"guidance, navigation, and control",power,430.0,37.82
+5,VHR-2,"guidance, navigation, and control",power,435.0,38.40
+5,VHR-2,"guidance, navigation, and control",power,440.0,38.98
+5,VHR-2,"guidance, navigation, and control",power,445.0,39.56
+5,VHR-2,"guidance, navigation, and control",power,450.0,40.14
+5,VHR-2,"guidance, navigation, and control",power,455.0,40.77
+5,VHR-2,"guidance, navigation, and control",power,460.0,41.40
+5,VHR-2,"guidance, navigation, and control",power,465.0,42.04
+5,VHR-2,"guidance, navigation, and control",power,470.0,42.69
+5,VHR-2,"guidance, navigation, and control",power,475.0,43.36
+5,VHR-2,"guidance, navigation, and control",power,480.0,44.04
+5,VHR-2,"guidance, navigation, and control",power,485.0,44.77
+5,VHR-2,"guidance, navigation, and control",power,490.0,45.51
+5,VHR-2,"guidance, navigation, and control",power,495.0,46.20
+5,VHR-2,"guidance, navigation, and control",power,500.0,46.90
+5,VHR-2,"guidance, navigation, and control",power,505.0,47.68
+5,VHR-2,"guidance, navigation, and control",power,510.0,48.46
+5,VHR-2,"guidance, navigation, and control",power,515.0,49.26
+5,VHR-2,"guidance, navigation, and control",power,520.0,50.07
+5,VHR-2,"guidance, navigation, and control",power,525.0,50.92
+5,VHR-2,"guidance, navigation, and control",power,530.0,51.77
+5,VHR-2,"guidance, navigation, and control",power,535.0,52.57
+5,VHR-2,"guidance, navigation, and control",power,540.0,53.38
+5,VHR-2,"guidance, navigation, and control",power,545.0,54.29
+5,VHR-2,"guidance, navigation, and control",power,550.0,55.21
+5,VHR-2,"guidance, navigation, and control",power,555.0,56.17
+5,VHR-2,"guidance, navigation, and control",power,560.0,57.13
+5,VHR-2,"guidance, navigation, and control",power,565.0,58.01
+5,VHR-2,"guidance, navigation, and control",power,570.0,58.88
+5,VHR-2,"guidance, navigation, and control",power,575.0,59.86
+5,VHR-2,"guidance, navigation, and control",power,580.0,60.84
+5,VHR-2,"guidance, navigation, and control",power,585.0,61.83
+5,VHR-2,"guidance, navigation, and control",power,590.0,62.81
+5,VHR-2,"guidance, navigation, and control",power,595.0,63.86
+5,VHR-2,"guidance, navigation, and control",power,600.0,64.91
+5,VHR-2,"guidance, navigation, and control",power,605.0,65.99
+5,VHR-2,"guidance, navigation, and control",power,610.0,67.06
+5,VHR-2,"guidance, navigation, and control",power,615.0,68.13
+5,VHR-2,"guidance, navigation, and control",power,620.0,69.20
+5,VHR-2,"guidance, navigation, and control",power,625.0,70.32
+5,VHR-2,"guidance, navigation, and control",power,630.0,71.44
+5,VHR-2,"guidance, navigation, and control",power,635.0,72.58
+5,VHR-2,"guidance, navigation, and control",power,640.0,73.72
+5,VHR-2,"guidance, navigation, and control",power,645.0,74.88
+5,VHR-2,"guidance, navigation, and control",power,650.0,76.04
+5,VHR-2,"guidance, navigation, and control",power,655.0,77.25
+5,VHR-2,"guidance, navigation, and control",power,660.0,78.46
+5,VHR-2,"guidance, navigation, and control",power,665.0,79.71
+5,VHR-2,"guidance, navigation, and control",power,670.0,80.96
+5,VHR-2,"guidance, navigation, and control",power,675.0,82.22
+5,VHR-2,"guidance, navigation, and control",power,680.0,83.49
+5,VHR-2,"guidance, navigation, and control",power,685.0,84.75
+5,VHR-2,"guidance, navigation, and control",power,690.0,86.01
+5,VHR-2,"guidance, navigation, and control",power,695.0,87.35
+5,VHR-2,"guidance, navigation, and control",power,700.0,88.69
+5,VHR-2,"guidance, navigation, and control",power,705.0,90.04
+5,VHR-2,"guidance, navigation, and control",power,710.0,91.38
+5,VHR-2,"guidance, navigation, and control",power,715.0,92.75
+5,VHR-2,"guidance, navigation, and control",power,720.0,94.12
+5,VHR-2,"guidance, navigation, and control",power,725.0,95.57
+5,VHR-2,"guidance, navigation, and control",power,730.0,97.02
+5,VHR-2,"guidance, navigation, and control",power,735.0,98.47
+5,VHR-2,"guidance, navigation, and control",power,740.0,99.91
+5,VHR-2,"guidance, navigation, and control",power,745.0,101.34
+5,VHR-2,"guidance, navigation, and control",power,750.0,102.77
+5,VHR-2,"guidance, navigation, and control",power,755.0,104.31
+5,VHR-2,"guidance, navigation, and control",power,760.0,105.84
+5,VHR-2,"guidance, navigation, and control",power,765.0,107.37
+5,VHR-2,"guidance, navigation, and control",power,770.0,108.90
+5,VHR-2,"guidance, navigation, and control",power,775.0,110.45
+5,VHR-2,"guidance, navigation, and control",power,780.0,112.00
+5,VHR-2,"guidance, navigation, and control",power,785.0,113.64
+5,VHR-2,"guidance, navigation, and control",power,790.0,115.28
+5,VHR-2,"guidance, navigation, and control",power,795.0,116.85
+5,VHR-2,"guidance, navigation, and control",power,800.0,118.43
+5,VHR-2,communications,power,170.0,8.67
+5,VHR-2,communications,power,175.0,8.96
+5,VHR-2,communications,power,180.0,9.26
+5,VHR-2,communications,power,185.0,9.59
+5,VHR-2,communications,power,190.0,9.93
+5,VHR-2,communications,power,195.0,10.17
+5,VHR-2,communications,power,200.0,10.41
+5,VHR-2,communications,power,205.0,10.73
+5,VHR-2,communications,power,210.0,11.04
+5,VHR-2,communications,power,215.0,11.36
+5,VHR-2,communications,power,220.0,11.67
+5,VHR-2,communications,power,225.0,11.98
+5,VHR-2,communications,power,230.0,12.29
+5,VHR-2,communications,power,235.0,12.58
+5,VHR-2,communications,power,240.0,12.87
+5,VHR-2,communications,power,245.0,13.16
+5,VHR-2,communications,power,250.0,13.45
+5,VHR-2,communications,power,255.0,13.68
+5,VHR-2,communications,power,260.0,13.90
+5,VHR-2,communications,power,265.0,14.02
+5,VHR-2,communications,power,270.0,14.13
+5,VHR-2,communications,power,275.0,14.33
+5,VHR-2,communications,power,280.0,14.53
+5,VHR-2,communications,power,285.0,14.82
+5,VHR-2,communications,power,290.0,15.11
+5,VHR-2,communications,power,295.0,15.31
+5,VHR-2,communications,power,300.0,15.51
+5,VHR-2,communications,power,305.0,15.74
+5,VHR-2,communications,power,310.0,15.96
+5,VHR-2,communications,power,315.0,16.14
+5,VHR-2,communications,power,320.0,16.32
+5,VHR-2,communications,power,325.0,16.54
+5,VHR-2,communications,power,330.0,16.76
+5,VHR-2,communications,power,335.0,16.92
+5,VHR-2,communications,power,340.0,17.08
+5,VHR-2,communications,power,345.0,17.32
+5,VHR-2,communications,power,350.0,17.57
+5,VHR-2,communications,power,355.0,17.84
+5,VHR-2,communications,power,360.0,18.10
+5,VHR-2,communications,power,365.0,18.35
+5,VHR-2,communications,power,370.0,18.60
+5,VHR-2,communications,power,375.0,18.89
+5,VHR-2,communications,power,380.0,19.18
+5,VHR-2,communications,power,385.0,19.38
+5,VHR-2,communications,power,390.0,19.58
+5,VHR-2,communications,power,395.0,19.76
+5,VHR-2,communications,power,400.0,19.94
+5,VHR-2,communications,power,405.0,20.14
+5,VHR-2,communications,power,410.0,20.34
+5,VHR-2,communications,power,415.0,20.52
+5,VHR-2,communications,power,420.0,20.70
+5,VHR-2,communications,power,425.0,20.81
+5,VHR-2,communications,power,430.0,20.92
+5,VHR-2,communications,power,435.0,21.01
+5,VHR-2,communications,power,440.0,21.10
+5,VHR-2,communications,power,445.0,21.12
+5,VHR-2,communications,power,450.0,21.15
+5,VHR-2,communications,power,455.0,21.32
+5,VHR-2,communications,power,460.0,21.50
+5,VHR-2,communications,power,465.0,21.57
+5,VHR-2,communications,power,470.0,21.64
+5,VHR-2,communications,power,475.0,21.79
+5,VHR-2,communications,power,480.0,21.95
+5,VHR-2,communications,power,485.0,22.02
+5,VHR-2,communications,power,490.0,22.08
+5,VHR-2,communications,power,495.0,22.11
+5,VHR-2,communications,power,500.0,22.13
+5,VHR-2,communications,power,505.0,22.15
+5,VHR-2,communications,power,510.0,22.18
+5,VHR-2,communications,power,515.0,22.20
+5,VHR-2,communications,power,520.0,22.22
+5,VHR-2,communications,power,525.0,22.40
+5,VHR-2,communications,power,530.0,22.57
+5,VHR-2,communications,power,535.0,22.82
+5,VHR-2,communications,power,540.0,23.07
+5,VHR-2,communications,power,545.0,23.22
+5,VHR-2,communications,power,550.0,23.38
+5,VHR-2,communications,power,555.0,23.54
+5,VHR-2,communications,power,560.0,23.69
+5,VHR-2,communications,power,565.0,23.69
+5,VHR-2,communications,power,570.0,23.69
+5,VHR-2,communications,power,575.0,23.81
+5,VHR-2,communications,power,580.0,23.92
+5,VHR-2,communications,power,585.0,24.07
+5,VHR-2,communications,power,590.0,24.23
+5,VHR-2,communications,power,595.0,24.36
+5,VHR-2,communications,power,600.0,24.50
+5,VHR-2,communications,power,605.0,24.63
+5,VHR-2,communications,power,610.0,24.77
+5,VHR-2,communications,power,615.0,24.88
+5,VHR-2,communications,power,620.0,24.99
+5,VHR-2,communications,power,625.0,25.10
+5,VHR-2,communications,power,630.0,25.21
+5,VHR-2,communications,power,635.0,25.35
+5,VHR-2,communications,power,640.0,25.48
+5,VHR-2,communications,power,645.0,25.73
+5,VHR-2,communications,power,650.0,25.97
+5,VHR-2,communications,power,655.0,26.13
+5,VHR-2,communications,power,660.0,26.29
+5,VHR-2,communications,power,665.0,26.47
+5,VHR-2,communications,power,670.0,26.64
+5,VHR-2,communications,power,675.0,26.85
+5,VHR-2,communications,power,680.0,27.05
+5,VHR-2,communications,power,685.0,27.25
+5,VHR-2,communications,power,690.0,27.45
+5,VHR-2,communications,power,695.0,27.59
+5,VHR-2,communications,power,700.0,27.74
+5,VHR-2,communications,power,705.0,28.00
+5,VHR-2,communications,power,710.0,28.25
+5,VHR-2,communications,power,715.0,28.45
+5,VHR-2,communications,power,720.0,28.66
+5,VHR-2,communications,power,725.0,28.86
+5,VHR-2,communications,power,730.0,29.06
+5,VHR-2,communications,power,735.0,29.26
+5,VHR-2,communications,power,740.0,29.46
+5,VHR-2,communications,power,745.0,29.66
+5,VHR-2,communications,power,750.0,29.86
+5,VHR-2,communications,power,755.0,30.01
+5,VHR-2,communications,power,760.0,30.15
+5,VHR-2,communications,power,765.0,30.25
+5,VHR-2,communications,power,770.0,30.35
+5,VHR-2,communications,power,775.0,30.58
+5,VHR-2,communications,power,780.0,30.80
+5,VHR-2,communications,power,785.0,30.88
+5,VHR-2,communications,power,790.0,30.96
+5,VHR-2,communications,power,795.0,31.10
+5,VHR-2,communications,power,800.0,31.25
+5,VHR-2,electrical power system,power,175.0,524.87
+5,VHR-2,electrical power system,power,180.0,447.53
+5,VHR-2,electrical power system,power,185.0,403.96
+5,VHR-2,electrical power system,power,190.0,360.40
+5,VHR-2,electrical power system,power,195.0,331.39
+5,VHR-2,electrical power system,power,200.0,302.39
+5,VHR-2,electrical power system,power,205.0,283.46
+5,VHR-2,electrical power system,power,210.0,264.53
+5,VHR-2,electrical power system,power,215.0,250.48
+5,VHR-2,electrical power system,power,220.0,236.44
+5,VHR-2,electrical power system,power,225.0,226.12
+5,VHR-2,electrical power system,power,230.0,215.80
+5,VHR-2,electrical power system,power,235.0,207.32
+5,VHR-2,electrical power system,power,240.0,198.85
+5,VHR-2,electrical power system,power,245.0,191.43
+5,VHR-2,electrical power system,power,250.0,184.01
+5,VHR-2,electrical power system,power,255.0,178.69
+5,VHR-2,electrical power system,power,260.0,173.37
+5,VHR-2,electrical power system,power,265.0,168.54
+5,VHR-2,electrical power system,power,270.0,163.71
+5,VHR-2,electrical power system,power,275.0,159.71
+5,VHR-2,electrical power system,power,280.0,155.71
+5,VHR-2,electrical power system,power,285.0,152.24
+5,VHR-2,electrical power system,power,290.0,148.78
+5,VHR-2,electrical power system,power,295.0,145.83
+5,VHR-2,electrical power system,power,300.0,142.88
+5,VHR-2,electrical power system,power,305.0,140.29
+5,VHR-2,electrical power system,power,310.0,137.69
+5,VHR-2,electrical power system,power,315.0,135.46
+5,VHR-2,electrical power system,power,320.0,133.22
+5,VHR-2,electrical power system,power,325.0,131.21
+5,VHR-2,electrical power system,power,330.0,129.20
+5,VHR-2,electrical power system,power,335.0,127.43
+5,VHR-2,electrical power system,power,340.0,125.67
+5,VHR-2,electrical power system,power,345.0,124.17
+5,VHR-2,electrical power system,power,350.0,122.67
+5,VHR-2,electrical power system,power,355.0,121.31
+5,VHR-2,electrical power system,power,360.0,119.94
+5,VHR-2,electrical power system,power,365.0,118.78
+5,VHR-2,electrical power system,power,370.0,117.62
+5,VHR-2,electrical power system,power,375.0,116.55
+5,VHR-2,electrical power system,power,380.0,115.47
+5,VHR-2,electrical power system,power,385.0,114.56
+5,VHR-2,electrical power system,power,390.0,113.64
+5,VHR-2,electrical power system,power,395.0,112.81
+5,VHR-2,electrical power system,power,400.0,111.99
+5,VHR-2,electrical power system,power,405.0,111.27
+5,VHR-2,electrical power system,power,410.0,110.55
+5,VHR-2,electrical power system,power,415.0,109.88
+5,VHR-2,electrical power system,power,420.0,109.21
+5,VHR-2,electrical power system,power,425.0,108.59
+5,VHR-2,electrical power system,power,430.0,107.96
+5,VHR-2,electrical power system,power,435.0,107.43
+5,VHR-2,electrical power system,power,440.0,106.89
+5,VHR-2,electrical power system,power,445.0,106.42
+5,VHR-2,electrical power system,power,450.0,105.95
+5,VHR-2,electrical power system,power,455.0,105.55
+5,VHR-2,electrical power system,power,460.0,105.15
+5,VHR-2,electrical power system,power,465.0,104.74
+5,VHR-2,electrical power system,power,470.0,104.34
+5,VHR-2,electrical power system,power,475.0,104.03
+5,VHR-2,electrical power system,power,480.0,103.72
+5,VHR-2,electrical power system,power,485.0,103.43
+5,VHR-2,electrical power system,power,490.0,103.13
+5,VHR-2,electrical power system,power,495.0,102.87
+5,VHR-2,electrical power system,power,500.0,102.60
+5,VHR-2,electrical power system,power,505.0,102.42
+5,VHR-2,electrical power system,power,510.0,102.24
+5,VHR-2,electrical power system,power,515.0,102.06
+5,VHR-2,electrical power system,power,520.0,101.88
+5,VHR-2,electrical power system,power,525.0,101.77
+5,VHR-2,electrical power system,power,530.0,101.66
+5,VHR-2,electrical power system,power,535.0,101.53
+5,VHR-2,electrical power system,power,540.0,101.39
+5,VHR-2,electrical power system,power,545.0,101.28
+5,VHR-2,electrical power system,power,550.0,101.17
+5,VHR-2,electrical power system,power,555.0,101.12
+5,VHR-2,electrical power system,power,560.0,101.08
+5,VHR-2,electrical power system,power,565.0,100.99
+5,VHR-2,electrical power system,power,570.0,100.90
+5,VHR-2,electrical power system,power,575.0,100.90
+5,VHR-2,electrical power system,power,580.0,100.90
+5,VHR-2,electrical power system,power,585.0,100.88
+5,VHR-2,electrical power system,power,590.0,100.85
+5,VHR-2,electrical power system,power,595.0,100.88
+5,VHR-2,electrical power system,power,600.0,100.90
+5,VHR-2,electrical power system,power,605.0,100.90
+5,VHR-2,electrical power system,power,610.0,100.90
+5,VHR-2,electrical power system,power,615.0,100.94
+5,VHR-2,electrical power system,power,620.0,100.99
+5,VHR-2,electrical power system,power,625.0,101.09
+5,VHR-2,electrical power system,power,630.0,101.19
+5,VHR-2,electrical power system,power,635.0,101.20
+5,VHR-2,electrical power system,power,640.0,101.21
+5,VHR-2,electrical power system,power,645.0,101.30
+5,VHR-2,electrical power system,power,650.0,101.39
+5,VHR-2,electrical power system,power,655.0,101.50
+5,VHR-2,electrical power system,power,660.0,101.61
+5,VHR-2,electrical power system,power,665.0,101.73
+5,VHR-2,electrical power system,power,670.0,101.84
+5,VHR-2,electrical power system,power,675.0,101.97
+5,VHR-2,electrical power system,power,680.0,102.11
+5,VHR-2,electrical power system,power,685.0,102.24
+5,VHR-2,electrical power system,power,690.0,102.38
+5,VHR-2,electrical power system,power,695.0,102.53
+5,VHR-2,electrical power system,power,700.0,102.69
+5,VHR-2,electrical power system,power,705.0,102.88
+5,VHR-2,electrical power system,power,710.0,103.07
+5,VHR-2,electrical power system,power,715.0,103.21
+5,VHR-2,electrical power system,power,720.0,103.36
+5,VHR-2,electrical power system,power,725.0,103.56
+5,VHR-2,electrical power system,power,730.0,103.75
+5,VHR-2,electrical power system,power,735.0,103.95
+5,VHR-2,electrical power system,power,740.0,104.15
+5,VHR-2,electrical power system,power,745.0,104.29
+5,VHR-2,electrical power system,power,750.0,104.43
+5,VHR-2,electrical power system,power,755.0,104.68
+5,VHR-2,electrical power system,power,760.0,104.92
+5,VHR-2,electrical power system,power,765.0,105.10
+5,VHR-2,electrical power system,power,770.0,105.28
+5,VHR-2,electrical power system,power,775.0,105.46
+5,VHR-2,electrical power system,power,780.0,105.64
+5,VHR-2,electrical power system,power,785.0,105.83
+5,VHR-2,electrical power system,power,790.0,106.02
+5,VHR-2,electrical power system,power,795.0,106.30
+5,VHR-2,electrical power system,power,800.0,106.58
+5,VHR-2,structure and mechanisms,power,175.0,0.00
+5,VHR-2,structure and mechanisms,power,180.0,0.00
+5,VHR-2,structure and mechanisms,power,185.0,0.00
+5,VHR-2,structure and mechanisms,power,190.0,0.00
+5,VHR-2,structure and mechanisms,power,195.0,0.00
+5,VHR-2,structure and mechanisms,power,200.0,0.00
+5,VHR-2,structure and mechanisms,power,205.0,0.00
+5,VHR-2,structure and mechanisms,power,210.0,0.00
+5,VHR-2,structure and mechanisms,power,215.0,0.00
+5,VHR-2,structure and mechanisms,power,220.0,0.00
+5,VHR-2,structure and mechanisms,power,225.0,0.00
+5,VHR-2,structure and mechanisms,power,230.0,0.00
+5,VHR-2,structure and mechanisms,power,235.0,0.00
+5,VHR-2,structure and mechanisms,power,240.0,0.00
+5,VHR-2,structure and mechanisms,power,245.0,0.00
+5,VHR-2,structure and mechanisms,power,250.0,0.00
+5,VHR-2,structure and mechanisms,power,255.0,0.00
+5,VHR-2,structure and mechanisms,power,260.0,0.00
+5,VHR-2,structure and mechanisms,power,265.0,0.00
+5,VHR-2,structure and mechanisms,power,270.0,0.00
+5,VHR-2,structure and mechanisms,power,275.0,0.00
+5,VHR-2,structure and mechanisms,power,280.0,0.00
+5,VHR-2,structure and mechanisms,power,285.0,0.00
+5,VHR-2,structure and mechanisms,power,290.0,0.00
+5,VHR-2,structure and mechanisms,power,295.0,0.00
+5,VHR-2,structure and mechanisms,power,300.0,0.00
+5,VHR-2,structure and mechanisms,power,305.0,0.00
+5,VHR-2,structure and mechanisms,power,310.0,0.00
+5,VHR-2,structure and mechanisms,power,315.0,0.00
+5,VHR-2,structure and mechanisms,power,320.0,0.00
+5,VHR-2,structure and mechanisms,power,325.0,0.00
+5,VHR-2,structure and mechanisms,power,330.0,0.00
+5,VHR-2,structure and mechanisms,power,335.0,0.00
+5,VHR-2,structure and mechanisms,power,340.0,0.00
+5,VHR-2,structure and mechanisms,power,345.0,0.00
+5,VHR-2,structure and mechanisms,power,350.0,0.00
+5,VHR-2,structure and mechanisms,power,355.0,0.00
+5,VHR-2,structure and mechanisms,power,360.0,0.00
+5,VHR-2,structure and mechanisms,power,365.0,0.00
+5,VHR-2,structure and mechanisms,power,370.0,0.00
+5,VHR-2,structure and mechanisms,power,375.0,0.00
+5,VHR-2,structure and mechanisms,power,380.0,0.00
+5,VHR-2,structure and mechanisms,power,385.0,0.00
+5,VHR-2,structure and mechanisms,power,390.0,0.00
+5,VHR-2,structure and mechanisms,power,395.0,0.00
+5,VHR-2,structure and mechanisms,power,400.0,0.00
+5,VHR-2,structure and mechanisms,power,405.0,0.00
+5,VHR-2,structure and mechanisms,power,410.0,0.00
+5,VHR-2,structure and mechanisms,power,415.0,0.00
+5,VHR-2,structure and mechanisms,power,420.0,0.00
+5,VHR-2,structure and mechanisms,power,425.0,0.00
+5,VHR-2,structure and mechanisms,power,430.0,0.00
+5,VHR-2,structure and mechanisms,power,435.0,0.00
+5,VHR-2,structure and mechanisms,power,440.0,0.00
+5,VHR-2,structure and mechanisms,power,445.0,0.00
+5,VHR-2,structure and mechanisms,power,450.0,0.00
+5,VHR-2,structure and mechanisms,power,455.0,0.00
+5,VHR-2,structure and mechanisms,power,460.0,0.00
+5,VHR-2,structure and mechanisms,power,465.0,0.00
+5,VHR-2,structure and mechanisms,power,470.0,0.00
+5,VHR-2,structure and mechanisms,power,475.0,0.00
+5,VHR-2,structure and mechanisms,power,480.0,0.00
+5,VHR-2,structure and mechanisms,power,485.0,0.00
+5,VHR-2,structure and mechanisms,power,490.0,0.00
+5,VHR-2,structure and mechanisms,power,495.0,0.00
+5,VHR-2,structure and mechanisms,power,500.0,0.00
+5,VHR-2,structure and mechanisms,power,505.0,0.00
+5,VHR-2,structure and mechanisms,power,510.0,0.00
+5,VHR-2,structure and mechanisms,power,515.0,0.00
+5,VHR-2,structure and mechanisms,power,520.0,0.00
+5,VHR-2,structure and mechanisms,power,525.0,0.00
+5,VHR-2,structure and mechanisms,power,530.0,0.00
+5,VHR-2,structure and mechanisms,power,535.0,0.00
+5,VHR-2,structure and mechanisms,power,540.0,0.00
+5,VHR-2,structure and mechanisms,power,545.0,0.00
+5,VHR-2,structure and mechanisms,power,550.0,0.00
+5,VHR-2,structure and mechanisms,power,555.0,0.00
+5,VHR-2,structure and mechanisms,power,560.0,0.00
+5,VHR-2,structure and mechanisms,power,565.0,0.00
+5,VHR-2,structure and mechanisms,power,570.0,0.00
+5,VHR-2,structure and mechanisms,power,575.0,0.00
+5,VHR-2,structure and mechanisms,power,580.0,0.00
+5,VHR-2,structure and mechanisms,power,585.0,0.00
+5,VHR-2,structure and mechanisms,power,590.0,0.00
+5,VHR-2,structure and mechanisms,power,595.0,0.00
+5,VHR-2,structure and mechanisms,power,600.0,0.00
+5,VHR-2,structure and mechanisms,power,605.0,0.00
+5,VHR-2,structure and mechanisms,power,610.0,0.00
+5,VHR-2,structure and mechanisms,power,615.0,0.00
+5,VHR-2,structure and mechanisms,power,620.0,0.00
+5,VHR-2,structure and mechanisms,power,625.0,0.00
+5,VHR-2,structure and mechanisms,power,630.0,0.00
+5,VHR-2,structure and mechanisms,power,635.0,0.00
+5,VHR-2,structure and mechanisms,power,640.0,0.00
+5,VHR-2,structure and mechanisms,power,645.0,0.00
+5,VHR-2,structure and mechanisms,power,650.0,0.00
+5,VHR-2,structure and mechanisms,power,655.0,0.00
+5,VHR-2,structure and mechanisms,power,660.0,0.00
+5,VHR-2,structure and mechanisms,power,665.0,0.00
+5,VHR-2,structure and mechanisms,power,670.0,0.00
+5,VHR-2,structure and mechanisms,power,675.0,0.00
+5,VHR-2,structure and mechanisms,power,680.0,0.00
+5,VHR-2,structure and mechanisms,power,685.0,0.00
+5,VHR-2,structure and mechanisms,power,690.0,0.00
+5,VHR-2,structure and mechanisms,power,695.0,0.00
+5,VHR-2,structure and mechanisms,power,700.0,0.00
+5,VHR-2,structure and mechanisms,power,705.0,0.00
+5,VHR-2,structure and mechanisms,power,710.0,0.00
+5,VHR-2,structure and mechanisms,power,715.0,0.00
+5,VHR-2,structure and mechanisms,power,720.0,0.00
+5,VHR-2,structure and mechanisms,power,725.0,0.00
+5,VHR-2,structure and mechanisms,power,730.0,0.00
+5,VHR-2,structure and mechanisms,power,735.0,0.00
+5,VHR-2,structure and mechanisms,power,740.0,0.00
+5,VHR-2,structure and mechanisms,power,745.0,0.00
+5,VHR-2,structure and mechanisms,power,750.0,0.00
+5,VHR-2,structure and mechanisms,power,755.0,0.00
+5,VHR-2,structure and mechanisms,power,760.0,0.00
+5,VHR-2,structure and mechanisms,power,765.0,0.00
+5,VHR-2,structure and mechanisms,power,770.0,0.00
+5,VHR-2,structure and mechanisms,power,775.0,0.00
+5,VHR-2,structure and mechanisms,power,780.0,0.00
+5,VHR-2,structure and mechanisms,power,785.0,0.00
+5,VHR-2,structure and mechanisms,power,790.0,0.00
+5,VHR-2,structure and mechanisms,power,795.0,0.00
+5,VHR-2,structure and mechanisms,power,800.0,0.00
+5,VHR-4,payload,mass,180.0,13.45
+5,VHR-4,payload,mass,185.0,14.63
+5,VHR-4,payload,mass,190.0,15.81
+5,VHR-4,payload,mass,195.0,17.13
+5,VHR-4,payload,mass,200.0,18.45
+5,VHR-4,payload,mass,205.0,19.90
+5,VHR-4,payload,mass,210.0,21.35
+5,VHR-4,payload,mass,215.0,22.96
+5,VHR-4,payload,mass,220.0,24.57
+5,VHR-4,payload,mass,225.0,26.30
+5,VHR-4,payload,mass,230.0,28.04
+5,VHR-4,payload,mass,235.0,29.95
+5,VHR-4,payload,mass,240.0,31.87
+5,VHR-4,payload,mass,245.0,33.94
+5,VHR-4,payload,mass,250.0,36.01
+5,VHR-4,payload,mass,255.0,38.27
+5,VHR-4,payload,mass,260.0,40.52
+5,VHR-4,payload,mass,265.0,42.95
+5,VHR-4,payload,mass,270.0,45.38
+5,VHR-4,payload,mass,275.0,48.00
+5,VHR-4,payload,mass,280.0,50.61
+5,VHR-4,payload,mass,285.0,53.41
+5,VHR-4,payload,mass,290.0,56.22
+5,VHR-4,payload,mass,295.0,59.22
+5,VHR-4,payload,mass,300.0,62.23
+5,VHR-4,payload,mass,305.0,65.46
+5,VHR-4,payload,mass,310.0,68.70
+5,VHR-4,payload,mass,315.0,72.14
+5,VHR-4,payload,mass,320.0,75.57
+5,VHR-4,payload,mass,325.0,79.22
+5,VHR-4,payload,mass,330.0,82.87
+5,VHR-4,payload,mass,335.0,86.75
+5,VHR-4,payload,mass,340.0,90.63
+5,VHR-4,payload,mass,345.0,94.74
+5,VHR-4,payload,mass,350.0,98.85
+5,VHR-4,payload,mass,355.0,103.22
+5,VHR-4,payload,mass,360.0,107.58
+5,VHR-4,payload,mass,365.0,112.19
+5,VHR-4,payload,mass,370.0,116.81
+5,VHR-4,payload,mass,375.0,121.65
+5,VHR-4,payload,mass,380.0,126.49
+5,VHR-4,payload,mass,385.0,131.63
+5,VHR-4,payload,mass,390.0,136.76
+5,VHR-4,payload,mass,395.0,142.16
+5,VHR-4,payload,mass,400.0,147.56
+5,VHR-4,payload,mass,405.0,153.23
+5,VHR-4,payload,mass,410.0,158.90
+5,VHR-4,payload,mass,415.0,164.85
+5,VHR-4,payload,mass,420.0,170.81
+5,VHR-4,payload,mass,425.0,177.07
+5,VHR-4,payload,mass,430.0,183.33
+5,VHR-4,payload,mass,435.0,189.85
+5,VHR-4,payload,mass,440.0,196.38
+5,VHR-4,payload,mass,445.0,203.25
+5,VHR-4,payload,mass,450.0,210.12
+5,VHR-4,payload,mass,455.0,217.27
+5,VHR-4,payload,mass,460.0,224.42
+5,VHR-4,payload,mass,465.0,231.89
+5,VHR-4,payload,mass,470.0,239.37
+5,VHR-4,payload,mass,475.0,247.16
+5,VHR-4,payload,mass,480.0,254.96
+5,VHR-4,payload,mass,485.0,263.09
+5,VHR-4,payload,mass,490.0,271.23
+5,VHR-4,payload,mass,495.0,279.71
+5,VHR-4,payload,mass,500.0,288.19
+5,VHR-4,payload,mass,505.0,297.00
+5,VHR-4,payload,mass,510.0,305.82
+5,VHR-4,payload,mass,515.0,314.99
+5,VHR-4,payload,mass,520.0,324.17
+5,VHR-4,payload,mass,525.0,333.70
+5,VHR-4,payload,mass,530.0,343.23
+5,VHR-4,payload,mass,535.0,353.13
+5,VHR-4,payload,mass,540.0,363.04
+5,VHR-4,payload,mass,545.0,373.30
+5,VHR-4,payload,mass,550.0,383.57
+5,VHR-4,payload,mass,555.0,394.24
+5,VHR-4,payload,mass,560.0,404.92
+5,VHR-4,payload,mass,565.0,415.95
+5,VHR-4,payload,mass,570.0,426.98
+5,VHR-4,payload,mass,575.0,438.41
+5,VHR-4,payload,mass,580.0,449.84
+5,VHR-4,payload,mass,585.0,461.68
+5,VHR-4,payload,mass,590.0,473.52
+5,VHR-4,payload,mass,595.0,485.76
+5,VHR-4,payload,mass,600.0,498.01
+5,VHR-4,payload,mass,605.0,510.67
+5,VHR-4,payload,mass,610.0,523.34
+5,VHR-4,payload,mass,615.0,536.41
+5,VHR-4,payload,mass,620.0,549.48
+5,VHR-4,payload,mass,625.0,563.00
+5,VHR-4,payload,mass,630.0,576.52
+5,VHR-4,payload,mass,635.0,590.47
+5,VHR-4,payload,mass,640.0,604.41
+5,VHR-4,payload,mass,645.0,618.79
+5,VHR-4,payload,mass,650.0,633.17
+5,VHR-4,payload,mass,655.0,648.00
+5,VHR-4,payload,mass,660.0,662.84
+5,VHR-4,payload,mass,665.0,678.14
+5,VHR-4,payload,mass,670.0,693.43
+5,VHR-4,payload,mass,675.0,709.18
+5,VHR-4,payload,mass,680.0,724.94
+5,VHR-4,payload,mass,685.0,741.17
+5,VHR-4,payload,mass,690.0,757.41
+5,VHR-4,payload,mass,695.0,774.11
+5,VHR-4,payload,mass,700.0,790.81
+5,VHR-4,payload,mass,705.0,808.01
+5,VHR-4,payload,mass,710.0,825.22
+5,VHR-4,payload,mass,715.0,842.89
+5,VHR-4,payload,mass,720.0,860.55
+5,VHR-4,payload,mass,725.0,878.74
+5,VHR-4,payload,mass,730.0,896.93
+5,VHR-4,payload,mass,735.0,915.62
+5,VHR-4,payload,mass,740.0,934.30
+5,VHR-4,payload,mass,745.0,953.50
+5,VHR-4,payload,mass,750.0,972.71
+5,VHR-4,payload,mass,755.0,992.41
+5,VHR-4,payload,mass,760.0,1012.12
+5,VHR-4,payload,mass,765.0,1032.36
+5,VHR-4,payload,mass,770.0,1052.60
+5,VHR-4,payload,mass,775.0,1073.36
+5,VHR-4,payload,mass,780.0,1094.13
+5,VHR-4,payload,mass,785.0,1115.45
+5,VHR-4,payload,mass,790.0,1136.77
+5,VHR-4,payload,mass,795.0,1158.63
+5,VHR-4,propulsion,mass,180.0,47.89
+5,VHR-4,propulsion,mass,185.0,48.94
+5,VHR-4,propulsion,mass,190.0,50.00
+5,VHR-4,propulsion,mass,195.0,51.88
+5,VHR-4,propulsion,mass,200.0,53.75
+5,VHR-4,propulsion,mass,205.0,56.01
+5,VHR-4,propulsion,mass,210.0,58.26
+5,VHR-4,propulsion,mass,215.0,60.74
+5,VHR-4,propulsion,mass,220.0,63.23
+5,VHR-4,propulsion,mass,225.0,65.95
+5,VHR-4,propulsion,mass,230.0,68.67
+5,VHR-4,propulsion,mass,235.0,71.51
+5,VHR-4,propulsion,mass,240.0,74.35
+5,VHR-4,propulsion,mass,245.0,77.38
+5,VHR-4,propulsion,mass,250.0,80.40
+5,VHR-4,propulsion,mass,255.0,83.54
+5,VHR-4,propulsion,mass,260.0,86.69
+5,VHR-4,propulsion,mass,265.0,89.98
+5,VHR-4,propulsion,mass,270.0,93.27
+5,VHR-4,propulsion,mass,275.0,96.72
+5,VHR-4,propulsion,mass,280.0,100.18
+5,VHR-4,propulsion,mass,285.0,103.73
+5,VHR-4,propulsion,mass,290.0,107.29
+5,VHR-4,propulsion,mass,295.0,111.01
+5,VHR-4,propulsion,mass,300.0,114.73
+5,VHR-4,propulsion,mass,305.0,118.56
+5,VHR-4,propulsion,mass,310.0,122.38
+5,VHR-4,propulsion,mass,315.0,126.35
+5,VHR-4,propulsion,mass,320.0,130.32
+5,VHR-4,propulsion,mass,325.0,134.42
+5,VHR-4,propulsion,mass,330.0,138.51
+5,VHR-4,propulsion,mass,335.0,142.75
+5,VHR-4,propulsion,mass,340.0,146.99
+5,VHR-4,propulsion,mass,345.0,151.34
+5,VHR-4,propulsion,mass,350.0,155.68
+5,VHR-4,propulsion,mass,355.0,160.17
+5,VHR-4,propulsion,mass,360.0,164.66
+5,VHR-4,propulsion,mass,365.0,169.29
+5,VHR-4,propulsion,mass,370.0,173.92
+5,VHR-4,propulsion,mass,375.0,178.67
+5,VHR-4,propulsion,mass,380.0,183.43
+5,VHR-4,propulsion,mass,385.0,188.30
+5,VHR-4,propulsion,mass,390.0,193.16
+5,VHR-4,propulsion,mass,395.0,198.15
+5,VHR-4,propulsion,mass,400.0,203.14
+5,VHR-4,propulsion,mass,405.0,208.29
+5,VHR-4,propulsion,mass,410.0,213.44
+5,VHR-4,propulsion,mass,415.0,218.70
+5,VHR-4,propulsion,mass,420.0,223.95
+5,VHR-4,propulsion,mass,425.0,229.34
+5,VHR-4,propulsion,mass,430.0,234.72
+5,VHR-4,propulsion,mass,435.0,240.25
+5,VHR-4,propulsion,mass,440.0,245.77
+5,VHR-4,propulsion,mass,445.0,251.39
+5,VHR-4,propulsion,mass,450.0,257.00
+5,VHR-4,propulsion,mass,455.0,262.80
+5,VHR-4,propulsion,mass,460.0,268.59
+5,VHR-4,propulsion,mass,465.0,274.47
+5,VHR-4,propulsion,mass,470.0,280.35
+5,VHR-4,propulsion,mass,475.0,286.40
+5,VHR-4,propulsion,mass,480.0,292.44
+5,VHR-4,propulsion,mass,485.0,298.59
+5,VHR-4,propulsion,mass,490.0,304.74
+5,VHR-4,propulsion,mass,495.0,311.02
+5,VHR-4,propulsion,mass,500.0,317.30
+5,VHR-4,propulsion,mass,505.0,323.70
+5,VHR-4,propulsion,mass,510.0,330.10
+5,VHR-4,propulsion,mass,515.0,336.65
+5,VHR-4,propulsion,mass,520.0,343.19
+5,VHR-4,propulsion,mass,525.0,349.86
+5,VHR-4,propulsion,mass,530.0,356.53
+5,VHR-4,propulsion,mass,535.0,363.31
+5,VHR-4,propulsion,mass,540.0,370.09
+5,VHR-4,propulsion,mass,545.0,377.01
+5,VHR-4,propulsion,mass,550.0,383.93
+5,VHR-4,propulsion,mass,555.0,390.95
+5,VHR-4,propulsion,mass,560.0,397.98
+5,VHR-4,propulsion,mass,565.0,405.17
+5,VHR-4,propulsion,mass,570.0,412.36
+5,VHR-4,propulsion,mass,575.0,419.65
+5,VHR-4,propulsion,mass,580.0,426.95
+5,VHR-4,propulsion,mass,585.0,434.37
+5,VHR-4,propulsion,mass,590.0,441.79
+5,VHR-4,propulsion,mass,595.0,449.34
+5,VHR-4,propulsion,mass,600.0,456.88
+5,VHR-4,propulsion,mass,605.0,464.57
+5,VHR-4,propulsion,mass,610.0,472.26
+5,VHR-4,propulsion,mass,615.0,480.08
+5,VHR-4,propulsion,mass,620.0,487.89
+5,VHR-4,propulsion,mass,625.0,495.82
+5,VHR-4,propulsion,mass,630.0,503.74
+5,VHR-4,propulsion,mass,635.0,511.79
+5,VHR-4,propulsion,mass,640.0,519.83
+5,VHR-4,propulsion,mass,645.0,528.04
+5,VHR-4,propulsion,mass,650.0,536.25
+5,VHR-4,propulsion,mass,655.0,544.54
+5,VHR-4,propulsion,mass,660.0,552.83
+5,VHR-4,propulsion,mass,665.0,561.30
+5,VHR-4,propulsion,mass,670.0,569.76
+5,VHR-4,propulsion,mass,675.0,578.34
+5,VHR-4,propulsion,mass,680.0,586.92
+5,VHR-4,propulsion,mass,685.0,595.60
+5,VHR-4,propulsion,mass,690.0,604.27
+5,VHR-4,propulsion,mass,695.0,613.10
+5,VHR-4,propulsion,mass,700.0,621.93
+5,VHR-4,propulsion,mass,705.0,630.88
+5,VHR-4,propulsion,mass,710.0,639.82
+5,VHR-4,propulsion,mass,715.0,648.90
+5,VHR-4,propulsion,mass,720.0,657.99
+5,VHR-4,propulsion,mass,725.0,667.18
+5,VHR-4,propulsion,mass,730.0,676.37
+5,VHR-4,propulsion,mass,735.0,685.72
+5,VHR-4,propulsion,mass,740.0,695.07
+5,VHR-4,propulsion,mass,745.0,704.52
+5,VHR-4,propulsion,mass,750.0,713.96
+5,VHR-4,propulsion,mass,755.0,723.56
+5,VHR-4,propulsion,mass,760.0,733.16
+5,VHR-4,propulsion,mass,765.0,742.85
+5,VHR-4,propulsion,mass,770.0,752.54
+5,VHR-4,propulsion,mass,775.0,762.38
+5,VHR-4,propulsion,mass,780.0,772.22
+5,VHR-4,propulsion,mass,785.0,782.21
+5,VHR-4,propulsion,mass,790.0,792.21
+5,VHR-4,propulsion,mass,795.0,802.28
+5,VHR-4,"guidance, navigation, and control",mass,180.0,35.55
+5,VHR-4,"guidance, navigation, and control",mass,185.0,31.65
+5,VHR-4,"guidance, navigation, and control",mass,190.0,27.75
+5,VHR-4,"guidance, navigation, and control",mass,195.0,25.57
+5,VHR-4,"guidance, navigation, and control",mass,200.0,23.39
+5,VHR-4,"guidance, navigation, and control",mass,205.0,21.82
+5,VHR-4,"guidance, navigation, and control",mass,210.0,20.24
+5,VHR-4,"guidance, navigation, and control",mass,215.0,19.17
+5,VHR-4,"guidance, navigation, and control",mass,220.0,18.10
+5,VHR-4,"guidance, navigation, and control",mass,225.0,17.33
+5,VHR-4,"guidance, navigation, and control",mass,230.0,16.56
+5,VHR-4,"guidance, navigation, and control",mass,235.0,15.88
+5,VHR-4,"guidance, navigation, and control",mass,240.0,15.20
+5,VHR-4,"guidance, navigation, and control",mass,245.0,14.75
+5,VHR-4,"guidance, navigation, and control",mass,250.0,14.30
+5,VHR-4,"guidance, navigation, and control",mass,255.0,13.79
+5,VHR-4,"guidance, navigation, and control",mass,260.0,13.27
+5,VHR-4,"guidance, navigation, and control",mass,265.0,13.02
+5,VHR-4,"guidance, navigation, and control",mass,270.0,12.77
+5,VHR-4,"guidance, navigation, and control",mass,275.0,12.52
+5,VHR-4,"guidance, navigation, and control",mass,280.0,12.27
+5,VHR-4,"guidance, navigation, and control",mass,285.0,12.12
+5,VHR-4,"guidance, navigation, and control",mass,290.0,11.98
+5,VHR-4,"guidance, navigation, and control",mass,295.0,11.86
+5,VHR-4,"guidance, navigation, and control",mass,300.0,11.73
+5,VHR-4,"guidance, navigation, and control",mass,305.0,11.66
+5,VHR-4,"guidance, navigation, and control",mass,310.0,11.59
+5,VHR-4,"guidance, navigation, and control",mass,315.0,11.54
+5,VHR-4,"guidance, navigation, and control",mass,320.0,11.48
+5,VHR-4,"guidance, navigation, and control",mass,325.0,11.52
+5,VHR-4,"guidance, navigation, and control",mass,330.0,11.55
+5,VHR-4,"guidance, navigation, and control",mass,335.0,11.59
+5,VHR-4,"guidance, navigation, and control",mass,340.0,11.62
+5,VHR-4,"guidance, navigation, and control",mass,345.0,11.73
+5,VHR-4,"guidance, navigation, and control",mass,350.0,11.84
+5,VHR-4,"guidance, navigation, and control",mass,355.0,11.98
+5,VHR-4,"guidance, navigation, and control",mass,360.0,12.12
+5,VHR-4,"guidance, navigation, and control",mass,365.0,12.29
+5,VHR-4,"guidance, navigation, and control",mass,370.0,12.45
+5,VHR-4,"guidance, navigation, and control",mass,375.0,12.68
+5,VHR-4,"guidance, navigation, and control",mass,380.0,12.91
+5,VHR-4,"guidance, navigation, and control",mass,385.0,13.16
+5,VHR-4,"guidance, navigation, and control",mass,390.0,13.41
+5,VHR-4,"guidance, navigation, and control",mass,395.0,13.73
+5,VHR-4,"guidance, navigation, and control",mass,400.0,14.06
+5,VHR-4,"guidance, navigation, and control",mass,405.0,14.41
+5,VHR-4,"guidance, navigation, and control",mass,410.0,14.77
+5,VHR-4,"guidance, navigation, and control",mass,415.0,15.18
+5,VHR-4,"guidance, navigation, and control",mass,420.0,15.59
+5,VHR-4,"guidance, navigation, and control",mass,425.0,16.04
+5,VHR-4,"guidance, navigation, and control",mass,430.0,16.49
+5,VHR-4,"guidance, navigation, and control",mass,435.0,17.01
+5,VHR-4,"guidance, navigation, and control",mass,440.0,17.52
+5,VHR-4,"guidance, navigation, and control",mass,445.0,18.11
+5,VHR-4,"guidance, navigation, and control",mass,450.0,18.71
+5,VHR-4,"guidance, navigation, and control",mass,455.0,19.31
+5,VHR-4,"guidance, navigation, and control",mass,460.0,19.92
+5,VHR-4,"guidance, navigation, and control",mass,465.0,20.64
+5,VHR-4,"guidance, navigation, and control",mass,470.0,21.35
+5,VHR-4,"guidance, navigation, and control",mass,475.0,22.12
+5,VHR-4,"guidance, navigation, and control",mass,480.0,22.89
+5,VHR-4,"guidance, navigation, and control",mass,485.0,23.71
+5,VHR-4,"guidance, navigation, and control",mass,490.0,24.53
+5,VHR-4,"guidance, navigation, and control",mass,495.0,25.45
+5,VHR-4,"guidance, navigation, and control",mass,500.0,26.36
+5,VHR-4,"guidance, navigation, and control",mass,505.0,27.36
+5,VHR-4,"guidance, navigation, and control",mass,510.0,28.36
+5,VHR-4,"guidance, navigation, and control",mass,515.0,29.42
+5,VHR-4,"guidance, navigation, and control",mass,520.0,30.47
+5,VHR-4,"guidance, navigation, and control",mass,525.0,31.63
+5,VHR-4,"guidance, navigation, and control",mass,530.0,32.80
+5,VHR-4,"guidance, navigation, and control",mass,535.0,34.03
+5,VHR-4,"guidance, navigation, and control",mass,540.0,35.26
+5,VHR-4,"guidance, navigation, and control",mass,545.0,36.61
+5,VHR-4,"guidance, navigation, and control",mass,550.0,37.95
+5,VHR-4,"guidance, navigation, and control",mass,555.0,39.38
+5,VHR-4,"guidance, navigation, and control",mass,560.0,40.81
+5,VHR-4,"guidance, navigation, and control",mass,565.0,42.36
+5,VHR-4,"guidance, navigation, and control",mass,570.0,43.92
+5,VHR-4,"guidance, navigation, and control",mass,575.0,45.56
+5,VHR-4,"guidance, navigation, and control",mass,580.0,47.21
+5,VHR-4,"guidance, navigation, and control",mass,585.0,49.00
+5,VHR-4,"guidance, navigation, and control",mass,590.0,50.79
+5,VHR-4,"guidance, navigation, and control",mass,595.0,52.66
+5,VHR-4,"guidance, navigation, and control",mass,600.0,54.54
+5,VHR-4,"guidance, navigation, and control",mass,605.0,56.56
+5,VHR-4,"guidance, navigation, and control",mass,610.0,58.58
+5,VHR-4,"guidance, navigation, and control",mass,615.0,60.75
+5,VHR-4,"guidance, navigation, and control",mass,620.0,62.91
+5,VHR-4,"guidance, navigation, and control",mass,625.0,65.18
+5,VHR-4,"guidance, navigation, and control",mass,630.0,67.45
+5,VHR-4,"guidance, navigation, and control",mass,635.0,69.92
+5,VHR-4,"guidance, navigation, and control",mass,640.0,72.39
+5,VHR-4,"guidance, navigation, and control",mass,645.0,74.98
+5,VHR-4,"guidance, navigation, and control",mass,650.0,77.57
+5,VHR-4,"guidance, navigation, and control",mass,655.0,80.32
+5,VHR-4,"guidance, navigation, and control",mass,660.0,83.08
+5,VHR-4,"guidance, navigation, and control",mass,665.0,85.99
+5,VHR-4,"guidance, navigation, and control",mass,670.0,88.91
+5,VHR-4,"guidance, navigation, and control",mass,675.0,92.02
+5,VHR-4,"guidance, navigation, and control",mass,680.0,95.13
+5,VHR-4,"guidance, navigation, and control",mass,685.0,98.37
+5,VHR-4,"guidance, navigation, and control",mass,690.0,101.61
+5,VHR-4,"guidance, navigation, and control",mass,695.0,105.09
+5,VHR-4,"guidance, navigation, and control",mass,700.0,108.58
+5,VHR-4,"guidance, navigation, and control",mass,705.0,112.28
+5,VHR-4,"guidance, navigation, and control",mass,710.0,115.98
+5,VHR-4,"guidance, navigation, and control",mass,715.0,119.86
+5,VHR-4,"guidance, navigation, and control",mass,720.0,123.74
+5,VHR-4,"guidance, navigation, and control",mass,725.0,127.87
+5,VHR-4,"guidance, navigation, and control",mass,730.0,132.01
+5,VHR-4,"guidance, navigation, and control",mass,735.0,136.35
+5,VHR-4,"guidance, navigation, and control",mass,740.0,140.70
+5,VHR-4,"guidance, navigation, and control",mass,745.0,145.20
+5,VHR-4,"guidance, navigation, and control",mass,750.0,149.71
+5,VHR-4,"guidance, navigation, and control",mass,755.0,154.52
+5,VHR-4,"guidance, navigation, and control",mass,760.0,159.33
+5,VHR-4,"guidance, navigation, and control",mass,765.0,164.42
+5,VHR-4,"guidance, navigation, and control",mass,770.0,169.52
+5,VHR-4,"guidance, navigation, and control",mass,775.0,174.88
+5,VHR-4,"guidance, navigation, and control",mass,780.0,180.25
+5,VHR-4,"guidance, navigation, and control",mass,785.0,185.87
+5,VHR-4,"guidance, navigation, and control",mass,790.0,191.48
+5,VHR-4,"guidance, navigation, and control",mass,795.0,197.44
+5,VHR-4,communications,mass,180.0,2.00
+5,VHR-4,communications,mass,185.0,2.18
+5,VHR-4,communications,mass,190.0,2.36
+5,VHR-4,communications,mass,195.0,2.56
+5,VHR-4,communications,mass,200.0,2.75
+5,VHR-4,communications,mass,205.0,2.99
+5,VHR-4,communications,mass,210.0,3.22
+5,VHR-4,communications,mass,215.0,3.45
+5,VHR-4,communications,mass,220.0,3.68
+5,VHR-4,communications,mass,225.0,3.95
+5,VHR-4,communications,mass,230.0,4.22
+5,VHR-4,communications,mass,235.0,4.51
+5,VHR-4,communications,mass,240.0,4.79
+5,VHR-4,communications,mass,245.0,5.10
+5,VHR-4,communications,mass,250.0,5.40
+5,VHR-4,communications,mass,255.0,5.74
+5,VHR-4,communications,mass,260.0,6.08
+5,VHR-4,communications,mass,265.0,6.44
+5,VHR-4,communications,mass,270.0,6.80
+5,VHR-4,communications,mass,275.0,7.21
+5,VHR-4,communications,mass,280.0,7.62
+5,VHR-4,communications,mass,285.0,8.03
+5,VHR-4,communications,mass,290.0,8.44
+5,VHR-4,communications,mass,295.0,8.89
+5,VHR-4,communications,mass,300.0,9.33
+5,VHR-4,communications,mass,305.0,9.80
+5,VHR-4,communications,mass,310.0,10.27
+5,VHR-4,communications,mass,315.0,10.80
+5,VHR-4,communications,mass,320.0,11.34
+5,VHR-4,communications,mass,325.0,11.89
+5,VHR-4,communications,mass,330.0,12.45
+5,VHR-4,communications,mass,335.0,13.02
+5,VHR-4,communications,mass,340.0,13.59
+5,VHR-4,communications,mass,345.0,14.22
+5,VHR-4,communications,mass,350.0,14.84
+5,VHR-4,communications,mass,355.0,15.49
+5,VHR-4,communications,mass,360.0,16.13
+5,VHR-4,communications,mass,365.0,16.83
+5,VHR-4,communications,mass,370.0,17.53
+5,VHR-4,communications,mass,375.0,18.24
+5,VHR-4,communications,mass,380.0,18.95
+5,VHR-4,communications,mass,385.0,19.74
+5,VHR-4,communications,mass,390.0,20.53
+5,VHR-4,communications,mass,395.0,21.33
+5,VHR-4,communications,mass,400.0,22.14
+5,VHR-4,communications,mass,405.0,22.98
+5,VHR-4,communications,mass,410.0,23.82
+5,VHR-4,communications,mass,415.0,24.71
+5,VHR-4,communications,mass,420.0,25.61
+5,VHR-4,communications,mass,425.0,26.55
+5,VHR-4,communications,mass,430.0,27.50
+5,VHR-4,communications,mass,435.0,28.49
+5,VHR-4,communications,mass,440.0,29.47
+5,VHR-4,communications,mass,445.0,30.49
+5,VHR-4,communications,mass,450.0,31.51
+5,VHR-4,communications,mass,455.0,32.60
+5,VHR-4,communications,mass,460.0,33.69
+5,VHR-4,communications,mass,465.0,34.82
+5,VHR-4,communications,mass,470.0,35.94
+5,VHR-4,communications,mass,475.0,37.09
+5,VHR-4,communications,mass,480.0,38.23
+5,VHR-4,communications,mass,485.0,39.47
+5,VHR-4,communications,mass,490.0,40.70
+5,VHR-4,communications,mass,495.0,41.97
+5,VHR-4,communications,mass,500.0,43.24
+5,VHR-4,communications,mass,505.0,44.56
+5,VHR-4,communications,mass,510.0,45.88
+5,VHR-4,communications,mass,515.0,47.26
+5,VHR-4,communications,mass,520.0,48.64
+5,VHR-4,communications,mass,525.0,50.05
+5,VHR-4,communications,mass,530.0,51.46
+5,VHR-4,communications,mass,535.0,52.95
+5,VHR-4,communications,mass,540.0,54.43
+5,VHR-4,communications,mass,545.0,55.99
+5,VHR-4,communications,mass,550.0,57.55
+5,VHR-4,communications,mass,555.0,59.14
+5,VHR-4,communications,mass,560.0,60.73
+5,VHR-4,communications,mass,565.0,62.39
+5,VHR-4,communications,mass,570.0,64.05
+5,VHR-4,communications,mass,575.0,65.75
+5,VHR-4,communications,mass,580.0,67.45
+5,VHR-4,communications,mass,585.0,69.24
+5,VHR-4,communications,mass,590.0,71.03
+5,VHR-4,communications,mass,595.0,72.85
+5,VHR-4,communications,mass,600.0,74.68
+5,VHR-4,communications,mass,605.0,76.59
+5,VHR-4,communications,mass,610.0,78.50
+5,VHR-4,communications,mass,615.0,80.47
+5,VHR-4,communications,mass,620.0,82.44
+5,VHR-4,communications,mass,625.0,84.46
+5,VHR-4,communications,mass,630.0,86.48
+5,VHR-4,communications,mass,635.0,88.55
+5,VHR-4,communications,mass,640.0,90.63
+5,VHR-4,communications,mass,645.0,92.81
+5,VHR-4,communications,mass,650.0,94.99
+5,VHR-4,communications,mass,655.0,97.19
+5,VHR-4,communications,mass,660.0,99.39
+5,VHR-4,communications,mass,665.0,101.69
+5,VHR-4,communications,mass,670.0,104.00
+5,VHR-4,communications,mass,675.0,106.38
+5,VHR-4,communications,mass,680.0,108.76
+5,VHR-4,communications,mass,685.0,111.17
+5,VHR-4,communications,mass,690.0,113.59
+5,VHR-4,communications,mass,695.0,116.11
+5,VHR-4,communications,mass,700.0,118.63
+5,VHR-4,communications,mass,705.0,121.20
+5,VHR-4,communications,mass,710.0,123.78
+5,VHR-4,communications,mass,715.0,126.44
+5,VHR-4,communications,mass,720.0,129.11
+5,VHR-4,communications,mass,725.0,131.84
+5,VHR-4,communications,mass,730.0,134.58
+5,VHR-4,communications,mass,735.0,137.35
+5,VHR-4,communications,mass,740.0,140.12
+5,VHR-4,communications,mass,745.0,143.00
+5,VHR-4,communications,mass,750.0,145.88
+5,VHR-4,communications,mass,755.0,148.85
+5,VHR-4,communications,mass,760.0,151.82
+5,VHR-4,communications,mass,765.0,154.86
+5,VHR-4,communications,mass,770.0,157.90
+5,VHR-4,communications,mass,775.0,161.01
+5,VHR-4,communications,mass,780.0,164.12
+5,VHR-4,communications,mass,785.0,167.32
+5,VHR-4,communications,mass,790.0,170.52
+5,VHR-4,communications,mass,795.0,173.81
+5,VHR-4,thermal,mass,180.0,2.04
+5,VHR-4,thermal,mass,185.0,2.20
+5,VHR-4,thermal,mass,190.0,2.36
+5,VHR-4,thermal,mass,195.0,2.56
+5,VHR-4,thermal,mass,200.0,2.75
+5,VHR-4,thermal,mass,205.0,2.97
+5,VHR-4,thermal,mass,210.0,3.18
+5,VHR-4,thermal,mass,215.0,3.43
+5,VHR-4,thermal,mass,220.0,3.68
+5,VHR-4,thermal,mass,225.0,3.95
+5,VHR-4,thermal,mass,230.0,4.22
+5,VHR-4,thermal,mass,235.0,4.49
+5,VHR-4,thermal,mass,240.0,4.76
+5,VHR-4,thermal,mass,245.0,5.08
+5,VHR-4,thermal,mass,250.0,5.40
+5,VHR-4,thermal,mass,255.0,5.74
+5,VHR-4,thermal,mass,260.0,6.08
+5,VHR-4,thermal,mass,265.0,6.44
+5,VHR-4,thermal,mass,270.0,6.80
+5,VHR-4,thermal,mass,275.0,7.19
+5,VHR-4,thermal,mass,280.0,7.58
+5,VHR-4,thermal,mass,285.0,8.01
+5,VHR-4,thermal,mass,290.0,8.44
+5,VHR-4,thermal,mass,295.0,8.89
+5,VHR-4,thermal,mass,300.0,9.33
+5,VHR-4,thermal,mass,305.0,9.83
+5,VHR-4,thermal,mass,310.0,10.34
+5,VHR-4,thermal,mass,315.0,10.84
+5,VHR-4,thermal,mass,320.0,11.34
+5,VHR-4,thermal,mass,325.0,11.87
+5,VHR-4,thermal,mass,330.0,12.41
+5,VHR-4,thermal,mass,335.0,13.00
+5,VHR-4,thermal,mass,340.0,13.59
+5,VHR-4,thermal,mass,345.0,14.22
+5,VHR-4,thermal,mass,350.0,14.84
+5,VHR-4,thermal,mass,355.0,15.49
+5,VHR-4,thermal,mass,360.0,16.13
+5,VHR-4,thermal,mass,365.0,16.81
+5,VHR-4,thermal,mass,370.0,17.49
+5,VHR-4,thermal,mass,375.0,18.24
+5,VHR-4,thermal,mass,380.0,18.99
+5,VHR-4,thermal,mass,385.0,19.76
+5,VHR-4,thermal,mass,390.0,20.53
+5,VHR-4,thermal,mass,395.0,21.33
+5,VHR-4,thermal,mass,400.0,22.14
+5,VHR-4,thermal,mass,405.0,22.98
+5,VHR-4,thermal,mass,410.0,23.82
+5,VHR-4,thermal,mass,415.0,24.71
+5,VHR-4,thermal,mass,420.0,25.61
+5,VHR-4,thermal,mass,425.0,26.56
+5,VHR-4,thermal,mass,430.0,27.50
+5,VHR-4,thermal,mass,435.0,28.49
+5,VHR-4,thermal,mass,440.0,29.47
+5,VHR-4,thermal,mass,445.0,30.49
+5,VHR-4,thermal,mass,450.0,31.51
+5,VHR-4,thermal,mass,455.0,32.58
+5,VHR-4,thermal,mass,460.0,33.66
+5,VHR-4,thermal,mass,465.0,34.76
+5,VHR-4,thermal,mass,470.0,35.87
+5,VHR-4,thermal,mass,475.0,37.07
+5,VHR-4,thermal,mass,480.0,38.27
+5,VHR-4,thermal,mass,485.0,39.48
+5,VHR-4,thermal,mass,490.0,40.70
+5,VHR-4,thermal,mass,495.0,41.97
+5,VHR-4,thermal,mass,500.0,43.24
+5,VHR-4,thermal,mass,505.0,44.54
+5,VHR-4,thermal,mass,510.0,45.85
+5,VHR-4,thermal,mass,515.0,47.25
+5,VHR-4,thermal,mass,520.0,48.64
+5,VHR-4,thermal,mass,525.0,50.07
+5,VHR-4,thermal,mass,530.0,51.50
+5,VHR-4,thermal,mass,535.0,52.98
+5,VHR-4,thermal,mass,540.0,54.47
+5,VHR-4,thermal,mass,545.0,56.01
+5,VHR-4,thermal,mass,550.0,57.55
+5,VHR-4,thermal,mass,555.0,59.14
+5,VHR-4,thermal,mass,560.0,60.73
+5,VHR-4,thermal,mass,565.0,62.39
+5,VHR-4,thermal,mass,570.0,64.05
+5,VHR-4,thermal,mass,575.0,65.79
+5,VHR-4,thermal,mass,580.0,67.52
+5,VHR-4,thermal,mass,585.0,69.27
+5,VHR-4,thermal,mass,590.0,71.03
+5,VHR-4,thermal,mass,595.0,72.87
+5,VHR-4,thermal,mass,600.0,74.71
+5,VHR-4,thermal,mass,605.0,76.59
+5,VHR-4,thermal,mass,610.0,78.47
+5,VHR-4,thermal,mass,615.0,80.43
+5,VHR-4,thermal,mass,620.0,82.40
+5,VHR-4,thermal,mass,625.0,84.44
+5,VHR-4,thermal,mass,630.0,86.48
+5,VHR-4,thermal,mass,635.0,88.57
+5,VHR-4,thermal,mass,640.0,90.66
+5,VHR-4,thermal,mass,645.0,92.81
+5,VHR-4,thermal,mass,650.0,94.95
+5,VHR-4,thermal,mass,655.0,97.17
+5,VHR-4,thermal,mass,660.0,99.39
+5,VHR-4,thermal,mass,665.0,101.71
+5,VHR-4,thermal,mass,670.0,104.04
+5,VHR-4,thermal,mass,675.0,106.38
+5,VHR-4,thermal,mass,680.0,108.72
+5,VHR-4,thermal,mass,685.0,111.17
+5,VHR-4,thermal,mass,690.0,113.62
+5,VHR-4,thermal,mass,695.0,116.13
+5,VHR-4,thermal,mass,700.0,118.63
+5,VHR-4,thermal,mass,705.0,121.20
+5,VHR-4,thermal,mass,710.0,123.78
+5,VHR-4,thermal,mass,715.0,126.43
+5,VHR-4,thermal,mass,720.0,129.07
+5,VHR-4,thermal,mass,725.0,131.79
+5,VHR-4,thermal,mass,730.0,134.51
+5,VHR-4,thermal,mass,735.0,137.33
+5,VHR-4,thermal,mass,740.0,140.16
+5,VHR-4,thermal,mass,745.0,143.02
+5,VHR-4,thermal,mass,750.0,145.88
+5,VHR-4,thermal,mass,755.0,148.85
+5,VHR-4,thermal,mass,760.0,151.82
+5,VHR-4,thermal,mass,765.0,154.86
+5,VHR-4,thermal,mass,770.0,157.90
+5,VHR-4,thermal,mass,775.0,161.01
+5,VHR-4,thermal,mass,780.0,164.12
+5,VHR-4,thermal,mass,785.0,167.32
+5,VHR-4,thermal,mass,790.0,170.52
+5,VHR-4,thermal,mass,795.0,173.78
+5,VHR-4,electrical power system,mass,180.0,223.23
+5,VHR-4,electrical power system,mass,185.0,192.11
+5,VHR-4,electrical power system,mass,190.0,161.00
+5,VHR-4,electrical power system,mass,195.0,146.57
+5,VHR-4,electrical power system,mass,200.0,132.15
+5,VHR-4,electrical power system,mass,205.0,123.14
+5,VHR-4,electrical power system,mass,210.0,114.13
+5,VHR-4,electrical power system,mass,215.0,108.51
+5,VHR-4,electrical power system,mass,220.0,102.89
+5,VHR-4,electrical power system,mass,225.0,98.90
+5,VHR-4,electrical power system,mass,230.0,94.92
+5,VHR-4,electrical power system,mass,235.0,91.84
+5,VHR-4,electrical power system,mass,240.0,88.77
+5,VHR-4,electrical power system,mass,245.0,86.28
+5,VHR-4,electrical power system,mass,250.0,83.80
+5,VHR-4,electrical power system,mass,255.0,81.85
+5,VHR-4,electrical power system,mass,260.0,79.90
+5,VHR-4,electrical power system,mass,265.0,78.29
+5,VHR-4,electrical power system,mass,270.0,76.68
+5,VHR-4,electrical power system,mass,275.0,75.34
+5,VHR-4,electrical power system,mass,280.0,74.00
+5,VHR-4,electrical power system,mass,285.0,72.87
+5,VHR-4,electrical power system,mass,290.0,71.74
+5,VHR-4,electrical power system,mass,295.0,70.79
+5,VHR-4,electrical power system,mass,300.0,69.85
+5,VHR-4,electrical power system,mass,305.0,69.01
+5,VHR-4,electrical power system,mass,310.0,68.17
+5,VHR-4,electrical power system,mass,315.0,67.45
+5,VHR-4,electrical power system,mass,320.0,66.73
+5,VHR-4,electrical power system,mass,325.0,66.11
+5,VHR-4,electrical power system,mass,330.0,65.48
+5,VHR-4,electrical power system,mass,335.0,64.95
+5,VHR-4,electrical power system,mass,340.0,64.41
+5,VHR-4,electrical power system,mass,345.0,63.93
+5,VHR-4,electrical power system,mass,350.0,63.44
+5,VHR-4,electrical power system,mass,355.0,63.05
+5,VHR-4,electrical power system,mass,360.0,62.66
+5,VHR-4,electrical power system,mass,365.0,62.30
+5,VHR-4,electrical power system,mass,370.0,61.94
+5,VHR-4,electrical power system,mass,375.0,61.60
+5,VHR-4,electrical power system,mass,380.0,61.26
+5,VHR-4,electrical power system,mass,385.0,61.00
+5,VHR-4,electrical power system,mass,390.0,60.73
+5,VHR-4,electrical power system,mass,395.0,60.49
+5,VHR-4,electrical power system,mass,400.0,60.26
+5,VHR-4,electrical power system,mass,405.0,60.05
+5,VHR-4,electrical power system,mass,410.0,59.83
+5,VHR-4,electrical power system,mass,415.0,59.66
+5,VHR-4,electrical power system,mass,420.0,59.48
+5,VHR-4,electrical power system,mass,425.0,59.28
+5,VHR-4,electrical power system,mass,430.0,59.08
+5,VHR-4,electrical power system,mass,435.0,58.94
+5,VHR-4,electrical power system,mass,440.0,58.80
+5,VHR-4,electrical power system,mass,445.0,58.65
+5,VHR-4,electrical power system,mass,450.0,58.51
+5,VHR-4,electrical power system,mass,455.0,58.40
+5,VHR-4,electrical power system,mass,460.0,58.30
+5,VHR-4,electrical power system,mass,465.0,58.21
+5,VHR-4,electrical power system,mass,470.0,58.12
+5,VHR-4,electrical power system,mass,475.0,58.03
+5,VHR-4,electrical power system,mass,480.0,57.94
+5,VHR-4,electrical power system,mass,485.0,57.87
+5,VHR-4,electrical power system,mass,490.0,57.80
+5,VHR-4,electrical power system,mass,495.0,57.72
+5,VHR-4,electrical power system,mass,500.0,57.65
+5,VHR-4,electrical power system,mass,505.0,57.62
+5,VHR-4,electrical power system,mass,510.0,57.58
+5,VHR-4,electrical power system,mass,515.0,57.54
+5,VHR-4,electrical power system,mass,520.0,57.51
+5,VHR-4,electrical power system,mass,525.0,57.49
+5,VHR-4,electrical power system,mass,530.0,57.47
+5,VHR-4,electrical power system,mass,535.0,57.47
+5,VHR-4,electrical power system,mass,540.0,57.47
+5,VHR-4,electrical power system,mass,545.0,57.47
+5,VHR-4,electrical power system,mass,550.0,57.47
+5,VHR-4,electrical power system,mass,555.0,57.49
+5,VHR-4,electrical power system,mass,560.0,57.51
+5,VHR-4,electrical power system,mass,565.0,57.51
+5,VHR-4,electrical power system,mass,570.0,57.51
+5,VHR-4,electrical power system,mass,575.0,57.51
+5,VHR-4,electrical power system,mass,580.0,57.51
+5,VHR-4,electrical power system,mass,585.0,57.56
+5,VHR-4,electrical power system,mass,590.0,57.62
+5,VHR-4,electrical power system,mass,595.0,57.65
+5,VHR-4,electrical power system,mass,600.0,57.69
+5,VHR-4,electrical power system,mass,605.0,57.74
+5,VHR-4,electrical power system,mass,610.0,57.79
+5,VHR-4,electrical power system,mass,615.0,57.83
+5,VHR-4,electrical power system,mass,620.0,57.87
+5,VHR-4,electrical power system,mass,625.0,57.94
+5,VHR-4,electrical power system,mass,630.0,58.01
+5,VHR-4,electrical power system,mass,635.0,58.06
+5,VHR-4,electrical power system,mass,640.0,58.12
+5,VHR-4,electrical power system,mass,645.0,58.19
+5,VHR-4,electrical power system,mass,650.0,58.26
+5,VHR-4,electrical power system,mass,655.0,58.33
+5,VHR-4,electrical power system,mass,660.0,58.40
+5,VHR-4,electrical power system,mass,665.0,58.47
+5,VHR-4,electrical power system,mass,670.0,58.55
+5,VHR-4,electrical power system,mass,675.0,58.63
+5,VHR-4,electrical power system,mass,680.0,58.72
+5,VHR-4,electrical power system,mass,685.0,58.81
+5,VHR-4,electrical power system,mass,690.0,58.90
+5,VHR-4,electrical power system,mass,695.0,59.01
+5,VHR-4,electrical power system,mass,700.0,59.12
+5,VHR-4,electrical power system,mass,705.0,59.22
+5,VHR-4,electrical power system,mass,710.0,59.33
+5,VHR-4,electrical power system,mass,715.0,59.44
+5,VHR-4,electrical power system,mass,720.0,59.55
+5,VHR-4,electrical power system,mass,725.0,59.67
+5,VHR-4,electrical power system,mass,730.0,59.80
+5,VHR-4,electrical power system,mass,735.0,59.89
+5,VHR-4,electrical power system,mass,740.0,59.98
+5,VHR-4,electrical power system,mass,745.0,60.10
+5,VHR-4,electrical power system,mass,750.0,60.23
+5,VHR-4,electrical power system,mass,755.0,60.35
+5,VHR-4,electrical power system,mass,760.0,60.48
+5,VHR-4,electrical power system,mass,765.0,60.58
+5,VHR-4,electrical power system,mass,770.0,60.69
+5,VHR-4,electrical power system,mass,775.0,60.82
+5,VHR-4,electrical power system,mass,780.0,60.94
+5,VHR-4,electrical power system,mass,785.0,61.09
+5,VHR-4,electrical power system,mass,790.0,61.23
+5,VHR-4,electrical power system,mass,795.0,61.35
+5,VHR-4,structure and mechanisms,mass,180.0,7.08
+5,VHR-4,structure and mechanisms,mass,185.0,7.17
+5,VHR-4,structure and mechanisms,mass,190.0,7.26
+5,VHR-4,structure and mechanisms,mass,195.0,7.53
+5,VHR-4,structure and mechanisms,mass,200.0,7.80
+5,VHR-4,structure and mechanisms,mass,205.0,8.12
+5,VHR-4,structure and mechanisms,mass,210.0,8.44
+5,VHR-4,structure and mechanisms,mass,215.0,8.83
+5,VHR-4,structure and mechanisms,mass,220.0,9.23
+5,VHR-4,structure and mechanisms,mass,225.0,9.69
+5,VHR-4,structure and mechanisms,mass,230.0,10.16
+5,VHR-4,structure and mechanisms,mass,235.0,10.66
+5,VHR-4,structure and mechanisms,mass,240.0,11.16
+5,VHR-4,structure and mechanisms,mass,245.0,11.73
+5,VHR-4,structure and mechanisms,mass,250.0,12.30
+5,VHR-4,structure and mechanisms,mass,255.0,12.93
+5,VHR-4,structure and mechanisms,mass,260.0,13.56
+5,VHR-4,structure and mechanisms,mass,265.0,14.25
+5,VHR-4,structure and mechanisms,mass,270.0,14.95
+5,VHR-4,structure and mechanisms,mass,275.0,15.70
+5,VHR-4,structure and mechanisms,mass,280.0,16.45
+5,VHR-4,structure and mechanisms,mass,285.0,17.27
+5,VHR-4,structure and mechanisms,mass,290.0,18.10
+5,VHR-4,structure and mechanisms,mass,295.0,18.92
+5,VHR-4,structure and mechanisms,mass,300.0,19.74
+5,VHR-4,structure and mechanisms,mass,305.0,20.76
+5,VHR-4,structure and mechanisms,mass,310.0,21.78
+5,VHR-4,structure and mechanisms,mass,315.0,22.80
+5,VHR-4,structure and mechanisms,mass,320.0,23.82
+5,VHR-4,structure and mechanisms,mass,325.0,24.87
+5,VHR-4,structure and mechanisms,mass,330.0,25.93
+5,VHR-4,structure and mechanisms,mass,335.0,27.09
+5,VHR-4,structure and mechanisms,mass,340.0,28.25
+5,VHR-4,structure and mechanisms,mass,345.0,29.49
+5,VHR-4,structure and mechanisms,mass,350.0,30.72
+5,VHR-4,structure and mechanisms,mass,355.0,32.03
+5,VHR-4,structure and mechanisms,mass,360.0,33.33
+5,VHR-4,structure and mechanisms,mass,365.0,34.75
+5,VHR-4,structure and mechanisms,mass,370.0,36.16
+5,VHR-4,structure and mechanisms,mass,375.0,37.66
+5,VHR-4,structure and mechanisms,mass,380.0,39.16
+5,VHR-4,structure and mechanisms,mass,385.0,40.72
+5,VHR-4,structure and mechanisms,mass,390.0,42.27
+5,VHR-4,structure and mechanisms,mass,395.0,43.92
+5,VHR-4,structure and mechanisms,mass,400.0,45.56
+5,VHR-4,structure and mechanisms,mass,405.0,47.33
+5,VHR-4,structure and mechanisms,mass,410.0,49.10
+5,VHR-4,structure and mechanisms,mass,415.0,50.93
+5,VHR-4,structure and mechanisms,mass,420.0,52.75
+5,VHR-4,structure and mechanisms,mass,425.0,54.68
+5,VHR-4,structure and mechanisms,mass,430.0,56.62
+5,VHR-4,structure and mechanisms,mass,435.0,58.62
+5,VHR-4,structure and mechanisms,mass,440.0,60.62
+5,VHR-4,structure and mechanisms,mass,445.0,62.75
+5,VHR-4,structure and mechanisms,mass,450.0,64.88
+5,VHR-4,structure and mechanisms,mass,455.0,67.08
+5,VHR-4,structure and mechanisms,mass,460.0,69.28
+5,VHR-4,structure and mechanisms,mass,465.0,71.94
+5,VHR-4,structure and mechanisms,mass,470.0,74.60
+5,VHR-4,structure and mechanisms,mass,475.0,77.04
+5,VHR-4,structure and mechanisms,mass,480.0,79.47
+5,VHR-4,structure and mechanisms,mass,485.0,81.99
+5,VHR-4,structure and mechanisms,mass,490.0,84.51
+5,VHR-4,structure and mechanisms,mass,495.0,87.08
+5,VHR-4,structure and mechanisms,mass,500.0,89.66
+5,VHR-4,structure and mechanisms,mass,505.0,92.84
+5,VHR-4,structure and mechanisms,mass,510.0,96.03
+5,VHR-4,structure and mechanisms,mass,515.0,98.89
+5,VHR-4,structure and mechanisms,mass,520.0,101.75
+5,VHR-4,structure and mechanisms,mass,525.0,104.66
+5,VHR-4,structure and mechanisms,mass,530.0,107.58
+5,VHR-4,structure and mechanisms,mass,535.0,111.14
+5,VHR-4,structure and mechanisms,mass,540.0,114.69
+5,VHR-4,structure and mechanisms,mass,545.0,117.90
+5,VHR-4,structure and mechanisms,mass,550.0,121.10
+5,VHR-4,structure and mechanisms,mass,555.0,124.94
+5,VHR-4,structure and mechanisms,mass,560.0,128.79
+5,VHR-4,structure and mechanisms,mass,565.0,132.20
+5,VHR-4,structure and mechanisms,mass,570.0,135.62
+5,VHR-4,structure and mechanisms,mass,575.0,139.75
+5,VHR-4,structure and mechanisms,mass,580.0,143.88
+5,VHR-4,structure and mechanisms,mass,585.0,147.54
+5,VHR-4,structure and mechanisms,mass,590.0,151.21
+5,VHR-4,structure and mechanisms,mass,595.0,155.65
+5,VHR-4,structure and mechanisms,mass,600.0,160.08
+5,VHR-4,structure and mechanisms,mass,605.0,163.92
+5,VHR-4,structure and mechanisms,mass,610.0,167.77
+5,VHR-4,structure and mechanisms,mass,615.0,172.62
+5,VHR-4,structure and mechanisms,mass,620.0,177.46
+5,VHR-4,structure and mechanisms,mass,625.0,182.36
+5,VHR-4,structure and mechanisms,mass,630.0,187.26
+5,VHR-4,structure and mechanisms,mass,635.0,191.50
+5,VHR-4,structure and mechanisms,mass,640.0,195.74
+5,VHR-4,structure and mechanisms,mass,645.0,201.05
+5,VHR-4,structure and mechanisms,mass,650.0,206.36
+5,VHR-4,structure and mechanisms,mass,655.0,211.78
+5,VHR-4,structure and mechanisms,mass,660.0,217.19
+5,VHR-4,structure and mechanisms,mass,665.0,222.86
+5,VHR-4,structure and mechanisms,mass,670.0,228.53
+5,VHR-4,structure and mechanisms,mass,675.0,233.24
+5,VHR-4,structure and mechanisms,mass,680.0,237.94
+5,VHR-4,structure and mechanisms,mass,685.0,243.80
+5,VHR-4,structure and mechanisms,mass,690.0,249.67
+5,VHR-4,structure and mechanisms,mass,695.0,255.87
+5,VHR-4,structure and mechanisms,mass,700.0,262.08
+5,VHR-4,structure and mechanisms,mass,705.0,268.50
+5,VHR-4,structure and mechanisms,mass,710.0,274.92
+5,VHR-4,structure and mechanisms,mass,715.0,281.52
+5,VHR-4,structure and mechanisms,mass,720.0,288.11
+5,VHR-4,structure and mechanisms,mass,725.0,294.89
+5,VHR-4,structure and mechanisms,mass,730.0,301.67
+5,VHR-4,structure and mechanisms,mass,735.0,308.70
+5,VHR-4,structure and mechanisms,mass,740.0,315.73
+5,VHR-4,structure and mechanisms,mass,745.0,322.70
+5,VHR-4,structure and mechanisms,mass,750.0,329.67
+5,VHR-4,structure and mechanisms,mass,755.0,337.02
+5,VHR-4,structure and mechanisms,mass,760.0,344.37
+5,VHR-4,structure and mechanisms,mass,765.0,351.95
+5,VHR-4,structure and mechanisms,mass,770.0,359.53
+5,VHR-4,structure and mechanisms,mass,775.0,367.33
+5,VHR-4,structure and mechanisms,mass,780.0,375.13
+5,VHR-4,structure and mechanisms,mass,785.0,383.10
+5,VHR-4,structure and mechanisms,mass,790.0,391.08
+5,VHR-4,structure and mechanisms,mass,795.0,399.29
+5,VHR-4,payload,power,180.0,399.98
+5,VHR-4,payload,power,185.0,399.98
+5,VHR-4,payload,power,190.0,399.98
+5,VHR-4,payload,power,195.0,399.98
+5,VHR-4,payload,power,200.0,399.98
+5,VHR-4,payload,power,205.0,399.98
+5,VHR-4,payload,power,210.0,399.98
+5,VHR-4,payload,power,215.0,399.98
+5,VHR-4,payload,power,220.0,399.98
+5,VHR-4,payload,power,225.0,399.98
+5,VHR-4,payload,power,230.0,399.98
+5,VHR-4,payload,power,235.0,399.98
+5,VHR-4,payload,power,240.0,399.98
+5,VHR-4,payload,power,245.0,399.98
+5,VHR-4,payload,power,250.0,399.98
+5,VHR-4,payload,power,255.0,399.98
+5,VHR-4,payload,power,260.0,399.98
+5,VHR-4,payload,power,265.0,399.98
+5,VHR-4,payload,power,270.0,399.98
+5,VHR-4,payload,power,275.0,399.98
+5,VHR-4,payload,power,280.0,399.98
+5,VHR-4,payload,power,285.0,399.98
+5,VHR-4,payload,power,290.0,399.98
+5,VHR-4,payload,power,295.0,399.98
+5,VHR-4,payload,power,300.0,399.98
+5,VHR-4,payload,power,305.0,399.98
+5,VHR-4,payload,power,310.0,399.98
+5,VHR-4,payload,power,315.0,399.98
+5,VHR-4,payload,power,320.0,399.98
+5,VHR-4,payload,power,325.0,399.98
+5,VHR-4,payload,power,330.0,399.98
+5,VHR-4,payload,power,335.0,399.98
+5,VHR-4,payload,power,340.0,399.98
+5,VHR-4,payload,power,345.0,399.98
+5,VHR-4,payload,power,350.0,399.98
+5,VHR-4,payload,power,355.0,399.98
+5,VHR-4,payload,power,360.0,399.98
+5,VHR-4,payload,power,365.0,399.98
+5,VHR-4,payload,power,370.0,399.98
+5,VHR-4,payload,power,375.0,399.98
+5,VHR-4,payload,power,380.0,399.98
+5,VHR-4,payload,power,385.0,399.98
+5,VHR-4,payload,power,390.0,399.98
+5,VHR-4,payload,power,395.0,399.98
+5,VHR-4,payload,power,400.0,399.98
+5,VHR-4,payload,power,405.0,399.98
+5,VHR-4,payload,power,410.0,399.98
+5,VHR-4,payload,power,415.0,399.98
+5,VHR-4,payload,power,420.0,399.98
+5,VHR-4,payload,power,425.0,399.98
+5,VHR-4,payload,power,430.0,399.98
+5,VHR-4,payload,power,435.0,399.98
+5,VHR-4,payload,power,440.0,399.98
+5,VHR-4,payload,power,445.0,399.98
+5,VHR-4,payload,power,450.0,399.98
+5,VHR-4,payload,power,455.0,399.98
+5,VHR-4,payload,power,460.0,399.98
+5,VHR-4,payload,power,465.0,399.98
+5,VHR-4,payload,power,470.0,399.98
+5,VHR-4,payload,power,475.0,399.98
+5,VHR-4,payload,power,480.0,399.98
+5,VHR-4,payload,power,485.0,399.98
+5,VHR-4,payload,power,490.0,399.98
+5,VHR-4,payload,power,495.0,399.98
+5,VHR-4,payload,power,500.0,399.98
+5,VHR-4,payload,power,505.0,399.98
+5,VHR-4,payload,power,510.0,399.98
+5,VHR-4,payload,power,515.0,399.98
+5,VHR-4,payload,power,520.0,399.98
+5,VHR-4,payload,power,525.0,399.98
+5,VHR-4,payload,power,530.0,399.98
+5,VHR-4,payload,power,535.0,399.98
+5,VHR-4,payload,power,540.0,399.98
+5,VHR-4,payload,power,545.0,399.98
+5,VHR-4,payload,power,550.0,399.98
+5,VHR-4,payload,power,555.0,399.98
+5,VHR-4,payload,power,560.0,399.98
+5,VHR-4,payload,power,565.0,399.98
+5,VHR-4,payload,power,570.0,399.98
+5,VHR-4,payload,power,575.0,399.98
+5,VHR-4,payload,power,580.0,399.98
+5,VHR-4,payload,power,585.0,399.98
+5,VHR-4,payload,power,590.0,399.98
+5,VHR-4,payload,power,595.0,399.98
+5,VHR-4,payload,power,600.0,399.98
+5,VHR-4,payload,power,605.0,399.98
+5,VHR-4,payload,power,610.0,399.98
+5,VHR-4,payload,power,615.0,399.98
+5,VHR-4,payload,power,620.0,399.98
+5,VHR-4,payload,power,625.0,399.98
+5,VHR-4,payload,power,630.0,399.98
+5,VHR-4,payload,power,635.0,399.98
+5,VHR-4,payload,power,640.0,399.98
+5,VHR-4,payload,power,645.0,399.98
+5,VHR-4,payload,power,650.0,399.98
+5,VHR-4,payload,power,655.0,399.98
+5,VHR-4,payload,power,660.0,399.98
+5,VHR-4,payload,power,665.0,399.98
+5,VHR-4,payload,power,670.0,399.98
+5,VHR-4,payload,power,675.0,399.98
+5,VHR-4,payload,power,680.0,399.98
+5,VHR-4,payload,power,685.0,399.98
+5,VHR-4,payload,power,690.0,399.98
+5,VHR-4,payload,power,695.0,399.98
+5,VHR-4,payload,power,700.0,399.98
+5,VHR-4,payload,power,705.0,399.98
+5,VHR-4,payload,power,710.0,399.98
+5,VHR-4,payload,power,715.0,399.98
+5,VHR-4,payload,power,720.0,399.98
+5,VHR-4,payload,power,725.0,399.98
+5,VHR-4,payload,power,730.0,399.98
+5,VHR-4,payload,power,735.0,399.98
+5,VHR-4,payload,power,740.0,399.98
+5,VHR-4,payload,power,745.0,399.98
+5,VHR-4,payload,power,750.0,399.98
+5,VHR-4,payload,power,755.0,399.98
+5,VHR-4,payload,power,760.0,399.98
+5,VHR-4,payload,power,765.0,399.98
+5,VHR-4,payload,power,770.0,399.98
+5,VHR-4,payload,power,775.0,399.98
+5,VHR-4,payload,power,780.0,399.98
+5,VHR-4,payload,power,785.0,399.98
+5,VHR-4,payload,power,790.0,399.98
+5,VHR-4,payload,power,795.0,399.98
+5,VHR-4,propulsion,power,180.0,3671.13
+5,VHR-4,propulsion,power,185.0,2980.28
+5,VHR-4,propulsion,power,190.0,2289.72
+5,VHR-4,propulsion,power,195.0,1973.82
+5,VHR-4,propulsion,power,200.0,1657.92
+5,VHR-4,propulsion,power,205.0,1464.69
+5,VHR-4,propulsion,power,210.0,1271.47
+5,VHR-4,propulsion,power,215.0,1149.13
+5,VHR-4,propulsion,power,220.0,1026.82
+5,VHR-4,propulsion,power,225.0,942.19
+5,VHR-4,propulsion,power,230.0,857.58
+5,VHR-4,propulsion,power,235.0,790.67
+5,VHR-4,propulsion,power,240.0,723.75
+5,VHR-4,propulsion,power,245.0,670.99
+5,VHR-4,propulsion,power,250.0,618.22
+5,VHR-4,propulsion,power,255.0,575.71
+5,VHR-4,propulsion,power,260.0,533.20
+5,VHR-4,propulsion,power,265.0,498.23
+5,VHR-4,propulsion,power,270.0,463.27
+5,VHR-4,propulsion,power,275.0,434.14
+5,VHR-4,propulsion,power,280.0,405.01
+5,VHR-4,propulsion,power,285.0,380.50
+5,VHR-4,propulsion,power,290.0,355.99
+5,VHR-4,propulsion,power,295.0,335.11
+5,VHR-4,propulsion,power,300.0,314.24
+5,VHR-4,propulsion,power,305.0,296.26
+5,VHR-4,propulsion,power,310.0,278.29
+5,VHR-4,propulsion,power,315.0,262.80
+5,VHR-4,propulsion,power,320.0,247.31
+5,VHR-4,propulsion,power,325.0,233.87
+5,VHR-4,propulsion,power,330.0,220.44
+5,VHR-4,propulsion,power,335.0,208.73
+5,VHR-4,propulsion,power,340.0,197.01
+5,VHR-4,propulsion,power,345.0,186.71
+5,VHR-4,propulsion,power,350.0,176.40
+5,VHR-4,propulsion,power,355.0,167.33
+5,VHR-4,propulsion,power,360.0,158.25
+5,VHR-4,propulsion,power,365.0,150.25
+5,VHR-4,propulsion,power,370.0,142.25
+5,VHR-4,propulsion,power,375.0,135.17
+5,VHR-4,propulsion,power,380.0,128.08
+5,VHR-4,propulsion,power,385.0,121.78
+5,VHR-4,propulsion,power,390.0,115.47
+5,VHR-4,propulsion,power,395.0,109.86
+5,VHR-4,propulsion,power,400.0,104.25
+5,VHR-4,propulsion,power,405.0,99.29
+5,VHR-4,propulsion,power,410.0,94.33
+5,VHR-4,propulsion,power,415.0,89.84
+5,VHR-4,propulsion,power,420.0,85.35
+5,VHR-4,propulsion,power,425.0,81.36
+5,VHR-4,propulsion,power,430.0,77.38
+5,VHR-4,propulsion,power,435.0,73.79
+5,VHR-4,propulsion,power,440.0,70.19
+5,VHR-4,propulsion,power,445.0,66.95
+5,VHR-4,propulsion,power,450.0,63.71
+5,VHR-4,propulsion,power,455.0,60.82
+5,VHR-4,propulsion,power,460.0,57.94
+5,VHR-4,propulsion,power,465.0,55.30
+5,VHR-4,propulsion,power,470.0,52.66
+5,VHR-4,propulsion,power,475.0,50.32
+5,VHR-4,propulsion,power,480.0,47.97
+5,VHR-4,propulsion,power,485.0,45.82
+5,VHR-4,propulsion,power,490.0,43.68
+5,VHR-4,propulsion,power,495.0,41.76
+5,VHR-4,propulsion,power,500.0,39.83
+5,VHR-4,propulsion,power,505.0,38.09
+5,VHR-4,propulsion,power,510.0,36.35
+5,VHR-4,propulsion,power,515.0,34.76
+5,VHR-4,propulsion,power,520.0,33.17
+5,VHR-4,propulsion,power,525.0,31.74
+5,VHR-4,propulsion,power,530.0,30.31
+5,VHR-4,propulsion,power,535.0,28.99
+5,VHR-4,propulsion,power,540.0,27.67
+5,VHR-4,propulsion,power,545.0,26.51
+5,VHR-4,propulsion,power,550.0,25.35
+5,VHR-4,propulsion,power,555.0,24.28
+5,VHR-4,propulsion,power,560.0,23.20
+5,VHR-4,propulsion,power,565.0,22.22
+5,VHR-4,propulsion,power,570.0,21.24
+5,VHR-4,propulsion,power,575.0,20.36
+5,VHR-4,propulsion,power,580.0,19.49
+5,VHR-4,propulsion,power,585.0,18.67
+5,VHR-4,propulsion,power,590.0,17.84
+5,VHR-4,propulsion,power,595.0,17.08
+5,VHR-4,propulsion,power,600.0,16.32
+5,VHR-4,propulsion,power,605.0,15.67
+5,VHR-4,propulsion,power,610.0,15.02
+5,VHR-4,propulsion,power,615.0,14.43
+5,VHR-4,propulsion,power,620.0,13.84
+5,VHR-4,propulsion,power,625.0,13.24
+5,VHR-4,propulsion,power,630.0,12.65
+5,VHR-4,propulsion,power,635.0,12.17
+5,VHR-4,propulsion,power,640.0,11.69
+5,VHR-4,propulsion,power,645.0,11.21
+5,VHR-4,propulsion,power,650.0,10.73
+5,VHR-4,propulsion,power,655.0,10.32
+5,VHR-4,propulsion,power,660.0,9.90
+5,VHR-4,propulsion,power,665.0,9.49
+5,VHR-4,propulsion,power,670.0,9.08
+5,VHR-4,propulsion,power,675.0,8.75
+5,VHR-4,propulsion,power,680.0,8.42
+5,VHR-4,propulsion,power,685.0,8.09
+5,VHR-4,propulsion,power,690.0,7.77
+5,VHR-4,propulsion,power,695.0,7.44
+5,VHR-4,propulsion,power,700.0,7.11
+5,VHR-4,propulsion,power,705.0,6.84
+5,VHR-4,propulsion,power,710.0,6.57
+5,VHR-4,propulsion,power,715.0,6.34
+5,VHR-4,propulsion,power,720.0,6.11
+5,VHR-4,propulsion,power,725.0,5.88
+5,VHR-4,propulsion,power,730.0,5.65
+5,VHR-4,propulsion,power,735.0,5.42
+5,VHR-4,propulsion,power,740.0,5.19
+5,VHR-4,propulsion,power,745.0,5.03
+5,VHR-4,propulsion,power,750.0,4.87
+5,VHR-4,propulsion,power,755.0,4.72
+5,VHR-4,propulsion,power,760.0,4.56
+5,VHR-4,propulsion,power,765.0,4.40
+5,VHR-4,propulsion,power,770.0,4.25
+5,VHR-4,propulsion,power,775.0,4.09
+5,VHR-4,propulsion,power,780.0,3.94
+5,VHR-4,propulsion,power,785.0,3.78
+5,VHR-4,propulsion,power,790.0,3.62
+5,VHR-4,propulsion,power,795.0,3.47
+5,VHR-4,"guidance, navigation, and control",power,180.0,37.42
+5,VHR-4,"guidance, navigation, and control",power,185.0,35.61
+5,VHR-4,"guidance, navigation, and control",power,190.0,33.80
+5,VHR-4,"guidance, navigation, and control",power,195.0,32.70
+5,VHR-4,"guidance, navigation, and control",power,200.0,31.61
+5,VHR-4,"guidance, navigation, and control",power,205.0,30.78
+5,VHR-4,"guidance, navigation, and control",power,210.0,29.95
+5,VHR-4,"guidance, navigation, and control",power,215.0,29.46
+5,VHR-4,"guidance, navigation, and control",power,220.0,28.97
+5,VHR-4,"guidance, navigation, and control",power,225.0,28.63
+5,VHR-4,"guidance, navigation, and control",power,230.0,28.30
+5,VHR-4,"guidance, navigation, and control",power,235.0,28.07
+5,VHR-4,"guidance, navigation, and control",power,240.0,27.85
+5,VHR-4,"guidance, navigation, and control",power,245.0,27.78
+5,VHR-4,"guidance, navigation, and control",power,250.0,27.72
+5,VHR-4,"guidance, navigation, and control",power,255.0,27.67
+5,VHR-4,"guidance, navigation, and control",power,260.0,27.63
+5,VHR-4,"guidance, navigation, and control",power,265.0,27.85
+5,VHR-4,"guidance, navigation, and control",power,270.0,28.07
+5,VHR-4,"guidance, navigation, and control",power,275.0,28.41
+5,VHR-4,"guidance, navigation, and control",power,280.0,28.75
+5,VHR-4,"guidance, navigation, and control",power,285.0,29.08
+5,VHR-4,"guidance, navigation, and control",power,290.0,29.41
+5,VHR-4,"guidance, navigation, and control",power,295.0,29.75
+5,VHR-4,"guidance, navigation, and control",power,300.0,30.09
+5,VHR-4,"guidance, navigation, and control",power,305.0,30.51
+5,VHR-4,"guidance, navigation, and control",power,310.0,30.94
+5,VHR-4,"guidance, navigation, and control",power,315.0,31.36
+5,VHR-4,"guidance, navigation, and control",power,320.0,31.79
+5,VHR-4,"guidance, navigation, and control",power,325.0,32.25
+5,VHR-4,"guidance, navigation, and control",power,330.0,32.72
+5,VHR-4,"guidance, navigation, and control",power,335.0,33.17
+5,VHR-4,"guidance, navigation, and control",power,340.0,33.62
+5,VHR-4,"guidance, navigation, and control",power,345.0,34.16
+5,VHR-4,"guidance, navigation, and control",power,350.0,34.69
+5,VHR-4,"guidance, navigation, and control",power,355.0,35.25
+5,VHR-4,"guidance, navigation, and control",power,360.0,35.81
+5,VHR-4,"guidance, navigation, and control",power,365.0,36.39
+5,VHR-4,"guidance, navigation, and control",power,370.0,36.97
+5,VHR-4,"guidance, navigation, and control",power,375.0,37.55
+5,VHR-4,"guidance, navigation, and control",power,380.0,38.13
+5,VHR-4,"guidance, navigation, and control",power,385.0,38.80
+5,VHR-4,"guidance, navigation, and control",power,390.0,39.47
+5,VHR-4,"guidance, navigation, and control",power,395.0,40.12
+5,VHR-4,"guidance, navigation, and control",power,400.0,40.77
+5,VHR-4,"guidance, navigation, and control",power,405.0,41.40
+5,VHR-4,"guidance, navigation, and control",power,410.0,42.02
+5,VHR-4,"guidance, navigation, and control",power,415.0,42.78
+5,VHR-4,"guidance, navigation, and control",power,420.0,43.54
+5,VHR-4,"guidance, navigation, and control",power,425.0,44.26
+5,VHR-4,"guidance, navigation, and control",power,430.0,44.97
+5,VHR-4,"guidance, navigation, and control",power,435.0,45.73
+5,VHR-4,"guidance, navigation, and control",power,440.0,46.49
+5,VHR-4,"guidance, navigation, and control",power,445.0,47.28
+5,VHR-4,"guidance, navigation, and control",power,450.0,48.06
+5,VHR-4,"guidance, navigation, and control",power,455.0,48.86
+5,VHR-4,"guidance, navigation, and control",power,460.0,49.67
+5,VHR-4,"guidance, navigation, and control",power,465.0,50.52
+5,VHR-4,"guidance, navigation, and control",power,470.0,51.37
+5,VHR-4,"guidance, navigation, and control",power,475.0,52.24
+5,VHR-4,"guidance, navigation, and control",power,480.0,53.11
+5,VHR-4,"guidance, navigation, and control",power,485.0,54.00
+5,VHR-4,"guidance, navigation, and control",power,490.0,54.90
+5,VHR-4,"guidance, navigation, and control",power,495.0,55.84
+5,VHR-4,"guidance, navigation, and control",power,500.0,56.78
+5,VHR-4,"guidance, navigation, and control",power,505.0,57.71
+5,VHR-4,"guidance, navigation, and control",power,510.0,58.65
+5,VHR-4,"guidance, navigation, and control",power,515.0,59.64
+5,VHR-4,"guidance, navigation, and control",power,520.0,60.62
+5,VHR-4,"guidance, navigation, and control",power,525.0,61.63
+5,VHR-4,"guidance, navigation, and control",power,530.0,62.63
+5,VHR-4,"guidance, navigation, and control",power,535.0,63.68
+5,VHR-4,"guidance, navigation, and control",power,540.0,64.73
+5,VHR-4,"guidance, navigation, and control",power,545.0,65.78
+5,VHR-4,"guidance, navigation, and control",power,550.0,66.83
+5,VHR-4,"guidance, navigation, and control",power,555.0,67.93
+5,VHR-4,"guidance, navigation, and control",power,560.0,69.02
+5,VHR-4,"guidance, navigation, and control",power,565.0,70.14
+5,VHR-4,"guidance, navigation, and control",power,570.0,71.26
+5,VHR-4,"guidance, navigation, and control",power,575.0,72.38
+5,VHR-4,"guidance, navigation, and control",power,580.0,73.50
+5,VHR-4,"guidance, navigation, and control",power,585.0,74.70
+5,VHR-4,"guidance, navigation, and control",power,590.0,75.91
+5,VHR-4,"guidance, navigation, and control",power,595.0,77.09
+5,VHR-4,"guidance, navigation, and control",power,600.0,78.28
+5,VHR-4,"guidance, navigation, and control",power,605.0,79.53
+5,VHR-4,"guidance, navigation, and control",power,610.0,80.78
+5,VHR-4,"guidance, navigation, and control",power,615.0,82.02
+5,VHR-4,"guidance, navigation, and control",power,620.0,83.26
+5,VHR-4,"guidance, navigation, and control",power,625.0,84.55
+5,VHR-4,"guidance, navigation, and control",power,630.0,85.83
+5,VHR-4,"guidance, navigation, and control",power,635.0,87.14
+5,VHR-4,"guidance, navigation, and control",power,640.0,88.45
+5,VHR-4,"guidance, navigation, and control",power,645.0,89.82
+5,VHR-4,"guidance, navigation, and control",power,650.0,91.20
+5,VHR-4,"guidance, navigation, and control",power,655.0,92.55
+5,VHR-4,"guidance, navigation, and control",power,660.0,93.90
+5,VHR-4,"guidance, navigation, and control",power,665.0,95.32
+5,VHR-4,"guidance, navigation, and control",power,670.0,96.74
+5,VHR-4,"guidance, navigation, and control",power,675.0,98.16
+5,VHR-4,"guidance, navigation, and control",power,680.0,99.59
+5,VHR-4,"guidance, navigation, and control",power,685.0,101.01
+5,VHR-4,"guidance, navigation, and control",power,690.0,102.43
+5,VHR-4,"guidance, navigation, and control",power,695.0,103.97
+5,VHR-4,"guidance, navigation, and control",power,700.0,105.50
+5,VHR-4,"guidance, navigation, and control",power,705.0,107.03
+5,VHR-4,"guidance, navigation, and control",power,710.0,108.55
+5,VHR-4,"guidance, navigation, and control",power,715.0,110.08
+5,VHR-4,"guidance, navigation, and control",power,720.0,111.61
+5,VHR-4,"guidance, navigation, and control",power,725.0,113.25
+5,VHR-4,"guidance, navigation, and control",power,730.0,114.90
+5,VHR-4,"guidance, navigation, and control",power,735.0,116.55
+5,VHR-4,"guidance, navigation, and control",power,740.0,118.20
+5,VHR-4,"guidance, navigation, and control",power,745.0,119.77
+5,VHR-4,"guidance, navigation, and control",power,750.0,121.33
+5,VHR-4,"guidance, navigation, and control",power,755.0,122.98
+5,VHR-4,"guidance, navigation, and control",power,760.0,124.64
+5,VHR-4,"guidance, navigation, and control",power,765.0,126.34
+5,VHR-4,"guidance, navigation, and control",power,770.0,128.03
+5,VHR-4,"guidance, navigation, and control",power,775.0,129.81
+5,VHR-4,"guidance, navigation, and control",power,780.0,131.59
+5,VHR-4,"guidance, navigation, and control",power,785.0,133.37
+5,VHR-4,"guidance, navigation, and control",power,790.0,135.14
+5,VHR-4,"guidance, navigation, and control",power,795.0,137.00
+5,VHR-4,communications,power,180.0,9.30
+5,VHR-4,communications,power,185.0,9.57
+5,VHR-4,communications,power,190.0,9.84
+5,VHR-4,communications,power,195.0,10.17
+5,VHR-4,communications,power,200.0,10.50
+5,VHR-4,communications,power,205.0,10.77
+5,VHR-4,communications,power,210.0,11.04
+5,VHR-4,communications,power,215.0,11.35
+5,VHR-4,communications,power,220.0,11.67
+5,VHR-4,communications,power,225.0,11.98
+5,VHR-4,communications,power,230.0,12.29
+5,VHR-4,communications,power,235.0,12.56
+5,VHR-4,communications,power,240.0,12.83
+5,VHR-4,communications,power,245.0,13.10
+5,VHR-4,communications,power,250.0,13.37
+5,VHR-4,communications,power,255.0,13.68
+5,VHR-4,communications,power,260.0,13.99
+5,VHR-4,communications,power,265.0,14.06
+5,VHR-4,communications,power,270.0,14.13
+5,VHR-4,communications,power,275.0,14.35
+5,VHR-4,communications,power,280.0,14.57
+5,VHR-4,communications,power,285.0,14.80
+5,VHR-4,communications,power,290.0,15.02
+5,VHR-4,communications,power,295.0,15.27
+5,VHR-4,communications,power,300.0,15.51
+5,VHR-4,communications,power,305.0,15.74
+5,VHR-4,communications,power,310.0,15.96
+5,VHR-4,communications,power,315.0,16.18
+5,VHR-4,communications,power,320.0,16.41
+5,VHR-4,communications,power,325.0,16.54
+5,VHR-4,communications,power,330.0,16.67
+5,VHR-4,communications,power,335.0,16.88
+5,VHR-4,communications,power,340.0,17.08
+5,VHR-4,communications,power,345.0,17.32
+5,VHR-4,communications,power,350.0,17.57
+5,VHR-4,communications,power,355.0,17.84
+5,VHR-4,communications,power,360.0,18.11
+5,VHR-4,communications,power,365.0,18.35
+5,VHR-4,communications,power,370.0,18.60
+5,VHR-4,communications,power,375.0,18.89
+5,VHR-4,communications,power,380.0,19.18
+5,VHR-4,communications,power,385.0,19.38
+5,VHR-4,communications,power,390.0,19.58
+5,VHR-4,communications,power,395.0,19.78
+5,VHR-4,communications,power,400.0,19.98
+5,VHR-4,communications,power,405.0,20.21
+5,VHR-4,communications,power,410.0,20.43
+5,VHR-4,communications,power,415.0,20.59
+5,VHR-4,communications,power,420.0,20.74
+5,VHR-4,communications,power,425.0,20.79
+5,VHR-4,communications,power,430.0,20.83
+5,VHR-4,communications,power,435.0,20.97
+5,VHR-4,communications,power,440.0,21.10
+5,VHR-4,communications,power,445.0,21.17
+5,VHR-4,communications,power,450.0,21.23
+5,VHR-4,communications,power,455.0,21.37
+5,VHR-4,communications,power,460.0,21.50
+5,VHR-4,communications,power,465.0,21.59
+5,VHR-4,communications,power,470.0,21.68
+5,VHR-4,communications,power,475.0,21.79
+5,VHR-4,communications,power,480.0,21.90
+5,VHR-4,communications,power,485.0,21.99
+5,VHR-4,communications,power,490.0,22.08
+5,VHR-4,communications,power,495.0,22.11
+5,VHR-4,communications,power,500.0,22.13
+5,VHR-4,communications,power,505.0,22.13
+5,VHR-4,communications,power,510.0,22.13
+5,VHR-4,communications,power,515.0,22.20
+5,VHR-4,communications,power,520.0,22.26
+5,VHR-4,communications,power,525.0,22.44
+5,VHR-4,communications,power,530.0,22.62
+5,VHR-4,communications,power,535.0,22.82
+5,VHR-4,communications,power,540.0,23.02
+5,VHR-4,communications,power,545.0,23.18
+5,VHR-4,communications,power,550.0,23.33
+5,VHR-4,communications,power,555.0,23.51
+5,VHR-4,communications,power,560.0,23.69
+5,VHR-4,communications,power,565.0,23.67
+5,VHR-4,communications,power,570.0,23.65
+5,VHR-4,communications,power,575.0,23.78
+5,VHR-4,communications,power,580.0,23.92
+5,VHR-4,communications,power,585.0,24.08
+5,VHR-4,communications,power,590.0,24.25
+5,VHR-4,communications,power,595.0,24.37
+5,VHR-4,communications,power,600.0,24.50
+5,VHR-4,communications,power,605.0,24.63
+5,VHR-4,communications,power,610.0,24.77
+5,VHR-4,communications,power,615.0,24.91
+5,VHR-4,communications,power,620.0,25.06
+5,VHR-4,communications,power,625.0,25.16
+5,VHR-4,communications,power,630.0,25.26
+5,VHR-4,communications,power,635.0,25.39
+5,VHR-4,communications,power,640.0,25.53
+5,VHR-4,communications,power,645.0,25.71
+5,VHR-4,communications,power,650.0,25.88
+5,VHR-4,communications,power,655.0,26.06
+5,VHR-4,communications,power,660.0,26.24
+5,VHR-4,communications,power,665.0,26.44
+5,VHR-4,communications,power,670.0,26.64
+5,VHR-4,communications,power,675.0,26.83
+5,VHR-4,communications,power,680.0,27.02
+5,VHR-4,communications,power,685.0,27.21
+5,VHR-4,communications,power,690.0,27.40
+5,VHR-4,communications,power,695.0,27.60
+5,VHR-4,communications,power,700.0,27.81
+5,VHR-4,communications,power,705.0,28.00
+5,VHR-4,communications,power,710.0,28.19
+5,VHR-4,communications,power,715.0,28.46
+5,VHR-4,communications,power,720.0,28.72
+5,VHR-4,communications,power,725.0,28.87
+5,VHR-4,communications,power,730.0,29.01
+5,VHR-4,communications,power,735.0,29.21
+5,VHR-4,communications,power,740.0,29.42
+5,VHR-4,communications,power,745.0,29.62
+5,VHR-4,communications,power,750.0,29.82
+5,VHR-4,communications,power,755.0,29.99
+5,VHR-4,communications,power,760.0,30.15
+5,VHR-4,communications,power,765.0,30.28
+5,VHR-4,communications,power,770.0,30.40
+5,VHR-4,communications,power,775.0,30.54
+5,VHR-4,communications,power,780.0,30.67
+5,VHR-4,communications,power,785.0,30.80
+5,VHR-4,communications,power,790.0,30.94
+5,VHR-4,communications,power,795.0,31.05
+5,VHR-4,electrical power system,power,180.0,543.90
+5,VHR-4,electrical power system,power,185.0,460.19
+5,VHR-4,electrical power system,power,190.0,376.52
+5,VHR-4,electrical power system,power,195.0,337.93
+5,VHR-4,electrical power system,power,200.0,299.35
+5,VHR-4,electrical power system,power,205.0,275.46
+5,VHR-4,electrical power system,power,210.0,251.56
+5,VHR-4,electrical power system,power,215.0,236.60
+5,VHR-4,electrical power system,power,220.0,221.65
+5,VHR-4,electrical power system,power,225.0,211.12
+5,VHR-4,electrical power system,power,230.0,200.59
+5,VHR-4,electrical power system,power,235.0,192.36
+5,VHR-4,electrical power system,power,240.0,184.14
+5,VHR-4,electrical power system,power,245.0,177.66
+5,VHR-4,electrical power system,power,250.0,171.18
+5,VHR-4,electrical power system,power,255.0,165.94
+5,VHR-4,electrical power system,power,260.0,160.71
+5,VHR-4,electrical power system,power,265.0,156.44
+5,VHR-4,electrical power system,power,270.0,152.17
+5,VHR-4,electrical power system,power,275.0,148.66
+5,VHR-4,electrical power system,power,280.0,145.15
+5,VHR-4,electrical power system,power,285.0,142.23
+5,VHR-4,electrical power system,power,290.0,139.30
+5,VHR-4,electrical power system,power,295.0,136.75
+5,VHR-4,electrical power system,power,300.0,134.21
+5,VHR-4,electrical power system,power,305.0,132.01
+5,VHR-4,electrical power system,power,310.0,129.82
+5,VHR-4,electrical power system,power,315.0,127.95
+5,VHR-4,electrical power system,power,320.0,126.07
+5,VHR-4,electrical power system,power,325.0,124.46
+5,VHR-4,electrical power system,power,330.0,122.85
+5,VHR-4,electrical power system,power,335.0,121.42
+5,VHR-4,electrical power system,power,340.0,119.99
+5,VHR-4,electrical power system,power,345.0,118.76
+5,VHR-4,electrical power system,power,350.0,117.53
+5,VHR-4,electrical power system,power,355.0,116.46
+5,VHR-4,electrical power system,power,360.0,115.39
+5,VHR-4,electrical power system,power,365.0,114.45
+5,VHR-4,electrical power system,power,370.0,113.51
+5,VHR-4,electrical power system,power,375.0,112.72
+5,VHR-4,electrical power system,power,380.0,111.94
+5,VHR-4,electrical power system,power,385.0,111.18
+5,VHR-4,electrical power system,power,390.0,110.42
+5,VHR-4,electrical power system,power,395.0,109.82
+5,VHR-4,electrical power system,power,400.0,109.21
+5,VHR-4,electrical power system,power,405.0,108.63
+5,VHR-4,electrical power system,power,410.0,108.05
+5,VHR-4,electrical power system,power,415.0,107.54
+5,VHR-4,electrical power system,power,420.0,107.02
+5,VHR-4,electrical power system,power,425.0,106.60
+5,VHR-4,electrical power system,power,430.0,106.17
+5,VHR-4,electrical power system,power,435.0,105.79
+5,VHR-4,electrical power system,power,440.0,105.41
+5,VHR-4,electrical power system,power,445.0,105.08
+5,VHR-4,electrical power system,power,450.0,104.74
+5,VHR-4,electrical power system,power,455.0,104.43
+5,VHR-4,electrical power system,power,460.0,104.12
+5,VHR-4,electrical power system,power,465.0,103.87
+5,VHR-4,electrical power system,power,470.0,103.63
+5,VHR-4,electrical power system,power,475.0,103.43
+5,VHR-4,electrical power system,power,480.0,103.22
+5,VHR-4,electrical power system,power,485.0,103.05
+5,VHR-4,electrical power system,power,490.0,102.87
+5,VHR-4,electrical power system,power,495.0,102.67
+5,VHR-4,electrical power system,power,500.0,102.46
+5,VHR-4,electrical power system,power,505.0,102.35
+5,VHR-4,electrical power system,power,510.0,102.24
+5,VHR-4,electrical power system,power,515.0,102.11
+5,VHR-4,electrical power system,power,520.0,101.97
+5,VHR-4,electrical power system,power,525.0,101.95
+5,VHR-4,electrical power system,power,530.0,101.93
+5,VHR-4,electrical power system,power,535.0,101.88
+5,VHR-4,electrical power system,power,540.0,101.84
+5,VHR-4,electrical power system,power,545.0,101.86
+5,VHR-4,electrical power system,power,550.0,101.88
+5,VHR-4,electrical power system,power,555.0,101.84
+5,VHR-4,electrical power system,power,560.0,101.79
+5,VHR-4,electrical power system,power,565.0,101.79
+5,VHR-4,electrical power system,power,570.0,101.79
+5,VHR-4,electrical power system,power,575.0,101.82
+5,VHR-4,electrical power system,power,580.0,101.84
+5,VHR-4,electrical power system,power,585.0,101.85
+5,VHR-4,electrical power system,power,590.0,101.86
+5,VHR-4,electrical power system,power,595.0,101.98
+5,VHR-4,electrical power system,power,600.0,102.11
+5,VHR-4,electrical power system,power,605.0,102.15
+5,VHR-4,electrical power system,power,610.0,102.20
+5,VHR-4,electrical power system,power,615.0,102.23
+5,VHR-4,electrical power system,power,620.0,102.26
+5,VHR-4,electrical power system,power,625.0,102.41
+5,VHR-4,electrical power system,power,630.0,102.55
+5,VHR-4,electrical power system,power,635.0,102.64
+5,VHR-4,electrical power system,power,640.0,102.73
+5,VHR-4,electrical power system,power,645.0,102.87
+5,VHR-4,electrical power system,power,650.0,103.00
+5,VHR-4,electrical power system,power,655.0,103.16
+5,VHR-4,electrical power system,power,660.0,103.31
+5,VHR-4,electrical power system,power,665.0,103.47
+5,VHR-4,electrical power system,power,670.0,103.63
+5,VHR-4,electrical power system,power,675.0,103.78
+5,VHR-4,electrical power system,power,680.0,103.94
+5,VHR-4,electrical power system,power,685.0,104.09
+5,VHR-4,electrical power system,power,690.0,104.25
+5,VHR-4,electrical power system,power,695.0,104.43
+5,VHR-4,electrical power system,power,700.0,104.61
+5,VHR-4,electrical power system,power,705.0,104.81
+5,VHR-4,electrical power system,power,710.0,105.01
+5,VHR-4,electrical power system,power,715.0,105.21
+5,VHR-4,electrical power system,power,720.0,105.41
+5,VHR-4,electrical power system,power,725.0,105.62
+5,VHR-4,electrical power system,power,730.0,105.82
+5,VHR-4,electrical power system,power,735.0,106.06
+5,VHR-4,electrical power system,power,740.0,106.31
+5,VHR-4,electrical power system,power,745.0,106.49
+5,VHR-4,electrical power system,power,750.0,106.67
+5,VHR-4,electrical power system,power,755.0,106.89
+5,VHR-4,electrical power system,power,760.0,107.11
+5,VHR-4,electrical power system,power,765.0,107.34
+5,VHR-4,electrical power system,power,770.0,107.56
+5,VHR-4,electrical power system,power,775.0,107.81
+5,VHR-4,electrical power system,power,780.0,108.05
+5,VHR-4,electrical power system,power,785.0,108.30
+5,VHR-4,electrical power system,power,790.0,108.54
+5,VHR-4,electrical power system,power,795.0,108.81
+5,VHR-4,structure and mechanisms,power,180.0,0.00
+5,VHR-4,structure and mechanisms,power,185.0,0.00
+5,VHR-4,structure and mechanisms,power,190.0,0.00
+5,VHR-4,structure and mechanisms,power,195.0,0.00
+5,VHR-4,structure and mechanisms,power,200.0,0.00
+5,VHR-4,structure and mechanisms,power,205.0,0.00
+5,VHR-4,structure and mechanisms,power,210.0,0.00
+5,VHR-4,structure and mechanisms,power,215.0,0.00
+5,VHR-4,structure and mechanisms,power,220.0,0.00
+5,VHR-4,structure and mechanisms,power,225.0,0.00
+5,VHR-4,structure and mechanisms,power,230.0,0.00
+5,VHR-4,structure and mechanisms,power,235.0,0.00
+5,VHR-4,structure and mechanisms,power,240.0,0.00
+5,VHR-4,structure and mechanisms,power,245.0,0.00
+5,VHR-4,structure and mechanisms,power,250.0,0.00
+5,VHR-4,structure and mechanisms,power,255.0,0.00
+5,VHR-4,structure and mechanisms,power,260.0,0.00
+5,VHR-4,structure and mechanisms,power,265.0,0.00
+5,VHR-4,structure and mechanisms,power,270.0,0.00
+5,VHR-4,structure and mechanisms,power,275.0,0.00
+5,VHR-4,structure and mechanisms,power,280.0,0.00
+5,VHR-4,structure and mechanisms,power,285.0,0.00
+5,VHR-4,structure and mechanisms,power,290.0,0.00
+5,VHR-4,structure and mechanisms,power,295.0,0.00
+5,VHR-4,structure and mechanisms,power,300.0,0.00
+5,VHR-4,structure and mechanisms,power,305.0,0.00
+5,VHR-4,structure and mechanisms,power,310.0,0.00
+5,VHR-4,structure and mechanisms,power,315.0,0.00
+5,VHR-4,structure and mechanisms,power,320.0,0.00
+5,VHR-4,structure and mechanisms,power,325.0,0.00
+5,VHR-4,structure and mechanisms,power,330.0,0.00
+5,VHR-4,structure and mechanisms,power,335.0,0.00
+5,VHR-4,structure and mechanisms,power,340.0,0.00
+5,VHR-4,structure and mechanisms,power,345.0,0.00
+5,VHR-4,structure and mechanisms,power,350.0,0.00
+5,VHR-4,structure and mechanisms,power,355.0,0.00
+5,VHR-4,structure and mechanisms,power,360.0,0.00
+5,VHR-4,structure and mechanisms,power,365.0,0.00
+5,VHR-4,structure and mechanisms,power,370.0,0.00
+5,VHR-4,structure and mechanisms,power,375.0,0.00
+5,VHR-4,structure and mechanisms,power,380.0,0.00
+5,VHR-4,structure and mechanisms,power,385.0,0.00
+5,VHR-4,structure and mechanisms,power,390.0,0.00
+5,VHR-4,structure and mechanisms,power,395.0,0.00
+5,VHR-4,structure and mechanisms,power,400.0,0.00
+5,VHR-4,structure and mechanisms,power,405.0,0.00
+5,VHR-4,structure and mechanisms,power,410.0,0.00
+5,VHR-4,structure and mechanisms,power,415.0,0.00
+5,VHR-4,structure and mechanisms,power,420.0,0.00
+5,VHR-4,structure and mechanisms,power,425.0,0.00
+5,VHR-4,structure and mechanisms,power,430.0,0.00
+5,VHR-4,structure and mechanisms,power,435.0,0.00
+5,VHR-4,structure and mechanisms,power,440.0,0.00
+5,VHR-4,structure and mechanisms,power,445.0,0.00
+5,VHR-4,structure and mechanisms,power,450.0,0.00
+5,VHR-4,structure and mechanisms,power,455.0,0.00
+5,VHR-4,structure and mechanisms,power,460.0,0.00
+5,VHR-4,structure and mechanisms,power,465.0,0.00
+5,VHR-4,structure and mechanisms,power,470.0,0.00
+5,VHR-4,structure and mechanisms,power,475.0,0.00
+5,VHR-4,structure and mechanisms,power,480.0,0.00
+5,VHR-4,structure and mechanisms,power,485.0,0.00
+5,VHR-4,structure and mechanisms,power,490.0,0.00
+5,VHR-4,structure and mechanisms,power,495.0,0.00
+5,VHR-4,structure and mechanisms,power,500.0,0.00
+5,VHR-4,structure and mechanisms,power,505.0,0.00
+5,VHR-4,structure and mechanisms,power,510.0,0.00
+5,VHR-4,structure and mechanisms,power,515.0,0.00
+5,VHR-4,structure and mechanisms,power,520.0,0.00
+5,VHR-4,structure and mechanisms,power,525.0,0.00
+5,VHR-4,structure and mechanisms,power,530.0,0.00
+5,VHR-4,structure and mechanisms,power,535.0,0.00
+5,VHR-4,structure and mechanisms,power,540.0,0.00
+5,VHR-4,structure and mechanisms,power,545.0,0.00
+5,VHR-4,structure and mechanisms,power,550.0,0.00
+5,VHR-4,structure and mechanisms,power,555.0,0.00
+5,VHR-4,structure and mechanisms,power,560.0,0.00
+5,VHR-4,structure and mechanisms,power,565.0,0.00
+5,VHR-4,structure and mechanisms,power,570.0,0.00
+5,VHR-4,structure and mechanisms,power,575.0,0.00
+5,VHR-4,structure and mechanisms,power,580.0,0.00
+5,VHR-4,structure and mechanisms,power,585.0,0.00
+5,VHR-4,structure and mechanisms,power,590.0,0.00
+5,VHR-4,structure and mechanisms,power,595.0,0.00
+5,VHR-4,structure and mechanisms,power,600.0,0.00
+5,VHR-4,structure and mechanisms,power,605.0,0.00
+5,VHR-4,structure and mechanisms,power,610.0,0.00
+5,VHR-4,structure and mechanisms,power,615.0,0.00
+5,VHR-4,structure and mechanisms,power,620.0,0.00
+5,VHR-4,structure and mechanisms,power,625.0,0.00
+5,VHR-4,structure and mechanisms,power,630.0,0.00
+5,VHR-4,structure and mechanisms,power,635.0,0.00
+5,VHR-4,structure and mechanisms,power,640.0,0.00
+5,VHR-4,structure and mechanisms,power,645.0,0.00
+5,VHR-4,structure and mechanisms,power,650.0,0.00
+5,VHR-4,structure and mechanisms,power,655.0,0.00
+5,VHR-4,structure and mechanisms,power,660.0,0.00
+5,VHR-4,structure and mechanisms,power,665.0,0.00
+5,VHR-4,structure and mechanisms,power,670.0,0.00
+5,VHR-4,structure and mechanisms,power,675.0,0.00
+5,VHR-4,structure and mechanisms,power,680.0,0.00
+5,VHR-4,structure and mechanisms,power,685.0,0.00
+5,VHR-4,structure and mechanisms,power,690.0,0.00
+5,VHR-4,structure and mechanisms,power,695.0,0.00
+5,VHR-4,structure and mechanisms,power,700.0,0.00
+5,VHR-4,structure and mechanisms,power,705.0,0.00
+5,VHR-4,structure and mechanisms,power,710.0,0.00
+5,VHR-4,structure and mechanisms,power,715.0,0.00
+5,VHR-4,structure and mechanisms,power,720.0,0.00
+5,VHR-4,structure and mechanisms,power,725.0,0.00
+5,VHR-4,structure and mechanisms,power,730.0,0.00
+5,VHR-4,structure and mechanisms,power,735.0,0.00
+5,VHR-4,structure and mechanisms,power,740.0,0.00
+5,VHR-4,structure and mechanisms,power,745.0,0.00
+5,VHR-4,structure and mechanisms,power,750.0,0.00
+5,VHR-4,structure and mechanisms,power,755.0,0.00
+5,VHR-4,structure and mechanisms,power,760.0,0.00
+5,VHR-4,structure and mechanisms,power,765.0,0.00
+5,VHR-4,structure and mechanisms,power,770.0,0.00
+5,VHR-4,structure and mechanisms,power,775.0,0.00
+5,VHR-4,structure and mechanisms,power,780.0,0.00
+5,VHR-4,structure and mechanisms,power,785.0,0.00
+5,VHR-4,structure and mechanisms,power,790.0,0.00
+5,VHR-4,structure and mechanisms,power,795.0,0.00
+6,SAR-1,total,mass,190.0,2357.69
+6,SAR-1,total,mass,195.0,2057.56
+6,SAR-1,total,mass,200.0,1757.44
+6,SAR-1,total,mass,205.0,1571.88
+6,SAR-1,total,mass,210.0,1386.36
+6,SAR-1,total,mass,215.0,1257.05
+6,SAR-1,total,mass,220.0,1127.74
+6,SAR-1,total,mass,225.0,1042.09
+6,SAR-1,total,mass,230.0,956.44
+6,SAR-1,total,mass,235.0,892.29
+6,SAR-1,total,mass,240.0,828.15
+6,SAR-1,total,mass,245.0,781.69
+6,SAR-1,total,mass,250.0,735.22
+6,SAR-1,total,mass,255.0,697.22
+6,SAR-1,total,mass,260.0,659.22
+6,SAR-1,total,mass,265.0,628.57
+6,SAR-1,total,mass,270.0,597.93
+6,SAR-1,total,mass,275.0,573.00
+6,SAR-1,total,mass,280.0,548.07
+6,SAR-1,total,mass,285.0,527.61
+6,SAR-1,total,mass,290.0,507.15
+6,SAR-1,total,mass,295.0,490.41
+6,SAR-1,total,mass,300.0,473.67
+6,SAR-1,total,mass,305.0,459.65
+6,SAR-1,total,mass,310.0,445.64
+6,SAR-1,total,mass,315.0,434.15
+6,SAR-1,total,mass,320.0,422.66
+6,SAR-1,total,mass,325.0,413.36
+6,SAR-1,total,mass,330.0,404.06
+6,SAR-1,total,mass,335.0,396.39
+6,SAR-1,total,mass,340.0,388.73
+6,SAR-1,total,mass,345.0,382.47
+6,SAR-1,total,mass,350.0,376.22
+6,SAR-1,total,mass,355.0,371.02
+6,SAR-1,total,mass,360.0,365.83
+6,SAR-1,total,mass,365.0,361.71
+6,SAR-1,total,mass,370.0,357.60
+6,SAR-1,total,mass,375.0,354.43
+6,SAR-1,total,mass,380.0,351.26
+6,SAR-1,total,mass,385.0,348.64
+6,SAR-1,total,mass,390.0,346.03
+6,SAR-1,total,mass,395.0,344.00
+6,SAR-1,total,mass,400.0,341.97
+6,SAR-1,total,mass,405.0,340.68
+6,SAR-1,total,mass,410.0,339.39
+6,SAR-1,total,mass,415.0,338.46
+6,SAR-1,total,mass,420.0,337.52
+6,SAR-1,total,mass,425.0,336.85
+6,SAR-1,total,mass,430.0,336.19
+6,SAR-1,total,mass,435.0,336.01
+6,SAR-1,total,mass,440.0,335.84
+6,SAR-1,total,mass,445.0,335.96
+6,SAR-1,total,mass,450.0,336.08
+6,SAR-1,total,mass,455.0,336.53
+6,SAR-1,total,mass,460.0,336.98
+6,SAR-1,total,mass,465.0,337.70
+6,SAR-1,total,mass,470.0,338.42
+6,SAR-1,total,mass,475.0,339.21
+6,SAR-1,total,mass,480.0,340.00
+6,SAR-1,total,mass,485.0,340.95
+6,SAR-1,total,mass,490.0,341.90
+6,SAR-1,total,mass,495.0,343.08
+6,SAR-1,total,mass,500.0,344.25
+6,SAR-1,total,mass,505.0,345.92
+6,SAR-1,total,mass,510.0,347.59
+6,SAR-1,total,mass,515.0,349.39
+6,SAR-1,total,mass,520.0,351.18
+6,SAR-1,total,mass,525.0,352.92
+6,SAR-1,total,mass,530.0,354.65
+6,SAR-1,total,mass,535.0,356.70
+6,SAR-1,total,mass,540.0,358.75
+6,SAR-1,total,mass,545.0,360.67
+6,SAR-1,total,mass,550.0,362.60
+6,SAR-1,total,mass,555.0,364.63
+6,SAR-1,total,mass,560.0,366.66
+6,SAR-1,total,mass,565.0,368.78
+6,SAR-1,total,mass,570.0,370.91
+6,SAR-1,total,mass,575.0,373.10
+6,SAR-1,total,mass,580.0,375.30
+6,SAR-1,total,mass,585.0,377.59
+6,SAR-1,total,mass,590.0,379.89
+6,SAR-1,total,mass,595.0,382.20
+6,SAR-1,total,mass,600.0,384.52
+6,SAR-1,total,mass,605.0,387.01
+6,SAR-1,total,mass,610.0,389.50
+6,SAR-1,total,mass,615.0,392.04
+6,SAR-1,total,mass,620.0,394.57
+6,SAR-1,total,mass,625.0,397.19
+6,SAR-1,total,mass,630.0,399.81
+6,SAR-1,total,mass,635.0,402.44
+6,SAR-1,total,mass,640.0,405.07
+6,SAR-1,total,mass,645.0,407.76
+6,SAR-1,total,mass,650.0,410.44
+6,SAR-1,total,mass,655.0,413.18
+6,SAR-1,total,mass,660.0,415.92
+6,SAR-1,total,mass,665.0,418.69
+6,SAR-1,total,mass,670.0,421.45
+6,SAR-1,total,mass,675.0,424.22
+6,SAR-1,total,mass,680.0,427.00
+6,SAR-1,total,mass,685.0,429.89
+6,SAR-1,total,mass,690.0,432.77
+6,SAR-1,total,mass,695.0,435.70
+6,SAR-1,total,mass,700.0,438.62
+6,SAR-1,total,mass,705.0,441.58
+6,SAR-1,total,mass,710.0,444.53
+6,SAR-1,total,mass,715.0,447.51
+6,SAR-1,total,mass,720.0,450.50
+6,SAR-1,total,mass,725.0,453.17
+6,SAR-1,total,mass,730.0,455.84
+6,SAR-1,total,mass,735.0,458.79
+6,SAR-1,total,mass,740.0,461.75
+6,SAR-1,total,mass,745.0,464.73
+6,SAR-1,total,mass,750.0,467.71
+6,SAR-1,total,mass,755.0,470.79
+6,SAR-1,total,mass,760.0,473.87
+6,SAR-1,total,mass,765.0,476.92
+6,SAR-1,total,mass,770.0,479.96
+6,SAR-1,total,mass,775.0,482.65
+6,SAR-1,total,mass,780.0,485.33
+6,SAR-1,total,mass,785.0,488.41
+6,SAR-1,total,mass,790.0,491.49
+6,SAR-1,total,mass,795.0,494.67
+6,SAR-2,total,mass,160.0,1849.52
+6,SAR-2,total,mass,165.0,1493.94
+6,SAR-2,total,mass,170.0,1138.54
+6,SAR-2,total,mass,175.0,976.84
+6,SAR-2,total,mass,180.0,815.17
+6,SAR-2,total,mass,185.0,724.27
+6,SAR-2,total,mass,190.0,633.38
+6,SAR-2,total,mass,195.0,576.10
+6,SAR-2,total,mass,200.0,518.82
+6,SAR-2,total,mass,205.0,481.70
+6,SAR-2,total,mass,210.0,444.58
+6,SAR-2,total,mass,215.0,418.90
+6,SAR-2,total,mass,220.0,393.22
+6,SAR-2,total,mass,225.0,373.67
+6,SAR-2,total,mass,230.0,354.11
+6,SAR-2,total,mass,235.0,338.90
+6,SAR-2,total,mass,240.0,323.69
+6,SAR-2,total,mass,245.0,311.32
+6,SAR-2,total,mass,250.0,298.95
+6,SAR-2,total,mass,255.0,289.62
+6,SAR-2,total,mass,260.0,280.29
+6,SAR-2,total,mass,265.0,272.75
+6,SAR-2,total,mass,270.0,265.21
+6,SAR-2,total,mass,275.0,259.23
+6,SAR-2,total,mass,280.0,253.25
+6,SAR-2,total,mass,285.0,248.47
+6,SAR-2,total,mass,290.0,243.69
+6,SAR-2,total,mass,295.0,239.94
+6,SAR-2,total,mass,300.0,236.18
+6,SAR-2,total,mass,305.0,233.11
+6,SAR-2,total,mass,310.0,230.04
+6,SAR-2,total,mass,315.0,227.71
+6,SAR-2,total,mass,320.0,225.37
+6,SAR-2,total,mass,325.0,223.72
+6,SAR-2,total,mass,330.0,222.06
+6,SAR-2,total,mass,335.0,220.93
+6,SAR-2,total,mass,340.0,219.81
+6,SAR-2,total,mass,345.0,219.01
+6,SAR-2,total,mass,350.0,218.20
+6,SAR-2,total,mass,355.0,217.77
+6,SAR-2,total,mass,360.0,217.34
+6,SAR-2,total,mass,365.0,217.15
+6,SAR-2,total,mass,370.0,216.95
+6,SAR-2,total,mass,375.0,217.19
+6,SAR-2,total,mass,380.0,217.42
+6,SAR-2,total,mass,385.0,217.63
+6,SAR-2,total,mass,390.0,217.85
+6,SAR-2,total,mass,395.0,218.45
+6,SAR-2,total,mass,400.0,219.04
+6,SAR-2,total,mass,405.0,219.72
+6,SAR-2,total,mass,410.0,220.39
+6,SAR-2,total,mass,415.0,221.22
+6,SAR-2,total,mass,420.0,222.06
+6,SAR-2,total,mass,425.0,223.03
+6,SAR-2,total,mass,430.0,224.00
+6,SAR-2,total,mass,435.0,225.19
+6,SAR-2,total,mass,440.0,226.39
+6,SAR-2,total,mass,445.0,227.52
+6,SAR-2,total,mass,450.0,228.66
+6,SAR-2,total,mass,455.0,229.91
+6,SAR-2,total,mass,460.0,231.16
+6,SAR-2,total,mass,465.0,232.51
+6,SAR-2,total,mass,470.0,233.86
+6,SAR-2,total,mass,475.0,235.29
+6,SAR-2,total,mass,480.0,236.72
+6,SAR-2,total,mass,485.0,238.22
+6,SAR-2,total,mass,490.0,239.72
+6,SAR-2,total,mass,495.0,241.34
+6,SAR-2,total,mass,500.0,242.96
+6,SAR-2,total,mass,505.0,244.64
+6,SAR-2,total,mass,510.0,246.33
+6,SAR-2,total,mass,515.0,248.24
+6,SAR-2,total,mass,520.0,250.16
+6,SAR-2,total,mass,525.0,251.93
+6,SAR-2,total,mass,530.0,253.70
+6,SAR-2,total,mass,535.0,255.53
+6,SAR-2,total,mass,540.0,257.35
+6,SAR-2,total,mass,545.0,259.21
+6,SAR-2,total,mass,550.0,261.07
+6,SAR-2,total,mass,555.0,263.00
+6,SAR-2,total,mass,560.0,264.93
+6,SAR-2,total,mass,565.0,266.72
+6,SAR-2,total,mass,570.0,268.52
+6,SAR-2,total,mass,575.0,270.69
+6,SAR-2,total,mass,580.0,272.86
+6,SAR-2,total,mass,585.0,274.87
+6,SAR-2,total,mass,590.0,276.89
+6,SAR-2,total,mass,595.0,278.92
+6,SAR-2,total,mass,600.0,280.95
+6,SAR-2,total,mass,605.0,283.07
+6,SAR-2,total,mass,610.0,285.19
+6,SAR-2,total,mass,615.0,287.34
+6,SAR-2,total,mass,620.0,289.49
+6,SAR-2,total,mass,625.0,291.43
+6,SAR-2,total,mass,630.0,293.37
+6,SAR-2,total,mass,635.0,295.51
+6,SAR-2,total,mass,640.0,297.65
+6,SAR-2,total,mass,645.0,299.86
+6,SAR-2,total,mass,650.0,302.08
+6,SAR-2,total,mass,655.0,304.33
+6,SAR-2,total,mass,660.0,306.58
+6,SAR-2,total,mass,665.0,308.83
+6,SAR-2,total,mass,670.0,311.09
+6,SAR-2,total,mass,675.0,313.38
+6,SAR-2,total,mass,680.0,315.67
+6,SAR-2,total,mass,685.0,318.01
+6,SAR-2,total,mass,690.0,320.35
+6,SAR-2,total,mass,695.0,322.65
+6,SAR-2,total,mass,700.0,324.96
+6,SAR-2,total,mass,705.0,327.03
+6,SAR-2,total,mass,710.0,329.10
+6,SAR-2,total,mass,715.0,331.49
+6,SAR-2,total,mass,720.0,333.87
+6,SAR-2,total,mass,725.0,336.28
+6,SAR-2,total,mass,730.0,338.69
+6,SAR-2,total,mass,735.0,341.10
+6,SAR-2,total,mass,740.0,343.51
+6,SAR-2,total,mass,745.0,345.52
+6,SAR-2,total,mass,750.0,347.53
+6,SAR-2,total,mass,755.0,349.97
+6,SAR-2,total,mass,760.0,352.41
+6,SAR-2,total,mass,765.0,354.84
+6,SAR-2,total,mass,770.0,357.28
+6,SAR-2,total,mass,775.0,359.71
+6,SAR-2,total,mass,780.0,362.13
+6,SAR-2,total,mass,785.0,364.24
+6,SAR-2,total,mass,790.0,366.34
+6,SAR-2,total,mass,795.0,368.87
+6,SAR-3,total,mass,345.0,533.56
+6,SAR-3,total,mass,350.0,491.81
+6,SAR-3,total,mass,355.0,469.68
+6,SAR-3,total,mass,360.0,447.56
+6,SAR-3,total,mass,365.0,439.87
+6,SAR-3,total,mass,370.0,432.19
+6,SAR-3,total,mass,375.0,427.92
+6,SAR-3,total,mass,380.0,423.65
+6,SAR-3,total,mass,385.0,421.77
+6,SAR-3,total,mass,390.0,419.89
+6,SAR-3,total,mass,395.0,419.98
+6,SAR-3,total,mass,400.0,420.08
+6,SAR-3,total,mass,405.0,421.18
+6,SAR-3,total,mass,410.0,422.28
+6,SAR-3,total,mass,415.0,424.11
+6,SAR-3,total,mass,420.0,425.95
+6,SAR-3,total,mass,425.0,428.24
+6,SAR-3,total,mass,430.0,430.52
+6,SAR-3,total,mass,435.0,433.62
+6,SAR-3,total,mass,440.0,436.71
+6,SAR-3,total,mass,445.0,440.06
+6,SAR-3,total,mass,450.0,443.40
+6,SAR-3,total,mass,455.0,446.93
+6,SAR-3,total,mass,460.0,450.46
+6,SAR-3,total,mass,465.0,454.54
+6,SAR-3,total,mass,470.0,458.61
+6,SAR-3,total,mass,475.0,463.03
+6,SAR-3,total,mass,480.0,467.45
+6,SAR-3,total,mass,485.0,471.86
+6,SAR-3,total,mass,490.0,476.26
+6,SAR-3,total,mass,495.0,480.93
+6,SAR-3,total,mass,500.0,485.61
+6,SAR-3,total,mass,505.0,490.75
+6,SAR-3,total,mass,510.0,495.90
+6,SAR-3,total,mass,515.0,501.26
+6,SAR-3,total,mass,520.0,506.62
+6,SAR-3,total,mass,525.0,512.14
+6,SAR-3,total,mass,530.0,517.66
+6,SAR-3,total,mass,535.0,523.34
+6,SAR-3,total,mass,540.0,529.02
+6,SAR-3,total,mass,545.0,534.55
+6,SAR-3,total,mass,550.0,540.07
+6,SAR-3,total,mass,555.0,546.05
+6,SAR-3,total,mass,560.0,552.02
+6,SAR-3,total,mass,565.0,557.91
+6,SAR-3,total,mass,570.0,563.79
+6,SAR-3,total,mass,575.0,569.97
+6,SAR-3,total,mass,580.0,576.14
+6,SAR-3,total,mass,585.0,582.23
+6,SAR-3,total,mass,590.0,588.31
+6,SAR-3,total,mass,595.0,594.76
+6,SAR-3,total,mass,600.0,601.22
+6,SAR-3,total,mass,605.0,607.56
+6,SAR-3,total,mass,610.0,613.89
+6,SAR-3,total,mass,615.0,620.67
+6,SAR-3,total,mass,620.0,627.45
+6,SAR-3,total,mass,625.0,634.33
+6,SAR-3,total,mass,630.0,641.22
+6,SAR-3,total,mass,635.0,647.87
+6,SAR-3,total,mass,640.0,654.53
+6,SAR-3,total,mass,645.0,661.63
+6,SAR-3,total,mass,650.0,668.74
+6,SAR-3,total,mass,655.0,675.56
+6,SAR-3,total,mass,660.0,682.39
+6,SAR-3,total,mass,665.0,689.70
+6,SAR-3,total,mass,670.0,697.01
+6,SAR-3,total,mass,675.0,704.02
+6,SAR-3,total,mass,680.0,711.03
+6,SAR-3,total,mass,685.0,718.19
+6,SAR-3,total,mass,690.0,725.36
+6,SAR-3,total,mass,695.0,732.96
+6,SAR-3,total,mass,700.0,740.56
+6,SAR-3,total,mass,705.0,747.91
+6,SAR-3,total,mass,710.0,755.25
+6,SAR-3,total,mass,715.0,763.05
+6,SAR-3,total,mass,720.0,770.85
+6,SAR-3,total,mass,725.0,778.36
+6,SAR-3,total,mass,730.0,785.88
+6,SAR-3,total,mass,735.0,793.85
+6,SAR-3,total,mass,740.0,801.81
+6,SAR-3,total,mass,745.0,809.38
+6,SAR-3,total,mass,750.0,816.94
+6,SAR-3,total,mass,755.0,824.70
+6,SAR-3,total,mass,760.0,832.46
+6,SAR-3,total,mass,765.0,840.67
+6,SAR-3,total,mass,770.0,848.89
+6,SAR-3,total,mass,775.0,856.81
+6,SAR-3,total,mass,780.0,864.74
+6,SAR-3,total,mass,785.0,873.13
+6,SAR-3,total,mass,790.0,881.52
+6,SAR-3,total,mass,795.0,889.58
+6,SAR-4,total,mass,205.0,262.46
+6,SAR-4,total,mass,210.0,240.19
+6,SAR-4,total,mass,215.0,230.60
+6,SAR-4,total,mass,220.0,221.00
+6,SAR-4,total,mass,225.0,215.86
+6,SAR-4,total,mass,230.0,210.72
+6,SAR-4,total,mass,235.0,208.89
+6,SAR-4,total,mass,240.0,207.06
+6,SAR-4,total,mass,245.0,206.68
+6,SAR-4,total,mass,250.0,206.31
+6,SAR-4,total,mass,255.0,206.88
+6,SAR-4,total,mass,260.0,207.46
+6,SAR-4,total,mass,265.0,208.30
+6,SAR-4,total,mass,270.0,209.15
+6,SAR-4,total,mass,275.0,210.86
+6,SAR-4,total,mass,280.0,212.57
+6,SAR-4,total,mass,285.0,214.74
+6,SAR-4,total,mass,290.0,216.90
+6,SAR-4,total,mass,295.0,219.34
+6,SAR-4,total,mass,300.0,221.78
+6,SAR-4,total,mass,305.0,224.43
+6,SAR-4,total,mass,310.0,227.09
+6,SAR-4,total,mass,315.0,230.11
+6,SAR-4,total,mass,320.0,233.13
+6,SAR-4,total,mass,325.0,236.30
+6,SAR-4,total,mass,330.0,239.47
+6,SAR-4,total,mass,335.0,242.74
+6,SAR-4,total,mass,340.0,246.01
+6,SAR-4,total,mass,345.0,249.57
+6,SAR-4,total,mass,350.0,253.13
+6,SAR-4,total,mass,355.0,256.88
+6,SAR-4,total,mass,360.0,260.62
+6,SAR-4,total,mass,365.0,264.54
+6,SAR-4,total,mass,370.0,268.45
+6,SAR-4,total,mass,375.0,272.53
+6,SAR-4,total,mass,380.0,276.61
+6,SAR-4,total,mass,385.0,280.69
+6,SAR-4,total,mass,390.0,284.77
+6,SAR-4,total,mass,395.0,288.95
+6,SAR-4,total,mass,400.0,293.13
+6,SAR-4,total,mass,405.0,297.47
+6,SAR-4,total,mass,410.0,301.82
+6,SAR-4,total,mass,415.0,306.27
+6,SAR-4,total,mass,420.0,310.71
+6,SAR-4,total,mass,425.0,315.05
+6,SAR-4,total,mass,430.0,319.38
+6,SAR-4,total,mass,435.0,324.04
+6,SAR-4,total,mass,440.0,328.69
+6,SAR-4,total,mass,445.0,333.27
+6,SAR-4,total,mass,450.0,337.84
+6,SAR-4,total,mass,455.0,342.61
+6,SAR-4,total,mass,460.0,347.38
+6,SAR-4,total,mass,465.0,352.21
+6,SAR-4,total,mass,470.0,357.04
+6,SAR-4,total,mass,475.0,362.04
+6,SAR-4,total,mass,480.0,367.04
+6,SAR-4,total,mass,485.0,372.25
+6,SAR-4,total,mass,490.0,377.45
+6,SAR-4,total,mass,495.0,382.41
+6,SAR-4,total,mass,500.0,387.37
+6,SAR-4,total,mass,505.0,392.64
+6,SAR-4,total,mass,510.0,397.90
+6,SAR-4,total,mass,515.0,403.05
+6,SAR-4,total,mass,520.0,408.20
+6,SAR-4,total,mass,525.0,413.78
+6,SAR-4,total,mass,530.0,419.36
+6,SAR-4,total,mass,535.0,424.99
+6,SAR-4,total,mass,540.0,430.62
+6,SAR-4,total,mass,545.0,436.12
+6,SAR-4,total,mass,550.0,441.61
+6,SAR-4,total,mass,555.0,447.42
+6,SAR-4,total,mass,560.0,453.22
+6,SAR-4,total,mass,565.0,458.75
+6,SAR-4,total,mass,570.0,464.29
+6,SAR-4,total,mass,575.0,470.24
+6,SAR-4,total,mass,580.0,476.19
+6,SAR-4,total,mass,585.0,482.00
+6,SAR-4,total,mass,590.0,487.82
+6,SAR-4,total,mass,595.0,493.66
+6,SAR-4,total,mass,600.0,499.49
+6,SAR-4,total,mass,605.0,505.75
+6,SAR-4,total,mass,610.0,512.01
+6,SAR-4,total,mass,615.0,518.00
+6,SAR-4,total,mass,620.0,523.99
+6,SAR-4,total,mass,625.0,530.41
+6,SAR-4,total,mass,630.0,536.82
+6,SAR-4,total,mass,635.0,542.99
+6,SAR-4,total,mass,640.0,549.15
+6,SAR-4,total,mass,645.0,555.46
+6,SAR-4,total,mass,650.0,561.77
+6,SAR-4,total,mass,655.0,568.46
+6,SAR-4,total,mass,660.0,575.15
+6,SAR-4,total,mass,665.0,581.62
+6,SAR-4,total,mass,670.0,588.08
+6,SAR-4,total,mass,675.0,594.94
+6,SAR-4,total,mass,680.0,601.80
+6,SAR-4,total,mass,685.0,608.40
+6,SAR-4,total,mass,690.0,615.00
+6,SAR-4,total,mass,695.0,621.71
+6,SAR-4,total,mass,700.0,628.43
+6,SAR-4,total,mass,705.0,635.58
+6,SAR-4,total,mass,710.0,642.73
+6,SAR-4,total,mass,715.0,649.62
+6,SAR-4,total,mass,720.0,656.52
+6,SAR-4,total,mass,725.0,663.45
+6,SAR-4,total,mass,730.0,670.38
+6,SAR-4,total,mass,735.0,677.80
+6,SAR-4,total,mass,740.0,685.21
+6,SAR-4,total,mass,745.0,692.32
+6,SAR-4,total,mass,750.0,699.43
+6,SAR-4,total,mass,755.0,706.58
+6,SAR-4,total,mass,760.0,713.73
+6,SAR-4,total,mass,765.0,720.93
+6,SAR-4,total,mass,770.0,728.13
+6,SAR-4,total,mass,775.0,735.94
+6,SAR-4,total,mass,780.0,743.75
+6,SAR-4,total,mass,785.0,751.12
+6,SAR-4,total,mass,790.0,758.48
+6,SAR-4,total,mass,795.0,765.94
+6,SAR-1,lowest mass,mass,440.0,335.85
+6,SAR-2,lowest mass,mass,370.0,216.97
+6,SAR-3,lowest mass,mass,390.0,419.90
+6,SAR-4,lowest mass,mass,250.0,206.33
