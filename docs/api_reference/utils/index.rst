@@ -157,6 +157,7 @@ Utility Functions
 
 .. autofunction:: tatc.utils.compute_decay_rates
 
+.. autofunction:: tatc.utils.compute_drag_acceleration
 .. autofunction:: tatc.utils.compute_drag_delta_v
 
 .. autodata:: tatc.utils.decay.DEFAULT_DRAG_COEFFICIENT

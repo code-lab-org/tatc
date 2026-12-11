@@ -15,6 +15,7 @@ from tatc.utils import (
     SolarCycle,
     compute_atmospheric_density,
     compute_decay_rates,
+    compute_drag_acceleration,
     compute_drag_delta_v,
     compute_orbit_decay,
     compute_orbit_lifetime,
@@ -263,3 +264,52 @@ class TestDecay(unittest.TestCase):
             1,
             delta=1e-3,
         )
+
+    def test_drag_acceleration(self):
+        """
+        Test that the largest drag acceleration is the mean under a constant
+        level of activity, and that at the most active time of a solar cycle.
+        """
+        altitude = 330e3
+        self.assertAlmostEqual(
+            compute_drag_acceleration(altitude, 97, 100, duration=3) * 3 * YEAR_S,
+            compute_drag_delta_v(altitude, 97, 100, 3),
+        )
+        high = compute_drag_acceleration(altitude, 97, 100, activity="high")
+        self.assertAlmostEqual(
+            high / compute_drag_acceleration(altitude, 97, 50, activity=1.0), 0.5
+        )
+        cycle = SolarCycle(period=11)
+        # from a minimum: rising until the maximum, 5.5 years later
+        for duration, index in ((2, cycle.get_activity_after(2)), (6, 1.0)):
+            self.assertAlmostEqual(
+                compute_drag_acceleration(
+                    altitude,
+                    97,
+                    100,
+                    duration=duration,
+                    activity=cycle,
+                    start=cycle.minimum,
+                )
+                / compute_drag_acceleration(altitude, 97, 100, activity=index),
+                1,
+            )
+        # after a maximum: falling, the largest at the start
+        start = datetime(cycle.minimum.year + 7, 1, 1, tzinfo=timezone.utc)
+        index = cycle.get_activity(start)
+        self.assertAlmostEqual(
+            compute_drag_acceleration(
+                altitude, 97, 100, duration=2, activity=cycle, start=start
+            )
+            / compute_drag_acceleration(altitude, 97, 100, activity=index),
+            1,
+        )
+        self.assertEqual(compute_drag_acceleration(1600e3, 97, 100), 0)
+        with self.assertRaises(ValueError):
+            compute_drag_acceleration(altitude, 97, 100, activity=cycle)
+        with self.assertRaises(ValueError):
+            compute_drag_acceleration(altitude, 97, 0)
+        with self.assertRaises(ValueError):
+            compute_drag_acceleration(altitude, 97, 100, duration=-1)
+        with self.assertRaises(ValueError):
+            compute_drag_acceleration(90e3, 97, 100)

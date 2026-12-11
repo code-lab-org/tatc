@@ -22,12 +22,15 @@ from tatc.schemas import (
 from tatc.sizing import (
     DisposalRule,
     OrbitError,
+    PowerSystem,
     SpacecraftSizing,
     compute_budget_propellant_mass,
     compute_delta_v_budget,
+    compute_longest_eclipse_fraction,
+    size_power_system,
     size_spacecraft,
 )
-from tatc.utils import compute_orbit_lifetime
+from tatc.utils import compute_drag_acceleration, compute_orbit_lifetime
 
 EPOCH = datetime(2027, 1, 1, tzinfo=timezone.utc)
 PAYLOAD = Instrument(
@@ -273,3 +276,162 @@ class TestSizeSpacecraft(unittest.TestCase):
         self.assertEqual(
             size_spacecraft(constellation, SIZING), size_spacecraft(member, SIZING)
         )
+
+
+ELECTRIC = SIZING.model_copy(
+    update={
+        "specific_impulse": 2500,
+        "thruster_efficiency": 0.6,
+        "activity": "high",
+        "disposal": None,
+    }
+)
+POWER_SYSTEM = PowerSystem(
+    efficiency=0.3, specific_power=60, specific_energy=125, drag_coefficient=0.1
+)
+
+
+class TestElectricPropulsion(unittest.TestCase):
+    """
+    Tests the sizing of spacecraft with electric thrusters and power systems.
+    """
+
+    def get_thrust_power(self, altitude, drag):
+        """
+        Gets the power of the thrusters per drag area (times its coefficient).
+        """
+        acceleration = compute_drag_acceleration(
+            altitude, 97, 1.0, duration=5, activity="high"
+        )
+        return acceleration * STANDARD_GRAVITY * 2500 / (2 * 0.6) * drag
+
+    def test_propulsion_power(self):
+        """
+        Tests that the thrusters use the power of the largest drag force
+        times the exhaust velocity over twice their efficiency, which adds
+        to the power of the bus, or must fit within a given power.
+        """
+        sized = size_spacecraft(get_satellite(300e3), ELECTRIC)
+        power = self.get_thrust_power(300e3, 2.2)
+        self.assertAlmostEqual(sized.propulsion_power / power, 1)
+        self.assertAlmostEqual(sized.resources.power, 150 + power)
+        self.assertAlmostEqual(
+            sized.power_margin, 1 - (60 + power) / sized.resources.power
+        )
+        self.assertTrue(sized.feasible)
+        # the thrusters' power at the drag of the mean activity is that of
+        # the velocity budget
+        moderate = size_spacecraft(
+            get_satellite(300e3), ELECTRIC.model_copy(update={"activity": "moderate"})
+        )
+        self.assertAlmostEqual(
+            moderate.propulsion_power,
+            160
+            * moderate.budget.drag
+            / (5 * 365.25 * 86400)
+            * STANDARD_GRAVITY
+            * 2500
+            / (2 * 0.6),
+            delta=1e-6 * moderate.propulsion_power,
+        )
+        given = size_spacecraft(
+            get_satellite(300e3), ELECTRIC.model_copy(update={"power": 100})
+        )
+        self.assertAlmostEqual(given.resources.power, 100)
+        self.assertAlmostEqual(given.violations["power"], (60 + power) / 100 - 1)
+        # without a thruster efficiency or propulsion, no propulsion power
+        for update in ({"thruster_efficiency": None}, {"specific_impulse": None}):
+            sized = size_spacecraft(
+                get_satellite(500e3), ELECTRIC.model_copy(update=update)
+            )
+            self.assertIsNone(sized.propulsion_power)
+            self.assertAlmostEqual(sized.resources.power, 150)
+
+    def test_power_system(self):
+        """
+        Tests that the arrays are sized for the power of the bus and of the
+        thrusters that hold the drag of the body and arrays, and that their
+        mass, the battery's, and the thrusters' add to the dry mass.
+        """
+        sizing = ELECTRIC.model_copy(
+            update={"power_system": POWER_SYSTEM, "thruster_specific_mass": 0.01}
+        )
+        satellite = get_satellite(300e3)
+        sized = size_spacecraft(satellite, sizing)
+        system = sized.power_system
+        drag = 2.2 + 0.1 * system.array_area
+        self.assertAlmostEqual(
+            sized.propulsion_power, self.get_thrust_power(300e3, drag)
+        )
+        self.assertAlmostEqual(sized.resources.power, 150 + sized.propulsion_power)
+        eclipse = compute_longest_eclipse_fraction(satellite.orbit, 5)
+        self.assertEqual(system.eclipse_fraction, eclipse)
+        period = satellite.orbit.get_orbit_period().total_seconds()
+        expected = size_power_system(
+            POWER_SYSTEM, sized.resources.power, period, 5, eclipse_fraction=eclipse
+        )
+        for name, value in expected.model_dump().items():
+            self.assertAlmostEqual(getattr(system, name) / value, 1, msg=name)
+        self.assertAlmostEqual(
+            sized.resources.dry_mass,
+            160 + system.mass + 0.01 * sized.propulsion_power,
+        )
+        self.assertAlmostEqual(
+            sized.ballistic_coefficient, sized.resources.dry_mass / drag
+        )
+        self.assertAlmostEqual(sized.resources.drag_area, 1)
+        # a given power sizes the arrays, and a given dry mass holds them
+        resources = SpacecraftResources(dry_mass=200, power=900)
+        given = size_spacecraft(get_satellite(300e3, resources), sizing)
+        self.assertAlmostEqual(given.power_system.load, 900)
+        self.assertAlmostEqual(given.resources.dry_mass, 200)
+        # arrays whose drag needs more power than they give
+        with self.assertRaisesRegex(OrbitError, "arrays"):
+            size_spacecraft(
+                get_satellite(160e3),
+                sizing.model_copy(
+                    update={
+                        "power_system": POWER_SYSTEM.model_copy(
+                            update={"drag_coefficient": 3.0}
+                        )
+                    }
+                ),
+            )
+        # a power system needs a power to size
+        with self.assertRaisesRegex(ValueError, "power system"):
+            size_spacecraft(
+                get_satellite(
+                    300e3, instruments=[Instrument(name="imager", field_of_regard=30)]
+                ),
+                sizing.model_copy(
+                    update={"payload_mass_fraction": None, "dry_mass": 100}
+                ),
+            )
+
+    def test_tanks(self):
+        """
+        Tests that the tanks' mass, a fraction of the propellant, adds to a
+        sized dry mass, whose propellant it changes.
+        """
+        sizing = SIZING.model_copy(update={"tank_fraction": 0.2})
+        sized = size_spacecraft(get_satellite(400e3), sizing)
+        self.assertAlmostEqual(
+            sized.resources.dry_mass, 160 + 0.2 * sized.propellant_mass, places=6
+        )
+        self.assertAlmostEqual(
+            sized.propellant_mass,
+            compute_budget_propellant_mass(sized.resources.dry_mass, sized.budget, 220),
+        )
+        self.assertGreater(
+            sized.propellant_mass,
+            size_spacecraft(get_satellite(400e3), SIZING).propellant_mass,
+        )
+        # a given dry mass holds them
+        resources = SpacecraftResources(dry_mass=160)
+        given = size_spacecraft(get_satellite(400e3, resources), sizing)
+        self.assertAlmostEqual(given.resources.dry_mass, 160)
+        with self.assertRaisesRegex(OrbitError, "without bound"):
+            size_spacecraft(
+                get_satellite(400e3),
+                sizing.model_copy(update={"tank_fraction": 1e3, "other_delta_v": 1e3}),
+            )

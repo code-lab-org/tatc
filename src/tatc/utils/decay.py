@@ -404,3 +404,79 @@ def compute_drag_delta_v(
     )
     acceleration = mean_density * factor * speed**2 / (2 * ballistic_coefficient)
     return acceleration * duration * YEAR_S
+
+
+def _get_peak_activity(
+    activity: SolarActivity, start: datetime | None, duration: float
+) -> float:
+    """
+    Gets the largest index of activity over a duration (years) from a start.
+    """
+    if not isinstance(activity, SolarCycle):
+        return get_solar_activity(activity)
+    if start is None:
+        raise ValueError("the drag under a solar cycle requires a start")
+    offset = get_years_between(activity.minimum, start)
+    # the first maximum (half a period after a minimum) at or after the start
+    peak = activity.period * (math.floor(offset / activity.period - 0.5) + 1.5)
+    if peak - offset <= duration:
+        return 1.0
+    return max(
+        activity.get_activity_after(offset),
+        activity.get_activity_after(offset + duration),
+    )
+
+
+def compute_drag_acceleration(
+    altitude: float,
+    inclination: float,
+    ballistic_coefficient: float,
+    *,
+    duration: float = 0.0,
+    activity: SolarActivity = "moderate",
+    start: datetime | None = None,
+) -> float:
+    """
+    Computes the largest drag acceleration, `rho * F * v ** 2 / (2 * B)`, of
+    a satellite in a circular orbit at an altitude over a duration (as for
+    `compute_drag_delta_v`): at its most active time, as density grows with
+    solar activity. Under a constant level of activity, it is the mean drag
+    acceleration, whose force a thruster must give to hold the orbit.
+
+    Args:
+        altitude (float): The altitude (meters) above the mean radius.
+        inclination (float): The inclination (degrees).
+        ballistic_coefficient (float): The ballistic coefficient (kg/m^2):
+            the mass over the drag coefficient times the drag area.
+        duration (float): The duration (years), by default none: the drag at
+            the start.
+        activity (SolarActivity): The solar activity: a reference level, an
+            index from 0 (low) to 1 (high), or a solar cycle.
+        start (datetime.datetime | None): The start, required for a solar
+            cycle.
+
+    Returns:
+        float: The acceleration (meters per second squared).
+
+    Raises:
+        ValueError: If the altitude is below 100 km, the ballistic
+            coefficient is not positive, the duration is negative, or a solar
+            cycle has no start.
+    """
+    if ballistic_coefficient <= 0:
+        raise ValueError("the ballistic coefficient must be positive")
+    if duration < 0:
+        raise ValueError("the duration must not be negative")
+    if altitude < MIN_DENSITY_ALTITUDE:
+        raise ValueError("the altitude must be at least 100 km above the mean radius")
+    if altitude > MAX_DENSITY_ALTITUDE:
+        return 0.0
+    density = float(
+        interpolate_density(altitude, _get_peak_activity(activity, start, duration))
+    )
+    radius = EARTH_MEAN_RADIUS + altitude
+    speed = math.sqrt(EARTH_MU / radius)
+    factor = float(
+        _get_rotation_factor(np.array([radius]), np.array([speed]), inclination)[0]
+    )
+    return density * factor * speed**2 / (2 * ballistic_coefficient)
