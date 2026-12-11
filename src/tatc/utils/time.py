@@ -12,11 +12,19 @@ from typing import overload
 
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 from skyfield.positionlib import Geocentric
 from skyfield.timelib import Time
 
 from .. import constants
 from .earth_orientation import _interpolate_earth_orientation
+
+
+def _to_utc_timestamp(time: datetime | str | np.datetime64) -> pd.Timestamp:
+    """Gets a time as a timestamp in UTC (a time without a time zone is in
+    UTC)."""
+    stamp = pd.Timestamp(time)
+    return stamp.tz_localize("UTC") if stamp.tz is None else stamp.tz_convert("UTC")
 
 
 @overload

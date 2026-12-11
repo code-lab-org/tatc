@@ -29,6 +29,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
+from ..utils.time import _to_utc_timestamp
 from ._common import (
     COLORS,
     MISSING,
@@ -54,12 +55,6 @@ from .maps import (
 )
 
 
-def _utc(time: datetime) -> pd.Timestamp:
-    """Gets a time in UTC: converted, if aware, or as given, if naive."""
-    time = pd.Timestamp(time)
-    return time.tz_localize("UTC") if time.tz is None else time.tz_convert("UTC")
-
-
 def _title(title: str | Callable[[datetime], str] | None, time: datetime) -> str:
     """
     Gets the title of a frame: a format of its time (in UTC), or a function
@@ -69,7 +64,7 @@ def _title(title: str | Callable[[datetime], str] | None, time: datetime) -> str
         return ""
     if callable(title):
         return title(time)
-    return _utc(time).strftime(title)
+    return _to_utc_timestamp(time).strftime(title)
 
 
 def animate_map(
@@ -284,7 +279,11 @@ def animate_results(
     if not times:
         raise ValueError("an animation needs at least one time")
     if window is None:
-        window = _utc(times[1]) - _utc(times[0]) if len(times) > 1 else timedelta(0)
+        window = (
+            _to_utc_timestamp(times[1]) - _to_utc_timestamp(times[0])
+            if len(times) > 1
+            else timedelta(0)
+        )
     window = pd.Timedelta(window)
     if window < pd.Timedelta(0):
         raise ValueError(
@@ -318,7 +317,9 @@ def animate_results(
     def draw_frame(axes: Any, time: datetime) -> None:
         if draw is not None:
             draw(axes, time)
-        rows = _window(starts, ends, _utc(time), window, pd.Timedelta(trail))
+        rows = _window(
+            starts, ends, _to_utc_timestamp(time), window, pd.Timedelta(trail)
+        )
         if not rows.any():
             return
         _draw(

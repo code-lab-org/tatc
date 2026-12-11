@@ -16,6 +16,7 @@ _MODULES = {
     "add_censoring": "tracking",
     "aircraft_from_hyplan": "airborne",
     "assign_lineages": "lineages",
+    "ChangeKind": "tracking",
     "classify_links": "tracking",
     "estimate_attitude": "airborne",
     "FeatureGraph": "lineages",

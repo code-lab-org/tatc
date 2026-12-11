@@ -161,6 +161,11 @@ Assign Lineages
 
 .. autofunction:: tatc.preprocess.assign_lineages
 
+Change Kind
+-----------
+
+.. autodata:: tatc.preprocess.ChangeKind
+
 Tracking Criteria
 -----------------
 

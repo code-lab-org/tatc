@@ -23,17 +23,22 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Literal
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
 import shapely
 
-from .. import constants
+from ..utils._grids import great_circle_distances
+from ..utils.time import _to_utc_timestamp
 from .tracking import (
+    _CENSORING,
+    ChangeKind,
     TrackingCriteria,
     TransitionType,
+    _get_feature_times,
+    _get_order,
     add_censoring,
     classify_links,
     link_features,
@@ -51,24 +56,6 @@ of children mirrored about their parent) are ordered by longitude and
 latitude, however the last bit of their distances rounds."""
 
 
-def _utc(time: Any) -> pd.Timestamp:
-    """Gets a time in UTC (a time without a zone is in UTC)."""
-    time = pd.Timestamp(time)
-    return time.tz_localize("UTC") if time.tzinfo is None else time.tz_convert("UTC")
-
-
-def _great_circle(lon0, lat0, lon1, lat1) -> float:
-    """Gets the great-circle distance (meters, on the mean sphere) of two points."""
-    lon0, lat0, lon1, lat1 = (np.radians(v) for v in (lon0, lat0, lon1, lat1))
-    half = (
-        np.sin((lat1 - lat0) / 2) ** 2
-        + np.cos(lat0) * np.cos(lat1) * np.sin((lon1 - lon0) / 2) ** 2
-    )
-    return float(
-        2 * constants.EARTH_MEAN_RADIUS * np.arctan2(np.sqrt(half), np.sqrt(1 - half))
-    )
-
-
 def _leading_number(name: Any) -> float:
     """Gets the leading number of a lineage's name, for tie-breaks."""
     digits = ""
@@ -80,7 +67,7 @@ def _leading_number(name: Any) -> float:
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements
-def _assign(
+def _name_lineages(
     order: list,
     time: dict,
     lon: dict,
@@ -107,22 +94,19 @@ def _assign(
             shortened[name] = f"{name[:_SHORT_BRANCH_KEEP]}...[{len(shortened) + 1}]"
         return shortened[name]
 
-    def distance(a, b) -> float:
-        if any(np.isnan(v) for v in (lon[a], lat[a], lon[b], lat[b])):
-            return float("inf")
-        return _great_circle(lon[a], lat[a], lon[b], lat[b])
-
     def nearest_first(origin, others: list) -> list:
         # by distance from the origin (ties within the tolerance by longitude,
-        # then latitude)
-        by_distance = sorted(others, key=lambda k: distance(origin, k))
+        # then latitude; unknown distances last)
+        distance = great_circle_distances(
+            lon[origin], lat[origin], [lon[k] for k in others], [lat[k] for k in others]
+        )
+        distance = np.where(np.isnan(distance), np.inf, distance)
         tie, first, keys = 0, None, {}
-        for k in by_distance:
-            d = distance(origin, k)
-            if first is None or d - first > _DISTANCE_TOLERANCE:
-                tie, first = tie + 1, d
-            keys[k] = (tie, lon[k], lat[k])
-        return sorted(by_distance, key=lambda k: keys[k])
+        for i in np.argsort(distance, kind="stable"):
+            if first is None or distance[i] - first > _DISTANCE_TOLERANCE:
+                tie, first = tie + 1, distance[i]
+            keys[i] = (tie, lon[others[i]], lat[others[i]])
+        return [others[i] for i in sorted(keys, key=keys.get)]
 
     def suffix(parent, child) -> str:
         # children by distance from the parent
@@ -182,9 +166,17 @@ def _assign(
     return lineage, branch
 
 
+def _get_flag(features: pd.DataFrame, column: str) -> pd.Series:
+    """Gets a flag of features: their column, or `False` without it."""
+    if column in features:
+        return features[column].astype(bool)
+    return pd.Series(False, index=features.index)
+
+
 def assign_lineages(
     features: gpd.GeoDataFrame,
     links: pd.DataFrame,
+    *,
     max_branch_length: int | None = 1000,
 ) -> gpd.GeoDataFrame:
     """
@@ -205,7 +197,7 @@ def assign_lineages(
 
     Features are assigned in the order of their times (and labels): one
     without a parent starts a new lineage, whose branch is its number; one
-    that persists its parent continues the parent's lineage and branch; one
+    that continues its parent keeps the parent's lineage and branch; one
     split from its parent continues the parent's lineage, with the parent's
     branch plus a letter (`A`, `B`, ... by the great-circle distance of the
     parent's children from it, nearest first, and of distances within a
@@ -240,9 +232,7 @@ def assign_lineages(
         raise ValueError(
             f"max_branch_length must be at least 50, not {max_branch_length}"
         )
-    times = pd.to_datetime(features["time"], utc=True)
-    if times.isna().any():
-        raise ValueError("every feature needs a time")
+    times = _get_feature_times(features)
     unknown = ~(
         links["parent"].isin(features.index) & links["child"].isin(features.index)
     )
@@ -250,22 +240,18 @@ def assign_lineages(
         raise ValueError(f"{int(unknown.sum())} links are between unknown features")
     if "type" not in links:
         links = classify_links(links)
-    label = (
-        features["label"] if "label" in features else pd.Series(0, index=features.index)
-    )
-    order = (
-        pd.DataFrame(
-            {"time": times, "label": label, "position": np.arange(len(features))}
-        )
-        .sort_values(["time", "label", "position"], kind="stable")
-        .index.tolist()
-    )
+    # by time, then label (or position)
+    order = features.index[
+        pd.DataFrame({"time": times.array, "order": _get_order(features)})
+        .sort_values(["time", "order"], kind="stable")
+        .index
+    ].tolist()
     parents: dict = defaultdict(list)
     children: dict = defaultdict(list)
     for parent, child, kind in zip(links["parent"], links["child"], links["type"]):
         parents[child].append((parent, TransitionType(kind).value))
         children[parent].append(child)
-    lineage, branch = _assign(
+    lineage, branch = _name_lineages(
         order,
         dict(zip(features.index, times)),
         dict(zip(features.index, features["lon"].astype(float))),
@@ -287,28 +273,17 @@ def assign_lineages(
         out=np.zeros(len(result)),
         where=duration.to_numpy() > 0,
     )
-    censoring = [c for c in _CENSORING if c in features]
-    if censoring:
-        on_boundary = (
-            features["on_boundary"].astype(bool)
-            if "on_boundary" in features
-            else pd.Series(False, index=features.index)
-        )
+    if any(column in features for column in _CENSORING):
+        on_boundary = _get_flag(features, "on_boundary")
         for column, flag, at in (
             ("censored_start", "no_previous_frame", times == start),
             ("censored_end", "no_next_frame", times == end),
         ):
-            censored = on_boundary.copy()
-            if flag in features:
-                censored |= features[flag].astype(bool)
+            censored = (on_boundary | _get_flag(features, flag)) & at
             result[column] = (
-                (censored & at).groupby(result["lineage"]).transform("any").astype(bool)
+                censored.groupby(result["lineage"]).transform("any").astype(bool)
             )
     return result
-
-
-_CENSORING = ("no_previous_frame", "no_next_frame", "on_boundary")
-"""The columns of the censoring of features (see `add_censoring`)."""
 
 
 @dataclass(frozen=True)
@@ -324,22 +299,21 @@ class FeatureGraph:
     """The links between features (`parent` and `child`, by index)."""
 
     @classmethod
-    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    # pylint: disable-next=too-many-arguments
     def track(
         cls,
         features: gpd.GeoDataFrame,
         labels: Any,
         criteria: TrackingCriteria | None = None,
+        *,
         max_gap: timedelta | None = None,
         dimensions: Mapping[str, str] | None = None,
         max_branch_length: int | None = 1000,
-        changes: (
-            Sequence[str] | Mapping[str, Literal["relative", "difference"]] | None
-        ) = ("area_m2",),
+        changes: Sequence[str] | Mapping[str, ChangeKind] | None = ("area_m2",),
     ) -> "FeatureGraph":
         """
-        Tracks features: links them (`link_features`), adds their censoring
-        (`add_censoring`), and assigns them to lineages (`assign_lineages`).
+        Tracks features by their overlaps: links them (`link_features`) and
+        gets their graph (`from_links`).
 
         Args:
             features (geopandas.GeoDataFrame): The features (see
@@ -351,15 +325,74 @@ class FeatureGraph:
             dimensions (Mapping[str, str] | None): The names of the labels'
                 dimensions.
             max_branch_length (int | None): The longest name of a branch.
-            changes (Sequence[str] | Mapping[str, str] | None): The changes
-                of the features' values of each link (see `link_features`).
+            changes (Sequence[str] | Mapping[str, ChangeKind] | None): The
+                changes of the features' values of each link (see
+                `link_features`).
 
         Returns:
             FeatureGraph: the graph
         """
-        links = link_features(features, labels, criteria, max_gap, dimensions, changes)
-        features = add_censoring(features, labels, max_gap, dimensions)
-        return cls(assign_lineages(features, links, max_branch_length), links)
+        links = link_features(
+            features,
+            labels,
+            criteria,
+            max_gap=max_gap,
+            dimensions=dimensions,
+            changes=changes,
+        )
+        return cls.from_links(
+            features,
+            links,
+            labels,
+            max_gap=max_gap,
+            dimensions=dimensions,
+            max_branch_length=max_branch_length,
+        )
+
+    @classmethod
+    # pylint: disable-next=too-many-arguments
+    def from_links(
+        cls,
+        features: gpd.GeoDataFrame,
+        links: pd.DataFrame,
+        labels: Any = None,
+        *,
+        max_gap: timedelta | None = None,
+        dimensions: Mapping[str, str] | None = None,
+        max_branch_length: int | None = 1000,
+    ) -> "FeatureGraph":
+        """
+        Gets the graph of features and their links, however they were found
+        (such as by `link_features`, `link_features_by_distance`, or another
+        tracker): classifies links without types (`classify_links`), adds
+        the features' censoring (`add_censoring`, on the boundary only with
+        the labels of their cells), and assigns them to lineages
+        (`assign_lineages`).
+
+        Args:
+            features (geopandas.GeoDataFrame): The features (see
+                `assign_lineages`).
+            links (pandas.DataFrame): The links between them.
+            labels (xarray.DataArray | None): The labels of the cells, or
+                `None`.
+            max_gap (datetime.timedelta | None): The longest time between
+                frames that are linked (see `add_censoring`).
+            dimensions (Mapping[str, str] | None): The names of the labels'
+                dimensions.
+            max_branch_length (int | None): The longest name of a branch.
+
+        Returns:
+            FeatureGraph: the graph
+        """
+        if "type" not in links:
+            links = classify_links(links)
+        features = add_censoring(
+            features, labels, max_gap=max_gap, dimensions=dimensions
+        )
+        return cls(
+            assign_lineages(features, links, max_branch_length=max_branch_length),
+            links,
+        )
 
     def lineage(self, lineage: int) -> "FeatureGraph":
         """
@@ -400,9 +433,9 @@ class FeatureGraph:
         times = pd.to_datetime(self.features["time"], utc=True)
         keep = np.ones(len(self.features), dtype=bool)
         if start is not None:
-            keep &= (times >= _utc(start)).to_numpy()
+            keep &= (times >= _to_utc_timestamp(start)).to_numpy()
         if end is not None:
-            keep &= (times <= _utc(end)).to_numpy()
+            keep &= (times <= _to_utc_timestamp(end)).to_numpy()
         if region is not None:
             if isinstance(region, tuple):
                 region = shapely.box(*region)

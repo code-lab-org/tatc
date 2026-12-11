@@ -20,7 +20,11 @@ from skyfield.api import wgs84
 from ..schemas import GroundStation, Relay, Satellite
 from ..schemas.communication import Receiver, Transmitter
 from ..utils.link_budget import compute_link_rate
-from ..utils.time import _index_orbit_track, _to_time_from_offsets
+from ..utils.time import (
+    _index_orbit_track,
+    _to_time_from_offsets,
+    _to_utc_timestamp,
+)
 
 _SAMPLE_COLUMNS = {
     "contact": "int64",
@@ -132,12 +136,6 @@ def _get_rate(
     return rate
 
 
-def _to_utc(time: datetime) -> pd.Timestamp:
-    """Gets a time as a timestamp in UTC (taken as UTC without a time zone)."""
-    stamp = pd.Timestamp(time)
-    return stamp.tz_convert("UTC") if stamp.tzinfo else stamp.tz_localize("UTC")
-
-
 def _get_cells(
     contacts: pd.DataFrame, start: datetime, step: timedelta
 ) -> pd.DataFrame:
@@ -148,7 +146,7 @@ def _get_cells(
     offset (seconds) from the start of the middle of the overlap (`offset`).
     """
     step_s = step.total_seconds()
-    reference = _to_utc(start)
+    reference = _to_utc_timestamp(start)
     first = (
         (pd.to_datetime(contacts["start"], utc=True) - reference).dt.total_seconds()
     ).to_numpy(dtype=float)
@@ -246,7 +244,7 @@ def sample_link_geometry(
         }
     )
     offsets = cells["offset"].to_numpy()
-    samples["time"] = _to_utc(start) + pd.to_timedelta(offsets, unit="s")
+    samples["time"] = _to_utc_timestamp(start) + pd.to_timedelta(offsets, unit="s")
     distance = np.full(len(samples), np.nan)
     elevation = np.full(len(samples), np.nan)
     satellites_by_name = {s.name: s for s in satellites}

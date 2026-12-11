@@ -92,7 +92,7 @@ def _oracle(parent, child, areas, criteria):
     best = np.argmax(iou, axis=0)
     for j in range(n1):
         i = best[j]
-        if iou[i, j] > criteria.persistence_iou + tol:
+        if iou[i, j] > criteria.continuation_iou + tol:
             edges[(i, j)] = "continued"
     for i in range(n0):
         kids = np.flatnonzero(ov[i] > criteria.overlap + tol)
@@ -161,13 +161,13 @@ class TestLinkFeatures(unittest.TestCase):
         with self.assertRaises(ValueError):
             link_features(features, labels, changes={"intensity": "ratio"})
 
-    def test_iou_of_one_half_does_not_persist(self):
+    def test_iou_of_one_half_does_not_continue(self):
         """One cell against two of the same area: an IoU of exactly one half
         is not above the criterion, however it rounds."""
         _, links = _links([[(2, 2)], [(2, 2), (2, 3)]])
         self.assertTrue(links.empty)
         _, links = _links(
-            [[(2, 2)], [(2, 2), (2, 3)]], TrackingCriteria(persistence_iou=0.49)
+            [[(2, 2)], [(2, 2), (2, 3)]], TrackingCriteria(continuation_iou=0.49)
         )
         self.assertEqual(list(links["type"]), [TransitionType.CONTINUED.value])
 
@@ -251,7 +251,7 @@ class TestLinkFeatures(unittest.TestCase):
         _, links = _links(frames, TrackingCriteria(continuation="overlap"))
         self.assertEqual(list(links["type"]), ["continued"])
         self.assertAlmostEqual(links["iou"].iloc[0], 0.25, places=3)
-        self.assertAlmostEqual(links["overlap"].iloc[0], 0.4, places=3)
+        self.assertAlmostEqual(links["child_overlap"].iloc[0], 0.4, places=3)
         self.assertAlmostEqual(links["parent_overlap"].iloc[0], 0.4, places=3)
 
     def test_frames_apart_are_not_linked(self):
@@ -283,7 +283,8 @@ class TestLinkFeatures(unittest.TestCase):
         features, links = _links([[], []])
         self.assertTrue(features.empty)
         self.assertTrue(links.empty)
-        self.assertIn("speed_m_s", links.columns)
+        _, some = _links([[(1, 1)], [(1, 1)]])
+        self.assertEqual(list(links.columns), list(some.columns))
         self.assertIn("area_m2_change", links.columns)
 
     def test_labels_of_other_features_raise(self):
@@ -343,7 +344,7 @@ class TestLinkFeaturesByDistance(unittest.TestCase):
                 (2, 2, 3.0, 0.0),
             ]
         )
-        links = link_features_by_distance(points, max_speed=20.0, one_to_one=False)
+        links = link_features_by_distance(points, max_speed=20.0, matching="nearest")
         self.assertEqual(
             list(zip(links["parent"], links["child"], links["type"])),
             [(0, 1, "split"), (0, 2, "split"), (1, 3, "merged"), (2, 3, "merged")],
@@ -357,12 +358,12 @@ class TestLinkFeaturesByDistance(unittest.TestCase):
         )
         greedy = link_features_by_distance(points, max_speed=22.0)
         self.assertEqual(list(zip(greedy["parent"], greedy["child"])), [(1, 2)])
-        optimal = link_features_by_distance(points, max_speed=22.0, method="optimal")
+        optimal = link_features_by_distance(points, max_speed=22.0, matching="optimal")
         self.assertEqual(
             list(zip(optimal["parent"], optimal["child"])), [(0, 2), (1, 3)]
         )
         with self.assertRaises(ValueError):
-            link_features_by_distance(points, max_speed=22.0, method="nearest")
+            link_features_by_distance(points, max_speed=22.0, matching="one_to_one")
 
     def test_predicted_motion(self):
         """Predicted from their motion, features that pass each other keep
@@ -667,6 +668,19 @@ class TestFeatureGraph(unittest.TestCase):
         later = self.graph.select(start="2005-07-18 21:30")
         self.assertEqual(len(later.features), 2)
         self.assertTrue(later.links.empty)
+
+    def test_from_links_of_any_tracker(self):
+        """Links found by distance, without types, are classified, and their
+        features censored and assigned to lineages."""
+        points = TestLinkFeaturesByDistance._points(
+            [(0, 1, 0.0, 0.0), (1, 1, 0.1, 0.0), (1, 2, 3.0, 0.0)]
+        )
+        links = link_features_by_distance(points, max_speed=50.0)
+        graph = FeatureGraph.from_links(points, links[["parent", "child"]])
+        self.assertEqual(list(graph.links["type"]), ["continued"])
+        self.assertEqual(list(graph.features["lineage"]), [1, 1, 2])
+        self.assertEqual(list(graph.features["censored_start"]), [True, True, False])
+        self.assertTrue(graph.features["censored_end"].all())
 
     def test_to_networkx(self):
         """The networkx graph has a node of each feature and an edge of each

@@ -57,6 +57,14 @@ class TransitionType(str, Enum):
     """The parent splits, and the child also merges with another parent."""
 
 
+ChangeKind = Literal["relative", "difference"]
+"""How a link's change of a feature's value is computed: `"relative"`, the
+child's value less the parent's over the magnitude of the parent's (signed:
+positive as the value grows; not a number where the parent's value is zero),
+or `"difference"`, the child's value less the parent's (as for values that
+may be zero or change sign, such as anomalies)."""
+
+
 class TrackingCriteria(BaseModel):
     """
     The criteria of the links between the features of consecutive frames, by
@@ -65,8 +73,8 @@ class TrackingCriteria(BaseModel):
     (`overlap_of`: the child's, by default). A parent that covers several
     children splits into each, and several parents that cover a child merge
     into it. A parent and child that cover only each other are linked
-    (continued) if the child persists the parent, its parent of the greatest
-    intersection over union (IoU), above `persistence_iou`
+    (continued) if the child continues the parent, its parent of the
+    greatest intersection over union (IoU), above `continuation_iou`
     (`continuation="iou"`, as GFT links them), or if they cover each other
     (`continuation="overlap"`, as splits and merges are linked, so that
     features that move more than a fraction of their size each frame
@@ -86,12 +94,13 @@ class TrackingCriteria(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    persistence_iou: float = Field(
+    continuation_iou: float = Field(
         0.5,
         gt=0,
         le=1,
         description="The intersection over union (IoU) of a child with its "
-        + "parent above which the child persists the parent.",
+        + "parent above which the child continues the parent (GFT's "
+        + "persistence).",
     )
     overlap: float = Field(
         0.07,
@@ -108,7 +117,7 @@ class TrackingCriteria(BaseModel):
     continuation: Literal["iou", "overlap"] = Field(
         "iou",
         description="How a parent and child that cover only each other are "
-        + "linked: if the child persists the parent (`persistence_iou`, as "
+        + "linked: if the child continues the parent (`continuation_iou`, as "
         + "GFT), or if the parent covers the child (`overlap`).",
     )
     tolerance: float = Field(
@@ -116,6 +125,42 @@ class TrackingCriteria(BaseModel):
         ge=0,
         description="The amount by which a value must exceed a criterion.",
     )
+
+
+def _get_feature_times(features: pd.DataFrame) -> pd.Series:
+    """Gets the time of each feature, in UTC (raising if any is missing)."""
+    times = pd.to_datetime(features["time"], utc=True)
+    if times.isna().any():
+        raise ValueError("every feature needs a time")
+    return times
+
+
+def _get_order(features: pd.DataFrame) -> np.ndarray:
+    """Gets the order of features of the same time (by position): by label,
+    if any, or else by position."""
+    if "label" in features:
+        return features["label"].to_numpy()
+    return np.arange(len(features))
+
+
+def _prepare_labels(
+    labels: Any, dimensions: Mapping[str, str] | None
+) -> tuple[Any, FieldGrid, pd.DatetimeIndex]:
+    """
+    Gets the labels of cells with their time dimension first and then their
+    grid's (a regular or curvilinear grid), the grid, and the times of their
+    frames (in UTC).
+    """
+    dimensions = dict(dimensions or {})
+    time_dim = _get_time_dimension(labels, dimensions.get("time"))
+    grid = FieldGrid.from_field(
+        labels, dimensions.get("lat"), dimensions.get("lon"), time_dim
+    )
+    if grid.kind == "unstructured":
+        raise ValueError("labels need a regular or curvilinear grid, not unstructured")
+    ordered = labels.transpose(time_dim, *grid.dims)
+    times = pd.DatetimeIndex(pd.to_datetime(ordered[time_dim].to_numpy(), utc=True))
+    return ordered, grid, times
 
 
 def _get_frame_pairs(
@@ -159,7 +204,9 @@ def _get_max_gap(
     return pd.Timedelta(int(np.median(steps)) if len(steps) else 0, unit="ns")
 
 
-def _overlaps(parent: np.ndarray, child: np.ndarray, areas: np.ndarray) -> pd.DataFrame:
+def _get_overlaps(
+    parent: np.ndarray, child: np.ndarray, areas: np.ndarray
+) -> pd.DataFrame:
     """
     Gets the overlaps of the labels of two frames (flattened): the area of
     each pair of a parent and a child label that intersect, with the area of
@@ -190,36 +237,36 @@ def _fraction(part: pd.Series, whole: pd.Series) -> np.ndarray:
     return np.where(whole > 0, part / whole.where(whole > 0, 1), 0)
 
 
-def _classify(pairs: pd.DataFrame, criteria: TrackingCriteria) -> pd.DataFrame:
+def _select_links(pairs: pd.DataFrame, criteria: TrackingCriteria) -> pd.DataFrame:
     """
-    Gets the links of the overlapping pairs of a parent and a child frame,
-    with their IoU, overlap (of the child's area), and parent overlap (of the
-    parent's area). A pair is linked if the parent covers the child and it
-    covers other children or other parents cover the child, or if they cover
-    only each other and continue (see `TrackingCriteria`).
+    Selects the links among the overlapping pairs of a parent and a child
+    frame, with their IoU and overlaps (of the child's and of the parent's
+    area). A pair is linked if the parent covers the child and it covers
+    other children or other parents cover the child, or if they cover only
+    each other and continue (see `TrackingCriteria`).
     """
     tolerance = criteria.tolerance
     union = pairs["parent_area"] + pairs["child_area"] - pairs["intersection"]
     pairs = pairs.assign(
         iou=_fraction(pairs["intersection"], union),
-        overlap=_fraction(pairs["intersection"], pairs["child_area"]),
+        child_overlap=_fraction(pairs["intersection"], pairs["child_area"]),
         parent_overlap=_fraction(pairs["intersection"], pairs["parent_area"]),
     )
     fraction = {
-        "child": pairs["overlap"],
+        "child": pairs["child_overlap"],
         "parent": pairs["parent_overlap"],
-        "smaller": np.maximum(pairs["overlap"], pairs["parent_overlap"]),
-        "larger": np.minimum(pairs["overlap"], pairs["parent_overlap"]),
+        "smaller": np.maximum(pairs["child_overlap"], pairs["parent_overlap"]),
+        "larger": np.minimum(pairs["child_overlap"], pairs["parent_overlap"]),
     }[criteria.overlap_of]
     covers = np.asarray(fraction) > criteria.overlap + tolerance
     if criteria.continuation == "overlap":
         return pairs[covers]
     covering = pairs[covers]
-    several = (
-        covering.groupby("parent_label")["child_label"].transform("size") > 1
-    ) | (covering.groupby("child_label")["parent_label"].transform("size") > 1)
+    several = _get_types(covering["parent_label"], covering["child_label"]) != (
+        TransitionType.CONTINUED.value
+    )
     linked = np.zeros(len(pairs), dtype=bool)
-    linked[np.flatnonzero(covers)[several.to_numpy()]] = True
+    linked[np.flatnonzero(covers)[several]] = True
     # each child's parent of the greatest IoU (the first of ties)
     best = (
         pairs.sort_values(
@@ -230,18 +277,19 @@ def _classify(pairs: pd.DataFrame, criteria: TrackingCriteria) -> pd.DataFrame:
         .index
     )
     linked[pairs.index.get_indexer(best)] |= (
-        pairs.loc[best, "iou"].to_numpy() > criteria.persistence_iou + tolerance
+        pairs.loc[best, "iou"].to_numpy() > criteria.continuation_iou + tolerance
     )
     return pairs[linked]
 
 
-def _get_types(parent: pd.Series, child: pd.Series) -> np.ndarray:
+def _get_types(parent: Any, child: Any) -> np.ndarray:
     """
-    Gets the type of transition of each link (by its parent and child) from
-    the links of its parent and child: split if its parent has several
-    children, merged if its child has several parents, split-merged if both,
-    and continued if neither.
+    Gets the type of transition of each link (by its parent and child, in
+    sequences of the same length) from the links of its parent and child:
+    split if its parent has several children, merged if its child has
+    several parents, split-merged if both, and continued if neither.
     """
+    parent, child = pd.Series(np.asarray(parent)), pd.Series(np.asarray(child))
     split = (child.groupby(parent).transform("size") > 1).to_numpy()
     merged = (parent.groupby(child).transform("size") > 1).to_numpy()
     return np.select(
@@ -272,24 +320,13 @@ def classify_links(links: pd.DataFrame) -> pd.DataFrame:
     Returns:
         pandas.DataFrame: the links, with their types
     """
-    return links.assign(
-        type=_get_types(
-            links["parent"].reset_index(drop=True),
-            links["child"].reset_index(drop=True),
-        )
-    )
-
-
-_ChangeKind = Literal["relative", "difference"]
-"""How a link's change of a value is computed: `"relative"`, the child's
-value less the parent's over the magnitude of the parent's, or
-`"difference"`, the child's value less the parent's."""
+    return links.assign(type=_get_types(links["parent"], links["child"]))
 
 
 def _get_changes(
     features: pd.DataFrame,
-    changes: Sequence[str] | Mapping[str, _ChangeKind] | None,
-) -> dict[str, _ChangeKind]:
+    changes: Sequence[str] | Mapping[str, ChangeKind] | None,
+) -> dict[str, ChangeKind]:
     """Gets the kind of each change of the links, by the column changed."""
     if changes is None:
         return {}
@@ -297,7 +334,7 @@ def _get_changes(
         changes = [changes]
     if not isinstance(changes, Mapping):
         changes = {column: "relative" for column in changes}
-    kinds: dict[str, _ChangeKind] = {}
+    kinds: dict[str, ChangeKind] = {}
     for column, kind in changes.items():
         if kind not in ("relative", "difference"):
             raise ValueError(
@@ -318,7 +355,7 @@ def _get_changes(
     return kinds
 
 
-def _compute_change(parent: np.ndarray, child: np.ndarray, kind: _ChangeKind) -> Any:
+def _compute_change(parent: np.ndarray, child: np.ndarray, kind: ChangeKind) -> Any:
     """Computes the changes of values from parents to children (relative
     changes are not a number where the parent's value is zero)."""
     difference = child - parent
@@ -333,45 +370,20 @@ def _compute_change(parent: np.ndarray, child: np.ndarray, kind: _ChangeKind) ->
     )
 
 
-def _get_empty_links(
-    changes: Mapping[str, _ChangeKind], values: Sequence[str]
-) -> pd.DataFrame:
-    """Gets a data frame of no links, with the columns of links."""
-    return pd.DataFrame(
-        {
-            "parent": pd.Series(dtype=int),
-            "child": pd.Series(dtype=int),
-            "parent_time": pd.Series(dtype="datetime64[ns, UTC]"),
-            "child_time": pd.Series(dtype="datetime64[ns, UTC]"),
-            "type": pd.Series(dtype=str),
-            **{value: pd.Series(dtype=float) for value in values},
-            "speed_m_s": pd.Series(dtype=float),
-            **{f"{column}_change": pd.Series(dtype=float) for column in changes},
-        }
-    )
-
-
-def _get_order(features: pd.DataFrame) -> pd.Series:
-    """Gets the order of features of the same time: by label, if any."""
-    if "label" in features:
-        return features["label"]
-    return pd.Series(np.arange(len(features)), index=features.index)
-
-
 def _finish_links(
     features: pd.DataFrame,
     parent: np.ndarray,
     child: np.ndarray,
     values: Mapping[str, np.ndarray],
-    changes: Mapping[str, _ChangeKind],
+    changes: Mapping[str, ChangeKind],
 ) -> pd.DataFrame:
     """
-    Gets the links of features (by index) with their times, types, values,
-    speeds, and changes, sorted by the parents' and children's times and
-    labels.
+    Gets the links of features (by position, none or more) with their
+    indices, times, types, values, speeds, and changes, sorted by the
+    parents' and children's times and order.
     """
-    parents = features.loc[parent]
-    children = features.loc[child]
+    parent, child = np.asarray(parent, dtype=int), np.asarray(child, dtype=int)
+    parents, children = features.iloc[parent], features.iloc[child]
     # as lists: pyproj converts arrays of one value to scalars (deprecated in numpy)
     _, _, distance = Geod(ellps="WGS84").inv(
         parents["lon"].astype(float).tolist(),
@@ -380,18 +392,18 @@ def _finish_links(
         children["lat"].astype(float).tolist(),
     )
     distance = np.asarray(distance, dtype=float)
-    parent_time = pd.DatetimeIndex(pd.to_datetime(parents["time"], utc=True))
-    child_time = pd.DatetimeIndex(pd.to_datetime(children["time"], utc=True))
+    parent_time = pd.DatetimeIndex(_get_feature_times(parents))
+    child_time = pd.DatetimeIndex(_get_feature_times(children))
     seconds = (child_time - parent_time).total_seconds().to_numpy()
     order = _get_order(features)
     result = pd.DataFrame(
         {
-            "parent": parent,
-            "child": child,
+            "parent": features.index[parent],
+            "child": features.index[child],
             "parent_time": parent_time,
             "child_time": child_time,
-            "type": _get_types(pd.Series(parent), pd.Series(child)),
-            **{name: np.asarray(value) for name, value in values.items()},
+            "type": _get_types(parent, child),
+            **{name: np.asarray(value, dtype=float) for name, value in values.items()},
             "speed_m_s": np.divide(
                 distance, seconds, out=np.zeros(len(parent)), where=seconds > 0
             ),
@@ -401,8 +413,8 @@ def _finish_links(
                 )
                 for column, kind in changes.items()
             },
-            "_parent_order": order.loc[parent].to_numpy(),
-            "_child_order": order.loc[child].to_numpy(),
+            "_parent_order": order[parent],
+            "_child_order": order[child],
         }
     )
     result = result.sort_values(
@@ -411,7 +423,7 @@ def _finish_links(
     return result.drop(columns=["_parent_order", "_child_order"]).reset_index(drop=True)
 
 
-_OVERLAP_VALUES = ("iou", "overlap", "parent_overlap")
+_OVERLAP_VALUES = ("iou", "child_overlap", "parent_overlap")
 """The values of the links of overlapping features."""
 
 
@@ -419,11 +431,10 @@ def link_features(
     features: gpd.GeoDataFrame,
     labels: Any,
     criteria: TrackingCriteria | None = None,
+    *,
     max_gap: timedelta | None = None,
     dimensions: Mapping[str, str] | None = None,
-    changes: Sequence[str] | Mapping[str, Literal["relative", "difference"]] | None = (
-        "area_m2",
-    ),
+    changes: Sequence[str] | Mapping[str, ChangeKind] | None = ("area_m2",),
 ) -> pd.DataFrame:
     """
     Links the features of consecutive frames (such as of
@@ -439,13 +450,9 @@ def link_features(
     How features change from parent to child is not a type, but the
     `changes` of each link: of their areas, by default, or of any other
     values of the features (such as `max_precip` or `integral_precip` of
-    `find_features`). A relative change is the child's value less the
-    parent's over the magnitude of the parent's (signed: positive as a
-    feature grows; not a number where the parent's value is zero), and a
-    difference is the child's value less the parent's (as for values that
-    may be zero or change sign, such as anomalies). For example, the links
-    that GFT calls varied in size are continued links whose absolute
-    `area_m2_change` is above 0.2.
+    `find_features`), each relative or a difference (see `ChangeKind`). For
+    example, the links that GFT calls varied in size are continued links
+    whose absolute `area_m2_change` is above 0.2.
 
     Cells are weighted by their areas (as `find_features` weighs them, with
     the labels' coordinates, such as a `cell_area` coordinate). Frames more
@@ -453,13 +460,13 @@ def link_features(
 
     Gives each link's `parent` and `child` (the index of the features),
     `parent_time` and `child_time`, `type` of transition, intersection over
-    union (`iou`), `overlap` (the fraction of the child's area that the
-    parent covers), `parent_overlap` (the fraction of the parent's area that
-    the child covers), `speed_m_s` (the WGS 84 geodesic distance between
-    their centroids, over the time between them, a motion only of continued
-    links), and the change of each value (`{column}_change`, such as
-    `area_m2_change`), sorted by the parents' and children's times and
-    labels.
+    union (`iou`), `child_overlap` (the fraction of the child's area that
+    the parent covers, GFT's overlap), `parent_overlap` (the fraction of the
+    parent's area that the child covers), `speed_m_s` (the WGS 84 geodesic
+    distance between their centroids, over the time between them, a motion
+    only of continued links), and the change of each value
+    (`{column}_change`, such as `area_m2_change`), sorted by the parents'
+    and children's times and labels.
 
     Args:
         features (geopandas.GeoDataFrame): The features, with the `frame`,
@@ -476,54 +483,49 @@ def link_features(
         dimensions (Mapping[str, str] | None): The names of the labels'
             `time` dimension and of its latitudes (`lat`) and longitudes
             (`lon`), if not the defaults.
-        changes (Sequence[str] | Mapping[str, str] | None): The columns of
-            the features whose relative changes to give, or a mapping of
-            each column to its kind of change (`"relative"` or
+        changes (Sequence[str] | Mapping[str, ChangeKind] | None): The
+            columns of the features whose relative changes to give, or a
+            mapping of each column to its kind of change (`"relative"` or
             `"difference"`), or `None` for none.
 
     Returns:
         pandas.DataFrame: the links
     """
-    # pylint: disable=too-many-locals,too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-arguments,too-many-locals
     criteria = criteria or TrackingCriteria()
     kinds = _get_changes(features, changes)
-    if len(features) == 0:
-        return _get_empty_links(kinds, _OVERLAP_VALUES)
-    dimensions = dict(dimensions or {})
-    time_dim = _get_time_dimension(labels, dimensions.get("time"))
-    grid = FieldGrid.from_field(
-        labels, dimensions.get("lat"), dimensions.get("lon"), time_dim
-    )
-    if grid.kind == "unstructured":
-        raise ValueError("labels need a regular or curvilinear grid, not unstructured")
-    ordered = labels.transpose(time_dim, *grid.dims)
+    ordered, grid, times = _prepare_labels(labels, dimensions)
     areas = grid.cell_areas(labels)
-    times = pd.DatetimeIndex(pd.to_datetime(ordered[time_dim].to_numpy(), utc=True))
-    links = []
+    selected = []
     for first, second in _get_frame_pairs(
         times, _get_max_gap(features, max_gap, times)
     ):
-        parent = np.asarray(ordered.isel({time_dim: first}).to_numpy()).ravel()
-        child = np.asarray(ordered.isel({time_dim: second}).to_numpy()).ravel()
-        pairs = _overlaps(parent.astype(np.int64), child.astype(np.int64), areas)
+        pairs = _get_overlaps(
+            np.asarray(ordered[first].to_numpy(), dtype=np.int64).ravel(),
+            np.asarray(ordered[second].to_numpy(), dtype=np.int64).ravel(),
+            areas,
+        )
         if len(pairs):
-            links.append(
-                _classify(pairs, criteria).assign(
+            selected.append(
+                _select_links(pairs, criteria).assign(
                     parent_frame=first, child_frame=second
                 )
             )
-    if not links:
-        return _get_empty_links(kinds, _OVERLAP_VALUES)
-    links = pd.concat(links, ignore_index=True)
-    # the features of each link, by their frames and labels
-    index = pd.Series(
-        features.index,
+    links = pd.concat(selected, ignore_index=True) if selected else pd.DataFrame()
+    if links.empty:
+        empty = np.array([], dtype=int)
+        return _finish_links(
+            features, empty, empty, dict.fromkeys(_OVERLAP_VALUES, empty), kinds
+        )
+    # the features of each link (by position), by their frames and labels
+    position = pd.Series(
+        np.arange(len(features)),
         index=pd.MultiIndex.from_arrays([features["frame"], features["label"]]),
     )
-    parent = index.reindex(
+    parent = position.reindex(
         pd.MultiIndex.from_arrays([links["parent_frame"], links["parent_label"]])
     )
-    child = index.reindex(
+    child = position.reindex(
         pd.MultiIndex.from_arrays([links["child_frame"], links["child_label"]])
     )
     known = parent.notna().to_numpy() & child.notna().to_numpy()
@@ -534,8 +536,8 @@ def link_features(
         )
     return _finish_links(
         features,
-        parent.to_numpy(),
-        child.to_numpy(),
+        parent.to_numpy(dtype=int),
+        child.to_numpy(dtype=int),
         {value: links[value].to_numpy() for value in _OVERLAP_VALUES},
         kinds,
     )
@@ -553,7 +555,7 @@ def _match_greedy(candidates: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(parent, dtype=int), np.asarray(child, dtype=int)
 
 
-def _assign(
+def _assign_group(
     row: np.ndarray, column: np.ndarray, distance: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
     """
@@ -597,34 +599,29 @@ def _match_optimal(candidates: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     )
     distance = candidates["distance"].to_numpy()
     groups = pd.Series(np.arange(len(row))).groupby(component[row]).indices
-    matched = [_assign(row[g], column[g], distance[g]) for g in groups.values()]
+    matched = [_assign_group(row[g], column[g], distance[g]) for g in groups.values()]
     return (
         np.concatenate([parents[rows] for rows, _ in matched]),
         np.concatenate([children[columns] for _, columns in matched]),
     )
 
 
-def _match_nearest(
-    candidates: pd.DataFrame, one_to_one: bool, method: str
-) -> tuple[np.ndarray, np.ndarray]:
+def _match(candidates: pd.DataFrame, matching: str) -> tuple[np.ndarray, np.ndarray]:
     """
     Matches parents and children (positions) among candidate pairs, by their
     distances (nearest first, then by the order of the parents and
-    children): one to one (greedily or optimally), or each child to its
-    nearest parent and each parent to its nearest child.
+    children): one to one (`"greedy"` or `"optimal"`), or each child to its
+    nearest parent and each parent to its nearest child (`"nearest"`).
     """
     ranked = candidates.sort_values(
         ["distance", "parent_order", "child_order"], kind="stable"
     )
-    if not one_to_one:
+    if matching == "nearest":
         nearest = pd.concat(
-            [
-                ranked.drop_duplicates("child"),
-                ranked.drop_duplicates("parent"),
-            ]
+            [ranked.drop_duplicates("child"), ranked.drop_duplicates("parent")]
         ).drop_duplicates(["parent", "child"])
         return nearest["parent"].to_numpy(), nearest["child"].to_numpy()
-    if method == "optimal":
+    if matching == "optimal":
         return _match_optimal(ranked)
     return _match_greedy(ranked)
 
@@ -638,79 +635,54 @@ def _rotate(vectors: np.ndarray, axes: np.ndarray, angles: np.ndarray) -> np.nda
 
 def _get_motions(
     vectors: np.ndarray, parent: np.ndarray, child: np.ndarray, seconds: float
-) -> dict[int, tuple[np.ndarray, float]]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Gets the motion of each child (by position) that continues its parent:
-    the axis of its rotation about the center of the Earth from its parent,
-    and its angular speed (radians per second).
+    Gets the motions of the children (by position) that continue their
+    parents: the children, the axes of their rotations about the center of
+    the Earth from their parents, and their angular speeds (radians per
+    second).
     """
-    continued = (pd.Series(parent).map(pd.Series(parent).value_counts()) == 1) & (
-        pd.Series(child).map(pd.Series(child).value_counts()) == 1
-    )
-    parent, child = parent[continued.to_numpy()], child[continued.to_numpy()]
+    continued = _get_types(parent, child) == TransitionType.CONTINUED.value
+    parent, child = parent[continued], child[continued]
     cross = np.cross(vectors[parent], vectors[child])
     norm = np.linalg.norm(cross, axis=1)
     angle = np.arctan2(norm, np.sum(vectors[parent] * vectors[child], axis=1))
     axes = np.divide(
         cross, norm[:, None], out=np.zeros_like(cross), where=norm[:, None] > 0
     )
-    return {
-        int(c): (axis, float(a / seconds) if seconds > 0 else 0.0)
-        for c, axis, a in zip(child, axes, angle)
-    }
-
-
-def _predict(
-    vectors: np.ndarray,
-    parent: np.ndarray,
-    motions: Mapping[int, tuple[np.ndarray, float]],
-    seconds: float,
-) -> np.ndarray:
-    """Gets the places (unit vectors) of parents (positions) after a time,
-    moved by their motions, if any."""
-    origins = vectors[parent]
-    moving = [i for i, k in enumerate(parent) if int(k) in motions]
-    if moving:
-        axes = np.array([motions[int(parent[i])][0] for i in moving])
-        angles = np.array([motions[int(parent[i])][1] * seconds for i in moving])
-        origins = origins.copy()
-        origins[moving] = _rotate(origins[moving], axes, angles)
-    return origins
+    return child, axes, angle / seconds if seconds > 0 else np.zeros(len(child))
 
 
 def link_features_by_distance(
     features: pd.DataFrame,
     max_speed: float,
-    max_gap: timedelta | None = None,
-    one_to_one: bool = True,
     *,
-    method: Literal["greedy", "optimal"] = "greedy",
+    max_gap: timedelta | None = None,
+    matching: Literal["greedy", "optimal", "nearest"] = "greedy",
     predict: bool = False,
-    changes: (
-        Sequence[str] | Mapping[str, Literal["relative", "difference"]] | None
-    ) = None,
+    changes: Sequence[str] | Mapping[str, ChangeKind] | None = None,
 ) -> pd.DataFrame:
     """
-    Links the features of consecutive times by the distances between their
+    Links the features of consecutive frames by the distances between their
     centroids, for features that do not overlap from frame to frame (such as
     the centers of cyclones or eddies, or features that move more than their
     size each frame): a parent and child are linked if the child is within
     `max_speed` of the parent (the great-circle distance on the mean sphere
-    over the time between them). Each child is linked to a parent one to one
-    (`one_to_one=True`, so that features only continue), or else each child
-    to its nearest parent and each parent to its nearest child (so that
-    features also split and merge). Each link is of a type of transition by
-    the links of its parent and child (see `TransitionType`), with the
-    changes of the features' values (see `link_features`).
+    over the time between them). Each link is of a type of transition by the
+    links of its parent and child (see `TransitionType`), with the changes of
+    the features' values (see `link_features`).
 
-    One to one, features are matched greedily (`method="greedy"`: the
-    nearest pairs first, as long as neither feature is matched), or
-    optimally (`method="optimal"`: as many pairs as can be, and of those
-    matchings, the one of the least total distance, by the Hungarian method),
-    which differ where features are dense: a near pair matched greedily may
-    leave its features' other neighbors unmatched, ending one track and
-    starting another, which the optimal matching continues (with a feature's
-    second nearest neighbor, perhaps).
+    Features are matched one to one (so that they only continue) greedily
+    (`matching="greedy"`: the nearest pairs first, as long as neither
+    feature is matched) or optimally (`"optimal"`: as many pairs as can be,
+    and of those matchings, the one of the least total distance, by the
+    Hungarian method), or else each child to its nearest parent and each
+    parent to its nearest child (`"nearest"`, so that features also split
+    and merge). Greedy and optimal matchings differ where features are
+    dense: a near pair matched greedily may leave its features' other
+    neighbors unmatched, ending one track and starting another, which the
+    optimal matching continues (with a feature's second nearest neighbor,
+    perhaps).
 
     With `predict=True`, a parent that continued its own parent is searched
     from where it would be if it kept moving as it did (along a great
@@ -719,13 +691,14 @@ def link_features_by_distance(
     frame, rather than its motion, and features moving steadily faster than
     `max_speed`, or past each other, are followed.
 
-    Frames more than `max_gap` apart are not linked (with a warning). Gives
-    each link's `parent` and `child` (the index of the features),
-    `parent_time` and `child_time`, `type` of transition, `speed_m_s` (the
-    WGS 84 geodesic distance between their centroids, over the time between
-    them), and the change of each value (`{column}_change`), sorted by the
-    parents' and children's times and labels. Features without centroids are
-    not linked.
+    Frames (the features' distinct times) more than `max_gap` apart are not
+    linked (with a warning). Gives each link's `parent` and `child` (the
+    index of the features), `parent_time` and `child_time`, `type` of
+    transition, `speed_m_s` (the WGS 84 geodesic distance between their
+    centroids, over the time between them, which may exceed `max_speed` of
+    the mean sphere by up to about half a percent), and the change of each
+    value (`{column}_change`), sorted by the parents' and children's times
+    and labels. Features without centroids are not linked.
 
     Args:
         features (pandas.DataFrame): The features, with the `time`, `lon`,
@@ -734,44 +707,42 @@ def link_features_by_distance(
         max_speed (float): The greatest speed (meters per second) from a
             parent (or its predicted place) to a child.
         max_gap (datetime.timedelta | None): The longest time between
-            consecutive times to link, or `None` for the features' durations
-            (from `start` to `end`), or without them, the median step between
-            their times.
-        one_to_one (bool): `True` to link features one to one, or `False` to
-            link each child to its nearest parent and each parent to its
-            nearest child.
-        method (str): How features are matched one to one: `"greedy"` or
-            `"optimal"`.
+            consecutive frames to link, or `None` for the features'
+            durations (from `start` to `end`), or without them, the median
+            step between their times.
+        matching (str): How features are matched: `"greedy"` or `"optimal"`
+            (one to one), or `"nearest"`.
         predict (bool): `True` to search for the children of parents that
             continued from where their motion predicts.
-        changes (Sequence[str] | Mapping[str, str] | None): The changes of
-            the features' values of each link (see `link_features`), or
-            `None` for none.
+        changes (Sequence[str] | Mapping[str, ChangeKind] | None): The
+            changes of the features' values of each link (see
+            `link_features`), or `None` for none.
 
     Returns:
         pandas.DataFrame: the links
     """
-    # pylint: disable=import-outside-toplevel,too-many-locals,too-many-arguments
+    # pylint: disable=import-outside-toplevel,too-many-arguments,too-many-locals
     from scipy.spatial import cKDTree
 
     if not max_speed > 0:
         raise ValueError(f"max_speed must be positive, not {max_speed}")
-    if method not in ("greedy", "optimal"):
-        raise ValueError(f"method must be 'greedy' or 'optimal', not {method!r}")
+    if matching not in ("greedy", "optimal", "nearest"):
+        raise ValueError(
+            f"matching must be 'greedy', 'optimal', or 'nearest', not {matching!r}"
+        )
     kinds = _get_changes(features, changes)
-    times = pd.to_datetime(features["time"], utc=True).reset_index(drop=True)
-    if times.isna().any():
-        raise ValueError("every feature needs a time")
+    times = _get_feature_times(features).reset_index(drop=True)
     frame_times = pd.DatetimeIndex(times.unique()).sort_values()
     lon = features["lon"].to_numpy(dtype=float)
     lat = features["lat"].to_numpy(dtype=float)
     placed = np.isfinite(lon) & np.isfinite(lat)
     vectors = unit_vectors(np.where(placed, lon, 0), np.where(placed, lat, 0))
-    order = _get_order(features).to_numpy()
+    order = _get_order(features)
     frames = times[placed].groupby(times[placed]).indices
     frames = {key: np.flatnonzero(placed)[value] for key, value in frames.items()}
-    motions: dict[int, tuple[np.ndarray, float]] = {}
-    parents, children = [], []
+    # the motion of each feature (by position) that continued: none, by default
+    axes, rates = np.zeros((len(features), 3)), np.zeros(len(features))
+    parents, children = [np.array([], dtype=int)], [np.array([], dtype=int)]
     for first, second in _get_frame_pairs(
         frame_times, _get_max_gap(features, max_gap, frame_times)
     ):
@@ -780,16 +751,16 @@ def link_features_by_distance(
         if len(p) == 0 or len(c) == 0:
             continue
         seconds = (frame_times[second] - frame_times[first]).total_seconds()
-        origins = _predict(vectors, p, motions, seconds)
+        origins = _rotate(vectors[p], axes[p], rates[p] * seconds)
         angle = max_speed * seconds / constants.EARTH_MEAN_RADIUS
         chord = 2 * np.sin(min(angle, np.pi) / 2) * (1 + 1e-12)
         pairs = cKDTree(origins).sparse_distance_matrix(
             cKDTree(vectors[c]), chord, output_type="ndarray"
         )
-        if len(pairs) == 0:
-            continue
         distance = 2 * np.arcsin(np.clip(pairs["v"] / 2, 0, 1))
         within = distance <= angle
+        if not within.any():
+            continue
         candidates = pd.DataFrame(
             {
                 "parent": p[pairs["i"][within]],
@@ -797,24 +768,16 @@ def link_features_by_distance(
                 "distance": distance[within],
             }
         )
-        if candidates.empty:
-            continue
         candidates["parent_order"] = order[candidates["parent"]]
         candidates["child_order"] = order[candidates["child"]]
-        matched = _match_nearest(candidates, one_to_one, method)
-        parents.append(matched[0])
-        children.append(matched[1])
+        parent, child = _match(candidates, matching)
+        parents.append(parent)
+        children.append(child)
         if predict:
-            motions.update(_get_motions(vectors, matched[0], matched[1], seconds))
-    if not parents or not sum(len(p) for p in parents):
-        return _get_empty_links(kinds, ())
-    index = features.index.to_numpy()
+            moved, axis, rate = _get_motions(vectors, parent, child, seconds)
+            axes[moved], rates[moved] = axis, rate
     return _finish_links(
-        features,
-        index[np.concatenate(parents)],
-        index[np.concatenate(children)],
-        {},
-        kinds,
+        features, np.concatenate(parents), np.concatenate(children), {}, kinds
     )
 
 
@@ -841,9 +804,14 @@ def _get_boundary_cells(grid: FieldGrid) -> np.ndarray:
     return edge
 
 
+_CENSORING = ("no_previous_frame", "no_next_frame", "on_boundary")
+"""The columns of the censoring of features (see `add_censoring`)."""
+
+
 def add_censoring(
     features: gpd.GeoDataFrame,
     labels: Any = None,
+    *,
     max_gap: timedelta | None = None,
     dimensions: Mapping[str, str] | None = None,
 ) -> gpd.GeoDataFrame:
@@ -867,7 +835,8 @@ def add_censoring(
             times (without `on_boundary`).
         max_gap (datetime.timedelta | None): The longest time between
             consecutive frames that are linked, or `None` for the features'
-            durations (as `link_features`).
+            durations (as `link_features`), or without them, the median step
+            between the frames' times.
         dimensions (Mapping[str, str] | None): The names of the labels'
             `time` dimension and of its latitudes (`lat`) and longitudes
             (`lon`), if not the defaults.
@@ -875,35 +844,25 @@ def add_censoring(
     Returns:
         geopandas.GeoDataFrame: the features, with their censoring
     """
-    times = pd.DatetimeIndex(pd.to_datetime(features["time"], utc=True))
+    times = pd.DatetimeIndex(_get_feature_times(features))
+    touching = None
     if labels is None:
         frame_times = times.unique().sort_values()
     else:
-        dimensions = dict(dimensions or {})
-        time_dim = _get_time_dimension(labels, dimensions.get("time"))
-        grid = FieldGrid.from_field(
-            labels, dimensions.get("lat"), dimensions.get("lon"), time_dim
-        )
-        if grid.kind == "unstructured":
-            raise ValueError(
-                "labels need a regular or curvilinear grid, not unstructured"
-            )
-        ordered = labels.transpose(time_dim, *grid.dims)
-        frame_times = pd.DatetimeIndex(
-            pd.to_datetime(ordered[time_dim].to_numpy(), utc=True)
-        )
+        ordered, grid, frame_times = _prepare_labels(labels, dimensions)
+        # the labels of each frame (by time) with cells on the boundary
+        edge = np.asarray(ordered.to_numpy())[:, _get_boundary_cells(grid)]
+        frame, cell = np.nonzero(edge > 0)
+        touching = pd.MultiIndex.from_arrays(
+            [frame_times[frame], edge[frame, cell].astype(int)]
+        ).unique()
     pairs = _get_frame_pairs(
         frame_times, _get_max_gap(features, max_gap, frame_times), warn_gaps=False
     )
     result = features.copy()
     result["no_previous_frame"] = ~times.isin(frame_times[[s for _, s in pairs]])
     result["no_next_frame"] = ~times.isin(frame_times[[f for f, _ in pairs]])
-    if labels is not None:
-        edge = np.asarray(ordered.to_numpy())[:, _get_boundary_cells(grid)]
-        frame, cell = np.nonzero(edge > 0)
-        touching = pd.MultiIndex.from_arrays(
-            [frame_times[frame], edge[frame, cell].astype(int)]
-        ).unique()
+    if touching is not None:
         result["on_boundary"] = pd.MultiIndex.from_arrays(
             [times, features["label"].astype(int)]
         ).isin(touching)

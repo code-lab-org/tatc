@@ -55,6 +55,43 @@ def unit_vectors(
     )
 
 
+def great_circle_distances(
+    longitude0: npt.ArrayLike,
+    latitude0: npt.ArrayLike,
+    longitude1: npt.ArrayLike,
+    latitude1: npt.ArrayLike,
+) -> npt.NDArray[np.float64]:
+    """
+    Gets the great-circle distances (meters, on a sphere of the Earth's mean
+    radius, by the haversine formula) between places, broadcast together
+    (not a number where a place is not).
+
+    Args:
+        longitude0 (numpy.typing.ArrayLike): The longitudes of the first
+            places (degrees).
+        latitude0 (numpy.typing.ArrayLike): The latitudes of the first places
+            (degrees).
+        longitude1 (numpy.typing.ArrayLike): The longitudes of the second
+            places (degrees).
+        latitude1 (numpy.typing.ArrayLike): The latitudes of the second
+            places (degrees).
+
+    Returns:
+        numpy.typing.NDArray: the distances
+    """
+    lon0, lat0, lon1, lat1 = (
+        np.radians(np.asarray(value, dtype=float))
+        for value in (longitude0, latitude0, longitude1, latitude1)
+    )
+    haversine = (
+        np.sin((lat1 - lat0) / 2) ** 2
+        + np.cos(lat0) * np.cos(lat1) * np.sin((lon1 - lon0) / 2) ** 2
+    )
+    return (
+        2 * constants.EARTH_MEAN_RADIUS * np.arcsin(np.sqrt(np.clip(haversine, 0, 1)))
+    )
+
+
 def _find_name(
     names: Sequence[str], candidates: Sequence[str], given: str | None
 ) -> str | None:
