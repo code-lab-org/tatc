@@ -4,8 +4,9 @@ Unit tests for the sizing of spacecraft of the tatc.sizing module.
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import math
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 
 from pydantic import ValidationError
 
@@ -17,6 +18,7 @@ from tatc.schemas import (
     KeplerianOrbit,
     Satellite,
     SpacecraftResources,
+    SunSynchronousOrbit,
     WalkerConstellation,
 )
 from tatc.sizing import (
@@ -406,6 +408,64 @@ class TestElectricPropulsion(unittest.TestCase):
                     update={"payload_mass_fraction": None, "dry_mass": 100}
                 ),
             )
+
+    def test_constellation_eclipse(self):
+        """
+        Tests that the power system of a sun-synchronous constellation, whose
+        planes cross the equator at different local times, is sized for the
+        longest eclipse of any member.
+        """
+        constellation = WalkerConstellation(
+            name="walker",
+            orbit=SunSynchronousOrbit(
+                altitude=600e3, equator_crossing_time=time(6), epoch=EPOCH
+            ),
+            number_satellites=4,
+            number_planes=4,
+            configuration="star",
+            instruments=[PAYLOAD],
+        )
+        sizing = SIZING.model_copy(update={"power_system": POWER_SYSTEM})
+        sized = size_spacecraft(constellation, sizing)
+        members = [
+            size_spacecraft(member, sizing)
+            for member in constellation.generate_members()
+        ]
+        longest = max(members, key=lambda m: m.power_system.eclipse_fraction)
+        self.assertGreater(
+            longest.power_system.eclipse_fraction,
+            members[0].power_system.eclipse_fraction,
+        )
+        self.assertEqual(sized, longest)
+        # a power system's own fraction of the orbit in eclipse is kept
+        fixed = sizing.model_copy(
+            update={
+                "power_system": POWER_SYSTEM.model_copy(
+                    update={"eclipse_fraction": 0.2}
+                )
+            }
+        )
+        self.assertEqual(
+            size_spacecraft(constellation, fixed).power_system.eclipse_fraction, 0.2
+        )
+
+    def test_power_margin(self):
+        """
+        Tests that the power margin counts the thrusters without a payload
+        power, and is NaN without either.
+        """
+        imager = Instrument(name="imager", field_of_regard=30)
+        resources = SpacecraftResources(dry_mass=160, power=200)
+        sized = size_spacecraft(
+            get_satellite(300e3, resources, instruments=[imager]), ELECTRIC
+        )
+        self.assertIsNone(sized.payload_power)
+        self.assertAlmostEqual(sized.power_margin, 1 - sized.propulsion_power / 200)
+        unpowered = size_spacecraft(
+            get_satellite(300e3, resources, instruments=[imager]),
+            ELECTRIC.model_copy(update={"thruster_efficiency": None}),
+        )
+        self.assertTrue(math.isnan(unpowered.power_margin))
 
     def test_tanks(self):
         """

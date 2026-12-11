@@ -38,6 +38,7 @@ from .budget import (
 from .power import (
     PowerSystem,
     SizedPowerSystem,
+    compute_longest_eclipse_fraction,
     size_power_system,
 )
 
@@ -258,10 +259,13 @@ class SizedSpacecraft(BaseModel):
     @property
     def power_margin(self) -> float:
         """float: The fraction of its power that its payload and thrusters do
-        not use, or NaN if its power or its payload's is not given."""
-        if self.payload_power is None or self.resources.power is None:
+        not use (of those given), or NaN if its power is not given, or
+        neither its payload's power nor its thrusters' is."""
+        if self.resources.power is None or (
+            self.payload_power is None and self.propulsion_power is None
+        ):
             return math.nan
-        use = self.payload_power + (self.propulsion_power or 0.0)
+        use = (self.payload_power or 0.0) + (self.propulsion_power or 0.0)
         return 1 - use / self.resources.power
 
 
@@ -330,8 +334,9 @@ def size_spacecraft(
     power, which its payload and thrusters must not exceed; a power sized
     by the payload's fraction is that of the bus, to which the thrusters'
     power adds. With a power system, its arrays and battery are sized for
-    its power (see `size_power_system`, at the longest eclipse of its life
-    unless the power system gives one), and the arrays' drag (their drag
+    its power (see `size_power_system`, at the longest eclipse of its life,
+    or of any member's of a constellation, unless the power system gives
+    one), and the arrays' drag (their drag
     coefficient times their area) adds to that of its drag area (or of its
     ballistic coefficient, at its dry mass before the power system), which
     the thrusters' power must also hold. A dry mass sized by the payload's
@@ -373,6 +378,8 @@ def size_spacecraft(
     orbit = spacecraft.orbit
     start = orbit.get_epoch() if start is None else start
     perigee = _check_orbit(orbit, values.specific_impulse is not None)
+    if isinstance(spacecraft, BaseConstellation):
+        sizing = _get_member_eclipse(sizing, spacecraft, values.life, start)
     power = _size_power(values, sizing, orbit, start)
 
     dry_mass, budget, propellant = _size_mass(values, sizing, power, orbit, start)
@@ -521,6 +528,35 @@ def _get_base_mass(
             + "masses of its instruments (InstrumentResources.mass)"
         )
     return payload_mass / sizing.payload_mass_fraction, True
+
+
+def _get_member_eclipse(
+    sizing: SpacecraftSizing,
+    constellation: BaseConstellation,
+    life: float,
+    start: datetime,
+) -> SpacecraftSizing:
+    """
+    Gets the sizing of the members of a constellation, whose power system
+    (without its own fraction of the orbit in eclipse) is sized for the
+    longest eclipse of any member over the life: the members' nodes differ,
+    and so do their eclipses (as of the planes of a sun-synchronous
+    constellation, which cross the equator at different local times).
+    """
+    power_system = sizing.power_system
+    if power_system is None or power_system.eclipse_fraction is not None:
+        return sizing
+    eclipse = max(
+        compute_longest_eclipse_fraction(member.orbit, life, start)
+        for member in constellation.generate_members()
+    )
+    return sizing.model_copy(
+        update={
+            "power_system": power_system.model_copy(
+                update={"eclipse_fraction": eclipse}
+            )
+        }
+    )
 
 
 def _check_orbit(orbit: AllOrbits, propulsion: bool) -> float:
