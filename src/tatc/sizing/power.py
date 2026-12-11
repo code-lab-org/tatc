@@ -9,7 +9,7 @@ eclipse, with the longest eclipses of their orbits over their lives.
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from functools import lru_cache
 
 import numpy as np
@@ -122,6 +122,27 @@ class PowerSystem(BaseModel):
         + "`compute_eclipse_fraction`).",
     )
 
+    def get_eclipse_fraction(
+        self, orbit: AllOrbits, life: float, start: datetime | None = None
+    ) -> float:
+        """
+        Gets the fraction of an orbit in eclipse for which to size: its own,
+        if given, or else the longest eclipse of the orbit over a life (see
+        `compute_longest_eclipse_fraction`).
+
+        Args:
+            orbit (AllOrbits): The orbit.
+            life (float): The life (years).
+            start (datetime.datetime | None): The start of the life, by
+                default the epoch of the orbit.
+
+        Returns:
+            float: The fraction of the orbit in eclipse.
+        """
+        if self.eclipse_fraction is not None:
+            return self.eclipse_fraction
+        return compute_longest_eclipse_fraction(orbit, life, start)
+
     def get_array_power(self, load: float, eclipse_fraction: float) -> float:
         """
         Gets the power the arrays must give in daylight to power a load in
@@ -219,11 +240,13 @@ def compute_eclipse_fraction(
     return float(fraction) if np.ndim(fraction) == 0 else fraction
 
 
-def _get_sun_directions(times: list[datetime]) -> npt.NDArray:
+@lru_cache(maxsize=64)
+def _get_sun_directions(start: datetime, days: int) -> npt.NDArray:
     """
-    Gets the unit vectors from the Earth to the sun (ICRF) at times.
+    Gets the unit vectors from the Earth to the sun (ICRF) each day from a
+    start, cached for the many orbits sized over the same days.
     """
-    t = timescale.from_datetimes(times)
+    t = timescale.from_datetime(start) + np.arange(days + 1)
     sun = de421["earth"].at(t).observe(de421["sun"]).position.m  # type: ignore
     return sun / np.linalg.norm(sun, axis=0)
 
@@ -245,7 +268,6 @@ def _compute_beta_angles(
     # pylint: disable=too-many-arguments,too-many-positional-arguments
     days = max(1, math.ceil(duration * 365.25))
     offsets = np.arange(days + 1) * 86400.0
-    times = [start + timedelta(seconds=float(offset)) for offset in offsets]
     rate = compute_j2_raan_rate(semimajor_axis, inclination, eccentricity)
     nodes = np.radians(node + rate * (offsets + (start - epoch).total_seconds()))
     i = math.radians(inclination)
@@ -256,7 +278,7 @@ def _compute_beta_angles(
             np.full_like(nodes, math.cos(i)),
         ]
     )
-    sun = _get_sun_directions(times)
+    sun = _get_sun_directions(start, days)
     return np.degrees(np.arcsin(np.clip(np.sum(normal * sun, axis=0), -1, 1)))
 
 
@@ -304,44 +326,42 @@ def compute_longest_eclipse_fraction(
 def size_power_system(
     power_system: PowerSystem,
     load: float,
-    period: float,
+    orbit: AllOrbits,
     life: float,
-    eclipse_fraction: float | None = None,
+    start: datetime | None = None,
 ) -> SizedPowerSystem:
     """
-    Sizes an electrical power system for a load in daylight and eclipse
-    (Wertz and Larson, "Space Mission Analysis and Design", 3rd ed., 1999,
-    section 11.4): solar arrays that give, at the end of the life, the
-    power of the load in daylight and the power to charge the battery for
-    the eclipse, `P (T_e / X_e + T_d / X_d) / T_d`, over the solar power
-    their area collects; arrays whose mass is their power facing the sun
-    at the start of life over their specific power; and a battery whose
-    capacity, `P T_e / (DoD n)`, powers the load through the eclipse.
+    Sizes an electrical power system for a load in daylight and eclipse in
+    an orbit over a life (Wertz and Larson, "Space Mission Analysis and
+    Design", 3rd ed., 1999, section 11.4): solar arrays that give, at the
+    end of the life, the power of the load in daylight and the power to
+    charge the battery for the eclipse, `P (T_e / X_e + T_d / X_d) / T_d`,
+    over the solar power their area collects; arrays whose mass is their
+    power facing the sun at the start of life over their specific power; and
+    a battery whose capacity, `P T_e / (DoD n)`, powers the load through the
+    eclipse (the power system's fraction of the orbit in eclipse, or else
+    the longest of the life, see `PowerSystem.get_eclipse_fraction`).
 
     Args:
         power_system (PowerSystem): The assumptions of the power system.
         load (float): The load (watts), in daylight and eclipse.
-        period (float): The period (seconds) of the orbit.
+        orbit (AllOrbits): The orbit.
         life (float): The life (years).
-        eclipse_fraction (float | None): The fraction of the orbit in
-            eclipse, in place of the power system's, if given.
+        start (datetime.datetime | None): The start of the life, by default
+            the epoch of the orbit.
 
     Returns:
         SizedPowerSystem: The sized power system.
 
     Raises:
-        ValueError: If neither gives the fraction of the orbit in eclipse,
-            or the load is negative.
+        ValueError: If the load is negative.
     """
     if load < 0:
         raise ValueError("the load must not be negative")
-    fraction = (
-        power_system.eclipse_fraction if eclipse_fraction is None else eclipse_fraction
-    )
-    if fraction is None:
-        raise ValueError("the fraction of the orbit in eclipse is not given")
+    fraction = power_system.get_eclipse_fraction(orbit, life, start)
     area = load * power_system.get_area_per_power(fraction, life)
     rated = area * power_system.irradiance * power_system.efficiency
+    period = orbit.get_orbit_period().total_seconds()
     capacity = (
         load
         * fraction

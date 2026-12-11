@@ -31,13 +31,12 @@ from .budget import (
     MAX_ECCENTRICITY,
     DeltaVBudget,
     DisposalRule,
-    compute_budget_propellant_mass,
+    _split_budget,
     compute_delta_v_budget,
 )
 from .power import (
     PowerSystem,
     SizedPowerSystem,
-    compute_longest_eclipse_fraction,
     size_power_system,
 )
 
@@ -46,9 +45,9 @@ LIFETIME_HORIZON = 200.0
 lifetimes are infinite (unless a disposal rule needs a longer horizon, see
 `size_spacecraft`)."""
 
-_MAX_MASS_ITERATIONS = 100
+_MAX_MASS_ITERATIONS = 20
 """The most iterations of the dry mass of a spacecraft whose tanks' mass
-grows with its propellant."""
+grows with its propellant, whose disposal changes with its dry mass."""
 
 
 class OrbitError(ValueError):
@@ -371,20 +370,7 @@ def size_spacecraft(
         SpacecraftResources() if spacecraft.resources is None else spacecraft.resources
     )
     payload = spacecraft.get_payload_resources()
-    base_mass = _first(given.dry_mass, sizing.dry_mass)
-    sized_mass = base_mass is None
-    if sized_mass and sizing.payload_mass_fraction is not None:
-        if payload.mass is None:
-            raise ValueError(
-                "sizing the dry mass by the payload's fraction requires the "
-                + "masses of its instruments (InstrumentResources.mass)"
-            )
-        base_mass = payload.mass / sizing.payload_mass_fraction
-    if base_mass is None:
-        raise ValueError(
-            "the dry mass is not given: give it (in the spacecraft's resources or "
-            + "the sizing), or the payload's fraction of it"
-        )
+    base_mass, sized_mass = _get_base_mass(given, sizing, payload.mass)
     given_power = _first(given.power, sizing.power)
     bus_power = None
     if (
@@ -402,9 +388,9 @@ def size_spacecraft(
     drag_area = _first(given.drag_area, sizing.drag_area)
     drag_coefficient = _first(given.drag_coefficient, sizing.drag_coefficient)
     if drag_area is not None:
-        body_drag = _first(drag_coefficient, DEFAULT_DRAG_COEFFICIENT) * drag_area
+        drag = _first(drag_coefficient, DEFAULT_DRAG_COEFFICIENT) * drag_area
     elif sizing.ballistic_coefficient is not None:
-        body_drag = base_mass / sizing.ballistic_coefficient
+        drag = base_mass / sizing.ballistic_coefficient
     else:
         raise ValueError(
             "the drag area is not given: give it (in the spacecraft's resources or "
@@ -441,66 +427,41 @@ def size_spacecraft(
                 1.0,
                 duration=life,
                 activity=activity,
-                start=cycle_start,
+                start=start,
             )
             * STANDARD_GRAVITY
             * specific_impulse
             / (2 * sizing.thruster_efficiency)
         )
-    drag = body_drag
-    sized_power: SizedPowerSystem | None = None
+    sized_power = None
     if sizing.power_system is not None:
-        sized_power, drag = _size_power_system(
-            sizing.power_system,
+        # a given power is the load; a sized one grows with the arrays' drag
+        load, growth = given_power, 0.0
+        if bus_power is not None:
+            growth = power_per_drag or 0.0
+            load = bus_power + growth * drag
+        sized_power = _size_power_system(
+            sizing.power_system, orbit, life, start, load, growth
+        )
+        drag += sizing.power_system.drag_coefficient * sized_power.array_area
+    propulsion_power = None if power_per_drag is None else power_per_drag * drag
+    power = given_power if bus_power is None else bus_power + (propulsion_power or 0.0)
+
+    dry_mass, budget, propellant = base_mass, None, 0.0
+    if sized_mass:
+        dry_mass += 0.0 if sized_power is None else sized_power.mass
+        dry_mass += sizing.thruster_specific_mass * (propulsion_power or 0.0)
+    if specific_impulse is not None:
+        dry_mass, budget, propellant = _size_propellant(
             orbit,
+            dry_mass,
+            drag,
             life,
             start,
-            given_power,
-            bus_power,
-            body_drag,
-            0.0 if power_per_drag is None else power_per_drag,
+            specific_impulse,
+            sizing,
+            sizing.tank_fraction if sized_mass else 0.0,
         )
-    propulsion_power = None if power_per_drag is None else power_per_drag * drag
-    power = given_power
-    if bus_power is not None:
-        power = bus_power + (propulsion_power or 0.0)
-    fixed_mass = base_mass
-    if sized_mass:
-        fixed_mass += 0.0 if sized_power is None else sized_power.mass
-        fixed_mass += sizing.thruster_specific_mass * (propulsion_power or 0.0)
-
-    dry_mass = fixed_mass
-    budget, propellant = None, 0.0
-    if specific_impulse is not None:
-        for _ in range(_MAX_MASS_ITERATIONS):
-            budget = compute_delta_v_budget(
-                orbit,
-                dry_mass / drag,
-                life,
-                activity=activity,
-                start=start,
-                disposal=sizing.disposal,
-                injection_altitude=sizing.injection_altitude,
-                other=sizing.other_delta_v,
-                margin=sizing.margin,
-            )
-            propellant = compute_budget_propellant_mass(
-                dry_mass, budget, specific_impulse
-            )
-            if not math.isfinite(propellant):
-                raise OrbitError(
-                    f"the velocity budget ({budget.total:.4g} m/s) needs more "
-                    + "propellant than any finite mass, at a specific impulse of "
-                    + f"{specific_impulse:.4g} s"
-                )
-            mass = fixed_mass + (sizing.tank_fraction * propellant if sized_mass else 0)
-            if abs(mass - dry_mass) <= 1e-9 * mass:
-                break
-            dry_mass = mass
-        else:
-            raise OrbitError(
-                "the mass of the tanks grows without bound with their propellant"
-            )
     ballistic_coefficient = dry_mass / drag
 
     rule = sizing.disposal
@@ -565,48 +526,115 @@ def size_spacecraft(
     )
 
 
+def _get_base_mass(
+    given: SpacecraftResources, sizing: SpacecraftSizing, payload_mass: float | None
+) -> tuple[float, bool]:
+    """
+    Gets the dry mass of a spacecraft, given or sized by its payload's
+    fraction, and whether it is sized (to which its power system and
+    propulsion hardware add).
+    """
+    mass = _first(given.dry_mass, sizing.dry_mass)
+    if mass is not None:
+        return mass, False
+    if sizing.payload_mass_fraction is None:
+        raise ValueError(
+            "the dry mass is not given: give it (in the spacecraft's resources or "
+            + "the sizing), or the payload's fraction of it"
+        )
+    if payload_mass is None:
+        raise ValueError(
+            "sizing the dry mass by the payload's fraction requires the "
+            + "masses of its instruments (InstrumentResources.mass)"
+        )
+    return payload_mass / sizing.payload_mass_fraction, True
+
+
+def _size_propellant(
+    orbit: AllOrbits,
+    fixed_mass: float,
+    drag: float,
+    life: float,
+    start: datetime,
+    specific_impulse: float,
+    sizing: SpacecraftSizing,
+    tank_fraction: float,
+) -> tuple[float, DeltaVBudget, float]:
+    """
+    Sizes the dry mass of a spacecraft, with tanks of a fraction of its
+    propellant, and the velocity budget and propellant of its drag area
+    (times its coefficient). For a budget, the propellant is linear in the
+    dry mass (see `_split_budget`: the drag's impulse is the same at any dry
+    mass, and the rest scales with it), so the dry mass with its tanks is
+    exact; the budget changes with the dry mass only by its disposal (by the
+    ballistic coefficient), over which it iterates.
+    """
+    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    dry_mass = fixed_mass
+    for _ in range(_MAX_MASS_ITERATIONS):
+        budget = compute_delta_v_budget(
+            orbit,
+            dry_mass / drag,
+            life,
+            activity=sizing.activity,
+            start=start,
+            disposal=sizing.disposal,
+            injection_altitude=sizing.injection_altitude,
+            other=sizing.other_delta_v,
+            margin=sizing.margin,
+        )
+        maneuvers, drag_rate, growth = _split_budget(budget, specific_impulse)
+        if not math.isfinite(maneuvers):
+            raise OrbitError(
+                f"the velocity budget ({budget.total:.4g} m/s) needs more "
+                + "propellant than any finite mass, at a specific impulse of "
+                + f"{specific_impulse:.4g} s"
+            )
+        if tank_fraction * maneuvers >= 1:
+            raise OrbitError(
+                "the mass of the tanks grows without bound with their propellant"
+            )
+        drag_propellant = dry_mass * drag_rate * growth
+        mass = (fixed_mass + tank_fraction * drag_propellant) / (
+            1 - tank_fraction * maneuvers
+        )
+        if abs(mass - dry_mass) <= 1e-9 * mass:
+            break
+        dry_mass = mass
+    # beyond the iterations, the disposal's perigee alternates within its
+    # tolerance: the last mass is as accurate
+    return mass, budget, mass * maneuvers + drag_propellant
+
+
 def _size_power_system(
     power_system: PowerSystem,
     orbit: AllOrbits,
     life: float,
     start: datetime,
-    given_power: float | None,
-    bus_power: float | None,
-    body_drag: float,
+    load: float | None,
     power_per_drag: float,
-) -> tuple[SizedPowerSystem, float]:
+) -> SizedPowerSystem:
     """
-    Sizes the power system of a spacecraft for its given power, or for the
-    power of its bus and of the thrusters that hold the drag of its body and
-    arrays, and gets the drag area (times its coefficient) of both.
+    Sizes the power system of a spacecraft for a load and the power of the
+    thrusters that hold the drag of its arrays (per drag area): for arrays
+    of area `a` per watt and drag coefficient `c`, the thrusters' power `k`
+    per drag area adds `k c a` per watt, so that the whole load is
+    `load / (1 - k c a)`.
     """
     # pylint: disable=too-many-arguments,too-many-positional-arguments
-    eclipse = power_system.eclipse_fraction
-    if eclipse is None:
-        eclipse = compute_longest_eclipse_fraction(orbit, life, start)
-    area_per_power = power_system.get_area_per_power(eclipse, life)
-    if given_power is not None:
-        load = given_power
-    elif bus_power is not None:
-        # the area of the arrays, which hold the drag of their own area
-        gain = area_per_power * power_per_drag * power_system.drag_coefficient
+    if load is None:
+        raise ValueError(
+            "sizing a power system requires the power: give it (in the "
+            + "spacecraft's resources or the sizing), or the payload's fraction of it"
+        )
+    gain = power_per_drag * power_system.drag_coefficient
+    if gain > 0:
+        gain *= power_system.get_area_per_power(
+            power_system.get_eclipse_fraction(orbit, life, start), life
+        )
         if gain >= 1:
             raise OrbitError(
                 "the drag of the solar arrays needs more power of the thrusters "
                 + "than the arrays give"
             )
-        area = area_per_power * (bus_power + power_per_drag * body_drag) / (1 - gain)
-        load = area / area_per_power
-    else:
-        raise ValueError(
-            "sizing a power system requires the power: give it (in the "
-            + "spacecraft's resources or the sizing), or the payload's fraction of it"
-        )
-    sized = size_power_system(
-        power_system,
-        load,
-        orbit.get_orbit_period().total_seconds(),
-        life,
-        eclipse_fraction=eclipse,
-    )
-    return sized, body_drag + power_system.drag_coefficient * sized.array_area
+    return size_power_system(power_system, load / (1 - gain), orbit, life, start)

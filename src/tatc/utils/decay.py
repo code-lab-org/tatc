@@ -379,12 +379,7 @@ def compute_drag_delta_v(
             coefficient is not positive, the duration is negative, or a solar
             cycle has no start.
     """
-    if ballistic_coefficient <= 0:
-        raise ValueError("the ballistic coefficient must be positive")
-    if duration < 0:
-        raise ValueError("the duration must not be negative")
-    if altitude < MIN_DENSITY_ALTITUDE:
-        raise ValueError("the altitude must be at least 100 km above the mean radius")
+    _check_drag_arguments(altitude, ballistic_coefficient, duration)
     if duration == 0 or altitude > MAX_DENSITY_ALTITUDE:
         return 0.0
     activity_at, longest = _get_activity_function(activity, start)
@@ -397,13 +392,42 @@ def compute_drag_delta_v(
     mean_density = float(
         np.sum((density[1:] + density[:-1]) / 2 * np.diff(years)) / duration
     )
+    return (
+        _get_drag_acceleration(
+            altitude, inclination, ballistic_coefficient, mean_density
+        )
+        * duration
+        * YEAR_S
+    )
+
+
+def _check_drag_arguments(
+    altitude: float, ballistic_coefficient: float, duration: float
+) -> None:
+    """
+    Checks the arguments of the drag of a circular orbit.
+    """
+    if ballistic_coefficient <= 0:
+        raise ValueError("the ballistic coefficient must be positive")
+    if duration < 0:
+        raise ValueError("the duration must not be negative")
+    if altitude < MIN_DENSITY_ALTITUDE:
+        raise ValueError("the altitude must be at least 100 km above the mean radius")
+
+
+def _get_drag_acceleration(
+    altitude: float, inclination: float, ballistic_coefficient: float, density: float
+) -> float:
+    """
+    Gets the drag acceleration, `rho * F * v ** 2 / (2 * B)`, of a circular
+    orbit at a density.
+    """
     radius = EARTH_MEAN_RADIUS + altitude
     speed = math.sqrt(EARTH_MU / radius)
     factor = float(
         _get_rotation_factor(np.array([radius]), np.array([speed]), inclination)[0]
     )
-    acceleration = mean_density * factor * speed**2 / (2 * ballistic_coefficient)
-    return acceleration * duration * YEAR_S
+    return density * factor * speed**2 / (2 * ballistic_coefficient)
 
 
 def _get_peak_activity(
@@ -418,7 +442,7 @@ def _get_peak_activity(
         raise ValueError("the drag under a solar cycle requires a start")
     offset = get_years_between(activity.minimum, start)
     # the first maximum (half a period after a minimum) at or after the start
-    peak = activity.period * (math.floor(offset / activity.period - 0.5) + 1.5)
+    peak = activity.period * (math.ceil(offset / activity.period - 0.5) + 0.5)
     if peak - offset <= duration:
         return 1.0
     return max(
@@ -463,20 +487,10 @@ def compute_drag_acceleration(
             coefficient is not positive, the duration is negative, or a solar
             cycle has no start.
     """
-    if ballistic_coefficient <= 0:
-        raise ValueError("the ballistic coefficient must be positive")
-    if duration < 0:
-        raise ValueError("the duration must not be negative")
-    if altitude < MIN_DENSITY_ALTITUDE:
-        raise ValueError("the altitude must be at least 100 km above the mean radius")
+    _check_drag_arguments(altitude, ballistic_coefficient, duration)
     if altitude > MAX_DENSITY_ALTITUDE:
         return 0.0
     density = float(
         interpolate_density(altitude, _get_peak_activity(activity, start, duration))
     )
-    radius = EARTH_MEAN_RADIUS + altitude
-    speed = math.sqrt(EARTH_MU / radius)
-    factor = float(
-        _get_rotation_factor(np.array([radius]), np.array([speed]), inclination)[0]
-    )
-    return density * factor * speed**2 / (2 * ballistic_coefficient)
+    return _get_drag_acceleration(altitude, inclination, ballistic_coefficient, density)

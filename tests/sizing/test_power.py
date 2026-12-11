@@ -132,43 +132,48 @@ class TestSizePowerSystem(unittest.TestCase):
         """
         Tests the areas and masses of the arrays and battery.
         """
-        period = 5400.0
-        sized = size_power_system(POWER_SYSTEM, 1000, period, 5, eclipse_fraction=0.4)
+        orbit = CircularOrbit(altitude=500e3, inclination=51.6, epoch=EPOCH)
+        period = orbit.get_orbit_period().total_seconds()
+        system = POWER_SYSTEM.model_copy(update={"eclipse_fraction": 0.4})
+        sized = size_power_system(system, 1000, orbit, 5)
         array_power = POWER_SYSTEM.get_array_power(1000, 0.4)
         self.assertAlmostEqual(sized.array_area, array_power / (SOLAR_IRRADIANCE * 0.3))
         self.assertAlmostEqual(sized.array_mass, array_power / 60)
-        self.assertAlmostEqual(sized.battery_capacity, 1000 * 0.4 * 1.5 / 0.9)
+        self.assertAlmostEqual(sized.battery_capacity, 1000 * 0.4 * period / 3600 / 0.9)
         self.assertAlmostEqual(sized.battery_mass, sized.battery_capacity / 125)
         self.assertAlmostEqual(sized.mass, sized.array_mass + sized.battery_mass)
         self.assertEqual(sized.load, 1000)
         # fixed arrays and their degradation need more area, as does a
         # shallower discharge more capacity
-        fixed = POWER_SYSTEM.model_copy(
+        fixed = system.model_copy(
             update={
                 "orientation_factor": FLOW_ALIGNED_ORIENTATION,
                 "degradation": 0.02,
                 "depth_of_discharge": 0.5,
             }
         )
-        other = size_power_system(fixed, 1000, period, 5, eclipse_fraction=0.4)
+        other = size_power_system(fixed, 1000, orbit, 5)
         self.assertAlmostEqual(
             other.array_area / sized.array_area,
             1 / (FLOW_ALIGNED_ORIENTATION * 0.98**5),
         )
         self.assertAlmostEqual(other.battery_capacity / sized.battery_capacity, 2)
-        # the power system's own fraction of the orbit in eclipse
-        own = POWER_SYSTEM.model_copy(update={"eclipse_fraction": 0.4})
-        self.assertEqual(size_power_system(own, 1000, period, 5), sized)
+        # without its own fraction, the longest eclipse of the life
+        longest = compute_longest_eclipse_fraction(orbit, 5)
+        self.assertEqual(POWER_SYSTEM.get_eclipse_fraction(orbit, 5), longest)
+        self.assertEqual(system.get_eclipse_fraction(orbit, 5), 0.4)
+        self.assertEqual(
+            size_power_system(POWER_SYSTEM, 1000, orbit, 5).eclipse_fraction, longest
+        )
 
     def test_errors(self):
         """
-        Tests that a power system needs a fraction of the orbit in eclipse
-        and a load that is not negative, and positive values.
+        Tests that a power system needs a load that is not negative, and
+        positive values.
         """
+        orbit = CircularOrbit(altitude=500e3, inclination=51.6, epoch=EPOCH)
         with self.assertRaises(ValueError):
-            size_power_system(POWER_SYSTEM, 1000, 5400, 5)
-        with self.assertRaises(ValueError):
-            size_power_system(POWER_SYSTEM, -1, 5400, 5, eclipse_fraction=0.4)
+            size_power_system(POWER_SYSTEM, -1, orbit, 5)
         with self.assertRaises(ValidationError):
             PowerSystem(efficiency=1.2, specific_power=60, specific_energy=125)
         with self.assertRaises(ValidationError):

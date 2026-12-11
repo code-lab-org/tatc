@@ -366,9 +366,8 @@ class TestElectricPropulsion(unittest.TestCase):
         self.assertAlmostEqual(sized.resources.power, 150 + sized.propulsion_power)
         eclipse = compute_longest_eclipse_fraction(satellite.orbit, 5)
         self.assertEqual(system.eclipse_fraction, eclipse)
-        period = satellite.orbit.get_orbit_period().total_seconds()
         expected = size_power_system(
-            POWER_SYSTEM, sized.resources.power, period, 5, eclipse_fraction=eclipse
+            POWER_SYSTEM, sized.resources.power, satellite.orbit, 5
         )
         for name, value in expected.model_dump().items():
             self.assertAlmostEqual(getattr(system, name) / value, 1, msg=name)
@@ -426,6 +425,17 @@ class TestElectricPropulsion(unittest.TestCase):
             sized.propellant_mass,
             size_spacecraft(get_satellite(400e3), SIZING).propellant_mass,
         )
+        # whose disposal changes with the dry mass
+        disposed = size_spacecraft(get_satellite(700e3), sizing)
+        self.assertGreater(disposed.budget.disposal, 0)
+        self.assertAlmostEqual(
+            disposed.resources.dry_mass, 160 + 0.2 * disposed.propellant_mass, places=6
+        )
+        budget = compute_delta_v_budget(
+            get_satellite(700e3).orbit, disposed.ballistic_coefficient, 5
+        )
+        self.assertEqual(disposed.budget.disposal, budget.disposal)
+        self.assertAlmostEqual(disposed.budget.drag, budget.drag)
         # a given dry mass holds them
         resources = SpacecraftResources(dry_mass=160)
         given = size_spacecraft(get_satellite(400e3, resources), sizing)

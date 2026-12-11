@@ -33,7 +33,7 @@ Power Systems
 .. autofunction:: tatc.sizing.size_power_system
 
 .. autopydantic_model:: tatc.sizing.PowerSystem
-   :members: get_array_power, get_area_per_power
+   :members: get_eclipse_fraction, get_array_power, get_area_per_power
 
 .. autopydantic_model:: tatc.sizing.SizedPowerSystem
    :members: mass

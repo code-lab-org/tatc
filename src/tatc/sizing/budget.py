@@ -163,20 +163,37 @@ def compute_budget_propellant_mass(
         raise ValueError("the dry mass must not be negative")
     if specific_impulse <= 0:
         raise ValueError("the specific impulse must be positive")
+    if dry_mass == 0:
+        return 0.0
+    maneuvers, drag, growth = _split_budget(budget, specific_impulse)
+    return dry_mass * (maneuvers + drag * growth)
+
+
+def _split_budget(
+    budget: DeltaVBudget, specific_impulse: float
+) -> tuple[float, float, float]:
+    """
+    Splits the propellant of a budget (see `compute_budget_propellant_mass`)
+    into `dry_mass * (maneuvers + drag * growth)`: the propellant per dry
+    mass of its maneuvers by the rocket equation (infinite if no finite mass
+    gives them), of holding its orbit against drag (an impulse, the same at
+    any dry mass of the budget's ballistic coefficient), and the growth of
+    the latter by the maneuvers at the start of the life.
+    """
+    exhaust = specific_impulse * STANDARD_GRAVITY
     base = budget.raising + budget.drag + budget.disposal + budget.other
     scale = 1 + budget.margin / base if base > 0 else 1.0
     start = scale * (budget.raising + budget.other) + (
         budget.margin if base == 0 else 0
     )
-    # backward from the dry mass at the end of the life
-    mass = dry_mass + compute_propellant_mass(
-        dry_mass, scale * budget.disposal, specific_impulse
+    exponent = (start + scale * budget.disposal) / exhaust
+    if exponent > _MAX_EXPONENT:
+        return math.inf, 0.0, 1.0
+    return (
+        math.expm1(exponent),
+        scale * budget.drag / exhaust,
+        math.exp(start / exhaust),
     )
-    mass += dry_mass * scale * budget.drag / (specific_impulse * STANDARD_GRAVITY)
-    if not math.isfinite(mass):
-        return math.inf
-    mass += compute_propellant_mass(mass, start, specific_impulse)
-    return mass - dry_mass
 
 
 def compute_transfer_delta_v(
