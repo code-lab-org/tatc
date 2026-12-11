@@ -24,8 +24,8 @@ from .budget import (
     MAX_ECCENTRICITY,
     DeltaVBudget,
     DisposalRule,
+    compute_budget_propellant_mass,
     compute_delta_v_budget,
-    compute_propellant_mass,
 )
 
 LIFETIME_HORIZON = 200.0
@@ -257,9 +257,10 @@ def size_spacecraft(
     impulse. With a specific impulse, its velocity budget (see
     `compute_delta_v_budget`, holding its orbit against drag for its life,
     with the ballistic coefficient at its dry mass) needs propellant (see
-    `compute_propellant_mass`), which a given launch mass must hold (as it
-    must hold the dry mass), and its launch mass is otherwise its dry mass
-    and propellant. Without one, its
+    `compute_budget_propellant_mass`: the impulse of drag over the exhaust
+    velocity, and the other velocities by the rocket equation), which a
+    given launch mass must hold (as it must hold the dry mass), and its
+    launch mass is otherwise its dry mass and propellant. Without one, its
     orbit decays freely: its lifetime must exceed its life, and outlast it
     by no more than its disposal rule's limit (a controlled reentry is not
     possible).
@@ -283,8 +284,8 @@ def size_spacecraft(
             area (or ballistic coefficient).
         OrbitError: If sizing does not model its orbit: a perigee below
             100 km, or, with propulsion, an eccentricity above 0.01 or a
-            velocity budget that no finite mass of propellant gives (as of
-            drag low in the thermosphere over a long life).
+            velocity of raising, disposal, or other maneuvers that no finite
+            mass of propellant gives.
     """
     sizing = SpacecraftSizing() if sizing is None else sizing
     given = (
@@ -388,7 +389,7 @@ def size_spacecraft(
             other=sizing.other_delta_v,
             margin=sizing.margin,
         )
-        propellant = compute_propellant_mass(dry_mass, budget.total, specific_impulse)
+        propellant = compute_budget_propellant_mass(dry_mass, budget, specific_impulse)
         if not math.isfinite(propellant):
             raise OrbitError(
                 f"the velocity budget ({budget.total:.4g} m/s) needs more "

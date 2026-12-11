@@ -125,6 +125,60 @@ def compute_propellant_mass(
     return dry_mass * math.expm1(ratio)
 
 
+def compute_budget_propellant_mass(
+    dry_mass: float, budget: DeltaVBudget, specific_impulse: float
+) -> float:
+    """
+    Computes the mass of propellant of a velocity budget whose velocity of
+    holding the orbit against drag is that of the ballistic coefficient at
+    the dry mass (as `compute_delta_v_budget` gives it to `size_spacecraft`).
+    Holding an orbit against drag takes an impulse, the drag force over the
+    life (the dry mass times the drag's velocity), whose propellant is the
+    impulse over the exhaust velocity whatever the spacecraft's mass (eq. 9
+    of Crisp et al., 2021, https://doi.org/10.1016/j.actaastro.2021.07.004).
+    The other velocities take propellant by the rocket equation (see
+    `compute_propellant_mass`) in the order of a life: disposal at its end,
+    from the dry mass, and raising and other maneuvers at its start, with the
+    propellant of drag and disposal aboard (conservatively, for maneuvers
+    during the life). The margin scales each part (and is a maneuver at the
+    start of a budget of no other velocity). The rocket equation of the
+    budget's total velocity would overstate the propellant of drag by
+    `(exp(x) - 1) / x` for propellant `x` times the dry mass.
+
+    Args:
+        dry_mass (float): The dry mass (kg).
+        budget (DeltaVBudget): The velocity budget.
+        specific_impulse (float): The specific impulse (seconds).
+
+    Returns:
+        float: The mass of propellant (kg), infinite for a velocity of
+            raising, disposal, or other maneuvers so large (relative to the
+            exhaust velocity) that no finite mass gives it.
+
+    Raises:
+        ValueError: If the dry mass is negative or the specific impulse is
+            not positive.
+    """
+    if dry_mass < 0:
+        raise ValueError("the dry mass must not be negative")
+    if specific_impulse <= 0:
+        raise ValueError("the specific impulse must be positive")
+    base = budget.raising + budget.drag + budget.disposal + budget.other
+    scale = 1 + budget.margin / base if base > 0 else 1.0
+    start = scale * (budget.raising + budget.other) + (
+        budget.margin if base == 0 else 0
+    )
+    # backward from the dry mass at the end of the life
+    mass = dry_mass + compute_propellant_mass(
+        dry_mass, scale * budget.disposal, specific_impulse
+    )
+    mass += dry_mass * scale * budget.drag / (specific_impulse * STANDARD_GRAVITY)
+    if not math.isfinite(mass):
+        return math.inf
+    mass += compute_propellant_mass(mass, start, specific_impulse)
+    return mass - dry_mass
+
+
 def compute_transfer_delta_v(
     altitude: float, other_altitude: float, inclination_change: float = 0.0
 ) -> float:

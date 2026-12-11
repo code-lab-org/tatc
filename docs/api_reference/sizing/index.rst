@@ -44,3 +44,5 @@ Propellant
 ----------
 
 .. autofunction:: tatc.sizing.compute_propellant_mass
+
+.. autofunction:: tatc.sizing.compute_budget_propellant_mass

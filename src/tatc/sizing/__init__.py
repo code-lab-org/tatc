@@ -9,6 +9,7 @@ budgets, and the mass and power of spacecraft sized from their payloads.
 from .budget import (
     DeltaVBudget,
     DisposalRule,
+    compute_budget_propellant_mass,
     compute_delta_v_budget,
     compute_disposal_delta_v,
     compute_propellant_mass,
@@ -25,6 +26,7 @@ from .spacecraft import (
 __all__ = [
     "DeltaVBudget",
     "DisposalRule",
+    "compute_budget_propellant_mass",
     "compute_delta_v_budget",
     "compute_disposal_delta_v",
     "compute_propellant_mass",

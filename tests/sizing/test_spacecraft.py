@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from pydantic import ValidationError
 
-from tatc.constants import EARTH_MEAN_RADIUS
+from tatc.constants import EARTH_MEAN_RADIUS, STANDARD_GRAVITY
 from tatc.schemas import (
     CircularOrbit,
     Instrument,
@@ -23,8 +23,8 @@ from tatc.sizing import (
     DisposalRule,
     OrbitError,
     SpacecraftSizing,
+    compute_budget_propellant_mass,
     compute_delta_v_budget,
-    compute_propellant_mass,
     size_spacecraft,
 )
 from tatc.utils import compute_orbit_lifetime
@@ -73,7 +73,7 @@ class TestSizeSpacecraft(unittest.TestCase):
         budget = compute_delta_v_budget(satellite.orbit, 160 / 2.2, 5)
         self.assertEqual(sized.budget, budget)
         self.assertAlmostEqual(
-            sized.propellant_mass, compute_propellant_mass(160, budget.total, 220)
+            sized.propellant_mass, compute_budget_propellant_mass(160, budget, 220)
         )
         self.assertAlmostEqual(sized.resources.launch_mass, 160 + sized.propellant_mass)
         self.assertEqual(sized.resources.design_life, 5)
@@ -237,10 +237,16 @@ class TestSizeSpacecraft(unittest.TestCase):
         self.assertGreater(size_spacecraft(eccentric, drifting).lifetime, 5)
         with self.assertRaises(OrbitError):
             size_spacecraft(get_satellite(90e3), SIZING)
-        # drag low in the thermosphere over a long life needs a velocity
-        # that no finite mass of propellant gives
+        # drag low in the thermosphere takes a finite impulse, but other
+        # maneuvers far beyond the exhaust velocity no finite mass
+        low = size_spacecraft(get_satellite(110e3), SIZING)
+        self.assertAlmostEqual(
+            low.propellant_mass, 160 * low.budget.total / (220 * STANDARD_GRAVITY)
+        )
         with self.assertRaisesRegex(OrbitError, "finite mass"):
-            size_spacecraft(get_satellite(110e3), SIZING)
+            size_spacecraft(
+                get_satellite(500e3), SIZING.model_copy(update={"other_delta_v": 2e6})
+            )
 
     def test_disposal_violation_beyond_horizon(self):
         """
