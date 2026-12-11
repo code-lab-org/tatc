@@ -19,6 +19,11 @@ left out by color). The output gives, for each figure, band and year, the mean
 and median of the column values over the middle 80% of that year (away from
 the steps at the year's ends), in long format.
 
+It also reads the mission bars above each plot (`nesdis2025_flyout.csv`): each
+mission's first and last year, the end of its nominal (dark) part before an
+estimated extension (hatched), and the years of the steps of COSMIC-2's
+degradation line.
+
 Usage:
     python digitize_figures.py NESDIS-RPT-8010-1-...-FINAL.pdf [output.csv]
 
@@ -48,6 +53,19 @@ BANDS = ["global", "tropics", "mid-latitudes", "polar"]
 INNER = 0.8
 # least share of those columns in which a curve must be visible to be read
 MIN_COLUMNS = 0.2
+# the labels of the mission bars, from the top (COSMIC-2's is an outline, below them)
+BAR_NAMES = [
+    "Other",
+    "PAZ",
+    "Metop-SG B",
+    "Metop-SG A",
+    "Sentinel-6B",
+    "Sentinel-6A",
+    "Metop-C",
+    "Metop-B",
+]
+# the bar below COSMIC-2's in Figures 2 to 4
+ADDITION = "Commercial and/or Addition"
 
 
 def read_figures(pdf: Path) -> list[Image.Image]:
@@ -191,18 +209,100 @@ def digitize(image: Image.Image, figure: int) -> tuple[list[dict], dict]:
     return out, calibration
 
 
-def main(pdf: str, output: str | None = None) -> None:
-    output = Path(output or Path(__file__).with_name("nesdis2025_figures.csv"))
-    rows = []
-    for figure, image in zip(FIGURES, read_figures(Path(pdf))):
-        digitized, calibration = digitize(image, figure)
-        print(calibration)
-        rows.extend(digitized)
+def read_flyout(image: Image.Image, figure: int) -> list[dict]:
+    """The mission bars above the plot: each bar's first and last year, and
+    the end of its dark (nominal) part before a hatched extension; and the
+    years of the steps of COSMIC-2's degradation line, one a satellite lost.
+    The bars are found by their fill (dark blue, orange, or hatched gray) and
+    named in order from the top, as the figure labels them."""
+    pixels = np.asarray(image).astype(int)
+    height = pixels.shape[0]
+    years_x = find_year_columns(pixels, height // 2, height - 100)
+
+    def to_year(x):
+        return float(np.interp(x, years_x, YEARS))
+
+    r, g, b = pixels[..., 0], pixels[..., 1], pixels[..., 2]
+    navy = (b > 90) & (r < 50) & (g < 50)
+    orange = (r > 180) & (g > 80) & (g < 150) & (b < 80)
+    hatched = (np.ptp(pixels, axis=2) < 15) & (r > 60) & (r < 200)
+    # the gridlines are gray too: their columns are left out
+    off_grid = np.abs(np.arange(pixels.shape[1])[:, None] - years_x[None]).min(1) > 4
+    fill = (navy | orange | hatched) & off_grid
+    top = int(0.45 * height)  # the bars lie above the plot
+    # below the year labels at the top
+    rows = 60 + np.where(fill[60:top].sum(axis=1) > 150)[0]
+    bars = [run for run in _runs(rows, gap=2) if len(run) >= 30]
+    names = BAR_NAMES + ([] if figure == 1 else [ADDITION])
+    if len(bars) != len(names):
+        raise ValueError(
+            f"found {len(bars)} bars in Figure {figure}, expected {len(names)}"
+        )
+
+    def whole(year):
+        if abs(year - round(year)) > 0.15:
+            raise ValueError(f"a bar's edge at {year:.2f} is not at a year")
+        return round(year)
+
+    out = []
+    for name, run in zip(names, bars):
+        band = slice(int(run.mean()) - 8, int(run.mean()) + 8)
+        columns = np.where(fill[band].mean(axis=0) > 0.3)[0]
+        dark = np.where(navy[band].mean(axis=0) > 0.3)[0]
+        nominal = dark.max() if len(dark) else columns.max()
+        out.append(
+            {
+                "figure": figure,
+                "mission": name,
+                "start": whole(to_year(columns.min())),
+                "nominal_end": whole(to_year(nominal)),
+                "end": whole(to_year(columns.max())),
+                "losses": "",
+            }
+        )
+    # COSMIC-2's degradation line (dark red) lies below the last named bar
+    below = slice(bars[len(BAR_NAMES) - 1][-1] + 5, bars[len(BAR_NAMES) - 1][-1] + 130)
+    line = (r > 90) & (r < 190) & (g < 90) & (b < 120) & (r - b > 20)
+    middle = np.array(
+        [np.median(np.where(c)[0]) if c.any() else np.nan for c in line[below].T]
+    )
+    steps = [
+        x
+        for x in range(1, len(middle))
+        if np.isfinite(middle[x - 1] + middle[x]) and abs(middle[x] - middle[x - 1]) > 2
+    ]
+    losses = sorted({whole(to_year(x)) for x in steps})
+    out.append(
+        {
+            "figure": figure,
+            "mission": "COSMIC-2",
+            "start": YEARS[0],
+            "nominal_end": YEARS[-1],
+            "end": YEARS[-1],
+            "losses": ";".join(str(year) for year in losses),
+        }
+    )
+    return out
+
+
+def _write(rows: list[dict], output: Path) -> None:
     with open(output, "w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
     print(f"wrote {len(rows)} rows to {output}")
+
+
+def main(pdf: str, output: str | None = None) -> None:
+    output = Path(output or Path(__file__).with_name("nesdis2025_figures.csv"))
+    rows, flyout = [], []
+    for figure, image in zip(FIGURES, read_figures(Path(pdf))):
+        digitized, calibration = digitize(image, figure)
+        print(calibration)
+        rows.extend(digitized)
+        flyout.extend(read_flyout(image, figure))
+    _write(rows, output)
+    _write(flyout, output.with_name("nesdis2025_flyout.csv"))
 
 
 if __name__ == "__main__":
