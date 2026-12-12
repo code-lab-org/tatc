@@ -322,7 +322,7 @@ def _cover_program(
     return program
 
 
-def _select_gap(  # pylint: disable=too-many-locals
+def _select_gap(  # pylint: disable=too-many-locals,too-many-branches
     candidates: _Candidates,
     limits: tuple[int | None, int | None],
     *,
@@ -360,6 +360,9 @@ def _select_gap(  # pylint: disable=too-many-locals
 
     timed_out = False
     while not timed_out and (best is None or upper - lower > tolerance):
+        left = remaining()
+        if best is not None and left is not None and left <= 0:
+            break  # (at the time limit, between the solves of gaps)
         gap = upper if best is None else (upper + lower) / 2
         covers = _covers(candidates, gap)
         chosen = None
@@ -441,12 +444,17 @@ def _select_program(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     """
     frame = candidates.frame
     count, contacts = len(candidates.names), len(frame)
+    # the providers of the stations (one, of stations without providers, as
+    # `price_ground_services` groups them), whose integration is a cost
+    provider_of = candidates.provider_of
+    if provider_of is None:
+        provider_of = np.zeros(count, dtype=int)
     with_providers = max_providers is not None or (
-        candidates.providers is not None
-        and table is not None
-        and bool(table["integration"].any())
+        table is not None and bool(table["integration"].any())
     )
-    groups = len(candidates.providers) if with_providers else 0
+    groups = 0
+    if with_providers:
+        groups = 1 if candidates.providers is None else len(candidates.providers)
     pairs = pd.MultiIndex.from_arrays(
         [frame["satellite"].to_numpy(), candidates.station]
     )
@@ -455,7 +463,7 @@ def _select_program(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     xs, cs, vs = groups, groups + count, groups + count + contacts
     program = _Program(vs + len(unique_pairs))
     if with_providers:
-        for index, provider in enumerate(candidates.provider_of):
+        for index, provider in enumerate(provider_of):
             program.add([xs + index, provider], [1, -1], upper=0)
         if max_providers is not None:
             program.add(np.arange(groups), upper=max_providers)
@@ -497,7 +505,7 @@ def _select_program(  # pylint: disable=too-many-arguments,too-many-locals,too-m
         )
         if with_providers:
             cost[:groups] = (
-                table.groupby(candidates.provider_of)["integration"]
+                table.groupby(provider_of)["integration"]
                 .max()
                 .reindex(range(groups), fill_value=0.0)
                 .to_numpy()
@@ -514,7 +522,6 @@ def _select_program(  # pylint: disable=too-many-arguments,too-many-locals,too-m
         scale = max_cost_per_month if max_cost_per_month > 0 else 1.0
         program.add(np.r_[xs:cs, cs:vs], row / scale, upper=max_cost_per_month / scale)
     if min_value_per_day is not None and min_value_per_day > 0:
-        provider_of = candidates.provider_of
         # the starts of the windows of a day, hourly, and the last day's
         last = candidates.duration - 86400
         moments = np.append(np.arange(0.0, last, 3600.0), last)
@@ -553,7 +560,7 @@ def _select_program(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     x[xs + used] = True
     if with_providers:
         x[:groups] = False
-        x[np.unique(candidates.provider_of[used])] = True
+        x[np.unique(provider_of[used])] = True
     if licensed:
         x[vs:] = False
         x[vs + np.unique(pair_of[scheduled])] = True
@@ -578,6 +585,10 @@ def _check_options(objective: str, options: Mapping[str, Any]) -> None:
         objective == "cost" or options["max_cost_per_month"] is not None
     ):
         raise ValueError("the cost and the cap of monthly costs need prices")
+    if objective == "cost" and not (options["min_value_per_day"] or 0) > 0:
+        raise ValueError(
+            "the least cost needs a daily value (without one, no stations cost least)"
+        )
     unfit = ["antennas", "prices", "max_cost_per_month", "min_value_per_day"]
     if objective == "gap" and any(options[name] is not None for name in unfit):
         raise ValueError(
@@ -604,6 +615,10 @@ def _check_options(objective: str, options: Mapping[str, Any]) -> None:
         raise ValueError("the antennas of a station must be a non-negative integer")
     if options["time_limit"] is not None and options["time_limit"] <= 0:
         raise ValueError("the time limit must be positive")
+    if options["gap_tolerance"] <= timedelta(0):
+        raise ValueError("the tolerance of the gap must be positive")
+    if options["years"] < 0:
+        raise ValueError("the years of the costs must not be negative")
 
 
 def select_ground_stations(  # pylint: disable=too-many-arguments,too-many-locals
@@ -646,7 +661,8 @@ def select_ground_stations(  # pylint: disable=too-many-arguments,too-many-local
     * `"cost"`: the least cost of the services (see `GroundServicePrices`:
       providers' integration, and stations' setup, licenses, monthly fees,
       and contacts over `years`), as Eddy et al.'s (Appendix C, with value
-      each day).
+      each day, which it needs). Stations without providers share one
+      integration, as `price_ground_services` prices them.
 
     The programs schedule a satellite's contacts one at a time, each
     station's at most its antennas at a time (if limited), and each contact
@@ -697,16 +713,17 @@ def select_ground_stations(  # pylint: disable=too-many-arguments,too-many-local
         min_value_per_day (float | None): The least value of each
             satellite's contacts in every day of the period (windows of a
             day stepped hourly, and the last day of the period, of the
-            contacts during each), which must last at least a day.
+            contacts during each), which must last at least a day: positive
+            with `"cost"`.
         years (float): The years of the costs (of the fees and contacts,
-            scaled from the period), with those paid once.
+            scaled from the period), with those paid once (not negative).
         time_limit (float | None): The limit of the time to solve
             (seconds), or `None` without limit: the best selection found is
             returned, not optimal.
         mip_gap (float): The relative tolerance of the optimum (of
             `"value"` and `"cost"`).
         gap_tolerance (datetime.timedelta): The tolerance of the least
-            maximum gap.
+            maximum gap (positive).
 
     Returns:
         StationSelection: the stations, their providers, the contacts
@@ -717,8 +734,9 @@ def select_ground_stations(  # pylint: disable=too-many-arguments,too-many-local
         ValueError: if the contacts lack a column, the period is empty (or
             shorter than a day, with daily values), a value is not finite, a
             station's antennas are not a non-negative integer, the time
-            limit is not positive, or the options do not fit the objective
-            (such as `"cost"` without prices).
+            limit or the tolerance of the gap is not positive, the years are
+            negative, or the options do not fit the objective (such as
+            `"cost"` without prices or a daily value).
         RuntimeError: if no stations are found (such as by the time limit,
             or if a satellite has no contacts with `"gap"`).
     """
@@ -734,6 +752,8 @@ def select_ground_stations(  # pylint: disable=too-many-arguments,too-many-local
             "max_cost_per_month": max_cost_per_month,
             "min_value_per_day": min_value_per_day,
             "time_limit": time_limit,
+            "gap_tolerance": gap_tolerance,
+            "years": years,
         },
     )
     candidates = _get_candidates(contacts, start, end, stations)

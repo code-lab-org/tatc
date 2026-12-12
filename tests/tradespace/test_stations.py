@@ -312,14 +312,38 @@ class TestSelectGroundStations(unittest.TestCase):
         self.assertEqual(costs["contacts"].sum(), 2)
         self.assertAlmostEqual(costs["minutes"].sum(), 70)
         priced = select_ground_stations(
+            contacts, START, end, prices=GroundServicePrices(per_minute=1)
+        )
+        self.assertAlmostEqual(priced.costs["minutes"].sum(), 70)
+
+    def test_integration_without_providers(self):
+        """Stations without providers share one integration in the least
+        cost, as they are priced."""
+        end = START + pd.Timedelta(days=2)
+        contacts = pd.DataFrame(
+            {
+                "satellite": "a",
+                "ground_station": ["x", "x", "y", "y", "z", "z"],
+                "start": [START + pd.Timedelta(hours=h) for h in [1, 25] * 3],
+            }
+        )
+        contacts["end"] = contacts["start"] + pd.Timedelta(minutes=10)
+        prices = GroundServicePrices(integration=1000, setup=10, per_minute=1)
+        selection = select_ground_stations(
             contacts,
             START,
             end,
             objective="cost",
-            prices=GroundServicePrices(per_minute=1),
+            prices=prices,
+            min_value_per_day=10,
             years=1,
         )
-        self.assertAlmostEqual(priced.objective, priced.costs["per_year"].sum())
+        costs = selection.costs
+        self.assertEqual(len(selection.stations), 1)
+        self.assertAlmostEqual(costs["integration"].sum(), 1000)
+        self.assertAlmostEqual(
+            selection.objective, costs["once"].sum() + costs["per_year"].sum()
+        )
 
     def test_last_day(self):
         """The daily value holds in the last day of a period that is not a
@@ -372,6 +396,17 @@ class TestSelectGroundStations(unittest.TestCase):
                 select_ground_stations(contacts, START, end, antennas=antennas)
         with self.assertRaises(ValueError):
             select_ground_stations(contacts, START, end, time_limit=0)
+        with self.assertRaises(ValueError):
+            select_ground_stations(
+                contacts, START, end, prices=GroundServicePrices(), objective="cost"
+            )
+        for tolerance in [timedelta(0), timedelta(seconds=-1)]:
+            with self.assertRaises(ValueError):
+                select_ground_stations(
+                    contacts, START, end, objective="gap", gap_tolerance=tolerance
+                )
+        with self.assertRaises(ValueError):
+            select_ground_stations(contacts, START, end, years=-1)
         with self.assertRaises(ValueError):
             select_ground_stations(
                 contacts.assign(data=np.nan), START, end, value="data"

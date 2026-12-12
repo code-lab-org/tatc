@@ -374,14 +374,15 @@ Trade Studies
        (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
    * - Ground station selection (`satellites_from_element_sets`, `collect_downlinks`, `summarize_contacts`,
        `select_ground_stations`, solved with SciPy's HiGHS; the catalog's `commercial_ground_stations`)
-     - Kim, Eddy, Srinivas, and Kochenderfer (2026): Walker-Star constellations with KSAT and Atlas (Table IV), and
-       Capella, ICEYE, and Flock with five providers' 86 stations (Tables VI and VII)
-     - Table IV's six stations give the optimal maximum gap (0.919 vs. 0.9 h); optimal data a year within 1.5 to 4%
-       (5.44, 43.85, and 97.90 vs. 5.23, 43.04, and 96.45 PB, with 10 stations: the paper states neither); every program
-       solved exactly, Flock's data in 4 minutes, and the least maximum gaps of ICEYE and Flock, for which the paper's
-       program did not converge; least maximum gaps with 10 stations of 1.20, 1.44, and 1.20 h, against the paper's
-       "optimal" 1.42 h for Capella (1.40 h with 9 stations, which the paper's data also allows) and heuristic gaps 1.2
-       to 1.9 times the optima
+     - Kim, Eddy, Srinivas, and Kochenderfer (2026): Walker-Star constellations with KSAT and Atlas (Figs. 2 and 4,
+       Table IV), and Capella, ICEYE, and Flock with five providers' 86 stations (Tables VI and VII)
+     - Walker-Star optima equal to Figs. 2 and 4 in 99 of 100 gaps (to 0.01 h) and 89 of 100 data (to 0.1 PB), with
+       eccentricity 0.001; Table IV's six stations are the optimum (0.910 vs. 0.9 h); optimal data a year within 1.5 to
+       4% (5.44, 43.85, and 97.90 vs. 5.23, 43.04, and 96.45 PB, with 10 stations, which the paper does not state);
+       every program solved exactly, Flock's data in under 5 minutes, and the least maximum gaps of ICEYE and Flock,
+       for which the paper's program did not converge; least maximum gaps with 10 stations of 1.20, 1.44, and 1.20 h,
+       against the paper's "optimal" 1.42 h for Capella (1.40 h with 9 stations, which the paper's data also allows)
+       and heuristic gaps 1.2 to 1.9 times the optima
        (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
    * - Provider networks, surrogate windows, and searches of station sets (`select_ground_stations`,
        `GroundServicePrices`, `price_ground_services`, `summarize_contacts`, `schedule_contacts`, `DesignSpace`, `Subset`,
@@ -390,11 +391,12 @@ Trade Studies
        or two providers (Section III), and the length of the surrogate window (Appendix B)
      - The optimum downlinks 93 to 134% more than the average one-provider network (the paper: over 300%); 187 to 222%
        more with the minutes of contacts priced as seconds, as the paper's code does; the paper's cost increases (5 to
-       25%) not reproduced; the cheapest network is one provider's, as cheap as the best one-provider network; contact
-       statistics of 100 satellites steady from 1 to 180 days, but a week's min-max-gap stations give 8% longer gaps in
-       later weeks; genetic searches of a `Subset` with operators of sets find both Walker-Star optima with every seed,
-       Capella's data within 2.8% and its gaps 17 to 23% longer, better than with operators of real variables or a
-       `Repeat` of distinct stations
+       25%) not reproduced, also as its code reports costs (1.2 to 3.2 times); the cheapest network is one provider's,
+       as cheap as the best one-provider network, and downlinks more than the restricted networks only with the code's
+       objective; contact statistics of 100 satellites steady from 1 to 180 days, but a week's min-max-gap stations
+       give 8% longer gaps in later weeks; genetic searches of a `Subset` with operators of sets find the Walker-Star
+       least maximum gap with every seed (its most data with four of five), Capella's data within 2.8% and its gaps 17
+       to 23% longer, better than with operators of real variables or a `Repeat` of distinct stations
        (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
    * - Broadband link budgets with interference and DVB-S2X (`compute_free_space_path_loss`, `compute_antenna_gain`,
        `combine_carrier_ratios`, `get_link_modes("dvb-s2x")`, `compute_mode_rate`, `MultibeamPayload` with
