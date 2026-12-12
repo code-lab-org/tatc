@@ -25,7 +25,12 @@ estimated extension (hatched), and the years of the steps of COSMIC-2's
 degradation line.
 
 Usage:
-    python digitize_figures.py NESDIS-RPT-8010-1-...-FINAL.pdf [output.csv]
+    python digitize_figures.py NESDIS-RPT-8010-1-...-FINAL.pdf [output.csv [flyout.csv]]
+
+Without paths, both tables are written beside this script. With an output path
+alone, the mission bars are written beside it, named after it with a
+`_flyout` suffix (`test.csv` and `test_flyout.csv`), so that the committed
+tables are only replaced when no path is given.
 
 The PDF is at
 https://nesdis.noaa.gov/s3/2025-04/NESDIS-RPT-8010-1-Radio-Occultation-Architecture-Analysis-of-Alternatives-Phase-1-Executive-Summary_4-03-25-FINAL.pdf
@@ -293,8 +298,14 @@ def _write(rows: list[dict], output: Path) -> None:
     print(f"wrote {len(rows)} rows to {output}")
 
 
-def main(pdf: str, output: str | None = None) -> None:
-    output = Path(output or Path(__file__).with_name("nesdis2025_figures.csv"))
+def main(pdf: str, output: str | None = None, flyout_output: str | None = None) -> None:
+    if output is None:
+        output = Path(__file__).with_name("nesdis2025_figures.csv")
+        flyout_output = flyout_output or output.with_name("nesdis2025_flyout.csv")
+    output = Path(output)
+    flyout_output = Path(
+        flyout_output or output.with_name(f"{output.stem}_flyout{output.suffix}")
+    )
     rows, flyout = [], []
     for figure, image in zip(FIGURES, read_figures(Path(pdf))):
         digitized, calibration = digitize(image, figure)
@@ -302,7 +313,7 @@ def main(pdf: str, output: str | None = None) -> None:
         rows.extend(digitized)
         flyout.extend(read_flyout(image, figure))
     _write(rows, output)
-    _write(flyout, output.with_name("nesdis2025_flyout.csv"))
+    _write(flyout, flyout_output)
 
 
 if __name__ == "__main__":

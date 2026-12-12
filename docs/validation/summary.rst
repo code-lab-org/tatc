@@ -439,9 +439,9 @@ Trade Studies
    * - Six-hour refresh of an equal-area grid (`generate_cells_equal_area`, `collect_occultations`)
      - Same study: refresh of 500 km cells with 4,000 commercial profiles a day (Figure 3), and with six satellites
        at 30 deg and two sun-synchronous ones from 2029 (Figure 4)
-     - TAT-C's random draws refresh 4 points more cells than the partners' recorded profiles of 7 July 2024; the
-       baseline alone within 2.7 points globally (polar 7 to 16 points high, on a cylindrical equal-area
-       grid as well); with the eight satellites' count fitted in 2029 (2,173 a day), Figure 4 within 2.7 points
+     - TAT-C's random draws at each satellite's count refresh as many cells as the partners' recorded profiles
+       of 7 July 2024 (within 2 points in every band); the baseline alone within 2.7 points globally (polar 7 to
+       16 points high, on a cylindrical equal-area grid as well, unexplained); with the eight satellites' count fitted in 2029 (2,173 a day), Figure 4 within 2.7 points
        to 2036 except at polar latitudes, and global refresh above 90% from 2029, as published, if the six are in
        different planes; the study's commercial profiles add refresh midway between an evenly spread fleet and
        Spire's 2024 profiles (:doc:`trade_studies/ValidateArchitectureRO`)

@@ -65,7 +65,8 @@ def generate_cells_equal_area(
     cosine of latitude, the cells of a band have equal areas, and those of
     different bands differ only by rounding of their numbers of cells,
     most near the poles (where bands have the fewest), so that the share of
-    cells (such as those that are observed) is a share of area::
+    cells (such as those that are observed) is a share of area, except for
+    cells clipped by a mask (see `mask`)::
 
         cells = generate_cells_equal_area(500e3, mask=box(-180, -85, 180, 85))
 
@@ -94,7 +95,10 @@ def generate_cells_equal_area(
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | None):
             An optional mask to constrain cells using WGS84 (EPSG:4326)
             geodetic coordinates in a Polygon or MultiPolygon: cells are
-            clipped to it, and those outside it are left out.
+            clipped to it, and those outside it are left out. A clipped
+            cell keeps only its part within the mask, so it is smaller than
+            the others, and a share of cells is then a share of area only
+            if the cells are weighted by their areas.
         standard_parallel (float | None): The latitude (degrees) at which the
             cells of a cylindrical equal-area grid are `distance` wide, or
             None for bands of latitude.
