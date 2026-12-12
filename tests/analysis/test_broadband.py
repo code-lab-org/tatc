@@ -157,13 +157,19 @@ class TestInView(unittest.TestCase):
             self.assertEqual(time, 0)
             return np.full(len(elevation), 26.0)
 
-        for attenuation in [fade, 26.0, np.full((1, 2, 1), 26.0)]:
+        for attenuation in [fade, 26.0, [26.0], np.full((1, 2, 1), 26.0)]:
             np.testing.assert_allclose(
                 compute_station_link_rates(
                     positions, [0], [0], transmitter, receiver, 10, attenuation
                 ),
                 [[[faded], [0]]],
             )
+        # two dimensions are ambiguous, and a station's array must fit them
+        for attenuation in [np.full((1, 1), 26.0), [26.0, 26.0]]:
+            with self.assertRaises(ValueError):
+                compute_station_link_rates(
+                    positions, [0], [0], transmitter, receiver, 10, attenuation
+                )
 
 
 def _linear(latitude, longitude, elevation, percentage):
@@ -201,6 +207,10 @@ class TestAttenuation(unittest.TestCase):
         np.testing.assert_allclose(
             samples(np.array([90, 90]), np.array([0, 1]), 1), [1, 3 * 3]
         )
+        # tables of arrays compare and hash by identity
+        self.assertEqual(table, table)
+        self.assertNotEqual(table, table.subset(range(len(table))))
+        self.assertEqual(len({table, table}), 1)
         with self.assertRaises(ValueError):
             table.at_samples([[1, 1]])
         with self.assertWarns(UserWarning):
@@ -319,6 +329,8 @@ class TestSiting(unittest.TestCase):
         selection = select_covering_sites(in_view, 3)
         np.testing.assert_array_equal(selection.order, [0, 1, 2])
         np.testing.assert_allclose(selection.coverage, [0.6, 0.8, 1.0])
+        self.assertNotEqual(selection, select_covering_sites(in_view, 3))
+        self.assertEqual(len({selection}), 1)
         weighted = select_covering_sites(in_view, 2, weights=[0, 0, 0, 1, 5])
         np.testing.assert_array_equal(weighted.order, [2, 1])
         np.testing.assert_allclose(weighted.coverage, [5 / 6, 1.0])

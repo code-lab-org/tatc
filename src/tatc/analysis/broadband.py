@@ -218,8 +218,10 @@ def compute_station_link_rates(
             and the indices of the stations of the visible links, and the
             index of the time, that returns their attenuations (such as an
             `AttenuationTable` at an availability, or at percentages sampled
-            by `sample_exceedances`), or attenuations broadcast to the shape
-            (times, satellites, stations), or `None` for a clear sky.
+            by `sample_exceedances`), or attenuations: one for all links, one
+            a station (of shape (stations,)), or of three dimensions that
+            broadcast to (times, satellites, stations) (such as (times, 1,
+            stations) for each time and station), or `None` for a clear sky.
 
     Returns:
         numpy.typing.NDArray: The rates (bits per second), of shape (times,
@@ -230,7 +232,18 @@ def compute_station_link_rates(
     count = np.size(np.asarray(latitudes))
     rates = np.zeros(positions.shape[:2] + (count,))
     if attenuation is not None and not callable(attenuation):
-        attenuation = np.broadcast_to(np.asarray(attenuation, dtype=float), rates.shape)
+        attenuation = np.asarray(attenuation, dtype=float)
+        # two dimensions are ambiguous: (times, stations) would broadcast as
+        # (satellites, stations)
+        if attenuation.ndim not in (0, 1, 3):
+            raise ValueError(
+                "attenuation must be one value, one a station (stations,), or of "
+                "three dimensions (times, satellites, stations), such as "
+                "attenuation[:, None, :] for each time and station"
+            )
+        if attenuation.ndim == 1 and len(attenuation) not in (1, count):
+            raise ValueError(f"give an attenuation for each of the {count} stations")
+        attenuation = np.broadcast_to(attenuation, rates.shape)
     for t in range(positions.shape[0]):
         elevation, distance = compute_station_geometry(
             positions[t : t + 1], latitudes, longitudes
@@ -372,7 +385,7 @@ def _is_grid(values: npt.NDArray, top: float) -> bool:
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class AttenuationTable:
     """
     Attenuations (dB) of the atmosphere on the paths from ground stations, by
@@ -679,7 +692,7 @@ def sample_exceedances(
     return 100 * ndtr(-latent)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class CoverageSelection:
     """
     The sites (such as of ground stations) chosen to cover positions (see

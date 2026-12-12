@@ -111,6 +111,18 @@ class TestUtility(unittest.TestCase):
         additive = Utility(self.attributes, {"a": 0.4, "b": 0.6}, "multiplicative")
         self.assertEqual(additive.scaling, 0.0)
 
+    def test_scaling_edges(self):
+        """The scaling constant of a weight of 1 (K = -1) and of weights that sum
+        to nearly 1 (K near 0, from either side)."""
+        whole = Utility(self.attributes, {"a": 1.0, "b": 0.5}, "multiplicative")
+        self.assertAlmostEqual(whole.scaling, -1.0, places=9)
+        for weights in ({"a": 0.5, "b": 0.5000001}, {"a": 0.6, "b": 0.3999999}):
+            with self.subTest(weights=weights):
+                k = Utility(self.attributes, weights, "multiplicative").scaling
+                a, b = weights.values()
+                # 1 + K = (1 + a K)(1 + b K): K = (1 - a - b) / (a b)
+                self.assertAlmostEqual(k / ((1 - a - b) / (a * b)), 1.0, places=6)
+
     def test_frame(self):
         """Utilities of the rows of a data frame."""
         u = Utility(self.attributes, {"a": 1, "b": 1})

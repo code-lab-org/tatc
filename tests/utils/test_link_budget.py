@@ -417,6 +417,20 @@ class TestTables(unittest.TestCase):
         np.testing.assert_allclose(
             compute_link_rate(transmitter, given, [1684e3] * n, [40] * n, fades), r
         )
+        # less attenuation than the clear sky's adds no noise, and removes none:
+        # a cold receiver keeps its link (rather than a negative temperature)
+        cold = Receiver(
+            band="Ka", g_over_t=20, system_noise_temperature=80, medium_temperature=275
+        )
+        uplink = Transmitter(
+            band="Ka", frequency=28.5e9, eirp=60, margin=0, modes=modes
+        )
+        dry = compute_link_rate(uplink, cold, [2000e3] * 3, [15] * 3, [0.0, 0.2, 3.0])
+        self.assertTrue(np.all(dry > 0))
+        bare = cold.model_copy(update={"medium_temperature": None})
+        np.testing.assert_array_equal(
+            dry[:2], compute_link_rate(uplink, bare, [2000e3] * 2, [15] * 2, [0.0, 0.2])
+        )
         with self.assertRaises(ValueError):
             Receiver(band="Ku", g_over_t=merit, system_noise_temperature=362.9)
         with self.assertRaises(ValueError):
