@@ -384,13 +384,17 @@ class OccultationReceiver(_Sounder):
         | dict[str, Annotated[float, Field(ge=0, le=1)] | RecordingYield]
     ) = Field(
         default=1,
+        # a mapping of `setting` and `rising` is a `RecordingYield`, not shares
+        # by constellation
+        union_mode="left_to_right",
         description="The share of occultations recorded (see `RecordingYield`): "
         + "one share, the shares of setting and rising occultations, or those of "
         + "each of the `constellations` tracked, by identifier, whose "
         + "transmitters are identified by their names, as catalog spacecraft "
-        + "(see `tatc.catalog.get_transmitters`). An analysis keeps each "
-        + "occultation with its probability (see "
-        + "`tatc.analysis.collect_occultations`). By default (1), every "
+        + "(see `tatc.catalog.get_transmitters`); with shares by constellation, "
+        + "the occultations of transmitters of other constellations are not "
+        + "recorded. An analysis keeps each occultation with its probability "
+        + "(see `tatc.analysis.collect_occultations`). By default (1), every "
         + "occultation is recorded.",
         examples=[0.5, {"gps": {"setting": 0.6, "rising": 0.3}, "glonass": 0.5}],
     )
@@ -417,7 +421,8 @@ class OccultationReceiver(_Sounder):
     def records_all(self) -> bool:
         """
         Gets whether the receiver records every occultation (its recording
-        yield is 1 for every constellation and direction).
+        yield is 1 for every constellation and direction; with a yield by
+        constellation, of the constellations tracked).
 
         Returns:
             bool: True, if it records every occultation.

@@ -67,6 +67,14 @@ class TestReadElementSets(unittest.TestCase):
         self.assertEqual(len(orbit.elements), 2)
         self.assertEqual(read_element_sets(), {})
 
+    def test_byte_order_mark(self):
+        """
+        Test that the first element set of a file with a byte order mark is read.
+        """
+        path = pathlib.Path(self.folder.name) / "bom.tle"
+        path.write_text("\n".join([*FM1_LATE, *FM2]) + "\n", encoding="utf-8-sig")
+        self.assertEqual(list(read_element_sets(path)), [44349, 44351])
+
     def test_bad_files(self):
         """
         Test that a first line without its second line raises.

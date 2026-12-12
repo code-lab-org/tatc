@@ -60,7 +60,8 @@ def read_element_sets(*paths: str | os.PathLike) -> dict[int, list[str]]:
     for path in paths:
         lines = [
             line.rstrip()
-            for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines()
+            # a byte order mark, if any, is not part of the first line
+            for line in pathlib.Path(path).read_text(encoding="utf-8-sig").splitlines()
         ]
         for number, line in enumerate(lines):
             if not (line.startswith("1 ") and len(line) >= 64):

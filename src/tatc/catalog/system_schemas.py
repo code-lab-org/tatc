@@ -26,6 +26,7 @@ import shapely
 from pydantic import Field, TypeAdapter, model_validator
 from shapely.geometry.base import BaseGeometry
 
+from .._warnings import warn
 from ..schemas import (
     AttitudeSchedule,
     GeneralPerturbationsOrbit,
@@ -1051,10 +1052,7 @@ class SatelliteSystem(SystemEntry):
             )
         absent = [s.name for s in defaults if s.norad_id not in element_sets]
         if absent:
-            warnings.warn(
-                f"{self.id}: no element sets of {absent}, which are not built",
-                stacklevel=4,
-            )
+            warn(f"{self.id}: no element sets of {absent}, which are not built")
         return members
 
     @staticmethod

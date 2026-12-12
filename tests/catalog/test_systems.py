@@ -1627,8 +1627,13 @@ class TestBuild(unittest.TestCase):
             "1 40294U 14068A   26131.03024580 -.00000070  00000+0  00000+0 0  9999",
             "2 40294  56.9632  32.3866 0065909  69.3046 291.4283  2.00573942 84460",
         ]
-        with self.assertWarnsRegex(UserWarning, "no element sets"):
+        # the warning names the caller's line, through either function
+        with self.assertWarnsRegex(UserWarning, "no element sets") as caught:
             (transmitter,) = get_transmitters("gps", element_sets={40294: gps})
+        self.assertEqual(caught.filename, __file__)
+        with self.assertWarnsRegex(UserWarning, "no element sets") as caught:
+            get_system("gps").build(element_sets={40294: gps})
+        self.assertEqual(caught.filename, __file__)
         self.assertEqual(transmitter.name, "GPS BIIF-8")
         self.assertEqual(transmitter.orbit, GeneralPerturbationsOrbit.from_tle(gps))
         with self.assertRaisesRegex(ValueError, "not both"):
