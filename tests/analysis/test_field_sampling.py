@@ -15,7 +15,6 @@ from tatc.analysis import compare_sampled_means, sample_field
 from tatc.utils import hash_geometry
 
 xr = pytest.importorskip("xarray")
-pytest.importorskip("scipy")
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
