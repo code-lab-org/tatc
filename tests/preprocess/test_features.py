@@ -14,7 +14,6 @@ from tatc import constants
 from tatc.preprocess import find_features
 
 xr = pytest.importorskip("xarray")
-pytest.importorskip("scipy")
 
 GEOD = Geod(ellps="WGS84")
 RADIUS = constants.EARTH_MEAN_RADIUS

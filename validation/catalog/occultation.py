@@ -335,7 +335,8 @@ def predict_near(sounding, receiver, transmitter, time, is_rising):
 def recorded_shares(predicted: pd.DataFrame, pairs: pd.DataFrame) -> dict:
     """
     Gets the share of the predicted occultations recorded (paired with a recorded
-    one), by constellation and direction.
+    one), by constellation and direction (NaN in a direction without predicted
+    occultations).
     """
     recorded = pd.Series(False, index=predicted.index)
     recorded[pairs.predicted] = True
@@ -344,7 +345,8 @@ def recorded_shares(predicted: pd.DataFrame, pairs: pd.DataFrame) -> dict:
     shares = recorded.groupby([constellations, direction]).mean()
     return {
         constellation: {
-            d: float(shares[(constellation, d)]) for d in ("setting", "rising")
+            d: float(shares.get((constellation, d), np.nan))
+            for d in ("setting", "rising")
         }
         for constellation in sorted(set(constellations))
     }
@@ -586,6 +588,13 @@ def validate_occultations(
         ),
         flush=True,
     )
+    max_yaw = float(np.ceil(folded.max()))
+    if run.fit:
+        # the recording yields are fitted to the occultations predicted with the
+        # sample elevation and maximum yaw fitted with them
+        sounding = sounding.model_copy(
+            update={"sample_elevation": elevation, "max_yaw": max_yaw}
+        )
     # the predicted occultations of every receiver and transmitter over the day
     results = Parallel(n_jobs=N_JOBS)(
         delayed(predict)(
@@ -606,10 +615,14 @@ def validate_occultations(
             json.dumps(
                 {
                     "sample_elevation": elevation,
-                    "max_yaw": float(np.ceil(folded.max())),
+                    "max_yaw": max_yaw,
                     "receivers": receivers,
+                    # None in a direction without predicted occultations
                     "recording_yield": {
-                        constellation: {d: round(v, 2) for d, v in by_direction.items()}
+                        constellation: {
+                            d: None if np.isnan(v) else round(v, 2)
+                            for d, v in by_direction.items()
+                        }
                         for constellation, by_direction in shares.items()
                     },
                 }
@@ -682,20 +695,22 @@ def validate_occultations(
             f"recorded_share_{constellation}_{d}": 100 * value
             for constellation, by_direction in shares.items()
             for d, value in by_direction.items()
+            if not np.isnan(value)
         },
     }
     if sounding.recording_yield is not None:
         # the largest difference (points) of the day's recorded shares from the
-        # entry's recording yields
+        # entry's recording yields, in the directions with predicted occultations
         metrics["recording_yield_error_max"] = float(
             100
             * max(
                 abs(
-                    shares[constellation][d]
+                    value
                     - sounding.recording_yield[constellation].get_share(d == "rising")
                 )
-                for constellation in shares
-                for d in ("setting", "rising")
+                for constellation, by_direction in shares.items()
+                for d, value in by_direction.items()
+                if not np.isnan(value)
             )
         )
     print(json.dumps({CONFIGURATION: metrics}), flush=True)

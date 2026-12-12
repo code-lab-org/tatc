@@ -393,10 +393,9 @@ def compute_drag_delta_v(
     density = interpolate_density(
         altitude, np.array([activity_at(year) for year in years])
     )
-    # the trapezoidal rule
-    mean_density = float(
-        np.sum((density[1:] + density[:-1]) / 2 * np.diff(years)) / duration
-    )
+    from scipy.integrate import trapezoid  # pylint: disable=import-outside-toplevel
+
+    mean_density = float(trapezoid(density, years) / duration)
     radius = EARTH_MEAN_RADIUS + altitude
     speed = math.sqrt(EARTH_MU / radius)
     factor = float(

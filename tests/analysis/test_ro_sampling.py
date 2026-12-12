@@ -676,7 +676,9 @@ class TestCollectOccultations(unittest.TestCase):
     def test_recording_yield_by_constellation(self):
         """
         Test that a recording yield by constellation identifies transmitters as
-        catalog spacecraft, by their names.
+        catalog spacecraft, by their names: the occultations of constellations
+        not tracked are not recorded, and those of transmitters that are not
+        catalog spacecraft are all recorded, with a warning.
         """
         transmitters = [
             satellite.model_copy(update={"name": name})
@@ -698,17 +700,32 @@ class TestCollectOccultations(unittest.TestCase):
             self._keys(gps),
             self._keys(everything[everything.transmitter.str.startswith("GPS")]),
         )
-        with self.assertRaisesRegex(ValueError, "no recording yield of 'glonass'"):
-            collect_occultations(
-                self._with_yield({"gps": 0.5}, ["gps"]),
-                transmitters,
+        # a receiver tracking GPS only records no GLONASS occultations
+        tracked = collect_occultations(
+            self._with_yield({"gps": 1}, ["gps"]), transmitters, self.start, self.end
+        )
+        self.assertEqual(self._keys(tracked), self._keys(gps))
+        # transmitters that are not catalog spacecraft: every occultation
+        with self.assertWarnsRegex(UserWarning, "not catalog spacecraft") as caught:
+            unknown = collect_occultations(
+                self._with_yield({"gps": 0}, ["gps"]),
+                self.transmitters,
                 self.start,
                 self.end,
             )
-        with self.assertRaisesRegex(ValueError, "not a catalog spacecraft"):
+        self.assertEqual(caught.filename, __file__)
+        self.assertEqual(
+            self._keys(unknown),
+            self._keys(
+                collect_occultations(
+                    self.receivers, self.transmitters, self.start, self.end
+                )
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "not a catalog navigation system"):
             collect_occultations(
-                self._with_yield({"gps": 0.5}, ["gps"]),
-                self.transmitters,
+                self._with_yield({"gps": 0.5, "nonesuch": 0.5}, ["gps", "nonesuch"]),
+                transmitters,
                 self.start,
                 self.end,
             )

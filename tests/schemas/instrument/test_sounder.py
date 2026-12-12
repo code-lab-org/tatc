@@ -212,6 +212,18 @@ class TestOccultationReceiver(unittest.TestCase):
         self.assertEqual(
             adapter.validate_python(receiver.model_dump(mode="json")), receiver
         )
+        # a mapping of setting and rising is a yield of each direction, as is
+        # its serialization
+        self.assertEqual(
+            OccultationReceiver(
+                constellations=["gps"], recording_yield={"setting": 0.6, "rising": 0.3}
+            ).recording_yield,
+            RecordingYield(setting=0.6, rising=0.3),
+        )
+        for mode in ("python", "json"):
+            self.assertEqual(
+                adapter.validate_python(directions.model_dump(mode=mode)), directions
+            )
         with self.assertRaises(ValidationError):
             OccultationReceiver(recording_yield=1.5)
         with self.assertRaises(ValidationError):

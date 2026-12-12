@@ -23,6 +23,20 @@ from .archives import get_with_retries
 CDAAC = "https://data.cosmic.ucar.edu/gnss-ro"
 # the constellation of each transmitter code of a file stamp
 CONSTELLATIONS = {"G": "gps", "R": "glonass", "E": "galileo", "C": "beidou"}
+# the columns of a table of profiles (see `read_ionospheric_profiles`)
+COLUMNS = [
+    "receiver",
+    "transmitter",
+    "constellation",
+    "time",
+    "is_rising",
+    "orbit_altitude",
+    "top",
+    "bottom",
+    "latitude",
+    "longitude",
+    "elevation",
+]
 # netCDF4 (HDF5) is not thread-safe: files are read one at a time
 _NETCDF_LOCK = threading.Lock()
 
@@ -97,7 +111,8 @@ def read_ionospheric_profiles(
     """
     Reads the ionospheric profiles (`ionPrf`) of a day of a mission from CDAAC's
     archive of the day (tens of megabytes), once: the table of its profiles is
-    kept in a directory (`cdaac/<folder>/ionPrf_<tag>_<year>_<doy>.csv`), and the
+    kept in a directory (`cdaac/<folder>/ionPrf_<tag>_<year>_<doy>_<elevation>km.csv`,
+    such as `ionPrf_prov1_2026_134_300km.csv`), and the
     archive is not. Each profile has its `receiver` (such as `C2E2`), the
     `transmitter` (such as `G05`) and its `constellation` (such as `gps`), its
     start `time` (to the minute), whether it `is_rising`, the receiver's
@@ -138,7 +153,8 @@ def read_ionospheric_profiles(
                 with netCDF4.Dataset(member.name, memory=content) as dataset:
                     rows.append(_read_ionospheric_profile(dataset, elevation))
         path.parent.mkdir(parents=True, exist_ok=True)
-        pd.DataFrame(rows).to_csv(path, index=False)
+        # the columns are written even of an archive without profiles
+        pd.DataFrame(rows, columns=COLUMNS).to_csv(path, index=False)
     profiles = pd.read_csv(path, parse_dates=["time"])
     start = pd.Timestamp(day, tz="UTC")
     profiles = profiles[
