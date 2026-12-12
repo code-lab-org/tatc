@@ -45,11 +45,13 @@ from .cost import (
     Component,
     CostModel,
     GroundCost,
+    GroundServicePrices,
     LaunchCost,
     OperationsCost,
     SatelliteCost,
     Triangular,
     lease_rate,
+    price_ground_services,
     risk_space,
 )
 from .criteria import Across, Criteria, Requirement
@@ -89,10 +91,12 @@ from .nodes import (
     Integer,
     Real,
     Repeat,
+    Subset,
     Uncertain,
 )
 from .observations import ObservationStudy, Observations, Targets
 from .optimization import Search, optimize_optuna, optimize_pymoo
+from .operators import make_pymoo_operators
 from .processes import (
     GeometricBrownianMotion,
     LogisticGrowth,
@@ -123,6 +127,7 @@ from .scenarios import robustness
 from .screening import Screening, screen
 from .sensitivity import main_effects, sensitivity
 from .space import Design, DesignSpace
+from .stations import StationSelection, select_ground_stations
 from .statistics import (
     Maximum,
     Mean,
@@ -149,6 +154,7 @@ __all__ = [
     "Integer",
     "Real",
     "Repeat",
+    "Subset",
     "Uncertain",
     "build_constellation",
     "configure",
@@ -180,6 +186,7 @@ __all__ = [
     "Observations",
     "OperationsCost",
     "GroundCost",
+    "GroundServicePrices",
     "CostRelationship",
     "OrnsteinUhlenbeck",
     "Paths",
@@ -206,6 +213,9 @@ __all__ = [
     "optimal_path",
     "risk_space",
     "lease_rate",
+    "price_ground_services",
+    "StationSelection",
+    "select_ground_stations",
     "escalate",
     "threshold_stages",
     # criteria and summaries
@@ -250,6 +260,7 @@ __all__ = [
     "Search",
     "attribute_variance",
     "confirm",
+    "make_pymoo_operators",
     "optimize_optuna",
     "optimize_pymoo",
     "refine",

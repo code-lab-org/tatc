@@ -365,6 +365,22 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "commercial_ground_stations": (
+        "nominal",
+        {
+            key: (
+                "nominal",
+                None,
+                [
+                    "horizontal_error_p95",
+                    "reference_matched",
+                    "no comparison with reference data",
+                ],
+            )
+            for key in ("all", "ssc", "viasat", "leaf_space", "leaf_space_planned")
+        },
+        [],
+    ),
     "near_earth_network": (
         "nominal",
         {

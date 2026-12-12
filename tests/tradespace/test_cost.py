@@ -19,6 +19,7 @@ from tatc.tradespace import (
     DesignSpace,
     Economics,
     GroundCost,
+    GroundServicePrices,
     Integer,
     LaunchCost,
     MissionPlan,
@@ -37,6 +38,7 @@ from tatc.tradespace import (
     exceedance,
     lease_rate,
     planes_space,
+    price_ground_services,
     risk_space,
     sso_planes_space,
     summarize,
@@ -593,6 +595,81 @@ class TestGroundCost(unittest.TestCase):
             lease_rate(contacts, start, start)
         with self.assertRaises(ValueError):
             lease_rate(contacts.iloc[:0], start, end)
+
+    def test_services(self):
+        """Ground station services are priced by provider: integration,
+        setup, and licenses once, and monthly fees and contacts each year."""
+        start = pd.Timestamp("2025-01-01", tz="UTC")
+        end = start + pd.Timedelta(days=365.25 / 12)  # (a month)
+        contacts = pd.DataFrame(
+            {
+                "satellite": ["a", "a", "b", "b"],
+                "ground_station": ["x", "y", "x", "z"],
+                "start": start + pd.to_timedelta([0, 60, 120, 180], unit="min"),
+                "end": start + pd.to_timedelta([5, 70, 120.5, 190], unit="min"),
+            }
+        )
+        prices = {
+            "P": GroundServicePrices(
+                integration=100, setup=10, per_month=2, license=3, per_minute=1
+            ),
+            "Q": GroundServicePrices(per_pass=4, minimum_minutes=1),
+            "y": GroundServicePrices(per_pass=7),  # (of a station of P)
+        }
+        stations = {"x": "P", "y": "P", "w": "Q"}  # (z is not leased)
+        costs = price_ground_services(contacts, start, end, stations, prices)
+        self.assertEqual(list(costs.index), ["P", "Q"])
+        p, q = costs.loc["P"], costs.loc["Q"]
+        self.assertEqual((p.stations, p.licensed, p.contacts), (2, 3, 3))
+        self.assertAlmostEqual(p.minutes, 15.5)
+        self.assertEqual(p.integration, 100)  # (once for the provider)
+        self.assertEqual(p.setup, 10)  # (y's own prices have no setup)
+        self.assertEqual(p.licenses, 3 * 2)
+        self.assertEqual(p.fees_per_year, 2 * 12)
+        self.assertAlmostEqual(p.usage_per_year, (5 + 0.5 + 7) * 12)
+        self.assertAlmostEqual(p.once, 116)
+        self.assertAlmostEqual(p.per_year, 24 + 150)
+        # a leased station without contacts pays its fees, not its usage
+        self.assertEqual((q.stations, q.contacts, q.usage_per_year), (1, 0, 0))
+        every = price_ground_services(
+            contacts, start, end, stations, prices, licenses="all"
+        )
+        self.assertEqual(list(every.licensed), [4, 2])
+        self.assertEqual(every.loc["P", "licenses"], 3 * 2)  # (y's license is 0)
+        # one price of every station, without providers
+        single = price_ground_services(
+            contacts, start, end, ["x"], GroundServicePrices(per_minute=1)
+        )
+        self.assertEqual(len(single), 1)
+        self.assertAlmostEqual(single["usage_per_year"].iloc[0], 5.5 * 12)
+        # the ground segment of the services, as satellites operate
+        ground = GroundCost.from_services(costs, 2, per_station=5)
+        self.assertEqual(ground.development, 110)
+        self.assertEqual(ground.per_year, 24)
+        self.assertEqual(ground.license_per_satellite, 3)
+        self.assertAlmostEqual(ground.lease_per_satellite_year, 75)
+        self.assertEqual(ground.per_station, 5)
+        with self.assertRaises(ValueError):
+            GroundCost.from_services(costs, 2, per_year=1)
+        with self.assertRaises(ValueError):
+            GroundCost.from_services(costs, 0)
+        with self.assertRaises(ValueError):
+            price_ground_services(contacts, start, end, ["v"], {"P": prices["P"]})
+        with self.assertRaises(ValueError):
+            price_ground_services(contacts, start, end, stations, prices, licenses="x")
+        with self.assertRaises(ValueError):
+            price_ground_services(contacts, start, start, stations, prices)
+        with self.assertRaises(ValueError):
+            GroundServicePrices(per_pass=-1)
+
+    def test_licenses(self):
+        """Licenses are paid for each satellite launched, at its launch."""
+        model = CostModel(SatelliteCost(), ground=GroundCost(license_per_satellite=2))
+        deployment = self.schedule.plan(self.layout)
+        estimate = model.estimate(deployment)
+        launched = sum(launch.satellites for launch in deployment.simulate().launches)
+        self.assertGreater(launched, 0)
+        self.assertAlmostEqual(estimate.ground, 2 * launched)
 
 
 NEW = Triangular(0.827, 2.274)

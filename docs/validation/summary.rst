@@ -4,7 +4,7 @@ Validation Summary
 
 The validation notebooks compare TAT-C's analyses with data from operational
 missions: recorded orbits, geolocated samples, acquisition catalogs, and
-archives of observations, mostly from 2025 and 2026, and three compare its
+archives of observations, mostly from 2025 and 2026, and four compare its
 trade study capabilities with published studies. This page summarizes
 their headline results by capability, the modeling choices they found to
 matter, and the limits of what TAT-C models. Each result links to the notebook
@@ -372,6 +372,58 @@ Trade Studies
        reconfiguration (684.9 vs. 685.0 $M); with production of 2,400 satellites a year, deploying at capacity leaves 8.7% of
        demand unserved (5.1% at once), and deciding at 60% of capacity 5.2%, for 5% more cost (VoF 40.1% ± 0.1)
        (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
+   * - Ground station selection (`satellites_from_element_sets`, `collect_downlinks`, `summarize_contacts`,
+       `select_ground_stations`, solved with SciPy's HiGHS; the catalog's `commercial_ground_stations`)
+     - Kim, Eddy, Srinivas, and Kochenderfer (2026): Walker-Star constellations with KSAT and Atlas (Table IV), and
+       Capella, ICEYE, and Flock with five providers' 86 stations (Tables VI and VII)
+     - Table IV's six stations give the optimal maximum gap (0.919 vs. 0.9 h); optimal data a year within 1.5 to 4%
+       (5.44, 43.85, and 97.90 vs. 5.23, 43.04, and 96.45 PB, with 10 stations: the paper states neither); every program
+       solved exactly, Flock's data in 4 minutes, and the least maximum gaps of ICEYE and Flock, for which the paper's
+       program did not converge; least maximum gaps with 10 stations of 1.20, 1.44, and 1.20 h, against the paper's
+       "optimal" 1.42 h for Capella (1.40 h with 9 stations, which the paper's data also allows) and heuristic gaps 1.2
+       to 1.9 times the optima
+       (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
+   * - Provider networks, surrogate windows, and searches of station sets (`select_ground_stations`,
+       `GroundServicePrices`, `price_ground_services`, `summarize_contacts`, `schedule_contacts`, `DesignSpace`, `Subset`,
+       `Repeat`, `Study`, `optimize_pymoo`, `make_pymoo_operators`)
+     - Eddy, Ho, and Kochenderfer (2025): random satellites and Table I's costs, optimal networks against those of one
+       or two providers (Section III), and the length of the surrogate window (Appendix B)
+     - The optimum downlinks 93 to 134% more than the average one-provider network (the paper: over 300%); 187 to 222%
+       more with the minutes of contacts priced as seconds, as the paper's code does; the paper's cost increases (5 to
+       25%) not reproduced; the cheapest network is one provider's, as cheap as the best one-provider network; contact
+       statistics of 100 satellites steady from 1 to 180 days, but a week's min-max-gap stations give 8% longer gaps in
+       later weeks; genetic searches of a `Subset` with operators of sets find both Walker-Star optima with every seed,
+       Capella's data within 2.8% and its gaps 17 to 23% longer, better than with operators of real variables or a
+       `Repeat` of distinct stations
+       (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
+   * - Broadband link budgets with interference and DVB-S2X (`compute_free_space_path_loss`, `compute_antenna_gain`,
+       `combine_carrier_ratios`, `get_link_modes("dvb-s2x")`, `compute_mode_rate`, `MultibeamPayload` with
+       `carrier_to_interference`, `compute_satellite_capacity`)
+     - del Portillo, Cameron, and Crawley (2019): gateway uplinks and user downlinks of Telesat, OneWeb, and SpaceX
+       (Tables 5, 6, and 8)
+     - From the published C/N, with the interference combined and each MODCOD identified by its rate, every link
+       reproduced: Eb/(N0+I0) within 0.09 dB, the modes' required Eb/N0 within 0.03 dB; the published C/N does not
+       follow from its EIRP, losses, and G/T (-6.0 to +2.6 dB), and two gateway MODCODs are mislabeled; the published
+       modes are the fastest that close at margins of about 0.6-0.8 dB; peak rates a satellite within 0.5-3.8%;
+       SpaceX's user payload 26.9-33.7 Gb/s with the published interference and fade, 30.6-38.2 Gb/s without
+       (paper's rate: 21.6-27.0; filing: 17-23); Anderson et al.'s Starlink budget combines SpaceX's gateway and user
+       links (:doc:`trade_studies/ValidateThroughputMegaConstellations`)
+   * - Constellation throughput (`compute_earth_fixed_positions`, `count_satellites_in_view`,
+       `compute_satellite_demand`, `select_covering_sites`, `compute_station_link_rates`, `get_grid_links`,
+       `compute_network_throughput`, `AttenuationTable`, `sample_exceedances`)
+     - Same study: satellites in line of sight (Fig. 4), demand from GPWv4 population (eq. 1), ground stations
+       (Fig. 10), and total system throughput over ISLs and gateways (Tables 7 and 9)
+     - Satellites in line of sight reproduced (SpaceX 24 at the equator, 56-57 near 50 deg); Telesat within 6-15%
+       of Table 7, saturating at 40 stations (paper: 42); OneWeb at its ceiling of demand (1.88 vs. 1.56 Tb/s),
+       lowered from 2.43 Tb/s by its fixed beams (on 15 arc-minute cells); SpaceX 46-130% higher (35.7 vs. 23.7 Tb/s
+       at its ceiling of demand), limited by the stations' antennas with ISLs; weather sampled from ITU-Rpy's
+       attenuations (correlated as P.1853's rain) lowers the throughputs by 1% or less (2% with other earth stations'
+       C/ASI fading), and every station at once at its attenuation exceeded 5% or 0.5% of the time by 0-5% and 0-8%
+       with interference held (Telesat 17-32% at 99.5% with 30-40 stations), up to 15% and 25% with C/ASI fading
+       (Telesat 38-49%); the gateways' 7 dB fade margin holds only with all interference fading with them (about
+       1 dB with C/ASI unfaded); coverage at 99% availability (eq. 2) within 1.1 points of a clear sky; the
+       published attenuations are ITU-R's at Boston exceeded 5-8% of the time, not the captions' 0.5-1%
+       (:doc:`trade_studies/ValidateThroughputMegaConstellations`)
 
 Modeling Guidance
 =================
@@ -461,6 +513,28 @@ numerical error in TAT-C:
   footprints over the equator, where a circular orbit is lowest above the
   ellipsoid: designs for the footprints at the mean radius (such as Iridium's)
   leave gaps of seconds there.
+* **Interference-limited links.** Broadband gateway and user links are often
+  limited by interference (C/I of 18 to 21 dB): give it
+  (`Transmitter.carrier_to_interference`,
+  `MultibeamPayload.carrier_to_interference`), or the capacity of a satellite
+  is overstated (by 9% for SpaceX's user payload). Interference that shares
+  the carrier's path (or is under uplink power control) is held under a
+  fade, and such a link's margin understates its fade margin (7 dB beyond
+  the published attenuation for a margin of 1 dB). Interference from other
+  earth stations does not fade with an uplink: give it as
+  `Transmitter.carrier_to_external_interference`, which falls with the
+  attenuation (the margin is then about 1 dB).
+* **Rain fades.** Links are at a clear sky unless an attenuation is given
+  (the `attenuation` of `compute_link_rate` and
+  `compute_station_link_rates`), such as one exceeded a percentage of the time
+  from ITU-R P.618 by ITU-Rpy (`pip install itur`, not a dependency of
+  TAT-C), tabulated at stations by `AttenuationTable`. A ground receiver
+  with a `Receiver.medium_temperature` also takes the atmosphere's noise
+  (0.8 dB more loss for a 363 K terminal at 1.3 dB). Throughputs at every
+  station's attenuation at an availability are pessimistic scenarios, since
+  rain does not fall at every station at once; sample weather instead
+  (`sample_exceedances`) for typical throughputs. Ka-band links at low
+  elevations are the most affected.
 * **Navigation constellations.** Model the operational satellites (those with
   healthy broadcast ephemerides); public TLE groups include others, which make
   DOP 4 to 16% optimistic.
@@ -483,6 +557,14 @@ Not Modeled
   capability phases of a mission are not summarized over the scenarios of an
   uncertain process (only its cash flows), and interference between the beams
   of a communications satellite is not modeled (beyond frequency reuse).
+* Rain and cloud fades (ITU-R P.618) within TAT-C: links are at a clear sky
+  (beyond their losses and margin) unless attenuations computed elsewhere
+  are given. Sampled weather moves every component of the attenuation
+  (gases, clouds, rain, scintillation) with one process, at the time and
+  spatial correlations of rain, rather than synthesizing each as P.1853
+  does.
+  Interference is a given carrier to interference ratio, not computed from
+  beam patterns, and network flows share antennas rather than assigning them.
 * Daily cycles of sampled fields: sampling errors model a stationary field, so
   sun-synchronous sampling of a field with a strong daily cycle has errors up
   to 25% larger than predicted, and a small bias (2 to 3% for IMERG

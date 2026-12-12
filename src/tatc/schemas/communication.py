@@ -155,6 +155,38 @@ class Transmitter(BaseModel):
         description="The margin (dB) that the link must keep above the "
         + "energy per bit to noise density its mode requires.",
     )
+    carrier_to_interference: float | None = Field(
+        None,
+        description="The carrier to interference ratio (dB) of the link, of "
+        + "all interference combined that fades with the carrier or does not "
+        + "change with the atmosphere (such as the link's own "
+        + "cross-polarization and intermodulation, or any interference under "
+        + "uplink power control), in its `interference_bandwidth`, or `None` "
+        + "for none. It is held under any attenuation (rain's depolarization, "
+        + "which lowers the cross-polarization discrimination, is not "
+        + "modeled).",
+        examples=[20],
+    )
+    carrier_to_external_interference: float | None = Field(
+        None,
+        description="The carrier to interference ratio (dB) of the link under "
+        + "a clear sky, of all interference combined that does not share the "
+        + "carrier's path through the atmosphere (such as the carriers of "
+        + "other earth stations into a satellite's receiver: adjacent "
+        + "satellites and channels), in its `interference_bandwidth`, or "
+        + "`None` for none. It falls by the carrier's attenuation beyond the "
+        + "clear-sky loss (see `tatc.utils.compute_link_rate`).",
+        examples=[27],
+    )
+    interference_bandwidth: float | None = Field(
+        None,
+        gt=0,
+        description="The bandwidth (hertz) in which the carrier to "
+        + "interference ratios are given, such as the carrier's (the modem's "
+        + "bandwidth, if not given). It only converts the ratios to densities: "
+        + "the rates follow from the modes or modem.",
+        examples=[500e6],
+    )
     modes: list[LinkMode] = Field(
         [],
         description="The modulations and codes of the link (one for a fixed "
@@ -188,7 +220,28 @@ class Transmitter(BaseModel):
                 )
         if not self.modes and self.modem is None and self.max_data_rate is None:
             raise ValueError("give at least one of modes, modem, or max_data_rate")
+        ratios = (self.carrier_to_interference, self.carrier_to_external_interference)
+        if (
+            any(r is not None for r in ratios)
+            and self.get_interference_bandwidth() is None
+        ):
+            raise ValueError(
+                "the carrier to interference ratios require the "
+                + "interference_bandwidth (or a modem)"
+            )
         return self
+
+    def get_interference_bandwidth(self) -> float | None:
+        """
+        Gets the bandwidth (hertz) in which the carrier to interference ratios
+        are given: its `interference_bandwidth`, or its modem's, if given.
+
+        Returns:
+            float | None: The bandwidth, or `None` if not given.
+        """
+        if self.interference_bandwidth is not None:
+            return self.interference_bandwidth
+        return self.modem.bandwidth if self.modem is not None else None
 
     def get_name(self) -> str:
         """
@@ -238,7 +291,10 @@ class Receiver(BaseModel):
     temperature (G/T), is given directly (`g_over_t`) or as the
     `antenna_diameter` of a parabolic antenna and its
     `system_noise_temperature`. Without either, a link to it is not budgeted
-    (its rate is the transmitter's highest).
+    (its rate is the transmitter's highest). The system noise temperature is
+    that under a clear sky: a ground station's receiver with a
+    `medium_temperature` adds the noise of the atmosphere's attenuation
+    beyond the clear sky (see `tatc.utils.compute_link_rate`).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -267,8 +323,21 @@ class Receiver(BaseModel):
     system_noise_temperature: float | None = Field(
         None,
         gt=0,
-        description="The system noise temperature (kelvins).",
+        description="The system noise temperature (kelvins) under a clear "
+        + "sky: with the `antenna_diameter`, or with the `g_over_t` and a "
+        + "`medium_temperature` (then only for the noise of attenuations).",
         examples=[150],
+    )
+    medium_temperature: float | None = Field(
+        None,
+        gt=0,
+        description="The mean temperature (kelvins) of the atmosphere seen by "
+        + "a ground station's antenna (about 275 K, ITU-R P.618), whose noise "
+        + "an attenuation beyond the clear sky adds to the system noise "
+        + "temperature (see `tatc.utils.compute_sky_noise_temperature`), or "
+        + "`None` to add none (such as for a satellite's receiver, which sees "
+        + "the warm Earth).",
+        examples=[275],
     )
     losses: float = Field(
         0,
@@ -293,18 +362,29 @@ class Receiver(BaseModel):
 
     @model_validator(mode="after")
     def _check_merit(self) -> Receiver:
-        antenna = (
-            self.antenna_diameter is not None,
-            self.system_noise_temperature is not None,
-        )
-        if self.g_over_t is not None and any(antenna):
+        diameter = self.antenna_diameter is not None
+        temperature = self.system_noise_temperature is not None
+        if self.g_over_t is not None and diameter:
             raise ValueError(
                 "give either g_over_t or the antenna and noise temperature, not both"
             )
-        if self.g_over_t is None and any(antenna) and not all(antenna):
+        if (
+            self.g_over_t is not None
+            and temperature
+            and self.medium_temperature is None
+        ):
+            raise ValueError(
+                "give the system_noise_temperature with g_over_t only for the "
+                + "noise of attenuations (with the medium_temperature)"
+            )
+        if self.g_over_t is None and diameter != temperature:
             raise ValueError(
                 "the antenna_diameter requires the system_noise_temperature "
                 + "(and vice versa)"
+            )
+        if self.medium_temperature is not None and not temperature:
+            raise ValueError(
+                "the medium_temperature requires the system_noise_temperature"
             )
         return self
 
@@ -334,8 +414,10 @@ class MultibeamPayload(BaseModel):
     that share the payload's power, whose rate at the edge of coverage
     follows from a link budget to a user terminal (see
     `tatc.analysis.compute_satellite_capacity`). Coarse, for concept
-    studies: interference between beams and the scheduling of users are not
-    modeled (beyond the reuse and the efficiency of framing).
+    studies: interference is a carrier to interference ratio of every link
+    (`carrier_to_interference`, such as from the other beams), not computed
+    from the beams' patterns, and the scheduling of users is not modeled
+    (beyond the reuse and the efficiency of framing).
 
     The gain of each beam is given (`beam_gain`), or that of a parabolic
     antenna (`antenna_diameter`), or that of beams that share a part of the
@@ -425,6 +507,15 @@ class MultibeamPayload(BaseModel):
         ge=0,
         description="The margin (dB) that the links must keep above the energy "
         + "per bit to noise density of their mode.",
+    )
+    carrier_to_interference: float | None = Field(
+        None,
+        description="The carrier to interference ratio (dB) of the links, of "
+        + "all interference combined (such as from the other beams and "
+        + "satellites, cross-polarization, and intermodulation), in a "
+        + "carrier's bandwidth, under the clear sky of the capacity, or "
+        + "`None` for links without interference.",
+        examples=[18],
     )
     modes: list[LinkMode] = Field(
         [],

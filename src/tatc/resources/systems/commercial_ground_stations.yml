@@ -1,0 +1,870 @@
+id: commercial_ground_stations
+name: Commercial Ground Station Services
+aliases: [GSaaS, ground station as a service, Viasat Real-Time Earth, Viasat RTE, Leaf Space]
+system_class: ground_network
+selection: The ground stations of commercial ground station services (ground station as a service, GSaaS) whose providers publish their positions, SSC Space, Viasat Real-Time Earth, and Leaf Space, with the antennas and bands they publish, as candidates of the selection of the stations of a mission (see tatc.tradespace.select_ground_stations).
+operator: SSC Space (Swedish Space Corporation), Viasat, and Leaf Space
+stations:
+  file: commercial_ground_stations.csv
+  as_of: 2026-12-10
+  provenance:
+    kind: nominal
+    source: "The positions as each provider publishes them, in decimal degrees: SSC Space's list of its stations (\"Florida, USA, Lat 26.75, Long -81.05\", https://sscspace.com/services/satellite-ground-stations/our-stations/) and the tables of its stations' pages (Irbene's \"57.56\", where the list has \"56.56\"); Viasat's Real-Time Earth deployments (\"located at 64.79° N, 147.54° W\", https://www.viasat.com/government/space/real-time-earth/); and the markers of Leaf Space's map of its ground station network and deployment plan (\"latitude\":-33.36,\"longitude\":-70.77, https://leaf.space/gs-network-and-deployment-plan/), but Maui's longitude (-156.33, published as 156.33). Heights above sea level from SSC's pages (Clewiston \"5 m\", North Pole \"149 m\", Santiago \"723.4 meters\", South Point \"367M\", Western Australia \"250 meters\"); the others are taken as sea level"
+default_configuration: all
+configurations:
+  all:
+    grade: siting
+    description: Every operational station of the three providers (without Leaf Space's planned stations).
+    members: ["SSC/Clewiston", "SSC/Esrange", "SSC/Inuvik", "SSC/Irbene", "SSC/North Pole", "SSC/Punta Arenas", "SSC/Santiago", "SSC/Siracha", "SSC/South Point", "SSC/Dongara", "Viasat/Accra", "Viasat/Alice Springs", "Viasat/Cordoba", "Viasat/Fairbanks", "Viasat/Guildford", "Viasat/Hokkaido", "Viasat/Pretoria", "Viasat/Pendergrass", "Viasat/Pitea", "Viasat/Ushuaia", "Leaf Space/Montsec", "Leaf Space/Hartbeeshoek", "Leaf Space/Pretoria", "Leaf Space/Santiago", "Leaf Space/Mon Loisir", "Leaf Space/Blondous", "Leaf Space/Punta Arenas", "Leaf Space/Nova Scotia", "Leaf Space/Absheron", "Leaf Space/Nanghetty", "Leaf Space/Peterborough", "Leaf Space/Kandy", "Leaf Space/Awarua", "Leaf Space/Kaspichan", "Leaf Space/Azores", "Leaf Space/Plana", "Leaf Space/Shetland", "Leaf Space/La Paz"]
+    min_elevation_angle: 10
+    provenance:
+      members:
+        kind: nominal
+        source: "The stations of SSC Space's list (without the Stockholm Teleport, of geostationary services), Viasat's Real-Time Earth deployments, and Leaf Space's active markers (https://sscspace.com/services/satellite-ground-stations/our-stations/, https://www.viasat.com/government/space/real-time-earth/, https://leaf.space/gs-network-and-deployment-plan/)"
+      min_elevation_angle: &min_elevation
+        kind: placeholder
+        source: An assumption of the elevation above which a station contacts a satellite (that of Eddy et al., 2025, and Kim et al., 2026), not a published mask of the stations; give the angle of a study when building stations (build(min_elevation_angle=...))
+  ssc:
+    grade: siting
+    description: The stations SSC Space lists as its own, without the Stockholm Teleport (of geostationary services).
+    members: ["SSC/Clewiston", "SSC/Esrange", "SSC/Inuvik", "SSC/Irbene", "SSC/North Pole", "SSC/Punta Arenas", "SSC/Santiago", "SSC/Siracha", "SSC/South Point", "SSC/Dongara"]
+    min_elevation_angle: 10
+    provenance:
+      members:
+        kind: nominal
+        source: "SSC Space, our stations (https://sscspace.com/services/satellite-ground-stations/our-stations/)"
+      min_elevation_angle: *min_elevation
+  viasat:
+    grade: siting
+    description: The deployments of Viasat Real-Time Earth.
+    members: ["Viasat/Accra", "Viasat/Alice Springs", "Viasat/Cordoba", "Viasat/Fairbanks", "Viasat/Guildford", "Viasat/Hokkaido", "Viasat/Pretoria", "Viasat/Pendergrass", "Viasat/Pitea", "Viasat/Ushuaia"]
+    min_elevation_angle: 10
+    provenance:
+      members:
+        kind: nominal
+        source: "Viasat, Real-Time Earth deployments (https://www.viasat.com/government/space/real-time-earth/)"
+      min_elevation_angle: *min_elevation
+  leaf_space:
+    grade: siting
+    description: The active stations of Leaf Space.
+    members: ["Leaf Space/Montsec", "Leaf Space/Hartbeeshoek", "Leaf Space/Pretoria", "Leaf Space/Santiago", "Leaf Space/Mon Loisir", "Leaf Space/Blondous", "Leaf Space/Punta Arenas", "Leaf Space/Nova Scotia", "Leaf Space/Absheron", "Leaf Space/Nanghetty", "Leaf Space/Peterborough", "Leaf Space/Kandy", "Leaf Space/Awarua", "Leaf Space/Kaspichan", "Leaf Space/Azores", "Leaf Space/Plana", "Leaf Space/Shetland", "Leaf Space/La Paz"]
+    min_elevation_angle: 10
+    provenance:
+      members:
+        kind: nominal
+        source: "Leaf Space, the markers of status \"Active\" of its ground station network map (https://leaf.space/gs-network-and-deployment-plan/)"
+      min_elevation_angle: *min_elevation
+  leaf_space_planned:
+    grade: siting
+    description: The active and planned stations of Leaf Space (its deployment plan).
+    members: ["Leaf Space/Montsec", "Leaf Space/Hartbeeshoek", "Leaf Space/Pretoria", "Leaf Space/Santiago", "Leaf Space/Mon Loisir", "Leaf Space/Blondous", "Leaf Space/Punta Arenas", "Leaf Space/Nova Scotia", "Leaf Space/Absheron", "Leaf Space/Nanghetty", "Leaf Space/Peterborough", "Leaf Space/Kandy", "Leaf Space/Awarua", "Leaf Space/Kaspichan", "Leaf Space/Azores", "Leaf Space/Plana", "Leaf Space/Shetland", "Leaf Space/La Paz", "Leaf Space/Utqiagvik", "Leaf Space/Maui", "Leaf Space/Al Ain", "Leaf Space/Longwood", "Leaf Space/Talkeetna"]
+    min_elevation_angle: 10
+    provenance:
+      members:
+        kind: nominal
+        source: "Leaf Space, the markers of status \"Active\" and \"Planned\" of its ground station network map and deployment plan (https://leaf.space/gs-network-and-deployment-plan/)"
+      min_elevation_angle: *min_elevation
+terminals:
+  "SSC/Clewiston":
+    antennas: 1
+    receivers:
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Clewiston Ground Station: \"S-Band uplink and dual X-Band downlink\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/clewiston-station/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "SSC Space, Clewiston Ground Station: \"includes a single antenna\" (https://sscspace.com/services/satellite-ground-stations/our-stations/clewiston-station/)"
+  "SSC/Esrange":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Esrange Ground Station: \"Multiple receive antenna systems in S, X and Ka-band\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/esrange-space-center-station/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Esrange Ground Station: \"Multiple receive antenna systems in S, X and Ka-band\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/esrange-space-center-station/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Esrange Ground Station: \"Multiple receive antenna systems in S, X and Ka-band\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/esrange-space-center-station/)"
+    provenance:
+      antennas:
+        kind: derived
+        source: "SSC Space, Esrange Ground Station: \"multiple independent Telemetry Tracking & Command (TT&C) systems in S-Band with antenna sizes ranging from 7.3 to 13.5m\" (the least number of multiple antennas) (https://sscspace.com/services/satellite-ground-stations/our-stations/esrange-space-center-station/)"
+  "SSC/Inuvik":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Inuvik Ground Station: \"S, X and Ka-band\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/inuvik-station/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Inuvik Ground Station: \"S, X and Ka-band\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/inuvik-station/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Inuvik Ground Station: \"S, X and Ka-band\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/inuvik-station/)"
+    provenance:
+      antennas:
+        kind: derived
+        source: "SSC Space, Inuvik Ground Station: \"currently houses multiple antennas, from 7.3 to 13.5m\" (the least number of multiple antennas) (https://sscspace.com/services/satellite-ground-stations/our-stations/inuvik-station/)"
+  "SSC/Irbene":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Irbene Ground Station: \"in both X and Ka-band from a 16m antenna and in both S and X-band from a 32m antenna\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/irbene-ground-station/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Irbene Ground Station: \"in both X and Ka-band from a 16m antenna and in both S and X-band from a 32m antenna\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/irbene-ground-station/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Irbene Ground Station: \"in both X and Ka-band from a 16m antenna and in both S and X-band from a 32m antenna\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/irbene-ground-station/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "SSC Space, Irbene Ground Station: \"in both X and Ka-band from a 16m antenna and in both S and X-band from a 32m antenna\" (https://sscspace.com/services/satellite-ground-stations/our-stations/irbene-ground-station/)"
+  "SSC/North Pole":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, North Pole Ground Station: \"S-Band (up and down), X-Band (down only) and SGLS (uplink)\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/north-pole-station/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, North Pole Ground Station: \"S-Band (up and down), X-Band (down only) and SGLS (uplink)\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/north-pole-station/)"
+    provenance:
+      antennas:
+        kind: derived
+        source: "SSC Space, North Pole Ground Station: \"includes several independent antennas\" (the least number of several antennas) (https://sscspace.com/services/satellite-ground-stations/our-stations/north-pole-station/)"
+  "SSC/Punta Arenas":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Punta Arenas Ground Station: \"multiple antennas from 7.3m to 11.5m in S, X and Ka-band\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/punta-arenas-station/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Punta Arenas Ground Station: \"multiple antennas from 7.3m to 11.5m in S, X and Ka-band\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/punta-arenas-station/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Punta Arenas Ground Station: \"multiple antennas from 7.3m to 11.5m in S, X and Ka-band\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/punta-arenas-station/)"
+    provenance:
+      antennas:
+        kind: derived
+        source: "SSC Space, Punta Arenas Ground Station: \"multiple antennas from 7.3m to 11.5m in S, X and Ka-band\" (the least number of multiple antennas) (https://sscspace.com/services/satellite-ground-stations/our-stations/punta-arenas-station/)"
+  "SSC/Santiago":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Santiago Ground Station: \"multiple TT&C antennas, operating in S-band up and downlink\" and \"a 13.5m antenna\" in S and X-band, the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/santiago-station/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Santiago Ground Station: \"multiple TT&C antennas, operating in S-band up and downlink\" and \"a 13.5m antenna\" in S and X-band, the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/santiago-station/)"
+    provenance:
+      antennas:
+        kind: derived
+        source: "SSC Space, Santiago Ground Station: \"it has multiple TT&C antennas, operating in S-band up and downlink\" (the least number of multiple antennas) (https://sscspace.com/services/satellite-ground-stations/our-stations/santiago-station/)"
+  "SSC/Siracha":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Siracha Ground Station: \"S-Band (uplink and downlink) and X-Band (downlink)\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/siracha-station/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Siracha Ground Station: \"S-Band (uplink and downlink) and X-Band (downlink)\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/siracha-station/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "SSC Space, Siracha Ground Station: \"SSC Space owns and operates a 7.3-meter antenna system\" (https://sscspace.com/services/satellite-ground-stations/our-stations/siracha-station/)"
+  "SSC/South Point":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, South Point Ground Station: \"S-Band (up and down), X-Band (up and down), Ku-Band (up and down)\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/south-point-station/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, South Point Ground Station: \"S-Band (up and down), X-Band (up and down), Ku-Band (up and down)\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/south-point-station/)"
+      - band: Ku
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, South Point Ground Station: \"S-Band (up and down), X-Band (up and down), Ku-Band (up and down)\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/south-point-station/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "SSC Space, South Point Ground Station: \"includes two independent antennas\" (https://sscspace.com/services/satellite-ground-stations/our-stations/south-point-station/)"
+  "SSC/Dongara":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Western Australia Space Center: \"S, X and Ku-Band\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/wasc/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Western Australia Space Center: \"S, X and Ku-Band\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/wasc/)"
+      - band: Ku
+        provenance:
+          band:
+            kind: nominal
+            source: "SSC Space, Western Australia Space Center: \"S, X and Ku-Band\", the bands of its downlinks (https://sscspace.com/services/satellite-ground-stations/our-stations/wasc/)"
+    provenance:
+      antennas:
+        kind: derived
+        source: "SSC Space, Western Australia Space Center: \"multiple full-motion antennas from 7.3 to 13.5m\" (the least number of multiple antennas) (https://sscspace.com/services/satellite-ground-stations/our-stations/wasc/)"
+  "Viasat/Accra":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Accra, Ghana: \"A 7.3m full motion L/S/X/Ka-band antenna located at 5.6° N, 0.3° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Accra, Ghana: \"A 7.3m full motion L/S/X/Ka-band antenna located at 5.6° N, 0.3° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Accra, Ghana: \"A 7.3m full motion L/S/X/Ka-band antenna located at 5.6° N, 0.3° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Viasat, Real-Time Earth deployments, Accra, Ghana: \"A 7.3m full motion L/S/X/Ka-band antenna located at 5.6° N, 0.3° W\" (https://www.viasat.com/government/space/real-time-earth/)"
+  "Viasat/Alice Springs":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Alice Springs, Australia: \"Two 7.3m full motion L/S/X/Ka-band antennas located at 23.76° S, 133.88° E\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Alice Springs, Australia: \"Two 7.3m full motion L/S/X/Ka-band antennas located at 23.76° S, 133.88° E\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Alice Springs, Australia: \"Two 7.3m full motion L/S/X/Ka-band antennas located at 23.76° S, 133.88° E\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Viasat, Real-Time Earth deployments, Alice Springs, Australia: \"Two 7.3m full motion L/S/X/Ka-band antennas located at 23.76° S, 133.88° E\" (https://www.viasat.com/government/space/real-time-earth/)"
+  "Viasat/Cordoba":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Cordoba, Argentina: \"A 5.4m full motion S/X-band antenna located in CONAE/VENG at 31.52° S, 64.46° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Cordoba, Argentina: \"A 5.4m full motion S/X-band antenna located in CONAE/VENG at 31.52° S, 64.46° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Viasat, Real-Time Earth deployments, Cordoba, Argentina: \"A 5.4m full motion S/X-band antenna located in CONAE/VENG at 31.52° S, 64.46° W\" (https://www.viasat.com/government/space/real-time-earth/)"
+  "Viasat/Fairbanks":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Fairbanks, Alaska: \"A 7.3m full motion S/X/Ka-band antenna located at 64.79° N, 147.54° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Fairbanks, Alaska: \"A 7.3m full motion S/X/Ka-band antenna located at 64.79° N, 147.54° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Fairbanks, Alaska: \"A 7.3m full motion S/X/Ka-band antenna located at 64.79° N, 147.54° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Viasat, Real-Time Earth deployments, Fairbanks, Alaska: \"A 7.3m full motion S/X/Ka-band antenna located at 64.79° N, 147.54° W\" (https://www.viasat.com/government/space/real-time-earth/)"
+  "Viasat/Guildford":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Guildford, United Kingdom: \"A 5.4m full motion S/X-band antenna located at 51.24° N, 0.62° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Guildford, United Kingdom: \"A 5.4m full motion S/X-band antenna located at 51.24° N, 0.62° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Viasat, Real-Time Earth deployments, Guildford, United Kingdom: \"A 5.4m full motion S/X-band antenna located at 51.24° N, 0.62° W\" (https://www.viasat.com/government/space/real-time-earth/)"
+  "Viasat/Hokkaido":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Hokkaido, Japan: \"A 7.3m full motion S/X/Ka- band antenna located at 42.59° N, 143.45° E\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Hokkaido, Japan: \"A 7.3m full motion S/X/Ka- band antenna located at 42.59° N, 143.45° E\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Hokkaido, Japan: \"A 7.3m full motion S/X/Ka- band antenna located at 42.59° N, 143.45° E\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Viasat, Real-Time Earth deployments, Hokkaido, Japan: \"A 7.3m full motion S/X/Ka- band antenna located at 42.59° N, 143.45° E\" (https://www.viasat.com/government/space/real-time-earth/)"
+  "Viasat/Pretoria":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Pretoria, South Africa: \"A 7.3m full motion S/X/Ka-band antenna located at 25.88° S, 27.70° E\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Pretoria, South Africa: \"A 7.3m full motion S/X/Ka-band antenna located at 25.88° S, 27.70° E\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Pretoria, South Africa: \"A 7.3m full motion S/X/Ka-band antenna located at 25.88° S, 27.70° E\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Viasat, Real-Time Earth deployments, Pretoria, South Africa: \"A 7.3m full motion S/X/Ka-band antenna located at 25.88° S, 27.70° E\" (https://www.viasat.com/government/space/real-time-earth/)"
+  "Viasat/Pendergrass":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Pendergrass, Georgia, USA: \"A 5.4m full motion S/X-band antenna located at 34.18° N, 83.67° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Pendergrass, Georgia, USA: \"A 5.4m full motion S/X-band antenna located at 34.18° N, 83.67° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Viasat, Real-Time Earth deployments, Pendergrass, Georgia, USA: \"A 5.4m full motion S/X-band antenna located at 34.18° N, 83.67° W\" (https://www.viasat.com/government/space/real-time-earth/)"
+  "Viasat/Pitea":
+    antennas: 1
+    receivers:
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Piteå, Öjebyn, Sweden: \"A 7.3m full motion X-Y band antenna located at 65.33° N, 21.42° E\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Viasat, Real-Time Earth deployments, Piteå, Öjebyn, Sweden: \"A 7.3m full motion X-Y band antenna located at 65.33° N, 21.42° E\" (https://www.viasat.com/government/space/real-time-earth/)"
+  "Viasat/Ushuaia":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Ushuaia, Argentina: \"A 7.3m full motion S/X-band (Ka upgradable) antenna located at 54.50° S, 67.11° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Viasat, Real-Time Earth deployments, Ushuaia, Argentina: \"A 7.3m full motion S/X-band (Ka upgradable) antenna located at 54.50° S, 67.11° W\", its bands that TAT-C models (L-band is not), as downlinks (https://www.viasat.com/government/space/real-time-earth/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Viasat, Real-Time Earth deployments, Ushuaia, Argentina: \"A 7.3m full motion S/X-band (Ka upgradable) antenna located at 54.50° S, 67.11° W\" (https://www.viasat.com/government/space/real-time-earth/)"
+  "Leaf Space/Montsec":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Spain-Montsec\": frequencies \"|S-X||S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Spain-Montsec\": frequencies \"|S-X||S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Spain-Montsec\": frequencies \"|S-X||S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Spain-Montsec\" (Active): \"Antenna(s): 2\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Hartbeeshoek":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"South Africa - Hartbeeshoek\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"South Africa - Hartbeeshoek\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"South Africa - Hartbeeshoek\" (Active): \"Antenna(s): 1\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Pretoria":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"South Africa - Pretoria\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"South Africa - Pretoria\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"South Africa - Pretoria\" (Active): \"Antenna(s): 2\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Santiago":
+    antennas: 3
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Chile - Santiago\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Chile - Santiago\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Chile - Santiago\" (Active): \"Antenna(s): 3\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Mon Loisir":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Mauritius - Mon Loisir\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Mauritius - Mon Loisir\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Mauritius - Mon Loisir\" (Active): \"Antenna(s): 1\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Blondous":
+    antennas: 3
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Iceland - Blondous\": frequencies \"|S-X||S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Iceland - Blondous\": frequencies \"|S-X||S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Iceland - Blondous\": frequencies \"|S-X||S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Iceland - Blondous\" (Active): \"Antenna(s): 3\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Punta Arenas":
+    antennas: 3
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Chile - Punta Arenas\": frequencies \"|S-X||S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Chile - Punta Arenas\": frequencies \"|S-X||S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Chile - Punta Arenas\": frequencies \"|S-X||S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Chile - Punta Arenas\" (Active): \"Antenna(s): 3\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Nova Scotia":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Canada - Nova Scotia\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Canada - Nova Scotia\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Canada - Nova Scotia\" (Active): \"Antenna(s): 1\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Absheron":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Azerbaijan - Absheron\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Azerbaijan - Absheron\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Azerbaijan - Absheron\" (Active): \"Antenna(s): 2\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Nanghetty":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"West Australia - Nanghetty\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"West Australia - Nanghetty\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"West Australia - Nanghetty\" (Active): \"Antenna(s): 2\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Peterborough":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"South Australia-Peterborough\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"South Australia-Peterborough\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"South Australia-Peterborough\" (Active): \"Antenna(s): 1\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Kandy":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Srilanka - Kandy\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Srilanka - Kandy\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Srilanka - Kandy\" (Active): \"Antenna(s): 1\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Awarua":
+    antennas: 3
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"New Zealand - Awarua\": frequencies \"|S-X||S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"New Zealand - Awarua\": frequencies \"|S-X||S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"New Zealand - Awarua\": frequencies \"|S-X||S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"New Zealand - Awarua\" (Active): \"Antenna(s): 3\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Kaspichan":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Bulgaria - Kaspichan\": frequencies \"|S-UJF|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Bulgaria - Kaspichan\" (Active): \"Antenna(s): 1\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Azores":
+    antennas: 3
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Portugal - Azores\": frequencies \"|S-X||S-UHF|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Portugal - Azores\": frequencies \"|S-X||S-UHF|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Portugal - Azores\" (Active): \"Antenna(s): 3\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Plana":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Bulgaria - Plana\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Bulgaria - Plana\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Bulgaria - Plana\" (Active): \"Antenna(s): 1\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Shetland":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"United Kingdom - Shetland\": frequencies \"|S-X||S-UHF|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"United Kingdom - Shetland\": frequencies \"|S-X||S-UHF|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"United Kingdom - Shetland\" (Active): \"Antenna(s): 2\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/La Paz":
+    antennas: 2
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Mexico - La Paz\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Mexico - La Paz\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Mexico - La Paz\" (Active): \"Antenna(s): 2\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Utqiagvik":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Alaska - Utqiagvik\": frequencies \"|S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Alaska - Utqiagvik\": frequencies \"|S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: Ka
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Alaska - Utqiagvik\": frequencies \"|S-X-Ka|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Alaska - Utqiagvik\" (Planned): \"Antenna(s): 1\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Maui":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Hawaii - Maui\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Hawaii - Maui\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Hawaii - Maui\" (Planned): \"Antenna(s): 1\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Al Ain":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"United Arab Emirates - Al Ain\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"United Arab Emirates - Al Ain\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"United Arab Emirates - Al Ain\" (Planned): \"Antenna(s): 1\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Longwood":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"St Helena - Longwood\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"St Helena - Longwood\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"St Helena - Longwood\" (Planned): \"Antenna(s): 1\" (https://leaf.space/gs-network-and-deployment-plan/)"
+  "Leaf Space/Talkeetna":
+    antennas: 1
+    receivers:
+      - band: S
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Alaska - Talkeetna\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+      - band: X
+        provenance:
+          band:
+            kind: nominal
+            source: "Leaf Space, ground station network map, marker \"Alaska - Talkeetna\": frequencies \"|S-X|\", the bands that TAT-C models (UHF is not), as downlinks (https://leaf.space/gs-network-and-deployment-plan/)"
+    provenance:
+      antennas:
+        kind: nominal
+        source: "Leaf Space, ground station network map, marker \"Alaska - Talkeetna\" (Planned): \"Antenna(s): 1\" (https://leaf.space/gs-network-and-deployment-plan/)"
+limitations:
+  - "KSAT, AWS Ground Station, and ATLAS Space Operations do not publish the positions of their stations (KSAT and AWS name their sites, ATLAS maps them without names), and Microsoft retired Azure Orbital Ground Station on 18 December 2024, so they are not included; SSC's partner stations other than Irbene (owned by Viratec) are named without positions, and are not included."
+  - "Positions are published to 0.01 deg (Viasat's Accra to 0.1 deg), about 1 km, which changes contacts negligibly; heights above sea level are published only by SSC, for five stations, and the others are taken as sea level."
+  - "Leaf Space's map has errors that are kept or corrected as stated: its Montsec marker (38.67, -4.16) is at Puertollano in south-central Spain (where Eddy et al.'s list of Leaf Space's stations has Puertollano), not at Montsec in Catalonia; its Hartbeeshoek and Pretoria markers have the same position (two stations of one, and two, antennas), kept as published, so that the two stations have the same contacts (Hartebeesthoek, the radio observatory, is about 75 km west); Iceland's marker is listed twice (cataloged once); and Maui's planned station is published at longitude 156.33 (east), in the open Pacific, and cataloged at -156.33."
+  - "Where a provider states multiple or several antennas at a station without a number, two are cataloged (the least number), and SSC's stations have more; Leaf Space's antennas are those of its map's markers."
+  - "Bands are those of downlinks that TAT-C models (S, X, Ku, and Ka): L-band (Viasat) and UHF (Leaf Space) are not cataloged, and no provider publishes G/T or maximum rates, so links to these stations are not budgeted (their rates are the transmitters' highest). Viasat's Piteå antenna is published as \"X-Y band\" and cataloged in X-band."
+  - "Providers do not publish prices (AWS Ground Station's price list has per-minute rates of its sites, not cataloged here); a study gives them as tatc.tradespace.GroundServicePrices."

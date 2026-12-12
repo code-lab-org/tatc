@@ -22,8 +22,10 @@ from tatc.tradespace import (
     Repeat,
     Requirement,
     Study,
+    Subset,
     Uncertain,
     hypervolume,
+    make_pymoo_operators,
     optimize_optuna,
     optimize_pymoo,
     pareto_front,
@@ -473,6 +475,169 @@ class TestPymoo(unittest.TestCase):
         self.assertLessEqual(short.results.design.nunique(), 20)
         with self.assertRaises(ValueError):
             optimize_pymoo(_study(), OBJECTIVES, max_designs=0)
+
+
+class TestSubsetSearches(unittest.TestCase):
+    """
+    Unit tests for searches of subsets of options, every proposal of which is
+    a set of distinct options.
+    """
+
+    WEIGHTS = dict(zip(range(30), np.random.default_rng(0).random(30)))
+
+    def _study(self):
+        space = DesignSpace(chosen=Subset(list(self.WEIGHTS), 5))
+        return Study(
+            space,
+            lambda d: d.chosen,
+            lambda chosen: {"value": sum(self.WEIGHTS[i] for i in chosen)},
+        )
+
+    def _best(self):
+        return sum(sorted(self.WEIGHTS.values())[-5:])
+
+    @unittest.skipUnless(HAS_PYMOO, "requires pymoo")
+    def test_pymoo(self):
+        """A genetic algorithm proposes only distinct sets, near the best."""
+        from pymoo.algorithms.soo.nonconvex.ga import (  # pylint: disable=import-outside-toplevel
+            GA,
+        )
+
+        search = optimize_pymoo(
+            self._study(),
+            {"value": "max"},
+            algorithm=GA(pop_size=20),
+            termination=("n_gen", 20),
+            seed=1,
+        )
+        results = search.results
+        self.assertTrue(results.feasible.all())
+        self.assertTrue((results.chosen.map(len) == 5).all())
+        self.assertGreater(results.value.max(), 0.97 * self._best())
+
+    @unittest.skipUnless(HAS_OPTUNA, "requires optuna")
+    def test_optuna(self):
+        """Optuna suggests the keys of the options."""
+        search = optimize_optuna(self._study(), {"value": "max"}, n_trials=40, seed=1)
+        results = search.results
+        self.assertTrue(results.feasible.all())
+        self.assertTrue(all(len(set(chosen)) == 5 for chosen in results.chosen))
+        self.assertGreater(results.value.max(), 0.8 * self._best())
+
+
+@unittest.skipUnless(HAS_PYMOO, "requires pymoo")
+class TestSubsetOperators(unittest.TestCase):
+    """
+    Unit tests for the crossover and mutation of the sets of subsets.
+    """
+
+    @staticmethod
+    def _problem(space):
+        """A stand-in problem of the space's unit hypercube."""
+        n_var = len(space._unit_paths())  # pylint: disable=protected-access
+        return type(
+            "Problem", (), {"n_var": n_var, "xl": np.zeros(n_var), "xu": np.ones(n_var)}
+        )()
+
+    @staticmethod
+    def _sets(space, X):
+        return [
+            set(space._decode(x).chosen) for x in X
+        ]  # pylint: disable=protected-access
+
+    def test_crossover(self):
+        """Children keep the options of both parents and split the others."""
+        space = DesignSpace(chosen=Subset(list(range(10)), 4), x=Real(0, 1))
+        crossover, _ = make_pymoo_operators(space)
+        rng = np.random.default_rng(1)
+        X = rng.random((2, 50, 11))
+        Q = crossover._do(  # pylint: disable=protected-access
+            self._problem(space), X, random_state=rng
+        )
+        for j in range(50):
+            first, second = self._sets(space, X[:, j])
+            children = self._sets(space, Q[:, j])
+            for child in children:
+                self.assertEqual(len(child), 4)
+                self.assertLessEqual(first & second, child)
+                self.assertLessEqual(child, first | second)
+            # the options of only one parent go to one child or the other
+            self.assertEqual(children[0] ^ children[1], (first ^ second))
+
+    def test_mutation(self):
+        """A mutation exchanges an option of a set for one that is not."""
+        space = DesignSpace(chosen=Subset(list(range(10)), 4))
+        _, mutation = make_pymoo_operators(space, swaps=1)
+        rng = np.random.default_rng(2)
+        X = rng.random((50, 10))
+        Xp = mutation._do(  # pylint: disable=protected-access
+            self._problem(space), X, random_state=rng
+        )
+        for before, after in zip(self._sets(space, X), self._sets(space, Xp)):
+            self.assertEqual((len(before - after), len(after - before)), (1, 1))
+        _, none = make_pymoo_operators(space, swaps=0)
+        same = none._do(  # pylint: disable=protected-access
+            self._problem(space), X, random_state=rng
+        )
+        self.assertEqual(self._sets(space, X), self._sets(space, same))
+        with self.assertRaisesRegex(ValueError, "swaps"):
+            make_pymoo_operators(space, swaps=-1)
+
+    def test_variable_sizes(self):
+        """Sets of sizes that are design variables take the sizes of the children,
+        but not if their bounds depend on other decisions."""
+        space = DesignSpace(chosen=Subset(list(range(8)), Integer(1, 6)))
+        crossover, _ = make_pymoo_operators(space)
+        rng = np.random.default_rng(3)
+        X = rng.random((2, 40, 9))
+        Q = crossover._do(  # pylint: disable=protected-access
+            self._problem(space), X, random_state=rng
+        )
+        for j in range(40):
+            first, second = self._sets(space, X[:, j])
+            common = first & second
+            for child in self._sets(space, Q[:, j]):
+                # a smaller set drops the options of one parent first
+                if len(child) >= len(common):
+                    self.assertLessEqual(common, child)
+                else:
+                    self.assertLessEqual(child, common)
+        dependent = DesignSpace(
+            n=Integer(1, 3), chosen=Subset(list(range(8)), Integer(1, lambda d: d.n))
+        )
+        from tatc.tradespace.operators import (  # pylint: disable=import-outside-toplevel
+            _get_blocks,
+        )
+
+        self.assertEqual(_get_blocks(dependent), [])
+        self.assertEqual(
+            len(_get_blocks(DesignSpace(parts=Repeat(Subset([1, 2], 1), count=3)))), 3
+        )
+
+    def test_search(self):
+        """A genetic algorithm with the operators of sets finds the best set, and
+        searches by default use them."""
+        from pymoo.algorithms.soo.nonconvex.ga import (  # pylint: disable=import-outside-toplevel
+            GA,
+        )
+
+        weights = TestSubsetSearches.WEIGHTS
+        space = DesignSpace(chosen=Subset(list(weights), 5))
+        study = Study(
+            space, lambda d: d.chosen, lambda c: {"value": sum(weights[i] for i in c)}
+        )
+        crossover, mutation = make_pymoo_operators(space)
+        search = optimize_pymoo(
+            study,
+            {"value": "max"},
+            algorithm=GA(pop_size=20, crossover=crossover, mutation=mutation),
+            termination=("n_gen", 20),
+            seed=1,
+        )
+        best = sum(sorted(weights.values())[-5:])
+        self.assertAlmostEqual(search.results.value.max(), best)
+        default = optimize_pymoo(study, {"value": "max"}, termination=("n_gen", 3))
+        self.assertIn("Subset", type(default.state.algorithm.mating.crossover).__name__)
 
 
 @unittest.skipUnless(HAS_OPTUNA, "requires optuna")

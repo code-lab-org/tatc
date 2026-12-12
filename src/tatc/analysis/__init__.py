@@ -11,6 +11,20 @@ from .architecture import (
     collect_platform_observations,
     evaluate_architecture,
 )
+from .broadband import (
+    AttenuationTable,
+    CoverageSelection,
+    compute_earth_fixed_positions,
+    compute_network_throughput,
+    compute_satellite_demand,
+    compute_station_geometry,
+    compute_station_link_rates,
+    correlate_rain,
+    count_satellites_in_view,
+    get_grid_links,
+    sample_exceedances,
+    select_covering_sites,
+)
 from .capacity import (
     SatelliteCapacity,
     compute_beam_gain,
@@ -49,6 +63,7 @@ from .ground_track import (
     compute_ground_track,
 )
 from .latency_sampling import (
+    collect_contact_gaps,
     collect_downlinks,
     collect_relay_contacts,
     compute_latencies,
@@ -99,6 +114,7 @@ from .space_sampling import (
     collect_space_observations,
 )
 from .commanding import compute_command_times
+from .contact_scheduling import schedule_contacts
 from .response import (
     compute_event_responses,
     compute_response_statistics,
@@ -119,6 +135,18 @@ from .surface_track import (
 )
 
 __all__ = [
+    "AttenuationTable",
+    "CoverageSelection",
+    "compute_earth_fixed_positions",
+    "compute_network_throughput",
+    "compute_satellite_demand",
+    "compute_station_geometry",
+    "compute_station_link_rates",
+    "correlate_rain",
+    "count_satellites_in_view",
+    "get_grid_links",
+    "sample_exceedances",
+    "select_covering_sites",
     "SatelliteCapacity",
     "compute_beam_gain",
     "compute_coverage_solid_angle",
@@ -191,6 +219,8 @@ __all__ = [
     "grid_observations",
     "reduce_latencies",
     "summarize_contacts",
+    "schedule_contacts",
+    "collect_contact_gaps",
     "reduce_observations",
     "sample_field",
     "sample_profiles",

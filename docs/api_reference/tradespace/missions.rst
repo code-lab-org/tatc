@@ -217,11 +217,26 @@ Costs
 .. autoclass:: tatc.tradespace.OperationsCost
 
 .. autoclass:: tatc.tradespace.GroundCost
+   :members: from_services
 
 .. autofunction:: tatc.tradespace.lease_rate
 
+.. autoclass:: tatc.tradespace.GroundServicePrices
+
+.. autofunction:: tatc.tradespace.price_ground_services
+
 .. autoclass:: tatc.tradespace.cost.CostEstimate
    :members: total, present_value, annual, metrics
+
+Ground Station Selection
+------------------------
+
+.. automodule:: tatc.tradespace.stations
+   :no-members:
+
+.. autofunction:: tatc.tradespace.select_ground_stations
+
+.. autoclass:: tatc.tradespace.StationSelection
 
 Cost-Estimating Relationships
 -----------------------------

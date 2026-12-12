@@ -7,9 +7,9 @@ A walk decides each node in turn: a design variable by a decision that is
 prescribed (such as the decisions of a design) or chosen (by an enumeration,
 a sample, or an optimizer), a fixed, derived, or uncertain value by its
 value (or a value of a scenario, or a draw), a group by its children (then
-its constraints), a choice by its branch (then the branch), and a repetition
-by its count (then its items, sorted by the levels of their decisions if they
-are unordered).
+its constraints), a choice by its branch (then the branch), a repetition by
+its count (then its items, sorted by the levels of their decisions if they
+are unordered), and a subset by its size (then its options).
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -33,6 +33,7 @@ from .nodes import (
     Integer,
     Node,
     Repeat,
+    Subset,
     Uncertain,
     Variable,
     _Domain,
@@ -163,6 +164,8 @@ def _walk(
     """
     if prescribed is _FIRST:
         ctx, prescribed = ctx.first(), _ABSENT
+    if isinstance(node, Subset):
+        return _walk_subset(node, path, scope, ctx, prescribed)
     if isinstance(node, Variable):
         if prescribed is not _ABSENT and ctx.normalize is None and not ctx.ranks:
             return prescribed, prescribed
@@ -190,6 +193,102 @@ def _choose(ctx: _Context, path: str, domain: _Domain) -> Any:
     if ctx.choose is None:
         raise ValueError(f"no decision for {path}")
     return ctx.choose(path, domain)
+
+
+def _walk_subset(
+    node: Subset, path: str, scope: Scope, ctx: _Context, prescribed: Any
+) -> tuple[tuple, tuple]:
+    """
+    Decides a subset (see `Subset`): its size (if a design variable), then its
+    options: prescribed (a collection of options), each in turn after the
+    previous one in the order of the options (in an enumeration, so that it
+    walks each set once), or those of the largest keys (in [0, 1], one for
+    each option, ties broken by the order of the options). Its value and
+    decision are the options in their order.
+    """
+    options = node.options
+    if isinstance(node.size, Variable):
+        size = int(
+            ctx.decide(
+                _join(path, "size"),
+                node.size.domain(scope),
+                (
+                    _ABSENT
+                    if prescribed is _ABSENT
+                    else len(_collection(path, prescribed))
+                ),
+            )
+        )
+    else:
+        size = node.size
+    if not 0 <= size <= len(options):
+        raise Infeasible(f"{path} cannot have {size} of its {len(options)} options")
+    if prescribed is _ABSENT:
+        chosen = _choose_options(ctx, path, options, size)
+    else:
+        chosen = _given_options(path, options, size, prescribed)
+    chosen.sort()
+    for ranks in ctx.ranks:
+        ranks.extend(float(i) for i in chosen)
+    value = tuple(_scalar(options[i]) for i in chosen)
+    return value, value
+
+
+def _given_options(path: str, options: list, size: int, prescribed: Any) -> list[int]:
+    """
+    Gets the indices of the options prescribed of a subset (see
+    `_walk_subset`), raising a `ValueError` if they are not `size` distinct
+    options.
+    """
+    given = _collection(path, prescribed)
+    if len(given) != size:
+        raise ValueError(f"{len(given)} options are given for {path}, of size {size}")
+    domain = _Domain(levels=options)
+    chosen = [options.index(_level_of(path, domain, value)) for value in given]
+    if len(set(chosen)) < len(chosen):
+        raise ValueError(f"the options given for {path} are not distinct: {given!r}")
+    return chosen
+
+
+def _choose_options(ctx: _Context, path: str, options: list, size: int) -> list[int]:
+    """
+    Chooses the indices of the options of a subset (see `_walk_subset`): in an
+    enumeration, each after the previous one; otherwise, those of the largest
+    keys (ties broken by the order of the options).
+    """
+    if ctx.odometer is not None:
+        chosen: list[int] = []
+        for k in range(size):
+            low = chosen[-1] + 1 if chosen else 0
+            levels = options[low : len(options) - size + k + 1]
+            level = _choose(ctx, _join(path, k), _Domain(levels=levels))
+            chosen.append(low + levels.index(level))
+        return chosen
+    keys = [
+        float(
+            _choose(
+                ctx,
+                _join(path, i),
+                _Domain(low=0.0, high=1.0, kind="subset", option=option),
+            )
+        )
+        for i, option in enumerate(options)
+    ]
+    return sorted(range(len(options)), key=lambda i: (-keys[i], i))[:size]
+
+
+def _collection(path: str, prescribed: Any) -> list:
+    """
+    Gets the options prescribed of a subset (see `_walk_subset`): a
+    collection (such as a list, tuple, set, or array), not a string.
+    """
+    if isinstance(prescribed, (str, bytes, Mapping)) or not hasattr(
+        prescribed, "__iter__"
+    ):
+        raise ValueError(
+            f"the decision of {path} is a collection of its options, not {prescribed!r}"
+        )
+    return list(prescribed)
 
 
 def _walk_group(
@@ -415,8 +514,9 @@ def _flatten(node: Node, value: Any, path: str, out: dict) -> None:
     Flattens the values of a node into `out`, by path: the chosen branch of
     a choice at its path (and its values under the branch's name), the count
     of a repetition at `<path>.count` (also of a fixed count) and its items
-    at `<path>[k]`, and the other values (except fixed values) at their
-    paths.
+    at `<path>[k]`, the size of a subset at `<path>.size` (if it is a design
+    variable), and the other values (except fixed values, and including the
+    options of a subset) at their paths.
     """
     if isinstance(node, Fixed):
         return
@@ -432,6 +532,9 @@ def _flatten(node: Node, value: Any, path: str, out: dict) -> None:
         out[_join(path, "count")] = value.count
         for k, item in enumerate(value.items):
             _flatten(node.item, item, _join(path, k), out)
+    elif isinstance(node, Subset) and isinstance(node.size, Variable):
+        out[_join(path, "size")] = len(value)
+        out[path] = value
     else:
         out[path] = value
 
@@ -536,9 +639,15 @@ def _decided(values: Mapping[str, Any], path: str, domain: _Domain) -> Any:
     Gets the decision of a path from values by path (such as a row of the
     results of a study, see `DesignSpace.designs_of`): the level of the domain
     that equals the value (whose type a data frame may have changed, as
-    integers in a column of floats), or the value of a continuous domain.
+    integers in a column of floats), or the value of a continuous domain. The
+    key of an option of a subset (see `_walk_subset`) is 1 if the subset's
+    value (at the path of the subset) has the option, and 0 if not.
     """
+    if domain.kind == "subset":
+        path = path[: path.rindex("[")]
     value = values.get(path)
+    if domain.kind == "subset" and not _missing(value):
+        return 1.0 if domain.option in list(value) else 0.0
     if _missing(value):
         raise ValueError(
             f"no value of {path}: rebuild designs from the results of a study, or "
@@ -556,6 +665,9 @@ def _unit_paths(node: Node, path: str) -> list[str]:
     """
     Gets the paths of the decisions of a node (see `DesignSpace._unit_paths`).
     """
+    if isinstance(node, Subset):
+        size = [_join(path, "size")] if isinstance(node.size, Variable) else []
+        return size + [_join(path, i) for i in range(len(node.options))]
     if isinstance(node, Variable):
         return [path]
     if isinstance(node, Group):
@@ -576,6 +688,35 @@ def _unit_paths(node: Node, path: str) -> list[str]:
             paths = [_join(path, "count")]
         return paths + [
             p for k in range(largest) for p in _unit_paths(node.item, _join(path, k))
+        ]
+    return []
+
+
+def _subset_paths(node: Node, path: str) -> list[tuple[str, Subset]]:
+    """
+    Gets the subsets of a node and their paths, as in the paths of its
+    decisions (see `_unit_paths`): in each item of a repetition up to its
+    largest count, and in every branch of a choice.
+    """
+    if isinstance(node, Subset):
+        return [(path, node)]
+    if isinstance(node, Group):
+        return [
+            found
+            for name, child in node.children.items()
+            for found in _subset_paths(child, _join(path, name))
+        ]
+    if isinstance(node, Choice):
+        return [
+            found
+            for name, branch in node.branches.items()
+            for found in _subset_paths(branch, _join(path, name))
+        ]
+    if isinstance(node, Repeat):
+        return [
+            found
+            for k in range(_largest_count(node.count, path))
+            for found in _subset_paths(node.item, _join(path, k))
         ]
     return []
 

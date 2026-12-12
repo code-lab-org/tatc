@@ -1,0 +1,44 @@
+id,name,latitude,longitude,ground
+SSC/Clewiston,Clewiston Ground Station,26.75,-81.05,5
+SSC/Esrange,Esrange Ground Station,67.88,21.07,0
+SSC/Inuvik,Inuvik Ground Station,68.32,-133.54,0
+SSC/Irbene,Irbene Ground Station,57.56,21.86,0
+SSC/North Pole,North Pole Ground Station,64.80,-147.50,149
+SSC/Punta Arenas,Punta Arenas Ground Station,-52.93,-70.85,0
+SSC/Santiago,Santiago Ground Station,-33.15,-70.66,723.4
+SSC/Siracha,Siracha Ground Station,13.10,100.93,0
+SSC/South Point,South Point Ground Station,19.01,-155.66,367
+SSC/Dongara,Western Australia Space Center,-29.05,115.35,250
+Viasat/Accra,"Viasat Real-Time Earth Accra, Ghana",5.60,-0.30,0
+Viasat/Alice Springs,"Viasat Real-Time Earth Alice Springs, Australia",-23.76,133.88,0
+Viasat/Cordoba,"Viasat Real-Time Earth Cordoba, Argentina",-31.52,-64.46,0
+Viasat/Fairbanks,"Viasat Real-Time Earth Fairbanks, Alaska",64.79,-147.54,0
+Viasat/Guildford,"Viasat Real-Time Earth Guildford, United Kingdom",51.24,-0.62,0
+Viasat/Hokkaido,"Viasat Real-Time Earth Hokkaido, Japan",42.59,143.45,0
+Viasat/Pretoria,"Viasat Real-Time Earth Pretoria, South Africa",-25.88,27.70,0
+Viasat/Pendergrass,"Viasat Real-Time Earth Pendergrass, Georgia, USA",34.18,-83.67,0
+Viasat/Pitea,"Viasat Real-Time Earth Piteå, Öjebyn, Sweden",65.33,21.42,0
+Viasat/Ushuaia,"Viasat Real-Time Earth Ushuaia, Argentina",-54.50,-67.11,0
+Leaf Space/Montsec,Spain-Montsec,38.67,-4.16,0
+Leaf Space/Hartbeeshoek,South Africa - Hartbeeshoek,-25.85,28.45,0
+Leaf Space/Pretoria,South Africa - Pretoria,-25.85,28.45,0
+Leaf Space/Santiago,Chile - Santiago,-33.36,-70.77,0
+Leaf Space/Mon Loisir,Mauritius - Mon Loisir,-20.13,57.68,0
+Leaf Space/Blondous,Iceland - Blondous,65.64,-20.24,0
+Leaf Space/Punta Arenas,Chile - Punta Arenas,-53.04,-70.84,0
+Leaf Space/Nova Scotia,Canada - Nova Scotia,44.68,-63.74,0
+Leaf Space/Absheron,Azerbaijan - Absheron,40.46,49.48,0
+Leaf Space/Nanghetty,West Australia - Nanghetty,-29.01,115.34,0
+Leaf Space/Peterborough,South Australia-Peterborough,-32.96,138.84,0
+Leaf Space/Kandy,Srilanka - Kandy,7.27,80.72,0
+Leaf Space/Awarua,New Zealand - Awarua,-46.52,168.37,0
+Leaf Space/Kaspichan,Bulgaria - Kaspichan,43.31,27.15,0
+Leaf Space/Azores,Portugal - Azores,36.99,-25.13,0
+Leaf Space/Plana,Bulgaria - Plana,42.48,23.44,0
+Leaf Space/Shetland,United Kingdom - Shetland,60.74,-0.85,0
+Leaf Space/La Paz,Mexico - La Paz,24.09,-110.38,0
+Leaf Space/Utqiagvik,Alaska - Utqiagvik,71.29,-156.78,0
+Leaf Space/Maui,Hawaii - Maui,20.79,-156.33,0
+Leaf Space/Al Ain,United Arab Emirates - Al Ain,24.20,55.74,0
+Leaf Space/Longwood,St Helena - Longwood,-15.94,-5.65,0
+Leaf Space/Talkeetna,Alaska - Talkeetna,62.33,-150.03,0
