@@ -139,19 +139,15 @@ def _scaling_constant(weights: Sequence[float]) -> float:
     def excess(k: float) -> float:
         return math.prod(1 + k * w for w in weights) - (1 + k)
 
+    from scipy.optimize import brentq  # pylint: disable=import-outside-toplevel
+
     if total > 1:
         low, high = -1.0 + 1e-12, -1e-12
     else:
         low, high = 1e-12, 1.0
         while excess(high) < 0:
             high *= 2
-    for _ in range(200):
-        middle = (low + high) / 2
-        if (excess(middle) > 0) == (excess(low) > 0):
-            low = middle
-        else:
-            high = middle
-    return (low + high) / 2
+    return float(brentq(excess, low, high, xtol=1e-15, maxiter=200))
 
 
 @dataclass(frozen=True, eq=False)

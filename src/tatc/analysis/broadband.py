@@ -6,21 +6,23 @@ ground stations, the choice of stations that cover the satellites with
 demand, the inter-satellite links of a Walker constellation, and the total
 throughput that the links and the stations' antennas carry at each time (a
 maximum flow over the network). A coarse model for concept studies, on a
-spherical Earth of the mean radius and a grid of time: its throughputs are
-upper bounds (antennas share their capacity rather than being assigned, and
-links have no outages beyond the attenuations given). Attenuations of the
+spherical Earth of the mean radius and a grid of time. Its network
+throughputs are relaxations (antennas share their capacity rather than
+being assigned, and links have no outages beyond the attenuations given),
+but its demand is shared equally among the satellites in view and capped
+at each, without moving the excess to satellites with spare capacity.
+Attenuations of the
 atmosphere come from elsewhere (such as ITU-R P.618 by ITU-Rpy), tabulated
 at stations by elevation angle and percentage of time exceeded
 (`AttenuationTable`), at an availability or sampled as weather correlated in
 time and among nearby stations (`sample_exceedances`).
-
-The demand, coverage, network, and weather functions require scipy.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -127,12 +129,23 @@ def count_satellites_in_view(
         numpy.typing.NDArray: The number of satellites in view, of shape
             (times, points).
     """
+    from scipy.spatial import cKDTree  # pylint: disable=import-outside-toplevel
+
     positions = _check_positions(positions)
     points = _unit_vectors(latitudes, longitudes).reshape(-1, 3)
     units, angles = _coverage_angles(positions, min_elevation_angle)
-    counts = np.empty((positions.shape[0], len(points)), dtype=np.int64)
+    counts = np.zeros((positions.shape[0], len(points)), dtype=np.int64)
+    if len(points) == 0 or positions.shape[1] == 0:
+        return counts
+    tree = cKDTree(points)
     for t in range(positions.shape[0]):
-        counts[t] = (units[t] @ points.T >= np.cos(angles[t])[:, None]).sum(0)
+        # the points within each satellite's coverage, as chords of its angle
+        hits = tree.query_ball_point(units[t], 2 * np.sin(angles[t] / 2))
+        if any(len(hit) for hit in hits):
+            counts[t] = np.bincount(
+                np.concatenate([np.asarray(hit, dtype=np.int64) for hit in hits]),
+                minlength=len(points),
+            )
     return counts
 
 
@@ -141,7 +154,8 @@ def compute_station_geometry(
 ) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Computes the elevation angles and distances of satellites from ground
-    stations at each time, on a spherical Earth.
+    stations at each time, on a spherical Earth. The results are two arrays
+    of every time, satellite, and station (computed one time at a time).
 
     Args:
         positions (numpy.typing.ArrayLike): The Earth-fixed positions (meters)
@@ -158,10 +172,14 @@ def compute_station_geometry(
     """
     positions = _check_positions(positions)
     up = _unit_vectors(latitudes, longitudes).reshape(-1, 3)
-    offset = positions[:, :, None, :] - EARTH_MEAN_RADIUS * up[None, None]
-    distance = np.linalg.norm(offset, axis=-1)
-    sine = np.einsum("tsgk,gk->tsg", offset, up) / distance
-    return np.degrees(np.arcsin(np.clip(sine, -1, 1))), distance
+    shape = positions.shape[:2] + (len(up),)
+    elevation, distance = np.empty(shape), np.empty(shape)
+    for t, position in enumerate(positions):  # the offsets of one time at a time
+        offset = position[:, None, :] - EARTH_MEAN_RADIUS * up[None]
+        distance[t] = np.linalg.norm(offset, axis=-1)
+        sine = np.einsum("sgk,gk->sg", offset, up) / distance[t]
+        elevation[t] = np.degrees(np.arcsin(np.clip(sine, -1, 1)))
+    return elevation, distance
 
 
 def compute_station_link_rates(
@@ -257,6 +275,13 @@ def compute_satellite_demand(
     ground track, each at most its share of the maximum rate, so that a beam
     over a crowded region saturates while the satellite does not; one of
     steerable beams (`beams=1`) serves the whole field of regard.
+
+    The strips divide the field of regard in equal angles at the center of
+    the Earth across the ground track (not equal angles off nadir), and a
+    cell counts entirely in the strip of its point: with fixed beams, the
+    cells should be much narrower than a strip (such as 15 arc-minutes for
+    OneWeb's 16 strips of about 0.77 deg), or the population of a cell lands
+    in too few strips and saturates them early.
 
     Args:
         positions (numpy.typing.ArrayLike): The Earth-fixed positions (meters)
@@ -535,7 +560,10 @@ class AttenuationTable:
         Gets the attenuations at sampled percentages of time exceeded (such as
         from `sample_exceedances`), as a function of the elevation angles,
         stations, and time index of links (the `attenuation` of
-        `compute_station_link_rates`).
+        `compute_station_link_rates`). It warns if more than 5% of the
+        samples are outside the table's percentages, where its attenuations
+        are clipped (a table for samples of every weather should span from
+        about 0.001% to 99%).
 
         Args:
             percentages (numpy.typing.ArrayLike): The percentages of time
@@ -547,6 +575,18 @@ class AttenuationTable:
         percentages = np.asarray(percentages, dtype=float)
         if percentages.ndim != 2 or percentages.shape[1] != len(self):
             raise ValueError("The percentages must have the shape (times, stations).")
+        outside = np.mean(
+            (percentages < self.percentages[0]) | (percentages > self.percentages[-1])
+        )
+        if outside > 0.05:
+            warnings.warn(
+                f"{100 * outside:.1f}% of the samples are outside the table's "
+                + f"percentages ({self.percentages[0]:g} to "
+                + f"{self.percentages[-1]:g}), whose attenuations are clipped "
+                + "to the table's: extend its percentages to cover the samples "
+                + "(such as from 0.001 to 99)",
+                stacklevel=2,
+            )
 
         def attenuation(elevation, station, time):
             return self(elevation, station, percentages[time, station])
@@ -640,31 +680,32 @@ def sample_exceedances(
 
 
 @dataclass(frozen=True)
-class StationSelection:
+class CoverageSelection:
     """
-    The ground stations chosen to cover positions (see
-    `select_ground_stations`).
+    The sites (such as of ground stations) chosen to cover positions (see
+    `select_covering_sites`).
     """
 
     order: npt.NDArray[np.int64]
     """numpy.typing.NDArray: The candidates chosen, in order: the first `n`
-    are the choice of `n` stations."""
+    are the choice of `n` sites."""
     coverage: npt.NDArray[np.float64]
     """numpy.typing.NDArray: The share of the positions' weight covered by
-    the first `n` stations, for each `n`."""
+    the first `n` sites, for each `n`."""
 
 
-def select_ground_stations(
+def select_covering_sites(
     in_view: npt.ArrayLike,
     count: int,
     weights: npt.ArrayLike | None = None,
-) -> StationSelection:
+) -> CoverageSelection:
     """
-    Chooses ground stations among candidate sites, one at a time, each the
-    one that covers the most weight of positions not yet covered (a greedy
-    maximum coverage, within `1 - 1/e` of the optimum for every number of
-    stations, whose choices are nested), such as of satellites with demand at
-    times in view of a station above its minimum elevation angle.
+    Chooses sites (such as of ground stations) among candidates, one at a
+    time, each the one that covers the most weight of positions not yet
+    covered (a greedy maximum coverage, within `1 - 1/e` of the optimum for
+    every number of sites, whose choices are nested), such as of satellites
+    with demand at times in view of a station above its minimum elevation
+    angle.
 
     Args:
         in_view (numpy.typing.ArrayLike): Whether each position (such as a
@@ -677,7 +718,7 @@ def select_ground_stations(
             weights.
 
     Returns:
-        StationSelection: The stations chosen, in order, and their coverage.
+        CoverageSelection: The sites chosen, in order, and their coverage.
     """
     in_view = np.asarray(in_view, dtype=bool)
     candidates = in_view.shape[-1]
@@ -702,7 +743,7 @@ def select_ground_stations(
         covered += gain[best]
         remaining = np.where(in_view[:, best], 0.0, remaining)
         coverage.append(covered / total if total > 0 else 0.0)
-    return StationSelection(order=np.array(order), coverage=np.array(coverage))
+    return CoverageSelection(order=np.array(order), coverage=np.array(coverage))
 
 
 def get_grid_links(
@@ -748,6 +789,26 @@ def get_grid_links(
     return np.array(sorted(links), dtype=np.int64).reshape(-1, 2)
 
 
+def _check_links(links: npt.ArrayLike | None, count: int) -> npt.NDArray[np.int64]:
+    """Links as distinct pairs of distinct satellites' indices, of shape (links, 2)."""
+    if links is None:
+        return np.zeros((0, 2), dtype=np.int64)
+    links = np.asarray(links)
+    if links.size == 0:
+        return np.zeros((0, 2), dtype=np.int64)
+    if links.ndim != 2 or links.shape[1] != 2:
+        raise ValueError("links must have the shape (links, 2)")
+    if not np.issubdtype(links.dtype, np.integer):
+        raise ValueError("links must be indices of satellites")
+    if links.min() < 0 or links.max() >= count:
+        raise ValueError(f"links must be indices of the {count} satellites")
+    if np.any(links[:, 0] == links[:, 1]):
+        raise ValueError("a link must join two different satellites")
+    if len(np.unique(np.sort(links, axis=1), axis=0)) < len(links):
+        raise ValueError("each link must be given once (in either order)")
+    return links.astype(np.int64)
+
+
 def _top_sum(values: npt.NDArray, count: int | None, axis: int) -> npt.NDArray:
     """The sum of the largest `count` values along an axis (all if `None`)."""
     if count is None or count >= values.shape[axis]:
@@ -786,7 +847,8 @@ def compute_network_throughput(
             shape (times, satellites, stations) (see
             `compute_station_link_rates`).
         links (numpy.typing.ArrayLike | None): The inter-satellite links, as
-            pairs of indices of satellites (see `get_grid_links`), or `None`.
+            distinct pairs of indices of distinct satellites, each once in
+            either order (see `get_grid_links`), or `None`.
         link_rate (float | None): The rate (bits per second) of each
             inter-satellite link each way.
         satellite_antennas (int | None): The gateway antennas of a satellite,
@@ -810,10 +872,10 @@ def compute_network_throughput(
         raise ValueError("demand and station_rates must have 2 and 3 dimensions")
     if station_rates.shape[:2] != demand.shape:
         raise ValueError("station_rates must have the times and satellites of demand")
-    links = np.zeros((0, 2), dtype=int) if links is None else np.asarray(links, int)
+    times, count = demand.shape
+    links = _check_links(links, count)
     if len(links) and link_rate is None:
         raise ValueError("inter-satellite links require their link_rate")
-    times, count = demand.shape
     stations = station_rates.shape[2]
     source, sink = 0, 2 * count + stations + 1
     satellite = np.arange(count) + 1

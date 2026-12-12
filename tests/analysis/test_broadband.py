@@ -4,12 +4,12 @@ Unit tests for the throughput of broadband constellations.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
-import importlib.util
 import math
 import unittest
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
+from scipy.special import ndtri  # pylint: disable=no-name-in-module
 
 from tatc.analysis import (
     AttenuationTable,
@@ -22,7 +22,7 @@ from tatc.analysis import (
     count_satellites_in_view,
     get_grid_links,
     sample_exceedances,
-    select_ground_stations,
+    select_covering_sites,
 )
 from tatc.constants import EARTH_MEAN_RADIUS
 from tatc.schemas import CircularOrbit, Receiver, Transmitter, WalkerConstellation
@@ -34,7 +34,6 @@ from tatc.utils import (
 )
 
 R = EARTH_MEAN_RADIUS
-HAS_SCIPY = importlib.util.find_spec("scipy") is not None
 START = datetime(2020, 1, 1, tzinfo=timezone.utc)
 
 
@@ -106,6 +105,21 @@ class TestInView(unittest.TestCase):
         self.assertAlmostEqual(
             distance[0, 1, 0], compute_slant_range(altitude, elevation), delta=1e-3
         )
+        # below the horizon, and the same as the offsets of each pair
+        rng = np.random.default_rng(0)
+        lat, lon = rng.uniform(-80, 80, 6), rng.uniform(-180, 180, 6)
+        many = np.stack([[_over(a, b, altitude) for a, b in zip(lat[::-1], lon)]] * 2)
+        el, distance = compute_station_geometry(many, lat, lon)
+        up = np.stack([_over(a, b, 0) / R for a, b in zip(lat, lon)])
+        offset = many[:, :, None, :] - R * up[None, None]
+        expected = np.linalg.norm(offset, axis=-1)
+        np.testing.assert_allclose(distance, expected, rtol=1e-9)
+        np.testing.assert_allclose(
+            el,
+            np.degrees(np.arcsin(np.einsum("tsgk,gk->tsg", offset, up) / expected)),
+            atol=1e-6,
+        )
+        self.assertTrue(np.any(el < 0))
 
     def test_link_rates(self):
         altitude = 1150e3
@@ -189,6 +203,8 @@ class TestAttenuation(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             table.at_samples([[1, 1]])
+        with self.assertWarns(UserWarning):
+            table.subset([0]).at_samples([[0.001], [1]])
         with self.assertRaises(ValueError):
             AttenuationTable([30, 10], [1, 2], np.zeros((1, 2, 2)))
         with self.assertRaises(ValueError):
@@ -198,7 +214,6 @@ class TestAttenuation(unittest.TestCase):
         with self.assertRaises(ValueError):
             AttenuationTable.from_function(_linear, [0, 1], [0], [10, 30], [1, 2])
 
-    @unittest.skipUnless(HAS_SCIPY, "requires scipy")
     def test_samples(self):
         # independent times (days apart) and stations: uniform percentages
         days = [START + timedelta(days=i) for i in range(400)]
@@ -218,8 +233,6 @@ class TestAttenuation(unittest.TestCase):
         # correlated in time (seconds apart) and among nearby stations
         seconds = [START + timedelta(seconds=10 * i) for i in range(2000)]
         near = sample_exceedances(seconds, [0, 0.01, 30], [0, 0, 0], seed=2)
-        from scipy.special import ndtri  # pylint: disable=no-name-in-module
-
         z = ndtri(1 - near / 100)
         self.assertGreater(np.corrcoef(z[:-1, 0], z[1:, 0])[0, 1], 0.99)
         self.assertGreater(np.corrcoef(z[:, 0], z[:, 1])[0, 1], 0.9)
@@ -235,7 +248,6 @@ class TestAttenuation(unittest.TestCase):
             sample_exceedances(seconds, [0], [0], rate=0)
 
 
-@unittest.skipUnless(HAS_SCIPY, "requires scipy")
 class TestDemand(unittest.TestCase):
     """Demand of satellites from population."""
 
@@ -298,24 +310,24 @@ class TestDemand(unittest.TestCase):
 
 
 class TestSiting(unittest.TestCase):
-    """Greedy choice of ground stations."""
+    """Greedy choice of covering sites."""
 
     def test_greedy(self):
         in_view = np.array(
             [[1, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1]], dtype=bool
         )
-        selection = select_ground_stations(in_view, 3)
+        selection = select_covering_sites(in_view, 3)
         np.testing.assert_array_equal(selection.order, [0, 1, 2])
         np.testing.assert_allclose(selection.coverage, [0.6, 0.8, 1.0])
-        weighted = select_ground_stations(in_view, 2, weights=[0, 0, 0, 1, 5])
+        weighted = select_covering_sites(in_view, 2, weights=[0, 0, 0, 1, 5])
         np.testing.assert_array_equal(weighted.order, [2, 1])
         np.testing.assert_allclose(weighted.coverage, [5 / 6, 1.0])
         # positions of several axes
         self.assertEqual(
-            len(select_ground_stations(in_view.reshape(5, 1, 3), 1).order), 1
+            len(select_covering_sites(in_view.reshape(5, 1, 3), 1).order), 1
         )
         with self.assertRaises(ValueError):
-            select_ground_stations(in_view, 4)
+            select_covering_sites(in_view, 4)
 
 
 class TestGrid(unittest.TestCase):
@@ -364,7 +376,6 @@ class TestGrid(unittest.TestCase):
             get_grid_links(walker)
 
 
-@unittest.skipUnless(HAS_SCIPY, "requires scipy")
 class TestThroughput(unittest.TestCase):
     """Maximum flows over networks of satellites and stations."""
 
@@ -381,6 +392,15 @@ class TestThroughput(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             compute_network_throughput(demand, rates, line)
+        # links checked: in range, distinct, once in either order
+        for bad in [[[0, 3]], [[-1, 0]], [[1, 1]], [[0, 1], [1, 0]], [[0, 1, 2]]]:
+            with self.assertRaises(ValueError):
+                compute_network_throughput(demand, rates, bad, 4e6)
+        with self.assertRaises(ValueError):
+            compute_network_throughput(demand, rates, [[0.0, 1.0]], 4e6)
+        self.assertEqual(
+            compute_network_throughput(demand, rates, np.zeros((0, 2), int), 4e6)[0], 0
+        )
 
     def test_antennas(self):
         # two satellites in view of one station

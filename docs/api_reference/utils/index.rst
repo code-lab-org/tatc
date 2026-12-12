@@ -193,6 +193,8 @@ Utility Functions
 
 .. autofunction:: tatc.utils.compute_atmospheric_loss
 
+.. autofunction:: tatc.utils.compute_sky_noise_temperature
+
 .. autofunction:: tatc.utils.compute_carrier_to_noise_density
 
 .. autofunction:: tatc.utils.combine_carrier_ratios

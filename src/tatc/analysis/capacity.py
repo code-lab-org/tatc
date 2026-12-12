@@ -191,7 +191,7 @@ def compute_satellite_capacity(
         losses=payload.losses,
         margin=payload.margin,
         carrier_to_interference=payload.carrier_to_interference,
-        bandwidth=payload.carrier_bandwidth,
+        interference_bandwidth=payload.carrier_bandwidth,
         modes=payload.modes,
         modem=payload.modem,
     )

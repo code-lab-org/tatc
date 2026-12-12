@@ -24,9 +24,9 @@ Demand
 
 Ground Stations
 ---------------
-.. autofunction:: tatc.analysis.select_ground_stations
+.. autofunction:: tatc.analysis.select_covering_sites
 
-.. autoclass:: tatc.analysis.StationSelection
+.. autoclass:: tatc.analysis.CoverageSelection
 
 .. autofunction:: tatc.analysis.compute_station_link_rates
 
