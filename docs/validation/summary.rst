@@ -374,12 +374,14 @@ Trade Studies
        (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
    * - Ground station selection (`satellites_from_element_sets`, `collect_downlinks`, `summarize_contacts`,
        `select_ground_stations`, solved with SciPy's HiGHS; the catalog's `commercial_ground_stations`)
-     - Kim, Eddy, Srinivas, and Kochenderfer (2025): Walker-Star constellations with KSAT and Atlas (Table IV), and
+     - Kim, Eddy, Srinivas, and Kochenderfer (2026): Walker-Star constellations with KSAT and Atlas (Table IV), and
        Capella, ICEYE, and Flock with five providers' 86 stations (Tables VI and VII)
      - Table IV's six stations give the optimal maximum gap (0.919 vs. 0.9 h); optimal data a year within 1.5 to 4%
        (5.44, 43.85, and 97.90 vs. 5.23, 43.04, and 96.45 PB, with 10 stations: the paper states neither); every program
-       solved exactly, Flock's in 4 minutes, which the paper solved only heuristically; least maximum gaps of 1.20, 1.44,
-       and 1.20 h, against the paper's "optimal" 1.42 h for Capella and heuristic gaps 1.2 to 1.9 times the optima
+       solved exactly, Flock's data in 4 minutes, and the least maximum gaps of ICEYE and Flock, for which the paper's
+       program did not converge; least maximum gaps with 10 stations of 1.20, 1.44, and 1.20 h, against the paper's
+       "optimal" 1.42 h for Capella (1.40 h with 9 stations, which the paper's data also allows) and heuristic gaps 1.2
+       to 1.9 times the optima
        (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
    * - Provider networks, surrogate windows, and searches of station sets (`select_ground_stations`,
        `GroundServicePrices`, `price_ground_services`, `summarize_contacts`, `schedule_contacts`, `DesignSpace`, `Subset`,

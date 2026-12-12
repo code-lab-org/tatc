@@ -134,6 +134,14 @@ class TestScheduleContacts(unittest.TestCase):
             )
             self.assertAlmostEqual(scheduled["data"].sum(), best)
 
+    def test_without_duration(self):
+        """A contact without duration takes an antenna at its time."""
+        contacts = _contacts([("a", "x", 0, 10), ("b", "x", 5, 5)])
+        contacts["data"] = [1.0, 2.0]
+        scheduled = schedule_contacts(contacts, 1, value="data")
+        self.assertEqual(scheduled["satellite"].tolist(), ["b"])
+        self.assertEqual(len(schedule_contacts(contacts, 2, value="data")), 2)
+
     def test_errors(self):
         """Invalid contacts and limits raise errors."""
         contacts = _contacts([("a", "x", 0, 10)])

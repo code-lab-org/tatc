@@ -631,7 +631,9 @@ def price_ground_services(  # pylint: disable=too-many-arguments,too-many-locals
     Args:
         contacts (pandas.DataFrame): The contacts: the `start`, `end`,
             `satellite`, and `ground_station` of each (those of other
-            stations are ignored).
+            stations, and outside the period, are ignored, and those that
+            cross an edge of the period are priced for their minutes within
+            it).
         start (datetime.datetime): The start of the period of the contacts.
         end (datetime.datetime): The end of the period of the contacts.
         stations (Mapping[str, Any] | Sequence[str]): The leased stations:
@@ -656,15 +658,24 @@ def price_ground_services(  # pylint: disable=too-many-arguments,too-many-locals
         ValueError: if the period is empty, a station has no prices, or
             licenses are not `"contacted"` or `"all"`.
     """
-    years = (pd.Timestamp(end) - pd.Timestamp(start)).total_seconds() / (365.25 * 86400)
+    begin, stop = (
+        stamp.tz_localize("UTC") if stamp.tz is None else stamp
+        for stamp in (pd.Timestamp(start), pd.Timestamp(end))
+    )
+    years = (stop - begin).total_seconds() / (365.25 * 86400)
     if years <= 0:
         raise ValueError("the period of the contacts must have a duration")
     if licenses not in ("contacted", "all"):
         raise ValueError(f"licenses must be 'contacted' or 'all', not {licenses!r}")
     table = _get_station_prices(stations, prices).set_index("station")
-    used = contacts[contacts["ground_station"].isin(table.index)]
+    # the contacts of the stations during the period, clipped to it
+    starts = pd.to_datetime(contacts["start"], utc=True)
+    ends = pd.to_datetime(contacts["end"], utc=True)
+    inside = contacts["ground_station"].isin(table.index) & (ends > begin)
+    inside &= starts < stop
+    used = contacts[inside]
     minutes = (
-        pd.to_datetime(used["end"]) - pd.to_datetime(used["start"])
+        ends[inside].clip(upper=stop) - starts[inside].clip(lower=begin)
     ).dt.total_seconds().to_numpy(dtype=float) / 60
     price = table.loc[used["ground_station"]]
     billed = np.maximum(minutes, price["minimum_minutes"].to_numpy())
