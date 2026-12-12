@@ -33,6 +33,7 @@ dependencies = [
     "spiceypy",
     "typing-extensions",
     "pyyaml",
+    "scipy >= 1.10",
 ]
 dynamic = ["version"]
 
@@ -109,7 +110,6 @@ osse = [
     "netcdf4",
     "pydap",
     "rioxarray",
-    "scipy",
     "scikit-learn",
     "seaborn",
     "xarray"
@@ -124,8 +124,7 @@ tradespace = [
     "joblib",
     "matplotlib",
     "optuna",
-    "pymoo",
-    "scipy >= 1.9"
+    "pymoo"
 ]
 validation = [
     "tatc[examples,preprocess]",
@@ -140,7 +139,6 @@ validation = [
     "pyhdf",
     "pymsis",
     "requests",
-    "scipy",
     "xarray"
 ]
 

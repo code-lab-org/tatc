@@ -1,4 +1,3 @@
-import importlib.util
 import itertools
 import unittest
 from datetime import timedelta
@@ -8,8 +7,6 @@ import pandas as pd
 
 from tatc.analysis import schedule_contacts
 from tatc.tradespace import GroundServicePrices, select_ground_stations
-
-HAS_SCIPY = importlib.util.find_spec("scipy") is not None
 
 START = pd.Timestamp("2025-01-01", tz="UTC")
 
@@ -57,7 +54,6 @@ class TestSelectGroundStations(unittest.TestCase):
     Unit tests for the selection of ground stations.
     """
 
-    @unittest.skipUnless(HAS_SCIPY, "requires scipy")
     def test_value(self):
         """The stations of the most value are those of the best schedule of
         any set of as many stations."""
@@ -98,7 +94,6 @@ class TestSelectGroundStations(unittest.TestCase):
             ((minutes["end"] - minutes["start"]).dt.total_seconds() / 60).sum(),
         )
 
-    @unittest.skipUnless(HAS_SCIPY, "requires scipy")
     def test_gap(self):
         """The stations of the least maximum gap are those of the least gap
         of any set of as many stations, by chains that do not overlap."""
@@ -169,7 +164,6 @@ class TestSelectGroundStations(unittest.TestCase):
         )
         self.assertAlmostEqual(selection.objective.total_seconds(), best, delta=1)
 
-    @unittest.skipUnless(HAS_SCIPY, "requires scipy")
     def test_cost(self):
         """The least cost of services meets the daily value of each
         satellite, with integration, setup, fees, licenses, and contacts."""

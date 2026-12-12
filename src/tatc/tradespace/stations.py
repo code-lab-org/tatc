@@ -6,7 +6,7 @@ of ground station services, as Eddy, Ho, and Kochenderfer (2025, "Optimal
 Ground Station Selection for Low-Earth Orbiting Satellites") and Kim, Eddy,
 Srinivas, and Kochenderfer (2026, "Scalable Ground Station Selection for
 Large LEO Constellations") select them. The programs are solved with HiGHS
-through `scipy.optimize.milp`, which requires SciPy (1.9 or later).
+through `scipy.optimize.milp`.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -93,15 +93,10 @@ class _Program:
         """Minimizes the objective (scaled to a largest coefficient of 100)
         with HiGHS, returning the result (the objective and bound in the
         units of the objective)."""
-        try:
-            # pylint: disable=import-outside-toplevel
-            from scipy.optimize import Bounds, LinearConstraint, milp
-            from scipy.sparse import coo_array
-        except ImportError as error:  # pragma: no cover
-            raise ImportError(
-                "selecting ground stations requires scipy (1.9 or later): "
-                "pip install scipy"
-            ) from error
+        # pylint: disable-next=import-outside-toplevel
+        from scipy.optimize import Bounds, LinearConstraint, milp
+        from scipy.sparse import coo_array  # pylint: disable=import-outside-toplevel
+
         scale = np.abs(objective).max() / 100 if np.any(objective) else 1.0
         options: dict[str, Any] = {"mip_rel_gap": mip_gap}
         if time_limit is not None:
@@ -565,7 +560,7 @@ def select_ground_stations(  # pylint: disable=too-many-arguments,too-many-local
     satellites in a period (such as of `tatc.analysis.collect_downlinks`
     with candidate stations, of a surrogate window scaled to a mission), by
     integer programs solved exactly (to the tolerances) with HiGHS through
-    `scipy.optimize.milp`, which requires SciPy:
+    `scipy.optimize.milp`:
 
     * `"value"`: the most value (such as data, or minutes) of the contacts
       scheduled at the selected stations (see

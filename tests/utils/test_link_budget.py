@@ -4,13 +4,16 @@ import numpy as np
 
 from tatc.schemas import LinkMode, Receiver, ShannonModem, Transmitter
 from tatc.utils import (
+    combine_carrier_ratios,
     compute_antenna_gain,
     compute_atmospheric_loss,
+    compute_carrier_to_noise_and_interference_density,
     compute_carrier_to_noise_density,
     compute_free_space_path_loss,
     compute_link_rate,
     compute_mode_rate,
     compute_shannon_rate,
+    compute_sky_noise_temperature,
     get_band,
     get_eirp,
     get_frequency,
@@ -218,3 +221,203 @@ class TestTables(unittest.TestCase):
             get_link_modes("dvb-s3", 1e6)
         with self.assertRaises(ValueError):
             get_link_modes("dvb-s2", 1e6, ["QPSK 7/8"])
+
+    def test_dvb_s2x(self):
+        """
+        Tests DVB-S2X's modes, which include DVB-S2's.
+        """
+        modes = get_link_modes("dvb-s2x", 500e6 / 1.1)
+        self.assertEqual(len(modes), 28 + 39)
+        names = [mode.name for mode in modes]
+        self.assertIn("QPSK 1/2", names)  # of DVB-S2
+        self.assertEqual(names[-1], "256APSK 3/4")
+        # 256APSK 3/4: Es/N0 19.57 dB at 5.900855 bits per symbol, the 2,682.1 Mbps of
+        # SpaceX's gateway uplink of del Portillo, Cameron, and Crawley (2019)
+        (fastest,) = get_link_modes("dvb-s2x", 500e6 / 1.1, ["256APSK 3/4"])
+        self.assertAlmostEqual(fastest.data_rate / 1e6, 2682.2, places=1)
+        self.assertAlmostEqual(fastest.required_ebn0, 19.57 - 10 * np.log10(5.900855))
+        # without the modes designed for linear channels
+        nonlinear = get_link_modes("dvb-s2x", 500e6 / 1.1, linear=False)
+        self.assertEqual(len(nonlinear), 28 + 39 - 13)
+        self.assertFalse(any(mode.name.endswith("-L") for mode in nonlinear))
+        self.assertEqual(
+            len(get_link_modes("dvb-s2x", 1e6, ["16APSK 2/3-L"], linear=False)), 1
+        )
+
+    def test_interference(self):
+        """
+        Tests carrier to noise plus interference.
+        """
+        # SpaceX's gateway uplink of del Portillo, Cameron, and Crawley (2019): C/N
+        # 32.4 dB with C/ACI 27, C/ASI 27, C/XPI 25, and C/3IM 30 dB
+        self.assertAlmostEqual(
+            combine_carrier_ratios(32.4, 27, 27, 25, 30), 20.59, places=2
+        )
+        self.assertAlmostEqual(combine_carrier_ratios(10, 10), 10 - 10 * np.log10(2))
+        np.testing.assert_allclose(
+            combine_carrier_ratios([10, 20], 30), [9.957, 19.586], atol=1e-3
+        )
+        with self.assertRaises(ValueError):
+            combine_carrier_ratios()
+        bandwidth = 500e6
+        cn0 = 32.4 + 10 * np.log10(bandwidth)
+        self.assertAlmostEqual(
+            compute_carrier_to_noise_and_interference_density(cn0, 20.89, bandwidth),
+            combine_carrier_ratios(32.4, 20.89) + 10 * np.log10(bandwidth),
+        )
+        with self.assertRaises(ValueError):
+            compute_carrier_to_noise_and_interference_density(cn0, 20, 0)
+
+    def test_link_rate_with_interference(self):
+        """
+        Tests that interference lowers a link's rate, and reproduces a published one.
+        """
+        modes = get_link_modes("dvb-s2x", 500e6 / 1.1)
+        receiver = Receiver(band="Ka", g_over_t=13.6, zenith_attenuation=0)
+        clear = Transmitter(
+            band="Ka", frequency=28.5e9, eirp=68.4, losses=2.9, margin=0, modes=modes
+        )
+        interfered = clear.model_copy(
+            update={
+                "carrier_to_interference": combine_carrier_ratios(27, 27, 25, 30),
+                "interference_bandwidth": 500e6,
+            }
+        )
+        self.assertAlmostEqual(
+            compute_link_rate(interfered, receiver, 1684e3) / 1e6, 2682.2, places=1
+        )
+        # farther, interference and noise together drop the mode before noise alone does
+        far = 6000e3
+        self.assertLess(
+            compute_link_rate(interfered, receiver, far),
+            compute_link_rate(clear, receiver, far),
+        )
+        # a modem's bandwidth serves the interference
+        modem = Transmitter(
+            band="Ka",
+            eirp=60,
+            modem=ShannonModem(bandwidth=100e6),
+            carrier_to_interference=10,
+        )
+        self.assertEqual(modem.get_interference_bandwidth(), 100e6)
+        self.assertLessEqual(
+            compute_link_rate(modem, receiver, 1000e3), 100e6 * np.log2(1 + 10)
+        )
+        with self.assertRaises(ValueError):
+            Transmitter(band="Ka", eirp=60, modes=modes, carrier_to_interference=20)
+
+    def test_link_rate_with_attenuation(self):
+        """
+        Tests that an attenuation given replaces the clear-sky loss.
+        """
+        modes = get_link_modes("dvb-s2x", 500e6 / 1.1)
+        transmitter = Transmitter(
+            band="Ka", frequency=28.5e9, eirp=68.4, margin=0, modes=modes
+        )
+        receiver = Receiver(band="Ka", g_over_t=13.6)
+        # the published 2.9 dB at 40 degrees, as losses or as an attenuation
+        lossy = transmitter.model_copy(update={"losses": 2.9})
+        clear = Receiver(band="Ka", g_over_t=13.6, zenith_attenuation=0)
+        self.assertEqual(
+            compute_link_rate(transmitter, receiver, 1684e3, 40, attenuation=2.9),
+            compute_link_rate(lossy, clear, 1684e3, 40),
+        )
+        rates = compute_link_rate(
+            transmitter, receiver, [1684e3] * 3, [40] * 3, attenuation=[0, 20, 30]
+        )
+        self.assertEqual(rates[0], compute_link_rate(transmitter, clear, 1684e3))
+        self.assertGreater(rates[0], rates[1])
+        self.assertGreater(rates[1], rates[2])
+
+    def test_link_rate_with_external_interference(self):
+        """
+        Tests that interference outside the carrier's path falls with its fade.
+        """
+        modes = get_link_modes("dvb-s2x", 500e6 / 1.1)
+        receiver = Receiver(band="Ka", g_over_t=13.6)
+        fixed = Transmitter(
+            band="Ka",
+            frequency=28.5e9,
+            eirp=68.4,
+            margin=0,
+            modes=modes,
+            interference_bandwidth=500e6,
+            carrier_to_interference=combine_carrier_ratios(27, 27, 25, 30),
+        )
+        external = fixed.model_copy(
+            update={
+                "carrier_to_interference": combine_carrier_ratios(27, 25, 30),
+                "carrier_to_external_interference": 27,
+            }
+        )
+        # the same under a clear sky, at an attenuation equal to it, or between
+        # satellites
+        clear = compute_atmospheric_loss(40, get_band("Ka").zenith_attenuation)
+        for kwargs in [{}, {"attenuation": clear}]:
+            self.assertAlmostEqual(
+                compute_link_rate(external, receiver, 1684e3, 40, **kwargs),
+                compute_link_rate(fixed, receiver, 1684e3, 40, **kwargs),
+            )
+        self.assertEqual(
+            compute_link_rate(external, receiver, 1684e3),
+            compute_link_rate(fixed, receiver, 1684e3),
+        )
+        # a fade lowers the external ratio too: the mode drops sooner
+        n = 24
+        fades = np.arange(n) / 2 + clear
+        held = compute_link_rate(fixed, receiver, [1684e3] * n, [40] * n, fades)
+        fading = compute_link_rate(external, receiver, [1684e3] * n, [40] * n, fades)
+        self.assertTrue(np.all(fading <= held))
+        self.assertTrue(np.any(fading < held))
+        with self.assertRaises(ValueError):
+            Transmitter(
+                band="Ka", eirp=60, modes=modes, carrier_to_external_interference=20
+            )
+
+    def test_sky_noise(self):
+        """
+        Tests the noise an attenuation adds to a ground station's receiver.
+        """
+        self.assertEqual(compute_sky_noise_temperature(0), 0)
+        self.assertAlmostEqual(compute_sky_noise_temperature(10 * np.log10(2)), 275 / 2)
+        np.testing.assert_allclose(
+            compute_sky_noise_temperature([10, 100], 290), [261, 290], atol=1e-6
+        )
+        modes = get_link_modes("dvb-s2", 250e6 / 1.1)
+        transmitter = Transmitter(
+            band="Ku", frequency=13.5e9, eirp=36.7, margin=0, modes=modes
+        )
+        quiet = Receiver(
+            band="Ku",
+            antenna_diameter=0.7,
+            antenna_efficiency=0.6,
+            system_noise_temperature=362.9,
+        )
+        noisy = quiet.model_copy(update={"medium_temperature": 275})
+        # the same under a clear sky; lower in rain
+        self.assertEqual(
+            compute_link_rate(transmitter, noisy, 1684e3, 40),
+            compute_link_rate(transmitter, quiet, 1684e3, 40),
+        )
+        n = 61
+        clear = compute_atmospheric_loss(40, get_band("Ku").zenith_attenuation)
+        fades = clear + np.linspace(0, 6, n)
+        q = compute_link_rate(transmitter, quiet, [1684e3] * n, [40] * n, fades)
+        r = compute_link_rate(transmitter, noisy, [1684e3] * n, [40] * n, fades)
+        self.assertTrue(np.all(r <= q))
+        self.assertTrue(np.any(r < q))
+        # with g_over_t, the temperature serves only the sky noise
+        merit = get_g_over_t(quiet, 13.5e9)
+        given = Receiver(
+            band="Ku",
+            g_over_t=merit,
+            system_noise_temperature=362.9,
+            medium_temperature=275,
+        )
+        np.testing.assert_allclose(
+            compute_link_rate(transmitter, given, [1684e3] * n, [40] * n, fades), r
+        )
+        with self.assertRaises(ValueError):
+            Receiver(band="Ku", g_over_t=merit, system_noise_temperature=362.9)
+        with self.assertRaises(ValueError):
+            Receiver(band="Ku", g_over_t=merit, medium_temperature=275)

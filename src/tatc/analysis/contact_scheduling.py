@@ -114,15 +114,10 @@ def _schedule_program(  # pylint: disable=too-many-locals
     clique of contacts (an integer program, solved with HiGHS through
     `scipy.optimize.milp`): whether each contact is chosen.
     """
-    try:
-        # pylint: disable=import-outside-toplevel
-        from scipy.optimize import Bounds, LinearConstraint, milp
-        from scipy.sparse import csr_array
-    except ImportError as error:  # pragma: no cover
-        raise ImportError(
-            "scheduling contacts with the antennas of stations requires scipy "
-            "(1.9 or later): pip install scipy"
-        ) from error
+    # pylint: disable-next=import-outside-toplevel
+    from scipy.optimize import Bounds, LinearConstraint, milp
+    from scipy.sparse import csr_array  # pylint: disable=import-outside-toplevel
+
     columns = np.concatenate([members for members, _ in rows])
     pointers = np.cumsum([0] + [len(members) for members, _ in rows])
     matrix = csr_array(
@@ -171,8 +166,7 @@ def schedule_contacts(  # pylint: disable=too-many-arguments,too-many-locals
     Without limits of antennas, each satellite's schedule is found exactly by
     dynamic programming (weighted interval scheduling). With limits, the
     schedule of every satellite is an integer program solved exactly (to
-    HiGHS's tolerances) with `scipy.optimize.milp`, which requires SciPy:
-    unless the antennas of each station are enough for its contacts at
+    HiGHS's tolerances) with `scipy.optimize.milp`, unless the antennas of each station are enough for its contacts at
     every time, in which case they do not limit the schedule.
 
     Args:
