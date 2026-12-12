@@ -170,6 +170,30 @@ class TestInView(unittest.TestCase):
                 compute_station_link_rates(
                     positions, [0], [0], transmitter, receiver, 10, attenuation
                 )
+        # a table's functions must fit the stations and times, and a table
+        # itself (taking a percentage, not a time) is refused
+        table = AttenuationTable([10, 90], [0.1, 10], np.full((2, 2, 2), 26.0))
+        np.testing.assert_allclose(
+            compute_station_link_rates(
+                positions,
+                [0],
+                [0],
+                transmitter,
+                receiver,
+                10,
+                table.subset([0]).at_samples([[1.0]]),
+            ),
+            [[[faded], [0]]],
+        )
+        for attenuation in [
+            table,
+            table.at_percentage(1),
+            table.subset([0]).at_samples([[1.0], [1.0]]),
+        ]:
+            with self.assertRaises(ValueError):
+                compute_station_link_rates(
+                    positions, [0], [0], transmitter, receiver, 10, attenuation
+                )
 
 
 def _linear(latitude, longitude, elevation, percentage):
@@ -439,6 +463,13 @@ class TestThroughput(unittest.TestCase):
         with self.assertRaises(ValueError):
             compute_network_throughput(
                 np.array([[1e18]]), np.array([[[1e18]]]), resolution=1
+            )
+        for demand, rates in [([[np.nan]], [[[1.0]]]), ([[1.0]], [[[np.inf]]])]:
+            with self.assertRaises(ValueError):
+                compute_network_throughput(demand, rates)
+        with self.assertRaises(ValueError):
+            compute_network_throughput(
+                np.ones((1, 2)), np.ones((1, 2, 1)), [[0, 1]], np.nan
             )
 
 

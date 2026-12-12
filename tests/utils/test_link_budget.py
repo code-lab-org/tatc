@@ -286,6 +286,13 @@ class TestTables(unittest.TestCase):
         self.assertAlmostEqual(
             compute_link_rate(interfered, receiver, 1684e3) / 1e6, 2682.2, places=1
         )
+        # a copy bypassing the validator without the bandwidth is refused
+        with self.assertRaises(ValueError):
+            compute_link_rate(
+                clear.model_copy(update={"carrier_to_interference": 20}),
+                receiver,
+                1684e3,
+            )
         # farther, interference and noise together drop the mode before noise alone does
         far = 6000e3
         self.assertLess(

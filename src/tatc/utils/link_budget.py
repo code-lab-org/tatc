@@ -549,6 +549,13 @@ def compute_link_rate(
                 transmitter.carrier_to_external_interference - (atmosphere - clear)
             )
         if ratios:
+            if transmitter.get_interference_bandwidth() is None:
+                # the transmitter's validator requires it, unless bypassed
+                # (such as by model_copy)
+                raise ValueError(
+                    "the carrier to interference ratios require the "
+                    + "transmitter's interference_bandwidth (or a modem)"
+                )
             cn0 = compute_carrier_to_noise_and_interference_density(
                 cn0,
                 combine_carrier_ratios(*ratios),
