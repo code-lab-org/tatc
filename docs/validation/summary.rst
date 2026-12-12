@@ -378,9 +378,10 @@ Trade Studies
        72 deg, their daily ionospheric profiles from GPS and GLONASS by latitude region (Table 1, Fig. 6b)
      - Shares of profiles by latitude region within 3.1 points; 1.9 times the profiles at 520 km (setting
        occultations alone within 6%); 6.9% and 6.3% fewer at 800 km, from the orbital period, against the paper's 27% and
-       24% (a fifth to a quarter of them); best designs at low (OSSE 7) and high latitudes (OSSE 9) as published, ranks correlated 0.93 to 1.00;
-       the most profiles from OSSE 9 rather than the paper's OSSE 6 (by 2%), from the reduction at 800 km
-       (:doc:`trade_studies/ValidateProfileCountsRO`)
+       24% (a fifth to a quarter of them); best designs at low (OSSE 7) and high latitudes (OSSE 9) and worst at middle
+       latitudes (OSSEs 1, 3, and 7) as published, ranks correlated 0.93 to 1.00; the paper's best design overall
+       (OSSE 6, from its assimilation's global ranking) within 2% of OSSEs 7 and 9 by TAT-C's counts, without the
+       reduction at 800 km (:doc:`trade_studies/ValidateProfileCountsRO`)
    * - Ionospheric profiles of real receivers (`collect_occultations`, `SatelliteSystem.build` with `element_sets`)
      - COSMIC-2 (14 May 2026) and COSMIC (13 March 2015, and 44 days of its orbit raising in 2006 and 2007): profiles
        of CDAAC
