@@ -379,9 +379,10 @@ Trade Studies
        (Tables 5, 6, and 8)
      - From the published C/N, with the interference combined and each MODCOD identified by its rate, every link
        reproduced: Eb/(N0+I0) within 0.09 dB, the modes' required Eb/N0 within 0.03 dB; the published C/N does not
-       follow from its EIRP, losses, and G/T (-6.0 to +2.6 dB), and two gateway MODCODs are mislabeled; the published
-       modes are the fastest that close at margins of about 0.6-0.8 dB; peak rates a satellite within 0.5-3.8%;
-       SpaceX's user payload 26.9-33.7 Gb/s with the published interference and fade, 30.6-38.2 Gb/s without
+       follow from its EIRP, losses, and G/T (-6.0 to +2.6 dB; Telesat's gateway is the C/N of a quarter of its
+       bandwidth), and two gateway MODCODs are mislabeled; the published modes are the fastest that close at margins
+       of about 0.6-0.8 dB; peak rates a satellite within 0.5-3.8%, though Table 8's maxima are not the modes of
+       Table 5 (Telesat's is 256APSK 29/45-L, OneWeb's about 16APSK 25/36); SpaceX's user payload 26.9-33.7 Gb/s with the published interference and fade, 30.6-38.2 Gb/s without
        (paper's rate: 21.6-27.0; filing: 17-23); Anderson et al.'s Starlink budget combines SpaceX's gateway and user
        links (:doc:`trade_studies/ValidateThroughputMegaConstellations`)
    * - Constellation throughput (`compute_earth_fixed_positions`, `count_satellites_in_view`,
@@ -390,15 +391,19 @@ Trade Studies
      - Same study: satellites in line of sight (Fig. 4), demand from GPWv4 population (eq. 1), ground stations
        (Fig. 10), and total system throughput over ISLs and gateways (Tables 7 and 9)
      - Satellites in line of sight reproduced (SpaceX 24 at the equator, 56-57 near 50 deg); Telesat within 6-15%
-       of Table 7, saturating at 40 stations (paper: 42); OneWeb at its ceiling of demand (1.88 vs. 1.56 Tb/s),
-       lowered from 2.43 Tb/s by its fixed beams (on 15 arc-minute cells); SpaceX 46-130% higher (35.7 vs. 23.7 Tb/s
-       at its ceiling of demand), limited by the stations' antennas with ISLs; weather sampled from ITU-Rpy's
-       attenuations (correlated as P.1853's rain) lowers the throughputs by 1% or less (2% with other earth stations'
-       C/ASI fading), and every station at once at its attenuation exceeded 5% or 0.5% of the time by 0-5% and 0-8%
-       with interference held (Telesat 17-32% at 99.5% with 30-40 stations), up to 15% and 25% with C/ASI fading
-       (Telesat 38-49%); the gateways' 7 dB fade margin holds only with all interference fading with them (about
-       1 dB with C/ASI unfaded); coverage at 99% availability (eq. 2) within 1.1 points of a clear sky; the
-       published attenuations are ITU-R's at Boston exceeded 5-8% of the time, not the captions' 0.5-1%
+       of Table 7 (2-5% at 30 stations with its uplinks at Table 8's maximum), saturating at 40 stations (paper:
+       42); OneWeb at its ceiling of demand (1.88 vs. 1.56 Tb/s), lowered from 2.43 Tb/s by its fixed beams (on 15
+       arc-minute cells), and within 2-3% of Table 7 at 30-40 stations with its stations' antennas assigned to their
+       best links regardless of demand and its rate at Table 8's average; SpaceX 46-130% higher (35.7 vs. 23.7 Tb/s
+       at its ceiling of demand, 29.2 Tb/s with its steerable beams capped), limited by the stations' antennas with
+       ISLs, and 42-92% higher with antennas assigned by link; antennas assigned one to one for the most demand
+       change the throughputs by at most 2.3%; weather sampled from ITU-Rpy's attenuations (correlated as P.1853's
+       rain) lowers the throughputs by 1% or less (2% with other earth stations' C/ASI fading), and every station at
+       once at its attenuation exceeded 5% or 0.5% of the time by 0-5% and 0-7% with interference held (Telesat
+       18-33% at 99.5% with 30-40 stations), up to 14% and 26% with C/ASI fading (Telesat 39-51%); the gateways'
+       7 dB fade margin holds only with all interference fading with them (about 1 dB with C/ASI unfaded); coverage
+       at 99% availability (eq. 2) within 0.3 points of a clear sky; the published attenuations are ITU-R's at
+       Boston (at the paper's versions of the recommendations) exceeded 5-8% of the time, not the captions' 0.5-1%
        (:doc:`trade_studies/ValidateThroughputMegaConstellations`)
 
 Modeling Guidance
@@ -511,6 +516,15 @@ numerical error in TAT-C:
   rain does not fall at every station at once; sample weather instead
   (`sample_exceedances`) for typical throughputs. Ka-band links at low
   elevations are the most affected.
+* **Broadband demand and gateway antennas.** A constellation's throughput
+  depends more on its demand and on how its stations' antennas are assigned
+  to satellites than on whether the antennas share their capacity:
+  `compute_network_throughput`'s maximum flow is within 2.3% of a
+  one-to-one assignment for the most demand. Antennas assigned to each
+  station's best links regardless of demand carry up to 30% less with 30
+  stations (OneWeb and SpaceX without ISLs). Steerable beams, each at most
+  its share of a satellite's rate, lower SpaceX's demand by 18% from its
+  whole field of regard. State both choices, and compare them.
 * **Navigation constellations.** Model the operational satellites (those with
   healthy broadcast ephemerides); public TLE groups include others, which make
   DOP 4 to 16% optimistic.
