@@ -101,6 +101,8 @@ Utility Functions
 
 .. autofunction:: tatc.utils.align_element_switches
 
+.. autofunction:: tatc.utils.read_element_sets
+
 .. autofunction:: tatc.utils.compute_max_access_time
 
 .. autofunction:: tatc.utils.compute_max_transit_time

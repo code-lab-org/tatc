@@ -27,7 +27,7 @@ resources:
 configurations:
   occultations:
     grade: timing
-    description: Setting and rising occultations of GPS satellites within 58 deg of the receiver's velocity or anti-velocity, with the representative point of each where the straight line between the satellites reaches 0 km, as the refracted signal reaches the reference point of UCAR's profiles (about 13 km above the surface).
+    description: Setting and rising occultations of GPS satellites within 58 deg of the receiver's velocity or anti-velocity, with the representative point of each where the straight line between the satellites reaches 0 km, as the refracted signal reaches the reference point of UCAR's profiles (about 13 km above the surface). Each is recorded with the share of each constellation and direction recorded in UCAR's processing.
     platforms: [metop-b, metop-c]
     velocity_frame: inertial
     sounding:
@@ -36,6 +36,8 @@ configurations:
       max_yaw: 58
       range_elevation: [-200000, 60000]
       sample_elevation: 0
+      recording_yield:
+        gps: {setting: 0.84, rising: 0.61}
       provenance:
         constellations:
           kind: nominal
@@ -53,8 +55,13 @@ configurations:
           source: validate_catalog_gras.py --fit, the median elevation of the straight line when the refracted signal's tangent point is at the reference point of UCAR's refractivity profiles (0.16 km, from their impact parameters and bending angles), rounded to the nearest kilometer
           platforms: [metop-b, metop-c]
           period: "2026-05-13"
+        recording_yield:
+          kind: measured
+          source: validate_catalog_gras.py --fit, the share of the predicted occultations of each constellation and direction that UCAR's processing recorded (with a calibrated phase file), rounded to two decimals
+          platforms: [metop-b, metop-c]
+          period: "2026-05-13"
     limitations:
-      - Every occultation of the transmitters is predicted, whereas GRAS records only some of them, so counts are upper bounds on those recorded.
+      - Each occultation is recorded with the recording yield of its direction, drawn independently, whereas GRAS selects the transmitters it tracks; the yields are those of one day of UCAR's processing (with calibrated phase files).
       - Refraction is not modeled, so the sample elevation is that of the straight line, not of the refracted signal, and the representative point is that of the straight line, not the refracted signal's tangent point at the profile's reference point, from which it was 11.4 km (median) on the held-out day.
 limitations:
   - The fitting and held-out days are the days on which UCAR's processing holds both receivers' occultations 30 days apart (2026-05-13 and 2026-06-12).

@@ -37,6 +37,9 @@ Radio Occultation Receiver
 .. autopydantic_model:: tatc.schemas.OccultationReceiver
   :members:
 
+.. autopydantic_model:: tatc.schemas.RecordingYield
+  :members:
+
 Performance and Resources
 -------------------------
 

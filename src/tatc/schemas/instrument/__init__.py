@@ -15,7 +15,13 @@ from .simple import Instrument
 from .pointed import PixelShape, PointedInstrument
 from .conical import ConicalInstrument
 from .in_situ import InSituInstrument
-from .sounder import LimbSounder, OccultationReceiver, ScanDirection, ScanStart
+from .sounder import (
+    LimbSounder,
+    OccultationReceiver,
+    RecordingYield,
+    ScanDirection,
+    ScanStart,
+)
 
 _BASE_FIELDS = set(Instrument.model_fields)
 _POINTED_FIELDS = set(PointedInstrument.model_fields) - _BASE_FIELDS
@@ -137,6 +143,7 @@ __all__ = [
     "OccultationReceiver",
     "PixelShape",
     "PointedInstrument",
+    "RecordingYield",
     "ScanDirection",
     "ScanStart",
 ]

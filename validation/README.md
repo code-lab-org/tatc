@@ -10,6 +10,7 @@ The validation notebooks, which test orbits, analyses, and the modeling choices 
 - `catalog/validation_io/`: helpers shared by every script, by topic:
   - `cli.py`: the shared command line (`parse_run`), with defaults from the catalog;
   - `archives.py`: HTTP with retries, range requests, the JPSS archives, the NASA Earthdata login, and element sets (`get_element_set`);
+  - `cdaac.py`: the radio occultation profiles of UCAR's CDAAC (`read_ionospheric_profiles`, no account), each day's archive read once and kept as a table, which the validation notebooks also read (adding `validation/catalog` to `sys.path`);
   - `geometry.py`: coordinates, and the lattices of samples that scanners image (`ScanLattice`);
   - `scoring.py`: comparisons through public TAT-C methods (passes, epochs, sample sizes, swath areas);
   - `records.py`: the validation records and reduced test fixtures (`write_results`).

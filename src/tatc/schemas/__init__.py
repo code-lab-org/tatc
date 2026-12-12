@@ -36,6 +36,7 @@ from .instrument import (
     OccultationReceiver,
     PixelShape,
     PointedInstrument,
+    RecordingYield,
     ScanDirection,
     ScanStart,
 )
@@ -122,6 +123,7 @@ __all__ = [
     "Point",
     "PointedInstrument",
     "RadarBand",
+    "RecordingYield",
     "RadarStation",
     "Relay",
     "SOCConstellation",
