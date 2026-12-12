@@ -54,6 +54,7 @@ def generate_cells_equal_area(
     distance: float,
     elevation: float = 0,
     mask: Polygon | MultiPolygon | None = None,
+    standard_parallel: float | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Generates geodetic polygons of about equal area, each about `distance`
@@ -72,6 +73,20 @@ def generate_cells_equal_area(
     divided by the whole number of bands nearest the angle of `distance`),
     and the cells of each band span longitudes from -180 degrees.
 
+    With a `standard_parallel`, the cells are instead those of a cylindrical
+    equal-area projection true to scale at that latitude, the form of
+    EASE-Grid 2.0 (whose standard parallel is 30 degrees): rows of equal
+    height in the projection, each divided into the same number of cells of
+    equal longitude, about `distance` wide at the standard parallel. The
+    whole numbers of rows (an even number, so that the equator is an edge)
+    and columns nearest `distance` fit the sphere, so that every cell has
+    the same area. Its cells are wider than high toward the equator, and
+    higher than wide toward the poles::
+
+        cells = generate_cells_equal_area(
+            500e3, mask=box(-180, -85, 180, 85), standard_parallel=30
+        )
+
     Args:
         distance (float): The typical length (meters) of the sides of cells,
             so that their area is about its square.
@@ -80,25 +95,47 @@ def generate_cells_equal_area(
             An optional mask to constrain cells using WGS84 (EPSG:4326)
             geodetic coordinates in a Polygon or MultiPolygon: cells are
             clipped to it, and those outside it are left out.
+        standard_parallel (float | None): The latitude (degrees) at which the
+            cells of a cylindrical equal-area grid are `distance` wide, or
+            None for bands of latitude.
 
     Returns:
         geopandas.GeoDataFrame: the data frame of generated cells, ordered
-            by band from the south and then by longitude, each identified by
-            the hash of its geometry (`cell_id`, see
+            by band (or row) from the south and then by longitude, each
+            identified by the hash of its geometry (`cell_id`, see
             `tatc.utils.geometry.hash_geometry`)
 
     Raises:
-        ValueError: if `distance` is not positive or the mask is not valid.
+        ValueError: if `distance` is not positive, `standard_parallel` is not
+            between -90 and 90 degrees (exclusive), or the mask is not valid.
     """
     if not distance > 0:
         raise ValueError(f"Distance must be positive, got {distance}.")
+    if standard_parallel is not None and not -90 < standard_parallel < 90:
+        raise ValueError(
+            "Standard parallel must be between -90 and 90 degrees, "
+            + f"got {standard_parallel}."
+        )
     min_longitude, min_latitude, max_longitude, max_latitude = get_planar_bounds(mask)
-    # bands of latitude about `distance` high
-    bands = max(1, int(np.round(np.pi * EARTH_MEAN_RADIUS / distance)))
-    edges = np.linspace(-90, 90, bands + 1)
-    # the number of cells of each band whose area is nearest distance squared
-    areas = 2 * np.pi * EARTH_MEAN_RADIUS**2 * np.diff(np.sin(np.radians(edges)))
-    counts = np.maximum(1, np.round(areas / distance**2)).astype(int)
+    if standard_parallel is None:
+        # bands of latitude about `distance` high
+        bands = max(1, int(np.round(np.pi * EARTH_MEAN_RADIUS / distance)))
+        edges = np.linspace(-90, 90, bands + 1)
+        # the number of cells of each band whose area is nearest distance squared
+        areas = 2 * np.pi * EARTH_MEAN_RADIUS**2 * np.diff(np.sin(np.radians(edges)))
+        counts = np.maximum(1, np.round(areas / distance**2)).astype(int)
+    else:
+        # rows of equal height in the projection (whose height is that of the sphere
+        # divided by the cosine of the standard parallel), the whole even number
+        # nearest `distance` high, and columns about `distance` wide at the standard
+        # parallel, so that every cell has the same area
+        scale = np.cos(np.radians(standard_parallel))
+        rows = max(2, 2 * int(np.round(EARTH_MEAN_RADIUS / (distance * scale))))
+        edges = np.degrees(np.arcsin(np.linspace(-1, 1, rows + 1)))
+        columns = max(
+            1, int(np.round(2 * np.pi * EARTH_MEAN_RADIUS * scale / distance))
+        )
+        counts = np.full(rows, columns)
     west, south, east, north = [], [], [], []
     for band, count in enumerate(counts):
         if edges[band + 1] <= min_latitude or edges[band] >= max_latitude:
