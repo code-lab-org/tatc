@@ -427,6 +427,24 @@ Trade Studies
      - 0.86 to 0.87 times the paper's profiles at 520 km and 1.05 to 1.12 times at 800 km (1.9 to 2.5 times without
        yields); shares by latitude region within 2.4 points; the reduction at 800 km unchanged (7.0% and 6.3%)
        (:doc:`trade_studies/ValidateProfileCountsRO`)
+   * - Profile counts of a multi-mission radio occultation flyout (`collect_occultations`, `get_system`,
+       `build_payload`, `get_transmitters`, `RecordingYield`)
+     - NOAA NESDIS RO analysis of alternatives, Phase 1 (2025): daily profiles by latitude band of COSMIC-2 and
+       partner missions, 2024 to 2036 (Figure 1, digitized)
+     - COSMIC-2's catalog yields give its 2024 profiles (1,007 vs. 1,006 a satellite and day); Figure 1 implies
+       COSMIC-2 at about 8,700 profiles a day, 1.6 to 1.7 times delivered; with the missions' counts fitted to the
+       global counts, the bands TAT-C's geometry gives are within 3.6% (tropics) and 4.6% (mid-latitudes), and 4 to
+       15% low at polar latitudes; the criteria fail in 2035, as published
+       (:doc:`trade_studies/ValidateArchitectureRO`)
+   * - Six-hour refresh of an equal-area grid (`generate_cells_equal_area`, `collect_occultations`)
+     - Same study: refresh of 500 km cells with 4,000 commercial profiles a day (Figure 3), and with six satellites
+       at 30 deg and two sun-synchronous ones from 2029 (Figure 4)
+     - TAT-C's random draws at each satellite's count refresh as many cells as the partners' recorded profiles
+       of 7 July 2024 (within 2 points in every band); the baseline alone within 2.7 points globally (polar 7 to
+       16 points high, on a cylindrical equal-area grid as well, unexplained); with the eight satellites' count fitted in 2029 (2,173 a day), Figure 4 within 2.7 points
+       to 2036 except at polar latitudes, and global refresh above 90% from 2029, as published, if the six are in
+       different planes; the study's commercial profiles add refresh midway between an evenly spread fleet and
+       Spire's 2024 profiles (:doc:`trade_studies/ValidateArchitectureRO`)
 
 Modeling Guidance
 =================

@@ -3,6 +3,7 @@ Defines generation functions.
 """
 
 from .cells import (
+    generate_cells_equal_area,
     generate_cells_uniform_angular_spacing,
     generate_cells_uniform_spacing,
 )
@@ -14,6 +15,7 @@ from .points import (
 )
 
 __all__ = [
+    "generate_cells_equal_area",
     "generate_cells_uniform_angular_spacing",
     "generate_cells_uniform_spacing",
     "generate_points_fibonacci_lattice",
