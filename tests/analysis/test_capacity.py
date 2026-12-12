@@ -73,6 +73,20 @@ class TestCapacity(unittest.TestCase):
         # beams of a tenth of the field of regard: 320 cells of a beam
         self.assertAlmostEqual(capacity.cells, 320)
 
+    def test_interference(self):
+        """Interference lowers a carrier's rate: 8PSK 2/3 needs 6.62 dB of Es/N0, so a
+        carrier to interference ratio of 6 dB in its bandwidth cannot close it."""
+        clean = compute_satellite_capacity(DESIGN_1, TERMINAL, 400e3, 40)
+        loud = DESIGN_1.model_copy(update={"carrier_to_interference": 30.0})
+        self.assertEqual(
+            compute_satellite_capacity(loud, TERMINAL, 400e3, 40).carrier_rate,
+            clean.carrier_rate,
+        )
+        jammed = DESIGN_1.model_copy(update={"carrier_to_interference": 6.0})
+        self.assertEqual(
+            compute_satellite_capacity(jammed, TERMINAL, 400e3, 40).carrier_rate, 0.0
+        )
+
     def test_link_budget(self):
         """A carrier's rate is that of the link budget at the edge of coverage,
         computed by hand: EIRP - path loss - losses + G/T - k."""

@@ -137,21 +137,24 @@ def _scaling_constant(weights: Sequence[float]) -> float:
         return 0.0
 
     def excess(k: float) -> float:
-        return math.prod(1 + k * w for w in weights) - (1 + k)
+        """`(prod(1 + k w) - 1 - k) / k`, whose only root is `K` (its limit at
+        0 is the sum of the weights less 1), without cancellation near 0."""
+        terms = [k * w for w in weights]
+        if min(terms) <= -1:  # a weight of 1 at k = -1: the product is 0
+            grown = -1.0
+        else:
+            grown = math.expm1(math.fsum(math.log1p(t) for t in terms))
+        return (grown - k) / k
 
-    if total > 1:
-        low, high = -1.0 + 1e-12, -1e-12
-    else:
+    from scipy.optimize import brentq  # pylint: disable=import-outside-toplevel
+
+    if total > 1:  # excess is positive near 0, and at most 0 at -1
+        low, high = -1.0, -1e-12
+    else:  # excess is negative near 0, and grows without bound
         low, high = 1e-12, 1.0
         while excess(high) < 0:
             high *= 2
-    for _ in range(200):
-        middle = (low + high) / 2
-        if (excess(middle) > 0) == (excess(low) > 0):
-            low = middle
-        else:
-            high = middle
-    return (low + high) / 2
+    return float(brentq(excess, low, high, xtol=1e-15, rtol=1e-15, maxiter=200))
 
 
 @dataclass(frozen=True, eq=False)
