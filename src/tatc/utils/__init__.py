@@ -28,6 +28,7 @@ from .formatting import zero_pad
 from .decay import (
     DEFAULT_DRAG_COEFFICIENT,
     compute_decay_rates,
+    compute_drag_acceleration,
     compute_drag_delta_v,
     compute_orbit_decay,
     compute_orbit_lifetime,
@@ -153,6 +154,7 @@ __all__ = [
     "compute_geoid_height",
     "DEFAULT_DRAG_COEFFICIENT",
     "compute_decay_rates",
+    "compute_drag_acceleration",
     "compute_drag_delta_v",
     "compute_orbit_decay",
     "compute_orbit_lifetime",

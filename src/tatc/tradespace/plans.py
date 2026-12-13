@@ -93,13 +93,16 @@ SIZING_COLUMNS = (
     "delta-v",
     "orbit lifetime",
     "power margin",
+    "propulsion power",
+    "array area",
 )
 """tuple[str, ...]: The columns of the evaluations of designs whose plans
 size their satellites (see `MissionPlan.sizing`): the largest dry mass,
 propellant mass, and launch mass (kg) and velocity budget (m/s) of their
-satellites, and the shortest lifetime (years) of their orbits without
-propulsion and smallest margin of their power (see
-`tatc.sizing.SizedSpacecraft`)."""
+satellites, the shortest lifetime (years) of their orbits without
+propulsion and smallest margin of their power, and the largest power
+(watts) of their electric thrusters and area (square meters) of their solar
+arrays, if sized (see `tatc.sizing.SizedSpacecraft`)."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -136,6 +139,8 @@ def _size_columns(sized: Sequence[SizedSpacecraft]) -> dict[str, float]:
     `SIZING_COLUMNS`).
     """
     margins = [s.power_margin for s in sized if not math.isnan(s.power_margin)]
+    powers = [s.propulsion_power for s in sized if s.propulsion_power is not None]
+    areas = [s.power_system.array_area for s in sized if s.power_system is not None]
     return {
         "dry mass": max(s.resources.dry_mass for s in sized),
         "propellant mass": max(s.propellant_mass for s in sized),
@@ -143,6 +148,8 @@ def _size_columns(sized: Sequence[SizedSpacecraft]) -> dict[str, float]:
         "delta-v": max(0.0 if s.budget is None else s.budget.total for s in sized),
         "orbit lifetime": min(s.lifetime for s in sized),
         "power margin": min(margins) if margins else math.nan,
+        "propulsion power": max(powers) if powers else math.nan,
+        "array area": max(areas) if areas else math.nan,
     }
 
 
