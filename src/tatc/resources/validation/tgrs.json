@@ -2,9 +2,9 @@
   "entry_id": "tgrs",
   "configurations": {
     "occultations": {
-      "digest": "68d5439784bd91a7daf95cb43a028a11d0b5b674f3f82e3e22628d39409a8fd0",
-      "standard_version": 7,
-      "tatc_version": "3.6.0",
+      "digest": "536391e89b734cb03481b0d9662f8f505080510f53eb944828ba7e054766375f",
+      "standard_version": 11,
+      "tatc_version": "3.9.2",
       "source": "validation/catalog/validate_catalog_tgrs.py",
       "reference": "UCAR COSMIC-2 occultations (AWS GNSS RO database, v1.1) and calibrated phase files (receiver and transmitter positions), and refractivity profiles",
       "period": "2026-11-15",
@@ -14,6 +14,7 @@
         "formosat-7-5",
         "formosat-7-6"
       ],
+      "platform_periods": {},
       "metrics": [
         {
           "name": "occultation_recall",
@@ -21,11 +22,11 @@
         },
         {
           "name": "tangent_position_median",
-          "value": 0.5132392116830935
+          "value": 0.5132392116823872
         },
         {
           "name": "tangent_position_p95",
-          "value": 1.2973008344624195
+          "value": 1.2973008344614667
         },
         {
           "name": "epoch_median",
@@ -53,7 +54,7 @@
         },
         {
           "name": "profile_position_median",
-          "value": 13.380194258805213
+          "value": 13.380194258800978
         },
         {
           "name": "recorded_share_galileo",
@@ -66,11 +67,39 @@
         {
           "name": "recorded_share_glonass",
           "value": 84.29752066115702
+        },
+        {
+          "name": "recorded_share_galileo_setting",
+          "value": 66.20521172638436
+        },
+        {
+          "name": "recorded_share_galileo_rising",
+          "value": 19.237012987012985
+        },
+        {
+          "name": "recorded_share_glonass_setting",
+          "value": 87.52759381898456
+        },
+        {
+          "name": "recorded_share_glonass_rising",
+          "value": 81.07810781078108
+        },
+        {
+          "name": "recorded_share_gps_setting",
+          "value": 88.32764505119454
+        },
+        {
+          "name": "recorded_share_gps_rising",
+          "value": 76.05729877216916
+        },
+        {
+          "name": "recording_yield_error_max",
+          "value": 13.057298772169169
         }
       ],
       "transfers": {},
       "fixture_metrics": {
-        "tangent_position_median": 0.5559538506134095,
+        "tangent_position_median": 0.5559538506144681,
         "epoch_p95": 0.21250439999999998
       }
     }

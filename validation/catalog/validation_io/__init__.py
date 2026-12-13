@@ -5,6 +5,8 @@ Helpers shared by the scripts that validate catalog entries, by topic:
   catalog;
 * `archives`: reading reference data (HTTP, range requests, the JPSS archives,
   NASA Earthdata, the EUMETSAT Data Store) and the platforms' element sets;
+* `cdaac`: the radio occultation profiles of UCAR's CDAAC, read once and kept as
+  tables (also read by the validation notebooks);
 * `geometry`: coordinates, and the lattices of samples that scanners image;
 * `scoring`: comparisons through public TAT-C methods;
 * `records`: the validation records and reduced test fixtures.
@@ -28,6 +30,7 @@ from .archives import (
     post_with_retries,
     read_element_set_file,
 )
+from .cdaac import PROCESSINGS, Processing, read_ionospheric_profiles
 from .cli import Run, parse_day, parse_run
 from .footprints import Footprints, measure_along_spacing, validate_footprints
 from .grids import FixedGrid, validate_fixed_grid

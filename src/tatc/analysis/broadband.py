@@ -218,19 +218,50 @@ def compute_station_link_rates(
             and the indices of the stations of the visible links, and the
             index of the time, that returns their attenuations (such as an
             `AttenuationTable` at an availability, or at percentages sampled
-            by `sample_exceedances`), or attenuations broadcast to the shape
-            (times, satellites, stations), or `None` for a clear sky.
+            by `sample_exceedances`, whose numbers of stations and times must
+            match these), or attenuations: one for all links, one
+            a station (of shape (stations,)), or of three dimensions that
+            broadcast to (times, satellites, stations) (such as (times, 1,
+            stations) for each time and station), or `None` for a clear sky.
 
     Returns:
         numpy.typing.NDArray: The rates (bits per second), of shape (times,
             satellites, stations).
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     positions = _check_positions(positions)
     count = np.size(np.asarray(latitudes))
     rates = np.zeros(positions.shape[:2] + (count,))
-    if attenuation is not None and not callable(attenuation):
-        attenuation = np.broadcast_to(np.asarray(attenuation, dtype=float), rates.shape)
+    if isinstance(attenuation, AttenuationTable):
+        # a table takes a percentage, not the time index
+        raise ValueError(
+            "give an AttenuationTable's attenuation at a percentage "
+            "(table.at_percentage) or at sampled percentages (table.at_samples)"
+        )
+    if callable(attenuation):
+        for name, size, given in [
+            ("stations", count, getattr(attenuation, "stations", None)),
+            ("times", positions.shape[0], getattr(attenuation, "times", None)),
+        ]:
+            if given is not None and given != size:
+                raise ValueError(
+                    f"the attenuation has {given} {name} but there are {size} "
+                    + "(take a table's subset of the stations, and samples of "
+                    + "the times)"
+                )
+    elif attenuation is not None:
+        attenuation = np.asarray(attenuation, dtype=float)
+        # two dimensions are ambiguous: (times, stations) would broadcast as
+        # (satellites, stations)
+        if attenuation.ndim not in (0, 1, 3):
+            raise ValueError(
+                "attenuation must be one value, one a station (stations,), or of "
+                "three dimensions (times, satellites, stations), such as "
+                "attenuation[:, None, :] for each time and station"
+            )
+        if attenuation.ndim == 1 and len(attenuation) not in (1, count):
+            raise ValueError(f"give an attenuation for each of the {count} stations")
+        attenuation = np.broadcast_to(attenuation, rates.shape)
     for t in range(positions.shape[0]):
         elevation, distance = compute_station_geometry(
             positions[t : t + 1], latitudes, longitudes
@@ -372,7 +403,7 @@ def _is_grid(values: npt.NDArray, top: float) -> bool:
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class AttenuationTable:
     """
     Attenuations (dB) of the atmosphere on the paths from ground stations, by
@@ -545,12 +576,14 @@ class AttenuationTable:
                 availability).
 
         Returns:
-            Callable: The function.
+            Callable: The function, whose `stations` is the table's number of
+                stations.
         """
 
         def attenuation(elevation, station, _time=None):
             return self(elevation, station, percentage)
 
+        attenuation.stations = len(self)
         return attenuation
 
     def at_samples(
@@ -570,7 +603,8 @@ class AttenuationTable:
                 exceeded, of shape (times, stations).
 
         Returns:
-            Callable: The function.
+            Callable: The function, whose `stations` and `times` are the
+                numbers of stations and times of the percentages.
         """
         percentages = np.asarray(percentages, dtype=float)
         if percentages.ndim != 2 or percentages.shape[1] != len(self):
@@ -591,6 +625,8 @@ class AttenuationTable:
         def attenuation(elevation, station, time):
             return self(elevation, station, percentages[time, station])
 
+        attenuation.stations = len(self)
+        attenuation.times = len(percentages)
         return attenuation
 
 
@@ -679,7 +715,7 @@ def sample_exceedances(
     return 100 * ndtr(-latent)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class CoverageSelection:
     """
     The sites (such as of ground stations) chosen to cover positions (see
@@ -872,10 +908,12 @@ def compute_network_throughput(
         raise ValueError("demand and station_rates must have 2 and 3 dimensions")
     if station_rates.shape[:2] != demand.shape:
         raise ValueError("station_rates must have the times and satellites of demand")
+    if not (np.isfinite(demand).all() and np.isfinite(station_rates).all()):
+        raise ValueError("demand and station_rates must be finite")
     times, count = demand.shape
     links = _check_links(links, count)
-    if len(links) and link_rate is None:
-        raise ValueError("inter-satellite links require their link_rate")
+    if len(links) and (link_rate is None or not np.isfinite(link_rate)):
+        raise ValueError("inter-satellite links require a finite link_rate")
     stations = station_rates.shape[2]
     source, sink = 0, 2 * count + stations + 1
     satellite = np.arange(count) + 1

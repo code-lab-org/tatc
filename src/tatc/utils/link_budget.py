@@ -490,7 +490,11 @@ def compute_link_rate(
     beyond the clear-sky loss (its `carrier_to_interference` is held), and
     raises the system noise temperature of a receiver with a
     `medium_temperature` by the noise of that attenuation beyond the clear
-    sky's (see `compute_sky_noise_temperature`).
+    sky's (see `compute_sky_noise_temperature`). An attenuation below the
+    clear-sky loss strengthens the carrier, and so raises the
+    `carrier_to_external_interference` (whose interference does not share
+    its path), but leaves the system noise temperature at its clear-sky value,
+    the least (how much of it is the sky's noise is not known).
 
     Args:
         transmitter (Transmitter): The transmitter.
@@ -527,9 +531,12 @@ def compute_link_rate(
         )
         g_over_t = get_g_over_t(receiver, frequency)
         if attenuation is not None and receiver.medium_temperature is not None:
-            added = compute_sky_noise_temperature(
-                atmosphere, receiver.medium_temperature
-            ) - compute_sky_noise_temperature(clear, receiver.medium_temperature)
+            # the noise beyond the clear sky's, none for less attenuation
+            added = np.maximum(
+                compute_sky_noise_temperature(atmosphere, receiver.medium_temperature)
+                - compute_sky_noise_temperature(clear, receiver.medium_temperature),
+                0,
+            )
             g_over_t = g_over_t - 10 * np.log10(
                 1 + added / receiver.system_noise_temperature
             )
@@ -542,6 +549,13 @@ def compute_link_rate(
                 transmitter.carrier_to_external_interference - (atmosphere - clear)
             )
         if ratios:
+            if transmitter.get_interference_bandwidth() is None:
+                # the transmitter's validator requires it, unless bypassed
+                # (such as by model_copy)
+                raise ValueError(
+                    "the carrier to interference ratios require the "
+                    + "transmitter's interference_bandwidth (or a modem)"
+                )
             cn0 = compute_carrier_to_noise_and_interference_density(
                 cn0,
                 combine_carrier_ratios(*ratios),

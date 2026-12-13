@@ -175,7 +175,8 @@ class Transmitter(BaseModel):
         + "other earth stations into a satellite's receiver: adjacent "
         + "satellites and channels), in its `interference_bandwidth`, or "
         + "`None` for none. It falls by the carrier's attenuation beyond the "
-        + "clear-sky loss (see `tatc.utils.compute_link_rate`).",
+        + "clear-sky loss, and rises by an attenuation below it (see "
+        + "`tatc.utils.compute_link_rate`).",
         examples=[27],
     )
     interference_bandwidth: float | None = Field(
@@ -292,9 +293,10 @@ class Receiver(BaseModel):
     `antenna_diameter` of a parabolic antenna and its
     `system_noise_temperature`. Without either, a link to it is not budgeted
     (its rate is the transmitter's highest). The system noise temperature is
-    that under a clear sky: a ground station's receiver with a
+    that under a clear sky, the least: a ground station's receiver with a
     `medium_temperature` adds the noise of the atmosphere's attenuation
-    beyond the clear sky (see `tatc.utils.compute_link_rate`).
+    beyond the clear sky, and none for less (see
+    `tatc.utils.compute_link_rate`).
     """
 
     model_config = ConfigDict(extra="forbid")

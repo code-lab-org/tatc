@@ -20,12 +20,14 @@ phase (Level 1A) file records the receiver's and transmitter's Earth-fixed posit
   the time and tangent point at the sample elevation, which are compared with the
   predicted occultation's time and position (`epoch_p95`, `tangent_position_median`).
 
-The sample elevation and maximum yaw come from `--fit`, on a day of data: the median
-elevation of the straight line when the refracted ray's tangent point is at the
-reference point of each of a sample of UCAR's refractivity profiles (`PROFILE_POINT`,
-see `occultation.py`), rounded to the nearest kilometer, and the largest yaw, from the
-receiver's velocity or anti-velocity, of the recorded occultations at that elevation. Running on a day at least 30 days from the fit tests it on data held out
-from the fit.
+The sample elevation, maximum yaw, and recording yield come from `--fit`, on a day of
+data: the median elevation of the straight line when the refracted ray's tangent point
+is at the reference point of each of a sample of UCAR's refractivity profiles
+(`PROFILE_POINT`, see `occultation.py`), rounded to the nearest kilometer, and the
+largest yaw, from the receiver's velocity or anti-velocity, of the recorded
+occultations at that elevation. The recording yield is the share of the predicted
+occultations of each constellation and direction that were recorded. Running on a day
+at least 30 days from the fit tests it on data held out from the fit.
 
 Reads anonymous public data, and needs the `validation` extra and `awsgnssroutils`:
 
@@ -64,7 +66,7 @@ PROFILE_POINT = "reference"
 
 
 def main() -> None:
-    """Validates the entry on a day of data, or fits its maximum yaw."""
+    """Validates the entry on a day of data, or fits its values."""
     validate_occultations(
         parse_run("tgrs", __doc__),
         mission="cosmic2",
