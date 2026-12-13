@@ -203,6 +203,7 @@ class _OccultationFixture:
                 time - OCCULTATION_WINDOW,
                 time + OCCULTATION_WINDOW,
                 time_step=timedelta(seconds=1),
+                recorded=False,
             )
             found = found[found.is_rising == bool(is_rising)]
             self.assertFalse(found.empty)

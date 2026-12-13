@@ -1,4 +1,3 @@
-import importlib.util
 import itertools
 import unittest
 from datetime import timedelta
@@ -8,8 +7,6 @@ import numpy as np
 import pandas as pd
 
 from tatc.analysis import schedule_contacts
-
-HAS_SCIPY = importlib.util.find_spec("scipy") is not None
 
 START = pd.Timestamp("2025-01-01", tz="UTC")
 
@@ -79,7 +76,6 @@ class TestScheduleContacts(unittest.TestCase):
         self.assertEqual(list(schedule_contacts(shuffled, value="data").index), [0, 2])
         self.assertEqual(len(schedule_contacts(contacts.iloc[:0])), 0)
 
-    @unittest.skipUnless(HAS_SCIPY, "requires scipy")
     def test_antennas(self):
         """With limits of antennas, a station serves as many satellites at a
         time; stations without limits serve any."""
@@ -104,7 +100,6 @@ class TestScheduleContacts(unittest.TestCase):
             self.assertEqual(len(schedule_contacts(contacts, 3)), 4)
             program.assert_not_called()
 
-    @unittest.skipUnless(HAS_SCIPY, "requires scipy")
     def test_optimal(self):
         """Schedules are those of the most value, of every feasible set of
         contacts."""
@@ -138,6 +133,22 @@ class TestScheduleContacts(unittest.TestCase):
                 if _feasible(contacts.iloc[list(chosen)], antennas, turnaround)
             )
             self.assertAlmostEqual(scheduled["data"].sum(), best)
+
+    def test_without_duration(self):
+        """A contact without duration takes an antenna at its time."""
+        contacts = _contacts([("a", "x", 0, 10), ("b", "x", 5, 5)])
+        contacts["data"] = [1.0, 2.0]
+        scheduled = schedule_contacts(contacts, 1, value="data")
+        self.assertEqual(scheduled["satellite"].tolist(), ["b"])
+        self.assertEqual(len(schedule_contacts(contacts, 2, value="data")), 2)
+        # one at the start of another precedes it, whatever the order of the
+        # rows (of a satellite, and of an antenna)
+        rows = [("a", "x", 0, 10), ("a", "y", 0, 0), ("b", "x", 0, 0)]
+        for order in itertools.permutations(rows):
+            contacts = _contacts(list(order)).assign(data=1.0)
+            for antennas in [None, 1]:
+                scheduled = schedule_contacts(contacts, antennas, value="data")
+                self.assertEqual(len(scheduled), 3)
 
     def test_errors(self):
         """Invalid contacts and limits raise errors."""

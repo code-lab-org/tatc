@@ -38,6 +38,58 @@ standards:
       - {name: 32APSK 5/6, spectral_efficiency: 4.119540, required_esn0: 14.28}
       - {name: 32APSK 8/9, spectral_efficiency: 4.397854, required_esn0: 15.69}
       - {name: 32APSK 9/10, spectral_efficiency: 4.453027, required_esn0: 16.05}
+  dvb-s2x:
+    source: >-
+      nominal: "Table 20a: Performance at Quasi Error Free FER=10-5, Normal
+      FECFRAMES, 50 iterations", ideal Es/N0 of the AWGN linear channel
+      (spectral efficiencies "calculated in a bandwidth equal to the symbol
+      rate Rs in case of no pilots"; QPSK 2/9 at a FECFRAME length of 61 560),
+      ETSI EN 302 307-2 V1.2.1
+      (https://www.etsi.org/deliver/etsi_en/302300_302399/30230702/01.02.01_60/en_30230702v010201p.pdf);
+      the modes of DVB-S2, which DVB-S2X includes, are those of dvb-s2 (at a
+      packet error rate of 1e-7); names ending in -L are designed for linear
+      channels
+    includes: [dvb-s2]
+    modes:
+      - {name: QPSK 2/9, spectral_efficiency: 0.434841, required_esn0: -2.85}
+      - {name: QPSK 13/45, spectral_efficiency: 0.567805, required_esn0: -2.03}
+      - {name: QPSK 9/20, spectral_efficiency: 0.889135, required_esn0: 0.22}
+      - {name: QPSK 11/20, spectral_efficiency: 1.088581, required_esn0: 1.45}
+      - {name: 8APSK 5/9-L, spectral_efficiency: 1.647211, required_esn0: 4.73}
+      - {name: 8APSK 26/45-L, spectral_efficiency: 1.713601, required_esn0: 5.13}
+      - {name: 8PSK 23/36, spectral_efficiency: 1.896173, required_esn0: 6.12}
+      - {name: 8PSK 25/36, spectral_efficiency: 2.062148, required_esn0: 7.02}
+      - {name: 8PSK 13/18, spectral_efficiency: 2.145136, required_esn0: 7.49}
+      - {name: 16APSK 1/2-L, spectral_efficiency: 1.972253, required_esn0: 5.97}
+      - {name: 16APSK 8/15-L, spectral_efficiency: 2.104850, required_esn0: 6.55}
+      - {name: 16APSK 5/9-L, spectral_efficiency: 2.193247, required_esn0: 6.84}
+      - {name: 16APSK 26/45, spectral_efficiency: 2.281645, required_esn0: 7.51}
+      - {name: 16APSK 3/5, spectral_efficiency: 2.370043, required_esn0: 7.80}
+      - {name: 16APSK 3/5-L, spectral_efficiency: 2.370043, required_esn0: 7.41}
+      - {name: 16APSK 28/45, spectral_efficiency: 2.458441, required_esn0: 8.10}
+      - {name: 16APSK 23/36, spectral_efficiency: 2.524739, required_esn0: 8.38}
+      - {name: 16APSK 2/3-L, spectral_efficiency: 2.635236, required_esn0: 8.43}
+      - {name: 16APSK 25/36, spectral_efficiency: 2.745734, required_esn0: 9.27}
+      - {name: 16APSK 13/18, spectral_efficiency: 2.856231, required_esn0: 9.71}
+      - {name: 16APSK 7/9, spectral_efficiency: 3.077225, required_esn0: 10.65}
+      - {name: 16APSK 77/90, spectral_efficiency: 3.386618, required_esn0: 11.99}
+      - {name: 32APSK 2/3-L, spectral_efficiency: 3.291954, required_esn0: 11.10}
+      - {name: 32APSK 32/45, spectral_efficiency: 3.510192, required_esn0: 11.75}
+      - {name: 32APSK 11/15, spectral_efficiency: 3.620536, required_esn0: 12.17}
+      - {name: 32APSK 7/9, spectral_efficiency: 3.841226, required_esn0: 13.05}
+      - {name: 64APSK 32/45-L, spectral_efficiency: 4.206428, required_esn0: 13.98}
+      - {name: 64APSK 11/15, spectral_efficiency: 4.338659, required_esn0: 14.81}
+      - {name: 64APSK 7/9, spectral_efficiency: 4.603122, required_esn0: 15.47}
+      - {name: 64APSK 4/5, spectral_efficiency: 4.735354, required_esn0: 15.87}
+      - {name: 64APSK 5/6, spectral_efficiency: 4.936639, required_esn0: 16.55}
+      - {name: 128APSK 3/4, spectral_efficiency: 5.163248, required_esn0: 17.73}
+      - {name: 128APSK 7/9, spectral_efficiency: 5.355556, required_esn0: 18.53}
+      - {name: 256APSK 29/45-L, spectral_efficiency: 5.065690, required_esn0: 16.98}
+      - {name: 256APSK 2/3-L, spectral_efficiency: 5.241514, required_esn0: 17.24}
+      - {name: 256APSK 31/45-L, spectral_efficiency: 5.417338, required_esn0: 18.10}
+      - {name: 256APSK 32/45, spectral_efficiency: 5.593162, required_esn0: 18.59}
+      - {name: 256APSK 11/15-L, spectral_efficiency: 5.768987, required_esn0: 18.84}
+      - {name: 256APSK 3/4, spectral_efficiency: 5.900855, required_esn0: 19.57}
   ccsds:
     source: >-
       nominal, read from figures (about 0.2 dB): the bit error rate of 1e-6

@@ -180,7 +180,11 @@ def make_pymoo_operators(
     blocks = _get_blocks(space)
 
     def generator(random_state: Any) -> np.random.Generator:
-        return np.random.default_rng() if random_state is None else random_state
+        """The random state pymoo passes, or one of NumPy's global state
+        (which pymoo seeds, without passing one)."""
+        if random_state is not None:
+            return random_state
+        return np.random.default_rng(np.random.randint(0, 2**31 - 1))
 
     class SubsetCrossover(Crossover):
         """

@@ -101,6 +101,8 @@ Utility Functions
 
 .. autofunction:: tatc.utils.align_element_switches
 
+.. autofunction:: tatc.utils.read_element_sets
+
 .. autofunction:: tatc.utils.compute_max_access_time
 
 .. autofunction:: tatc.utils.compute_max_transit_time
@@ -195,7 +197,13 @@ Utility Functions
 
 .. autofunction:: tatc.utils.compute_atmospheric_loss
 
+.. autofunction:: tatc.utils.compute_sky_noise_temperature
+
 .. autofunction:: tatc.utils.compute_carrier_to_noise_density
+
+.. autofunction:: tatc.utils.combine_carrier_ratios
+
+.. autofunction:: tatc.utils.compute_carrier_to_noise_and_interference_density
 
 .. autofunction:: tatc.utils.compute_mode_rate
 

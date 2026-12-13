@@ -1064,8 +1064,8 @@ def sample_field(
     unless they go around the globe, longitudes. Grids that are not regular
     are sampled at their nearest cells (found on the sphere, so they may
     cross the antimeridian), and their extent reaches about half the diagonal
-    of a cell beyond their outer cells; they require scipy, and cannot be
-    interpolated linearly.
+    of a cell beyond their outer cells; they cannot be interpolated
+    linearly.
 
     With `method="footprint"`, each observation's sample (see
     `compute_sample_sizes`, whose `sample_along`, `sample_cross`, and

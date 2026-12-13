@@ -87,20 +87,12 @@ def _collect_soundings(
     return pd.concat(frames, ignore_index=True)
 
 
-def _get_distances(
-    longitude: np.ndarray, latitude: np.ndarray, point: tuple[float, float]
-) -> np.ndarray:
-    """
-    Gets the great-circle distances (meters, on a sphere of the Earth's mean
-    radius) from a point (longitude and latitude) to positions.
-    """
-    lon0, lat0 = np.radians(point)
+def _get_unit_vectors(longitude: np.ndarray, latitude: np.ndarray) -> np.ndarray:
+    """Gets the unit vectors of positions (longitudes and latitudes, degrees)."""
     lon, lat = np.radians(longitude), np.radians(latitude)
-    haversine = (
-        np.sin((lat - lat0) / 2) ** 2
-        + np.cos(lat0) * np.cos(lat) * np.sin((lon - lon0) / 2) ** 2
+    return np.stack(
+        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1
     )
-    return 2 * EARTH_MEAN_RADIUS * np.arcsin(np.sqrt(np.clip(haversine, 0, 1)))
 
 
 def collect_sounding_observations(
@@ -175,10 +167,16 @@ def collect_sounding_observations(
         return empty
     positions = soundings["position"].to_numpy()
     longitude, latitude = shapely.get_x(positions), shapely.get_y(positions)
+    from scipy.spatial import cKDTree  # pylint: disable=import-outside-toplevel
+
+    # the soundings within the great-circle radius of a point: within its chord
+    tree = cKDTree(_get_unit_vectors(longitude, latitude))
+    chord = 2 * np.sin(min(radius / EARTH_MEAN_RADIUS, np.pi) / 2)
     rows = []
     for point in points:
         target = geo.Point(*_get_point_coordinates(point))
-        near = _get_distances(longitude, latitude, (target.x, target.y)) <= radius
+        near = np.zeros(len(positions), dtype=bool)
+        near[tree.query_ball_point(_get_unit_vectors(target.x, target.y), chord)] = True
         rows.append((hash_geometry(target), [target] * int(near.sum()), near))
     for region in regions:
         inside = shapely.contains_xy(region, longitude, latitude)

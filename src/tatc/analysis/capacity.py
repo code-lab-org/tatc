@@ -143,8 +143,9 @@ def compute_satellite_capacity(
       which share the payload's power equally;
     * the rate of a carrier to a terminal at the edge of coverage (the slant
       range at the minimum elevation angle, see `compute_slant_range`), with
-      the atmospheric loss there (see `compute_link_rate`): the fastest mode
-      that closes with the payload's margin, or its modem's rate.
+      the atmospheric loss there and the payload's interference, if any (see
+      `compute_link_rate`): the fastest mode that closes with the payload's
+      margin, or its modem's rate.
 
     The throughput is the rate of every carrier times the framing efficiency
     (see `SatelliteCapacity.throughput`), as if every terminal were at the
@@ -189,6 +190,8 @@ def compute_satellite_capacity(
         antenna_gain=gain,
         losses=payload.losses,
         margin=payload.margin,
+        carrier_to_interference=payload.carrier_to_interference,
+        interference_bandwidth=payload.carrier_bandwidth,
         modes=payload.modes,
         modem=payload.modem,
     )

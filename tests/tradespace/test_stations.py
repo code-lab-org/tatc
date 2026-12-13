@@ -1,15 +1,17 @@
-import importlib.util
 import itertools
 import unittest
 from datetime import timedelta
+from unittest import mock
 
 import numpy as np
 import pandas as pd
 
 from tatc.analysis import schedule_contacts
-from tatc.tradespace import GroundServicePrices, select_ground_stations
-
-HAS_SCIPY = importlib.util.find_spec("scipy") is not None
+from tatc.tradespace import (
+    GroundServicePrices,
+    price_ground_services,
+    select_ground_stations,
+)
 
 START = pd.Timestamp("2025-01-01", tz="UTC")
 
@@ -52,12 +54,20 @@ def _brute_gap(contacts, end, satellites):
     return worst
 
 
+def _schedule_everything(program, objective, time_limit, mip_gap):
+    """A solution of every variable selected (as a solver may select those
+    of no value or cost), whatever the constraints."""
+    del objective, time_limit, mip_gap
+    return mock.Mock(
+        x=np.ones(program.size), fun=0.0, mip_dual_bound=0.0, status=0, message=""
+    )
+
+
 class TestSelectGroundStations(unittest.TestCase):
     """
     Unit tests for the selection of ground stations.
     """
 
-    @unittest.skipUnless(HAS_SCIPY, "requires scipy")
     def test_value(self):
         """The stations of the most value are those of the best schedule of
         any set of as many stations."""
@@ -98,7 +108,6 @@ class TestSelectGroundStations(unittest.TestCase):
             ((minutes["end"] - minutes["start"]).dt.total_seconds() / 60).sum(),
         )
 
-    @unittest.skipUnless(HAS_SCIPY, "requires scipy")
     def test_gap(self):
         """The stations of the least maximum gap are those of the least gap
         of any set of as many stations, by chains that do not overlap."""
@@ -144,15 +153,12 @@ class TestSelectGroundStations(unittest.TestCase):
             stations=names,
         )
         self.assertEqual(lonely.objective, end - START)
-        with self.assertRaises(RuntimeError):
-            select_ground_stations(
-                away,
-                START,
-                end,
-                objective="gap",
-                stations=names,
-                max_stations=2,
-            )
+        limited = select_ground_stations(
+            away, START, end, objective="gap", stations=names, max_stations=2
+        )
+        self.assertEqual(limited.objective, end - START)
+        self.assertEqual(len(limited.stations), 2)
+        self.assertTrue(limited.optimal)
         # with providers: every station of the providers selected
         providers = {"g0": "P", "g1": "P", "g2": "Q", "g3": "R"}
         selection = select_ground_stations(
@@ -169,7 +175,25 @@ class TestSelectGroundStations(unittest.TestCase):
         )
         self.assertAlmostEqual(selection.objective.total_seconds(), best, delta=1)
 
-    @unittest.skipUnless(HAS_SCIPY, "requires scipy")
+    def test_gap_time_limit(self):
+        """The least maximum gap stops at its time limit with the best
+        stations found, or raises an error without any."""
+        end = START + pd.Timedelta(hours=12)
+        contacts = _random_contacts(0, satellites=2, stations=4, count=14)
+        clock = mock.Mock()
+        clock.perf_counter.side_effect = itertools.count()  # (a second a call)
+        with mock.patch("tatc.tradespace.stations.time", clock):
+            selection = select_ground_stations(
+                contacts, START, end, objective="gap", max_stations=2, time_limit=3
+            )
+        self.assertEqual(len(selection.stations), 2)
+        self.assertFalse(selection.optimal)
+        self.assertLess(selection.bound, selection.objective)
+        with self.assertRaises(RuntimeError):
+            select_ground_stations(
+                contacts, START, end, objective="gap", max_stations=2, time_limit=1e-9
+            )
+
     def test_cost(self):
         """The least cost of services meets the daily value of each
         satellite, with integration, setup, fees, licenses, and contacts."""
@@ -224,6 +248,156 @@ class TestSelectGroundStations(unittest.TestCase):
             capped.costs["per_year"].sum() / 12, 12 * 3 * 365.25 / 12 / 2 + 1e-6
         )
 
+    def test_unused_stations(self):
+        """The stations of the most value are those of its scheduled
+        contacts, not others a solver may select at no cost to the value."""
+        rng = np.random.default_rng(1)
+        rows = []
+        for k in range(20):  # (passes seen by every station at once)
+            begin = START + pd.Timedelta(minutes=100 * k)
+            for s in range(8):
+                offset = rng.uniform(0, 3)
+                rows.append(
+                    {
+                        "satellite": "a",
+                        "ground_station": f"g{s}",
+                        "start": begin + pd.Timedelta(minutes=offset),
+                        "end": begin + pd.Timedelta(minutes=offset + 8),
+                        "data": 1.0 + 0.01 * s,
+                    }
+                )
+        contacts = pd.DataFrame(rows)
+        end = START + pd.Timedelta(days=2)
+        selection = select_ground_stations(
+            contacts,
+            START,
+            end,
+            stations={f"g{s}": "P" if s < 4 else "Q" for s in range(8)},
+            value="data",
+            antennas=1,
+            prices=GroundServicePrices(integration=50, setup=10, per_month=1),
+            max_cost_per_month=1e6,
+        )
+        self.assertEqual(selection.stations, ["g7"])
+        self.assertEqual(selection.providers, ["Q"])
+        self.assertAlmostEqual(selection.costs["setup"].sum(), 10)
+        self.assertAlmostEqual(selection.costs["integration"].sum(), 50)
+        # contacts of no value do not select their stations
+        idle = pd.concat(
+            [contacts, contacts.iloc[[0]].assign(ground_station="g9", data=0.0)]
+        )
+        for objective in ["value", "cost"]:
+            with mock.patch(
+                "tatc.tradespace.stations._Program.solve", _schedule_everything
+            ):
+                chosen = select_ground_stations(
+                    idle,
+                    START,
+                    end,
+                    objective=objective,
+                    value="data",
+                    prices=GroundServicePrices(per_pass=1),
+                    min_value_per_day=1 if objective == "cost" else None,
+                )
+            self.assertNotIn("g9", chosen.stations)
+
+    def test_period(self):
+        """Contacts count for their parts within the period, as they are
+        priced, and those outside it do not count."""
+        end = START + pd.Timedelta(hours=2)
+        contacts = pd.DataFrame(
+            {
+                "satellite": ["a", "a", "a"],
+                "ground_station": ["x", "x", "x"],
+                "start": [
+                    START - pd.Timedelta(minutes=10),
+                    START + pd.Timedelta(hours=1),
+                    end + pd.Timedelta(minutes=5),
+                ],
+                "end": [
+                    START + pd.Timedelta(minutes=10),
+                    end + pd.Timedelta(minutes=30),
+                    end + pd.Timedelta(minutes=15),
+                ],
+                "data": [4.0, 9.0, 100.0],
+            }
+        )
+        minutes = select_ground_stations(contacts, START, end)
+        self.assertAlmostEqual(minutes.objective, 10 + 60)
+        self.assertEqual(len(minutes.contacts), 2)
+        data = select_ground_stations(contacts, START, end, value="data")
+        self.assertAlmostEqual(data.objective, 4 / 2 + 9 * 60 / 90)
+        # the gap from the start of the period is not negative
+        gap = select_ground_stations(contacts, START, end, objective="gap")
+        self.assertEqual(gap.objective, pd.Timedelta(minutes=50))
+        costs = price_ground_services(
+            contacts, START, end, ["x"], GroundServicePrices(per_minute=1)
+        )
+        self.assertEqual(list(costs.index), [None])  # (stations without providers)
+        self.assertEqual(costs["contacts"].sum(), 2)
+        self.assertAlmostEqual(costs["minutes"].sum(), 70)
+        priced = select_ground_stations(
+            contacts, START, end, prices=GroundServicePrices(per_minute=1)
+        )
+        self.assertAlmostEqual(priced.costs["minutes"].sum(), 70)
+
+    def test_integration_without_providers(self):
+        """Stations without providers share one integration in the least
+        cost, as they are priced."""
+        end = START + pd.Timedelta(days=2)
+        contacts = pd.DataFrame(
+            {
+                "satellite": "a",
+                "ground_station": ["x", "x", "y", "y", "z", "z"],
+                "start": [START + pd.Timedelta(hours=h) for h in [1, 25] * 3],
+            }
+        )
+        contacts["end"] = contacts["start"] + pd.Timedelta(minutes=10)
+        prices = GroundServicePrices(integration=1000, setup=10, per_minute=1)
+        selection = select_ground_stations(
+            contacts,
+            START,
+            end,
+            objective="cost",
+            prices=prices,
+            min_value_per_day=10,
+            years=1,
+        )
+        costs = selection.costs
+        self.assertEqual(len(selection.stations), 1)
+        self.assertAlmostEqual(costs["integration"].sum(), 1000)
+        self.assertAlmostEqual(
+            selection.objective, costs["once"].sum() + costs["per_year"].sum()
+        )
+
+    def test_last_day(self):
+        """The daily value holds in the last day of a period that is not a
+        whole number of hours past a day."""
+        end = START + pd.Timedelta(hours=36, minutes=30)
+        contacts = pd.DataFrame(
+            {
+                "satellite": "a",
+                "ground_station": ["x", "y", "y", "y", "y"],
+                "start": [START + pd.Timedelta(hours=h) for h in [12.4, 1, 12, 24, 30]],
+            }
+        )
+        contacts["end"] = contacts["start"] + pd.Timedelta(minutes=5)
+        prices = {"x": GroundServicePrices(setup=1), "y": GroundServicePrices(setup=5)}
+        selection = select_ground_stations(
+            contacts, START, end, objective="cost", prices=prices, min_value_per_day=1
+        )
+        # (x's one contact, at 12.4 h, is before the last day, from 12.5 h)
+        self.assertEqual(selection.stations, ["y"])
+        with self.assertRaises(ValueError):
+            select_ground_stations(
+                contacts,
+                START,
+                START + pd.Timedelta(hours=20),
+                objective="cost",
+                prices=prices,
+                min_value_per_day=1,
+            )
+
     def test_errors(self):
         """Options that do not fit the objective raise errors."""
         contacts = _random_contacts(0)
@@ -242,3 +416,25 @@ class TestSelectGroundStations(unittest.TestCase):
             select_ground_stations(contacts, START, START)
         with self.assertRaises(ValueError):
             select_ground_stations(contacts.drop(columns="satellite"), START, end)
+        for antennas in [-1, 1.5, {"g0": -2}]:
+            with self.assertRaises(ValueError):
+                select_ground_stations(contacts, START, end, antennas=antennas)
+        with self.assertRaises(ValueError):
+            select_ground_stations(contacts, START, end, time_limit=0)
+        with self.assertRaises(ValueError):
+            select_ground_stations(
+                contacts, START, end, prices=GroundServicePrices(), objective="cost"
+            )
+        for tolerance in [timedelta(0), timedelta(seconds=-1)]:
+            with self.assertRaises(ValueError):
+                select_ground_stations(
+                    contacts, START, end, objective="gap", gap_tolerance=tolerance
+                )
+        with self.assertRaises(ValueError):
+            select_ground_stations(contacts, START, end, years=-1)
+        with self.assertRaises(ValueError):
+            select_ground_stations(
+                contacts.assign(data=np.nan), START, end, value="data"
+            )
+        with self.assertRaises(ValueError):
+            select_ground_stations(contacts, START, end, value="other")
