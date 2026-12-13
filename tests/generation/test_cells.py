@@ -6,7 +6,8 @@ Unit tests for the cell generation functions.
 import unittest
 
 import numpy as np
-from shapely.geometry import Polygon, box
+import shapely
+from shapely.geometry import MultiPolygon, Polygon, box
 
 from tatc.constants import EARTH_MEAN_RADIUS
 from tatc.generation import (
@@ -115,14 +116,75 @@ class TestEqualAreaCells(unittest.TestCase):
             all(z == 10 for g in cells.geometry for *_, z in g.exterior.coords)
         )
 
+    def test_mask_across_antimeridian(self):
+        """
+        Test that a mask across the antimeridian, with longitudes beyond 180
+        degrees or split at it, gives the cells on both sides of it, with
+        those of the global grid that it contains.
+        """
+        cells = generate_cells_equal_area(500e3)
+        for mask in (
+            box(170, -10, 190, 10),
+            box(-190, -10, -170, 10),
+            MultiPolygon([box(170, -10, 180, 10), box(-180, -10, -170, 10)]),
+        ):
+            clipped = generate_cells_equal_area(500e3, mask=mask)
+            np.testing.assert_allclose(clipped.total_bounds, [-180, -10, 180, 10])
+            west = clipped.geometry.bounds.maxx <= -170
+            east = clipped.geometry.bounds.minx >= 170
+            self.assertTrue((west | east).all())
+            self.assertEqual(west.sum(), east.sum())
+            self.assertAlmostEqual(
+                _spherical_areas(clipped).sum()
+                / _spherical_areas(
+                    generate_cells_equal_area(500e3, mask=box(-10, -10, 10, 10))
+                ).sum(),
+                1,
+            )
+            # the global grid's cells within the mask, on either side
+            contained = cells[
+                shapely.contains(box(-180, -10, -170, 10), cells.geometry.values)
+                | shapely.contains(box(170, -10, 180, 10), cells.geometry.values)
+            ]
+            self.assertGreater(len(contained), 0)
+            self.assertTrue(contained.cell_id.isin(clipped.cell_id).all())
+
+    def test_mask_edges_clip_cells_to_polygons(self):
+        """
+        Test that a cell clipped by a mask that both overlaps it and touches
+        it along an edge keeps only its polygons, without the lines where it
+        touches.
+        """
+        # a mask whose parts meet a cell of the equator (22.5 to 27 degrees of
+        # longitude at 500 km) along its eastern edge and an inner line
+        west, east = 22.5, 27
+        mask = shapely.union_all(
+            [
+                box(west, 0, (west + east) / 2, 6),
+                box(west, 4.5, east + 5, 6),
+                box(east, 0, east + 5, 6),
+            ]
+        )
+        cells = generate_cells_equal_area(500e3, mask=mask)
+        self.assertTrue(
+            cells.geometry.geom_type.isin(["Polygon", "MultiPolygon"]).all()
+        )
+        self.assertAlmostEqual(cells.geometry.area.sum(), mask.area)
+        self.assertTrue(cells.geometry.has_z.all())
+
     def test_invalid_arguments_raise(self):
         """
         Test that a distance that is not positive, or a standard parallel
-        at or beyond a pole, raises a ValueError.
+        beyond 85 degrees north or south, raises a ValueError.
         """
         with self.assertRaises(ValueError):
             generate_cells_equal_area(0)
-        for standard_parallel in (90, -90, 120):
+        self.assertEqual(
+            len(generate_cells_equal_area(500e3, standard_parallel=85))
+            % len(generate_cells_equal_area(500e3, standard_parallel=-85)),
+            0,
+        )
+        for standard_parallel in (85.1, -85.1, 89.99999, 90, -90, 120):
             with self.assertRaises(ValueError):
                 generate_cells_equal_area(500e3, standard_parallel=standard_parallel)
 

@@ -12,6 +12,11 @@ import shapely
 from shapely.geometry import MultiPolygon, Polygon
 
 from ..constants import EARTH_MEAN_RADIUS
+from ..utils._polygons import (
+    convert_collection_to_polygon,
+    is_within_planar_domain,
+    split_polygon,
+)
 from ..utils.geometry import get_planar_bounds
 from .._core.geometry import hash_geometries
 from ._grid import clip_to_mask, generate_indices_uniform_spacing
@@ -99,10 +104,13 @@ def generate_cells_equal_area(
             clipped to it, and those outside it are left out. A clipped
             cell keeps only its part within the mask, so it is smaller than
             the others, and a share of cells is then a share of area only
-            if the cells are weighted by their areas.
+            if the cells are weighted by their areas. A mask across the
+            antimeridian (with longitudes beyond 180 degrees, or a jump
+            from 180 to -180 degrees) is split at it, so that its parts on
+            either side are clipped from the same cells.
         standard_parallel (float | None): The latitude (degrees) at which the
-            cells of a cylindrical equal-area grid are `distance` wide, or
-            None for bands of latitude.
+            cells of a cylindrical equal-area grid are `distance` wide, at
+            most 85 degrees north or south, or None for bands of latitude.
 
     Returns:
         geopandas.GeoDataFrame: the data frame of generated cells, ordered
@@ -111,16 +119,26 @@ def generate_cells_equal_area(
             `tatc.utils.geometry.hash_geometry`)
 
     Raises:
-        ValueError: if `distance` is not positive, `standard_parallel` is not
-            between -90 and 90 degrees (exclusive), or the mask is not valid.
+        ValueError: if `distance` is not positive, `standard_parallel` is
+            beyond 85 degrees north or south, or the mask is not valid.
     """
     if not distance > 0:
         raise ValueError(f"Distance must be positive, got {distance}.")
-    if standard_parallel is not None and not -90 < standard_parallel < 90:
+    # (the rows multiply as the secant of the standard parallel, and the columns
+    # fall to one cell around the Earth, toward the poles)
+    if standard_parallel is not None and not -85 <= standard_parallel <= 85:
         raise ValueError(
-            "Standard parallel must be between -90 and 90 degrees, "
+            "Standard parallel must be between -85 and 85 degrees, "
             + f"got {standard_parallel}."
         )
+    if (
+        isinstance(mask, (Polygon, MultiPolygon))
+        and mask.is_valid
+        and not is_within_planar_domain(mask)
+    ):
+        # split a mask across the antimeridian at it, so that its bounds are those
+        # of the longitudes of cells
+        mask = split_polygon(mask)
     min_longitude, min_latitude, max_longitude, max_latitude = get_planar_bounds(mask)
     if standard_parallel is None:
         # bands of latitude about `distance` high
@@ -168,6 +186,12 @@ def generate_cells_equal_area(
     # clip the cells to the supplied mask (keeping their areas within it)
     if mask is not None:
         gdf = clip_to_mask(gdf, mask)
+        # keep only the polygons of cells clipped to collections (with the lines
+        # or points where the cell touches the mask's edge)
+        collections = gdf.geometry.geom_type == "GeometryCollection"
+        gdf.loc[collections, "geometry"] = gdf.geometry[collections].apply(
+            convert_collection_to_polygon
+        )
         gdf = gdf[shapely.area(gdf.geometry.values) > 0].reset_index(drop=True)
     # identify each cell by the hash of its geometry
     gdf.insert(0, "cell_id", hash_geometries(gdf.geometry))

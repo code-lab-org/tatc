@@ -457,7 +457,7 @@ Trade Studies
        `build_payload`, `get_transmitters`, `RecordingYield`)
      - NOAA NESDIS RO analysis of alternatives, Phase 1 (2025): daily profiles by latitude band of COSMIC-2 and
        partner missions, 2024 to 2036 (Figure 1, digitized)
-     - COSMIC-2's catalog yields give its 2024 profiles (1,007 vs. 1,006 a satellite and day); Figure 1 implies
+     - COSMIC-2's catalog yields give its 2024 profiles (1,007 vs. 1,017 a satellite and day); Figure 1 implies
        COSMIC-2 at about 8,700 profiles a day, 1.6 to 1.7 times delivered; with the missions' counts fitted to the
        global counts, the bands TAT-C's geometry gives are within 3.6% (tropics) and 4.6% (mid-latitudes), and 4 to
        15% low at polar latitudes; the criteria fail in 2035, as published
