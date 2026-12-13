@@ -21,9 +21,7 @@ from ..schemas import Satellite
 from ..schemas.instrument import AllInstruments
 from ..schemas.orbit import GeneralPerturbationsOrbit
 from ..schemas.orbit.gp_elements import GeneralPerturbationsElements
-
-_TLE_LENGTH = 69
-"""The length of each line of a two-line element set."""
+from ..utils.element_sets import _by_catalog_number, _parse_element_sets
 
 
 def _read_text(source: str | os.PathLike | Iterable[str]) -> str:
@@ -36,40 +34,11 @@ def _read_text(source: str | os.PathLike | Iterable[str]) -> str:
         and "\n" not in source
         and not source.lstrip().startswith(("[", "{"))
     ):
-        return Path(source).read_text(encoding="utf-8")
+        # (a byte order mark, if any, is not part of the first line)
+        return Path(source).read_text(encoding="utf-8-sig")
     if isinstance(source, str):
-        return source
+        return source.lstrip("\ufeff")
     return "\n".join(line.rstrip("\r\n") for line in source)
-
-
-def _is_line(line: str, number: str) -> bool:
-    """Whether a line is line `number` (`"1"` or `"2"`) of an element set."""
-    return line.startswith(number + " ") and len(line) == _TLE_LENGTH
-
-
-def _parse_tle(text: str) -> list[GeneralPerturbationsElements]:
-    """
-    Parses two-line element sets, each optionally after a line of its name
-    (with or without Space-Track's prefix `0 `).
-    """
-    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
-    elements, name, k = [], None, 0
-    while k < len(lines):
-        line = lines[k]
-        if _is_line(line, "1"):
-            if k + 1 == len(lines) or not _is_line(lines[k + 1], "2"):
-                raise ValueError(
-                    f"line {line!r} of an element set is not followed by its line 2"
-                )
-            parsed = GeneralPerturbationsElements.from_tle((line, lines[k + 1]))
-            elements.append(parsed.model_copy(update={"object_name": name}))
-            name, k = None, k + 2
-        elif _is_line(line, "2"):
-            raise ValueError(f"line {line!r} of an element set follows no line 1")
-        else:
-            name = (line[2:] if line.startswith("0 ") else line).strip()
-            k += 1
-    return elements
 
 
 def _parse(text: str) -> list[GeneralPerturbationsElements]:
@@ -88,7 +57,12 @@ def _parse(text: str) -> list[GeneralPerturbationsElements]:
     if "NORAD_CAT_ID" in first:
         rows = csv.DictReader(stripped.splitlines())
         return [GeneralPerturbationsElements.from_omm_dict(row) for row in rows]
-    return _parse_tle(text)
+    return [
+        GeneralPerturbationsElements.from_tle(element_set.lines).model_copy(
+            update={"object_name": element_set.name}
+        )
+        for element_set in _parse_element_sets(text.splitlines())
+    ]
 
 
 def satellites_from_element_sets(
@@ -106,9 +80,12 @@ def satellites_from_element_sets(
     CelesTrak's and Space-Track's three-line sets), or orbit mean-elements
     messages (OMM) as JSON or CSV. The element sets of a satellite (by
     catalog number) are the elements of its orbit (see
-    `tatc.schemas.GeneralPerturbationsOrbit`), whose name is that of its
-    latest set (or its catalog number, if its sets have no names, and with
-    its catalog number in parentheses, if other satellites have its name).
+    `tatc.schemas.GeneralPerturbationsOrbit`), in order of epoch (the last
+    read of those of the same epoch), whose name is that of its latest set
+    (or its catalog number, if its sets have no names, and with its catalog
+    number in parentheses, if other satellites have its name). Two-line
+    element sets are read as `tatc.utils.read_element_sets` reads them, which
+    gives their lines by catalog number.
 
     A catalog's element sets are selected by name, as a constellation is
     by the names of its satellites (such as `"STARLINK"` or `"^FLOCK"`), or
@@ -136,8 +113,9 @@ def satellites_from_element_sets(
         list[Satellite]: the satellites, in the order of their first sets
 
     Raises:
-        ValueError: if a line of an element set is missing, or a name or
-            catalog number matches no element set.
+        ValueError: if a line of an element set is missing (a first line
+            not followed by its second, or a second line without its first),
+            or a name or catalog number matches no element set.
     """
     patterns = [] if names is None else [names] if isinstance(names, str) else names
     if catalog_numbers is None:
@@ -146,9 +124,9 @@ def satellites_from_element_sets(
         numbers = {catalog_numbers}
     else:
         numbers = {int(number) for number in catalog_numbers}
-    by_number: dict[int, list[GeneralPerturbationsElements]] = {}
-    for element in _parse(_read_text(source)):
-        by_number.setdefault(element.norad_cat_id, []).append(element)
+    by_number = _by_catalog_number(
+        _parse(_read_text(source)), lambda e: e.norad_cat_id, lambda e: e.epoch
+    )
     selected = _select(by_number, list(patterns), numbers)
     carried = {} if instruments is None else {"instruments": list(instruments)}
     return [

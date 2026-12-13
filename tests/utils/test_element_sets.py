@@ -83,6 +83,8 @@ class TestReadElementSets(unittest.TestCase):
             read_element_sets(self._write("bad.tle", [FM1_LATE[0], FM2[1]]))
         with self.assertRaisesRegex(ValueError, "second line"):
             read_element_sets(self._write("cut.tle", [FM1_LATE[0]]))
+        with self.assertRaisesRegex(ValueError, "stray.tle, line 3: .* no first line"):
+            read_element_sets(self._write("stray.tle", [*FM1_LATE, FM2[1]]))
 
     def test_alpha5_catalog_numbers(self):
         """

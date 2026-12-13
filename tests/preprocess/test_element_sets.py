@@ -12,7 +12,8 @@ from pathlib import Path
 import numpy as np
 
 from tatc.preprocess import satellites_from_element_sets
-from tatc.schemas import Instrument
+from tatc.schemas import GeneralPerturbationsOrbit, Instrument
+from tatc.utils import read_element_sets
 
 ICEYE = (
     "1 43800U 18099AU  25239.26220130  .00006739  00000+0  38626-3 0  9991",
@@ -67,8 +68,40 @@ class TestSatellitesFromElementSets(unittest.TestCase):
             self.assertEqual(len(satellites_from_element_sets(str(path))), 3)
         unnamed = satellites_from_element_sets([*ICEYE, *CAPELLA])
         self.assertEqual([s.name for s in unnamed], ["43800", "59444"])
-        with self.assertRaisesRegex(ValueError, "line 2"):
+        with self.assertRaisesRegex(ValueError, "line 1: .* second line"):
             satellites_from_element_sets("\n".join([ICEYE[0], CAPELLA[0], CAPELLA[1]]))
+        with self.assertRaisesRegex(ValueError, "line 3: .* no first line"):
+            satellites_from_element_sets("\n".join([*ICEYE, CAPELLA[1]]))
+        # (a byte order mark is not part of the first line)
+        self.assertEqual(len(satellites_from_element_sets("\ufeff" + TEXT)), 3)
+
+    def test_same_as_lines(self):
+        """The sets are read as `read_element_sets` reads them: by catalog
+        number, in order of epoch, the last read of those of an epoch."""
+        later = (
+            "1 43800U 18099AU  25240.26220130  .00006739  00000+0  38626-3 0  9992",
+            ICEYE[1],
+        )
+        text = "\n".join([*later, "ICEYE-X2", *ICEYE, "AGAIN", *ICEYE])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sets.tle"
+            path.write_text(text, encoding="utf-8")
+            lines = read_element_sets(path)
+            satellites = satellites_from_element_sets(path)
+        self.assertEqual(lines, {43800: [*ICEYE, *later]})
+        self.assertEqual(len(satellites), 1)
+        self.assertEqual(satellites[0].name, "AGAIN")
+        self.assertEqual(
+            [element.to_tle() for element in satellites[0].orbit.elements],
+            [
+                tuple(
+                    GeneralPerturbationsOrbit.from_tle(lines[43800][i : i + 2])
+                    .elements[0]
+                    .to_tle()
+                )
+                for i in (0, 2)
+            ],
+        )
 
     def test_omm(self):
         """Orbit mean-elements messages are read as JSON and CSV."""
