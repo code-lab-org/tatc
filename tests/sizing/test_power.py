@@ -94,7 +94,9 @@ class TestEclipse(unittest.TestCase):
         """
         days = 400
         directions = _get_sun_directions(EPOCH, days)
-        t = timescale.from_datetime(EPOCH) + np.arange(days + 1)
+        t = timescale.from_datetimes(
+            [EPOCH + timedelta(days=day) for day in range(days + 1)]
+        )
         sun = de421["earth"].at(t).observe(de421["sun"]).position.m
         sun = sun / np.linalg.norm(sun, axis=0)
         angles = np.degrees(np.arccos(np.clip(np.sum(directions * sun, axis=0), -1, 1)))

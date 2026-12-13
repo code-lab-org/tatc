@@ -463,12 +463,13 @@ Trade Studies
        km; eq. (4)'s factor of arrays along the flow is their mean over the whole orbit, eclipse included (their mean
        in daylight enlarges VHR-2's arrays by 15%, to 6.8 vs. 7.1 m²); Fig. 5's power system is TAT-C's arrays and
        battery with a fixed mass of 30.9 kg and a depth of discharge of 1 (within 1.1 kg rms); calibrated at 800 km,
-       with ADBSat's Maxwell drag coefficients and no factor, TAT-C reproduces VHR-2's Fig. 4 within 4.0% rms, its
+       with ADBSat's Maxwell drag coefficients and no drag factor, TAT-C predicts VHR-2's Fig. 4 within 4.0% rms, its
        least mass (300 kg at 320 km vs. 296 kg at 330 km), lowest altitude (166 vs. 160 km), and propulsion power
-       (within 3%); Table 6's arrays identify the SAR's power (one scale of eq. 3 for both cases, SAR-1's arrays
-       within 2%), with which SAR-2's Fig. 6 is reproduced within 3.6% rms (220 kg at 350 km vs. 217 kg at 370 km);
-       SAR-1 needs 1.38 times its drag, and VHR-1 3.66 times (3.9 times VHR-2's factor of 0.93), which no
-       accommodation gives for one geometry
+       (within 3%), but VHR-1 only within 45% rms; Table 6's arrays identify the SAR's power (one scale of eq. 3 for
+       both cases, SAR-1's arrays within 2%), with which SAR-2 is fit within 3.6% rms with its frontal area (220 kg
+       at 350 km vs. 217 kg at 370 km) and SAR-1 predicted within 10.7% rms; fitted drag factors are not identified
+       for VHR-2 (0.93) or SAR-1 (1.38), which other inputs fit as well, and VHR-1's (3.66, 3.9 times VHR-2's) fits
+       its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
 
 Modeling Guidance
