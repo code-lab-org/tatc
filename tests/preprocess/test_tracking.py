@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 import warnings
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -718,9 +719,26 @@ class TestFeatureGraph(unittest.TestCase):
         self.assertEqual(
             len(self.graph.select(region=shapely.box(0.0, 0.0, 3.5, 3.0)).features), 2
         )
-        later = self.graph.select(start="2005-07-18 21:30")
+        later = self.graph.select(start="2005-07-18 21:30Z")
         self.assertEqual(len(later.features), 2)
         self.assertTrue(later.links.empty)
+        # in UTC, from any time zone, up to the end inclusive (20:30 UTC)
+        earlier = self.graph.select(
+            end=datetime(2005, 7, 18, 22, 30, tzinfo=timezone(timedelta(hours=2)))
+        )
+        self.assertEqual(len(earlier.features), 2)
+        self.assertTrue(earlier.links.empty)
+
+    def test_select_rejects_naive_times(self):
+        """A start or end without a time zone raises."""
+        for kwargs in (
+            {"start": datetime(2005, 7, 18, 21, 30)},
+            {"end": "2005-07-18 21:30"},
+            {"start": np.datetime64("2005-07-18T21:30")},
+        ):
+            name = next(iter(kwargs))
+            with self.assertRaisesRegex(ValueError, f"{name} must be a timezone-aware"):
+                self.graph.select(**kwargs)
 
     def test_select_across_the_antimeridian(self):
         """Bounds with the west greater than the east select across the

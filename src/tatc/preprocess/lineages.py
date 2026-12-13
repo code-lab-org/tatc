@@ -31,7 +31,7 @@ import pandas as pd
 import shapely
 
 from ..utils._grids import great_circle_distances
-from .._core.time import to_utc_timestamp
+from .._core.time import check_aware
 from .tracking import (
     _CENSORING,
     ChangeKind,
@@ -242,6 +242,14 @@ def assign_lineages(
     return result
 
 
+def _to_aware_timestamp(name: str, time: Any) -> pd.Timestamp:
+    """Gets a time as a timestamp in UTC, raising a `ValueError` for a time
+    without a time zone (`name` names it)."""
+    stamp = pd.Timestamp(time)
+    check_aware(name, stamp)
+    return stamp.tz_convert("UTC")
+
+
 @dataclass(frozen=True)
 class FeatureGraph:
     """
@@ -387,8 +395,10 @@ class FeatureGraph:
         centroids are in a region, and the links between them.
 
         Args:
-            start (datetime.datetime | None): The first time, or `None`.
-            end (datetime.datetime | None): The last time, or `None`.
+            start (datetime.datetime | str | None): The first time
+                (timezone-aware), or `None`.
+            end (datetime.datetime | str | None): The last time
+                (timezone-aware), or `None`.
             region (shapely.Geometry | tuple[float, float, float, float] | None):
                 The region (longitudes and latitudes), as a geometry or bounds
                 (west, south, east, north, from the west eastward, across the
@@ -396,13 +406,16 @@ class FeatureGraph:
 
         Returns:
             FeatureGraph: the selection
+
+        Raises:
+            ValueError: if the start or end has no time zone.
         """
         times = pd.to_datetime(self.features["time"], utc=True)
         keep = np.ones(len(self.features), dtype=bool)
         if start is not None:
-            keep &= (times >= to_utc_timestamp(start)).to_numpy()
+            keep &= (times >= _to_aware_timestamp("start", start)).to_numpy()
         if end is not None:
-            keep &= (times <= to_utc_timestamp(end)).to_numpy()
+            keep &= (times <= _to_aware_timestamp("end", end)).to_numpy()
         longitude = self.features["lon"].to_numpy(dtype=float)
         latitude = self.features["lat"].to_numpy(dtype=float)
         if isinstance(region, tuple):
