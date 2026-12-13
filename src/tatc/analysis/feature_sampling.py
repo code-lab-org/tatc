@@ -449,8 +449,10 @@ def summarize_lineage_observations(
     observed feature (the earliest, and of features of the same time, the
     first observed): the time of that observation (`first_time`), and the
     feature's `age` and `relative_age` (`first_age` and
-    `first_relative_age`). Every lineage is summarized, and one that was not
-    observed has no first observed feature. With the censoring of lineages
+    `first_relative_age`). Every lineage is summarized (in each group of the
+    observations, or without observations, in a group of missing values),
+    and one that was not observed has no first observed feature. With the
+    censoring of lineages
     (`censored_start` and `censored_end`, see
     `tatc.preprocess.assign_lineages`), each summary has it, as ages of
     lineages that started before the record are too short.
@@ -486,14 +488,20 @@ def summarize_lineage_observations(
     )
     seen["feature_time"] = pd.to_datetime(seen["feature_time"], utc=True)
     keys = ["lineage"] + by
+    # the first row of each (not the first value of each column, which may be
+    # of another row where one is missing)
     first = (
         seen.sort_values(["feature_time", "time"], kind="stable")
         .groupby(keys, sort=False, dropna=False)
-        .first()
+        .head(1)
+        .set_index(keys)
     )
     observed = seen.groupby(keys, dropna=False)["feature"].nunique()
     if by:
+        # each group of the observations, or without any, one of missing values
         groups = seen[by].drop_duplicates()
+        if groups.empty:
+            groups = groups.reindex([0])
         index = pd.MultiIndex.from_frame(
             pd.merge(counts.index.to_frame(index=False), groups, how="cross")
         )

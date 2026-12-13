@@ -22,7 +22,7 @@ import os
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import geopandas as gpd
@@ -316,6 +316,7 @@ class FeatureGraph:
         max_gap: timedelta | None = None,
         dimensions: Mapping[str, str] | None = None,
         max_branch_length: int | None = 1000,
+        frame_times: Sequence[datetime] | None = None,
     ) -> "FeatureGraph":
         """
         Gets the graph of features and their links, however they were found
@@ -323,7 +324,9 @@ class FeatureGraph:
         tracker): classifies links without types (`classify_links`), adds
         the features' censoring (`add_censoring`, on the boundary only with
         the labels of their cells), and assigns them to lineages
-        (`assign_lineages`).
+        (`assign_lineages`). Without the labels, give the times of the
+        frames of the record (`frame_times`), or else a frame without
+        features is a gap at which lineages are censored.
 
         Args:
             features (geopandas.GeoDataFrame): The features (see
@@ -336,6 +339,9 @@ class FeatureGraph:
             dimensions (Mapping[str, str] | None): The names of the labels'
                 dimensions.
             max_branch_length (int | None): The longest name of a branch.
+            frame_times (Sequence[datetime.datetime] | None): The times of
+                the frames of the record, without labels (see
+                `add_censoring`).
 
         Returns:
             FeatureGraph: the graph
@@ -343,7 +349,11 @@ class FeatureGraph:
         if "type" not in links:
             links = classify_links(links)
         features = add_censoring(
-            features, labels, max_gap=max_gap, dimensions=dimensions
+            features,
+            labels,
+            max_gap=max_gap,
+            dimensions=dimensions,
+            frame_times=frame_times,
         )
         return cls(
             assign_lineages(features, links, max_branch_length=max_branch_length),
@@ -381,7 +391,8 @@ class FeatureGraph:
             end (datetime.datetime | None): The last time, or `None`.
             region (shapely.Geometry | tuple[float, float, float, float] | None):
                 The region (longitudes and latitudes), as a geometry or bounds
-                (west, south, east, north), or `None`.
+                (west, south, east, north, from the west eastward, across the
+                antimeridian if west is greater than east), or `None`.
 
         Returns:
             FeatureGraph: the selection
@@ -392,15 +403,19 @@ class FeatureGraph:
             keep &= (times >= _to_utc_timestamp(start)).to_numpy()
         if end is not None:
             keep &= (times <= _to_utc_timestamp(end)).to_numpy()
-        if region is not None:
-            if isinstance(region, tuple):
-                region = shapely.box(*region)
-            keep &= shapely.covers(
-                region,
-                shapely.points(
-                    self.features["lon"].to_numpy(), self.features["lat"].to_numpy()
-                ),
+        longitude = self.features["lon"].to_numpy(dtype=float)
+        latitude = self.features["lat"].to_numpy(dtype=float)
+        if isinstance(region, tuple):
+            west, south, east, north = (float(value) for value in region)
+            # the longitudes east of the west bound, up to the east bound
+            span = east - west if east >= west else east - west + 360
+            keep &= (
+                (np.mod(longitude - west, 360) <= span)
+                & (latitude >= south)
+                & (latitude <= north)
             )
+        elif region is not None:
+            keep &= shapely.covers(region, shapely.points(longitude, latitude))
         features = self.features[keep]
         links = self.links[
             self.links["parent"].isin(features.index)
@@ -432,8 +447,10 @@ class FeatureGraph:
 
     def to_parquet(self, path: str | os.PathLike) -> None:
         """
-        Saves the graph in a folder: its features (GeoParquet,
-        `features.parquet`) and links (`links.parquet`). Requires pyarrow.
+        Saves the graph in a folder: its features (`features.parquet`,
+        GeoParquet if they have geometries, as of `link_features`, or else
+        Parquet, as points of `link_features_by_distance`) and links
+        (`links.parquet`). Requires pyarrow.
 
         Args:
             path (str | os.PathLike): The folder.
@@ -453,7 +470,12 @@ class FeatureGraph:
         Returns:
             FeatureGraph: the graph
         """
+        # pylint: disable-next=import-outside-toplevel
+        import pyarrow.parquet as pq
+
+        features = os.path.join(path, "features.parquet")
+        geographic = b"geo" in (pq.read_schema(features).metadata or {})
         return cls(
-            gpd.read_parquet(os.path.join(path, "features.parquet")),
+            (gpd.read_parquet if geographic else pd.read_parquet)(features),
             pd.read_parquet(os.path.join(path, "links.parquet")),
         )

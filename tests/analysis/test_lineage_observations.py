@@ -72,6 +72,36 @@ class TestSummarizeLineageObservations(unittest.TestCase):
         self.assertEqual(summary.loc[(1, "b"), "observed_features"], 0)
         self.assertEqual(summary.loc[(2, "b"), "observed_fraction"], 1.0)
 
+    def test_first_observation_is_of_one_feature(self):
+        """The first observed feature's time and ages are of one observation,
+        even if its time is missing."""
+        observations = pd.DataFrame(
+            {"feature": [10, 11], "time": [pd.NaT, T + pd.Timedelta(hours=1)]}
+        )
+        summary = summarize_lineage_observations(observations, _features()).set_index(
+            "lineage"
+        )
+        self.assertTrue(pd.isna(summary.loc[1, "first_time"]))
+        self.assertEqual(summary.loc[1, "first_age"], pd.Timedelta(0))
+        self.assertEqual(summary.loc[1, "first_relative_age"], 0.0)
+
+    def test_by_satellite_without_observations(self):
+        """Without observations, each lineage is summarized in a group of
+        missing values."""
+        observations = pd.DataFrame(
+            {
+                "feature": pd.Series([], dtype=int),
+                "satellite": pd.Series([], dtype=object),
+                "time": pd.Series([], dtype="datetime64[ns, UTC]"),
+            }
+        )
+        summary = summarize_lineage_observations(
+            observations, _features(), by="satellite"
+        )
+        self.assertEqual(list(summary["lineage"]), [1, 2])
+        self.assertTrue(summary["satellite"].isna().all())
+        self.assertEqual(list(summary["observed_features"]), [0, 0])
+
     def test_censoring_of_lineages(self):
         """The censoring of lineages, if any, is in their summaries."""
         features = _features().assign(

@@ -21,7 +21,7 @@ property graph.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Literal
 
@@ -268,7 +268,10 @@ def _select_links(pairs: pd.DataFrame, criteria: TrackingCriteria) -> pd.DataFra
         .head(1)
         .index
     )
-    linked[pairs.index.get_indexer(best)] |= (
+    # continues it if the parent covers it (as it does with an IoU above one
+    # half, of an overlap criterion of at most one half)
+    rows = pairs.index.get_indexer(best)
+    linked[rows] |= covers[rows] & (
         pairs.loc[best, "iou"].to_numpy() > criteria.continuation_iou + tolerance
     )
     return pairs[linked]
@@ -787,7 +790,13 @@ def _get_boundary_cells(grid: FieldGrid) -> np.ndarray:
         if abs(latitude[row]) + lat_step / 2 < 90 - 1e-6:
             edge[row, :] = True
     if not grid.goes_around:
-        edge[:, [int(np.argmin(longitude)), int(np.argmax(longitude))]] = True
+        # the columns on either side of the widest gap between longitudes
+        # (around the globe), so that a domain may cross the antimeridian
+        order = np.argsort(np.mod(longitude, 360), kind="stable")
+        ordered = np.mod(longitude[order], 360)
+        gaps = np.diff(ordered, append=ordered[0] + 360)
+        east = int(np.argmax(gaps))
+        edge[:, [int(order[east]), int(order[(east + 1) % len(order)])]] = True
     return edge
 
 
@@ -801,6 +810,7 @@ def add_censoring(
     *,
     max_gap: timedelta | None = None,
     dimensions: Mapping[str, str] | None = None,
+    frame_times: Sequence[datetime] | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Adds to features whether they may continue beyond what the record shows,
@@ -813,13 +823,17 @@ def add_censoring(
     columns of a regular grid that goes around the globe in longitude, and
     rows at the poles).
 
+    The frames of the record are the times of the labels, or of
+    `frame_times`, or else of the features, so that without the labels or
+    frame times, a frame without features is a gap.
+
     Args:
         features (geopandas.GeoDataFrame): The features, with the `time` of
             each (and the `label` of each, with labels).
         labels (xarray.DataArray | None): The label of each cell at each time
             (as `find_features` returns with `return_labels=True`), whose
-            times are the frames of the record, or `None` for the features'
-            times (without `on_boundary`).
+            times are the frames of the record, or `None` (without
+            `on_boundary`).
         max_gap (datetime.timedelta | None): The longest time between
             consecutive frames that are linked, or `None` for the features'
             durations (as `link_features`), or without them, the median step
@@ -827,26 +841,36 @@ def add_censoring(
         dimensions (Mapping[str, str] | None): The names of the labels'
             `time` dimension and of its latitudes (`lat`) and longitudes
             (`lon`), if not the defaults.
+        frame_times (Sequence[datetime.datetime] | None): The times of the
+            frames of the record, with or without features (without labels),
+            or `None` for the features' times.
 
     Returns:
         geopandas.GeoDataFrame: the features, with their censoring
     """
     times = pd.DatetimeIndex(_get_feature_times(features))
     touching = None
+    if labels is not None and frame_times is not None:
+        raise ValueError("give the labels or the frame times, not both")
     if labels is None:
-        frame_times = times.unique().sort_values()
+        frames = times
+        if frame_times is not None:
+            frames = frames.union(
+                pd.DatetimeIndex(pd.to_datetime(list(frame_times), utc=True))
+            )
+        frames = frames.unique().sort_values()
     else:
-        ordered, grid, frame_times = _prepare_labels(labels, dimensions)
+        ordered, grid, frames = _prepare_labels(labels, dimensions)
         # the labels of each frame (by time) with cells on the boundary
         edge = np.asarray(ordered.to_numpy())[:, _get_boundary_cells(grid)]
         frame, cell = np.nonzero(edge > 0)
         touching = pd.MultiIndex.from_arrays(
-            [frame_times[frame], edge[frame, cell].astype(int)]
+            [frames[frame], edge[frame, cell].astype(int)]
         ).unique()
-    pairs = _get_frame_pairs(frame_times, features, max_gap, warn_gaps=False)
+    pairs = _get_frame_pairs(frames, features, max_gap, warn_gaps=False)
     result = features.copy()
-    result["no_previous_frame"] = ~times.isin(frame_times[[s for _, s in pairs]])
-    result["no_next_frame"] = ~times.isin(frame_times[[f for f, _ in pairs]])
+    result["no_previous_frame"] = ~times.isin(frames[[s for _, s in pairs]])
+    result["no_next_frame"] = ~times.isin(frames[[f for f, _ in pairs]])
     if touching is not None:
         result["on_boundary"] = pd.MultiIndex.from_arrays(
             [times, features["label"].astype(int)]

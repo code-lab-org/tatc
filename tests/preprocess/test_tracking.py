@@ -10,6 +10,7 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
+import shapely
 from pyproj import Geod
 
 from tatc.preprocess import (
@@ -242,6 +243,15 @@ class TestLinkFeatures(unittest.TestCase):
             _, links = _links(shed, criteria)
             self.assertEqual(list(links["type"]), shedding, overlap_of)
 
+    def test_continuation_needs_the_parent_to_cover_the_child(self):
+        """A child of IoU 2/3 (overlap 0.8) with its parent continues it only
+        if the parent covers it."""
+        frames = [_block(range(1, 3), range(1, 6)), _block(range(1, 3), range(2, 7))]
+        _, links = _links(frames)
+        self.assertEqual(list(links["type"]), ["continued"])
+        _, links = _links(frames, TrackingCriteria(overlap=0.9))
+        self.assertTrue(links.empty)
+
     def test_continuation_by_overlap(self):
         """A feature that moves more than half its size (IoU 0.25, overlaps
         0.4) continues by its overlap, not by its IoU."""
@@ -460,6 +470,46 @@ class TestAddCensoring(unittest.TestCase):
         self.assertNotIn("on_boundary", without.columns)
         self.assertEqual(list(without["no_next_frame"]), [False, True, False, True])
 
+    def test_boundary_across_the_antimeridian(self):
+        """A regional grid across the antimeridian has its boundary at its
+        western and eastern columns, not at longitudes -180 and 179."""
+        lon = np.concatenate([np.arange(170.0, 180.0), np.arange(-180.0, -170.0)])
+        frames = [[(2, 0), (4, 10), (6, 9), (5, 19)], [(3, 3)]]
+        features, labels = find_features(
+            _mask(frames, lon=lon), connectivity=1, return_labels=True
+        )
+        censored = add_censoring(features, labels)
+        on_boundary = dict(zip(censored["lon"].round(), censored["on_boundary"]))
+        self.assertEqual(
+            on_boundary,
+            {170.0: True, -180.0: False, 179.0: False, -171.0: True, 173.0: False},
+        )
+
+    def test_frames_without_features(self):
+        """Given the frames' times, a frame without features is not a gap;
+        both raise with labels."""
+        points = TestLinkFeaturesByDistance._points(
+            [(h, 1, 0.1 * h, 0.0) for h in (0, 1, 2)]
+            + [(h, 1, 5.0 + 0.1 * h, 0.0) for h in (4, 5)]
+        )
+        gap = add_censoring(points)
+        self.assertEqual(list(gap["no_next_frame"]), [False, False, True, False, True])
+        self.assertEqual(
+            list(gap["no_previous_frame"]), [True, False, False, True, False]
+        )
+        frames = list(points["time"].iloc[0] + pd.to_timedelta(range(6), unit="h"))
+        hourly = add_censoring(points, frame_times=frames)
+        self.assertEqual(list(hourly["no_next_frame"]), [False] * 4 + [True])
+        self.assertEqual(list(hourly["no_previous_frame"]), [True] + [False] * 4)
+        links = link_features_by_distance(
+            points, max_speed=50.0, max_gap=pd.Timedelta(hours=2)
+        )
+        graph = FeatureGraph.from_links(points, links, frame_times=frames)
+        self.assertEqual(list(graph.features["censored_end"]), [False] * 3 + [True] * 2)
+        _, labels = find_features(_mask([[(1, 1)], []]), return_labels=True)
+        with self.assertRaises(ValueError):
+            add_censoring(points, labels, frame_times=frames)
+
     def test_global_grid_has_no_boundary(self):
         """A grid around the globe, to its polar cells, has no boundary."""
         lat, lon = np.arange(-75.0, 76.0, 30.0), np.arange(0.0, 360.0, 30.0)
@@ -665,9 +715,31 @@ class TestFeatureGraph(unittest.TestCase):
         selected = self.graph.select(region=(0.0, 0.0, 3.5, 3.0))
         self.assertEqual(len(selected.features), 2)
         self.assertEqual(len(selected.links), 1)
+        self.assertEqual(
+            len(self.graph.select(region=shapely.box(0.0, 0.0, 3.5, 3.0)).features), 2
+        )
         later = self.graph.select(start="2005-07-18 21:30")
         self.assertEqual(len(later.features), 2)
         self.assertTrue(later.links.empty)
+
+    def test_select_across_the_antimeridian(self):
+        """Bounds with the west greater than the east select across the
+        antimeridian."""
+        features, _ = _graph(
+            [
+                ("east", 0, 1, 175.0, 0.0),
+                ("west", 0, 2, -175.0, 5.0),
+                ("zero", 0, 3, 0.0, 0.0),
+                ("north", 0, 4, 179.0, 20.0),
+            ],
+            [],
+        )
+        graph = FeatureGraph(features, pd.DataFrame(columns=["parent", "child"]))
+        selected = graph.select(region=(170.0, -10.0, -170.0, 10.0))
+        self.assertEqual(list(selected.features.index), ["east", "west"])
+        self.assertEqual(
+            len(graph.select(region=(-180.0, -90.0, 180.0, 90.0)).features), 4
+        )
 
     def test_from_links_of_any_tracker(self):
         """Links found by distance, without types, are classified, and their
@@ -681,6 +753,12 @@ class TestFeatureGraph(unittest.TestCase):
         self.assertEqual(list(graph.features["lineage"]), [1, 1, 2])
         self.assertEqual(list(graph.features["censored_start"]), [True, True, False])
         self.assertTrue(graph.features["censored_end"].all())
+        pytest.importorskip("pyarrow")
+        with tempfile.TemporaryDirectory() as folder:
+            graph.to_parquet(folder)
+            read = FeatureGraph.from_parquet(folder)
+        pd.testing.assert_frame_equal(read.features, graph.features)
+        pd.testing.assert_frame_equal(read.links, graph.links)
 
     def test_to_networkx(self):
         """The networkx graph has a node of each feature and an edge of each
