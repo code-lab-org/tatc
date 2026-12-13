@@ -22,15 +22,17 @@ from ...utils._profiles import check_angle_profile, interpolate_angle_profile
 from ...utils.projection import (
     VelocityFrame,
     ViewGeometry,
-    compute_footprint,
-    compute_swept_footprints,
     compute_ground_advance,
     compute_ground_sample_azimuth,
     compute_ground_sample_size,
     compute_incidence_angle,
-    compute_projected_ray_position,
     compute_view_angles,
     compute_view_tangents,
+)
+from ...utils.footprints import (
+    compute_footprint,
+    compute_projected_ray_position,
+    compute_swept_footprints,
 )
 from .simple import Instrument
 

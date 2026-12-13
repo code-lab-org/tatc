@@ -33,14 +33,7 @@ import numpy as np
 import pandas as pd
 
 from .hashing import canonical, digest
-from .nodes import (
-    Choice,
-    Fixed,
-    Group,
-    Infeasible,
-    Uncertain,
-    _as_node,
-)
+from .nodes import Choice, Fixed, Group, Infeasible, Uncertain, _as_node
 from .values import Scope, Values, generic_path, missing_value
 from .walks import (
     _ABSENT,

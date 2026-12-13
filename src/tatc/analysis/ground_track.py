@@ -134,7 +134,7 @@ def collect_ground_track(
     Collect the instrument's viewable ground footprint at each requested
     time, projected to a specified elevation by computing the exact
     ray/WGS 84 ellipsoid intersection (see
-    `tatc.utils.projection.compute_footprint`). The footprint of a swept
+    `tatc.utils.footprints.compute_footprint`). The footprint of a swept
     instrument (see `PointedInstrument.is_swept`) is the strip its
     cross-track line sweeps over the time step centered on each time, trimmed
     to the times at which it observes (see `tatc.schemas.Attitude.blind_intervals`).

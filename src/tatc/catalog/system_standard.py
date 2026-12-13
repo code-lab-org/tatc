@@ -22,12 +22,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from .standard import (
-    EntryValidation,
-    Gate,
-    _combine,
-    _evaluate_record,
-)
+from .standard import EntryValidation, Gate, _combine, _evaluate_record
 
 if TYPE_CHECKING:
     from .system_schemas import SystemEntry

@@ -23,12 +23,7 @@ from .._core.warnings import warn
 from ..schemas import AllPlatforms, PixelShape, Point
 from ..utils.geometry import project_polygon_to_elevation, split_polygon
 from .._core.geometry import get_point_coordinates, hash_geometries
-from ._tracks import (
-    Mask,
-    _collect_tracks,
-    _FootprintRequest,
-    _get_viewing_geometry,
-)
+from ._tracks import Mask, _collect_tracks, _FootprintRequest, _get_viewing_geometry
 from .airborne_track import _collect_aircraft
 from .check import (
     _check_platform_lookup,

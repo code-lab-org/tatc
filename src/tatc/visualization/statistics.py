@@ -37,13 +37,7 @@ from ._common import (
     _unit_name,
     _values,
 )
-from .maps import (
-    _draw,
-    _handle,
-    _kind,
-    _project_frame,
-    create_map,
-)
+from .maps import _draw, _handle, _kind, _project_frame, create_map
 
 Statistic = Literal["mean", "harmonic mean", "median"]
 """The statistics that summarize the values of targets."""

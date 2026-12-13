@@ -7,7 +7,7 @@ links to ground stations (with attenuations at an availability or sampled
 as weather), the choice of stations, the inter-satellite links of a Walker
 constellation, and the total throughput of the network at each time.
 
-.. automodule:: tatc.analysis.broadband
+.. automodule:: tatc.analysis.communications.broadband
    :no-members:
 
 Positions and Coverage

@@ -61,28 +61,34 @@ PRIVATE = {
         "tatc.schemas.instrument.sounder",
         "_default_scan_direction",
     ): "limb sampling applies the default scan direction of a limb sounder",
-    ("tatc.tradespace.observations", "tatc.analysis.architecture", "_Parts"): (
-        "trade studies reuse the stages of evaluating an architecture"
-    ),
-    ("tatc.tradespace.observations", "tatc.analysis.architecture", "_evaluate"): (
+    ("tatc.tradespace.missions.observations", "tatc.analysis.architecture", "_Parts"): (
         "trade studies reuse the stages of evaluating an architecture"
     ),
     (
-        "tatc.tradespace.observations",
+        "tatc.tradespace.missions.observations",
+        "tatc.analysis.architecture",
+        "_evaluate",
+    ): ("trade studies reuse the stages of evaluating an architecture"),
+    (
+        "tatc.tradespace.missions.observations",
         "tatc.analysis.architecture",
         "_collect_contacts",
     ): "trade studies reuse the stages of evaluating an architecture",
     (
-        "tatc.tradespace.observations",
-        "tatc.analysis.latency_sampling",
+        "tatc.tradespace.missions.observations",
+        "tatc.analysis.communications.latency_sampling",
         "_get_empty_relay_contacts_frame",
     ): "trade studies reuse the stages of evaluating an architecture",
-    ("tatc.tradespace.stations", "tatc.analysis.contact_scheduling", "_get_cliques"): (
-        "the selection of ground stations shares the scheduling of contacts"
-    ),
-    ("tatc.tradespace.stations", "tatc.analysis.contact_scheduling", "_get_values"): (
-        "the selection of ground stations shares the scheduling of contacts"
-    ),
+    (
+        "tatc.tradespace.missions.stations",
+        "tatc.analysis.communications.contact_scheduling",
+        "_get_cliques",
+    ): ("the selection of ground stations shares the scheduling of contacts"),
+    (
+        "tatc.tradespace.missions.stations",
+        "tatc.analysis.communications.contact_scheduling",
+        "_get_values",
+    ): ("the selection of ground stations shares the scheduling of contacts"),
 }
 """
 The private names imported from another package, by importing module,

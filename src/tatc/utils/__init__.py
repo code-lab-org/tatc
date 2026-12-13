@@ -106,20 +106,22 @@ from .projection import (
     NadirReference,
     VelocityFrame,
     ViewGeometry,
-    buffer_footprint,
-    buffer_target,
     compute_cone_and_azimuth,
-    compute_footprint,
-    compute_limb,
-    compute_projected_ray_position,
-    compute_static_track,
-    compute_swept_footprints,
     compute_ground_advance,
     compute_ground_sample_azimuth,
     compute_ground_sample_size,
     compute_incidence_angle,
     compute_view_angles,
     compute_view_tangents,
+)
+from .footprints import (
+    buffer_footprint,
+    buffer_target,
+    compute_footprint,
+    compute_limb,
+    compute_projected_ray_position,
+    compute_static_track,
+    compute_swept_footprints,
 )
 from .propagation import align_element_switches
 from .radar import (

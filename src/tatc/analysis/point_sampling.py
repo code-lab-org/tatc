@@ -28,10 +28,7 @@ from ..schemas import (
     Satellite,
 )
 from .._core.geometry import get_point_coordinates, hash_geometries
-from ..utils.observation import (
-    compute_max_access_time,
-    compute_min_elevation_angle,
-)
+from ..utils.observation import compute_max_access_time, compute_min_elevation_angle
 from ..utils.orbital import compute_apoapsis_radius
 from ..utils.projection import ViewGeometry
 from .._core.frames import compute_line_of_sight, compute_nadir_axes, compute_view_frame

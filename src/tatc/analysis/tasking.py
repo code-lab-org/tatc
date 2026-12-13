@@ -39,7 +39,7 @@ from ..schemas.surface.point import Point
 from .._core.geometry import hash_geometries
 from ..utils.projection import compute_view_angles
 from .check import _check_time_window, _get_instrument_indices
-from .commanding import compute_command_times
+from .communications.commanding import compute_command_times
 from .point_sampling import collect_observations
 
 _ENVELOPE_FIELDS = (

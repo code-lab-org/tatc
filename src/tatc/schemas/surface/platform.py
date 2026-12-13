@@ -13,14 +13,10 @@ from pydantic import Field, model_validator
 from shapely.geometry import MultiPolygon, Polygon
 from skyfield.positionlib import Geocentric
 
-from ...utils.projection import compute_static_track
+from ...utils.footprints import compute_static_track
 from ...utils._rays import compute_horizon_region
 from ..._core.time import to_time
-from ..instrument import (
-    AllInstruments,
-    Instrument,
-    _check_platform_instruments,
-)
+from ..instrument import AllInstruments, Instrument, _check_platform_instruments
 from .point import Point
 from .terrain import TerrainMask
 

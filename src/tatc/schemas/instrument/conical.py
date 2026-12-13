@@ -24,8 +24,8 @@ from ...utils.projection import (
     compute_cone_and_azimuth,
     compute_ground_sample_azimuth,
     compute_ground_sample_size,
-    compute_projected_ray_position,
 )
+from ...utils.footprints import compute_projected_ray_position
 from ...utils._rays import compute_projected_rays, shift_along_track
 from .simple import Instrument
 

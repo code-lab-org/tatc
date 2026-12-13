@@ -15,7 +15,7 @@ from shapely.geometry import MultiPolygon, Polygon
 from skyfield.positionlib import Geocentric
 
 from ... import config
-from ...utils.projection import compute_static_track
+from ...utils.footprints import compute_static_track
 from ...utils.radar import compute_radar_footprint, compute_radar_footprint_profile
 from ...utils.radar import compute_radar_ground_range_bounds
 from ..._core.time import to_time

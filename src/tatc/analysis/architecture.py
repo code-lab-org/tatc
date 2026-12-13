@@ -35,13 +35,17 @@ from ..schemas.communication import DataFlow
 from .check import _check_time_window
 from .._core.results import get_observation_times
 from ._platforms import PLATFORM_KINDS, get_platform_kind
-from .data_flow import DataFlowResult, analyze_data_flow, find_data_flow_downlinks
+from .communications.data_flow import (
+    DataFlowResult,
+    analyze_data_flow,
+    find_data_flow_downlinks,
+)
 from .footprints import (
     _get_empty_footprint_observations,
     collect_footprint_observations,
     collect_footprints,
 )
-from .latency_sampling import (
+from .communications.latency_sampling import (
     _find_downlinks,
     _get_empty_relay_contacts_frame,
     collect_downlinks,

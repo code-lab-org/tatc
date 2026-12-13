@@ -63,6 +63,54 @@ class NadirReference(str, Enum):
     """
 
 
+class ViewGeometry(str, Enum):
+    """
+    Enumeration of the geometries in which a pointed instrument's view (its
+    fields of view and pixels) is defined.
+    """
+
+    FRAME = "frame"
+    """
+    In a plane perpendicular to the boresight (as for the focal plane of a
+    framing camera or a pushbroom array): a rectangle with half widths
+    `tan(field_of_view / 2)`, or an ellipse inscribed in it. The angular
+    extent along track narrows away from the view center across track (in
+    proportion to the cosine of the cross-track angle).
+    """
+    SCAN = "scan"
+    """
+    In angles (as for a cross-track scanner or a radar): the pitch angle tilts
+    the scan plane (a rotation about the cross-track axis, as for a scanner
+    that tilts fore or aft), and each direction is the tilted nadir rotated
+    by a cross-track (scan) angle about the tilted along-track axis and then
+    by an along-track angle about the rotated cross-track axis, with the
+    fields of view as the ranges of these angles about the roll angle and
+    the scan plane. The angular extent along track is constant across the
+    scan, so the footprint widens along track away from nadir. A geostationary
+    imager's fixed grid of scan angles whose sweep is about the x axis (that of
+    GOES-R's ABI) is a `SCAN` view in the inertial frame, whose along-track
+    direction is east.
+    """
+    SCAN_ALONG_FIRST = "scan_along_first"
+    """
+    In angles, as `SCAN`, but with the along-track angle first: each direction
+    is nadir rotated by the along-track angle (with the pitch angle) about the
+    cross-track axis, and then by the cross-track angle (with the roll angle)
+    about the rotated along-track axis. The angular extent across track is
+    constant along track. A geostationary imager's fixed grid of scan angles
+    whose sweep is about the y axis (the convention of CGMS, as of Himawari's AHI
+    and MTG's FCI) is a `SCAN_ALONG_FIRST` view in the inertial frame. Along
+    track at the view's center (the scan line), it is the same as `SCAN`.
+    """
+
+    @property
+    def is_scan(self) -> bool:
+        """
+        Whether the view is defined in angles (`SCAN` or `SCAN_ALONG_FIRST`).
+        """
+        return self in (ViewGeometry.SCAN, ViewGeometry.SCAN_ALONG_FIRST)
+
+
 def compute_instrument_frame(
     orbit_track: Geocentric,
     velocity_frame: VelocityFrame = VelocityFrame.EARTH_FIXED,

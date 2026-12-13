@@ -26,9 +26,9 @@ import pandas as pd
 from .._core.geometry import hash_geometries
 from .check import _check_time_window
 from .._core.results import get_observation_times
-from .commanding import compute_command_times
+from .communications.commanding import compute_command_times
 from .coverage_metrics import _get_targets
-from .latency_sampling import _find_downlinks
+from .communications.latency_sampling import _find_downlinks
 
 RESPONSE_COLUMNS = (
     "commanded",

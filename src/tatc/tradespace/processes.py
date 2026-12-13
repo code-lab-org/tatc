@@ -45,7 +45,7 @@ import numpy as np
 from .statistics import _OPERATORS, Operator
 
 if TYPE_CHECKING:
-    from .mission import Decision
+    from .missions.mission import Decision
 
 _TOLERANCE = 1e-9
 """The tolerance (years) by which a time reads the value drawn at a time of

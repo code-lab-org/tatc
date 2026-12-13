@@ -29,12 +29,7 @@ from .maps import (
     plot_stations,
     plot_track,
 )
-from .statistics import (
-    Statistic,
-    plot_cdf,
-    plot_local_times,
-    plot_statistic_map,
-)
+from .statistics import Statistic, plot_cdf, plot_local_times, plot_statistic_map
 
 __all__ = [
     "COLORS",

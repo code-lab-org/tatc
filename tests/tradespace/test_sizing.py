@@ -28,8 +28,8 @@ from tatc.tradespace import (
     build_constellation,
     walker_space,
 )
-from tatc.tradespace.mission import Capability
-from tatc.tradespace.plans import SIZING_COLUMNS
+from tatc.tradespace.missions.mission import Capability
+from tatc.tradespace.missions.plans import SIZING_COLUMNS
 
 EPOCH = datetime(2027, 1, 1, tzinfo=timezone.utc)
 PAYLOAD = Instrument(

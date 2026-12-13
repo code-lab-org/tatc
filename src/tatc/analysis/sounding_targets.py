@@ -21,11 +21,7 @@ from ..schemas import LimbSounder, OccultationReceiver, Satellite
 from ..utils.geometry import hash_geometry
 from .._core.geometry import get_point_coordinates
 from .architecture import _split_targets
-from .check import (
-    _check_instrument_index,
-    _check_satellites,
-    _check_time_window,
-)
+from .check import _check_instrument_index, _check_satellites, _check_time_window
 from .limb_sampling import collect_limb_soundings
 from .ro_sampling import collect_occultations
 from .sampling import _get_empty_coverage_frame

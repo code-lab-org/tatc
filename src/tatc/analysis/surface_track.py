@@ -15,12 +15,7 @@ from shapely.geometry import MultiPolygon, Polygon
 
 from .._core.warnings import warn
 from ..schemas import SurfacePlatform
-from ._tracks import (
-    Mask,
-    _assemble,
-    _collect_tracks,
-    _FootprintRequest,
-)
+from ._tracks import Mask, _assemble, _collect_tracks, _FootprintRequest
 from .check import _dissolve_footprints
 from ._platforms import SURFACE_PLATFORM
 
