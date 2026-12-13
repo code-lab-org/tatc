@@ -583,6 +583,22 @@ class TestSubsetOperators(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "swaps"):
             make_pymoo_operators(space, swaps=-1)
 
+    def test_without_random_state(self):
+        """Without a random state (as pymoo passes none before 0.6.2), the
+        operators draw from NumPy's global state, which pymoo seeds."""
+        space = DesignSpace(chosen=Subset(list(range(10)), 4))
+        _, mutation = make_pymoo_operators(space)
+        X = np.random.default_rng(4).random((20, 10))
+        mutated = []
+        for _ in range(2):
+            np.random.seed(5)
+            mutated.append(
+                mutation._do(  # pylint: disable=protected-access
+                    self._problem(space), X, random_state=None
+                )
+            )
+        np.testing.assert_array_equal(*mutated)
+
     def test_variable_sizes(self):
         """Sets of sizes that are design variables take the sizes of the children,
         but not if their bounds depend on other decisions."""

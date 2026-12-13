@@ -14,6 +14,7 @@ import json
 import os
 import re
 from collections.abc import Iterable, Sequence
+from numbers import Integral
 from pathlib import Path
 
 from ..schemas import Satellite
@@ -141,7 +142,7 @@ def satellites_from_element_sets(
     patterns = [] if names is None else [names] if isinstance(names, str) else names
     if catalog_numbers is None:
         numbers = set()
-    elif isinstance(catalog_numbers, int):
+    elif isinstance(catalog_numbers, Integral):
         numbers = {catalog_numbers}
     else:
         numbers = {int(number) for number in catalog_numbers}

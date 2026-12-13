@@ -54,6 +54,15 @@ def _brute_gap(contacts, end, satellites):
     return worst
 
 
+def _schedule_everything(program, objective, time_limit, mip_gap):
+    """A solution of every variable selected (as a solver may select those
+    of no value or cost), whatever the constraints."""
+    del objective, time_limit, mip_gap
+    return mock.Mock(
+        x=np.ones(program.size), fun=0.0, mip_dual_bound=0.0, status=0, message=""
+    )
+
+
 class TestSelectGroundStations(unittest.TestCase):
     """
     Unit tests for the selection of ground stations.
@@ -144,15 +153,12 @@ class TestSelectGroundStations(unittest.TestCase):
             stations=names,
         )
         self.assertEqual(lonely.objective, end - START)
-        with self.assertRaises(RuntimeError):
-            select_ground_stations(
-                away,
-                START,
-                end,
-                objective="gap",
-                stations=names,
-                max_stations=2,
-            )
+        limited = select_ground_stations(
+            away, START, end, objective="gap", stations=names, max_stations=2
+        )
+        self.assertEqual(limited.objective, end - START)
+        self.assertEqual(len(limited.stations), 2)
+        self.assertTrue(limited.optimal)
         # with providers: every station of the providers selected
         providers = {"g0": "P", "g1": "P", "g2": "Q", "g3": "R"}
         selection = select_ground_stations(
@@ -276,6 +282,24 @@ class TestSelectGroundStations(unittest.TestCase):
         self.assertEqual(selection.providers, ["Q"])
         self.assertAlmostEqual(selection.costs["setup"].sum(), 10)
         self.assertAlmostEqual(selection.costs["integration"].sum(), 50)
+        # contacts of no value do not select their stations
+        idle = pd.concat(
+            [contacts, contacts.iloc[[0]].assign(ground_station="g9", data=0.0)]
+        )
+        for objective in ["value", "cost"]:
+            with mock.patch(
+                "tatc.tradespace.stations._Program.solve", _schedule_everything
+            ):
+                chosen = select_ground_stations(
+                    idle,
+                    START,
+                    end,
+                    objective=objective,
+                    value="data",
+                    prices=GroundServicePrices(per_pass=1),
+                    min_value_per_day=1 if objective == "cost" else None,
+                )
+            self.assertNotIn("g9", chosen.stations)
 
     def test_period(self):
         """Contacts count for their parts within the period, as they are
@@ -309,6 +333,7 @@ class TestSelectGroundStations(unittest.TestCase):
         costs = price_ground_services(
             contacts, START, end, ["x"], GroundServicePrices(per_minute=1)
         )
+        self.assertEqual(list(costs.index), [None])  # (stations without providers)
         self.assertEqual(costs["contacts"].sum(), 2)
         self.assertAlmostEqual(costs["minutes"].sum(), 70)
         priced = select_ground_stations(

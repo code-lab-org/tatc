@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 from tatc.preprocess import satellites_from_element_sets
 from tatc.schemas import Instrument
 
@@ -52,6 +54,9 @@ class TestSatellitesFromElementSets(unittest.TestCase):
             satellites_from_element_sets(TEXT, names=["ICEYE", "FLOCK"])
         with self.assertRaisesRegex(ValueError, r"catalog numbers \[1\]"):
             satellites_from_element_sets(TEXT, catalog_numbers=1)
+        # (a NumPy integer is one catalog number)
+        iss = satellites_from_element_sets(TEXT, catalog_numbers=np.int64(25544))
+        self.assertEqual([s.name for s in iss], ["ISS (ZARYA)"])
 
     def test_sources(self):
         """Element sets are read from paths, lines, and sets without names."""

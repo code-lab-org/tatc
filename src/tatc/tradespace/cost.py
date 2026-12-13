@@ -723,6 +723,12 @@ def price_ground_services(  # pylint: disable=too-many-arguments,too-many-locals
     costs[["licensed", "contacts"]] = costs[["licensed", "contacts"]].astype(int)
     costs["once"] = costs["integration"] + costs["setup"] + costs["licenses"]
     costs["per_year"] = costs["fees_per_year"] + costs["usage_per_year"]
+    # (the group of stations without providers is `None`, not NaN)
+    costs.index = pd.Index(
+        [None if pd.isna(name) else name for name in costs.index],
+        dtype=object,
+        name="provider",
+    )
     return costs
 
 

@@ -270,12 +270,16 @@ def _covers(candidates: _Candidates, gap: float) -> list[frozenset[int]]:
     Gets the sets of stations of which one must be selected for every
     satellite to have no gap longer than `gap`: for each satellite, those
     with a contact during the `gap` after the start of the period and after
-    the end of each of its contacts (without supersets of others).
+    the end of each of its contacts (without supersets of others). A
+    satellite without contacts has the period as its gap at any stations,
+    and needs none.
     """
     covers = set()
     satellites = candidates.frame["satellite"].to_numpy()
     for name in candidates.satellites:
         mine = satellites == name
+        if not mine.any():
+            continue
         starts, ends = candidates.starts[mine], candidates.ends[mine]
         stations = candidates.station[mine]
         for moment in np.concatenate([[0.0], ends[ends + gap < candidates.duration]]):
@@ -554,7 +558,9 @@ def _select_program(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     # the stations (and providers and licenses) of the scheduled contacts: the
     # others add no value (a solver may select them at will) but may add costs,
     # and every constraint holds without them
+    # (those of no value as well: every constraint holds without them)
     scheduled = np.flatnonzero(x[cs:vs])
+    scheduled = scheduled[values[scheduled] > 0]
     used = np.unique(candidates.station[scheduled])
     x[xs:cs] = False
     x[xs + used] = True
@@ -683,8 +689,8 @@ def select_ground_stations(  # pylint: disable=too-many-arguments,too-many-local
             `ground_station`, `start`, and `end` of each (such as those
             longer than a least duration), and the column of its value
             (finite). Every satellite of the contacts counts, also one without
-            contacts at the candidates (whose gap is the period, and whose
-            daily value is not met).
+            contacts at the candidates (whose gap is the period, at any
+            stations, and whose daily value is not met).
         start (datetime.datetime): The start of the period of the contacts.
         end (datetime.datetime): The end of the period of the contacts.
         objective (str): `"value"`, `"gap"`, or `"cost"`.
@@ -737,8 +743,8 @@ def select_ground_stations(  # pylint: disable=too-many-arguments,too-many-local
             limit or the tolerance of the gap is not positive, the years are
             negative, or the options do not fit the objective (such as
             `"cost"` without prices or a daily value).
-        RuntimeError: if no stations are found (such as by the time limit,
-            or if a satellite has no contacts with `"gap"`).
+        RuntimeError: if no stations are found (such as by the time
+            limit).
     """
     _check_options(
         objective,

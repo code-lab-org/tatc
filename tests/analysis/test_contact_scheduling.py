@@ -141,6 +141,14 @@ class TestScheduleContacts(unittest.TestCase):
         scheduled = schedule_contacts(contacts, 1, value="data")
         self.assertEqual(scheduled["satellite"].tolist(), ["b"])
         self.assertEqual(len(schedule_contacts(contacts, 2, value="data")), 2)
+        # one at the start of another precedes it, whatever the order of the
+        # rows (of a satellite, and of an antenna)
+        rows = [("a", "x", 0, 10), ("a", "y", 0, 0), ("b", "x", 0, 0)]
+        for order in itertools.permutations(rows):
+            contacts = _contacts(list(order)).assign(data=1.0)
+            for antennas in [None, 1]:
+                scheduled = schedule_contacts(contacts, antennas, value="data")
+                self.assertEqual(len(scheduled), 3)
 
     def test_errors(self):
         """Invalid contacts and limits raise errors."""

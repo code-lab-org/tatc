@@ -62,9 +62,11 @@ def _get_cliques(
     (indices of contacts) of a group: the intervals in progress at a start,
     before the earliest of their ends, so that a group may have at most its
     capacity of these at once. An interval without duration is in progress
-    at its start (with those that began before it and have not ended).
+    at its start (with those that began before it and have not ended): it
+    precedes intervals of the same start (by end), whatever the order of
+    the members.
     """
-    order = np.argsort(starts[members], kind="stable")
+    order = np.lexsort((ends[members], starts[members]))
     members = members[order]
     group_starts, group_ends = starts[members], ends[members]
     cliques = []
