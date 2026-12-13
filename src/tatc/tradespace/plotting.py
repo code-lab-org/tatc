@@ -22,7 +22,7 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
-from ..visualization._common import COLORS, GRAY, INK, _distinct, _name
+from ..visualization._common import COLORS, GRAY, INK, distinct_values, group_name
 from .tables import feasible_records
 
 GRID = "#e6e6e3"
@@ -256,7 +256,7 @@ def plot_designs(
         )
     else:
         groups = _values_of(frame, by, "by")
-        for k, value in enumerate(_distinct(groups)):
+        for k, value in enumerate(distinct_values(groups)):
             selected = (groups == value).to_numpy() & shown
             ax.scatter(
                 xs[selected],
@@ -265,7 +265,7 @@ def plot_designs(
                 color=_color(colors, value, k),
                 alpha=0.55,
                 lw=0,
-                label=_name(names, value),
+                label=group_name(names, value),
             )
         missing = groups.isna().to_numpy() & shown
         if missing.any():
@@ -397,7 +397,8 @@ def plot_means(
         [(None, results)]
         if by is None
         else [
-            (value, results[results[by] == value]) for value in _distinct(results[by])
+            (value, results[results[by] == value])
+            for value in distinct_values(results[by])
         ]
     )
     missing = None if by is None else results[results[by].isna()]
@@ -427,7 +428,11 @@ def plot_means(
             label=(
                 None
                 if value is None
-                else (others or "other") if value is _OTHERS else _name(names, value)
+                else (
+                    (others or "other")
+                    if value is _OTHERS
+                    else group_name(names, value)
+                )
             ),
         )
     ax.set(xlabel=x, ylabel=y)
@@ -489,9 +494,9 @@ def plot_exceedance(
         matrix, cmap=scale, vmin=0, vmax=1, interpolation="nearest", aspect="equal"
     )
     ax.set_xticks(range(len(columns)))
-    ax.set_xticklabels([_name(names, key) for key in columns], rotation=90)
+    ax.set_xticklabels([group_name(names, key) for key in columns], rotation=90)
     ax.set_yticks(range(len(rows)))
-    ax.set_yticklabels([_name(names, key) for key in rows])
+    ax.set_yticklabels([group_name(names, key) for key in rows])
     ax.tick_params(length=0, labelsize=8, colors=INK)
     ax.set(xlabel="Other design", ylabel="Design")
     for spine in ax.spines.values():
@@ -573,11 +578,13 @@ def plot_shares(
     )
     if groups == "metrics":
         values, errors = values.T, errors.T
-        group_names = [_name(labels, metric) for metric in metrics]
-        bar_keys, bar_names = factors, [_name(names, factor) for factor in factors]
+        group_names = [group_name(labels, metric) for metric in metrics]
+        bar_keys, bar_names = factors, [group_name(names, factor) for factor in factors]
     else:
-        group_names = [_name(names, factor) for factor in factors]
-        bar_keys, bar_names = metrics, [_name(labels, metric) for metric in metrics]
+        group_names = [group_name(names, factor) for factor in factors]
+        bar_keys, bar_names = metrics, [
+            group_name(labels, metric) for metric in metrics
+        ]
     ax = _axes(ax, (7.5, 4) if horizontal else (8, 4))
     positions = np.arange(len(group_names))
     width = 0.8 / max(len(bar_keys), 1)

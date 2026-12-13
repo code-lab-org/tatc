@@ -19,19 +19,18 @@ import shapely
 from pyproj import Geod
 from skyfield.api import wgs84
 
-from .._warnings import warn
+from .._core.warnings import warn
 from ..schemas import AllPlatforms
 from ._tracks import _get_viewing_geometry
 from .check import (
-    SATELLITE,
     _check_times,
     _get_instruments,
     _get_platform_kinds,
     _get_platform_lookup,
     _get_platforms,
     _group_platforms,
-    _PlatformKind,
 )
+from ._platforms import PlatformKind, SATELLITE
 from .footprints import (
     _ELEVATION_TOLERANCE,
     _get_footprint_elevations,
@@ -47,13 +46,13 @@ _VIEWING_GEOMETRY = ("platform_alt", "platform_az", "platform_range", "platform_
 
 
 def _get_empty_feature_observations(
-    kinds: list[_PlatformKind] | None = None,
+    kinds: list[PlatformKind] | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Gets an empty data frame for feature observation results.
 
     Args:
-        kinds (list[_PlatformKind] | None): The kinds of observing
+        kinds (list[PlatformKind] | None): The kinds of observing
             platforms, whose columns name the platforms, by default
             satellites.
 

@@ -97,7 +97,7 @@ class RuntimeConfiguration(BaseModel):
             "computed by Skyfield for every time (to within about "
             "a microarcsecond, at a small fraction of the cost), or None to "
             "compute them for every time (see "
-            "`tatc.utils.earth_orientation._interpolate_earth_orientation`)."
+            "`tatc._core.earth_orientation.interpolate_earth_orientation`)."
         ),
         gt=0,
     )

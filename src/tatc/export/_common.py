@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from ..analysis.check import _get_observation_times
+from .._core.results import get_observation_times
 
 
 def get_places(
@@ -36,5 +36,5 @@ def get_places(
 
 
 def get_times(observations: pd.DataFrame, time_column: str | None) -> pd.DatetimeIndex:
-    """Gets the time (UTC) of each observation (see `_get_observation_times`)."""
-    return pd.DatetimeIndex(_get_observation_times(observations, time_column))
+    """Gets the time (UTC) of each observation (see `get_observation_times`)."""
+    return pd.DatetimeIndex(get_observation_times(observations, time_column))

@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 
 from tatc.schemas import Satellite
-from tatc.utils.time import _to_time
+from tatc._core.time import to_time
 
 
 class TestSatellite(unittest.TestCase):
@@ -41,9 +41,9 @@ class TestSatellite(unittest.TestCase):
             for i in range(3)
         ]
         expected = self.test_sat.orbit.to_gp_orbit().get_orbit_track_at_time(
-            _to_time(times)
+            to_time(times)
         )
-        for value in (times, _to_time(times)):
+        for value in (times, to_time(times)):
             track = self.test_sat.get_track(value)
             np.testing.assert_allclose(track.position.m, expected.position.m)
         single = self.test_sat.get_track(times[1])

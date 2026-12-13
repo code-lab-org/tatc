@@ -2,7 +2,7 @@
 Computations run together: a computation (`TimeRequest`) yields each
 Skyfield time it creates before using it, so that the Earth orientation
 quantities of the times of several computations can be computed together
-(see `_run_together`).
+(see `run_together`).
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -14,22 +14,22 @@ from typing import Any
 
 from skyfield.timelib import Time
 
-from .earth_orientation import _share_earth_orientation
+from .earth_orientation import share_earth_orientation
 
 TimeRequest = Generator[Time | list[Time], None, Any]
 """
 A computation that yields each Skyfield `Time` (or list of `Time`s) it
 creates before using it, so that the costly Earth orientation quantities of
 the times of several computations can be computed together (see
-`_run_together`), and returns its result.
+`run_together`), and returns its result.
 """
 
 
-def _run_together(computations: list[TimeRequest]) -> list[Any]:
+def run_together(computations: list[TimeRequest]) -> list[Any]:
     """
     Runs several computations (see `TimeRequest`) together, in steps: at each
     step, the Earth orientation quantities of all times that the computations
-    yield are computed together (see `_share_earth_orientation`), and each
+    yield are computed together (see `share_earth_orientation`), and each
     computation then continues to its next time.
 
     Args:
@@ -51,7 +51,7 @@ def _run_together(computations: list[TimeRequest]) -> list[Any]:
     for i in range(len(computations)):
         advance(i, first=True)
     while len(pending) > 0:
-        _share_earth_orientation(
+        share_earth_orientation(
             [
                 t
                 for request in pending.values()
@@ -63,7 +63,7 @@ def _run_together(computations: list[TimeRequest]) -> list[Any]:
     return [results[i] for i in range(len(computations))]
 
 
-def _run(computation: TimeRequest) -> Any:
+def run(computation: TimeRequest) -> Any:
     """
     Runs a single computation (see `TimeRequest`).
 
@@ -73,4 +73,4 @@ def _run(computation: TimeRequest) -> Any:
     Returns:
         Any: its result
     """
-    return _run_together([computation])[0]
+    return run_together([computation])[0]

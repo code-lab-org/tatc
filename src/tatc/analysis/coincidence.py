@@ -17,8 +17,6 @@ import pandas as pd
 import shapely
 
 from .check import (
-    _PLATFORM_COLUMNS,
-    _PLATFORM_KINDS,
     _aggregate_names,
     _get_empty_observation_frame,
     _get_instruments,
@@ -26,6 +24,7 @@ from .check import (
     _get_platform_kinds,
     _get_platforms,
 )
+from ._platforms import PLATFORM_COLUMNS, PLATFORM_KINDS
 from .coverage_metrics import _get_naive_utc, _get_target_keys, _group_overlapping
 
 
@@ -198,7 +197,7 @@ def find_coincident_observations(
             "widened_start": start,
             "widened_end": end,
             "start": _get_naive_utc(observed_start),
-            "rank": pd.Index(_PLATFORM_COLUMNS).get_indexer(_get_platform_kinds(gdf)),
+            "rank": pd.Index(PLATFORM_COLUMNS).get_indexer(_get_platform_kinds(gdf)),
             "platform": platform,
             **{column: gdf[column].to_numpy() for column in platform_columns},
             "instrument": gdf["instrument"].to_numpy(),
@@ -288,7 +287,7 @@ def _keep_nearest_copies(
     """
     Selects, of the overlapping pairs of a footprint of a platform (`other`)
     and a timed footprint of a fixed platform (`copy`, see
-    `_PlatformKind.fixed`), the copy of each instrument nearest in time to
+    `PlatformKind.fixed`), the copy of each instrument nearest in time to
     the other footprint: a fixed platform's footprint is the same at every
     time, so its copies at other times would pair with the other footprint
     again (see `find_coincident_ground_track`). A valid copy (see
@@ -335,7 +334,7 @@ def _query_fixed_pairs(
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Finds the candidate pairs of the footprints of a platform (`others`) and
-    of a fixed platform (`copies`, see `_PlatformKind.fixed`): those whose
+    of a fixed platform (`copies`, see `PlatformKind.fixed`): those whose
     bounds overlap at times within the maximum time difference (or static),
     as for other platforms (see `find_coincident_ground_track`), but of the
     timed copies of the fixed platform's footprint only the nearest in time
@@ -434,7 +433,7 @@ def _get_copy_side(
     Gets the platform whose timed footprints are the copies paired with the
     footprints of the other (see `_keep_nearest_copies`): the fixed one or,
     if both are fixed, the later in the order of kinds (of `between`, or
-    else of `_PLATFORM_COLUMNS`) and then of names, whatever the order of
+    else of `PLATFORM_COLUMNS`) and then of names, whatever the order of
     the rows.
 
     Args:
@@ -469,9 +468,9 @@ def _check_between(between: tuple[str, str] | None) -> tuple[str, str] | None:
     if isinstance(between, str) or len(between) != 2:
         raise ValueError(f"between must be a pair of platform columns, not {between!r}")
     for column in between:
-        if column not in _PLATFORM_COLUMNS:
+        if column not in PLATFORM_COLUMNS:
             raise ValueError(
-                f"between must name platform columns ({', '.join(_PLATFORM_COLUMNS)}), "
+                f"between must name platform columns ({', '.join(PLATFORM_COLUMNS)}), "
                 f"not {column!r}"
             )
     return (between[0], between[1])
@@ -563,7 +562,7 @@ def find_coincident_ground_track(
     track = track.reset_index(drop=True)
     geometries = track.geometry.to_numpy()
     kinds = _get_platform_kinds(track)
-    fixed = np.isin(kinds, [kind.column for kind in _PLATFORM_KINDS if kind.fixed])
+    fixed = np.isin(kinds, [kind.column for kind in PLATFORM_KINDS if kind.fixed])
     instruments, _ = pd.factorize(pd.Series(_get_instruments(track)).astype(str))
     platforms, names = pd.factorize(_get_platforms(track))
     times = pd.DatetimeIndex(track["time"])
@@ -578,7 +577,7 @@ def find_coincident_ground_track(
     rows = np.split(order, np.cumsum(np.bincount(platforms, minlength=len(names)))[:-1])
     # the order of the kinds of platforms: that of `between`, or else of the
     # platform columns
-    ranks = pd.Index(list(dict.fromkeys(between or _PLATFORM_COLUMNS))).get_indexer(
+    ranks = pd.Index(list(dict.fromkeys(between or PLATFORM_COLUMNS))).get_indexer(
         [kinds[members[0]] if len(members) > 0 else None for members in rows]
     )
     trees: dict[int, shapely.STRtree] = {}

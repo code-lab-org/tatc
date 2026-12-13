@@ -20,7 +20,7 @@ from skyfield.api import wgs84
 from ..schemas import GroundStation, Relay, Satellite
 from ..schemas.communication import Receiver, Transmitter
 from ..utils.link_budget import compute_link_rate
-from ..utils.time import _index_orbit_track, _to_time_from_offsets
+from .._core.time import index_orbit_track, to_time_from_offsets
 
 _SAMPLE_COLUMNS = {
     "contact": "int64",
@@ -256,7 +256,7 @@ def sample_link_geometry(
     for name, rows in samples.groupby("satellite", sort=False).indices.items():
         if name not in satellites_by_name:
             raise ValueError(f"contacts name a satellite {name!r} that is not given")
-        t = _to_time_from_offsets(start, offsets[rows])
+        t = to_time_from_offsets(start, offsets[rows])
         track = satellites_by_name[name].get_track(t)
         position = track.position.m
         # contacts with ground stations
@@ -272,7 +272,7 @@ def sample_link_geometry(
             select &= ~is_relay[rows]
             topos = wgs84.latlon(station.latitude, station.longitude, station.elevation)
             index = np.flatnonzero(select)
-            sub = _index_orbit_track(track, index)
+            sub = index_orbit_track(track, index)
             alt, _, dist = (sub - topos.at(sub.t)).altaz()
             elevation[rows[index]] = alt.degrees
             distance[rows[index]] = dist.m
@@ -295,7 +295,7 @@ def sample_link_geometry(
                         + f"relay {relay_name!r} does not have"
                     )
                 index = np.flatnonzero(np.isin(rows, relayed[group]))
-                sub_t = _to_time_from_offsets(start, offsets[rows[index]])
+                sub_t = to_time_from_offsets(start, offsets[rows[index]])
                 other = relay_satellites[relay_satellite].get_track(sub_t).position.m
                 distance[rows[index]] = np.linalg.norm(
                     position[:, index] - other, axis=0

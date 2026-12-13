@@ -96,7 +96,7 @@ import pandas as pd
 import shapely
 from pydantic import BaseModel
 
-from .._warnings import warn as _warn
+from .._core.warnings import warn as _warn
 from .hashing import canonical, digest
 from .nodes import Node
 

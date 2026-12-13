@@ -14,7 +14,7 @@ from skyfield.framelib import itrs
 
 from tatc.constants import timescale
 from tatc.schemas import SunSynchronousOrbit
-from tatc.utils import computation
+from tatc._core import computation
 
 
 class TestRunTogether(unittest.TestCase):
@@ -39,10 +39,10 @@ class TestRunTogether(unittest.TestCase):
             yield t
             return np.array(orbit.get_orbit_track_at_time(t).frame_xyz(itrs).m)
 
-        together = computation._run_together([positions(k) for k in range(3)])
+        together = computation.run_together([positions(k) for k in range(3)])
         for k, result in enumerate(together):
             np.testing.assert_allclose(
-                result, computation._run(positions(k)), rtol=0, atol=1e-6
+                result, computation.run(positions(k)), rtol=0, atol=1e-6
             )
 
 

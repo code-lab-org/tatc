@@ -18,12 +18,12 @@ from skyfield.api import Distance, wgs84
 from skyfield.positionlib import Geocentric
 from skyfield.timelib import Time
 
-from .._warnings import warn
+from .._core.warnings import warn
 from ..constants import timescale
 from ..schemas import OccultationReceiver, Satellite
-from ..utils.ellipsoid import _ellipsoidal_tangent_point, _itrs_rotation
+from .._core.ellipsoid import ellipsoidal_tangent_point, itrs_rotation
 from ..utils.orbital import compute_vnb_frame
-from ..utils.time import _index_orbit_track, _index_time, _to_time_from_offsets
+from .._core.time import index_orbit_track, index_time, to_time_from_offsets
 from .check import _check_satellites, _check_time_window, _get_sounder_indices
 from .sampling import _interpolate_profile_point
 
@@ -53,7 +53,7 @@ def _tangent_point_geometry(
     rx_p_m = np.array(rx_pv.position.m)
     tx_p_m = np.array(tx_pv.position.m)
     # tangent point position (m)
-    tp_p = _ellipsoidal_tangent_point(rx_p_m, rx_tx_p_m, rx_pv.t)
+    tp_p = ellipsoidal_tangent_point(rx_p_m, rx_tx_p_m, rx_pv.t)
     # intersecting (-1) or parallel (+1) view of tangent point
     tp_sign = np.sign(np.einsum("ij,ij->j", tp_p - tx_p_m, tp_p - rx_p_m))
     # relative transmitter position from receiver in plane normal to receiver orbit
@@ -111,7 +111,7 @@ def _get_receiver_tracks(
         else:
             position = np.zeros(size, dtype=int)
             position[union] = np.arange(len(union))
-            tracks[r] = (orbit.get_orbit_track_at_time(_index_time(t, union)), position)
+            tracks[r] = (orbit.get_orbit_track_at_time(index_time(t, union)), position)
     return tracks
 
 
@@ -131,7 +131,7 @@ def _get_ro_validity(
     None for all of `t`). Each receiver is propagated once for all of its
     parts' times, and each transmitter once for its parts of all of `t`; the
     parts share the Earth orientation quantities cached on `t` (see
-    `tatc.utils.time._index_time`).
+    `tatc._core.time.index_time`).
     """
     # receiver and transmitter positions are compared directly in the
     # inertial frame, in which repeat tracks are expressed at the true time
@@ -147,7 +147,7 @@ def _get_ro_validity(
                 tx_tracks[k] = transmitters[k].get_track(t)
             tx_pv = tx_tracks[k]
         else:
-            rx_pv = _index_orbit_track(rx_track, position[index])
+            rx_pv = index_orbit_track(rx_track, position[index])
             tx_pv = transmitters[k].get_track(rx_pv.t)
         rx_v_u, rx_n_u, rx_b_u = compute_vnb_frame(rx_pv)
         _, tp_sign, _, rx_tx_yaw = _tangent_point_geometry(
@@ -308,7 +308,7 @@ def _tangent_point_tx_azimuth(
     Earth orientation quantities cached on `t` by that propagation, which
     Skyfield would otherwise recompute for every new (sliced) time object.
     """
-    tp_tx = np.einsum("ij...,j...->i...", _itrs_rotation(t), tx_p - tp_p)
+    tp_tx = np.einsum("ij...,j...->i...", itrs_rotation(t), tx_p - tp_p)
     lat, lon = np.radians(latitude), np.radians(longitude)
     east = -np.sin(lon) * tp_tx[0] + np.cos(lon) * tp_tx[1]
     north = (
@@ -371,7 +371,7 @@ def _sample_ro_arcs(
         )
     bounds = np.cumsum([0] + [len(offset) for offset in offsets])
     microseconds = np.concatenate(offsets)
-    t = _to_time_from_offsets(reference, microseconds / 1e6)
+    t = to_time_from_offsets(reference, microseconds / 1e6)
     sample_times = [
         reference + timedelta(microseconds=offset) for offset in microseconds.tolist()
     ]
@@ -402,7 +402,7 @@ def _sample_ro_arcs(
     for r, k in pairs:
         index = samples({(r, k)})
         rx_track, position = rx_tracks[r]
-        rx_pv = _index_orbit_track(rx_track, position[index])
+        rx_pv = index_orbit_track(rx_track, position[index])
         rx_v_u, rx_n_u, rx_b_u = compute_vnb_frame(rx_pv)
         tx_pv = transmitters[k].get_track(rx_pv.t)
         tp_p[:, index], _, rx_tx_pitch[index], rx_tx_yaw[index] = (

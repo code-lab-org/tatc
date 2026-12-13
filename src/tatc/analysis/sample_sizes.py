@@ -29,12 +29,12 @@ from ._tracks import _get_viewing_geometry
 from .check import (
     _check_platform_lookup,
     _get_instruments,
-    _get_observation_times,
     _get_platform_columns,
-    _get_platform_kind,
     _get_platform_lookup,
     _get_platforms,
 )
+from .._core.results import get_observation_times
+from ._platforms import get_platform_kind
 from .footprints import _get_footprint_elevations
 
 _COLUMNS = [
@@ -70,7 +70,7 @@ def _get_sized_instrument(
     Returns:
         AllInstruments | None: the instrument, bound to the platform's attitude
     """
-    kind = _get_platform_kind(platform)
+    kind = get_platform_kind(platform)
     if kind is None or not kind.instrumented:
         return None
     sized = instrument.get(name) if isinstance(instrument, Mapping) else instrument
@@ -184,7 +184,7 @@ def compute_sample_sizes(
         result[column] = np.nan
     if len(observations) == 0:
         return result
-    times = _get_observation_times(observations).to_numpy()
+    times = get_observation_times(observations).to_numpy()
     # the targets: observed points, or the centroids of observed regions
     geometry = observations.geometry.to_numpy()
     is_point = shapely.get_type_id(geometry) == shapely.GeometryType.POINT

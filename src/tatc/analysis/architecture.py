@@ -29,15 +29,12 @@ from ..schemas import (
     RadarStation,
     Satellite,
 )
-from .._warnings import warn
+from .._core.warnings import warn
 from ..schemas.architecture import ActiveWindow, Architecture, Member, Relay, _field_of
 from ..schemas.communication import DataFlow
-from .check import (
-    _PLATFORM_KINDS,
-    _check_time_window,
-    _get_observation_times,
-    _get_platform_kind,
-)
+from .check import _check_time_window
+from .._core.results import get_observation_times
+from ._platforms import PLATFORM_KINDS, get_platform_kind
 from .data_flow import DataFlowResult, analyze_data_flow, find_data_flow_downlinks
 from .footprints import (
     _get_empty_footprint_observations,
@@ -63,7 +60,7 @@ _KINDS = {
     "relays": "relay",
 }
 """The kind of the members of each field of an architecture, as named in the
-results (the column of each kind of platform, see `_PLATFORM_KINDS`)."""
+results (the column of each kind of platform, see `PLATFORM_KINDS`)."""
 
 DATA_PATH_COLUMNS = ("ground_station", "relay", "downlinked", "latency")
 """The columns of the downlink of each observation of an architecture with
@@ -195,9 +192,9 @@ def collect_platform_observations(
         geopandas.GeoDataFrame: The observations, sorted by start time.
     """
     # pylint: disable=too-many-locals,too-many-arguments
-    kind = _get_platform_kind(platform)
+    kind = get_platform_kind(platform)
     if kind is None:
-        names = ", ".join(kind.type.__name__ for kind in _PLATFORM_KINDS)
+        names = ", ".join(kind.type.__name__ for kind in PLATFORM_KINDS)
         raise TypeError(f"platform must be a {names}, not a {type(platform).__name__}")
     _check_time_window(start, end)
     if isinstance(platform, Satellite):
@@ -485,8 +482,8 @@ def _assemble(
             frames.append(observed)
     columns = [
         kind.column
-        for kind in _PLATFORM_KINDS
-        if any(_get_platform_kind(p) is kind for p in architecture.platforms)
+        for kind in PLATFORM_KINDS
+        if any(get_platform_kind(p) is kind for p in architecture.platforms)
     ]
     observations = _concat(
         frames,
@@ -502,7 +499,7 @@ def _assemble(
     )
     if data_path:
         observed = observations.assign(
-            epoch=_get_observation_times(observations).dt.as_unit("ns").to_numpy()
+            epoch=get_observation_times(observations).dt.as_unit("ns").to_numpy()
         )
         if "end" not in observed.columns:
             observed["end"] = observed["epoch"]

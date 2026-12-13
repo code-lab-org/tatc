@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .._warnings import warn as _warn
+from .._core.warnings import warn as _warn
 from .criteria import Requirement
 from .mission import Capability, MissionHistory, summarize_phases
 from .statistics import Probability, Quantile, StandardDeviation, Statistic

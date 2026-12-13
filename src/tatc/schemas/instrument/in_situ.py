@@ -15,11 +15,8 @@ from skyfield.api import wgs84
 from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
-from ...utils.geometry import (
-    _WGS84_GEOD,
-    project_polygon_to_elevation,
-    split_polygon,
-)
+from ...utils.geometry import project_polygon_to_elevation, split_polygon
+from ..._core.geometry import WGS84_GEOD
 from .simple import Instrument
 
 # the number of vertices of a footprint, by default
@@ -93,7 +90,7 @@ class InSituInstrument(Instrument):
         azimuths = np.linspace(0, 360, number, endpoint=False)
         footprints = []
         for latitude, longitude in zip(latitudes, longitudes):
-            ring_longitudes, ring_latitudes, _ = _WGS84_GEOD.fwd(
+            ring_longitudes, ring_latitudes, _ = WGS84_GEOD.fwd(
                 np.full(number, longitude),
                 np.full(number, latitude),
                 azimuths,

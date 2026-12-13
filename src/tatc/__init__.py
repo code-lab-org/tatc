@@ -2,7 +2,10 @@
 Tradespace Analysis Toolkit for Constellations (TAT-C)
 """
 
-from . import (
+# set before the packages are imported, which may read it
+__version__ = "3.9.2"
+
+from . import (  # pylint: disable=wrong-import-position
     analysis,
     catalog,
     config,
@@ -13,8 +16,6 @@ from . import (
     schemas,
     utils,
 )
-
-__version__ = "3.9.2"
 
 __all__ = [
     "analysis",

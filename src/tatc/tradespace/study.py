@@ -17,7 +17,7 @@ from typing import Any, Literal, NamedTuple
 import pandas as pd
 from pydantic import ValidationError
 
-from .._warnings import warn as _warn
+from .._core.warnings import warn as _warn
 from .executors import _get_executor
 from .fingerprint import _find_stale, _fingerprint_of, get_definition, warn_stale
 from .fingerprint import describe as describe_value

@@ -22,7 +22,8 @@ from ._tracks import (
     _FootprintRequest,
     _get_step_half_spans,
 )
-from .check import AIRCRAFT, _dissolve_footprints
+from .check import _dissolve_footprints
+from ._platforms import AIRCRAFT
 
 
 def collect_airborne_ground_track(

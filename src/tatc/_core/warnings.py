@@ -10,7 +10,10 @@ import os
 import sys
 import warnings
 
-_PACKAGE = os.path.normcase(os.path.dirname(os.path.abspath(__file__))) + os.sep
+_PACKAGE = (
+    os.path.normcase(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    + os.sep
+)
 """The directory of the TAT-C package, whose frames a warning skips."""
 
 

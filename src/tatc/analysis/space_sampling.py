@@ -18,15 +18,15 @@ from skyfield.timelib import Time
 
 from ..constants import EARTH_EQUATORIAL_RADIUS, EARTH_POLAR_RADIUS
 from ..schemas import Satellite
-from ..utils.computation import TimeRequest, _run
-from ..utils.earth_orientation import _interpolate_earth_orientation
-from ..utils.ellipsoid import (
-    _find_tangent_distance,
-    _itrs_rotation,
+from .._core.computation import TimeRequest, run
+from .._core.earth_orientation import interpolate_earth_orientation
+from .._core.ellipsoid import (
+    find_tangent_distance,
+    itrs_rotation,
     rectangular_to_geodetic,
 )
-from ..utils.geometry import _hash_geometries
-from ..utils.time import _index_time, _to_time_from_offsets
+from .._core.geometry import hash_geometries
+from .._core.time import index_time, to_time_from_offsets
 from .check import _check_satellites, _check_time_window
 from .sampling import _assemble_periods, _find_crossings
 
@@ -35,7 +35,7 @@ def _compute_min_altitude(from_p: np.ndarray, to_p: np.ndarray) -> np.ndarray:
     """
     Computes the minimum WGS 84 geodetic altitude of each line-of-sight
     segment between two positions: the altitude of its tangent point (see
-    `tatc.utils.ellipsoid.compute_tangent_point`) if it lies between them,
+    `tatc._core.ellipsoid.compute_tangent_point`) if it lies between them,
     or else of the nearer position.
 
     Args:
@@ -48,7 +48,7 @@ def _compute_min_altitude(from_p: np.ndarray, to_p: np.ndarray) -> np.ndarray:
         numpy.ndarray: the minimum altitudes (meters)
     """
     d = to_p - from_p
-    s = np.clip(_find_tangent_distance(from_p, d), 0, 1)
+    s = np.clip(find_tangent_distance(from_p, d), 0, 1)
     return rectangular_to_geodetic(from_p + s * d)[2]
 
 
@@ -123,7 +123,7 @@ def _get_positions(satellite: Satellite, t: Time, rotation: np.ndarray) -> np.nd
     """
     Gets the Earth-fixed positions (meters, shape (3, N)) of a satellite at
     Skyfield times `t`, given their GCRS -> ITRS rotation matrices (see
-    `tatc.utils.ellipsoid._itrs_rotation`).
+    `tatc._core.ellipsoid.itrs_rotation`).
     """
     track = satellite.get_track(t)
     return np.einsum("ij...,j...->i...", rotation, track.position.m)
@@ -140,19 +140,19 @@ def _get_pair_positions(
     and observed satellites (indices `from_index` and `to_index` of
     `satellites`) at each of Skyfield times `t`, propagating each satellite
     once for all of its times; they share the Earth orientation quantities
-    cached on `t` (see `tatc.utils.time._index_time`).
+    cached on `t` (see `tatc._core.time.index_time`).
     """
     size = len(t.tt)
-    # interpolate the costly Earth orientation (see _interpolate_earth_orientation)
-    _interpolate_earth_orientation(t)
-    rotation = _itrs_rotation(t)
+    # interpolate the costly Earth orientation (see interpolate_earth_orientation)
+    interpolate_earth_orientation(t)
+    rotation = itrs_rotation(t)
     from_p = np.empty((3, size))
     to_p = np.empty((3, size))
     for u in np.unique(np.concatenate((from_index, to_index))):
         index = np.flatnonzero((from_index == u) | (to_index == u))
         position = _get_positions(
             satellites[u],
-            t if len(index) == size else _index_time(t, index),
+            t if len(index) == size else index_time(t, index),
             rotation[:, :, index],
         )
         is_from = from_index[index] == u
@@ -206,7 +206,7 @@ def _find_closest_approaches(
             satellites,
             from_index[index],
             to_index[index],
-            _to_time_from_offsets(start, seconds),
+            to_time_from_offsets(start, seconds),
         )
         return np.linalg.norm(to_p - from_p, axis=0)
 
@@ -364,9 +364,9 @@ def collect_space_observations(
     samples = np.linspace(
         0, duration, int(duration / (min_duration / 2).total_seconds()) + 2
     )
-    t = _to_time_from_offsets(start, samples)
-    _interpolate_earth_orientation(t)
-    rotation = _itrs_rotation(t)
+    t = to_time_from_offsets(start, samples)
+    interpolate_earth_orientation(t)
+    rotation = itrs_rotation(t)
     positions = [_get_positions(satellite, t, rotation) for satellite in satellites]
     values = []
     for u in np.unique(pair_from):
@@ -391,7 +391,7 @@ def collect_space_observations(
         bracket_pair = np.array([p for p, _ in brackets])
 
         def evaluate(seconds: np.ndarray, index: np.ndarray) -> TimeRequest:
-            t = _to_time_from_offsets(start, seconds)
+            t = to_time_from_offsets(start, seconds)
             yield t
             return residual(
                 *_get_pair_positions(
@@ -402,7 +402,7 @@ def collect_space_observations(
                 )
             )
 
-        crossing, _ = _run(
+        crossing, _ = run(
             _find_crossings(
                 evaluate,
                 np.array([samples[j] for _, j in brackets]),
@@ -427,7 +427,7 @@ def collect_space_observations(
         satellites,
         np.repeat(pair_from[period_pair], 2),
         np.repeat(pair_to[period_pair], 2),
-        _to_time_from_offsets(start, seconds),
+        to_time_from_offsets(start, seconds),
     )
     from_geo = np.array(rectangular_to_geodetic(from_p)).T
     to_geo = np.array(rectangular_to_geodetic(to_p)).T
@@ -457,7 +457,7 @@ def collect_space_observations(
     return (
         gpd.GeoDataFrame(
             {
-                "target_hash": _hash_geometries(geometry),
+                "target_hash": hash_geometries(geometry),
                 "geometry": geometry,
                 "from_satellite": [satellites[pair_from[p]].name for p in period_pair],
                 "to_satellite": [satellites[pair_to[p]].name for p in period_pair],

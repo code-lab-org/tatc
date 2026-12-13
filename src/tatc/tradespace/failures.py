@@ -27,7 +27,7 @@ from typing import Any
 
 import numpy as np
 
-from .._warnings import warn as _warn
+from .._core.warnings import warn as _warn
 from .events import _per_type, _per_type_values
 from .nodes import Categorical
 from .space import DesignSpace

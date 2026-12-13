@@ -32,7 +32,7 @@ from tatc.utils import (
     compute_static_track,
     compute_swept_footprints,
 )
-from tatc.utils.time import _to_time
+from tatc._core.time import to_time
 
 # NOAA-20, in a sun-synchronous orbit at about 830 km
 NOAA_20_TLE = [
@@ -412,7 +412,7 @@ class TestComputeSweptFootprints(unittest.TestCase):
         below the horizon, sweeps nothing, while a view looking up does.
         """
         track = compute_static_track(
-            -110.0, 35.0, 1000.0, 0.0, _to_time(get_times(1, duration=4))
+            -110.0, 35.0, 1000.0, 0.0, to_time(get_times(1, duration=4))
         )
         down = compute_swept_footprints(track, [2, 2], 40, elevation=2000.0)
         self.assertTrue(all(footprint.is_empty for footprint in down))

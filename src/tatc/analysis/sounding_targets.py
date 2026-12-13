@@ -18,7 +18,8 @@ from shapely import geometry as geo
 
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import LimbSounder, OccultationReceiver, Satellite
-from ..utils.geometry import _get_point_coordinates, hash_geometry
+from ..utils.geometry import hash_geometry
+from .._core.geometry import get_point_coordinates
 from .architecture import _split_targets
 from .check import (
     _check_instrument_index,
@@ -174,7 +175,7 @@ def collect_sounding_observations(
     chord = 2 * np.sin(min(radius / EARTH_MEAN_RADIUS, np.pi) / 2)
     rows = []
     for point in points:
-        target = geo.Point(*_get_point_coordinates(point))
+        target = geo.Point(*get_point_coordinates(point))
         near = np.zeros(len(positions), dtype=bool)
         near[tree.query_ball_point(_get_unit_vectors(target.x, target.y), chord)] = True
         rows.append((hash_geometry(target), [target] * int(near.sum()), near))

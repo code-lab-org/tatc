@@ -21,12 +21,13 @@ import numpy as np
 import pandas as pd
 from skyfield.functions import angle_between
 
-from .._warnings import warn
+from .._core.warnings import warn
 from ..constants import de421
 from ..schemas import GroundStation, Relay, Satellite
 from ..schemas.communication import DataFlow
-from ..utils.time import _to_time_from_offsets
-from .check import _get_observation_times, _get_platform_columns
+from .._core.time import to_time_from_offsets
+from .check import _get_platform_columns
+from .._core.results import get_observation_times
 from .latency_sampling import _find_downlinks, _get_empty_latency_frame
 from .link_sampling import (
     _get_terminals,
@@ -88,7 +89,7 @@ def compute_generation(
     volume = rate * lengths * (generation.duty_cycle if generation else 1)
     if generation is not None and generation.activity != "always":
         middles = step.total_seconds() * np.arange(len(lengths)) + lengths / 2
-        track = satellite.get_track(_to_time_from_offsets(start, middles))
+        track = satellite.get_track(to_time_from_offsets(start, middles))
         if generation.activity == "sunlit":
             active = np.asarray(track.is_sunlit(de421), dtype=bool)
         else:
@@ -1040,7 +1041,7 @@ def compute_data_flow(
         )
         return empty[columns], result
     obs = observations.copy()
-    obs["epoch"] = _get_observation_times(observations).dt.as_unit("ns").to_numpy()
+    obs["epoch"] = get_observation_times(observations).dt.as_unit("ns").to_numpy()
     if "end" not in obs.columns:
         obs["end"] = obs["epoch"]
     found = find_data_flow_downlinks(obs, contacts, result)

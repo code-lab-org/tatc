@@ -19,7 +19,7 @@ from skyfield.timelib import Time
 from skyfield.toposlib import GeographicPosition
 
 from ..constants import de421, timescale
-from .ellipsoid import geodetic_to_rectangular, rectangular_to_geodetic
+from .._core.ellipsoid import geodetic_to_rectangular, rectangular_to_geodetic
 
 
 def _unit(vector: npt.NDArray) -> npt.NDArray:

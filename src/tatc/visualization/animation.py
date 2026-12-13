@@ -33,11 +33,11 @@ from ._common import (
     COLORS,
     MISSING,
     _add_legend,
-    _distinct,
+    distinct_values,
     _first_color,
     _group_colors,
     _label,
-    _name,
+    group_name,
     _pyplot,
     _style,
     _times,
@@ -303,9 +303,9 @@ def animate_results(
         if colorbar:
             _add_colorbar(ax, cmap, norm, _label(label, column, results[column], unit))
     elif by is not None:
-        group_colors = _group_colors(_distinct(results[by]), colors)
+        group_colors = _group_colors(distinct_values(results[by]), colors)
         handles = [
-            _handle(kind, color, _name(names, group), kwargs)
+            _handle(kind, color, group_name(names, group), kwargs)
             for group, color in group_colors.items()
         ]
         if results[by].isna().any():

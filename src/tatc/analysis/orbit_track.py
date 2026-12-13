@@ -28,7 +28,7 @@ from ..schemas import (
     Satellite,
 )
 from ..utils.observation import field_of_regard_to_swath_width
-from ..utils.time import _index_orbit_track, _to_time
+from .._core.time import index_orbit_track, to_time
 from .check import (
     _check_satellites,
     _check_times,
@@ -162,7 +162,7 @@ def collect_orbit_track(
     if len(times) == 0:
         return _get_empty_orbit_track()
     # the times, shared by every satellite (with their Earth orientation)
-    t = _to_time(times)
+    t = to_time(times)
     tracks = [
         _collect_orbit_track(
             satellite,
@@ -221,7 +221,7 @@ def _collect_orbit_track(
         if not any(mask_contains_sat_pos):
             return _get_empty_orbit_track()
         # keep the Earth orientation quantities cached on the times
-        orbit_track = _index_orbit_track(
+        orbit_track = index_orbit_track(
             orbit_track, np.flatnonzero(mask_contains_sat_pos)
         )
         # recompute sat_pos

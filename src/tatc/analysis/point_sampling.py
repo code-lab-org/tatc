@@ -17,7 +17,7 @@ from shapely import geometry as geo
 from skyfield.api import wgs84
 from skyfield.framelib import itrs
 
-from .._warnings import warn
+from .._core.warnings import warn
 from ..constants import EARTH_POLAR_RADIUS, timescale
 from ..schemas import (
     ConicalInstrument,
@@ -27,20 +27,16 @@ from ..schemas import (
     PointedInstrument,
     Satellite,
 )
-from ..utils.geometry import _get_point_coordinates, _hash_geometries
+from .._core.geometry import get_point_coordinates, hash_geometries
 from ..utils.observation import (
     compute_max_access_time,
     compute_min_elevation_angle,
 )
 from ..utils.orbital import compute_apoapsis_radius
-from ..utils.projection import (
-    ViewGeometry,
-    _compute_line_of_sight,
-    _compute_nadir_axes,
-    _compute_view_frame,
-)
-from ..utils.computation import TimeRequest, _run
-from ..utils.time import _index_orbit_track, _to_time, _to_time_from_offsets
+from ..utils.projection import ViewGeometry
+from .._core.frames import compute_line_of_sight, compute_nadir_axes, compute_view_frame
+from .._core.computation import TimeRequest, run
+from .._core.time import index_orbit_track, to_time, to_time_from_offsets
 from .check import (
     _check_satellite,
     _check_satellites,
@@ -62,7 +58,7 @@ def _get_elevation_angles(
 ) -> TimeRequest:
     """
     Get a satellite's elevation angles (degrees) from a point at times, as a
-    computation (see `tatc.utils.computation.TimeRequest`).
+    computation (see `tatc._core.computation.TimeRequest`).
 
     Args:
         point (Point | shapely.geometry.Point): The point.
@@ -72,9 +68,9 @@ def _get_elevation_angles(
     Returns:
         TimeRequest: the computation of the elevation angles (numpy.ndarray).
     """
-    longitude, latitude, elevation = _get_point_coordinates(point)
+    longitude, latitude, elevation = get_point_coordinates(point)
     topos = wgs84.latlon(latitude, longitude, elevation)
-    t_track, t_topos = _to_time(times), timescale.from_datetimes(times)
+    t_track, t_topos = to_time(times), timescale.from_datetimes(times)
     yield [t_track, t_topos]
     orbit_track = satellite.get_track(t_track)
     return np.atleast_1d((orbit_track - topos.at(t_topos)).altaz()[0].degrees)
@@ -90,7 +86,7 @@ def _get_visible_interval_series(
 ) -> TimeRequest:
     """
     Get the series of visible intervals based on altitude angle constraints,
-    as a computation (see `tatc.utils.computation.TimeRequest`).
+    as a computation (see `tatc._core.computation.TimeRequest`).
 
     Args:
         point (Point | shapely.geometry.Point): Point to observe: a TAT-C
@@ -244,7 +240,7 @@ def compute_access_periods(
     """
     _warn_low_perigees([_check_satellite(satellite)])
     _check_time_window(start, end)
-    return _run(
+    return run(
         _compute_access_periods(point, satellite, start, end, min_elevation_angle)
     )
 
@@ -259,9 +255,9 @@ def _compute_access_periods(
     """
     Compute the periods when a satellite is in view of a point, as a
     computation (see `compute_access_periods` and
-    `tatc.utils.computation.TimeRequest`).
+    `tatc._core.computation.TimeRequest`).
     """
-    _, _, elevation = _get_point_coordinates(point)
+    _, _, elevation = get_point_coordinates(point)
     # use the apogee altitude above the polar radius (and above the point,
     # if below the ellipsoid) as a conservative upper bound for pairing rise
     # and set events
@@ -410,7 +406,7 @@ def _find_hidden_minima(
     Find the minima of a residual between its samples that may be negative
     although every sample near them is positive (as when a point grazes a
     narrow field of regard between samples), as a computation (see
-    `tatc.utils.computation.TimeRequest`). Each local minimum of the samples
+    `tatc._core.computation.TimeRequest`). Each local minimum of the samples
     of a part that is positive but no greater than the larger change of the
     residual to its neighboring samples (which bounds how far the residual
     can dip between them) is refined by golden-section search between its
@@ -486,7 +482,7 @@ def _refine_window_periods(
     """
     Refine the periods in which a residual (of a time and a point) is not
     positive within screened windows, as a computation (see
-    `tatc.utils.computation.TimeRequest`). Each window is divided into parts
+    `tatc._core.computation.TimeRequest`). Each window is divided into parts
     of at most `_PART_DURATION`, each part is sampled at `_PART_SAMPLES`
     times, minima of the residual between samples are found (see
     `_find_hidden_minima`), each change of sign is refined to a millisecond
@@ -595,7 +591,7 @@ def _get_batch_epochs(
 ) -> TimeRequest:
     """
     Get the observation epochs of periods, as a computation (see
-    `tatc.utils.computation.TimeRequest`): the time a pointed instrument's
+    `tatc._core.computation.TimeRequest`): the time a pointed instrument's
     view sweeps over the point (see `_get_batch_view_crossing_times`), the
     times the point crosses a conical instrument's cone (see
     `_get_batch_cone_crossing_times`), or otherwise the period's midpoint.
@@ -639,7 +635,7 @@ def _collect_batch_observations(
     """
     Collect single satellite observations of many points together, as a
     computation (see `collect_observations` and
-    `tatc.utils.computation.TimeRequest`). Each point's observations do not
+    `tatc._core.computation.TimeRequest`). Each point's observations do not
     depend on the other points (to within a microsecond), but each stage is
     vectorized across the points:
 
@@ -657,7 +653,7 @@ def _collect_batch_observations(
     """
     instrument = satellite.get_instrument(instrument_index)
     orbit = satellite.orbit.to_gp_orbit()
-    coordinates = np.array([_get_point_coordinates(point) for point in points])
+    coordinates = np.array([get_point_coordinates(point) for point in points])
     longitude, latitude, elevation = coordinates.T
     xyz = np.array(wgs84.latlon(latitude, longitude, elevation).itrs_xyz.m)
     up = np.array(
@@ -691,13 +687,13 @@ def _collect_batch_observations(
 
     def residual(seconds: np.ndarray, index: np.ndarray) -> TimeRequest:
         # positive outside the field of regard or below the minimum elevation angle
-        t = _to_time_from_offsets(reference, seconds)
+        t = to_time_from_offsets(reference, seconds)
         yield t
-        p_m, nadir, _, _ = _compute_nadir_axes(
+        p_m, nadir, _, _ = compute_nadir_axes(
             orbit.get_orbit_track_at_time(t),
             nadir_reference=instrument.nadir_reference,
         )
-        los = _compute_line_of_sight(xyz[:, index], p_m)
+        los = compute_line_of_sight(xyz[:, index], p_m)
         distance = np.linalg.norm(los, axis=0)
         elevation_angle = np.degrees(
             np.arcsin(np.clip(-np.sum(los * up[:, index], axis=0) / distance, -1, 1))
@@ -713,7 +709,7 @@ def _collect_batch_observations(
     # 1. the coarse orbit track, from which the windows of each point are screened
     steps = max(1, int(np.ceil(duration / _SCREEN_STEP)))
     screen_times = np.linspace(0, duration, steps + 1)
-    t = _to_time_from_offsets(reference, screen_times)
+    t = to_time_from_offsets(reference, screen_times)
     yield t
     position = np.array(orbit.get_orbit_track_at_time(t).frame_xyz(itrs).m)
     directions = position / np.linalg.norm(position, axis=0)
@@ -758,7 +754,7 @@ def _collect_batch_observations(
         )
         valid_index, orbit_track = np.array([], dtype=int), None
         if len(epochs) > 0:
-            t = _to_time_from_offsets(reference, epochs)
+            t = to_time_from_offsets(reference, epochs)
             yield t
             orbit_track = orbit.get_orbit_track_at_time(t)
             target = wgs84.latlon(
@@ -771,13 +767,11 @@ def _collect_batch_observations(
                 )
             valid_index = np.flatnonzero(valid)
             if len(valid_index) < len(epochs):
-                orbit_track = _index_orbit_track(orbit_track, valid_index)
+                orbit_track = index_orbit_track(orbit_track, valid_index)
         valid_point = epoch_point[valid_index]
         valid_period = epoch_period[valid_index]
         observed = np.unique(valid_point)
-        hashes = dict(
-            zip(observed, _hash_geometries([geometries[p] for p in observed]))
-        )
+        hashes = dict(zip(observed, hash_geometries([geometries[p] for p in observed])))
         return _build_observation_frame(
             _to_timestamps(reference, lower[valid_period]),
             _to_timestamps(reference, upper[valid_period]),
@@ -840,7 +834,7 @@ def _warn_if_propagating_with_drag(
     direct_end = end if last is None else min(end, last.epoch)
     if direct_start < direct_end:
         orbit._warn_if_propagating_with_drag(  # pylint: disable=protected-access
-            _to_time([direct_start, direct_end]),
+            to_time([direct_start, direct_end]),
             np.array(orbit.get_element_index([direct_start, direct_end])),
         )
 
@@ -883,12 +877,12 @@ def _get_batch_view_crossing_times(
 
     def residual(seconds: np.ndarray, index: np.ndarray) -> TimeRequest:
         # along-track component of the unit line of sight in the view frame
-        t = _to_time_from_offsets(reference, seconds)
+        t = to_time_from_offsets(reference, seconds)
         yield t
         orbit_track = orbit.get_orbit_track_at_time(t)
         if ViewGeometry(instrument.view_geometry).is_scan:
             # the target crosses the scan plane (tilted by the pitch angle)
-            position, _, along, _ = _compute_view_frame(
+            position, _, along, _ = compute_view_frame(
                 orbit_track,
                 0,
                 0,
@@ -899,7 +893,7 @@ def _get_batch_view_crossing_times(
                 instrument.yaw_angle,
             )
         else:
-            position, _, along, _ = _compute_view_frame(
+            position, _, along, _ = compute_view_frame(
                 orbit_track,
                 instrument.get_roll_angle(orbit_track),
                 instrument.get_pitch_angle(orbit_track),
@@ -908,7 +902,7 @@ def _get_batch_view_crossing_times(
                 attitude=instrument.platform_attitude,
                 yaw_angle=instrument.yaw_angle,
             )
-        los = _compute_line_of_sight(xyz[:, point[index]], position)
+        los = compute_line_of_sight(xyz[:, point[index]], position)
         return np.sum(los * along, axis=0) / np.linalg.norm(los, axis=0)
 
     crossing, _ = yield from _find_crossings(residual, lower, upper)
@@ -951,15 +945,15 @@ def _get_batch_cone_crossing_times(
         return np.array([], dtype=int), np.array([], dtype=float)
 
     def cone_angle(seconds: np.ndarray, index: np.ndarray) -> TimeRequest:
-        t = _to_time_from_offsets(reference, seconds)
+        t = to_time_from_offsets(reference, seconds)
         yield t
-        p_m, nadir, _, _ = _compute_nadir_axes(
+        p_m, nadir, _, _ = compute_nadir_axes(
             orbit.get_orbit_track_at_time(t),
             instrument.velocity_frame,
             instrument.nadir_reference,
             instrument.platform_attitude,
         )
-        los = _compute_line_of_sight(xyz[:, point[index % n]], p_m)
+        los = compute_line_of_sight(xyz[:, point[index % n]], p_m)
         return np.degrees(
             np.arccos(
                 np.clip(
@@ -1079,7 +1073,7 @@ def collect_observations(
     # each computation is vectorized across the points, so they are run in
     # turn (running them together would only enlarge each step)
     gdfs = [
-        _run(
+        run(
             _collect_batch_observations(
                 points, satellite, start, end, index, omit_solar
             )

@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .._warnings import warn
+from .._core.warnings import warn
 
 
 def _get_times(contacts: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:

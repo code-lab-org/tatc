@@ -1,6 +1,6 @@
 """
 Compiled kernel finding the nearest great circle arcs to directions (see
-`tatc.utils.geometry._get_nearest_arc_points`), in its own module so that
+`tatc.utils._polygons.get_nearest_arc_points`), in its own module so that
 numba is imported only when it is first needed.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>

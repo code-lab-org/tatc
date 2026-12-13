@@ -18,20 +18,13 @@ from skyfield.api import wgs84
 from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
-from ..utils.ellipsoid import compute_ellipsoid_intersection, rectangular_to_geodetic
+from .._core.ellipsoid import compute_ellipsoid_intersection, rectangular_to_geodetic
 from ..utils.glint import compute_specular_point
-from ..utils.orbital import (
-    _check_angle_profile,
-    _interpolate_angle_profile,
-    compute_argument_of_latitude,
-)
-from ..utils.projection import (
-    VelocityFrame,
-    _compute_line_of_sight,
-    _compute_nadir_axes,
-    compute_view_angles,
-)
-from ..utils.time import _index_orbit_track
+from ..utils.orbital import compute_argument_of_latitude
+from ..utils._profiles import check_angle_profile, interpolate_angle_profile
+from ..utils.projection import VelocityFrame, compute_view_angles
+from .._core.frames import compute_line_of_sight, compute_nadir_axes
+from .._core.time import index_orbit_track
 from .surface.point import Point
 
 
@@ -142,9 +135,9 @@ class Attitude(BaseModel):
         cls, profile: list[tuple[float, float]] | None, info
     ) -> list[tuple[float, float]] | None:
         """
-        Validates an angle profile (see `_check_angle_profile`).
+        Validates an angle profile (see `check_angle_profile`).
         """
-        return _check_angle_profile(profile, info.field_name.split("_")[0].title())
+        return check_angle_profile(profile, info.field_name.split("_")[0].title())
 
     @field_validator("blind_intervals")
     @classmethod
@@ -210,7 +203,7 @@ class Attitude(BaseModel):
             (
                 angle
                 if profile is None
-                else _interpolate_angle_profile(profile, orbit_track)
+                else interpolate_angle_profile(profile, orbit_track)
             )
             for angle, profile in (
                 (self.yaw_angle, self.yaw_angle_profile),
@@ -227,7 +220,7 @@ class Attitude(BaseModel):
         its along-track axis is aligned with the inertial velocity, at each
         time of an orbit track, as arrays with the shape of its times (as
         used by the projection utilities, see
-        `tatc.utils.projection._compute_nadir_axes`).
+        `tatc._core.frames.compute_nadir_axes`).
 
         Args:
             orbit_track (skyfield.positionlib.Geocentric): The satellite
@@ -298,7 +291,7 @@ class _PointingAttitude:
                 track = orbit_track
                 target = wgs84.latlon(latitude[0], longitude[0], elevation[0])
             else:
-                track = _index_orbit_track(orbit_track, pointing)
+                track = index_orbit_track(orbit_track, pointing)
                 target = wgs84.latlon(
                     latitude[pointing], longitude[pointing], elevation[pointing]
                 )
@@ -403,7 +396,7 @@ class TargetAttitude(_PointingAttitude, BaseModel):
                 orbit track's times
         """
         shape = np.shape(orbit_track.t.tt)
-        p_m, nadir, _, _ = _compute_nadir_axes(orbit_track, self.velocity_frame)
+        p_m, nadir, _, _ = compute_nadir_axes(orbit_track, self.velocity_frame)
         p_m, nadir = np.reshape(p_m, (3, -1)), np.reshape(nadir, (3, -1))
         longitude, latitude, elevation = self._get_targets()
         xyz = np.array(wgs84.latlon(latitude, longitude, elevation).itrs_xyz.m)
@@ -416,7 +409,7 @@ class TargetAttitude(_PointingAttitude, BaseModel):
         )
         off_nadir = np.full((len(self.targets), p_m.shape[1]), np.inf)
         for k in range(len(self.targets)):
-            los = _compute_line_of_sight(xyz[:, k], p_m)
+            los = compute_line_of_sight(xyz[:, k], p_m)
             distance = np.linalg.norm(los, axis=0)
             angle = np.degrees(
                 np.arccos(np.clip(np.sum(los * nadir, axis=0) / distance, -1, 1))
@@ -576,7 +569,7 @@ class GlintAttitude(_PointingAttitude, BaseModel):
         point = compute_specular_point(orbit_track)
         latitude = np.reshape(point.latitude.degrees, -1)
         longitude = np.reshape(point.longitude.degrees, -1)
-        p_m, nadir, _, _ = _compute_nadir_axes(orbit_track, self.velocity_frame)
+        p_m, nadir, _, _ = compute_nadir_axes(orbit_track, self.velocity_frame)
         p_m, nadir = np.reshape(p_m, (3, -1)), np.reshape(nadir, (3, -1))
         los = np.reshape(np.array(point.itrs_xyz.m), (3, -1)) - p_m
         distance = np.linalg.norm(los, axis=0)
@@ -817,5 +810,5 @@ class AttitudeSchedule(BaseModel):
         for i in np.unique(segment):
             index = np.flatnonzero(segment == i)
             yield i, index, (
-                orbit_track if scalar else _index_orbit_track(orbit_track, index)
+                orbit_track if scalar else index_orbit_track(orbit_track, index)
             )

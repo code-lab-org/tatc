@@ -14,15 +14,15 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from ..utils.geometry import _hash_geometries
+from .._core.geometry import hash_geometries
 from .check import (
-    _PLATFORM_COLUMNS,
     _aggregate_names,
     _check_time_window,
     _get_empty_observation_frame,
     _get_platform_columns,
     _get_platform_kinds,
 )
+from ._platforms import PLATFORM_COLUMNS
 
 
 def _get_target_keys(gdf: gpd.GeoDataFrame) -> list[pd.Series]:
@@ -116,7 +116,7 @@ def _get_targets(
         }
     )
     result = gpd.GeoDataFrame(
-        {"target_hash": _hash_geometries(geometry)},
+        {"target_hash": hash_geometries(geometry)},
         geometry=geometry.to_numpy(),
         crs=geometry.crs if geometry.crs is not None else "EPSG:4326",
     )
@@ -256,7 +256,7 @@ def aggregate_observations(observations: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     # the contributors of each group, in order of their kind and start
     named = grouped
     if len(platform_columns) > 1:
-        rank = pd.Index(_PLATFORM_COLUMNS).get_indexer(_get_platform_kinds(gdf))
+        rank = pd.Index(PLATFORM_COLUMNS).get_indexer(_get_platform_kinds(gdf))
         by_kind = np.lexsort((rank, group))
         named = gdf.iloc[by_kind].groupby(group[by_kind], sort=False)
     aggregated = gpd.GeoDataFrame(

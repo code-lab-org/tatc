@@ -13,7 +13,8 @@ import pandas as pd
 
 from ..schemas import RadarStation
 from ._tracks import Mask, _clip_track, _collect_tracks, _FootprintRequest
-from .check import RADAR_STATION, _dissolve_footprints
+from .check import _dissolve_footprints
+from ._platforms import RADAR_STATION
 
 
 def _get_empty_radar_track(timed: bool = False) -> gpd.GeoDataFrame:

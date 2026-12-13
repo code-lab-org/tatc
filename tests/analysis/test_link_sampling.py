@@ -27,7 +27,7 @@ from tatc.schemas import (
     SunSynchronousOrbit,
     Transmitter,
 )
-from tatc.utils.computation import _run
+from tatc._core.computation import run
 
 START = datetime(2025, 1, 1, tzinfo=timezone.utc)
 END = START + timedelta(hours=6)
@@ -93,7 +93,7 @@ class TestLinkSampling(unittest.TestCase):
         ground = self.samples[self.samples["relay"].isna()]
         self.assertFalse(ground.empty)
         times = [t.to_pydatetime() for t in ground["time"].dt.floor("us")]
-        expected = _run(_get_elevation_angles(self.station, self.satellite, times))
+        expected = run(_get_elevation_angles(self.station, self.satellite, times))
         np.testing.assert_allclose(ground["elevation"], expected, atol=1e-4)
         self.assertTrue((ground["elevation"] >= 5 - 1e-6).all())
         self.assertTrue((ground["distance"] >= 600e3).all())

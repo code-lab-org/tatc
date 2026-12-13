@@ -13,11 +13,9 @@ from pydantic import Field, model_validator
 from shapely.geometry import MultiPolygon, Polygon
 from skyfield.positionlib import Geocentric
 
-from ...utils.projection import (
-    _compute_horizon_region,
-    compute_static_track,
-)
-from ...utils.time import _to_time
+from ...utils.projection import compute_static_track
+from ...utils._rays import compute_horizon_region
+from ..._core.time import to_time
 from ..instrument import (
     AllInstruments,
     Instrument,
@@ -146,7 +144,7 @@ class SurfacePlatform(Point):
         else:
             azimuths = np.union1d(azimuths, self.terrain_mask.azimuth)
             angles = self.terrain_mask.get_min_elevation_angles(azimuths)
-        return _compute_horizon_region(
+        return compute_horizon_region(
             self.longitude,
             self.latitude,
             self.get_altitude(),
@@ -193,5 +191,5 @@ class SurfacePlatform(Point):
             self.latitude,
             self.get_altitude(),
             self.heading,
-            None if times is None else _to_time(times),
+            None if times is None else to_time(times),
         )

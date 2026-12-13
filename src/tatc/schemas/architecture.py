@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
-from .._warnings import warn
+from .._core.warnings import warn
 from .air import Aircraft
 from .communication import RelayCommunications
 from .space import Satellite
@@ -173,7 +173,7 @@ _FIELDS: dict[type, str] = {
     Relay: "relays",
 }
 """The field of each type of member, in the order of the fields (and of the
-kinds of platforms of the analyses, see `tatc.analysis.check._PLATFORM_KINDS`)."""
+kinds of platforms of the analyses, see `tatc.analysis._platforms.PLATFORM_KINDS`)."""
 
 _PLATFORM_FIELDS = ("satellites", "aircraft", "surface_platforms", "radar_stations")
 """The fields of observing platforms."""

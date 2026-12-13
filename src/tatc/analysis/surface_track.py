@@ -13,7 +13,7 @@ import pandas as pd
 import shapely
 from shapely.geometry import MultiPolygon, Polygon
 
-from .._warnings import warn
+from .._core.warnings import warn
 from ..schemas import SurfacePlatform
 from ._tracks import (
     Mask,
@@ -21,7 +21,8 @@ from ._tracks import (
     _collect_tracks,
     _FootprintRequest,
 )
-from .check import SURFACE_PLATFORM, _dissolve_footprints
+from .check import _dissolve_footprints
+from ._platforms import SURFACE_PLATFORM
 
 
 def _get_target_elevation(

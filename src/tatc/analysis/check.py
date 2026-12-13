@@ -7,7 +7,6 @@ Input validation and result handling shared by the analysis functions.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -16,142 +15,28 @@ import numpy as np
 import pandas as pd
 
 from .. import constants
-from .._warnings import warn
+from .._core.warnings import warn
 from ..schemas import (
     Aircraft,
     LimbSounder,
     OccultationReceiver,
-    RadarStation,
     Satellite,
     SurfacePlatform,
 )
 from ..schemas.space.base_constellation import BaseConstellation
+from ._platforms import (
+    PLATFORM_COLUMNS,
+    PLATFORM_KINDS,
+    SATELLITE,
+    PlatformKind,
+    get_platform_kind,
+)
 
 _MIN_PERIGEE_ALTITUDE = 100e3
 """
 Perigee altitude (meters) below which a satellite's orbit is assumed to be
 specified in the wrong units (see `_warn_low_perigees`).
 """
-
-
-@dataclass(frozen=True)
-class _PlatformKind:
-    """
-    A kind of observing platform, and how analyses name it.
-
-    Attributes:
-        type (type): The schema of platforms of this kind.
-        column (str): The column that names a platform in results.
-        label (str): The kind, as named in errors.
-        argument (str): The argument that takes platforms of this kind in
-            the analyses of a single kind (such as `collect_ground_track`).
-        fixed (bool): `True` if platforms of this kind do not move in the
-            Earth-fixed frame, so that their footprints do not change with
-            time (and may be collected without times).
-        instrumented (bool): `True` if platforms of this kind carry
-            instruments (`instruments`), `False` if a platform is itself the
-            instrument (as a radar station is).
-        default_elevation (Callable[[Any], float] | None): Gets the elevation
-            (meters above the WGS 84 ellipsoid) at which to compute a
-            platform's footprints if none is given, or `None` if one is
-            required.
-    """
-
-    type: type
-    column: str
-    label: str
-    argument: str
-    fixed: bool = False
-    instrumented: bool = True
-    default_elevation: Callable[[Any], float] | None = None
-
-
-def _get_ellipsoid_elevation(_: Any) -> float:
-    """
-    Gets the default elevation of the footprints of a moving platform (a
-    satellite or an aircraft): the WGS 84 ellipsoid (zero), without a model
-    of the terrain below it.
-
-    Args:
-        _ (Any): The platform.
-
-    Returns:
-        float: zero
-    """
-    return 0.0
-
-
-def _get_ground_elevation(platform: Any) -> float:
-    """
-    Gets the default elevation of the footprints of a fixed surface
-    platform: the ground below it (its `elevation`).
-
-    Args:
-        platform (Any): The platform.
-
-    Returns:
-        float: the ground elevation (meters)
-    """
-    return platform.elevation
-
-
-SATELLITE = _PlatformKind(
-    Satellite,
-    "satellite",
-    "satellite",
-    "satellites",
-    default_elevation=_get_ellipsoid_elevation,
-)
-AIRCRAFT = _PlatformKind(
-    Aircraft,
-    "aircraft",
-    "aircraft",
-    "aircraft",
-    default_elevation=_get_ellipsoid_elevation,
-)
-SURFACE_PLATFORM = _PlatformKind(
-    SurfacePlatform,
-    "surface_platform",
-    "surface platform",
-    "platforms",
-    fixed=True,
-    default_elevation=_get_ground_elevation,
-)
-RADAR_STATION = _PlatformKind(
-    RadarStation,
-    "radar_station",
-    "radar station",
-    "stations",
-    fixed=True,
-    instrumented=False,
-)
-
-_PLATFORM_KINDS = (SATELLITE, AIRCRAFT, SURFACE_PLATFORM, RADAR_STATION)
-"""
-The kinds of observing platforms, in the order their results are combined
-and their columns are listed.
-"""
-
-_PLATFORM_COLUMNS = tuple(kind.column for kind in _PLATFORM_KINDS)
-"""
-Columns that name the observing platform of a result, one for each kind of
-platform: satellites, aircraft, fixed surface platforms, and radar stations.
-"""
-
-
-def _get_platform_kind(platform: object) -> _PlatformKind | None:
-    """
-    Gets the kind of an observing platform (see `_PLATFORM_KINDS`).
-
-    Args:
-        platform (object): The platform.
-
-    Returns:
-        _PlatformKind | None: the kind, or `None` if it is not a platform
-    """
-    return next(
-        (kind for kind in _PLATFORM_KINDS if isinstance(platform, kind.type)), None
-    )
 
 
 def _get_constellation_hint(value: object) -> str:
@@ -172,24 +57,24 @@ def _get_constellation_hint(value: object) -> str:
     return ""
 
 
-def _group_platforms(platforms: object) -> dict[_PlatformKind, list]:
+def _group_platforms(platforms: object) -> dict[PlatformKind, list]:
     """
-    Groups observing platforms of any kinds by kind (see `_PLATFORM_KINDS`),
+    Groups observing platforms of any kinds by kind (see `PLATFORM_KINDS`),
     raising a `TypeError` for any other value.
 
     Args:
         platforms (object): A platform or a list of them.
 
     Returns:
-        dict[_PlatformKind, list]: the platforms of each kind, in their order
+        dict[PlatformKind, list]: the platforms of each kind, in their order
     """
     is_list = isinstance(platforms, (list, tuple))
-    groups: dict[_PlatformKind, list] = {kind: [] for kind in _PLATFORM_KINDS}
+    groups: dict[PlatformKind, list] = {kind: [] for kind in PLATFORM_KINDS}
     for i, platform in enumerate(platforms if is_list else [platforms]):  # type: ignore
-        kind = _get_platform_kind(platform)
+        kind = get_platform_kind(platform)
         if kind is None:
             label = f"platforms[{i}]" if is_list else "platforms"
-            names = [kind.type.__name__ for kind in _PLATFORM_KINDS]
+            names = [kind.type.__name__ for kind in PLATFORM_KINDS]
             raise TypeError(
                 f"{label} must be a {', '.join(names[:-1])}, or {names[-1]}, "
                 f"not a {type(platform).__name__}{_get_constellation_hint(platform)}"
@@ -200,7 +85,7 @@ def _group_platforms(platforms: object) -> dict[_PlatformKind, list]:
     return groups
 
 
-def _check_platform(platform: object, kind: _PlatformKind, name: str) -> object:
+def _check_platform(platform: object, kind: PlatformKind, name: str) -> object:
     """
     Checks that `platform` is a platform of a kind (for example, an
     `Aircraft`), raising a `TypeError` otherwise (directing a constellation
@@ -208,7 +93,7 @@ def _check_platform(platform: object, kind: _PlatformKind, name: str) -> object:
 
     Args:
         platform (object): The value to check.
-        kind (_PlatformKind): The kind of platform.
+        kind (PlatformKind): The kind of platform.
         name (str): The argument name to report in the error message.
 
     Returns:
@@ -238,7 +123,7 @@ def _check_satellite(satellite: object, name: str = "satellite") -> Satellite:
     return _check_platform(satellite, SATELLITE, name)  # type: ignore
 
 
-def _check_distinct_names(platforms: list, kind: _PlatformKind, name: str) -> None:
+def _check_distinct_names(platforms: list, kind: PlatformKind, name: str) -> None:
     """
     Checks that platforms of a kind have distinct names, raising a
     `ValueError` otherwise: results name each platform in the column of its
@@ -247,7 +132,7 @@ def _check_distinct_names(platforms: list, kind: _PlatformKind, name: str) -> No
 
     Args:
         platforms (list): The platforms of the kind.
-        kind (_PlatformKind): The kind of platform.
+        kind (PlatformKind): The kind of platform.
         name (str): The argument name to report in the error message.
     """
     seen = set()
@@ -262,7 +147,7 @@ def _check_distinct_names(platforms: list, kind: _PlatformKind, name: str) -> No
 
 def _check_platforms(
     value: object,
-    kind: _PlatformKind,
+    kind: PlatformKind,
     name: str | None = None,
     allow_single: bool = True,
 ) -> list:
@@ -274,9 +159,9 @@ def _check_platforms(
 
     Args:
         value (object): The value to check.
-        kind (_PlatformKind): The kind of platform.
+        kind (PlatformKind): The kind of platform.
         name (str | None): The argument name to report in the error
-            message, by default that of the kind (see `_PlatformKind`).
+            message, by default that of the kind (see `PlatformKind`).
         allow_single (bool): `True`, to also accept a single platform.
 
     Returns:
@@ -333,7 +218,7 @@ def _warn_low_perigees(satellites: list[Satellite]) -> None:
     Args:
         satellites (list[Satellite]): the satellites to check. The warning
             refers to the code that called the analysis (see
-            `tatc._warnings.warn`).
+            `tatc._core.warnings.warn`).
     """
     low = {}
     for satellite in satellites:
@@ -422,7 +307,7 @@ def _check_instrument_index(
     """
     count = len(platform.instruments)
     if not -count <= instrument_index < count:
-        kind = _get_platform_kind(platform)
+        kind = get_platform_kind(platform)
         raise IndexError(
             f"instrument_index {instrument_index} is out of range for "
             f"{kind.label if kind is not None else 'platform'} "
@@ -590,7 +475,7 @@ def _combine_results(
 def _get_platform_columns(frame: pd.DataFrame) -> list[str]:
     """
     Gets the columns of a result that name its observing platforms (see
-    `_PLATFORM_COLUMNS`), in their standard order.
+    `PLATFORM_COLUMNS`), in their standard order.
 
     Args:
         frame (pandas.DataFrame): The result.
@@ -598,14 +483,14 @@ def _get_platform_columns(frame: pd.DataFrame) -> list[str]:
     Returns:
         list[str]: the platform columns
     """
-    return [column for column in _PLATFORM_COLUMNS if column in frame.columns]
+    return [column for column in PLATFORM_COLUMNS if column in frame.columns]
 
 
 def _get_platform_kinds(frame: pd.DataFrame) -> np.ndarray:
     """
     Gets the kind of the observing platform of each row of a result: the
     first of its `satellite`, `aircraft`, `surface_platform`, or
-    `radar_station` columns (see `_PLATFORM_COLUMNS`) that names it.
+    `radar_station` columns (see `PLATFORM_COLUMNS`) that names it.
 
     Args:
         frame (pandas.DataFrame): The result.
@@ -619,8 +504,8 @@ def _get_platform_kinds(frame: pd.DataFrame) -> np.ndarray:
     if kinds.isna().any():
         raise ValueError(
             "each row must name its platform in a "
-            + ", ".join(_PLATFORM_COLUMNS[:-1])
-            + f", or {_PLATFORM_COLUMNS[-1]} column"
+            + ", ".join(PLATFORM_COLUMNS[:-1])
+            + f", or {PLATFORM_COLUMNS[-1]} column"
         )
     return kinds.to_numpy()
 
@@ -656,7 +541,7 @@ def _get_platform_key(column: str, name: str | pd.Series) -> str | pd.Series:
 
     Args:
         column (str): The column of the platform's kind (see
-            `_PLATFORM_COLUMNS`).
+            `PLATFORM_COLUMNS`).
         name (str | pandas.Series): The platform's name, or a series of names.
 
     Returns:
@@ -800,7 +685,7 @@ def _get_empty_observation_frame(
 
     Args:
         platform_columns (list[str] | None): The columns that name the
-            platforms (see `_PLATFORM_COLUMNS`), by default `satellite`.
+            platforms (see `PLATFORM_COLUMNS`), by default `satellite`.
 
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
@@ -818,58 +703,3 @@ def _get_empty_observation_frame(
         "end": pd.Series([], dtype="datetime64[ns, utc]"),
     }
     return gpd.GeoDataFrame(columns, crs="EPSG:4326")
-
-
-_TIME_COLUMNS = ("epoch", "time", "closest_time")
-"""
-Columns that give the time of an observation, in order of preference: the
-`epoch` of observations of points, footprints, and regions, the `time` of
-observations of features and of limb and radio occultation profiles, and the
-`closest_time` of observations in space.
-"""
-
-
-def _get_observation_times(
-    observations: pd.DataFrame, time_column: str | None = None
-) -> pd.Series:
-    """
-    Gets the time of each observation: that of a given column or, by default,
-    of the first of its `epoch`, `time`, or `closest_time` columns (see
-    `_TIME_COLUMNS`) that gives one, or else the midpoint of its `start` and
-    `end`, for each observation (so that observations of different kinds,
-    concatenated, each have their own).
-
-    Args:
-        observations (pandas.DataFrame): The observations.
-        time_column (str | None): The column of the times, or `None` to
-            find it.
-
-    Returns:
-        pandas.Series: the time of each observation (UTC)
-    """
-    if time_column is not None:
-        if time_column not in observations.columns:
-            raise ValueError(f"observations have no {time_column!r} column")
-        return pd.to_datetime(observations[time_column], utc=True)
-    columns = [column for column in _TIME_COLUMNS if column in observations.columns]
-    periods = "start" in observations.columns and "end" in observations.columns
-    if columns:
-        first = pd.to_datetime(observations[columns[0]], utc=True)
-        if not first.isna().any():
-            return first
-    if columns or periods:
-        times = pd.Series(pd.NaT, index=observations.index, dtype="datetime64[ns, UTC]")
-        for column in columns:
-            times = times.fillna(
-                pd.to_datetime(observations[column], utc=True).dt.as_unit("ns")
-            )
-        if periods:
-            start = pd.to_datetime(observations["start"], utc=True).dt.as_unit("ns")
-            end = pd.to_datetime(observations["end"], utc=True).dt.as_unit("ns")
-            times = times.fillna(start + (end - start) / 2)
-        return times
-    raise ValueError(
-        "observations must have a time: an "
-        + ", ".join(repr(column) for column in _TIME_COLUMNS)
-        + ", or 'start' and 'end' column"
-    )

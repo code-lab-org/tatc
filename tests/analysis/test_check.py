@@ -338,7 +338,7 @@ class TestObservationTimes(IssConstellationTestCase):
         Test that each observation has the time of its first time column that
         gives one, or else the midpoint of its period.
         """
-        from tatc.analysis.check import _get_observation_times
+        from tatc._core.results import get_observation_times
 
         start = pd.Timestamp("2026-01-01", tz="UTC")
         hour = pd.Timedelta(hours=1)
@@ -350,8 +350,8 @@ class TestObservationTimes(IssConstellationTestCase):
                 "end": [start, start + hour, start + 4 * hour],
             }
         )
-        times = _get_observation_times(observations)
+        times = get_observation_times(observations)
         self.assertListEqual(list(times), [start, start + hour, start + 2 * hour])
         self.assertTrue(
-            _get_observation_times(observations, "time").iloc[[0, 2]].isna().all()
+            get_observation_times(observations, "time").iloc[[0, 2]].isna().all()
         )

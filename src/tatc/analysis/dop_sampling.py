@@ -16,10 +16,10 @@ import pandas as pd
 from shapely.geometry import Point as ShapelyPoint
 from skyfield.api import wgs84
 
-from .._warnings import warn
+from .._core.warnings import warn
 from ..constants import timescale
 from ..schemas import Point, Satellite
-from ..utils.geometry import _get_point_coordinates
+from .._core.geometry import get_point_coordinates
 from .check import _check_satellites, _check_times
 
 
@@ -100,7 +100,7 @@ def compute_dop(
     sk_times = timescale.from_datetimes(times)
 
     # construct skyfield geodetic position for user
-    longitude, latitude, elevation = _get_point_coordinates(point)
+    longitude, latitude, elevation = get_point_coordinates(point)
     sk_position = wgs84.latlon(latitude, longitude, elevation)
 
     # propagate each satellite's orbit at every requested time, using

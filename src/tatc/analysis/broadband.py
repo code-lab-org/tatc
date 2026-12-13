@@ -31,13 +31,13 @@ import numpy.typing as npt
 from skyfield.framelib import itrs
 from skyfield.timelib import Time
 
-from .._warnings import warn
+from .._core.warnings import warn
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.communication import Receiver, Transmitter
 from ..schemas.space import Satellite, WalkerConstellation
 from ..utils.link_budget import compute_link_rate
 from ..utils.observation import compute_earth_central_angle
-from ..utils.time import _to_time
+from .._core.time import to_time
 
 
 def compute_earth_fixed_positions(
@@ -59,7 +59,7 @@ def compute_earth_fixed_positions(
             The positions (meters), of shape (times, satellites, 3), and the
             velocities (meters per second, in the Earth-fixed frame), if asked.
     """
-    t = _to_time(list(times) if not isinstance(times, Time) else times)
+    t = to_time(list(times) if not isinstance(times, Time) else times)
     positions, rates = [], []
     for satellite in satellites:
         track = satellite.orbit.to_gp_orbit().get_orbit_track_at_time(t)
@@ -688,7 +688,7 @@ def sample_exceedances(
     # pylint: disable-next=import-outside-toplevel,no-name-in-module
     from scipy.special import ndtr
 
-    seconds = np.atleast_1d(_to_time(times).tt) * 86400
+    seconds = np.atleast_1d(to_time(times).tt) * 86400
     if np.any(np.diff(seconds) < 0):
         raise ValueError("The times must be in increasing order.")
     if rate <= 0:

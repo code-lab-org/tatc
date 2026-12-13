@@ -18,7 +18,7 @@ from skyfield.framelib import itrs
 from skyfield.positionlib import Geocentric
 
 from .. import config
-from .._warnings import warn
+from .._core.warnings import warn
 from ..constants import (
     EARTH_ECCENTRICITY,
     EARTH_EQUATORIAL_RADIUS,
@@ -35,22 +35,21 @@ from ..schemas import (
     PointedInstrument,
     Satellite,
 )
-from ..utils.ellipsoid import (
-    _get_geodetic_coordinates,
-    _get_surface_directions,
-    _get_surface_positions,
+from .._core.ellipsoid import (
+    get_geodetic_coordinates,
+    get_surface_directions,
+    get_surface_positions,
 )
-from ..utils.geometry import (
-    _get_angular_distance_to_arcs,
-    _get_boundary_arcs,
-    _get_nearest_arc_points,
-    hash_geometry,
-    project_polygon_to_elevation,
-    split_polygon,
+from ..utils.geometry import hash_geometry, project_polygon_to_elevation, split_polygon
+from ..utils._polygons import (
+    get_angular_distance_to_arcs,
+    get_boundary_arcs,
+    get_nearest_arc_points,
 )
-from ..utils.projection import NadirReference, VelocityFrame, _compute_view_frame
-from ..utils.computation import TimeRequest, _run, _run_together
-from ..utils.time import _to_time, _to_time_from_offsets
+from ..utils.projection import NadirReference, VelocityFrame
+from .._core.frames import compute_view_frame
+from .._core.computation import TimeRequest, run, run_together
+from .._core.time import to_time, to_time_from_offsets
 from .check import (
     _check_satellite,
     _check_satellites,
@@ -107,7 +106,7 @@ def _get_visible_polygon_interval_series(
 
     The region's boundary is treated as great circle arcs between points at
     most a degree apart along its edges (see
-    `tatc.utils.geometry._get_boundary_arcs`). The region is split along the
+    `tatc.utils._polygons.get_boundary_arcs`). The region is split along the
     anti-meridian and poles (see `tatc.utils.geometry.split_polygon`), so
     that its parts can be tested in longitude and latitude.
 
@@ -123,12 +122,12 @@ def _get_visible_polygon_interval_series(
         coarse_step (float): Angle (degrees) of the satellite's motion between initial samples.
 
     Returns:
-        TimeRequest: the computation (see `tatc.utils.computation.TimeRequest`)
+        TimeRequest: the computation (see `tatc._core.computation.TimeRequest`)
             of the series of observation intervals (pandas.Series).
     """
     geometry = split_polygon(geometry)
     shapely.prepare(geometry)
-    arcs = _get_boundary_arcs(geometry, elevation)
+    arcs = get_boundary_arcs(geometry, elevation)
     orbit = satellite.orbit.to_gp_orbit()
     shapes = [
         (element.get_semimajor_axis(), element.eccentricity)
@@ -180,7 +179,7 @@ def _get_visible_polygon_interval_series(
             3, -1
         )
         u = position / np.linalg.norm(position, axis=0)
-        distance = _get_angular_distance_to_arcs(u, arcs)
+        distance = get_angular_distance_to_arcs(u, arcs)
         # geodetic latitude of the surface point in the satellite's direction
         longitude = np.degrees(np.arctan2(u[1], u[0]))
         latitude = np.degrees(np.arctan2(u[2], (1 - e2) * np.hypot(u[0], u[1])))
@@ -302,7 +301,7 @@ def compute_region_access_periods(
         )
     if elevation is None:
         elevation = _get_region_elevation(region)
-    return _run(
+    return run(
         _get_visible_polygon_interval_series(
             region, satellite, field_of_regard, start, end, elevation, margin
         )
@@ -320,14 +319,14 @@ def _get_region_view(
     Gets the view from a satellite of a region's point nearest to nadir:
     the nadir point itself, if the region contains it, or otherwise the
     point of its boundary at the least angular distance from the nadir
-    point (see `tatc.utils.geometry._get_nearest_arc_points`).
+    point (see `tatc.utils._polygons.get_nearest_arc_points`).
 
     Args:
         region (shapely.geometry.Polygon | shapely.geometry.MultiPolygon):
                 The region, split along the anti-meridian and poles (see
                 `tatc.utils.geometry.split_polygon`).
         arcs (tuple[numpy.ndarray, numpy.ndarray]): The region's boundary
-                arcs (see `tatc.utils.geometry._get_boundary_arcs`).
+                arcs (see `tatc.utils._polygons.get_boundary_arcs`).
         orbit_track (skyfield.positionlib.Geocentric): The satellite orbit track.
         nadir_reference (NadirReference): The definition of the nadir direction.
         elevation (float): The region's elevation (meters) above the WGS 84 ellipsoid.
@@ -338,27 +337,27 @@ def _get_region_view(
             angle seen from the point (degrees), and the point's longitude
             and latitude (degrees)
     """
-    position, nadir, _, _ = _compute_view_frame(
+    position, nadir, _, _ = compute_view_frame(
         orbit_track, 0, 0, VelocityFrame.EARTH_FIXED, nadir_reference
     )
     position, nadir = np.reshape(position, (3, -1)), np.reshape(nadir, (3, -1))
     # direction of the nadir point
     if nadir_reference == NadirReference.GEODETIC:
         subpoint = wgs84.geographic_position_of(orbit_track)
-        origin = _get_surface_directions(
+        origin = get_surface_directions(
             np.reshape(subpoint.longitude.degrees, -1),
             np.reshape(subpoint.latitude.degrees, -1),
             elevation,
         )
     else:
         origin = position / np.linalg.norm(position, axis=0)
-    longitude, latitude = _get_geodetic_coordinates(origin)
+    longitude, latitude = get_geodetic_coordinates(origin)
     inside = shapely.contains_xy(region, longitude, latitude)
-    _, nearest = _get_nearest_arc_points(origin, arcs)
+    _, nearest = get_nearest_arc_points(origin, arcs)
     nearest[:, inside] = origin[:, inside]
-    longitude, latitude = _get_geodetic_coordinates(nearest)
+    longitude, latitude = get_geodetic_coordinates(nearest)
     # line of sight from the satellite to the point
-    los = _get_surface_positions(nearest, elevation) - position
+    los = get_surface_positions(nearest, elevation) - position
     distance = np.linalg.norm(los, axis=0)
     angle = np.degrees(
         np.arccos(np.clip(np.sum(los * nadir, axis=0) / distance, -1, 1))
@@ -478,7 +477,7 @@ def _find_footprint_periods(
         tolerance (datetime.timedelta): The precision of the period bounds.
 
     Returns:
-        TimeRequest: the computation (see `tatc.utils.computation.TimeRequest`)
+        TimeRequest: the computation (see `tatc._core.computation.TimeRequest`)
             of the periods (list[pandas.Interval]).
     """
     if len(windows) == 0:
@@ -489,7 +488,7 @@ def _find_footprint_periods(
     def footprints(seconds: np.ndarray) -> TimeRequest:
         if len(seconds) == 0:
             return np.array([], dtype=object)
-        t = _to_time_from_offsets(reference, seconds)
+        t = to_time_from_offsets(reference, seconds)
         yield t
         orbit_track = orbit.get_orbit_track_at_time(t)
         return _compute_observing_footprints(instrument, orbit_track, elevation)
@@ -689,7 +688,7 @@ def _get_swaths(
         min_time_step (datetime.timedelta): The minimum time between samples.
 
     Returns:
-        TimeRequest: the computation (see `tatc.utils.computation.TimeRequest`)
+        TimeRequest: the computation (see `tatc._core.computation.TimeRequest`)
             of the swath of each period (list[shapely.geometry.Polygon |
             shapely.geometry.MultiPolygon]).
     """
@@ -704,7 +703,7 @@ def _get_swaths(
     reference = periods[0].left
 
     def footprints(seconds: np.ndarray) -> TimeRequest:
-        t = _to_time_from_offsets(reference, seconds)
+        t = to_time_from_offsets(reference, seconds)
         yield t
         orbit_track = orbit.get_orbit_track_at_time(t)
         return _compute_observing_footprints(instrument, orbit_track, elevation)
@@ -811,7 +810,7 @@ def _get_swept_swaths(
         time_step (datetime.timedelta): The maximum time between samples.
 
     Returns:
-        TimeRequest: the computation (see `tatc.utils.computation.TimeRequest`)
+        TimeRequest: the computation (see `tatc._core.computation.TimeRequest`)
             of the swath of each period.
     """
     reference = periods[0].left
@@ -823,7 +822,7 @@ def _get_swept_swaths(
             (period.left - reference).total_seconds()
             + np.linspace(0, duration, max(2, int(np.ceil(duration / step)) + 1))
         )
-    t = _to_time_from_offsets(reference, np.concatenate(seconds))
+    t = to_time_from_offsets(reference, np.concatenate(seconds))
     yield t
     strips = instrument.compute_swept_footprints(
         orbit.get_orbit_track_at_time(t),
@@ -842,7 +841,7 @@ def _collect_region_observations(
 ) -> TimeRequest:
     """
     Collect single satellite observations of a region, as a computation (see
-    `collect_region_observations` and `tatc.utils.computation.TimeRequest`).
+    `collect_region_observations` and `tatc._core.computation.TimeRequest`).
     """
     elevation = _get_region_elevation(region)
     target_hash = hash_geometry(region)
@@ -869,7 +868,7 @@ def _collect_region_observations(
         # refine the windows to the field of regard: when the angle from
         # nadir of the region's point nearest to nadir is at most half the
         # field of regard, and the satellite is above that point's horizon
-        arcs = _get_boundary_arcs(geometry, elevation)
+        arcs = get_boundary_arcs(geometry, elevation)
         half_angle = instrument.field_of_regard / 2
 
         def residual(orbit_track: Geocentric) -> np.ndarray:
@@ -891,7 +890,7 @@ def _collect_region_observations(
     # instrument validity (illumination) is only checked at each period's
     # midpoint, for a point of the region within the instrument's view, as an
     # approximation of the whole period (for all periods at once)
-    t = _to_time([period.mid for period in periods])
+    t = to_time([period.mid for period in periods])
     yield t
     orbit_track = orbit.get_orbit_track_at_time(t)
     views = np.array(
@@ -983,7 +982,7 @@ def collect_region_observations(
 
     The observations of every region, satellite, and instrument are computed
     together, sharing the costly Earth orientation quantities of the times
-    at each step (see `tatc.utils.computation._run_together`).
+    at each step (see `tatc._core.computation.run_together`).
 
     Args:
         regions (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]):
@@ -1014,7 +1013,7 @@ def collect_region_observations(
                 "region must be a Polygon or MultiPolygon, not a "
                 f"{type(region).__name__} (see collect_observations for a point)"
             )
-    gdfs = _run_together(
+    gdfs = run_together(
         [
             _collect_region_observations(region, satellite, start, end, index)
             for region in regions

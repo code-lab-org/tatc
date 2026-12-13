@@ -19,14 +19,10 @@ import shapely
 from shapely import geometry as geo
 from skyfield.api import wgs84
 
-from .._warnings import warn
+from .._core.warnings import warn
 from ..schemas import AllPlatforms, PixelShape, Point
-from ..utils.geometry import (
-    _get_point_coordinates,
-    _hash_geometries,
-    project_polygon_to_elevation,
-    split_polygon,
-)
+from ..utils.geometry import project_polygon_to_elevation, split_polygon
+from .._core.geometry import get_point_coordinates, hash_geometries
 from ._tracks import (
     Mask,
     _collect_tracks,
@@ -35,11 +31,6 @@ from ._tracks import (
 )
 from .airborne_track import _collect_aircraft
 from .check import (
-    _PLATFORM_KINDS,
-    AIRCRAFT,
-    RADAR_STATION,
-    SATELLITE,
-    SURFACE_PLATFORM,
     _check_platform_lookup,
     _dissolve_footprints,
     _get_empty_observation_frame,
@@ -49,7 +40,14 @@ from .check import (
     _get_platforms,
     _group_platforms,
     _is_single,
-    _PlatformKind,
+)
+from ._platforms import (
+    AIRCRAFT,
+    PLATFORM_KINDS,
+    PlatformKind,
+    RADAR_STATION,
+    SATELLITE,
+    SURFACE_PLATFORM,
 )
 from .ground_track import _collect_satellite
 from .radar_track import _collect_radar_station, _get_empty_radar_track
@@ -115,7 +113,7 @@ def collect_footprints(
                 compute footprints, or that of each kind of platform, by its
                 column (for example, `{"radar_station": 3000}`, the others
                 by default): by default, that of each kind (see
-                `tatc.analysis.check._PlatformKind.default_elevation`): the
+                `tatc.analysis._platforms.PlatformKind.default_elevation`): the
                 ellipsoid (zero) for satellites and aircraft, and the ground
                 elevation of each surface platform. Required for radar
                 stations (see `collect_radar_track`). Footprints of several kinds at
@@ -461,7 +459,7 @@ def _get_targets(targets: object) -> _Targets:
     geometries, shapes, elevations = [], [], []
     for value in targets:
         if isinstance(value, (Point, geo.Point)):
-            x, y, z = _get_point_coordinates(value)
+            x, y, z = get_point_coordinates(value)
             geometries.append(geo.Point(x, y, z))
             shapes.append(geo.Point(x, y))
             elevations.append(z)
@@ -479,7 +477,7 @@ def _get_targets(targets: object) -> _Targets:
         shapes=_to_object_array(shapes),
         is_point=np.array([isinstance(g, geo.Point) for g in geometries], dtype=bool),
         elevations=np.array(elevations, dtype=float),
-        hashes=_to_object_array(_hash_geometries(geometries) if geometries else []),
+        hashes=_to_object_array(hash_geometries(geometries) if geometries else []),
     )
 
 
@@ -683,7 +681,7 @@ def _warn_elevations(targets: np.ndarray, footprints: np.ndarray) -> None:
 
 def _get_kind_elevations(
     elevation: float | Mapping[str, float | None] | None,
-) -> dict[_PlatformKind, float | None]:
+) -> dict[PlatformKind, float | None]:
     """
     Gets the elevation at which to compute the footprints of each kind of
     platform (see `collect_footprints`): the elevation, or that given for
@@ -694,38 +692,38 @@ def _get_kind_elevations(
             (meters), or that of each kind of platform by its column.
 
     Returns:
-        dict[_PlatformKind, float | None]: the elevation of each kind
+        dict[PlatformKind, float | None]: the elevation of each kind
     """
     if not isinstance(elevation, Mapping):
-        return {kind: elevation for kind in _PLATFORM_KINDS}
-    columns = [kind.column for kind in _PLATFORM_KINDS]
+        return {kind: elevation for kind in PLATFORM_KINDS}
+    columns = [kind.column for kind in PLATFORM_KINDS]
     for column in elevation:
         if column not in columns:
             raise ValueError(
                 f"elevation must be given for platform columns ({', '.join(columns)}), "
                 f"not {column!r}"
             )
-    return {kind: elevation.get(kind.column) for kind in _PLATFORM_KINDS}
+    return {kind: elevation.get(kind.column) for kind in PLATFORM_KINDS}
 
 
 def _get_kind_without_elevation(
-    groups: Mapping[_PlatformKind, list],
-    elevations: Mapping[_PlatformKind, float | None],
-) -> _PlatformKind | None:
+    groups: Mapping[PlatformKind, list],
+    elevations: Mapping[PlatformKind, float | None],
+) -> PlatformKind | None:
     """
     Gets the first kind of the platforms given without an elevation at
     which to compute their footprints and without a default (see
-    `tatc.analysis.check._PlatformKind.default_elevation`), as radar
+    `tatc.analysis._platforms.PlatformKind.default_elevation`), as radar
     stations, if any.
 
     Args:
-        groups (Mapping[_PlatformKind, list]): The platforms of each kind
+        groups (Mapping[PlatformKind, list]): The platforms of each kind
             (see `tatc.analysis.check._group_platforms`).
-        elevations (Mapping[_PlatformKind, float | None]): The elevation of
+        elevations (Mapping[PlatformKind, float | None]): The elevation of
             each kind (see `_get_kind_elevations`).
 
     Returns:
-        _PlatformKind | None: the kind, or `None` if every kind has one
+        PlatformKind | None: the kind, or `None` if every kind has one
     """
     return next(
         (

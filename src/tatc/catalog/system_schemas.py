@@ -24,7 +24,7 @@ import shapely
 from pydantic import Field, TypeAdapter, model_validator
 from shapely.geometry.base import BaseGeometry
 
-from .._warnings import warn
+from .._core.warnings import warn
 from ..schemas import (
     AttitudeSchedule,
     GeneralPerturbationsOrbit,

@@ -18,13 +18,9 @@ from shapely import geometry as geo
 
 from ..schemas import GroundStation, Satellite
 from ..schemas.architecture import Relay
-from ..utils.computation import _run_together
-from .check import (
-    _check_satellites,
-    _check_time_window,
-    _get_observation_times,
-    _get_platform_columns,
-)
+from .._core.computation import run_together
+from .check import _check_satellites, _check_time_window, _get_platform_columns
+from .._core.results import get_observation_times
 from .coverage_metrics import _grid_means, _reduce_by_target
 from .point_sampling import _compute_access_periods
 from .space_sampling import collect_space_observations
@@ -57,7 +53,7 @@ def collect_downlinks(
     """
     Collect satellite downlink opportunities to ground station(s) of
     interest. The access periods of every station and satellite are
-    computed together (see `tatc.utils.computation._run_together`).
+    computed together (see `tatc._core.computation.run_together`).
 
     Args:
         stations (GroundStation | list[GroundStation]): The ground stations.
@@ -74,7 +70,7 @@ def collect_downlinks(
     _check_time_window(start, end)
     stations = [stations] if isinstance(stations, GroundStation) else stations
     pairs = [(station, satellite) for satellite in satellites for station in stations]
-    access_periods = _run_together(
+    access_periods = run_together(
         [
             _compute_access_periods(
                 station, satellite, start, end, station.min_elevation_angle
@@ -243,7 +239,7 @@ def _get_empty_latency_frame(
 
     Args:
         platform_columns (list[str] | None): The columns that name the
-            observing platforms (see `_PLATFORM_COLUMNS`), by default
+            observing platforms (see `PLATFORM_COLUMNS`), by default
             `satellite`.
         angles (bool): `True` to include the platform's angles
             (`platform_alt` and `platform_az`), as of observations that
@@ -361,7 +357,7 @@ def compute_latencies(
         return gpd.GeoDataFrame(pd.concat([empty, kept], axis=1), crs=empty.crs)
     obs = observations.copy()
     # the time of each observation, and its end (or its time, if none)
-    obs["epoch"] = _get_observation_times(observations).dt.as_unit("ns").to_numpy()
+    obs["epoch"] = get_observation_times(observations).dt.as_unit("ns").to_numpy()
     if "end" not in obs.columns:
         obs["end"] = obs["epoch"]
     found = _find_downlinks(obs, downlinks, during_contact)

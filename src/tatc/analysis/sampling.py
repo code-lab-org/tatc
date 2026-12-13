@@ -21,9 +21,9 @@ from skyfield.positionlib import Geocentric
 
 from ..constants import de421
 from ..schemas import GeneralPerturbationsOrbit, Instrument, Satellite
-from ..utils.computation import TimeRequest
+from .._core.computation import TimeRequest
 from ..utils.glint import compute_glint_angle
-from ..utils.time import _to_time_from_offsets
+from .._core.time import to_time_from_offsets
 
 
 def _get_empty_coverage_frame(omit_solar: bool) -> gpd.GeoDataFrame:
@@ -162,7 +162,7 @@ def _find_crossings(
     """
     Find a zero of a residual function within each of a set of intervals by
     the Illinois variant of the regula falsi method, vectorized across the
-    intervals, as a computation (see `tatc.utils.computation.TimeRequest`).
+    intervals, as a computation (see `tatc._core.computation.TimeRequest`).
 
     Args:
         residual (Callable[[numpy.ndarray, numpy.ndarray], TimeRequest]):
@@ -228,7 +228,7 @@ def _refine_access_periods(
     satellite passes over separate parts of a region). Periods in which the
     residual is positive at every sample are removed; period ends at which
     it is not positive (for example, at the ends of the analysis period) are
-    kept. As a computation (see `tatc.utils.computation.TimeRequest`).
+    kept. As a computation (see `tatc._core.computation.TimeRequest`).
 
     Args:
         residual (Callable[[skyfield.positionlib.Geocentric], numpy.ndarray]):
@@ -246,7 +246,7 @@ def _refine_access_periods(
     reference = periods[0].left
 
     def evaluate(seconds: np.ndarray, _index: np.ndarray) -> TimeRequest:
-        t = _to_time_from_offsets(reference, seconds)
+        t = to_time_from_offsets(reference, seconds)
         yield t
         return np.reshape(residual(orbit.get_orbit_track_at_time(t)), -1)
 

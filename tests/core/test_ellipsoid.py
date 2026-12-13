@@ -11,12 +11,12 @@ import numpy as np
 from skyfield.api import wgs84
 from skyfield.framelib import itrs
 
-from tatc.utils.ellipsoid import (
-    _ellipsoidal_tangent_point,
-    _itrs_rotation,
+from tatc._core.ellipsoid import (
     compute_ellipsoid_intersection,
     compute_tangent_point,
+    ellipsoidal_tangent_point,
     geodetic_to_rectangular,
+    itrs_rotation,
     rectangular_to_geodetic,
 )
 from tatc.constants import timescale
@@ -59,7 +59,7 @@ class TestGeodeticAltitude(unittest.TestCase):
 
 class TestItrsRotation(unittest.TestCase):
     """
-    Unit tests for `_itrs_rotation`.
+    Unit tests for `itrs_rotation`.
     """
 
     def test_scalar_time_broadcasts_like_array_time(self):
@@ -69,8 +69,8 @@ class TestItrsRotation(unittest.TestCase):
         """
         dt = datetime(2024, 1, 1, tzinfo=timezone.utc)
         p = np.array([[7000e3], [1000e3], [-2000e3]])
-        scalar = _itrs_rotation(timescale.from_datetime(dt))
-        array = _itrs_rotation(timescale.from_datetimes([dt]))
+        scalar = itrs_rotation(timescale.from_datetime(dt))
+        array = itrs_rotation(timescale.from_datetimes([dt]))
         self.assertEqual(scalar.shape, (3, 3, 1))
         np.testing.assert_allclose(
             np.einsum("ij...,j...->i...", scalar, p),
@@ -80,7 +80,7 @@ class TestItrsRotation(unittest.TestCase):
 
 class TestEllipsoidalTangentPoint(unittest.TestCase):
     """
-    Unit tests for `_ellipsoidal_tangent_point`.
+    Unit tests for `ellipsoidal_tangent_point`.
     """
 
     def test_matches_brute_force_minimum_geodetic_altitude(self):
@@ -91,7 +91,7 @@ class TestEllipsoidalTangentPoint(unittest.TestCase):
         minimum geodetic altitude found by densely sampling each line.
         """
         t = timescale.from_datetimes([datetime(2024, 1, 1, tzinfo=timezone.utc)] * 200)
-        rotation = _itrs_rotation(t)
+        rotation = itrs_rotation(t)
         rng = np.random.default_rng(1)
         up = rng.normal(size=(3, 200))
         up /= np.linalg.norm(up, axis=0)
@@ -99,7 +99,7 @@ class TestEllipsoidalTangentPoint(unittest.TestCase):
         side /= np.linalg.norm(side, axis=0)
         guess = up * (6371e3 + rng.uniform(-250e3, 100e3, 200))
         rx, tx = guess - side * 2800e3, guess + side * 25500e3
-        tp = _ellipsoidal_tangent_point(rx, tx - rx, t)
+        tp = ellipsoidal_tangent_point(rx, tx - rx, t)
 
         d = (tx - rx) / np.linalg.norm(tx - rx, axis=0)
         offsets = np.linspace(-30e3, 30e3, 6001)

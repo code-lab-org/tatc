@@ -19,10 +19,10 @@ from skyfield.api import EarthSatellite
 
 from ... import constants, utils
 from ...utils.cache import get_cached
-from ...utils.propagation import (
+from ...utils._propagation import (
     RepeatCycleSearch,
-    _compute_repeat_element,
-    _search_repeat_cycle,
+    compute_repeat_element,
+    search_repeat_cycle,
 )
 
 SUN_SYNCHRONOUS_NODAL_DAY_TOLERANCE_S = 10
@@ -372,7 +372,7 @@ class GeneralPerturbationsElements(BaseModel):
             self,
             "repeat_element",
             (self._get_key(), repeat_cycle),
-            lambda: _compute_repeat_element(self, repeat_cycle),
+            lambda: compute_repeat_element(self, repeat_cycle),
         )
 
     def get_repeat_cycle(
@@ -457,7 +457,7 @@ class GeneralPerturbationsElements(BaseModel):
             self,
             "repeat_cycle",
             (self._get_key(), search),
-            lambda: _search_repeat_cycle(self, search),
+            lambda: search_repeat_cycle(self, search),
         )
 
     def refine_repeat_cycle(self, repeat_cycle: timedelta) -> timedelta:

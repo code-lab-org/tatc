@@ -21,16 +21,13 @@ from tatc.utils import (
 )
 from tatc.constants import EARTH_EQUATORIAL_RADIUS, EARTH_POLAR_RADIUS
 from tatc.schemas import Point as TatcPoint
-from tatc.utils.ellipsoid import (
-    _get_geodetic_coordinates,
-    _get_surface_directions,
-    _get_surface_positions,
+from tatc._core.ellipsoid import (
+    get_geodetic_coordinates,
+    get_surface_directions,
+    get_surface_positions,
 )
-from tatc.utils.geometry import (
-    _get_boundary_arcs,
-    _get_nearest_arc_points,
-    _get_point_coordinates,
-)
+from tatc.utils._polygons import get_boundary_arcs, get_nearest_arc_points
+from tatc._core.geometry import get_point_coordinates
 
 
 class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-methods
@@ -525,10 +522,10 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         Test that surface directions are geocentric unit vectors, which
         coincide with geodetic directions at the equator and poles.
         """
-        directions = _get_surface_directions([0, 90, 0], [0, 0, 90])
+        directions = get_surface_directions([0, 90, 0], [0, 0, 90])
         np.testing.assert_allclose(directions, np.eye(3), atol=1e-12)
         # the geocentric latitude is less than the geodetic latitude
-        direction = _get_surface_directions(0, 45)
+        direction = get_surface_directions(0, 45)
         self.assertLess(np.degrees(np.arcsin(direction[2])), 45)
 
     def test_get_boundary_arcs_omits_seams(self):
@@ -537,7 +534,7 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         omit its seams along the anti-meridian and its degenerate edge along
         the pole, leaving only its 1-degree segments along -70 degrees.
         """
-        start, end = _get_boundary_arcs(
+        start, end = get_boundary_arcs(
             Polygon([(-180, -90), (180, -90), (180, -70), (-180, -70), (-180, -90)])
         )
         self.assertEqual(start.shape, (3, 360))
@@ -548,7 +545,7 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         Test that an edge along the anti-meridian is kept when the polygon
         does not continue across it.
         """
-        start, _ = _get_boundary_arcs(
+        start, _ = get_boundary_arcs(
             Polygon([(170, -10), (180, -10), (180, 10), (170, 10), (170, -10)])
         )
         self.assertEqual(start.shape, (3, 60))
@@ -567,7 +564,7 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
             )
 
         arcs = (unit([0], [0]), unit([10], [0]))
-        _, nearest = _get_nearest_arc_points(unit([5, 15, -4], [3, 0, 3]), arcs)
+        _, nearest = get_nearest_arc_points(unit([5, 15, -4], [3, 0, 3]), arcs)
         np.testing.assert_allclose(nearest, unit([5, 10, 0], [0, 0, 0]), atol=1e-12)
 
     def test_get_nearest_arc_points_matches_all_pairs(self):
@@ -579,12 +576,12 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         rng = np.random.default_rng(0)
         theta = np.linspace(0, 2 * np.pi, 400, endpoint=False)
         radius = 15 + 4 * np.sin(7 * theta)
-        start, end = _get_boundary_arcs(
+        start, end = get_boundary_arcs(
             Polygon(np.c_[radius * np.cos(theta), 30 + radius * np.sin(theta)])
         )
         directions = rng.normal(size=(3, 500))
         directions /= np.linalg.norm(directions, axis=0)
-        distance, nearest = _get_nearest_arc_points(directions, (start, end))
+        distance, nearest = get_nearest_arc_points(directions, (start, end))
         # all pairs (shape (E, N)): the distance to each arc's great circle
         # within the arc, or otherwise to the arc's nearer end
         normal = np.cross(start.T, end.T).T
@@ -607,7 +604,7 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
             distance,
             atol=1e-7,
         )
-        distance, nearest = _get_nearest_arc_points(
+        distance, nearest = get_nearest_arc_points(
             directions, (np.empty((3, 0)), np.empty((3, 0)))
         )
         np.testing.assert_array_equal(distance, np.pi)
@@ -619,13 +616,13 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         equatorial and polar radii, and that geodetic coordinates invert
         surface directions.
         """
-        positions = _get_surface_positions(np.eye(3))
+        positions = get_surface_positions(np.eye(3))
         np.testing.assert_allclose(
             np.linalg.norm(positions, axis=0),
             [EARTH_EQUATORIAL_RADIUS, EARTH_EQUATORIAL_RADIUS, EARTH_POLAR_RADIUS],
         )
-        longitude, latitude = _get_geodetic_coordinates(
-            _get_surface_directions([-120, 30, 170], [-60, 15, 45])
+        longitude, latitude = get_geodetic_coordinates(
+            get_surface_directions([-120, 30, 170], [-60, 15, 45])
         )
         np.testing.assert_allclose(longitude, [-120, 30, 170], atol=1e-9)
         np.testing.assert_allclose(latitude, [-60, 15, 45], atol=1e-9)
@@ -636,15 +633,15 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         (with or without elevation) are the same.
         """
         self.assertEqual(
-            _get_point_coordinates(
+            get_point_coordinates(
                 TatcPoint(latitude=40.7, longitude=-74.0, elevation=10)
             ),
             (-74.0, 40.7, 10.0),
         )
         self.assertEqual(
-            _get_point_coordinates(Point(-74.0, 40.7, 10)), (-74.0, 40.7, 10.0)
+            get_point_coordinates(Point(-74.0, 40.7, 10)), (-74.0, 40.7, 10.0)
         )
-        self.assertEqual(_get_point_coordinates(Point(-74.0, 40.7)), (-74.0, 40.7, 0.0))
+        self.assertEqual(get_point_coordinates(Point(-74.0, 40.7)), (-74.0, 40.7, 0.0))
 
     def test_get_point_coordinates_invalid_latitude(self):
         """
@@ -652,7 +649,7 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         ValueError.
         """
         with self.assertRaises(ValueError):
-            _get_point_coordinates(Point(0, 91))
+            get_point_coordinates(Point(0, 91))
 
     def test_split_polygon_polar_cap_with_hole_across_antimeridian(self):
         """

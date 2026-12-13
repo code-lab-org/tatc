@@ -17,7 +17,8 @@ from skyfield.nutationlib import iau2000a_radians
 
 from tatc import config
 from tatc.constants import timescale
-from tatc.utils import compute_static_track, earth_orientation
+from tatc.utils import compute_static_track
+from tatc._core import earth_orientation
 
 
 class TestEarthOrientationInterpolation(unittest.TestCase):
@@ -41,7 +42,7 @@ class TestEarthOrientationInterpolation(unittest.TestCase):
         config.get_rc().nutation_interpolation_minutes = 15
         jd = 2460676.5 + np.random.default_rng(0).uniform(0, 365, 20000)
         t = timescale.tt_jd(jd)
-        earth_orientation._interpolate_earth_orientation(t)
+        earth_orientation.interpolate_earth_orientation(t)
         self.assertIn("_nutation_angles_radians", vars(t))
         microarcseconds = np.degrees(1) * 3600e6
         for interpolated, exact in zip(
@@ -58,7 +59,7 @@ class TestEarthOrientationInterpolation(unittest.TestCase):
         config.get_rc().nutation_interpolation_minutes = 15
         jd = 2460676.5 + np.random.default_rng(1).uniform(0, 365, 20000)
         t = timescale.tt_jd(jd)
-        earth_orientation._interpolate_earth_orientation(t)
+        earth_orientation.interpolate_earth_orientation(t)
         self.assertIn("gast", vars(t))
         self.assertIn("M", vars(t))
         exact = timescale.tt_jd(jd)
@@ -101,7 +102,7 @@ class TestEarthOrientationInterpolation(unittest.TestCase):
         """
         config.get_rc().nutation_interpolation_minutes = 15
         t = timescale.tt_jd(2461041.123456)
-        earth_orientation._interpolate_earth_orientation(t)
+        earth_orientation.interpolate_earth_orientation(t)
         self.assertEqual(np.shape(t._nutation_angles_radians[0]), ())
         self.assertEqual(np.shape(t.gast), ())
         self.assertEqual(np.shape(t.M), (3, 3))
@@ -116,7 +117,7 @@ class TestEarthOrientationInterpolation(unittest.TestCase):
         """
         config.get_rc().nutation_interpolation_minutes = None
         t = timescale.tt_jd(2461041.5 + np.arange(10) / 10)
-        earth_orientation._interpolate_earth_orientation(t)
+        earth_orientation.interpolate_earth_orientation(t)
         self.assertNotIn("_nutation_angles_radians", vars(t))
         self.assertNotIn("gast", vars(t))
 
@@ -140,7 +141,7 @@ class TestEarthOrientationInterpolation(unittest.TestCase):
             t = timescale.tt_jd(2461041.5 + np.arange(10) / 10)
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                earth_orientation._interpolate_earth_orientation(t)
+                earth_orientation.interpolate_earth_orientation(t)
             self.assertNotIn("_nutation_angles_radians", vars(t))
             self.assertNotIn("gast", vars(t))
             self.assertTrue(any("nutation" in str(w.message) for w in caught), caught)

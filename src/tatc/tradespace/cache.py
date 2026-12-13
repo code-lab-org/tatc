@@ -25,7 +25,7 @@ from typing import Any
 
 import pandas as pd
 
-from ..analysis.check import _get_platform_kind
+from ..analysis._platforms import get_platform_kind
 from ..schemas import AllPlatforms, Satellite
 from .fingerprint import _find_stale, _fingerprint_of, get_definition, warn_stale
 from .hashing import canonical, digest
@@ -65,9 +65,9 @@ def _read_definition(folder: Path) -> dict | None:
 def _platform_column(platform: Any) -> str:
     """
     Gets the column that names a platform in the results of analyses (such
-    as `satellite`, see `tatc.analysis.check._PLATFORM_KINDS`).
+    as `satellite`, see `tatc.analysis._platforms.PLATFORM_KINDS`).
     """
-    kind = _get_platform_kind(platform)
+    kind = get_platform_kind(platform)
     return "satellite" if kind is None else kind.column
 
 
@@ -354,7 +354,7 @@ class SatelliteCache(Forgetful):
         Returns:
             Any: the concatenated data frame, or the list of results
         """
-        if _get_platform_kind(satellites) is not None:
+        if get_platform_kind(satellites) is not None:
             satellites = [satellites]
         results = [self._get(satellite) for satellite in satellites]
         if not results:

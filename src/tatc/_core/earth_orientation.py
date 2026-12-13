@@ -19,7 +19,7 @@ from skyfield.nutationlib import iau2000a_radians
 from skyfield.timelib import Time
 
 from .. import config, constants
-from .._warnings import warn
+from .warnings import warn
 
 _EARTH_ORIENTATION_TABLES: dict[tuple[int, float], npt.NDArray] = {}
 """
@@ -38,7 +38,7 @@ Whether interpolated Earth orientation is verified to reproduce Skyfield's
 """
 
 
-def _interpolate_earth_orientation(t: Time) -> None:
+def interpolate_earth_orientation(t: Time) -> None:
     """
     Sets the nutation angles, apparent sidereal time, and precession-nutation
     matrix of a Skyfield time, if not yet computed, by linear interpolation
@@ -79,7 +79,7 @@ def _set_interpolated_earth_orientation(t: Time, steps: int) -> None:
     """
     Sets the nutation angles, apparent sidereal time, and precession-nutation
     matrix of a Skyfield time by linear interpolation from a cached table at
-    a number of steps per day (see `_interpolate_earth_orientation`). The
+    a number of steps per day (see `interpolate_earth_orientation`). The
     table's equation of the equinoxes is the difference of Skyfield's
     apparent and mean sidereal times.
 
@@ -189,10 +189,10 @@ def _verify_earth_orientation_interpolation() -> bool:
         return False
 
 
-def _share_earth_orientation(times: list[Time]) -> None:
+def share_earth_orientation(times: list[Time]) -> None:
     """
     Computes the sidereal time and precession-nutation matrix of several
-    Skyfield times together and caches them on each (see `_index_time`):
+    Skyfield times together and caches them on each (see `index_time`):
     Skyfield caches these costly per-instant quantities on each `Time`, but
     computes them separately for every `Time`, at a cost dominated by a large
     fixed overhead for each. Times that already have them are skipped.
@@ -209,7 +209,7 @@ def _share_earth_orientation(times: list[Time]) -> None:
         np.concatenate([np.reshape(t.whole, -1) for t in times]),
         np.concatenate([np.reshape(t.tt_fraction, -1) for t in times]),
     )
-    _interpolate_earth_orientation(combined)
+    interpolate_earth_orientation(combined)
     gast, precession_nutation = combined.gast, combined.M
     offset = 0
     for t in times:

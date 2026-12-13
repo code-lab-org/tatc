@@ -18,7 +18,7 @@ from shapely.geometry import MultiPoint
 from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
-from ...utils.orbital import _check_angle_profile, _interpolate_angle_profile
+from ...utils._profiles import check_angle_profile, interpolate_angle_profile
 from ...utils.projection import (
     VelocityFrame,
     ViewGeometry,
@@ -642,7 +642,7 @@ class PointedInstrument(Instrument):
         argument of latitude.
         """
         kind = "Roll" if info.field_name == "roll_angle_profile" else "Pitch"
-        return _check_angle_profile(profile, kind)
+        return check_angle_profile(profile, kind)
 
     @field_validator("cross_track_pixel_groups")
     @classmethod
@@ -674,7 +674,7 @@ class PointedInstrument(Instrument):
         Returns:
             float | numpy.typing.NDArray[numpy.float64]: the angle(s) (degrees)
         """
-        return _interpolate_angle_profile(profile, orbit_track)
+        return interpolate_angle_profile(profile, orbit_track)
 
     def get_roll_angle(
         self, orbit_track: Geocentric | None = None

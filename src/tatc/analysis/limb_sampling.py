@@ -19,13 +19,13 @@ from skyfield.positionlib import Geocentric
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import LimbSounder, Satellite
 from ..schemas.instrument.sounder import ScanDirection, _default_scan_direction
-from ..utils.ellipsoid import (
-    _ellipsoidal_tangent_distance,
-    _itrs_rotation,
+from .._core.ellipsoid import (
+    ellipsoidal_tangent_distance,
+    itrs_rotation,
     rectangular_to_geodetic,
 )
 from ..utils.orbital import compute_vnb_frame
-from ..utils.time import _to_time_from_offsets
+from .._core.time import to_time_from_offsets
 from .check import (
     _check_satellites,
     _check_time_window,
@@ -50,7 +50,7 @@ def _limb_tangent_point(
 
     The tangent point is defined with respect to the WGS 84 reference
     ellipsoid -- the point along the look direction `d` with minimum
-    geodetic altitude (see `_ellipsoidal_tangent_distance`) -- and the
+    geodetic altitude (see `ellipsoidal_tangent_distance`) -- and the
     viewing (depression) angle is solved iteratively so that this point's
     geodetic altitude matches the requested elevation (to within
     `tolerance` meters). The samples of each scan (given by `scans`, the
@@ -74,7 +74,7 @@ def _limb_tangent_point(
 
     # GCRS -> ITRS rotation at each sample, to express rays relative to the
     # Earth-fixed WGS 84 ellipsoid (a single matrix for a scalar time)
-    rotation = _itrs_rotation(sat_pv.t)
+    rotation = itrs_rotation(sat_pv.t)
     sat_p_itrs = np.einsum("ij...,j...->i...", rotation, sat_p)
 
     # a valid viewing angle exists only for elevations up to the
@@ -98,7 +98,7 @@ def _limb_tangent_point(
         el = np.arccos(np.clip(cos_el, -1, 1))
         d = np.cos(el) * horizontal - np.sin(el) * b_u
         d_itrs = np.einsum("ij...,j...->i...", rotation, d)
-        s = _ellipsoidal_tangent_distance(sat_p_itrs, d_itrs, target_elevations)
+        s = ellipsoidal_tangent_distance(sat_p_itrs, d_itrs, target_elevations)
         error = rectangular_to_geodetic(sat_p_itrs + s * d_itrs)[2] - target_elevations
         # scans with a sample (in the viewing domain) not yet converged
         unconverged = np.zeros(np.max(scans, initial=-1) + 1, dtype=bool)
@@ -208,7 +208,7 @@ def _sample_limb_scans(
     ]
 
     sat_pv = orbit.get_orbit_track_at_time(
-        _to_time_from_offsets(reference, microseconds / 1e6)
+        to_time_from_offsets(reference, microseconds / 1e6)
     )
     tp_p, in_domain = _limb_tangent_point(
         sat_pv,

@@ -16,7 +16,7 @@ from shapely.geometry import MultiPolygon, Polygon
 from skyfield.positionlib import Geocentric
 
 from ..schemas import AllInstruments, PixelShape, Satellite
-from ..utils.time import _index_orbit_track
+from .._core.time import index_orbit_track
 from ._tracks import (
     Mask,
     _assemble,
@@ -27,12 +27,12 @@ from ._tracks import (
     _get_platform_altaz,
 )
 from .check import (
-    SATELLITE,
     _check_distinct_names,
     _check_satellites,
     _dissolve_footprints,
     _get_instrument_indices,
 )
+from ._platforms import SATELLITE
 from .region_sampling import compute_region_access_periods
 
 
@@ -112,7 +112,7 @@ def _cull_orbit_track(
         return None
     # keep the Earth orientation quantities cached on the times
     return (
-        _index_orbit_track(orbit_track, keep),
+        index_orbit_track(orbit_track, keep),
         [footprint[i] for i in keep],
         [represent[i] for i in keep],
     )

@@ -36,7 +36,7 @@ from ..schemas.instrument import Instrument
 from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
 from ..schemas.surface.point import Point
-from ..utils.geometry import _hash_geometries
+from .._core.geometry import hash_geometries
 from ..utils.projection import compute_view_angles
 from .check import _check_time_window, _get_instrument_indices
 from .commanding import compute_command_times
@@ -176,7 +176,7 @@ def collect_imaging_opportunities(  # pylint: disable=too-many-arguments
     if not requests.index.is_unique:
         raise ValueError("the labels of the requests (their index) must be unique")
     first, last = _get_window(requests, start, end)
-    hashes = pd.Series(_hash_geometries(requests.geometry), index=requests.index)
+    hashes = pd.Series(hash_geometries(requests.geometry), index=requests.index)
     places = requests.geometry[~hashes.duplicated().to_numpy()]
     frames = []
     for satellite in _get_members(satellites):

@@ -18,7 +18,7 @@ import geopandas as gpd
 import numpy as np
 from pydantic import ConfigDict, Field, model_validator
 
-from .._warnings import warn
+from .._core.warnings import warn
 from ..analysis import collect_limb_soundings, collect_occultations
 from ..schemas import (
     Attitude,

@@ -22,14 +22,14 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from .._warnings import warn
+from .._core.warnings import warn
 from ..constants import STANDARD_GRAVITY
 from ..schemas import Aircraft, PointedInstrument, Trajectory
-from ..schemas.air.trajectory import (
-    _TIME_TOLERANCE,
-    _get_radius_of_curvature,
-    _sample_geodesics,
-    _split_at_gaps,
+from ..schemas.air._paths import (
+    TIME_TOLERANCE,
+    get_radius_of_curvature,
+    sample_geodesics,
+    split_at_gaps,
 )
 from ..utils.geoid import compute_geoid_height
 
@@ -94,9 +94,7 @@ def sample_flight_plan(
     ends = np.cumsum(duration)
     starts = ends - duration
     seconds = np.arange(0.0, ends[-1], step) if len(ends) > 0 else np.array([])
-    if len(ends) > 0 and (
-        len(seconds) == 0 or ends[-1] - seconds[-1] > _TIME_TOLERANCE
-    ):
+    if len(ends) > 0 and (len(seconds) == 0 or ends[-1] - seconds[-1] > TIME_TOLERANCE):
         # the end of the plan
         seconds = np.append(seconds, ends[-1])
     # the segment of each time (the later one at a boundary, except the end)
@@ -110,8 +108,8 @@ def sample_flight_plan(
             continue
         fraction = (t - starts[i]) / duration[i]
         vertices = np.asarray(row.geometry.coords)[:, :2]
-        _, _, _, cumulative = _sample_geodesics(vertices[:, 0], vertices[:, 1], [])
-        lon, lat, track, _ = _sample_geodesics(
+        _, _, _, cumulative = sample_geodesics(vertices[:, 0], vertices[:, 1], [])
+        lon, lat, track, _ = sample_geodesics(
             vertices[:, 0], vertices[:, 1], fraction * cumulative[-1]
         )
         altitude = _METERS_PER_FOOT * (
@@ -119,7 +117,7 @@ def sample_flight_plan(
         ) + _get_geoid_height(lon, lat, geoid_height)
         # the speed over the ellipsoid, scaled to the aircraft's altitude
         # (with the radius of curvature of the ellipsoid along the track)
-        radius = _get_radius_of_curvature(lat, track)
+        radius = get_radius_of_curvature(lat, track)
         crab = getattr(row, "crab_angle_deg", np.nan)
         heading = track + (0.0 if pd.isna(crab) else float(crab))
         parts.append(
@@ -226,7 +224,7 @@ def estimate_attitude(
         raise ValueError("times must be strictly increasing")
     seconds = (time - time.iloc[0]).dt.total_seconds().to_numpy()
     turn_rate, climb_rate = np.zeros(len(result)), np.zeros(len(result))
-    for part in _split_at_gaps(seconds, max_gap):
+    for part in split_at_gaps(seconds, max_gap):
         if len(part) < 2:
             continue
         t = seconds[part]

@@ -13,7 +13,8 @@ import shapely
 from shapely.geometry import MultiPolygon, Polygon
 
 from ..constants import EARTH_MEAN_RADIUS
-from ..utils.geometry import _hash_geometries, get_planar_bounds
+from ..utils.geometry import get_planar_bounds
+from .._core.geometry import hash_geometries
 from ..utils.surface import compute_number_samples
 from ._grid import clip_to_mask, generate_indices_uniform_spacing
 
@@ -140,7 +141,7 @@ def generate_points_fibonacci_lattice(
     if mask is not None:
         gdf = clip_to_mask(gdf, mask)
     # identify each point by the hash of its geometry
-    gdf.insert(0, "point_id", _hash_geometries(gdf.geometry))
+    gdf.insert(0, "point_id", hash_geometries(gdf.geometry))
     # return the final geodataframe
     return gdf
 
@@ -291,7 +292,7 @@ def generate_points_uniform_angular_distance(
     if mask is not None:
         gdf = clip_to_mask(gdf, mask)
     # identify each point by the hash of its geometry
-    gdf.insert(0, "point_id", _hash_geometries(gdf.geometry))
+    gdf.insert(0, "point_id", hash_geometries(gdf.geometry))
     # return the final geodataframe
     return gdf
 
@@ -485,6 +486,6 @@ def generate_points_random(
         crs="EPSG:4326",
     )
     # identify each point by the hash of its geometry
-    gdf.insert(0, "point_id", _hash_geometries(gdf.geometry))
+    gdf.insert(0, "point_id", hash_geometries(gdf.geometry))
     # return the final geodataframe
     return gdf
