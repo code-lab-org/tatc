@@ -454,17 +454,20 @@ Trade Studies
        yields); shares by latitude region within 2.4 points; the reduction at 800 km unchanged (7.0% and 6.3%)
        (:doc:`trade_studies/ValidateProfileCountsRO`)
    * - Altitude sizing of very low orbits (`compute_atmospheric_density`, `compute_drag_acceleration`,
-       `size_spacecraft`, `compute_budget_propellant_mass`, `PowerSystem`, `compute_longest_eclipse_fraction`,
-       `InstrumentPerformance`)
+       `size_spacecraft`, `compute_budget_propellant_mass`, `PowerSystem`, `compute_flow_aligned_orientation`,
+       `compute_longest_eclipse_fraction`, `InstrumentPerformance`)
      - Crisp et al. (2021): optical and SAR satellites from 150 to 800 km with electric propulsion (Tables 4 and 6,
        Figs. 4 to 6, digitized from the paper's vector paths)
      - The paper's drag is TAT-C's thermosphere at high solar activity (within 0.65% at an index of 0.9, with the drag
-       areas of its body and arrays), and ADBSat's Maxwell coefficients of its front and arrays exceed it by 3 to 26%;
-       its propellant is eq. (9)'s, which the rocket equation overstated by 10% at 330 km; calibrated at 800 km, TAT-C's
-       sizing of thrusters, solar arrays, and batteries reproduces VHR-2's and SAR-2's masses (within 2.4% above 450 km
-       and 2.4% rms), least-mass altitudes within 15 km (320 vs. 330 and 355 vs. 370 km), VHR-2's lowest altitude (163
-       vs. 160 km), and its propulsion power within 2%; with a fitted factor of the drag, VHR-2 (1.25), SAR-1 (1.23),
-       and VHR-1 (4.10) are reproduced within 1.1 to 4% rms, but VHR-1's factor is 3.3 times VHR-2's, which no
+       areas of its body and arrays); its propellant is eq. (9)'s, which the rocket equation overstated by 10% at 330
+       km; eq. (4)'s factor of arrays along the flow is their mean over the whole orbit, eclipse included (their mean
+       in daylight enlarges VHR-2's arrays by 15%, to 6.8 vs. 7.1 m²); Fig. 5's power system is TAT-C's arrays and
+       battery with a fixed mass of 30.9 kg and a depth of discharge of 1 (within 1.1 kg rms); calibrated at 800 km,
+       with ADBSat's Maxwell drag coefficients and no factor, TAT-C reproduces VHR-2's Fig. 4 within 4.0% rms, its
+       least mass (300 kg at 320 km vs. 296 kg at 330 km), lowest altitude (166 vs. 160 km), and propulsion power
+       (within 3%); Table 6's arrays identify the SAR's power (one scale of eq. 3 for both cases, SAR-1's arrays
+       within 2%), with which SAR-2's Fig. 6 is reproduced within 3.6% rms (220 kg at 350 km vs. 217 kg at 370 km);
+       SAR-1 needs 1.38 times its drag, and VHR-1 3.66 times (3.9 times VHR-2's factor of 0.93), which no
        accommodation gives for one geometry
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
 
@@ -627,8 +630,8 @@ Not Modeled
 * Drag coefficients from geometry: `size_spacecraft` takes drag coefficients
   as given, so the drag of very low orbits depends on a study's own
   coefficients (flat-plate coefficients of free-molecular flow reproduce
-  published designs within a drag factor of 1.25, but not an optical design
-  of current materials, which needs 4.1).
+  published designs of novel materials without a drag factor, but not an
+  optical design of current materials, which needs 3.7).
 * Daily cycles of sampled fields: sampling errors model a stationary field, so
   sun-synchronous sampling of a field with a strong daily cycle has errors up
   to 25% larger than predicted, and a small bias (2 to 3% for IMERG
@@ -674,4 +677,6 @@ or added before the results above, including:
   rather than the rocket equation (which overstated it by 10% at 330 km and
   40% at 200 km), the power of electric thrusters at the largest drag of a
   life, and solar arrays, batteries, and propulsion hardware sized with them,
-  which `ValidateAltitudeSizingVLEO` found missing.
+  which `ValidateAltitudeSizingVLEO` found missing, with the daylight factor
+  of arrays along the flow and the fixed mass of power systems, which it
+  found eq. (4) and a payload's fraction of the dry mass to miss.

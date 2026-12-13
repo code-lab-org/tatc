@@ -14,18 +14,21 @@ from pydantic import ValidationError
 from tatc.analysis import collect_orbit_track
 from tatc.constants import EARTH_MEAN_RADIUS
 from tatc.schemas import CircularOrbit, Satellite, SunSynchronousOrbit
+from tatc.constants import de421, timescale
 from tatc.sizing import (
-    FLOW_ALIGNED_ORIENTATION,
     SOLAR_IRRADIANCE,
     PowerSystem,
     compute_eclipse_fraction,
+    compute_flow_aligned_orientation,
     compute_longest_eclipse_fraction,
     size_power_system,
 )
-from tatc.sizing.power import _compute_beta_angles
+from tatc.sizing.power import _compute_beta_angles, _get_sun_directions
 
 EPOCH = datetime(2027, 1, 1, tzinfo=timezone.utc)
-POWER_SYSTEM = PowerSystem(efficiency=0.3, specific_power=60, specific_energy=125)
+POWER_SYSTEM = PowerSystem(
+    efficiency=0.3, specific_power=60, specific_energy=125, depth_of_discharge=1
+)
 
 
 class TestEclipse(unittest.TestCase):
@@ -83,6 +86,20 @@ class TestEclipse(unittest.TestCase):
         )
         np.testing.assert_allclose(beta[days], track.solar_beta, atol=1)
 
+    def test_sun_directions(self):
+        """
+        Tests that the low-precision directions of the sun agree with those
+        of the ephemeris within 0.01 degrees, plus the precession of the
+        mean equinox of date from J2000 (about 0.014 degrees a year).
+        """
+        days = 400
+        directions = _get_sun_directions(EPOCH, days)
+        t = timescale.from_datetime(EPOCH) + np.arange(days + 1)
+        sun = de421["earth"].at(t).observe(de421["sun"]).position.m
+        sun = sun / np.linalg.norm(sun, axis=0)
+        angles = np.degrees(np.arccos(np.clip(np.sum(directions * sun, axis=0), -1, 1)))
+        self.assertLess(np.max(angles), 0.01 + 0.014 * 28)
+
     def test_longest_eclipse(self):
         """
         Tests that the longest eclipse of an orbit over a life is that at its
@@ -110,12 +127,43 @@ class TestEclipse(unittest.TestCase):
             ),
             compute_longest_eclipse_fraction(morning, 1),
         )
+        # beyond the range of an ephemeris
+        late = SunSynchronousOrbit(
+            altitude=330e3,
+            equator_crossing_time=time(10),
+            epoch=datetime(2060, 1, 1, tzinfo=timezone.utc),
+        )
+        self.assertAlmostEqual(
+            compute_longest_eclipse_fraction(late, 5), fraction, places=2
+        )
 
 
 class TestSizePowerSystem(unittest.TestCase):
     """
     Tests the sizing of power systems.
     """
+
+    def test_flow_aligned_orientation(self):
+        """
+        Tests that the factor of arrays along the flow is the mean of
+        `|cos(theta)|` over the arc in daylight, `2 / pi` without eclipse.
+        """
+        self.assertAlmostEqual(compute_flow_aligned_orientation(0), 2 / math.pi)
+        for fraction in (0.3, 0.4):
+            theta = np.linspace(-math.pi, math.pi, 200001)
+            # the eclipse is the arc about the anti-solar point
+            daylight = np.abs(theta) < math.pi * (1 - fraction)
+            self.assertAlmostEqual(
+                compute_flow_aligned_orientation(fraction),
+                np.mean(np.abs(np.cos(theta[daylight]))),
+                places=4,
+            )
+        self.assertLess(compute_flow_aligned_orientation(0.4), 2 / math.pi)
+        system = POWER_SYSTEM.model_copy(update={"orientation_factor": "flow-aligned"})
+        self.assertAlmostEqual(
+            system.get_area_per_power(0.4, 1) / POWER_SYSTEM.get_area_per_power(0.4, 1),
+            1 / compute_flow_aligned_orientation(0.4),
+        )
 
     def test_array_power(self):
         """
@@ -143,21 +191,24 @@ class TestSizePowerSystem(unittest.TestCase):
         self.assertAlmostEqual(sized.battery_mass, sized.battery_capacity / 125)
         self.assertAlmostEqual(sized.mass, sized.array_mass + sized.battery_mass)
         self.assertEqual(sized.load, 1000)
+        self.assertEqual(sized.distribution_mass, 0)
         # fixed arrays and their degradation need more area, as does a
-        # shallower discharge more capacity
+        # shallower discharge more capacity, and regulation and distribution
+        # add their mass
         fixed = system.model_copy(
             update={
-                "orientation_factor": FLOW_ALIGNED_ORIENTATION,
+                "orientation_factor": 0.6,
                 "degradation": 0.02,
                 "depth_of_discharge": 0.5,
+                "fixed_mass": 20,
+                "distribution_specific_mass": 0.01,
             }
         )
         other = size_power_system(fixed, 1000, orbit, 5)
-        self.assertAlmostEqual(
-            other.array_area / sized.array_area,
-            1 / (FLOW_ALIGNED_ORIENTATION * 0.98**5),
-        )
+        self.assertAlmostEqual(other.array_area / sized.array_area, 1 / (0.6 * 0.98**5))
         self.assertAlmostEqual(other.battery_capacity / sized.battery_capacity, 2)
+        self.assertAlmostEqual(other.distribution_mass, 30)
+        self.assertAlmostEqual(other.mass, other.array_mass + other.battery_mass + 30)
         # without its own fraction, the longest eclipse of the life
         longest = compute_longest_eclipse_fraction(orbit, 5)
         self.assertEqual(POWER_SYSTEM.get_eclipse_fraction(orbit, 5), longest)
@@ -177,7 +228,17 @@ class TestSizePowerSystem(unittest.TestCase):
         with self.assertRaises(ValidationError):
             PowerSystem(efficiency=1.2, specific_power=60, specific_energy=125)
         with self.assertRaises(ValidationError):
-            PowerSystem(efficiency=0.3, specific_power=60)
+            PowerSystem(efficiency=0.3, specific_power=60, depth_of_discharge=1)
+        with self.assertRaises(ValidationError):
+            PowerSystem(efficiency=0.3, specific_power=60, specific_energy=125)
+        with self.assertRaises(ValidationError):
+            PowerSystem(
+                efficiency=0.3,
+                specific_power=60,
+                specific_energy=125,
+                depth_of_discharge=1,
+                orientation_factor="fixed",
+            )
 
 
 if __name__ == "__main__":

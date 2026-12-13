@@ -289,7 +289,13 @@ ELECTRIC = SIZING.model_copy(
     }
 )
 POWER_SYSTEM = PowerSystem(
-    efficiency=0.3, specific_power=60, specific_energy=125, drag_coefficient=0.1
+    efficiency=0.3,
+    specific_power=60,
+    specific_energy=125,
+    depth_of_discharge=0.3,
+    drag_coefficient=0.1,
+    fixed_mass=5,
+    distribution_specific_mass=0.01,
 )
 
 
@@ -353,7 +359,8 @@ class TestElectricPropulsion(unittest.TestCase):
         """
         Tests that the arrays are sized for the power of the bus and of the
         thrusters that hold the drag of the body and arrays, and that their
-        mass, the battery's, and the thrusters' add to the dry mass.
+        mass, the battery's, the regulation and distribution's, and the
+        thrusters' add to the dry mass.
         """
         sizing = ELECTRIC.model_copy(
             update={"power_system": POWER_SYSTEM, "thruster_specific_mass": 0.01}

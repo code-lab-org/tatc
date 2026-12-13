@@ -17,11 +17,11 @@ from .budget import (
     compute_transfer_delta_v,
 )
 from .power import (
-    FLOW_ALIGNED_ORIENTATION,
     SOLAR_IRRADIANCE,
     PowerSystem,
     SizedPowerSystem,
     compute_eclipse_fraction,
+    compute_flow_aligned_orientation,
     compute_longest_eclipse_fraction,
     size_power_system,
 )
@@ -41,11 +41,11 @@ __all__ = [
     "compute_disposal_delta_v",
     "compute_propellant_mass",
     "compute_transfer_delta_v",
-    "FLOW_ALIGNED_ORIENTATION",
     "SOLAR_IRRADIANCE",
     "PowerSystem",
     "SizedPowerSystem",
     "compute_eclipse_fraction",
+    "compute_flow_aligned_orientation",
     "compute_longest_eclipse_fraction",
     "size_power_system",
     "LIFETIME_HORIZON",

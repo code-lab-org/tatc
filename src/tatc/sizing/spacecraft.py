@@ -341,8 +341,9 @@ def size_spacecraft(
     ballistic coefficient, at its dry mass before the power system), which
     the thrusters' power must also hold. A dry mass sized by the payload's
     fraction is then that of the rest of the spacecraft, to which add the
-    arrays and battery, the thrusters (by their specific mass), and the
-    tanks (by their fraction of the propellant).
+    power system (its arrays, battery, and regulation and distribution),
+    the thrusters (by their specific mass), and the tanks (by their fraction
+    of the propellant).
 
     Args:
         spacecraft (Satellite | BaseConstellation): The spacecraft, with its
@@ -706,8 +707,8 @@ def _size_mass(
 ) -> tuple[float, DeltaVBudget | None, float]:
     """
     Sizes the dry mass of a spacecraft, and the velocity budget and
-    propellant of its propulsion, if any. A sized dry mass adds the arrays
-    and battery, the thrusters, and tanks of a fraction of the propellant.
+    propellant of its propulsion, if any. A sized dry mass adds the power
+    system, the thrusters, and tanks of a fraction of the propellant.
     For a budget, the propellant is linear in the dry mass (see
     `_split_budget`: the drag's impulse is the same at any dry mass, and the
     rest scales with it), so the dry mass with its tanks is exact; the budget

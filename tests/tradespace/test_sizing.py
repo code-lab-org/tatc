@@ -205,7 +205,10 @@ class TestSizing(unittest.TestCase):
                 "specific_impulse": 2500,
                 "thruster_efficiency": 0.6,
                 "power_system": PowerSystem(
-                    efficiency=0.3, specific_power=60, specific_energy=125
+                    efficiency=0.3,
+                    specific_power=60,
+                    specific_energy=125,
+                    depth_of_discharge=0.3,
                 ),
             }
         )

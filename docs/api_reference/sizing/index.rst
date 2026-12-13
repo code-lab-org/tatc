@@ -33,7 +33,7 @@ Power Systems
 .. autofunction:: tatc.sizing.size_power_system
 
 .. autopydantic_model:: tatc.sizing.PowerSystem
-   :members: get_eclipse_fraction, get_array_power, get_area_per_power
+   :members: get_eclipse_fraction, get_orientation_factor, get_array_power, get_area_per_power
 
 .. autopydantic_model:: tatc.sizing.SizedPowerSystem
    :members: mass
@@ -42,9 +42,9 @@ Power Systems
 
 .. autofunction:: tatc.sizing.compute_longest_eclipse_fraction
 
-.. autodata:: tatc.sizing.power.SOLAR_IRRADIANCE
+.. autofunction:: tatc.sizing.compute_flow_aligned_orientation
 
-.. autodata:: tatc.sizing.power.FLOW_ALIGNED_ORIENTATION
+.. autodata:: tatc.sizing.power.SOLAR_IRRADIANCE
 
 Velocity Budgets
 ----------------

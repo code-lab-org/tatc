@@ -11,12 +11,13 @@ from __future__ import annotations
 import math
 from datetime import datetime, timezone
 from functools import lru_cache
+from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..constants import EARTH_MEAN_RADIUS, de421, timescale
+from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.orbit import AllOrbits
 from ..utils.orbital import compute_j2_raan_rate
 
@@ -24,12 +25,37 @@ SOLAR_IRRADIANCE = 1361.0
 """float: The mean total solar irradiance (W/m^2) at 1 au (Kopp and Lean,
 "A new, lower value of total solar irradiance", 2011)."""
 
-FLOW_ALIGNED_ORIENTATION = 2 / math.pi
-"""float: The mean factor of the power of fixed solar arrays in the local
-horizontal plane (along the flow) over an orbit whose beta angle is 0
-degrees, the mean of `|cos(theta)|` (eq. 4 of Crisp et al., "System
-modelling of very low Earth orbit satellites for Earth observation", 2021),
-in place of 1 for arrays that track the sun."""
+_J2000_JULIAN_DATE = 2451545.0
+"""The Julian date of the epoch J2000."""
+
+
+def compute_flow_aligned_orientation(
+    eclipse_fraction: float | npt.ArrayLike,
+) -> float | npt.NDArray:
+    """
+    Computes the mean factor of the power of solar arrays along the flow
+    for their orientation to the sun in daylight, at the worst beta angle
+    of 0 degrees: arrays in the local horizontal plane (or rolled about the
+    flow to face the sun, which at a beta angle of 0 is the same), whose
+    factor is `|cos(theta)|` at an angle `theta` of the orbit from the sun.
+    Eq. (4) of Crisp et al. ("System modelling of very low Earth orbit
+    satellites for Earth observation", 2021) gives its mean over the whole
+    orbit, `2 / pi`, which includes the arc in eclipse, where `|cos(theta)|`
+    is largest but the arrays give no power; over the arc in daylight, the
+    mean is `(2 - sin(pi f)) / (pi (1 - f))` for an eclipse fraction `f`
+    (0.556 at 330 km, against 0.637), which is `2 / pi` without eclipse.
+
+    Args:
+        eclipse_fraction (float | numpy.typing.ArrayLike): The fraction of
+            the orbit in eclipse.
+
+    Returns:
+        float | numpy.typing.NDArray: The mean factor of the arrays' power
+            in daylight.
+    """
+    fraction = np.asarray(eclipse_fraction, dtype=float)
+    factor = (2 - np.sin(np.pi * fraction)) / (np.pi * (1 - fraction))
+    return float(factor) if np.ndim(factor) == 0 else factor
 
 
 class PowerSystem(BaseModel):
@@ -38,10 +64,12 @@ class PowerSystem(BaseModel):
     spacecraft (see `size_power_system`): solar arrays that power its load in
     daylight and charge a battery that powers it in eclipse (the methods of
     Wertz and Larson, "Space Mission Analysis and Design", 3rd ed., 1999,
-    section 11.4). TAT-C gives no default efficiency, specific power, or
-    specific energy: a study states its own, with their sources. Its
-    defaults of the efficiencies of the paths of power are those of direct
-    energy transfer.
+    section 11.4). TAT-C gives no default efficiency, specific power,
+    specific energy, or depth of discharge: a study states its own, with
+    their sources. Its defaults of the efficiencies of the paths of power
+    are those of direct energy transfer. Its regulation and distribution
+    (such as power control units and harness) have a fixed mass and a mass
+    per watt of the load, by default none.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -61,13 +89,13 @@ class PowerSystem(BaseModel):
         description="The specific energy (Wh/kg) of the battery: its capacity "
         + "over its mass.",
     )
-    orientation_factor: float = Field(
+    orientation_factor: float | Literal["flow-aligned"] = Field(
         1.0,
-        gt=0,
-        le=1,
-        description="The mean factor of the arrays' power for their orientation "
-        + "to the sun: 1 for arrays that track the sun, or less for fixed "
-        + "arrays (such as `FLOW_ALIGNED_ORIENTATION`).",
+        description="The mean factor of the arrays' power in daylight for their "
+        + "orientation to the sun: 1 for arrays that track the sun, less for "
+        + "fixed arrays, or `flow-aligned` for arrays along the flow at the "
+        + "worst beta angle (see `compute_flow_aligned_orientation`), at the "
+        + "eclipse for which the system is sized.",
     )
     degradation: float = Field(
         0.0,
@@ -76,10 +104,12 @@ class PowerSystem(BaseModel):
         description="The fraction of the arrays' power lost each year.",
     )
     depth_of_discharge: float = Field(
-        1.0,
+        ...,
         gt=0,
         le=1,
-        description="The fraction of the battery's capacity that powers an eclipse.",
+        description="The fraction of the battery's capacity that powers an "
+        + "eclipse, which its cycles over the life limit (each orbit's eclipse "
+        + "is a cycle).",
     )
     daylight_efficiency: float = Field(
         0.85,
@@ -119,8 +149,36 @@ class PowerSystem(BaseModel):
         lt=1,
         description="The fraction of the orbit in eclipse, or `None` for the "
         + "longest eclipse of the orbit over the life (see "
-        + "`compute_eclipse_fraction`).",
+        + "`compute_longest_eclipse_fraction`).",
     )
+    fixed_mass: float = Field(
+        0.0,
+        ge=0,
+        description="The mass (kg) of the regulation and distribution of power "
+        + "that does not grow with the load.",
+    )
+    distribution_specific_mass: float = Field(
+        0.0,
+        ge=0,
+        description="The mass (kg/W) of the regulation and distribution of power "
+        + "per watt of the load.",
+    )
+
+    def get_orientation_factor(self, eclipse_fraction: float) -> float:
+        """
+        Gets the mean factor of the arrays' power in daylight for their
+        orientation to the sun: its own, or that of arrays along the flow
+        at an eclipse (see `compute_flow_aligned_orientation`).
+
+        Args:
+            eclipse_fraction (float): The fraction of the orbit in eclipse.
+
+        Returns:
+            float: The factor.
+        """
+        if self.orientation_factor == "flow-aligned":
+            return float(compute_flow_aligned_orientation(eclipse_fraction))
+        return self.orientation_factor
 
     def get_eclipse_fraction(
         self, orbit: AllOrbits, life: float, start: datetime | None = None
@@ -178,7 +236,10 @@ class PowerSystem(BaseModel):
         """
         end_of_life = (1 - self.degradation) ** life
         return self.get_array_power(1.0, eclipse_fraction) / (
-            self.irradiance * self.efficiency * self.orientation_factor * end_of_life
+            self.irradiance
+            * self.efficiency
+            * self.get_orientation_factor(eclipse_fraction)
+            * end_of_life
         )
 
 
@@ -203,11 +264,17 @@ class SizedPowerSystem(BaseModel):
         ..., ge=0, description="The capacity (watt-hours) of the battery."
     )
     battery_mass: float = Field(..., ge=0, description="The mass (kg) of the battery.")
+    distribution_mass: float = Field(
+        0.0,
+        ge=0,
+        description="The mass (kg) of the regulation and distribution of power.",
+    )
 
     @property
     def mass(self) -> float:
-        """float: The mass (kg) of the arrays and battery."""
-        return self.array_mass + self.battery_mass
+        """float: The mass (kg) of the arrays, battery, and regulation and
+        distribution of power."""
+        return self.array_mass + self.battery_mass + self.distribution_mass
 
 
 def compute_eclipse_fraction(
@@ -240,18 +307,33 @@ def compute_eclipse_fraction(
     return float(fraction) if np.ndim(fraction) == 0 else fraction
 
 
-@lru_cache(maxsize=64)
 def _get_sun_directions(start: datetime, days: int) -> npt.NDArray:
     """
-    Gets the unit vectors from the Earth to the sun (ICRF) each day from a
-    start, cached for the many orbits sized over the same days.
+    Gets the unit vectors from the Earth to the sun (in the mean equator and
+    equinox of date) each day from a start, by the low-precision solar
+    coordinates of Vallado ("Fundamentals of Astrodynamics and
+    Applications", 4th ed., 2013, algorithm 29), within 0.01 degrees from
+    1950 to 2050 and without the range of an ephemeris.
     """
-    t = timescale.from_datetime(start) + np.arange(days + 1)
-    sun = de421["earth"].at(t).observe(de421["sun"]).position.m  # type: ignore
-    return sun / np.linalg.norm(sun, axis=0)
+    julian_date = (
+        start.timestamp() / 86400.0 + 2440587.5 + np.arange(days + 1, dtype=float)
+    )
+    centuries = (julian_date - _J2000_JULIAN_DATE) / 36525.0
+    mean_longitude = np.radians(280.460 + 36000.771 * centuries)
+    anomaly = np.radians(357.5291092 + 35999.05034 * centuries)
+    longitude = mean_longitude + np.radians(
+        1.914666471 * np.sin(anomaly) + 0.019994643 * np.sin(2 * anomaly)
+    )
+    obliquity = np.radians(23.439291 - 0.0130042 * centuries)
+    return np.array(
+        [
+            np.cos(longitude),
+            np.cos(obliquity) * np.sin(longitude),
+            np.sin(obliquity) * np.sin(longitude),
+        ]
+    )
 
 
-@lru_cache(maxsize=1024)
 def _compute_beta_angles(
     semimajor_axis: float,
     eccentricity: float,
@@ -263,7 +345,7 @@ def _compute_beta_angles(
 ) -> npt.NDArray:
     """
     Computes the beta angles (degrees) of an orbit each day of a duration
-    (years), cached for the many spacecraft that share orbits.
+    (years).
     """
     # pylint: disable=too-many-arguments,too-many-positional-arguments
     days = max(1, math.ceil(duration * 365.25))
@@ -280,6 +362,39 @@ def _compute_beta_angles(
     )
     sun = _get_sun_directions(start, days)
     return np.degrees(np.arcsin(np.clip(np.sum(normal * sun, axis=0), -1, 1)))
+
+
+@lru_cache(maxsize=4096)
+def _compute_least_beta_angle(
+    semimajor_axis: float,
+    eccentricity: float,
+    inclination: float,
+    node: float,
+    epoch: datetime,
+    start: datetime,
+    duration: float,
+) -> float:
+    """
+    Computes the least magnitude of the beta angles (degrees) of an orbit
+    over a duration (years), cached for the many spacecraft that share
+    orbits.
+    """
+    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    return float(
+        np.min(
+            np.abs(
+                _compute_beta_angles(
+                    semimajor_axis,
+                    eccentricity,
+                    inclination,
+                    node,
+                    epoch,
+                    start,
+                    duration,
+                )
+            )
+        )
+    )
 
 
 def _utc(time: datetime) -> datetime:
@@ -310,7 +425,7 @@ def compute_longest_eclipse_fraction(
     epoch = _utc(orbit.get_epoch())
     start = epoch if start is None else _utc(start)
     semimajor_axis = float(orbit.get_semimajor_axis())
-    beta = _compute_beta_angles(
+    beta = _compute_least_beta_angle(
         semimajor_axis,
         float(orbit.get_eccentricity()),
         float(orbit.get_inclination()),
@@ -320,7 +435,7 @@ def compute_longest_eclipse_fraction(
         max(1.0, float(duration)),
     )
     altitude = semimajor_axis - EARTH_MEAN_RADIUS
-    return float(compute_eclipse_fraction(altitude, np.min(np.abs(beta))))
+    return float(compute_eclipse_fraction(altitude, beta))
 
 
 def size_power_system(
@@ -340,7 +455,9 @@ def size_power_system(
     power facing the sun at the start of life over their specific power; and
     a battery whose capacity, `P T_e / (DoD n)`, powers the load through the
     eclipse (the power system's fraction of the orbit in eclipse, or else
-    the longest of the life, see `PowerSystem.get_eclipse_fraction`).
+    the longest of the life, see `PowerSystem.get_eclipse_fraction`); and
+    regulation and distribution of a fixed mass and a mass per watt of the
+    load.
 
     Args:
         power_system (PowerSystem): The assumptions of the power system.
@@ -376,4 +493,6 @@ def size_power_system(
         array_mass=rated / power_system.specific_power,
         battery_capacity=capacity,
         battery_mass=capacity / power_system.specific_energy,
+        distribution_mass=power_system.fixed_mass
+        + power_system.distribution_specific_mass * load,
     )
