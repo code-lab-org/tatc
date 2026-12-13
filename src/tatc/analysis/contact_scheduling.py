@@ -9,10 +9,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
-import warnings
 
 import numpy as np
 import pandas as pd
+
+from .._warnings import warn
 
 
 def _get_times(contacts: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
@@ -141,9 +142,7 @@ def _schedule_program(  # pylint: disable=too-many-locals
     if result.x is None:
         raise RuntimeError(f"no schedule was found: {result.message}")
     if result.status != 0:
-        warnings.warn(
-            f"the schedule may not be optimal: {result.message}", stacklevel=3
-        )
+        warn(f"the schedule may not be optimal: {result.message}")
     return result.x > 0.5
 
 

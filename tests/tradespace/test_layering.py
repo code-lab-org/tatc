@@ -15,7 +15,6 @@ import tatc.tradespace
 PACKAGE = Path(tatc.tradespace.__file__).parent
 
 GENERAL = {
-    "alerts",
     "attribution",
     "comparison",
     "confirmation",

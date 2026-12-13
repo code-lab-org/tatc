@@ -22,25 +22,8 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
+from ..visualization._common import COLORS, GRAY, INK, _distinct, _name
 from .tables import feasible_records
-
-COLORS = (
-    "#2a78d6",
-    "#eb6834",
-    "#1baf7a",
-    "#eda100",
-    "#8f5bd6",
-    "#d6457a",
-    "#5aa8b0",
-    "#8a6b4f",
-)
-"""The colors of groups, in order."""
-
-INK = "#2b2b29"
-"""The color of text and of the rings of efficient designs."""
-
-GRAY = "#8a8a86"
-"""The color of references (such as lines of equal values)."""
 
 GRID = "#e6e6e3"
 """The color of grids."""
@@ -144,14 +127,6 @@ def _mask(frame: pd.DataFrame, rows: str | Sequence[bool], name: str) -> np.ndar
     return mask
 
 
-def _name(names: Mapping[Any, str] | Callable[[Any], str] | None, value: Any) -> str:
-    if names is None:
-        return str(value)
-    if callable(names):
-        return names(value)
-    return names.get(value, str(value))
-
-
 def _front(frame: pd.DataFrame, front: str | Sequence[bool] | None) -> Any:
     """
     Gets the efficient rows of a frame to ring (a boolean column, or values),
@@ -165,15 +140,6 @@ def _front(frame: pd.DataFrame, front: str | Sequence[bool] | None) -> Any:
             return None
         raise ValueError(f"the frame has no column {front!r} of efficient designs")
     return _mask(frame, front, "front")
-
-
-def _distinct(values: pd.Series) -> list:
-    """Gets the distinct values (of a column), sorted if they can be."""
-    distinct = list(pd.unique(values.dropna()))
-    try:
-        return sorted(distinct)
-    except TypeError:
-        return distinct
 
 
 def _values_of(frame: pd.DataFrame, by: str | Sequence, name: str) -> pd.Series:

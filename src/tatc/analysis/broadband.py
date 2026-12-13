@@ -22,7 +22,6 @@ time and among nearby stations (`sample_exceedances`).
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -32,6 +31,7 @@ import numpy.typing as npt
 from skyfield.framelib import itrs
 from skyfield.timelib import Time
 
+from .._warnings import warn
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.communication import Receiver, Transmitter
 from ..schemas.space import Satellite, WalkerConstellation
@@ -613,13 +613,12 @@ class AttenuationTable:
             (percentages < self.percentages[0]) | (percentages > self.percentages[-1])
         )
         if outside > 0.05:
-            warnings.warn(
+            warn(
                 f"{100 * outside:.1f}% of the samples are outside the table's "
                 + f"percentages ({self.percentages[0]:g} to "
                 + f"{self.percentages[-1]:g}), whose attenuations are clipped "
                 + "to the table's: extend its percentages to cover the samples "
                 + "(such as from 0.001 to 99)",
-                stacklevel=2,
             )
 
         def attenuation(elevation, station, time):

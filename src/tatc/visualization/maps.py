@@ -14,7 +14,6 @@ layers.
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from typing import Any
@@ -25,6 +24,7 @@ import pandas as pd
 import shapely
 from shapely.geometry.base import BaseGeometry
 
+from .._warnings import warn
 from ._common import (
     COLORS,
     GRAY,
@@ -296,11 +296,10 @@ def _set_extent(
         start = (west + pad - center + 180) % 360 - 180
         end = start + east - west - 2 * pad
         if end > 180 + 1e-6:
-            warnings.warn(
+            warn(
                 f"the extent ({west + pad:g} to {east - pad:g} degrees east) "
                 f"crosses the edge of the map (centered at {center:g} degrees "
                 "east), so the map spans all longitudes (see center)",
-                stacklevel=3,
             )
             west, east = -180.0, 180.0
         else:

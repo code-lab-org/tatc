@@ -15,6 +15,117 @@ from ...utils.cache import get_cached
 from .gp import GeneralPerturbationsOrbit
 
 
+class _GeneralPerturbationsGetters:
+    """
+    Getters of the orbital elements of an orbit that is defined other than by
+    its elements (such as by a two-line element set, or by a repeat ground
+    track), read from its general perturbations orbit at its first element.
+    Mixed into (and listed before) the orbit's base class, so that they take
+    the place of the base's getters; the orbit gives `to_gp_orbit`.
+    """
+
+    # pylint: disable=no-member
+
+    def get_epoch(self) -> datetime:
+        """
+        Gets the epoch of the element.
+
+        Returns:
+            datetime: the epoch
+        """
+        return self.to_gp_orbit().get_epoch()
+
+    def get_semimajor_axis(self) -> float:
+        """
+        Gets the semimajor axis (meters).
+
+        Returns:
+            float: the semimajor axis
+        """
+        return self.to_gp_orbit().get_semimajor_axis()
+
+    def get_mean_altitude(self) -> float:
+        """
+        Gets the mean altitude (meters) above the WGS 84 mean radius.
+
+        Returns:
+            float: the mean altitude
+        """
+        return self.to_gp_orbit().get_mean_altitude()
+
+    def get_mean_motion(self) -> float:
+        """
+        Gets the mean motion (degrees per second).
+
+        Returns:
+            float: the mean motion
+        """
+        return self.to_gp_orbit().get_mean_motion()
+
+    def get_orbit_period(self) -> timedelta:
+        """
+        Gets the orbit period (of the mean motion).
+
+        Returns:
+            timedelta: the orbit period
+        """
+        return self.to_gp_orbit().get_orbit_period()
+
+    def get_inclination(self) -> float:
+        """
+        Gets the inclination (degrees).
+
+        Returns:
+            float: the inclination
+        """
+        return self.to_gp_orbit().get_inclination()
+
+    def get_eccentricity(self) -> float:
+        """
+        Gets the eccentricity (float between 0 and 1).
+
+        Returns:
+            float: the eccentricity
+        """
+        return self.to_gp_orbit().get_eccentricity()
+
+    def get_right_ascension_ascending_node(self) -> float:
+        """
+        Gets the right ascension of ascending node (degrees) of the element.
+
+        Returns:
+            float: the right ascension of ascending node
+        """
+        return self.to_gp_orbit().get_right_ascension_ascending_node()
+
+    def get_perigee_argument(self) -> float:
+        """
+        Gets the argument of perigee (degrees) of the element.
+
+        Returns:
+            float: the argument of perigee
+        """
+        return self.to_gp_orbit().get_perigee_argument()
+
+    def get_mean_anomaly(self) -> float:
+        """
+        Gets the mean anomaly (degrees) of the element.
+
+        Returns:
+            float: the mean anomaly
+        """
+        return self.to_gp_orbit().get_mean_anomaly()
+
+    def get_true_anomaly(self) -> float:
+        """
+        Gets the true anomaly (degrees) of the element.
+
+        Returns:
+            float: the true anomaly
+        """
+        return self.to_gp_orbit().get_true_anomaly()
+
+
 class OrbitBase(BaseModel):
     """
     Base class for orbits.
@@ -104,7 +215,7 @@ class OrbitBase(BaseModel):
 
     def get_mean_motion(self) -> float:
         """
-        Gets the mean motion (revolutions per day). Derived from the
+        Gets the mean motion (degrees per second). Derived from the
         semimajor axis by default.
 
         Returns:

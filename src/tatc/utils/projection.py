@@ -6,7 +6,6 @@ Projection utility functions.
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Iterable
 from enum import Enum
 from typing import Any
@@ -27,6 +26,7 @@ from skyfield.toposlib import GeographicPosition
 from spiceypy.spiceypy import edlimb, recgeo
 
 from .. import config, constants
+from .._warnings import warn
 from .ellipsoid import (
     _get_axes,
     _intersect_limb,
@@ -2162,10 +2162,9 @@ def buffer_target(
     Returns:
         shapely.geometry.Polygon | shapely.geometry.MultiPolygon: The buffered geometry.
     """
-    warnings.warn(
+    warn(
         "buffer_target is deprecated and will be removed in a future release",
         DeprecationWarning,
-        stacklevel=2,
     )
     if distance_crs is None:
         _, min_lat, _, max_lat = geometry.bounds

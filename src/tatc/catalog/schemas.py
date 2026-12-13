@@ -9,9 +9,6 @@ built from them. The schemas of their validation records are in
 from __future__ import annotations
 
 import copy
-import hashlib
-import json
-import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -21,6 +18,7 @@ import geopandas as gpd
 import numpy as np
 from pydantic import ConfigDict, Field, model_validator
 
+from .._warnings import warn
 from ..analysis import collect_limb_soundings, collect_occultations
 from ..schemas import (
     Attitude,
@@ -58,12 +56,18 @@ from ..utils import (
     compute_ascending_argument_of_latitude,
     compute_subsolar_latitude,
 )
-from .records import Period, ValidationRecord, _CatalogModel, _get_days_apart
+from .records import (
+    Period,
+    ValidationRecord,
+    _CatalogModel,
+    _get_days_apart,
+    _get_digest,
+)
 from .standard import (
     EntryValidation,
     Grade,
     InstrumentClass,
-    Tier,
+    _TieredEntry,
     evaluate_entry,
     get_gates,
     serves,
@@ -821,17 +825,8 @@ class LimbScan(_CatalogModel):
         _check_provenance(
             set(type(self).model_fields) - {"type", "provenance"}, self.provenance
         )
-        offsets = [scan.offset for scan in self.scans]
-        if offsets != sorted(set(offsets)) or offsets[-1] >= self.cycle_period:
-            raise ValueError(
-                "scans start at increasing offsets within the cycle period"
-            )
-        if (
-            not min(self.scan_elevations)
-            <= self.sample_elevation
-            <= max(self.scan_elevations)
-        ):
-            raise ValueError("the sample elevation is within the scan's elevations")
+        # the limb sounder checks its scans (their offsets and sample elevation)
+        self.construct_instrument(_SOUNDING_NAME)
         return self
 
     def construct_instrument(
@@ -1284,8 +1279,7 @@ class Configuration(_CatalogModel):
                     else set()
                 ),
             )
-        encoded = json.dumps(content, sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        return _get_digest(content)
 
     def construct_instruments(
         self,
@@ -1424,7 +1418,7 @@ class InstrumentPayload:
         )
 
 
-class InstrumentEntry(_CatalogModel):
+class InstrumentEntry(_TieredEntry, _CatalogModel):
     """
     An instrument of a past or present mission, in configurations validated
     against its data products.
@@ -1531,33 +1525,6 @@ class InstrumentEntry(_CatalogModel):
         standard rather than declared (see `tatc.catalog.standard.evaluate_entry`).
         """
         return evaluate_entry(self)
-
-    def get_tier(self, grade: Grade | str | None = None) -> Tier | None:
-        """
-        Gets the tier of this entry for a use: the entry's tier (see
-        `validation`), or, for a grade, the lowest tier of its configurations
-        that serve the grade (as a configuration at the timing grade serves the
-        coverage grade, see `tatc.catalog.standard.serves`), whether or not the
-        grade is one its class requires, as an entry is only as strong as its
-        weakest configuration. An entry that is partial for a grade it cannot yet
-        meet (such as the sample size grade) may be validated for coverage.
-
-        Args:
-            grade (Grade | str | None): The grade of the use, or `None` for the
-                entry's tier.
-
-        Returns:
-            Tier | None: The tier, or `None` if no configuration serves the grade.
-        """
-        validation = self.validation
-        if grade is None:
-            return validation.tier
-        tiers = [
-            validation.configurations[key].tier
-            for key, configuration in self.configurations.items()
-            if configuration.serves(grade)
-        ]
-        return min(tiers, key=lambda tier: tier.rank) if tiers else None
 
     def get_spacecraft(self) -> list[Spacecraft]:
         """
@@ -1782,10 +1749,9 @@ class InstrumentEntry(_CatalogModel):
             )
         transferred = platform is not None and platform not in selected.platforms
         if transferred:
-            warnings.warn(
+            warn(
                 f"configuration {key!r} of {self.id!r} was tested on "
                 f"{list(selected.platforms)}, not on {platform!r}",
-                stacklevel=2,
             )
         if attitude is None and selected.tilt_schedule is not None:
             if orbit is None or start is None or end is None:

@@ -13,9 +13,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import json
 import pathlib
-import warnings
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, ClassVar, Literal
@@ -42,7 +40,7 @@ from ..schemas.orbit import AllOrbits
 from ..schemas.space.base import AllAttitudes
 from ..schemas.surface.radar import RadarBand
 from ..utils import compute_geoid_height
-from .records import ValidationRecord, _CatalogModel, _get_days_apart
+from .records import ValidationRecord, _CatalogModel, _get_days_apart, _get_digest
 from .schemas import (
     InstrumentSpecification,
     Provenance,
@@ -52,7 +50,7 @@ from .schemas import (
     StationCommunicationsSpecification,
     _check_provenance,
 )
-from .standard import EntryValidation, Grade, Tier
+from .standard import EntryValidation, Grade, Tier, _TieredEntry
 from .system_orbits import (
     RELATIVE_VALUES,
     CatalogOrbit,
@@ -114,14 +112,6 @@ class Spacecraft(_CatalogModel):
 def _as_list(values: str | Sequence[str]) -> list[str]:
     """Gets identifiers given as one string or a sequence of strings."""
     return [values] if isinstance(values, str) else list(values)
-
-
-def _get_digest(content: dict[str, Any]) -> str:
-    """
-    Gets the digest of the values that affect analysis results.
-    """
-    encoded = json.dumps(content, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 class _SystemConfiguration(_CatalogModel):
@@ -557,7 +547,7 @@ class StationTable(_CatalogModel):
         return _read_table(self.file)[1]
 
 
-class SystemEntry(_CatalogModel):
+class SystemEntry(_TieredEntry, _CatalogModel):
     """
     A system of a past or present program, in configurations validated against
     reference data, from which to build the platforms of baseline systems in
@@ -639,33 +629,6 @@ class SystemEntry(_CatalogModel):
         `tatc.catalog.system_standard.evaluate_system`).
         """
         return evaluate_system(self)
-
-    def get_tier(self, grade: SystemGrade | str | None = None) -> Tier | None:
-        """
-        Gets the tier of this system for a use: the system's tier (see
-        `validation`), or, for a grade, the lowest tier of its configurations
-        that serve the grade (as a configuration at the ground track grade serves
-        the plane grade, see `tatc.catalog.system_standard.serves_system`), as a
-        system is only as strong as its weakest configuration. A system that is
-        partial for one use may be validated for another (such as its ground
-        track).
-
-        Args:
-            grade (SystemGrade | str | None): The grade of the use, or `None` for
-                the system's tier.
-
-        Returns:
-            Tier | None: The tier, or `None` if no configuration serves the grade.
-        """
-        validation = self.validation
-        if grade is None:
-            return validation.tier
-        tiers = [
-            validation.configurations[key].tier
-            for key, configuration in self.configurations.items()
-            if configuration.serves(grade)
-        ]
-        return min(tiers, key=lambda tier: tier.rank) if tiers else None
 
     def get_digest(self, configuration: str) -> str:
         """
@@ -776,10 +739,9 @@ class SystemEntry(_CatalogModel):
         key = self.select_configuration(configuration, grade=grade)
         validation = self.validation.configurations[key]
         if validation.tier != Tier.VALIDATED:
-            warnings.warn(
+            warn(
                 f"{self.id}:{key} is {validation.tier.value}, not validated: "
                 f"{'; '.join(validation.gaps)}",
-                stacklevel=3,
             )
         return key
 
@@ -1183,10 +1145,9 @@ class SatelliteSystem(SystemEntry):
         if payload is None:
             payload = time_step is not None
             if not payload:
-                warnings.warn(
+                warn(
                     "the satellites carry no cataloged instruments without a "
                     "time_step (give one, or payload=False)",
-                    stacklevel=2,
                 )
         if members is None:
             members = self._get_built_members(key, element_sets)
@@ -1215,10 +1176,9 @@ class SatelliteSystem(SystemEntry):
                         if payload is True
                         else "none of the instruments given"
                     )
-                    warnings.warn(
+                    warn(
                         f"{member.name} carries {carried}, so it has TAT-C's "
                         "default instrument (a field of regard of 180 deg)",
-                        stacklevel=2,
                     )
                 satellites.append(
                     Satellite(
@@ -1408,15 +1368,12 @@ class _NetworkSystem(SystemEntry):
                 region, table.longitude.to_numpy(), table.latitude.to_numpy()
             )
             if members is not None and not within.all():
-                warnings.warn(
+                warn(
                     f"stations {list(table.id[~within])} are not within the region",
-                    stacklevel=3,
                 )
             table = table[within]
             if table.empty:
-                warnings.warn(
-                    f"no stations of {self.id} are within the region", stacklevel=3
-                )
+                warn(f"no stations of {self.id} are within the region")
         ground = table.ground.to_numpy() + compute_geoid_height(
             table.longitude.to_numpy(), table.latitude.to_numpy()
         )

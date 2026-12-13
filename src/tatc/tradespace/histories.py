@@ -12,13 +12,13 @@ without restoration are in the module `expectations`.
 from __future__ import annotations
 
 import math
-import warnings
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from .._warnings import warn as _warn
 from .criteria import Requirement
 from .mission import Capability, MissionHistory, summarize_phases
 from .statistics import Probability, Quantile, StandardDeviation, Statistic
@@ -443,10 +443,9 @@ def allocate_histories(
     )
     observed = float(np.var(means, ddof=1))
     if observed < 0.5 * within / histories:
-        warnings.warn(
+        _warn(
             "the replicates' means vary less than independent histories can: "
             + "pilots need independent histories (sampling='random')",
-            stacklevel=2,
         )
     between = max(observed - within / histories, 0.0)
     if between == 0:

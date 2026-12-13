@@ -30,13 +30,19 @@ COLORS = (
     "#5aa8b0",
     "#8a6b4f",
 )
-"""The colors of groups (such as satellites), in order."""
+"""The colors of groups (such as satellites, or designs), in order."""
 
 INK = "#2b2b29"
-"""The color of text, markers of stations, and tracks without groups."""
+"""
+The color of text, markers of stations, tracks without groups, and the rings
+of efficient designs.
+"""
 
 GRAY = "#8a8a86"
-"""The color of coastlines and references (such as quantiles)."""
+"""
+The color of coastlines and references (such as quantiles, and lines of equal
+values).
+"""
 
 LAND = "#efeeea"
 """The color of land, when it is drawn."""

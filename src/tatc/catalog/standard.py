@@ -552,6 +552,45 @@ class EntryValidation:
         )
 
 
+class _TieredEntry:
+    """
+    The tiers of a catalog entry (an instrument or a system) for its uses,
+    from its `validation` and the `serves` of its `configurations`. Mixed into
+    (and listed before) the entry's model.
+    """
+
+    # pylint: disable=no-member
+
+    def get_tier(self, grade: Enum | str | None = None) -> Tier | None:
+        """
+        Gets the tier of this entry for a use: the entry's tier (see
+        `validation`), or, for a grade, the lowest tier of its configurations
+        that serve the grade (as an instrument's configuration at the timing
+        grade serves the coverage grade, see `serves`, and a system's at the
+        ground track grade serves the plane grade, see
+        `tatc.catalog.system_standard.serves_system`), whether or not the grade
+        is one its class requires, as an entry is only as strong as its weakest
+        configuration. An entry that is partial for one use (such as an
+        instrument's sample size grade) may be validated for another.
+
+        Args:
+            grade (Grade | SystemGrade | str | None): The grade of the use, or
+                `None` for the entry's tier.
+
+        Returns:
+            Tier | None: The tier, or `None` if no configuration serves the grade.
+        """
+        validation = self.validation
+        if grade is None:
+            return validation.tier
+        tiers = [
+            validation.configurations[key].tier
+            for key, configuration in self.configurations.items()
+            if configuration.serves(grade)
+        ]
+        return min(tiers, key=lambda tier: tier.rank) if tiers else None
+
+
 def _evaluate_record(  # pylint: disable=too-many-arguments
     grade: Enum,
     record: ConfigurationRecord | None,
