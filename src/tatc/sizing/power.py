@@ -1,7 +1,7 @@
 """
 Sizing of the electrical power systems of spacecraft: solar arrays that
 power their loads in daylight and charge batteries that power them in
-eclipse, with the longest eclipses of their orbits over their lives.
+eclipse, over the beta angles of their orbits over their lives.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -15,7 +15,7 @@ from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.orbit import AllOrbits
@@ -29,33 +29,88 @@ _J2000_JULIAN_DATE = 2451545.0
 """The Julian date of the epoch J2000."""
 
 
-def compute_flow_aligned_orientation(
+ArrayOrientation = Literal["horizontal", "rolling"]
+"""The orientation of solar arrays along the flow, which add little drag:
+`"horizontal"`, fixed in the local horizontal plane (and lit on either
+side), or `"rolling"`, rolled about the flow to face the sun (see
+`compute_orientation_factor`)."""
+
+
+def compute_orientation_factor(
+    orientation: ArrayOrientation,
+    beta_angle: float | npt.ArrayLike,
     eclipse_fraction: float | npt.ArrayLike,
 ) -> float | npt.NDArray:
     """
     Computes the mean factor of the power of solar arrays along the flow
-    for their orientation to the sun in daylight, at the worst beta angle
-    of 0 degrees: arrays in the local horizontal plane (or rolled about the
-    flow to face the sun, which at a beta angle of 0 is the same), whose
-    factor is `|cos(theta)|` at an angle `theta` of the orbit from the sun.
-    Eq. (4) of Crisp et al. ("System modelling of very low Earth orbit
-    satellites for Earth observation", 2021) gives its mean over the whole
-    orbit, `2 / pi`, which includes the arc in eclipse, where `|cos(theta)|`
-    is largest but the arrays give no power; over the arc in daylight, the
-    mean is `(2 - sin(pi f)) / (pi (1 - f))` for an eclipse fraction `f`
-    (0.556 at 330 km, against 0.637), which is `2 / pi` without eclipse.
+    for their orientation to the sun, over the arc of the orbit in daylight,
+    at a beta angle `beta` and an angle `theta` of the orbit from the point
+    nearest the sun. Arrays fixed in the local horizontal plane (and lit on
+    either side) collect `cos(beta) |cos(theta)|`, which is least at large
+    beta angles; arrays rolled about the flow to face the sun collect
+    `sqrt(1 - cos(beta) ** 2 sin(theta) ** 2)`, which is least at a beta
+    angle of 0. At a beta angle of 0 both are `|cos(theta)|`, whose mean in
+    daylight is `(2 - sin(pi f)) / (pi (1 - f))` for an eclipse fraction `f`
+    (0.556 at 330 km). Eq. (4) of Crisp et al. ("System modelling of very
+    low Earth orbit satellites for Earth observation", 2021) gives its mean
+    over the whole orbit, `2 / pi` (0.637), which includes the arc in
+    eclipse, where `|cos(theta)|` is largest but the arrays give no power.
 
     Args:
+        orientation (ArrayOrientation): The orientation of the arrays:
+            `"horizontal"` or `"rolling"`.
+        beta_angle (float | numpy.typing.ArrayLike): The beta angle
+            (degrees).
         eclipse_fraction (float | numpy.typing.ArrayLike): The fraction of
             the orbit in eclipse.
 
     Returns:
         float | numpy.typing.NDArray: The mean factor of the arrays' power
             in daylight.
+
+    Raises:
+        ValueError: If the orientation is not known.
     """
-    fraction = np.asarray(eclipse_fraction, dtype=float)
-    factor = (2 - np.sin(np.pi * fraction)) / (np.pi * (1 - fraction))
+    degrees = np.asarray(beta_angle, dtype=float)
+    beta = np.radians(degrees)
+    # half the arc in daylight
+    half = np.pi * (1 - np.asarray(eclipse_fraction, dtype=float))
+    if orientation == "horizontal":
+        # the integral of |cos(theta)| from 0 to half the arc in daylight
+        integral = np.where(half > np.pi / 2, 2 - np.sin(half), np.sin(half))
+        # exactly no power with the sun normal to the orbit
+        factor = np.where(np.abs(degrees) < 90, np.cos(beta), 0.0) * integral / half
+    elif orientation == "rolling":
+        # pylint: disable-next=import-outside-toplevel,no-name-in-module
+        from scipy.special import ellipeinc
+
+        factor = ellipeinc(half, np.cos(beta) ** 2) / half
+    else:
+        raise ValueError(
+            f"unknown orientation of arrays {orientation!r}; "
+            + "expected 'horizontal' or 'rolling'"
+        )
     return float(factor) if np.ndim(factor) == 0 else factor
+
+
+def _check_beta_angle(
+    beta_angle: float | tuple[float, float] | None,
+) -> float | tuple[float, float] | None:
+    """
+    Checks that a beta angle, or a range of them, is of magnitudes from 0 to
+    90 degrees, least first.
+    """
+    angles = (beta_angle,) if isinstance(beta_angle, (int, float)) else beta_angle
+    if angles is not None:
+        if any(not 0 <= angle <= 90 for angle in angles):
+            raise ValueError(
+                f"beta angles are magnitudes from 0 to 90 degrees, not {beta_angle}"
+            )
+        if len(angles) == 2 and angles[0] > angles[1]:
+            raise ValueError(
+                f"a range of beta angles is the least first, not {beta_angle}"
+            )
+    return beta_angle
 
 
 class PowerSystem(BaseModel):
@@ -89,13 +144,13 @@ class PowerSystem(BaseModel):
         description="The specific energy (Wh/kg) of the battery: its capacity "
         + "over its mass.",
     )
-    orientation_factor: float | Literal["flow-aligned"] = Field(
+    orientation_factor: float | ArrayOrientation = Field(
         1.0,
         description="The mean factor of the arrays' power in daylight for their "
         + "orientation to the sun: 1 for arrays that track the sun, less for "
-        + "fixed arrays, or `flow-aligned` for arrays along the flow at the "
-        + "worst beta angle (see `compute_flow_aligned_orientation`), at the "
-        + "eclipse for which the system is sized.",
+        + "fixed arrays, or the orientation of arrays along the flow, "
+        + "`horizontal` or `rolling` (see `compute_orientation_factor`), whose "
+        + "factor varies with the beta angle.",
     )
     degradation: float = Field(
         0.0,
@@ -143,13 +198,12 @@ class PowerSystem(BaseModel):
         description="The drag coefficient of the arrays, per area of the arrays, "
         + "which adds their drag to that of the body.",
     )
-    eclipse_fraction: float | None = Field(
+    beta_angle: float | tuple[float, float] | None = Field(
         None,
-        ge=0,
-        lt=1,
-        description="The fraction of the orbit in eclipse, or `None` for the "
-        + "longest eclipse of the orbit over the life (see "
-        + "`compute_longest_eclipse_fraction`).",
+        description="The magnitude of the beta angle (degrees) at which to size, "
+        + "the least and greatest magnitudes between which to size at the worst, "
+        + "or `None` for those of the orbit over the life (see "
+        + "`compute_beta_angle_range`).",
     )
     fixed_mass: float = Field(
         0.0,
@@ -164,29 +218,15 @@ class PowerSystem(BaseModel):
         + "per watt of the load.",
     )
 
-    def get_orientation_factor(self, eclipse_fraction: float) -> float:
-        """
-        Gets the mean factor of the arrays' power in daylight for their
-        orientation to the sun: its own, or that of arrays along the flow
-        at an eclipse (see `compute_flow_aligned_orientation`).
+    _check_beta = field_validator("beta_angle")(_check_beta_angle)
 
-        Args:
-            eclipse_fraction (float): The fraction of the orbit in eclipse.
-
-        Returns:
-            float: The factor.
-        """
-        if self.orientation_factor == "flow-aligned":
-            return float(compute_flow_aligned_orientation(eclipse_fraction))
-        return self.orientation_factor
-
-    def get_eclipse_fraction(
+    def get_beta_angles(
         self, orbit: AllOrbits, life: float, start: datetime | None = None
-    ) -> float:
+    ) -> tuple[float, float]:
         """
-        Gets the fraction of an orbit in eclipse for which to size: its own,
-        if given, or else the longest eclipse of the orbit over a life (see
-        `compute_longest_eclipse_fraction`).
+        Gets the least and greatest magnitudes of the beta angle (degrees)
+        for which to size: its own, if given, or else those of the orbit
+        over a life (see `compute_beta_angle_range`).
 
         Args:
             orbit (AllOrbits): The orbit.
@@ -195,52 +235,119 @@ class PowerSystem(BaseModel):
                 default the epoch of the orbit.
 
         Returns:
-            float: The fraction of the orbit in eclipse.
+            tuple[float, float]: The least and greatest magnitudes.
         """
-        if self.eclipse_fraction is not None:
-            return self.eclipse_fraction
-        return compute_longest_eclipse_fraction(orbit, life, start)
+        if self.beta_angle is None:
+            return compute_beta_angle_range(orbit, life, start)
+        if isinstance(self.beta_angle, tuple):
+            return self.beta_angle
+        return (self.beta_angle, self.beta_angle)
 
-    def get_array_power(self, load: float, eclipse_fraction: float) -> float:
+    def get_orientation_factor(
+        self, beta_angle: float | npt.ArrayLike, eclipse_fraction: float | npt.ArrayLike
+    ) -> float | npt.NDArray:
+        """
+        Gets the mean factor of the arrays' power in daylight for their
+        orientation to the sun: its own, or that of arrays along the flow
+        at a beta angle and an eclipse (see `compute_orientation_factor`).
+
+        Args:
+            beta_angle (float | numpy.typing.ArrayLike): The beta angle
+                (degrees).
+            eclipse_fraction (float | numpy.typing.ArrayLike): The fraction
+                of the orbit in eclipse.
+
+        Returns:
+            float | numpy.typing.NDArray: The factor.
+        """
+        if isinstance(self.orientation_factor, str):
+            return compute_orientation_factor(
+                self.orientation_factor, beta_angle, eclipse_fraction
+            )
+        return self.orientation_factor
+
+    def get_array_power(
+        self, load: float, eclipse_fraction: float | npt.ArrayLike
+    ) -> float | npt.NDArray:
         """
         Gets the power the arrays must give in daylight to power a load in
         daylight and to charge the battery to power it in eclipse.
 
         Args:
             load (float): The load (watts), in daylight and eclipse.
-            eclipse_fraction (float): The fraction of the orbit in eclipse.
+            eclipse_fraction (float | numpy.typing.ArrayLike): The fraction
+                of the orbit in eclipse.
 
         Returns:
-            float: The power (watts) at the end of life.
+            float | numpy.typing.NDArray: The power (watts) at the end of
+                life.
         """
-        daylight = 1 - eclipse_fraction
-        return (
+        daylight = 1 - np.asarray(eclipse_fraction, dtype=float)
+        power = (
             load
             * (
-                eclipse_fraction / self.eclipse_efficiency
+                (1 - daylight) / self.eclipse_efficiency
                 + daylight / self.daylight_efficiency
             )
             / daylight
         )
+        return float(power) if np.ndim(power) == 0 else power
 
-    def get_area_per_power(self, eclipse_fraction: float, life: float) -> float:
+    def get_area_per_power(
+        self, altitude: float, beta_angle: float | npt.ArrayLike, life: float
+    ) -> float | npt.NDArray:
         """
-        Gets the area of the arrays per watt of load at the end of a life.
+        Gets the area of the arrays per watt of load at the end of a life,
+        at a beta angle (and its eclipse, see `compute_eclipse_fraction`):
+        infinite for arrays that collect no power there.
 
         Args:
-            eclipse_fraction (float): The fraction of the orbit in eclipse.
+            altitude (float): The altitude (meters) above the mean radius.
+            beta_angle (float | numpy.typing.ArrayLike): The beta angle
+                (degrees).
             life (float): The life (years).
 
         Returns:
-            float: The area (square meters per watt).
+            float | numpy.typing.NDArray: The area (square meters per watt).
         """
+        fraction = compute_eclipse_fraction(altitude, beta_angle)
         end_of_life = (1 - self.degradation) ** life
-        return self.get_array_power(1.0, eclipse_fraction) / (
+        collected = (
             self.irradiance
             * self.efficiency
-            * self.get_orientation_factor(eclipse_fraction)
+            * np.asarray(self.get_orientation_factor(beta_angle, fraction))
             * end_of_life
         )
+        with np.errstate(divide="ignore"):
+            area = np.where(
+                collected > 0, self.get_array_power(1.0, fraction) / collected, np.inf
+            )
+        return float(area) if np.ndim(area) == 0 else area
+
+    def get_worst_beta_angle(
+        self, altitude: float, beta_angles: tuple[float, float], life: float
+    ) -> float:
+        """
+        Gets the beta angle, between the least and greatest magnitudes, at
+        which the arrays need the largest area per watt of load (see
+        `get_area_per_power`), searched in steps of a quarter of a degree:
+        the least for arrays of a fixed factor or rolled to face the sun,
+        whose eclipse is longest there, but often the greatest for arrays
+        fixed in the local horizontal plane.
+
+        Args:
+            altitude (float): The altitude (meters) above the mean radius.
+            beta_angles (tuple[float, float]): The least and greatest
+                magnitudes of the beta angle (degrees).
+            life (float): The life (years).
+
+        Returns:
+            float: The beta angle (degrees).
+        """
+        least, greatest = beta_angles
+        steps = max(1, math.ceil((greatest - least) / 0.25))
+        angles = np.linspace(least, greatest, steps + 1)
+        return float(angles[np.argmax(self.get_area_per_power(altitude, angles, life))])
 
 
 class SizedPowerSystem(BaseModel):
@@ -254,7 +361,18 @@ class SizedPowerSystem(BaseModel):
         ..., ge=0, description="The load (watts), in daylight and eclipse."
     )
     eclipse_fraction: float = Field(
-        ..., ge=0, lt=1, description="The fraction of the orbit in eclipse."
+        ...,
+        ge=0,
+        lt=1,
+        description="The fraction of the orbit in eclipse for which the battery "
+        + "is sized: the longest, at the least beta angle.",
+    )
+    beta_angle: float = Field(
+        ...,
+        ge=0,
+        le=90,
+        description="The beta angle (degrees) at which the arrays are sized: "
+        + "where they need the largest area per watt.",
     )
     array_area: float = Field(
         ..., ge=0, description="The area (square meters) of the arrays."
@@ -365,7 +483,7 @@ def _compute_beta_angles(
 
 
 @lru_cache(maxsize=4096)
-def _compute_least_beta_angle(
+def _compute_beta_angle_range(
     semimajor_axis: float,
     eccentricity: float,
     inclination: float,
@@ -373,28 +491,19 @@ def _compute_least_beta_angle(
     epoch: datetime,
     start: datetime,
     duration: float,
-) -> float:
+) -> tuple[float, float]:
     """
-    Computes the least magnitude of the beta angles (degrees) of an orbit
-    over a duration (years), cached for the many spacecraft that share
-    orbits.
+    Computes the least and greatest magnitudes of the beta angles (degrees)
+    of an orbit over a duration (years), cached for the many spacecraft that
+    share orbits.
     """
     # pylint: disable=too-many-arguments,too-many-positional-arguments
-    return float(
-        np.min(
-            np.abs(
-                _compute_beta_angles(
-                    semimajor_axis,
-                    eccentricity,
-                    inclination,
-                    node,
-                    epoch,
-                    start,
-                    duration,
-                )
-            )
+    magnitudes = np.abs(
+        _compute_beta_angles(
+            semimajor_axis, eccentricity, inclination, node, epoch, start, duration
         )
     )
+    return float(np.min(magnitudes)), float(np.max(magnitudes))
 
 
 def _utc(time: datetime) -> datetime:
@@ -404,14 +513,44 @@ def _utc(time: datetime) -> datetime:
     return time if time.tzinfo is not None else time.replace(tzinfo=timezone.utc)
 
 
+def compute_beta_angle_range(
+    orbit: AllOrbits, duration: float, start: datetime | None = None
+) -> tuple[float, float]:
+    """
+    Computes the least and greatest magnitudes of the beta angle of a
+    near-circular orbit over a duration, at least a year (sampled each day),
+    as the sun moves and the orbit's node drifts by the Earth's oblateness
+    (J2).
+
+    Args:
+        orbit (AllOrbits): The orbit.
+        duration (float): The duration (years).
+        start (datetime.datetime | None): The start, by default the epoch
+            of the orbit.
+
+    Returns:
+        tuple[float, float]: The least and greatest magnitudes (degrees).
+    """
+    epoch = _utc(orbit.get_epoch())
+    start = epoch if start is None else _utc(start)
+    return _compute_beta_angle_range(
+        float(orbit.get_semimajor_axis()),
+        float(orbit.get_eccentricity()),
+        float(orbit.get_inclination()),
+        float(orbit.get_right_ascension_ascending_node()),
+        epoch,
+        start,
+        max(1.0, float(duration)),
+    )
+
+
 def compute_longest_eclipse_fraction(
     orbit: AllOrbits, duration: float, start: datetime | None = None
 ) -> float:
     """
     Computes the largest fraction of a near-circular orbit in eclipse (see
     `compute_eclipse_fraction`) over a duration, at least a year: the
-    eclipse at its least beta angle (sampled each day), as the sun moves and
-    the orbit's node drifts by the Earth's oblateness (J2).
+    eclipse at its least beta angle (see `compute_beta_angle_range`).
 
     Args:
         orbit (AllOrbits): The orbit.
@@ -422,20 +561,30 @@ def compute_longest_eclipse_fraction(
     Returns:
         float: The fraction of the orbit in eclipse.
     """
-    epoch = _utc(orbit.get_epoch())
-    start = epoch if start is None else _utc(start)
-    semimajor_axis = float(orbit.get_semimajor_axis())
-    beta = _compute_least_beta_angle(
-        semimajor_axis,
-        float(orbit.get_eccentricity()),
-        float(orbit.get_inclination()),
-        float(orbit.get_right_ascension_ascending_node()),
-        epoch,
-        start,
-        max(1.0, float(duration)),
+    least, _ = compute_beta_angle_range(orbit, duration, start)
+    altitude = float(orbit.get_semimajor_axis()) - EARTH_MEAN_RADIUS
+    return float(compute_eclipse_fraction(altitude, least))
+
+
+def _get_array_sizing(
+    power_system: PowerSystem,
+    orbit: AllOrbits,
+    life: float,
+    start: datetime | None,
+) -> tuple[tuple[float, float], float, float]:
+    """
+    Gets the least and greatest magnitudes of the beta angle for which to
+    size a power system, the beta angle at which its arrays need the largest
+    area per watt of load, and that area (infinite if they collect no power).
+    """
+    beta_angles = power_system.get_beta_angles(orbit, life, start)
+    altitude = float(orbit.get_semimajor_axis()) - EARTH_MEAN_RADIUS
+    beta = power_system.get_worst_beta_angle(altitude, beta_angles, life)
+    return (
+        beta_angles,
+        beta,
+        float(power_system.get_area_per_power(altitude, beta, life)),
     )
-    altitude = semimajor_axis - EARTH_MEAN_RADIUS
-    return float(compute_eclipse_fraction(altitude, beta))
 
 
 def size_power_system(
@@ -448,14 +597,16 @@ def size_power_system(
     """
     Sizes an electrical power system for a load in daylight and eclipse in
     an orbit over a life (Wertz and Larson, "Space Mission Analysis and
-    Design", 3rd ed., 1999, section 11.4): solar arrays that give, at the
-    end of the life, the power of the load in daylight and the power to
-    charge the battery for the eclipse, `P (T_e / X_e + T_d / X_d) / T_d`,
-    over the solar power their area collects; arrays whose mass is their
-    power facing the sun at the start of life over their specific power; and
-    a battery whose capacity, `P T_e / (DoD n)`, powers the load through the
-    eclipse (the power system's fraction of the orbit in eclipse, or else
-    the longest of the life, see `PowerSystem.get_eclipse_fraction`); and
+    Design", 3rd ed., 1999, section 11.4), over the magnitudes of the beta
+    angle of the life (or the power system's, see
+    `PowerSystem.get_beta_angles`): solar arrays that give, at the end of
+    the life, the power of the load in daylight and the power to charge the
+    battery for the eclipse, `P (T_e / X_e + T_d / X_d) / T_d`, over the
+    solar power their area collects, at the beta angle where that needs the
+    largest area (see `PowerSystem.get_worst_beta_angle`); arrays whose
+    mass is their power facing the sun at the start of life over their
+    specific power; a battery whose capacity, `P T_e / (DoD n)`, powers the
+    load through the longest eclipse (at the least beta angle); and
     regulation and distribution of a fixed mass and a mass per watt of the
     load.
 
@@ -471,12 +622,22 @@ def size_power_system(
         SizedPowerSystem: The sized power system.
 
     Raises:
-        ValueError: If the load is negative.
+        ValueError: If the load is negative, or the arrays collect no power
+            at a beta angle of the life (arrays fixed in the local
+            horizontal plane at 90 degrees).
     """
     if load < 0:
         raise ValueError("the load must not be negative")
-    fraction = power_system.get_eclipse_fraction(orbit, life, start)
-    area = load * power_system.get_area_per_power(fraction, life)
+    (least, _), beta, area_per_power = _get_array_sizing(
+        power_system, orbit, life, start
+    )
+    if not math.isfinite(area_per_power):
+        raise ValueError(
+            f"the arrays collect no power at a beta angle of {beta:.4g} degrees"
+        )
+    altitude = float(orbit.get_semimajor_axis()) - EARTH_MEAN_RADIUS
+    fraction = float(compute_eclipse_fraction(altitude, least))
+    area = load * area_per_power
     rated = area * power_system.irradiance * power_system.efficiency
     period = orbit.get_orbit_period().total_seconds()
     capacity = (
@@ -489,6 +650,7 @@ def size_power_system(
     return SizedPowerSystem(
         load=load,
         eclipse_fraction=fraction,
+        beta_angle=beta,
         array_area=area,
         array_mass=rated / power_system.specific_power,
         battery_capacity=capacity,

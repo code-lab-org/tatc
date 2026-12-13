@@ -18,11 +18,13 @@ from .budget import (
 )
 from .power import (
     SOLAR_IRRADIANCE,
+    ArrayOrientation,
     PowerSystem,
     SizedPowerSystem,
+    compute_beta_angle_range,
     compute_eclipse_fraction,
-    compute_flow_aligned_orientation,
     compute_longest_eclipse_fraction,
+    compute_orientation_factor,
     size_power_system,
 )
 from .spacecraft import (
@@ -42,11 +44,13 @@ __all__ = [
     "compute_propellant_mass",
     "compute_transfer_delta_v",
     "SOLAR_IRRADIANCE",
+    "ArrayOrientation",
     "PowerSystem",
     "SizedPowerSystem",
+    "compute_beta_angle_range",
     "compute_eclipse_fraction",
-    "compute_flow_aligned_orientation",
     "compute_longest_eclipse_fraction",
+    "compute_orientation_factor",
     "size_power_system",
     "LIFETIME_HORIZON",
     "OrbitError",

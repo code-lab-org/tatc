@@ -33,16 +33,20 @@ Power Systems
 .. autofunction:: tatc.sizing.size_power_system
 
 .. autopydantic_model:: tatc.sizing.PowerSystem
-   :members: get_eclipse_fraction, get_orientation_factor, get_array_power, get_area_per_power
+   :members: get_beta_angles, get_orientation_factor, get_array_power, get_area_per_power, get_worst_beta_angle
 
 .. autopydantic_model:: tatc.sizing.SizedPowerSystem
    :members: mass
 
 .. autofunction:: tatc.sizing.compute_eclipse_fraction
 
+.. autofunction:: tatc.sizing.compute_beta_angle_range
+
 .. autofunction:: tatc.sizing.compute_longest_eclipse_fraction
 
-.. autofunction:: tatc.sizing.compute_flow_aligned_orientation
+.. autofunction:: tatc.sizing.compute_orientation_factor
+
+.. autodata:: tatc.sizing.power.ArrayOrientation
 
 .. autodata:: tatc.sizing.power.SOLAR_IRRADIANCE
 

@@ -18,9 +18,10 @@ from tatc.constants import de421, timescale
 from tatc.sizing import (
     SOLAR_IRRADIANCE,
     PowerSystem,
+    compute_beta_angle_range,
     compute_eclipse_fraction,
-    compute_flow_aligned_orientation,
     compute_longest_eclipse_fraction,
+    compute_orientation_factor,
     size_power_system,
 )
 from tatc.sizing.power import _compute_beta_angles, _get_sun_directions
@@ -115,6 +116,10 @@ class TestEclipse(unittest.TestCase):
             altitude=330e3, equator_crossing_time=time(6), epoch=EPOCH
         )
         fraction = compute_longest_eclipse_fraction(morning, 5)
+        least, greatest = compute_beta_angle_range(morning, 5)
+        self.assertLess(least, greatest)
+        self.assertEqual(fraction, compute_eclipse_fraction(330e3, least))
+        self.assertGreater(compute_beta_angle_range(dawn, 5)[0], greatest)
         self.assertGreater(fraction, compute_longest_eclipse_fraction(dawn, 5))
         self.assertLessEqual(fraction, compute_eclipse_fraction(330e3, 0))
         self.assertGreater(fraction, 0.9 * compute_eclipse_fraction(330e3, 0))
@@ -145,26 +150,98 @@ class TestSizePowerSystem(unittest.TestCase):
     Tests the sizing of power systems.
     """
 
-    def test_flow_aligned_orientation(self):
+    def test_orientation_factor(self):
         """
-        Tests that the factor of arrays along the flow is the mean of
-        `|cos(theta)|` over the arc in daylight, `2 / pi` without eclipse.
+        Tests that the factors of arrays along the flow are their means over
+        the arc in daylight: `cos(beta) |cos(theta)|` fixed in the local
+        horizontal plane, `sqrt(1 - cos(beta) ** 2 sin(theta) ** 2)` rolled
+        to face the sun, both `2 / pi` at a beta angle of 0 without eclipse.
         """
-        self.assertAlmostEqual(compute_flow_aligned_orientation(0), 2 / math.pi)
-        for fraction in (0.3, 0.4):
-            theta = np.linspace(-math.pi, math.pi, 200001)
-            # the eclipse is the arc about the anti-solar point
-            daylight = np.abs(theta) < math.pi * (1 - fraction)
+        theta = np.linspace(-math.pi, math.pi, 200001)
+        for beta in (0, 20, 40):
+            cosine = math.cos(math.radians(beta))
+            for fraction in (0, 0.3, 0.4):
+                # the eclipse is the arc about the anti-solar point
+                daylight = theta[np.abs(theta) <= math.pi * (1 - fraction)]
+                self.assertAlmostEqual(
+                    compute_orientation_factor("horizontal", beta, fraction),
+                    np.mean(cosine * np.abs(np.cos(daylight))),
+                    places=4,
+                )
+                self.assertAlmostEqual(
+                    compute_orientation_factor("rolling", beta, fraction),
+                    np.mean(np.sqrt(1 - (cosine * np.sin(daylight)) ** 2)),
+                    places=4,
+                )
+        for orientation in ("horizontal", "rolling"):
             self.assertAlmostEqual(
-                compute_flow_aligned_orientation(fraction),
-                np.mean(np.abs(np.cos(theta[daylight]))),
-                places=4,
+                compute_orientation_factor(orientation, 0, 0), 2 / math.pi
             )
-        self.assertLess(compute_flow_aligned_orientation(0.4), 2 / math.pi)
-        system = POWER_SYSTEM.model_copy(update={"orientation_factor": "flow-aligned"})
+            self.assertAlmostEqual(
+                compute_orientation_factor(orientation, 0, 0.4),
+                (2 - math.sin(0.4 * math.pi)) / (0.6 * math.pi),
+            )
+        self.assertEqual(compute_orientation_factor("horizontal", 90, 0), 0)
+        self.assertAlmostEqual(compute_orientation_factor("rolling", 90, 0), 1)
+        np.testing.assert_allclose(
+            compute_orientation_factor("rolling", [0, 90], [0.4, 0]),
+            [(2 - math.sin(0.4 * math.pi)) / (0.6 * math.pi), 1],
+        )
+        with self.assertRaises(ValueError):
+            compute_orientation_factor("fixed", 0, 0)
+        # a power system's factor at a beta angle and its eclipse
+        fraction = compute_eclipse_fraction(330e3, 20)
+        for orientation in ("horizontal", "rolling"):
+            system = POWER_SYSTEM.model_copy(update={"orientation_factor": orientation})
+            self.assertAlmostEqual(
+                system.get_area_per_power(330e3, 20, 1)
+                / POWER_SYSTEM.get_area_per_power(330e3, 20, 1),
+                1 / compute_orientation_factor(orientation, 20, fraction),
+            )
+
+    def test_worst_beta_angle(self):
+        """
+        Tests that the arrays are sized at the beta angle where they need the
+        largest area per watt: the least for arrays of a fixed factor or
+        rolled to face the sun, and for arrays fixed in the local horizontal
+        plane the greatest of a morning sun-synchronous orbit, whose battery
+        is still sized for the longest eclipse.
+        """
+        morning = SunSynchronousOrbit(
+            altitude=330e3, equator_crossing_time=time(10), epoch=EPOCH
+        )
+        least, greatest = compute_beta_angle_range(morning, 5)
+        horizontal = POWER_SYSTEM.model_copy(
+            update={"orientation_factor": "horizontal"}
+        )
+        rolling = POWER_SYSTEM.model_copy(update={"orientation_factor": "rolling"})
+        for system, beta in (
+            (POWER_SYSTEM, least),
+            (rolling, least),
+            (horizontal, greatest),
+        ):
+            self.assertAlmostEqual(
+                system.get_worst_beta_angle(330e3, (least, greatest), 5), beta
+            )
+            sized = size_power_system(system, 1000, morning, 5)
+            self.assertAlmostEqual(sized.beta_angle, beta)
+            self.assertEqual(
+                sized.eclipse_fraction, compute_longest_eclipse_fraction(morning, 5)
+            )
+            self.assertAlmostEqual(
+                sized.array_area, 1000 * system.get_area_per_power(330e3, beta, 5)
+            )
+        # horizontal arrays need more area than rolled ones
+        self.assertGreater(
+            size_power_system(horizontal, 1000, morning, 5).array_area,
+            1.2 * size_power_system(rolling, 1000, morning, 5).array_area,
+        )
+        # the worst of a range is its largest area per watt
+        angles = np.linspace(0, 60, 241)
+        areas = horizontal.get_area_per_power(330e3, angles, 5)
         self.assertAlmostEqual(
-            system.get_area_per_power(0.4, 1) / POWER_SYSTEM.get_area_per_power(0.4, 1),
-            1 / compute_flow_aligned_orientation(0.4),
+            horizontal.get_worst_beta_angle(330e3, (0, 60), 5),
+            angles[np.argmax(areas)],
         )
 
     def test_array_power(self):
@@ -184,15 +261,20 @@ class TestSizePowerSystem(unittest.TestCase):
         """
         orbit = CircularOrbit(altitude=500e3, inclination=51.6, epoch=EPOCH)
         period = orbit.get_orbit_period().total_seconds()
-        system = POWER_SYSTEM.model_copy(update={"eclipse_fraction": 0.4})
+        system = POWER_SYSTEM.model_copy(update={"beta_angle": 0})
+        fraction = compute_eclipse_fraction(500e3, 0)
         sized = size_power_system(system, 1000, orbit, 5)
-        array_power = POWER_SYSTEM.get_array_power(1000, 0.4)
+        array_power = POWER_SYSTEM.get_array_power(1000, fraction)
         self.assertAlmostEqual(sized.array_area, array_power / (SOLAR_IRRADIANCE * 0.3))
         self.assertAlmostEqual(sized.array_mass, array_power / 60)
-        self.assertAlmostEqual(sized.battery_capacity, 1000 * 0.4 * period / 3600 / 0.9)
+        self.assertAlmostEqual(
+            sized.battery_capacity, 1000 * fraction * period / 3600 / 0.9
+        )
         self.assertAlmostEqual(sized.battery_mass, sized.battery_capacity / 125)
         self.assertAlmostEqual(sized.mass, sized.array_mass + sized.battery_mass)
         self.assertEqual(sized.load, 1000)
+        self.assertEqual(sized.eclipse_fraction, fraction)
+        self.assertEqual(sized.beta_angle, 0)
         self.assertEqual(sized.distribution_mass, 0)
         # fixed arrays and their degradation need more area, as does a
         # shallower discharge more capacity, and regulation and distribution
@@ -211,12 +293,16 @@ class TestSizePowerSystem(unittest.TestCase):
         self.assertAlmostEqual(other.battery_capacity / sized.battery_capacity, 2)
         self.assertAlmostEqual(other.distribution_mass, 30)
         self.assertAlmostEqual(other.mass, other.array_mass + other.battery_mass + 30)
-        # without its own fraction, the longest eclipse of the life
-        longest = compute_longest_eclipse_fraction(orbit, 5)
-        self.assertEqual(POWER_SYSTEM.get_eclipse_fraction(orbit, 5), longest)
-        self.assertEqual(system.get_eclipse_fraction(orbit, 5), 0.4)
+        # without its own beta angle, the range of the life, whose least has
+        # the longest eclipse
+        beta_angles = compute_beta_angle_range(orbit, 5)
+        self.assertEqual(POWER_SYSTEM.get_beta_angles(orbit, 5), beta_angles)
+        self.assertEqual(system.get_beta_angles(orbit, 5), (0, 0))
+        ranged = POWER_SYSTEM.model_copy(update={"beta_angle": (10, 30)})
+        self.assertEqual(ranged.get_beta_angles(orbit, 5), (10, 30))
         self.assertEqual(
-            size_power_system(POWER_SYSTEM, 1000, orbit, 5).eclipse_fraction, longest
+            size_power_system(POWER_SYSTEM, 1000, orbit, 5).eclipse_fraction,
+            compute_longest_eclipse_fraction(orbit, 5),
         )
 
     def test_errors(self):
@@ -241,6 +327,16 @@ class TestSizePowerSystem(unittest.TestCase):
                 depth_of_discharge=1,
                 orientation_factor="fixed",
             )
+        for beta_angle in (-10, 95, (30, 10), (0, 91)):
+            with self.assertRaises(ValidationError):
+                PowerSystem(**{**POWER_SYSTEM.model_dump(), "beta_angle": beta_angle})
+        # arrays fixed in the local horizontal plane collect no power with
+        # the sun normal to the orbit
+        horizontal = POWER_SYSTEM.model_copy(
+            update={"orientation_factor": "horizontal", "beta_angle": (0, 90)}
+        )
+        with self.assertRaisesRegex(ValueError, "no power"):
+            size_power_system(horizontal, 1000, orbit, 5)
 
 
 if __name__ == "__main__":

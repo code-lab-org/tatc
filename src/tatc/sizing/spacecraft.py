@@ -38,7 +38,8 @@ from .budget import (
 from .power import (
     PowerSystem,
     SizedPowerSystem,
-    compute_longest_eclipse_fraction,
+    _get_array_sizing,
+    compute_beta_angle_range,
     size_power_system,
 )
 
@@ -115,8 +116,10 @@ class SpacecraftSizing(BaseModel):
     ballistic_coefficient: float | None = Field(
         None,
         gt=0,
-        description="The ballistic coefficient (kg/m^2) at the dry mass, in "
-        + "place of a drag area.",
+        description="The ballistic coefficient (kg/m^2), in place of a drag "
+        + "area: the drag of the body is the dry mass, given or sized by the "
+        + "payload's fraction, over it (so that the power system and propulsion "
+        + "hardware, which add to a sized dry mass, add no drag of the body).",
     )
     specific_impulse: float | None = Field(
         None,
@@ -129,8 +132,9 @@ class SpacecraftSizing(BaseModel):
         gt=0,
         le=1,
         description="The efficiency of its electric thrusters, the power of "
-        + "their exhaust over the power they use, or `None` for thrusters that "
-        + "use no power (such as chemical thrusters).",
+        + "their exhaust over the power they use (which requires a specific "
+        + "impulse), or `None` for thrusters that use no power (such as "
+        + "chemical thrusters).",
     )
     tank_fraction: float = Field(
         0.0,
@@ -334,9 +338,9 @@ def size_spacecraft(
     power, which its payload and thrusters must not exceed; a power sized
     by the payload's fraction is that of the bus, to which the thrusters'
     power adds. With a power system, its arrays and battery are sized for
-    its power (see `size_power_system`, at the longest eclipse of its life,
-    or of any member's of a constellation, unless the power system gives
-    one), and the arrays' drag (their drag
+    its power (see `size_power_system`, over the beta angles of its life, or
+    of all members' of a constellation, unless the power system gives
+    them), and the arrays' drag (their drag
     coefficient times their area) adds to that of its drag area (or of its
     ballistic coefficient, at its dry mass before the power system), which
     the thrusters' power must also hold. A dry mass sized by the payload's
@@ -364,11 +368,14 @@ def size_spacecraft(
             area (or ballistic coefficient).
         ValueError: If a power system has no power to size: neither the
             power, nor the payload's power and fraction of it.
+        ValueError: If a thruster efficiency is given without a specific
+            impulse.
         OrbitError: If sizing does not model its orbit: a perigee below
             100 km, or, with propulsion, an eccentricity above 0.01, a
             velocity of raising, disposal, or other maneuvers that no finite
-            mass of propellant gives, arrays whose drag needs more power of
-            the thrusters than the arrays give, or tanks whose mass grows
+            mass of propellant gives, arrays that collect no power at a beta
+            angle of the life or whose drag needs more power of the
+            thrusters than the arrays give, or tanks whose mass grows
             without bound with their propellant.
     """
     sizing = SpacecraftSizing() if sizing is None else sizing
@@ -380,7 +387,7 @@ def size_spacecraft(
     start = orbit.get_epoch() if start is None else start
     perigee = _check_orbit(orbit, values.specific_impulse is not None)
     if isinstance(spacecraft, BaseConstellation):
-        sizing = _get_member_eclipse(sizing, spacecraft, values.life, start)
+        sizing = _get_member_beta_angles(sizing, spacecraft, values.life, start)
     power = _size_power(values, sizing, orbit, start)
 
     dry_mass, budget, propellant = _size_mass(values, sizing, power, orbit, start)
@@ -493,6 +500,12 @@ def _get_values(
             "the drag area is not given: give it (in the spacecraft's resources or "
             + "the sizing), or a ballistic coefficient"
         )
+    specific_impulse = _first(given.specific_impulse, sizing.specific_impulse)
+    if sizing.thruster_efficiency is not None and specific_impulse is None:
+        raise ValueError(
+            "a thruster efficiency requires a specific impulse: give it (in the "
+            + "spacecraft's resources or the sizing)"
+        )
     return _Values(
         mass=mass,
         sized_mass=sized_mass,
@@ -502,7 +515,7 @@ def _get_values(
         drag_area=drag_area,
         drag_coefficient=drag_coefficient,
         drag=drag,
-        specific_impulse=_first(given.specific_impulse, sizing.specific_impulse),
+        specific_impulse=specific_impulse,
         payload_power=payload.power,
     )
 
@@ -531,7 +544,7 @@ def _get_base_mass(
     return payload_mass / sizing.payload_mass_fraction, True
 
 
-def _get_member_eclipse(
+def _get_member_beta_angles(
     sizing: SpacecraftSizing,
     constellation: BaseConstellation,
     life: float,
@@ -539,23 +552,23 @@ def _get_member_eclipse(
 ) -> SpacecraftSizing:
     """
     Gets the sizing of the members of a constellation, whose power system
-    (without its own fraction of the orbit in eclipse) is sized for the
-    longest eclipse of any member over the life: the members' nodes differ,
-    and so do their eclipses (as of the planes of a sun-synchronous
-    constellation, which cross the equator at different local times).
+    (without its own beta angles) is sized between the least and greatest
+    magnitudes of the beta angles of any member over the life: the members'
+    nodes differ, and so do their beta angles (as of the planes of a
+    sun-synchronous constellation, which cross the equator at different local
+    times).
     """
     power_system = sizing.power_system
-    if power_system is None or power_system.eclipse_fraction is not None:
+    if power_system is None or power_system.beta_angle is not None:
         return sizing
-    eclipse = max(
-        compute_longest_eclipse_fraction(member.orbit, life, start)
+    ranges = [
+        compute_beta_angle_range(member.orbit, life, start)
         for member in constellation.generate_members()
-    )
+    ]
+    beta_angles = (min(r[0] for r in ranges), max(r[1] for r in ranges))
     return sizing.model_copy(
         update={
-            "power_system": power_system.model_copy(
-                update={"eclipse_fraction": eclipse}
-            )
+            "power_system": power_system.model_copy(update={"beta_angle": beta_angles})
         }
     )
 
@@ -770,9 +783,9 @@ def _size_power_system(
     """
     Sizes the power system of a spacecraft for a load and the power of the
     thrusters that hold the drag of its arrays (per drag area): for arrays
-    of area `a` per watt and drag coefficient `c`, the thrusters' power `k`
-    per drag area adds `k c a` per watt, so that the whole load is
-    `load / (1 - k c a)`.
+    of area `a` per watt (at the beta angle where it is largest) and drag
+    coefficient `c`, the thrusters' power `k` per drag area adds `k c a` per
+    watt, so that the whole load is `load / (1 - k c a)`.
     """
     # pylint: disable=too-many-arguments,too-many-positional-arguments
     if load is None:
@@ -780,14 +793,16 @@ def _size_power_system(
             "sizing a power system requires the power: give it (in the "
             + "spacecraft's resources or the sizing), or the payload's fraction of it"
         )
-    gain = power_per_drag * power_system.drag_coefficient
-    if gain > 0:
-        gain *= power_system.get_area_per_power(
-            power_system.get_eclipse_fraction(orbit, life, start), life
+    _, beta, area_per_power = _get_array_sizing(power_system, orbit, life, start)
+    if not math.isfinite(area_per_power):
+        raise OrbitError(
+            f"the solar arrays collect no power at a beta angle of {beta:.4g} "
+            + "degrees"
         )
-        if gain >= 1:
-            raise OrbitError(
-                "the drag of the solar arrays needs more power of the thrusters "
-                + "than the arrays give"
-            )
+    gain = power_per_drag * power_system.drag_coefficient * area_per_power
+    if gain >= 1:
+        raise OrbitError(
+            "the drag of the solar arrays needs more power of the thrusters "
+            + "than the arrays give"
+        )
     return size_power_system(power_system, load / (1 - gain), orbit, life, start)

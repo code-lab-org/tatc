@@ -28,6 +28,7 @@ from tatc.sizing import (
     SpacecraftSizing,
     compute_budget_propellant_mass,
     compute_delta_v_budget,
+    compute_eclipse_fraction,
     compute_longest_eclipse_fraction,
     size_power_system,
     size_spacecraft,
@@ -347,13 +348,19 @@ class TestElectricPropulsion(unittest.TestCase):
         )
         self.assertAlmostEqual(given.resources.power, 100)
         self.assertAlmostEqual(given.violations["power"], (60 + power) / 100 - 1)
-        # without a thruster efficiency or propulsion, no propulsion power
-        for update in ({"thruster_efficiency": None}, {"specific_impulse": None}):
-            sized = size_spacecraft(
-                get_satellite(500e3), ELECTRIC.model_copy(update=update)
+        # without a thruster efficiency, no propulsion power
+        sized = size_spacecraft(
+            get_satellite(500e3),
+            ELECTRIC.model_copy(update={"thruster_efficiency": None}),
+        )
+        self.assertIsNone(sized.propulsion_power)
+        self.assertAlmostEqual(sized.resources.power, 150)
+        # a thruster efficiency requires a specific impulse
+        with self.assertRaisesRegex(ValueError, "specific impulse"):
+            size_spacecraft(
+                get_satellite(500e3),
+                ELECTRIC.model_copy(update={"specific_impulse": None}),
             )
-            self.assertIsNone(sized.propulsion_power)
-            self.assertAlmostEqual(sized.resources.power, 150)
 
     def test_power_system(self):
         """
@@ -379,7 +386,9 @@ class TestElectricPropulsion(unittest.TestCase):
             POWER_SYSTEM, sized.resources.power, satellite.orbit, 5
         )
         for name, value in expected.model_dump().items():
-            self.assertAlmostEqual(getattr(system, name) / value, 1, msg=name)
+            self.assertAlmostEqual(
+                getattr(system, name), value, delta=1e-9 * max(1, value), msg=name
+            )
         self.assertAlmostEqual(
             sized.resources.dry_mass,
             160 + system.mass + 0.01 * sized.propulsion_power,
@@ -416,11 +425,11 @@ class TestElectricPropulsion(unittest.TestCase):
                 ),
             )
 
-    def test_constellation_eclipse(self):
+    def test_constellation_beta_angles(self):
         """
         Tests that the power system of a sun-synchronous constellation, whose
-        planes cross the equator at different local times, is sized for the
-        longest eclipse of any member.
+        planes cross the equator at different local times, is sized over the
+        beta angles of all members: for the longest eclipse of any member.
         """
         constellation = WalkerConstellation(
             name="walker",
@@ -444,16 +453,13 @@ class TestElectricPropulsion(unittest.TestCase):
             members[0].power_system.eclipse_fraction,
         )
         self.assertEqual(sized, longest)
-        # a power system's own fraction of the orbit in eclipse is kept
+        # a power system's own beta angle is kept
         fixed = sizing.model_copy(
-            update={
-                "power_system": POWER_SYSTEM.model_copy(
-                    update={"eclipse_fraction": 0.2}
-                )
-            }
+            update={"power_system": POWER_SYSTEM.model_copy(update={"beta_angle": 0})}
         )
         self.assertEqual(
-            size_spacecraft(constellation, fixed).power_system.eclipse_fraction, 0.2
+            size_spacecraft(constellation, fixed).power_system.eclipse_fraction,
+            compute_eclipse_fraction(600e3, 0),
         )
 
     def test_power_margin(self):

@@ -454,22 +454,23 @@ Trade Studies
        yields); shares by latitude region within 2.4 points; the reduction at 800 km unchanged (7.0% and 6.3%)
        (:doc:`trade_studies/ValidateProfileCountsRO`)
    * - Altitude sizing of very low orbits (`compute_atmospheric_density`, `compute_drag_acceleration`,
-       `size_spacecraft`, `compute_budget_propellant_mass`, `PowerSystem`, `compute_flow_aligned_orientation`,
-       `compute_longest_eclipse_fraction`, `InstrumentPerformance`)
+       `size_spacecraft`, `compute_budget_propellant_mass`, `PowerSystem`, `compute_orientation_factor`,
+       `compute_beta_angle_range`, `InstrumentPerformance`)
      - Crisp et al. (2021): optical and SAR satellites from 150 to 800 km with electric propulsion (Tables 4 and 6,
        Figs. 4 to 6, digitized from the paper's vector paths)
      - The paper's drag is TAT-C's thermosphere at high solar activity (within 0.65% at an index of 0.9, with the drag
        areas of its body and arrays); its propellant is eq. (9)'s, which the rocket equation overstated by 10% at 330
        km; eq. (4)'s factor of arrays along the flow is their mean over the whole orbit, eclipse included (their mean
-       in daylight enlarges VHR-2's arrays by 15%, to 6.8 vs. 7.1 m²); Fig. 5's power system is TAT-C's arrays and
-       battery with a fixed mass of 30.9 kg and a depth of discharge of 1 (within 1.1 kg rms); calibrated at 800 km,
-       with ADBSat's Maxwell drag coefficients and no drag factor, TAT-C predicts VHR-2's Fig. 4 within 4.0% rms, its
-       least mass (300 kg at 320 km vs. 296 kg at 330 km), lowest altitude (166 vs. 160 km), and propulsion power
-       (within 3%), but VHR-1 only within 45% rms; Table 6's arrays identify the SAR's power (one scale of eq. 3 for
-       both cases, SAR-1's arrays within 2%), with which SAR-2 is fit within 3.6% rms with its frontal area (220 kg
-       at 350 km vs. 217 kg at 370 km) and SAR-1 predicted within 10.7% rms; fitted drag factors are not identified
-       for VHR-2 (0.93) or SAR-1 (1.38), which other inputs fit as well, and VHR-1's (3.66, 3.9 times VHR-2's) fits
-       its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
+       in daylight at the paper's beta angle of 0 enlarges VHR-2's arrays by 15%, to 6.8 vs. 7.1 m², and over its
+       orbit's beta angles of 19° to 32°, its horizontal arrays need 7.9 m²); Fig. 5's power system is TAT-C's
+       arrays and battery with a fixed mass of 30.6 kg and a depth of discharge of 1 (within 1.2 kg rms); calibrated
+       at 800 km, with ADBSat's Maxwell drag coefficients and no drag factor, TAT-C predicts VHR-2's Fig. 4 within
+       4.0% rms, its least mass (300 kg at 320 km vs. 296 kg at 330 km), lowest altitude (166 vs. 160 km), and
+       propulsion power (within 3%), but VHR-1 only within 45% rms; Table 6's arrays identify the SAR's power (one
+       scale of eq. 3 for both cases, SAR-1's arrays within 2%), with which SAR-2 is fit within 3.3% rms with its
+       frontal area (219 kg at 350 km vs. 217 kg at 370 km) and SAR-1 predicted within 10.8% rms; fitted drag factors
+       are not identified for VHR-2 (0.93) or SAR-1 (1.37), which other inputs fit as well, and VHR-1's (3.64, 3.9
+       times VHR-2's) fits its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
 
 Modeling Guidance
@@ -632,7 +633,7 @@ Not Modeled
   as given, so the drag of very low orbits depends on a study's own
   coefficients (flat-plate coefficients of free-molecular flow reproduce
   published designs of novel materials without a drag factor, but not an
-  optical design of current materials, which needs 3.7).
+  optical design of current materials, which needs 3.6).
 * Daily cycles of sampled fields: sampling errors model a stationary field, so
   sun-synchronous sampling of a field with a strong daily cycle has errors up
   to 25% larger than predicted, and a small bias (2 to 3% for IMERG
@@ -680,4 +681,6 @@ or added before the results above, including:
   life, and solar arrays, batteries, and propulsion hardware sized with them,
   which `ValidateAltitudeSizingVLEO` found missing, with the daylight factor
   of arrays along the flow and the fixed mass of power systems, which it
-  found eq. (4) and a payload's fraction of the dry mass to miss.
+  found eq. (4) and a payload's fraction of the dry mass to miss, and arrays
+  sized at the worst beta angle of their orientation over the life rather
+  than at a beta angle of 0.
