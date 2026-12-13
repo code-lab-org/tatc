@@ -21,12 +21,9 @@ from skyfield.framelib import itrs
 
 from tatc import config, constants
 from tatc.schemas import CircularOrbit, GeneralPerturbationsOrbit, Point, Satellite
-from tatc.utils.computation import _run
-from tatc.utils.propagation import (
-    _complete_passes,
-    _find_events,
-    align_element_switches,
-)
+from tatc._core.computation import run
+from tatc.utils.propagation import align_element_switches
+from tatc.utils._propagation import complete_passes, find_events
 
 REPEATING = {"remove_drag": True, "repeat_cycle": "auto"}
 """Options to propagate an orbit maintained on its (found) repeat ground track."""
@@ -491,7 +488,7 @@ class TestGetOrbitTrackAtTime(unittest.TestCase):
         for i, (time, element) in enumerate(zip(times, expected_elements)):
             expected = element.to_skyfield().at(constants.timescale.from_datetime(time))
             # within a millimeter (Earth orientation is interpolated in
-            # propagation, see _interpolate_earth_orientation), whereas
+            # propagation, see interpolate_earth_orientation), whereas
             # another element differs by kilometers
             self.assertTrue(
                 np.allclose(
@@ -1407,8 +1404,8 @@ class TestGetObservationEvents(unittest.TestCase):
         point = self._get_overhead_point(orbit, culmination)
         topos = wgs84.latlon(point.latitude, point.longitude)
         satellite = self.base.to_skyfield()
-        times, codes = _run(
-            _find_events(
+        times, codes = run(
+            find_events(
                 satellite,
                 topos,
                 constants.timescale.from_datetime(culmination - timedelta(minutes=30)),
@@ -1418,8 +1415,8 @@ class TestGetObservationEvents(unittest.TestCase):
         )
         self.assertEqual(codes.tolist(), [0, 1, 2])
         rise, _, set_ = times.utc_datetime()
-        after = _run(
-            _find_events(
+        after = run(
+            find_events(
                 satellite,
                 topos,
                 constants.timescale.from_datetime(culmination + timedelta(seconds=2)),
@@ -1429,8 +1426,8 @@ class TestGetObservationEvents(unittest.TestCase):
         )
         self.assertEqual(after[1].tolist(), [2])
         self.assertLess(abs((after[0].utc_datetime()[0] - set_).total_seconds()), 1e-2)
-        before = _run(
-            _find_events(
+        before = run(
+            find_events(
                 satellite,
                 topos,
                 constants.timescale.from_datetime(culmination - timedelta(minutes=30)),
@@ -1931,7 +1928,7 @@ class TestRemoveDragAndRepeatCycle(unittest.TestCase):
 
 class TestCompletePasses(unittest.TestCase):
     """
-    Unit tests for `_complete_passes`, with a synthetic elevation angle (less
+    Unit tests for `complete_passes`, with a synthetic elevation angle (less
     the minimum) that is positive within passes of a half-width `w` about
     culminations at `c`: `1 - ((t - c) / w)^2`, at the nearest culmination.
     """
@@ -1951,9 +1948,9 @@ class TestCompletePasses(unittest.TestCase):
         self.excess = excess
 
     def complete(self, jd, events, t_0=0.0, t_1=30.0):
-        f_0, f_1 = _run(self.excess(np.array([t_0, t_1])))
-        return _run(
-            _complete_passes(
+        f_0, f_1 = run(self.excess(np.array([t_0, t_1])))
+        return run(
+            complete_passes(
                 self.excess,
                 np.array(jd, dtype=float),
                 np.array(events),

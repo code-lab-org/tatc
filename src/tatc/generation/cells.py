@@ -12,7 +12,8 @@ import shapely
 from shapely.geometry import MultiPolygon, Polygon
 
 from ..constants import EARTH_MEAN_RADIUS
-from ..utils.geometry import _hash_geometries, get_planar_bounds
+from ..utils.geometry import get_planar_bounds
+from .._core.geometry import hash_geometries
 from ._grid import clip_to_mask, generate_indices_uniform_spacing
 
 
@@ -169,7 +170,7 @@ def generate_cells_equal_area(
         gdf = clip_to_mask(gdf, mask)
         gdf = gdf[shapely.area(gdf.geometry.values) > 0].reset_index(drop=True)
     # identify each cell by the hash of its geometry
-    gdf.insert(0, "cell_id", _hash_geometries(gdf.geometry))
+    gdf.insert(0, "cell_id", hash_geometries(gdf.geometry))
     return gdf
 
 
@@ -251,6 +252,6 @@ def generate_cells_uniform_angular_spacing(
         # convert each cell to a convex hull to simplify presentation
         gdf.geometry = gdf.geometry.convex_hull
     # identify each cell by the hash of its geometry
-    gdf.insert(0, "cell_id", _hash_geometries(gdf.geometry))
+    gdf.insert(0, "cell_id", hash_geometries(gdf.geometry))
     # return the final geodataframe
     return gdf

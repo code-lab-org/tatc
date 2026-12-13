@@ -15,10 +15,10 @@ from shapely.geometry import MultiPolygon, Polygon
 from skyfield.positionlib import Geocentric
 
 from ... import config
-from ...utils.projection import compute_static_track
+from ...utils.footprints import compute_static_track
 from ...utils.radar import compute_radar_footprint, compute_radar_footprint_profile
 from ...utils.radar import compute_radar_ground_range_bounds
-from ...utils.time import _to_time
+from ..._core.time import to_time
 from .point import Point
 from .terrain import TerrainMask
 
@@ -409,5 +409,5 @@ class RadarStation(Point):
             self.latitude,
             self.get_altitude(),
             0,
-            None if times is None else _to_time(times),
+            None if times is None else to_time(times),
         )

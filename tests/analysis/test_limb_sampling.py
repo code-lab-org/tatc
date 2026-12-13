@@ -38,7 +38,7 @@ from tatc.schemas import (
     ScanStart,
     SunSynchronousOrbit,
 )
-from tatc.utils.ellipsoid import rectangular_to_geodetic
+from tatc._core.ellipsoid import rectangular_to_geodetic
 
 from .common import ISS_TLE, IssConstellationTestCase
 

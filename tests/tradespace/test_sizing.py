@@ -4,6 +4,7 @@ Unit tests for the resources and sizing of the satellites of mission plans.
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import math
 import unittest
 from datetime import datetime, timezone
 
@@ -17,7 +18,7 @@ from tatc.schemas import (
     Satellite,
     SpacecraftResources,
 )
-from tatc.sizing import SpacecraftSizing, size_spacecraft
+from tatc.sizing import PowerSystem, SpacecraftSizing, size_spacecraft
 from tatc.tradespace import (
     Categorical,
     DeploymentSchedule,
@@ -27,8 +28,8 @@ from tatc.tradespace import (
     build_constellation,
     walker_space,
 )
-from tatc.tradespace.mission import Capability
-from tatc.tradespace.plans import SIZING_COLUMNS
+from tatc.tradespace.missions.mission import Capability
+from tatc.tradespace.missions.plans import SIZING_COLUMNS
 
 EPOCH = datetime(2027, 1, 1, tzinfo=timezone.utc)
 PAYLOAD = Instrument(
@@ -188,9 +189,39 @@ class TestSizing(unittest.TestCase):
         )
         self.assertAlmostEqual(mission.sizing["delta-v"], sized.budget.total)
         self.assertAlmostEqual(mission.sizing["power margin"], 0.6)
+        self.assertTrue(math.isnan(mission.sizing["propulsion power"]))
+        self.assertTrue(math.isnan(mission.sizing["array area"]))
         record = mission._record()  # pylint: disable=protected-access
         for column in SIZING_COLUMNS:
             self.assertIn(column, record)
+
+    def test_electric_columns(self):
+        """
+        Tests that a plan sized with electric thrusters and a power system
+        records the power of the thrusters and the area of the arrays.
+        """
+        sizing = SIZING.model_copy(
+            update={
+                "specific_impulse": 2500,
+                "thruster_efficiency": 0.6,
+                "power_system": PowerSystem(
+                    efficiency=0.3,
+                    specific_power=60,
+                    specific_energy=125,
+                    depth_of_discharge=0.3,
+                ),
+            }
+        )
+        mission, satellites = _plan(
+            _design(), MissionPlan(DeploymentSchedule(), sizing=sizing)
+        )
+        sized = size_spacecraft(satellites[0], sizing)
+        self.assertAlmostEqual(
+            mission.sizing["propulsion power"], sized.propulsion_power
+        )
+        self.assertAlmostEqual(
+            mission.sizing["array area"], sized.power_system.array_area
+        )
 
     def test_schedule_design_life(self):
         """

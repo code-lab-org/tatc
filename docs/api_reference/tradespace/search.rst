@@ -58,5 +58,7 @@ Optimizers
 
 .. autofunction:: tatc.tradespace.optimization.make_pymoo_problem
 
+.. autofunction:: tatc.tradespace.make_pymoo_operators
+
 .. autoclass:: tatc.tradespace.optimization.Evaluations
    :members: evaluate, results, worst, designs, search

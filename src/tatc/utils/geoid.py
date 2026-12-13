@@ -35,7 +35,7 @@ def _load_geoid() -> tuple[npt.NDArray, float]:
             degrees longitude, inclusive), and the grid spacing (degrees)
     """
     with np.load(_GEOID_FILE) as data:
-        heights = data["height_cm"].astype(float) / 100
+        heights = np.asarray(data["height_cm"], dtype=float) / 100
         spacing = float(data["spacing_deg"])
     # repeat the column at -180 degrees longitude at 180 degrees
     return np.concatenate([heights, heights[:, :1]], axis=1), spacing

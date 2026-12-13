@@ -24,9 +24,9 @@ from tatc.analysis import (
     reduce_observations,
 )
 from tatc.analysis.point_sampling import _get_screening_angle
-from tatc.utils.projection import _compute_nadir_axes
+from tatc._core.frames import compute_nadir_axes
 from tatc.analysis.sampling import _refine_access_periods
-from tatc.utils.computation import _run
+from tatc._core.computation import run
 from tatc.constants import timescale
 from tatc.schemas import (
     ConicalInstrument,
@@ -1258,7 +1258,7 @@ class TestCollectObservationsGeometry(IssConstellationTestCase):
             ) * 86400
             return np.cos(2 * np.pi * np.asarray(seconds) / 600)
 
-        periods = _run(
+        periods = run(
             _refine_access_periods(
                 residual,
                 self.orbit,
@@ -1469,7 +1469,7 @@ class TestBatchObservations(unittest.TestCase):
             [self.start + timedelta(seconds=x) for x in seconds]
         )
         track = satellite.orbit.to_gp_orbit().get_orbit_track_at_time(t)
-        position, nadir = _compute_nadir_axes(track)[:2]
+        position, nadir = compute_nadir_axes(track)[:2]
         latitude = np.array([point.y for point in points])
         longitude = np.array([point.x for point in points])
         xyz = np.array(wgs84.latlon(latitude, longitude).itrs_xyz.m)

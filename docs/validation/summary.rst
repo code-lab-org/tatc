@@ -372,6 +372,32 @@ Trade Studies
        reconfiguration (684.9 vs. 685.0 $M); with production of 2,400 satellites a year, deploying at capacity leaves 8.7% of
        demand unserved (5.1% at once), and deciding at 60% of capacity 5.2%, for 5% more cost (VoF 40.1% ± 0.1)
        (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
+   * - Ground station selection (`satellites_from_element_sets`, `collect_downlinks`, `summarize_contacts`,
+       `select_ground_stations`, solved with SciPy's HiGHS; the catalog's `commercial_ground_stations`)
+     - Kim, Eddy, Srinivas, and Kochenderfer (2026): Walker-Star constellations with KSAT and Atlas (Figs. 2 and 4,
+       Table IV), and Capella, ICEYE, and Flock with five providers' 86 stations (Tables VI and VII)
+     - Walker-Star optima equal to Figs. 2 and 4 in 99 of 100 gaps (to 0.01 h) and 89 of 100 data (to 0.1 PB), with
+       eccentricity 0.001; Table IV's six stations are the optimum (0.910 vs. 0.9 h); optimal data a year within 1.5 to
+       4% (5.44, 43.85, and 97.90 vs. 5.23, 43.04, and 96.45 PB, with 10 stations, which the paper does not state);
+       every program solved exactly, Flock's data in under 5 minutes, and the least maximum gaps of ICEYE and Flock,
+       for which the paper's program did not converge; least maximum gaps with 10 stations of 1.20, 1.44, and 1.20 h,
+       against the paper's "optimal" 1.42 h for Capella (1.40 h with 9 stations, which the paper's data also allows)
+       and heuristic gaps 1.2 to 1.9 times the optima
+       (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
+   * - Provider networks, surrogate windows, and searches of station sets (`select_ground_stations`,
+       `GroundServicePrices`, `price_ground_services`, `summarize_contacts`, `schedule_contacts`, `DesignSpace`, `Subset`,
+       `Repeat`, `Study`, `optimize_pymoo`, `make_pymoo_operators`)
+     - Eddy, Ho, and Kochenderfer (2025): random satellites and Table I's costs, optimal networks against those of one
+       or two providers (Section III), and the length of the surrogate window (Appendix B)
+     - The optimum downlinks 93 to 134% more than the average one-provider network (the paper: over 300%); 187 to 222%
+       more with the minutes of contacts priced as seconds, as the paper's code does; the paper's cost increases (5 to
+       25%) not reproduced, also as its code reports costs (1.2 to 3.2 times); the cheapest network is one provider's,
+       as cheap as the best one-provider network, and downlinks more than the restricted networks only with the code's
+       objective; contact statistics of 100 satellites steady from 1 to 180 days, but a week's min-max-gap stations
+       give 8% longer gaps in later weeks; genetic searches of a `Subset` with operators of sets find the Walker-Star
+       least maximum gap with every seed (its most data with four of five), Capella's data within 2.8% and its gaps 17
+       to 23% longer, better than with operators of real variables or a `Repeat` of distinct stations
+       (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
    * - Broadband link budgets with interference and DVB-S2X (`compute_free_space_path_loss`, `compute_antenna_gain`,
        `combine_carrier_ratios`, `get_link_modes("dvb-s2x")`, `compute_mode_rate`, `MultibeamPayload` with
        `carrier_to_interference`, `compute_satellite_capacity`)
@@ -445,6 +471,25 @@ Trade Studies
        to 2036 except at polar latitudes, and global refresh above 90% from 2029, as published, if the six are in
        different planes; the study's commercial profiles add refresh midway between an evenly spread fleet and
        Spire's 2024 profiles (:doc:`trade_studies/ValidateArchitectureRO`)
+   * - Altitude sizing of very low orbits (`compute_atmospheric_density`, `compute_drag_acceleration`,
+       `size_spacecraft`, `compute_budget_propellant_mass`, `PowerSystem`, `compute_orientation_factor`,
+       `compute_beta_angle_range`, `InstrumentPerformance`)
+     - Crisp et al. (2021): optical and SAR satellites from 150 to 800 km with electric propulsion (Tables 4 and 6,
+       Figs. 4 to 6, digitized from the paper's vector paths)
+     - The paper's drag is TAT-C's thermosphere at high solar activity (within 0.65% at an index of 0.9, with the drag
+       areas of its body and arrays); its propellant is eq. (9)'s, which the rocket equation overstated by 10% at 330
+       km; eq. (4)'s factor of arrays along the flow is their mean over the whole orbit, eclipse included (their mean
+       in daylight at the paper's beta angle of 0 enlarges VHR-2's arrays by 15%, to 6.8 vs. 7.1 m², and over its
+       orbit's beta angles of 19° to 32°, its horizontal arrays need 7.9 m²); Fig. 5's power system is TAT-C's
+       arrays and battery with a fixed mass of 30.6 kg and a depth of discharge of 1 (within 1.2 kg rms); calibrated
+       at 800 km, with ADBSat's Maxwell drag coefficients and no drag factor, TAT-C predicts VHR-2's Fig. 4 within
+       4.0% rms, its least mass (300 kg at 320 km vs. 296 kg at 330 km), lowest altitude (166 vs. 160 km), and
+       propulsion power (within 3%), but VHR-1 only within 45% rms; Table 6's arrays identify the SAR's power (one
+       scale of eq. 3 for both cases, SAR-1's arrays within 2%), with which SAR-2 is fit within 3.3% rms with its
+       frontal area (219 kg at 350 km vs. 217 kg at 370 km) and SAR-1 predicted within 10.8% rms; fitted drag factors
+       are not identified for VHR-2 (0.93) or SAR-1 (1.37), which other inputs fit as well, and VHR-1's (3.64, 3.9
+       times VHR-2's) fits its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
+       (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
 
 Modeling Guidance
 =================
@@ -568,6 +613,13 @@ numerical error in TAT-C:
 * **Navigation constellations.** Model the operational satellites (those with
   healthy broadcast ephemerides); public TLE groups include others, which make
   DOP 4 to 16% optimistic.
+* **Drag compensation.** Size the propellant and power of drag compensation at
+  high solar activity (`SpacecraftSizing(activity="high")`), the conservative
+  density of conceptual design, which is 2.7 times TAT-C's default moderate
+  density at 330 km. Below about 300 km, the electric thrusters of the
+  published optical design use more power than its 400 W payload, so size
+  their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
+  arrays' drag) rather than a power fraction of the payload's alone.
 
 Not Modeled
 ===========
@@ -595,6 +647,11 @@ Not Modeled
   does.
   Interference is a given carrier to interference ratio, not computed from
   beam patterns, and network flows share antennas rather than assigning them.
+* Drag coefficients from geometry: `size_spacecraft` takes drag coefficients
+  as given, so the drag of very low orbits depends on a study's own
+  coefficients (flat-plate coefficients of free-molecular flow reproduce
+  published designs of novel materials without a drag factor, but not an
+  optical design of current materials, which needs 3.6).
 * Daily cycles of sampled fields: sampling errors model a stationary field, so
   sun-synchronous sampling of a field with a strong daily cycle has errors up
   to 25% larger than predicted, and a small bias (2 to 3% for IMERG
@@ -635,4 +692,13 @@ or added before the results above, including:
   ground stations built at the decisions of stages,
   which the trade studies of
   `ValidateStagedDeploymentMLSD` and `ValidateRiskDominanceFSS` had written
-  themselves.
+  themselves;
+* the propellant of drag compensation, an impulse over the exhaust velocity
+  rather than the rocket equation (which overstated it by 10% at 330 km and
+  40% at 200 km), the power of electric thrusters at the largest drag of a
+  life, and solar arrays, batteries, and propulsion hardware sized with them,
+  which `ValidateAltitudeSizingVLEO` found missing, with the daylight factor
+  of arrays along the flow and the fixed mass of power systems, which it
+  found eq. (4) and a payload's fraction of the dry mass to miss, and arrays
+  sized at the worst beta angle of their orientation over the life rather
+  than at a beta angle of 0.

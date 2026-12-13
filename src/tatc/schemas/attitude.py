@@ -18,20 +18,16 @@ from skyfield.api import wgs84
 from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
-from ..utils.ellipsoid import compute_ellipsoid_intersection, rectangular_to_geodetic
+from .._core.ellipsoid import compute_ellipsoid_intersection, rectangular_to_geodetic
 from ..utils.glint import compute_specular_point
-from ..utils.orbital import (
-    _check_angle_profile,
-    _interpolate_angle_profile,
-    compute_argument_of_latitude,
+from ..utils.orbital import compute_argument_of_latitude
+from ..utils._profiles import check_angle_profile, interpolate_angle_profile
+from ..utils.projection import VelocityFrame, compute_view_angles
+from .._core.frames import compute_line_of_sight, compute_nadir_axes
+from .._core.time import (
+    index_orbit_track,
+    to_time,
 )
-from ..utils.projection import (
-    VelocityFrame,
-    _compute_line_of_sight,
-    _compute_nadir_axes,
-    compute_view_angles,
-)
-from ..utils.time import _index_orbit_track
 from .surface.point import Point
 
 
@@ -142,9 +138,9 @@ class Attitude(BaseModel):
         cls, profile: list[tuple[float, float]] | None, info
     ) -> list[tuple[float, float]] | None:
         """
-        Validates an angle profile (see `_check_angle_profile`).
+        Validates an angle profile (see `check_angle_profile`).
         """
-        return _check_angle_profile(profile, info.field_name.split("_")[0].title())
+        return check_angle_profile(profile, info.field_name.split("_")[0].title())
 
     @field_validator("blind_intervals")
     @classmethod
@@ -184,7 +180,8 @@ class Attitude(BaseModel):
             orbit_track.position.m, orbit_track.velocity.m_per_s
         )
         blind = np.zeros(np.shape(argument), dtype=bool)
-        for start, end in self.blind_intervals:
+        # a list here (pylint infers the field's default)
+        for start, end in self.blind_intervals:  # pylint: disable=not-an-iterable
             if start < end:
                 blind |= (argument >= start) & (argument < end)
             else:
@@ -210,7 +207,7 @@ class Attitude(BaseModel):
             (
                 angle
                 if profile is None
-                else _interpolate_angle_profile(profile, orbit_track)
+                else interpolate_angle_profile(profile, orbit_track)
             )
             for angle, profile in (
                 (self.yaw_angle, self.yaw_angle_profile),
@@ -227,7 +224,7 @@ class Attitude(BaseModel):
         its along-track axis is aligned with the inertial velocity, at each
         time of an orbit track, as arrays with the shape of its times (as
         used by the projection utilities, see
-        `tatc.utils.projection._compute_nadir_axes`).
+        `tatc._core.frames.compute_nadir_axes`).
 
         Args:
             orbit_track (skyfield.positionlib.Geocentric): The satellite
@@ -247,7 +244,95 @@ class Attitude(BaseModel):
         return yaw, roll, pitch, inertial
 
 
-class TargetAttitude(BaseModel):
+class _PointingAttitude:
+    """
+    Methods of attitudes that point the body's nadir axis at points on the
+    ground (see `TargetAttitude` and `GlintAttitude`), whose instruments always
+    observe. Mixed into (and listed before) the attitude's model, which gives
+    `velocity_frame` and `yaw_angle`.
+    """
+
+    # pylint: disable=no-member
+
+    def _point_at(
+        self,
+        orbit_track: Geocentric,
+        longitude: npt.NDArray,
+        latitude: npt.NDArray,
+        elevation: npt.NDArray | None = None,
+    ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray]:
+        """
+        Gets the yaw, roll, and pitch angles (degrees) of the body and whether
+        its velocity frame is inertial, at each time of an orbit track, that
+        point its nadir axis at a point (see `Attitude.get_body_angles`): the
+        roll and pitch angles of the point in the yawed body frame (see
+        `tatc.utils.compute_view_angles`), or zero where it points along nadir.
+
+        Args:
+            orbit_track (skyfield.positionlib.Geocentric): The satellite
+                position/velocity (in an inertial frame).
+            longitude (numpy.typing.NDArray): The longitude (degrees) of the
+                point at each time, as a flat array, `NaN` where the body
+                points along nadir.
+            latitude (numpy.typing.NDArray): The latitude (degrees) of the
+                point at each time, as a flat array.
+            elevation (numpy.typing.NDArray | None): The elevation (meters) of
+                the point at each time, as a flat array, or `None` for the
+                WGS 84 ellipsoid.
+
+        Returns:
+            tuple[numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray]:
+                the yaw, roll, and pitch angles (degrees), and whether the
+                velocity frame is inertial
+        """
+        shape = np.shape(orbit_track.t.tt)
+        if elevation is None:
+            elevation = np.zeros(np.shape(latitude))
+        roll, pitch = np.zeros(np.shape(latitude)), np.zeros(np.shape(latitude))
+        pointing = np.flatnonzero(np.isfinite(longitude))
+        if len(pointing) > 0:
+            if len(shape) == 0:
+                track = orbit_track
+                target = wgs84.latlon(latitude[0], longitude[0], elevation[0])
+            else:
+                track = index_orbit_track(orbit_track, pointing)
+                target = wgs84.latlon(
+                    latitude[pointing], longitude[pointing], elevation[pointing]
+                )
+            roll_angle, pitch_angle = compute_view_angles(
+                track,
+                target,
+                self.velocity_frame,
+                attitude=Attitude(
+                    yaw_angle=self.yaw_angle, velocity_frame=self.velocity_frame
+                ),
+            )
+            roll[pointing] = np.reshape(roll_angle, -1)
+            pitch[pointing] = np.reshape(pitch_angle, -1)
+        return (
+            np.full(shape, float(self.yaw_angle)),
+            np.reshape(roll, shape),
+            np.reshape(pitch, shape),
+            np.full(shape, self.velocity_frame == VelocityFrame.INERTIAL),
+        )
+
+    def is_observing(self, orbit_track: Geocentric) -> npt.NDArray[np.bool_]:
+        """
+        Gets whether the instruments observe at each time of an orbit track
+        (see `Attitude.is_observing`): always.
+
+        Args:
+            orbit_track (skyfield.positionlib.Geocentric): The satellite
+                position/velocity (in an inertial frame).
+
+        Returns:
+            numpy.typing.NDArray: `True`, with the shape of the times of the
+                orbit track.
+        """
+        return _observing_always(orbit_track)
+
+
+class TargetAttitude(_PointingAttitude, BaseModel):
     """
     Attitude of a spacecraft's body that points its nadir axis at ground
     targets, as for an agile satellite imaging sites or a target mode: at
@@ -315,7 +400,7 @@ class TargetAttitude(BaseModel):
                 orbit track's times
         """
         shape = np.shape(orbit_track.t.tt)
-        p_m, nadir, _, _ = _compute_nadir_axes(orbit_track, self.velocity_frame)
+        p_m, nadir, _, _ = compute_nadir_axes(orbit_track, self.velocity_frame)
         p_m, nadir = np.reshape(p_m, (3, -1)), np.reshape(nadir, (3, -1))
         longitude, latitude, elevation = self._get_targets()
         xyz = np.array(wgs84.latlon(latitude, longitude, elevation).itrs_xyz.m)
@@ -328,7 +413,7 @@ class TargetAttitude(BaseModel):
         )
         off_nadir = np.full((len(self.targets), p_m.shape[1]), np.inf)
         for k in range(len(self.targets)):
-            los = _compute_line_of_sight(xyz[:, k], p_m)
+            los = compute_line_of_sight(xyz[:, k], p_m)
             distance = np.linalg.norm(los, axis=0)
             angle = np.degrees(
                 np.arccos(np.clip(np.sum(los * nadir, axis=0) / distance, -1, 1))
@@ -362,55 +447,15 @@ class TargetAttitude(BaseModel):
                 the yaw, roll, and pitch angles (degrees), and whether the
                 velocity frame is inertial
         """
-        shape = np.shape(orbit_track.t.tt)
         index = np.reshape(self.get_target_index(orbit_track), -1)
-        roll, pitch = np.zeros(index.shape), np.zeros(index.shape)
-        pointing = np.flatnonzero(index >= 0)
-        if len(pointing) > 0:
-            longitude, latitude, elevation = (
-                values[index[pointing]] for values in self._get_targets()
-            )
-            if len(shape) == 0:
-                track = orbit_track
-                target = wgs84.latlon(latitude[0], longitude[0], elevation[0])
-            else:
-                track = _index_orbit_track(orbit_track, pointing)
-                target = wgs84.latlon(latitude, longitude, elevation)
-            # the roll and pitch angles of the target in the yawed body frame
-            roll_angle, pitch_angle = compute_view_angles(
-                track,
-                target,
-                self.velocity_frame,
-                attitude=Attitude(
-                    yaw_angle=self.yaw_angle, velocity_frame=self.velocity_frame
-                ),
-            )
-            roll[pointing] = np.reshape(roll_angle, -1)
-            pitch[pointing] = np.reshape(pitch_angle, -1)
-        return (
-            np.full(shape, float(self.yaw_angle)),
-            np.reshape(roll, shape),
-            np.reshape(pitch, shape),
-            np.full(shape, self.velocity_frame == VelocityFrame.INERTIAL),
+        longitude, latitude, elevation = (
+            np.where(index >= 0, values[np.maximum(index, 0)], np.nan)
+            for values in self._get_targets()
         )
-
-    def is_observing(self, orbit_track: Geocentric) -> npt.NDArray[np.bool_]:
-        """
-        Gets whether the instruments observe at each time of an orbit track
-        (see `Attitude.is_observing`): always.
-
-        Args:
-            orbit_track (skyfield.positionlib.Geocentric): The satellite
-                position/velocity (in an inertial frame).
-
-        Returns:
-            numpy.typing.NDArray: `True`, with the shape of the times of the
-                orbit track.
-        """
-        return _observing_always(orbit_track)
+        return self._point_at(orbit_track, longitude, latitude, elevation)
 
 
-class GlintAttitude(BaseModel):
+class GlintAttitude(_PointingAttitude, BaseModel):
     """
     Attitude of a spacecraft's body that points its nadir axis at the sun
     glint (the specular point, see `tatc.utils.compute_specular_point`), as
@@ -528,7 +573,7 @@ class GlintAttitude(BaseModel):
         point = compute_specular_point(orbit_track)
         latitude = np.reshape(point.latitude.degrees, -1)
         longitude = np.reshape(point.longitude.degrees, -1)
-        p_m, nadir, _, _ = _compute_nadir_axes(orbit_track, self.velocity_frame)
+        p_m, nadir, _, _ = compute_nadir_axes(orbit_track, self.velocity_frame)
         p_m, nadir = np.reshape(p_m, (3, -1)), np.reshape(nadir, (3, -1))
         los = np.reshape(np.array(point.itrs_xyz.m), (3, -1)) - p_m
         distance = np.linalg.norm(los, axis=0)
@@ -587,51 +632,12 @@ class GlintAttitude(BaseModel):
                 the yaw, roll, and pitch angles (degrees), and whether the
                 velocity frame is inertial
         """
-        shape = np.shape(orbit_track.t.tt)
         point = self.get_aim_point(orbit_track)
-        latitude = np.reshape(point.latitude.degrees, -1)
-        longitude = np.reshape(point.longitude.degrees, -1)
-        roll, pitch = np.zeros(latitude.shape), np.zeros(latitude.shape)
-        pointing = np.flatnonzero(np.isfinite(latitude))
-        if len(pointing) > 0:
-            if len(shape) == 0:
-                track = orbit_track
-                target = wgs84.latlon(latitude[0], longitude[0])
-            else:
-                track = _index_orbit_track(orbit_track, pointing)
-                target = wgs84.latlon(latitude[pointing], longitude[pointing])
-            # the roll and pitch angles of the aim point in the yawed body frame
-            roll_angle, pitch_angle = compute_view_angles(
-                track,
-                target,
-                self.velocity_frame,
-                attitude=Attitude(
-                    yaw_angle=self.yaw_angle, velocity_frame=self.velocity_frame
-                ),
-            )
-            roll[pointing] = np.reshape(roll_angle, -1)
-            pitch[pointing] = np.reshape(pitch_angle, -1)
-        return (
-            np.full(shape, float(self.yaw_angle)),
-            np.reshape(roll, shape),
-            np.reshape(pitch, shape),
-            np.full(shape, self.velocity_frame == VelocityFrame.INERTIAL),
+        return self._point_at(
+            orbit_track,
+            np.reshape(point.longitude.degrees, -1),
+            np.reshape(point.latitude.degrees, -1),
         )
-
-    def is_observing(self, orbit_track: Geocentric) -> npt.NDArray[np.bool_]:
-        """
-        Gets whether the instruments observe at each time of an orbit track
-        (see `Attitude.is_observing`): always.
-
-        Args:
-            orbit_track (skyfield.positionlib.Geocentric): The satellite
-                position/velocity (in an inertial frame).
-
-        Returns:
-            numpy.typing.NDArray: `True`, with the shape of the times of the
-                orbit track.
-        """
-        return _observing_always(orbit_track)
 
 
 ScheduledAttitudes = Annotated[
@@ -792,9 +798,7 @@ class AttitudeSchedule(BaseModel):
         Gets the index of the segment in which each time of an orbit track lies,
         as a flat array.
         """
-        starts = np.atleast_1d(
-            orbit_track.t.ts.from_datetimes([s.start for s in self.segments]).tt
-        )
+        starts = np.atleast_1d(to_time([s.start for s in self.segments]).tt)
         tt = np.reshape(np.asarray(orbit_track.t.tt, dtype=float), -1)
         return np.maximum(np.searchsorted(starts, tt, "right") - 1, 0)
 
@@ -808,5 +812,5 @@ class AttitudeSchedule(BaseModel):
         for i in np.unique(segment):
             index = np.flatnonzero(segment == i)
             yield i, index, (
-                orbit_track if scalar else _index_orbit_track(orbit_track, index)
+                orbit_track if scalar else index_orbit_track(orbit_track, index)
             )

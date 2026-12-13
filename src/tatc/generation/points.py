@@ -13,7 +13,8 @@ import shapely
 from shapely.geometry import MultiPolygon, Polygon
 
 from ..constants import EARTH_MEAN_RADIUS
-from ..utils.geometry import _hash_geometries, get_planar_bounds
+from ..utils.geometry import get_planar_bounds
+from .._core.geometry import hash_geometries
 from ..utils.surface import compute_number_samples
 from ._grid import clip_to_mask, generate_indices_uniform_spacing
 
@@ -107,17 +108,10 @@ def generate_points_fibonacci_lattice(
         longitudes = np.mod(360 * index / phi, 360)
         longitudes = np.where(longitudes > 180, longitudes - 360, longitudes)
     if mask is not None:
-        if isinstance(mask, (Polygon, MultiPolygon)):
-            if not mask.is_valid:
-                raise ValueError("Mask is not a valid Polygon or MultiPolygon.")
-            total_bounds = mask.bounds
-        else:
-            total_bounds = [-180, -90, 180, 90]
-        # use the total_bounds to filter relevant points
-        min_longitude = total_bounds[0]
-        min_latitude = total_bounds[1]
-        max_longitude = 180 if total_bounds[2] == -180 else total_bounds[2]
-        max_latitude = total_bounds[3]
+        # use the bounds of the mask to filter relevant points
+        min_longitude, min_latitude, max_longitude, max_latitude = get_planar_bounds(
+            mask
+        )
         # shift longitudes to the interval [0, 360] for masks beyond 180
         if max_longitude > 180:
             longitudes = np.where(longitudes < 0, longitudes + 360, longitudes)
@@ -140,7 +134,7 @@ def generate_points_fibonacci_lattice(
     if mask is not None:
         gdf = clip_to_mask(gdf, mask)
     # identify each point by the hash of its geometry
-    gdf.insert(0, "point_id", _hash_geometries(gdf.geometry))
+    gdf.insert(0, "point_id", hash_geometries(gdf.geometry))
     # return the final geodataframe
     return gdf
 
@@ -291,7 +285,7 @@ def generate_points_uniform_angular_distance(
     if mask is not None:
         gdf = clip_to_mask(gdf, mask)
     # identify each point by the hash of its geometry
-    gdf.insert(0, "point_id", _hash_geometries(gdf.geometry))
+    gdf.insert(0, "point_id", hash_geometries(gdf.geometry))
     # return the final geodataframe
     return gdf
 
@@ -485,6 +479,6 @@ def generate_points_random(
         crs="EPSG:4326",
     )
     # identify each point by the hash of its geometry
-    gdf.insert(0, "point_id", _hash_geometries(gdf.geometry))
+    gdf.insert(0, "point_id", hash_geometries(gdf.geometry))
     # return the final geodataframe
     return gdf

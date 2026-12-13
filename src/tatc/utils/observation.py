@@ -11,7 +11,7 @@ import numpy.typing as npt
 
 from .. import constants
 from ._arrays import broadcast_floats
-from .ellipsoid import geodetic_to_rectangular
+from .._core.ellipsoid import geodetic_to_rectangular
 from .orbital import compute_ground_surface_velocity, semimajor_axis_to_mean_motion
 
 

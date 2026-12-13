@@ -209,7 +209,6 @@ def value_of_flexibility(
         ValueError: if the records lack the metric or a column, the sense is
             unknown, or the baseline has no records.
     """
-    # pylint: disable=too-many-arguments,too-many-locals
     if sense not in ("min", "max"):
         raise ValueError('sense must be "min" or "max"')
     pair_on, by = tuple(names(pair_on)), tuple(names(by))

@@ -22,16 +22,21 @@ from pydantic import (
     PrivateAttr,
     model_validator,
 )
-from pyproj import Geod
 from shapely.geometry import LineString
 from skyfield.constants import DAY_S
 from skyfield.positionlib import Geocentric
 from skyfield.timelib import Time
 
-from ...constants import EARTH_ECCENTRICITY, EARTH_EQUATORIAL_RADIUS
-from ...utils.ellipsoid import geodetic_to_rectangular, rectangular_to_geodetic
-from ...utils.projection import _earth_fixed_to_geocentric
-from ...utils.time import _to_time
+from ..._core.geometry import WGS84_GEOD
+from ..._core.ellipsoid import geodetic_to_rectangular, rectangular_to_geodetic
+from ...utils._rays import earth_fixed_to_geocentric
+from ..._core.time import to_time
+from ._paths import (
+    TIME_TOLERANCE,
+    get_radius_of_curvature,
+    sample_geodesics,
+    split_at_gaps,
+)
 
 _REQUIRED_COLUMNS = ("time", "latitude", "longitude", "altitude")
 _MOTION_COLUMNS = ("track", "ground_speed")
@@ -40,12 +45,6 @@ _ATTITUDE_COLUMNS = ("heading", "roll", "pitch")
 # speed (meters per second) below which the direction of motion is taken from
 # the track rather than from the interpolated velocity (as when stationary)
 _MIN_DIRECTION_SPEED = 1e-3
-
-# tolerance (seconds) of the times at the ends of the parts of a trajectory,
-# which absorbs their rounding
-_TIME_TOLERANCE = 1e-6
-
-_GEOD = Geod(ellps="WGS84")
 
 Finite = Annotated[float, Field(allow_inf_nan=False)]
 Latitude = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)]
@@ -129,112 +128,6 @@ def _interpolate_hermite(
             d00 * (p[:, i] - p[:, i + 1]) / dt + d10 * v[:, i] + d11 * v[:, i + 1]
         )
     return result, rate
-
-
-def _get_radius_of_curvature(
-    latitude: npt.NDArray, azimuth: npt.NDArray
-) -> npt.NDArray:
-    """
-    Gets the radius of curvature (meters) of the WGS 84 ellipsoid in an
-    azimuth at a latitude (by Euler's theorem, from its meridian and prime
-    vertical radii of curvature), by which a horizontal distance at an
-    altitude scales to the distance over the ellipsoid below.
-
-    Args:
-        latitude (numpy.typing.NDArray): The geodetic latitudes (degrees).
-        azimuth (numpy.typing.NDArray): The azimuths (degrees clockwise from
-            north).
-
-    Returns:
-        numpy.typing.NDArray: the radii of curvature (meters)
-    """
-    lat, azi = np.radians(latitude), np.radians(azimuth)
-    e2 = EARTH_ECCENTRICITY**2
-    w = 1 - e2 * np.sin(lat) ** 2
-    meridian = EARTH_EQUATORIAL_RADIUS * (1 - e2) / w**1.5
-    prime = EARTH_EQUATORIAL_RADIUS / np.sqrt(w)
-    return 1 / (np.cos(azi) ** 2 / meridian + np.sin(azi) ** 2 / prime)
-
-
-def _split_at_gaps(seconds: npt.ArrayLike, max_gap: timedelta | None) -> list:
-    """
-    Splits states (in increasing order of time) into the parts between gaps
-    longer than a maximum gap, as those of a trajectory (see
-    `Trajectory.max_gap`).
-
-    Args:
-        seconds (numpy.typing.ArrayLike): The time (seconds) of each state.
-        max_gap (datetime.timedelta | None): The longest time between
-            consecutive states of a part, or `None` for no gaps.
-
-    Returns:
-        list[numpy.typing.NDArray]: the indices of the states of each part
-    """
-    seconds = np.asarray(seconds, dtype=float)
-    index = np.arange(len(seconds))
-    if max_gap is None:
-        return [index]
-    return np.split(
-        index, np.flatnonzero(np.diff(seconds) > max_gap.total_seconds()) + 1
-    )
-
-
-def _sample_geodesics(
-    longitude: npt.ArrayLike, latitude: npt.ArrayLike, distance: npt.ArrayLike
-) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray]:
-    """
-    Samples a path through vertices (longitudes and latitudes) at distances
-    along it, following the geodesics (on the WGS 84 ellipsoid) between
-    consecutive distinct vertices: at each distance, the position and the
-    direction of the path (its track). A distance beyond either end extends
-    the first or last geodesic.
-
-    Args:
-        longitude (numpy.typing.ArrayLike): The longitudes (degrees) of the
-            vertices.
-        latitude (numpy.typing.ArrayLike): The latitudes (degrees) of the
-            vertices.
-        distance (numpy.typing.ArrayLike): The distances (meters) along the
-            path.
-
-    Returns:
-        tuple[numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray]:
-            the longitudes, latitudes, and tracks (degrees clockwise from
-            north) at the distances, and the cumulative length (meters) of
-            the path at each distinct vertex (from zero); for a path without
-            length, its first vertex and a track of zero
-    """
-    longitude = np.asarray(longitude, dtype=float)
-    latitude = np.asarray(latitude, dtype=float)
-    distance = np.asarray(distance, dtype=float)
-    azimuth, _, length = _GEOD.inv(
-        longitude[:-1], latitude[:-1], longitude[1:], latitude[1:]
-    )
-    keep = np.asarray(length) > 0
-    if not np.any(keep):
-        return (
-            np.full(distance.shape, longitude[0]),
-            np.full(distance.shape, latitude[0]),
-            np.zeros(distance.shape),
-            np.zeros(1),
-        )
-    azimuth, length = np.asarray(azimuth)[keep], np.asarray(length)[keep]
-    cumulative = np.concatenate([[0.0], np.cumsum(length)])
-    leg = np.clip(
-        np.searchsorted(cumulative, distance, side="right") - 1, 0, len(length) - 1
-    )
-    sample_longitude, sample_latitude, back_azimuth = _GEOD.fwd(
-        longitude[:-1][keep][leg],
-        latitude[:-1][keep][leg],
-        azimuth[leg],
-        distance - cumulative[leg],
-    )
-    return (
-        np.asarray(sample_longitude, dtype=float),
-        np.asarray(sample_latitude, dtype=float),
-        np.mod(np.asarray(back_azimuth) + 180, 360),
-        cumulative,
-    )
 
 
 class Trajectory(BaseModel):
@@ -448,24 +341,24 @@ class Trajectory(BaseModel):
         if len(points) < 2:
             raise ValueError("waypoints must include at least two distinct points")
         longitude, latitude = points[:, 0], points[:, 1]
-        azimuth, _, length = _GEOD.inv(
+        azimuth, _, length = WGS84_GEOD.inv(
             longitude[:-1], latitude[:-1], longitude[1:], latitude[1:]
         )
         # the time to fly each leg at the ground speed at its altitude: the
         # distance over the ellipsoid below scales with its radius of
         # curvature in the leg's azimuth
-        radius = _get_radius_of_curvature(latitude[:-1], azimuth)
+        radius = get_radius_of_curvature(latitude[:-1], azimuth)
         mean_altitude = (altitudes[:-1] + altitudes[1:]) / 2
         leg_seconds = length * (radius + mean_altitude) / radius / speed
         leg_start = np.concatenate([[0], np.cumsum(leg_seconds)])
         seconds = np.arange(0, leg_start[-1], time_step.total_seconds())
-        if leg_start[-1] - seconds[-1] > _TIME_TOLERANCE:
+        if leg_start[-1] - seconds[-1] > TIME_TOLERANCE:
             seconds = np.append(seconds, leg_start[-1])
         leg = np.clip(
             np.searchsorted(leg_start, seconds, side="right") - 1, 0, len(length) - 1
         )
         fraction = np.clip((seconds - leg_start[leg]) / leg_seconds[leg], 0, 1)
-        state_longitude, state_latitude, track, _ = _sample_geodesics(
+        state_longitude, state_latitude, track, _ = sample_geodesics(
             longitude,
             latitude,
             np.concatenate([[0], np.cumsum(length)])[leg] + fraction * length[leg],
@@ -500,7 +393,7 @@ class Trajectory(BaseModel):
         Returns:
             list[numpy.typing.NDArray]: the indices of each part
         """
-        return _split_at_gaps(
+        return split_at_gaps(
             [(time - self.time[0]).total_seconds() for time in self.time],
             self.max_gap,
         )
@@ -521,7 +414,7 @@ class Trajectory(BaseModel):
             numpy.typing.NDArray: Array of indicators (with the shape of the
                 times): `True` if the trajectory contains the time.
         """
-        t = times if isinstance(times, Time) else _to_time(times)
+        t = times if isinstance(times, Time) else to_time(times)
         seconds = self._get_seconds(t)
         states = self._get_states()
         first, last = states["part_first"], states["part_last"]
@@ -538,7 +431,7 @@ class Trajectory(BaseModel):
         (within a small tolerance that absorbs the rounding of times).
         """
         if self._states is None:
-            t = _to_time(self.time)
+            t = to_time(self.time)
             seconds = np.atleast_1d(
                 (t.whole - t.whole[0]) * DAY_S
                 + (t.tt_fraction - t.tt_fraction[0]) * DAY_S
@@ -548,7 +441,13 @@ class Trajectory(BaseModel):
             position = geodetic_to_rectangular(longitude, latitude, self.altitude)
             east, north = _get_local_axes(longitude, latitude)
             parts = self._get_parts()
-            if self.track is None or self.ground_speed is None:
+            track = None if self.track is None else np.radians(self.track)
+            speed = (
+                None
+                if self.ground_speed is None
+                else np.asarray(self.ground_speed, dtype=float)
+            )
+            if track is None or speed is None:
                 # the horizontal velocity, by finite differences of the
                 # positions within each part of the trajectory
                 velocity = np.zeros_like(position)
@@ -558,16 +457,10 @@ class Trajectory(BaseModel):
                     )
                 v_east = np.sum(velocity * east, axis=0)
                 v_north = np.sum(velocity * north, axis=0)
-            track = (
-                np.arctan2(v_east, v_north)
-                if self.track is None
-                else np.radians(self.track)
-            )
-            speed = (
-                np.hypot(v_east, v_north)
-                if self.ground_speed is None
-                else np.asarray(self.ground_speed, dtype=float)
-            )
+                if track is None:
+                    track = np.arctan2(v_east, v_north)
+                if speed is None:
+                    speed = np.hypot(v_east, v_north)
             direction = np.sin(track) * east + np.cos(track) * north
             # the heading relative to the track, continuous in time
             crab = (
@@ -588,10 +481,8 @@ class Trajectory(BaseModel):
                 # the first time (TT), from which seconds are counted
                 "start": np.array([t.whole[0], t.tt_fraction[0]]),
                 "seconds": seconds,
-                "part_first": np.array([seconds[p[0]] for p in parts])
-                - _TIME_TOLERANCE,
-                "part_last": np.array([seconds[p[-1]] for p in parts])
-                + _TIME_TOLERANCE,
+                "part_first": np.array([seconds[p[0]] for p in parts]) - TIME_TOLERANCE,
+                "part_last": np.array([seconds[p[-1]] for p in parts]) + TIME_TOLERANCE,
                 "position": position,
                 "velocity": direction * speed,
                 "direction": direction,
@@ -683,4 +574,4 @@ class Trajectory(BaseModel):
             )
         if np.ndim(t.tt) == 0:
             position, velocity = position[:, 0], velocity[:, 0]
-        return _earth_fixed_to_geocentric(position, velocity, t)
+        return earth_fixed_to_geocentric(position, velocity, t)

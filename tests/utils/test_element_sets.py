@@ -10,7 +10,7 @@ import unittest
 
 from tatc.schemas import GeneralPerturbationsOrbit
 from tatc.utils import read_element_sets
-from tatc.utils.element_sets import _parse_catalog_number
+from tatc.utils._element_sets import parse_catalog_number
 
 FM1_LATE = [
     "1 44349U 19036L   26133.63952034  .00001774  00000+0  12691-3 0  9990",
@@ -83,16 +83,18 @@ class TestReadElementSets(unittest.TestCase):
             read_element_sets(self._write("bad.tle", [FM1_LATE[0], FM2[1]]))
         with self.assertRaisesRegex(ValueError, "second line"):
             read_element_sets(self._write("cut.tle", [FM1_LATE[0]]))
+        with self.assertRaisesRegex(ValueError, "stray.tle, line 3: .* no first line"):
+            read_element_sets(self._write("stray.tle", [*FM1_LATE, FM2[1]]))
 
     def test_alpha5_catalog_numbers(self):
         """
         Test that catalog numbers from 100000 are read in the Alpha-5 format.
         """
-        self.assertEqual(_parse_catalog_number("44349"), 44349)
-        self.assertEqual(_parse_catalog_number(" 1234"), 1234)
-        self.assertEqual(_parse_catalog_number("A0001"), 100001)
-        self.assertEqual(_parse_catalog_number("J0000"), 180000)
-        self.assertEqual(_parse_catalog_number("Z9999"), 339999)
+        self.assertEqual(parse_catalog_number("44349"), 44349)
+        self.assertEqual(parse_catalog_number(" 1234"), 1234)
+        self.assertEqual(parse_catalog_number("A0001"), 100001)
+        self.assertEqual(parse_catalog_number("J0000"), 180000)
+        self.assertEqual(parse_catalog_number("Z9999"), 339999)
 
 
 if __name__ == "__main__":

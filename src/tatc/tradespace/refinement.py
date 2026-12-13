@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from .alerts import _warn
+from .._core.warnings import warn as _warn
 from .criteria import Criteria, Objectives, _as_criteria, _tolerances
 from .space import Design, _designs
 from .study import Study

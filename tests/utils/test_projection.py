@@ -26,15 +26,17 @@ from tatc.utils.orbital import compute_ground_surface_velocity
 from tatc.utils.projection import (
     NadirReference,
     VelocityFrame,
+    compute_cone_and_azimuth,
+    compute_view_angles,
+    compute_view_tangents,
+)
+from tatc.utils.footprints import (
     buffer_footprint,
     buffer_target,
     compute_footprint,
-    compute_cone_and_azimuth,
     compute_limb,
     compute_projected_ray_position,
     compute_static_track,
-    compute_view_angles,
-    compute_view_tangents,
 )
 
 

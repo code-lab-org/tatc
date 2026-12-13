@@ -16,16 +16,15 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from .check import (
-    _PLATFORM_COLUMNS,
-    _PLATFORM_KINDS,
-    _aggregate_names,
-    _get_empty_observation_frame,
-    _get_instruments,
-    _get_platform_columns,
-    _get_platform_kinds,
-    _get_platforms,
+from ._frames import (
+    aggregate_names,
+    get_empty_observation_frame,
+    get_instruments,
+    get_platform_columns,
+    get_platform_kinds,
+    get_platforms,
 )
+from ._platforms import PLATFORM_COLUMNS, PLATFORM_KINDS
 from .coverage_metrics import _get_naive_utc, _get_target_keys, _group_overlapping
 
 
@@ -168,9 +167,9 @@ def find_coincident_observations(
     if min_platforms < 2:
         raise ValueError(f"min_platforms must be at least 2, not {min_platforms}")
     half_difference = _check_max_time_difference(max_time_difference) / 2
-    platform_columns = _get_platform_columns(observations)
+    platform_columns = get_platform_columns(observations)
     if observations.empty:
-        return _get_empty_observation_frame(platform_columns)
+        return get_empty_observation_frame(platform_columns)
     if not (observations.geom_type == "Point").all():
         raise ValueError(
             "observations must be of points (see find_coincident_ground_track "
@@ -179,7 +178,7 @@ def find_coincident_observations(
     gdf = observations.reset_index(drop=True)
     # targets (in sorted order of their keys) and platforms of the observations
     target, _ = pd.MultiIndex.from_arrays(_get_target_keys(gdf)).factorize(sort=True)
-    platform, _ = pd.factorize(_get_platforms(gdf))
+    platform, _ = pd.factorize(get_platforms(gdf))
     # observation times: each period, or each epoch if instantaneous
     observed_start = gdf["epoch"] if instantaneous else gdf["start"]
     observed_end = gdf["epoch"] if instantaneous else gdf["end"]
@@ -189,7 +188,7 @@ def find_coincident_observations(
         target, platform, start, end, min_platforms
     )
     if len(period_target) == 0:
-        return _get_empty_observation_frame(platform_columns)
+        return get_empty_observation_frame(platform_columns)
     # each observation overlapping a period contributes to it, in order of
     # its start time
     candidates = pd.DataFrame(
@@ -198,7 +197,7 @@ def find_coincident_observations(
             "widened_start": start,
             "widened_end": end,
             "start": _get_naive_utc(observed_start),
-            "rank": pd.Index(_PLATFORM_COLUMNS).get_indexer(_get_platform_kinds(gdf)),
+            "rank": pd.Index(PLATFORM_COLUMNS).get_indexer(get_platform_kinds(gdf)),
             "platform": platform,
             **{column: gdf[column].to_numpy() for column in platform_columns},
             "instrument": gdf["instrument"].to_numpy(),
@@ -227,7 +226,7 @@ def find_coincident_observations(
     )
     contributors = pd.DataFrame(
         {
-            column: _aggregate_names(contributors, column)
+            column: aggregate_names(contributors, column)
             for column in [*platform_columns, "instrument"]
         }
     )
@@ -288,7 +287,7 @@ def _keep_nearest_copies(
     """
     Selects, of the overlapping pairs of a footprint of a platform (`other`)
     and a timed footprint of a fixed platform (`copy`, see
-    `_PlatformKind.fixed`), the copy of each instrument nearest in time to
+    `PlatformKind.fixed`), the copy of each instrument nearest in time to
     the other footprint: a fixed platform's footprint is the same at every
     time, so its copies at other times would pair with the other footprint
     again (see `find_coincident_ground_track`). A valid copy (see
@@ -335,7 +334,7 @@ def _query_fixed_pairs(
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Finds the candidate pairs of the footprints of a platform (`others`) and
-    of a fixed platform (`copies`, see `_PlatformKind.fixed`): those whose
+    of a fixed platform (`copies`, see `PlatformKind.fixed`): those whose
     bounds overlap at times within the maximum time difference (or static),
     as for other platforms (see `find_coincident_ground_track`), but of the
     timed copies of the fixed platform's footprint only the nearest in time
@@ -434,7 +433,7 @@ def _get_copy_side(
     Gets the platform whose timed footprints are the copies paired with the
     footprints of the other (see `_keep_nearest_copies`): the fixed one or,
     if both are fixed, the later in the order of kinds (of `between`, or
-    else of `_PLATFORM_COLUMNS`) and then of names, whatever the order of
+    else of `PLATFORM_COLUMNS`) and then of names, whatever the order of
     the rows.
 
     Args:
@@ -469,9 +468,9 @@ def _check_between(between: tuple[str, str] | None) -> tuple[str, str] | None:
     if isinstance(between, str) or len(between) != 2:
         raise ValueError(f"between must be a pair of platform columns, not {between!r}")
     for column in between:
-        if column not in _PLATFORM_COLUMNS:
+        if column not in PLATFORM_COLUMNS:
             raise ValueError(
-                f"between must name platform columns ({', '.join(_PLATFORM_COLUMNS)}), "
+                f"between must name platform columns ({', '.join(PLATFORM_COLUMNS)}), "
                 f"not {column!r}"
             )
     return (between[0], between[1])
@@ -562,10 +561,10 @@ def find_coincident_ground_track(
     track = track.sort_values("time", kind="stable", na_position="last")
     track = track.reset_index(drop=True)
     geometries = track.geometry.to_numpy()
-    kinds = _get_platform_kinds(track)
-    fixed = np.isin(kinds, [kind.column for kind in _PLATFORM_KINDS if kind.fixed])
-    instruments, _ = pd.factorize(pd.Series(_get_instruments(track)).astype(str))
-    platforms, names = pd.factorize(_get_platforms(track))
+    kinds = get_platform_kinds(track)
+    fixed = np.isin(kinds, [kind.column for kind in PLATFORM_KINDS if kind.fixed])
+    instruments, _ = pd.factorize(pd.Series(get_instruments(track)).astype(str))
+    platforms, names = pd.factorize(get_platforms(track))
     times = pd.DatetimeIndex(track["time"])
     valid = (
         track["valid_obs"].eq(True).to_numpy()
@@ -578,7 +577,7 @@ def find_coincident_ground_track(
     rows = np.split(order, np.cumsum(np.bincount(platforms, minlength=len(names)))[:-1])
     # the order of the kinds of platforms: that of `between`, or else of the
     # platform columns
-    ranks = pd.Index(list(dict.fromkeys(between or _PLATFORM_COLUMNS))).get_indexer(
+    ranks = pd.Index(list(dict.fromkeys(between or PLATFORM_COLUMNS))).get_indexer(
         [kinds[members[0]] if len(members) > 0 else None for members in rows]
     )
     trees: dict[int, shapely.STRtree] = {}

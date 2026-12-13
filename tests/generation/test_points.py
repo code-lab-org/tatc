@@ -11,7 +11,7 @@ import pyproj
 from shapely.geometry import Polygon, box
 
 from tatc import constants, utils
-from tatc.utils.projection import _transform
+from tatc.utils.footprints import _transform
 from tatc.generation import (
     generate_points_fibonacci_lattice,
     generate_points_random,

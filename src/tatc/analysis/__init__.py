@@ -2,16 +2,17 @@
 Defines analysis functions.
 """
 
-from .airborne_track import (
-    collect_airborne_ground_track,
-    compute_airborne_ground_track,
-)
+from typing import Any
+
+from .._core.moved import MOVED as _MOVED
+from .._core.moved import get_moved_module as _get_moved_module
+from .airborne_track import collect_airborne_ground_track, compute_airborne_ground_track
 from .architecture import (
     ArchitectureEvaluation,
     collect_platform_observations,
     evaluate_architecture,
 )
-from .broadband import (
+from .communications.broadband import (
     AttenuationTable,
     CoverageSelection,
     compute_earth_fixed_positions,
@@ -25,23 +26,20 @@ from .broadband import (
     sample_exceedances,
     select_covering_sites,
 )
-from .capacity import (
+from .communications.capacity import (
     SatelliteCapacity,
     compute_beam_gain,
     compute_coverage_solid_angle,
     compute_satellite_capacity,
 )
-from .coincidence import (
-    find_coincident_ground_track,
-    find_coincident_observations,
-)
+from .coincidence import find_coincident_ground_track, find_coincident_observations
 from .coverage_metrics import (
     aggregate_observations,
     count_observations,
     grid_observations,
     reduce_observations,
 )
-from .data_flow import (
+from .communications.data_flow import (
     DataFlowResult,
     analyze_data_flow,
     compute_data_flow,
@@ -62,7 +60,8 @@ from .ground_track import (
     collect_ground_track,
     compute_ground_track,
 )
-from .latency_sampling import (
+from .communications.latency_sampling import (
+    collect_contact_gaps,
     collect_downlinks,
     collect_relay_contacts,
     compute_latencies,
@@ -70,7 +69,7 @@ from .latency_sampling import (
     reduce_latencies,
     summarize_contacts,
 )
-from .link_sampling import (
+from .communications.link_sampling import (
     compute_link_rates,
     get_generation_rate,
     sample_link_geometry,
@@ -84,39 +83,25 @@ from .observation_quality import (
     compute_observation_quality,
     simulate_observation_errors,
 )
-from .orbit_track import (
-    OrbitCoordinate,
-    OrbitOutput,
-    collect_orbit_track,
-)
+from .orbit_track import OrbitCoordinate, OrbitOutput, collect_orbit_track
 from .point_sampling import (
     collect_multi_observations,
     collect_observations,
     compute_access_periods,
 )
-from .radar_track import (
-    collect_radar_track,
-    compute_radar_track,
-)
+from .radar_track import collect_radar_track, compute_radar_track
 from .region_sampling import (
     collect_multi_region_observations,
     collect_region_observations,
     compute_region_access_periods,
 )
-from .ro_sampling import (
-    collect_occultations,
-    collect_ro_observations,
-)
+from .ro_sampling import collect_occultations, collect_ro_observations
 from .sample_sizes import compute_sample_sizes
 from .sounding_targets import collect_sounding_observations
-from .space_sampling import (
-    collect_space_observations,
-)
-from .commanding import compute_command_times
-from .response import (
-    compute_event_responses,
-    compute_response_statistics,
-)
+from .space_sampling import collect_space_observations
+from .communications.commanding import compute_command_times
+from .communications.contact_scheduling import schedule_contacts
+from .response import compute_event_responses, compute_response_statistics
 from .tasking import TaskingPlan, collect_imaging_opportunities, schedule_tasks
 from .sufficiency import (
     compare_sampled_means,
@@ -217,9 +202,18 @@ __all__ = [
     "grid_observations",
     "reduce_latencies",
     "summarize_contacts",
+    "schedule_contacts",
+    "collect_contact_gaps",
     "reduce_observations",
     "sample_field",
     "sample_profiles",
     "sampling_error_variance",
     "simulate_observation_errors",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    # the former modules of communications (deprecated)
+    if f"{__name__}.{name}" in _MOVED:
+        return _get_moved_module(__name__, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

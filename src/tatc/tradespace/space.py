@@ -3,9 +3,10 @@ Design spaces: declarative trees of design variables from which designs
 (architectures) are enumerated or sampled for trade studies.
 
 A design space is a tree of nodes. Its leaves are design variables
-(`Real`, `Integer`, `Categorical`), fixed values, values derived from other
-values (`Derived`), and uncertain (nuisance) parameters (`Uncertain`), which
-are drawn for each replicate of a design rather than searched. Its branches
+(`Real`, `Integer`, `Categorical`, and `Subset`, of sets of options), fixed
+values, values derived from other values (`Derived`), and uncertain
+(nuisance) parameters (`Uncertain`), which are drawn for each replicate of a
+design rather than searched. Its branches
 group nodes (`DesignSpace`), choose one of several alternatives (`Choice`),
 or repeat a node a variable number of times (`Repeat`), which makes the
 space hierarchical: for example, a constellation of a variable number of
@@ -32,14 +33,7 @@ import numpy as np
 import pandas as pd
 
 from .hashing import canonical, digest
-from .nodes import (
-    Choice,
-    Fixed,
-    Group,
-    Infeasible,
-    Uncertain,
-    _as_node,
-)
+from .nodes import Choice, Fixed, Group, Infeasible, Uncertain, _as_node
 from .values import Scope, Values, generic_path, missing_value
 from .walks import (
     _ABSENT,
@@ -112,7 +106,6 @@ class Design:
         replicate: int | None = None,
         scenario: str | None = None,
     ):
-        # pylint: disable=too-many-arguments,too-many-positional-arguments
         self.space, self.replicate = space, replicate
         self.decisions = decisions
         """dict: The decisions of the design, as the design space declares
@@ -302,7 +295,6 @@ class Design:
                 `overrides` one that is not of a fixed value or an uncertain
                 parameter.
         """
-        # pylint: disable=too-many-arguments
         _check_seed(seed)
         replicate = _check_replicate(replicate)
         shift = _check_shift(shift)

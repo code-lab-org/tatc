@@ -168,13 +168,14 @@ class TestAnimation(unittest.TestCase):
     def test_times_of_functions_and_titles(self):
         naive = [time.replace(tzinfo=None) for time in self.times]
         given = []
-        animation = animate_results(
-            self.results,
-            naive,
-            draw=lambda axes, time: given.append(time),
-            map_options={"coastlines": False},
-        )
-        _draw(animation, 2)
+        with self.assertWarnsRegex(DeprecationWarning, "naive datetime"):
+            animation = animate_results(
+                self.results,
+                naive,
+                draw=lambda axes, time: given.append(time),
+                map_options={"coastlines": False},
+            )
+            _draw(animation, 2)
         # the frame (after the first, of the first draw in matplotlib 3.10)
         self.assertEqual(given[-1], naive[2])
         self.assertEqual(

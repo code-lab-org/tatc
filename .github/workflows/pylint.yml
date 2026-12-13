@@ -24,4 +24,4 @@ jobs:
         pip install -e ".[dev,preprocess]"
 
     - name: Run pylint
-      run: pylint --rcfile=.pylintrc --fail-under=9.0 src/tatc
+      run: pylint --rcfile=.pylintrc --fail-under=9.7 src/tatc

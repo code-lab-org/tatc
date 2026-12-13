@@ -159,6 +159,8 @@ Utility Functions
 
 .. autofunction:: tatc.utils.compute_decay_rates
 
+.. autofunction:: tatc.utils.compute_drag_acceleration
+
 .. autofunction:: tatc.utils.compute_drag_delta_v
 
 .. autodata:: tatc.utils.decay.DEFAULT_DRAG_COEFFICIENT
@@ -208,8 +210,6 @@ Utility Functions
 .. autofunction:: tatc.utils.compute_shannon_rate
 
 .. autofunction:: tatc.utils.get_band
-
-.. autofunction:: tatc.utils.get_link_modes
 
 .. autofunction:: tatc.utils.get_eirp
 

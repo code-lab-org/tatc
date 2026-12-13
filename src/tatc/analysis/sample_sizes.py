@@ -26,15 +26,15 @@ from ..schemas import (
 )
 from ..utils.projection import VelocityFrame, compute_view_angles
 from ._tracks import _get_viewing_geometry
-from .check import (
-    _check_platform_lookup,
-    _get_instruments,
-    _get_observation_times,
-    _get_platform_columns,
-    _get_platform_kind,
-    _get_platform_lookup,
-    _get_platforms,
+from ._frames import (
+    check_platform_lookup,
+    get_instruments,
+    get_platform_columns,
+    get_platform_lookup,
+    get_platforms,
 )
+from .._core.results import get_observation_times
+from ._platforms import get_platform_kind
 from .footprints import _get_footprint_elevations
 
 _COLUMNS = [
@@ -70,7 +70,7 @@ def _get_sized_instrument(
     Returns:
         AllInstruments | None: the instrument, bound to the platform's attitude
     """
-    kind = _get_platform_kind(platform)
+    kind = get_platform_kind(platform)
     if kind is None or not kind.instrumented:
         return None
     sized = instrument.get(name) if isinstance(instrument, Mapping) else instrument
@@ -97,7 +97,7 @@ def _name_receivers(observations: pd.DataFrame) -> pd.DataFrame:
     satellite of their receiver in a `receiver` column (see
     `collect_occultations`), as a satellite.
     """
-    if "receiver" in observations.columns and not _get_platform_columns(observations):
+    if "receiver" in observations.columns and not get_platform_columns(observations):
         return observations.assign(satellite=observations["receiver"])
     return observations
 
@@ -178,13 +178,13 @@ def compute_sample_sizes(
         geopandas.GeoDataFrame: the observations, with the sample sizes,
             spacings, azimuths, slant ranges, and scan angles.
     """
-    lookup = _get_platform_lookup(platforms)
+    lookup = get_platform_lookup(platforms)
     result = observations.copy()
     for column in _COLUMNS:
         result[column] = np.nan
     if len(observations) == 0:
         return result
-    times = _get_observation_times(observations).to_numpy()
+    times = get_observation_times(observations).to_numpy()
     # the targets: observed points, or the centroids of observed regions
     geometry = observations.geometry.to_numpy()
     is_point = shapely.get_type_id(geometry) == shapely.GeometryType.POINT
@@ -211,9 +211,9 @@ def compute_sample_sizes(
             longitude[is_position] = shapely.get_x(chosen)
             latitude[is_position] = shapely.get_y(chosen)
             elevation[is_position] = np.nan_to_num(shapely.get_z(chosen))
-    keys = _get_platforms(_name_receivers(observations))
-    _check_platform_lookup(lookup, keys)
-    names = _get_instruments(observations)
+    keys = get_platforms(_name_receivers(observations))
+    check_platform_lookup(lookup, keys)
+    names = get_instruments(observations)
     position = np.arange(len(observations))
     columns = {column: result.columns.get_loc(column) for column in _COLUMNS}
     for (key, name), index in (

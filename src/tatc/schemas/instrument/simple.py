@@ -24,11 +24,8 @@ from ...utils.observation import (
     compute_min_elevation_angle,
     field_of_regard_to_swath_width,
 )
-from ...utils.projection import (
-    NadirReference,
-    compute_footprint,
-    compute_projected_ray_position,
-)
+from ...utils.projection import NadirReference
+from ...utils.footprints import compute_footprint, compute_projected_ray_position
 from ..resources import InstrumentPerformance, InstrumentResources
 
 

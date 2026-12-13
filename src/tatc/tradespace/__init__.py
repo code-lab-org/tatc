@@ -13,8 +13,11 @@ designs of spaces too large to enumerate (`screen`, `optimize_optuna`,
 
 This package exports the functions and classes of trade studies, and the
 outcomes of their steps (such as `Refinement`), for type hints. The parts
-from which they are made (such as the layouts of constellations, the
-simulation of missions, and fingerprints) are in its modules.
+from which they are made are in its modules: the general modules of trade
+studies (such as fingerprints), and, in the subpackage `missions`, those of
+constellations and their missions (such as the layouts of constellations and
+the simulation of missions). The former paths of the modules of missions
+(such as `tatc.tradespace.cost`) are deprecated.
 
 The distributions of lives `Exponential`, `Weibull`, `Bathtub`, and
 `Piecewise` are renamed `ExponentialLifetime`, `WeibullLifetime`,
@@ -25,12 +28,21 @@ The distributions of lives `Exponential`, `Weibull`, `Bathtub`, and
 
 from typing import Any
 
+from .._core.moved import MOVED as _MOVED
+from .._core.moved import get_moved_module as _get_moved_module
 from .attribution import Attribution, attribute_variance
-from .cache import SatelliteCache
-from .cashflows import CashFlows, Economics, Payment, Periods, Revenue, integrate
+from .missions.cache import SatelliteCache
+from .missions.cashflows import (
+    CashFlows,
+    Economics,
+    Payment,
+    Periods,
+    Revenue,
+    integrate,
+)
 from .comparison import exceedance, target_curves, value_of_flexibility
 from .confirmation import Confirmation, confirm
-from .constellations import (
+from .missions.constellations import (
     build_constellation,
     count_planes,
     count_satellites,
@@ -41,19 +53,21 @@ from .constellations import (
     sso_planes_space,
     walker_space,
 )
-from .cost import (
+from .missions.cost import (
     Component,
     CostModel,
     GroundCost,
+    GroundServicePrices,
     LaunchCost,
     OperationsCost,
     SatelliteCost,
     Triangular,
     lease_rate,
+    price_ground_services,
     risk_space,
 )
 from .criteria import Across, Criteria, Requirement
-from .deployment import DeploymentSchedule, Stage
+from .missions.deployment import DeploymentSchedule, Stage
 from .games import (
     Game,
     GameStatistic,
@@ -62,7 +76,7 @@ from .games import (
     risk_dominance,
     strategic_outcomes,
 )
-from .failures import (
+from .missions.failures import (
     BathtubLifetime,
     ExponentialLifetime,
     FailureModel,
@@ -72,7 +86,7 @@ from .failures import (
     _renamed,
     policy_space,
 )
-from .staging import (
+from .missions.staging import (
     PassageDiscounts,
     StagedPath,
     ThresholdStaging,
@@ -89,10 +103,12 @@ from .nodes import (
     Integer,
     Real,
     Repeat,
+    Subset,
     Uncertain,
 )
-from .observations import ObservationStudy, Observations, Targets
+from .missions.observations import ObservationStudy, Observations, Targets
 from .optimization import Search, optimize_optuna, optimize_pymoo
+from .operators import make_pymoo_operators
 from .processes import (
     GeometricBrownianMotion,
     LogisticGrowth,
@@ -102,8 +118,8 @@ from .processes import (
     Threshold,
 )
 from .pareto import hypervolume, hypervolume_progress, pareto_front, pareto_ranks
-from .histories import summarize_scenarios
-from .plans import Failures, MissionPlan
+from .missions.histories import summarize_scenarios
+from .missions.plans import Failures, MissionPlan
 from .plotting import (
     COLORS,
     GRAY,
@@ -123,6 +139,7 @@ from .scenarios import robustness
 from .screening import Screening, screen
 from .sensitivity import main_effects, sensitivity
 from .space import Design, DesignSpace
+from .missions.stations import StationSelection, select_ground_stations
 from .statistics import (
     Maximum,
     Mean,
@@ -149,6 +166,7 @@ __all__ = [
     "Integer",
     "Real",
     "Repeat",
+    "Subset",
     "Uncertain",
     "build_constellation",
     "configure",
@@ -180,6 +198,7 @@ __all__ = [
     "Observations",
     "OperationsCost",
     "GroundCost",
+    "GroundServicePrices",
     "CostRelationship",
     "OrnsteinUhlenbeck",
     "Paths",
@@ -206,6 +225,9 @@ __all__ = [
     "optimal_path",
     "risk_space",
     "lease_rate",
+    "price_ground_services",
+    "StationSelection",
+    "select_ground_stations",
     "escalate",
     "threshold_stages",
     # criteria and summaries
@@ -250,6 +272,7 @@ __all__ = [
     "Search",
     "attribute_variance",
     "confirm",
+    "make_pymoo_operators",
     "optimize_optuna",
     "optimize_pymoo",
     "refine",
@@ -269,5 +292,8 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
+    # the former modules of missions (deprecated)
+    if f"{__name__}.{name}" in _MOVED:
+        return _get_moved_module(__name__, name)
     # the former names of the distributions of lives (deprecated)
     return _renamed(name, __name__)

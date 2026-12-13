@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from ..analysis.check import _get_observation_times
+from .._core.results import get_observation_times
 from ._common import (
     COLORS,
     _add_legend,
@@ -37,13 +37,7 @@ from ._common import (
     _unit_name,
     _values,
 )
-from .maps import (
-    _draw,
-    _handle,
-    _kind,
-    _project_frame,
-    create_map,
-)
+from .maps import _draw, _handle, _kind, _project_frame, create_map
 
 Statistic = Literal["mean", "harmonic mean", "median"]
 """The statistics that summarize the values of targets."""
@@ -395,7 +389,7 @@ def _local_hours(observations: pd.DataFrame, time_column: str | None) -> np.ndar
     Gets the local (mean solar) times of day (hours) of observations: the
     universal time plus the longitude (15 degrees per hour).
     """
-    times = _get_observation_times(observations, time_column)
+    times = get_observation_times(observations, time_column)
     longitudes, _ = _positions(observations)
     hours = (times.dt.hour + times.dt.minute / 60 + times.dt.second / 3600).to_numpy(
         dtype=float

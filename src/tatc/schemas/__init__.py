@@ -26,6 +26,7 @@ from .communication import (
     SpacecraftCommunications,
     StationCommunications,
     Transmitter,
+    get_link_modes,
 )
 from .instrument import (
     AllInstruments,
@@ -92,6 +93,7 @@ __all__ = [
     "SpacecraftCommunications",
     "StationCommunications",
     "Transmitter",
+    "get_link_modes",
     "ActiveWindow",
     "Aircraft",
     "AllInstruments",

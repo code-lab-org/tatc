@@ -8,43 +8,44 @@ phases and histories of their missions, their costs, and their cash flows
 (income and net present value) in the scenarios of uncertain processes
 in time. Studies use them
 through a `MissionPlan` and `Failures`; the rest are for analyses of their
-own.
+own. Their modules are in the subpackage `tatc.tradespace.missions` (their
+former paths, such as `tatc.tradespace.cost`, are deprecated).
 
 Constellations
 ==============
 
-.. automodule:: tatc.tradespace.constellations
+.. automodule:: tatc.tradespace.missions.constellations
    :no-members:
 
-.. autoclass:: tatc.tradespace.constellations.Layout
+.. autoclass:: tatc.tradespace.missions.constellations.Layout
    :members: planes, orbits, names, describe, satellites, build
 
-.. autoclass:: tatc.tradespace.constellations.Plane
+.. autoclass:: tatc.tradespace.missions.constellations.Plane
 
 .. autofunction:: tatc.tradespace.layout_of
 
-.. autoclass:: tatc.tradespace.constellations.WalkerLayout
+.. autoclass:: tatc.tradespace.missions.constellations.WalkerLayout
 
-.. autoclass:: tatc.tradespace.constellations.SSOPlanesLayout
+.. autoclass:: tatc.tradespace.missions.constellations.SSOPlanesLayout
 
-.. autoclass:: tatc.tradespace.constellations.PlanesLayout
+.. autoclass:: tatc.tradespace.missions.constellations.PlanesLayout
 
-.. autoclass:: tatc.tradespace.constellations.SOCLayout
+.. autoclass:: tatc.tradespace.missions.constellations.SOCLayout
 
-.. autoclass:: tatc.tradespace.constellations.MOGLayout
+.. autoclass:: tatc.tradespace.missions.constellations.MOGLayout
 
-.. autoclass:: tatc.tradespace.constellations.Layouts
+.. autoclass:: tatc.tradespace.missions.constellations.Layouts
 
-.. autofunction:: tatc.tradespace.constellations.plane_sizes
+.. autofunction:: tatc.tradespace.missions.constellations.plane_sizes
 
-.. autofunction:: tatc.tradespace.constellations.hours_to_time
+.. autofunction:: tatc.tradespace.missions.constellations.hours_to_time
 
-.. autofunction:: tatc.tradespace.constellations.remove_failures
+.. autofunction:: tatc.tradespace.missions.constellations.remove_failures
 
 Deployment
 ==========
 
-.. automodule:: tatc.tradespace.deployment
+.. automodule:: tatc.tradespace.missions.deployment
    :no-members:
 
 .. autoclass:: tatc.tradespace.DeploymentSchedule
@@ -52,21 +53,21 @@ Deployment
 
 .. autoclass:: tatc.tradespace.Stage
 
-.. autoclass:: tatc.tradespace.deployment.Deployment
+.. autoclass:: tatc.tradespace.missions.deployment.Deployment
    :members: simulate, simulate_many, planned, planned_scenarios, decisions, scenario_count, phases, begin, end, deployed, units, stages, policy, capability
 
-.. automodule:: tatc.tradespace.events
+.. automodule:: tatc.tradespace.missions.events
    :no-members:
 
-.. autoclass:: tatc.tradespace.events.PlannedPlane
+.. autoclass:: tatc.tradespace.missions.events.PlannedPlane
 
-.. autoclass:: tatc.tradespace.events.Launch
+.. autoclass:: tatc.tradespace.missions.events.Launch
 
-.. autofunction:: tatc.tradespace.events.count_launches
+.. autofunction:: tatc.tradespace.missions.events.count_launches
 
-.. autoclass:: tatc.tradespace.events.Production
+.. autoclass:: tatc.tradespace.missions.events.Production
 
-.. autoclass:: tatc.tradespace.mission.Decision
+.. autoclass:: tatc.tradespace.missions.mission.Decision
    :members: time, since_launch, stage, satellites_operating, history, stages_deployed, capability, scenario, value
 
 Uncertain Processes
@@ -100,7 +101,7 @@ Uncertain Processes
 Staged Deployment Paths
 =======================
 
-.. automodule:: tatc.tradespace.staging
+.. automodule:: tatc.tradespace.missions.staging
    :no-members:
 
 .. autofunction:: tatc.tradespace.expected_discounts
@@ -117,18 +118,18 @@ Staged Deployment Paths
 
 .. autofunction:: tatc.tradespace.threshold_stages
 
-.. autodata:: tatc.tradespace.staging.Rule
+.. autodata:: tatc.tradespace.missions.staging.Rule
 
 Failures
 ========
 
-.. automodule:: tatc.tradespace.failures
+.. automodule:: tatc.tradespace.missions.failures
    :no-members:
 
 .. autoclass:: tatc.tradespace.FailureModel
    :members: life_of
 
-.. autoclass:: tatc.tradespace.failures.Lifetime
+.. autoclass:: tatc.tradespace.missions.failures.Lifetime
    :members: survival, hazard, cumulative_hazard, sample, from_uniform, dimensions, stressed
 
 .. autoclass:: tatc.tradespace.ExponentialLifetime
@@ -145,57 +146,57 @@ Failures
 Missions
 ========
 
-.. automodule:: tatc.tradespace.mission
+.. automodule:: tatc.tradespace.missions.mission
    :no-members:
 
-.. autoclass:: tatc.tradespace.mission.MissionHistory
+.. autoclass:: tatc.tradespace.missions.mission.MissionHistory
    :members: phases, metrics, in_orbit, deployed, decided
 
-.. autoclass:: tatc.tradespace.mission.Phase
+.. autoclass:: tatc.tradespace.missions.mission.Phase
    :members: duration
 
-.. autoclass:: tatc.tradespace.mission.Failure
+.. autoclass:: tatc.tradespace.missions.mission.Failure
 
-.. autoclass:: tatc.tradespace.mission.Restoration
+.. autoclass:: tatc.tradespace.missions.mission.Restoration
 
-.. autoclass:: tatc.tradespace.mission.Move
+.. autoclass:: tatc.tradespace.missions.mission.Move
 
-.. autofunction:: tatc.tradespace.mission.evaluate_phases
+.. autofunction:: tatc.tradespace.missions.mission.evaluate_phases
 
-.. autofunction:: tatc.tradespace.mission.summarize_phases
+.. autofunction:: tatc.tradespace.missions.mission.summarize_phases
 
-.. autoclass:: tatc.tradespace.mission.PhaseCache
+.. autoclass:: tatc.tradespace.missions.mission.PhaseCache
    :members: clear
 
-.. autoclass:: tatc.tradespace.mission.Capability
+.. autoclass:: tatc.tradespace.missions.mission.Capability
    :members: evaluate, names
    :special-members: __call__
 
-.. automodule:: tatc.tradespace.histories
+.. automodule:: tatc.tradespace.missions.histories
    :no-members:
 
-.. autofunction:: tatc.tradespace.histories.evaluate_histories
+.. autofunction:: tatc.tradespace.missions.histories.evaluate_histories
 
-.. autofunction:: tatc.tradespace.histories.summarize_histories
+.. autofunction:: tatc.tradespace.missions.histories.summarize_histories
 
 .. autofunction:: tatc.tradespace.summarize_scenarios
 
-.. autofunction:: tatc.tradespace.histories.allocate_histories
+.. autofunction:: tatc.tradespace.missions.histories.allocate_histories
 
-.. automodule:: tatc.tradespace.expectations
+.. automodule:: tatc.tradespace.missions.expectations
    :no-members:
 
-.. autofunction:: tatc.tradespace.expectations.exact_expectations
+.. autofunction:: tatc.tradespace.missions.expectations.exact_expectations
 
-.. autoexception:: tatc.tradespace.expectations.ExactExpectationsError
+.. autoexception:: tatc.tradespace.missions.expectations.ExactExpectationsError
 
-.. autodata:: tatc.tradespace.expectations.MAX_SETS
+.. autodata:: tatc.tradespace.missions.expectations.MAX_SETS
    :annotation:
 
 Costs
 =====
 
-.. automodule:: tatc.tradespace.cost
+.. automodule:: tatc.tradespace.missions.cost
    :no-members:
 
 .. autoclass:: tatc.tradespace.CostModel
@@ -217,11 +218,26 @@ Costs
 .. autoclass:: tatc.tradespace.OperationsCost
 
 .. autoclass:: tatc.tradespace.GroundCost
+   :members: from_services
 
 .. autofunction:: tatc.tradespace.lease_rate
 
-.. autoclass:: tatc.tradespace.cost.CostEstimate
+.. autoclass:: tatc.tradespace.GroundServicePrices
+
+.. autofunction:: tatc.tradespace.price_ground_services
+
+.. autoclass:: tatc.tradespace.missions.cost.CostEstimate
    :members: total, present_value, annual, metrics
+
+Ground Station Selection
+------------------------
+
+.. automodule:: tatc.tradespace.missions.stations
+   :no-members:
+
+.. autofunction:: tatc.tradespace.select_ground_stations
+
+.. autoclass:: tatc.tradespace.StationSelection
 
 Cost-Estimating Relationships
 -----------------------------
@@ -237,7 +253,7 @@ Cost-Estimating Relationships
 Cash Flows
 ==========
 
-.. automodule:: tatc.tradespace.cashflows
+.. automodule:: tatc.tradespace.missions.cashflows
    :no-members:
 
 .. autoclass:: tatc.tradespace.Economics

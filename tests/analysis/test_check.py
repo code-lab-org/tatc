@@ -28,13 +28,12 @@ from tatc.analysis import (
 )
 from shapely.geometry import Polygon
 
-from tatc.analysis.check import (
-    _check_instrument_index,
-    _check_satellite,
-    _check_satellites,
-    _check_time_window,
-    _check_times,
+from tatc.analysis._inputs import (
+    check_instrument_index,
+    check_satellite,
+    check_satellites,
 )
+from tatc._core.time import check_time_window, check_times
 from tatc.schemas import (
     Aircraft,
     GroundStation,
@@ -65,29 +64,29 @@ class TestValidation(IssConstellationTestCase):
         Test that a satellite passes and a constellation raises a TypeError
         directing to its generate_members method.
         """
-        self.assertIs(_check_satellite(self.satellite), self.satellite)
+        self.assertIs(check_satellite(self.satellite), self.satellite)
         with self.assertRaisesRegex(TypeError, "generate_members"):
-            _check_satellite(self.constellation)
+            check_satellite(self.constellation)
         with self.assertRaises(TypeError):
-            _check_satellite(self.point)
+            check_satellite(self.point)
 
     def test_check_satellites(self):
         """
         Test that a satellite or list of satellites is returned as a list and
         that constellations (alone or as list members) raise a TypeError.
         """
-        self.assertEqual(_check_satellites(self.satellite), [self.satellite])
+        self.assertEqual(check_satellites(self.satellite), [self.satellite])
         members = self.constellation.generate_members()
-        self.assertEqual(_check_satellites(members), members)
-        self.assertEqual(_check_satellites(tuple(members)), members)
+        self.assertEqual(check_satellites(members), members)
+        self.assertEqual(check_satellites(tuple(members)), members)
         with self.assertRaisesRegex(TypeError, "generate_members"):
-            _check_satellites(self.constellation)
+            check_satellites(self.constellation)
         with self.assertRaisesRegex(TypeError, r"satellites\[1\]"):
-            _check_satellites([self.satellite, self.constellation])
+            check_satellites([self.satellite, self.constellation])
         with self.assertRaisesRegex(TypeError, "list of Satellites"):
-            _check_satellites(self.satellite, allow_single=False)
+            check_satellites(self.satellite, allow_single=False)
         with self.assertRaisesRegex(TypeError, "generate_members"):
-            _check_satellites(self.constellation, allow_single=False)
+            check_satellites(self.constellation, allow_single=False)
 
     def test_analysis_functions_reject_constellations(self):
         """
@@ -131,15 +130,15 @@ class TestValidation(IssConstellationTestCase):
         Test that a time window requires timezone-aware datetimes and an end
         no earlier than its start (an empty window is allowed).
         """
-        _check_time_window(self.start, self.end)
-        _check_time_window(self.start, self.start)
+        check_time_window(self.start, self.end)
+        check_time_window(self.start, self.start)
         naive = self.start.replace(tzinfo=None)
         with self.assertRaisesRegex(ValueError, "start must be a timezone-aware"):
-            _check_time_window(naive, self.end)
+            check_time_window(naive, self.end)
         with self.assertRaisesRegex(ValueError, "end must be a timezone-aware"):
-            _check_time_window(self.start, self.end.replace(tzinfo=None))
+            check_time_window(self.start, self.end.replace(tzinfo=None))
         with self.assertRaisesRegex(ValueError, "is before start"):
-            _check_time_window(self.end, self.start)
+            check_time_window(self.end, self.start)
 
     def test_analysis_functions_check_time_windows(self):
         """
@@ -177,16 +176,16 @@ class TestValidation(IssConstellationTestCase):
         Test that analysis times (one, several, or none) must be
         timezone-aware datetimes, naming the first that is not.
         """
-        _check_times(self.times)
-        _check_times(self.start)
-        _check_times(None)
-        _check_times(pd.DatetimeIndex(self.times))
+        check_times(self.times)
+        check_times(self.start)
+        check_times(None)
+        check_times(pd.DatetimeIndex(self.times))
         with self.assertRaisesRegex(
             ValueError, "time 2022-06-01T01:00:00 must be a timezone-aware"
         ):
-            _check_times([self.start, self.end.replace(tzinfo=None)])
+            check_times([self.start, self.end.replace(tzinfo=None)])
         with self.assertRaisesRegex(ValueError, "timezone-aware"):
-            _check_times(pd.Timestamp("2022-06-01"))
+            check_times(pd.Timestamp("2022-06-01"))
 
     def test_analysis_functions_check_times(self):
         """
@@ -243,14 +242,14 @@ class TestValidation(IssConstellationTestCase):
         Test that an instrument index out of range raises an IndexError
         naming the satellite (negative indices count from the end).
         """
-        self.assertEqual(_check_instrument_index(self.satellite, 0), 0)
-        self.assertEqual(_check_instrument_index(self.satellite, -1), -1)
+        self.assertEqual(check_instrument_index(self.satellite, 0), 0)
+        self.assertEqual(check_instrument_index(self.satellite, -1), -1)
         for index in (1, -2):
             with self.subTest(index=index):
                 with self.assertRaisesRegex(
                     IndexError, "'Test', which has 1 instrument$"
                 ):
-                    _check_instrument_index(self.satellite, index)
+                    check_instrument_index(self.satellite, index)
         calls = {
             "collect_observations": lambda: collect_observations(
                 self.point, self.satellite, self.start, self.end, instrument_index=1
@@ -286,7 +285,7 @@ class TestValidation(IssConstellationTestCase):
             compute_access_periods(self.point, low, self.start, self.end)
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            _check_satellites([self.satellite])
+            check_satellites([self.satellite])
 
     def test_warnings_refer_to_caller(self):
         """
@@ -338,7 +337,7 @@ class TestObservationTimes(IssConstellationTestCase):
         Test that each observation has the time of its first time column that
         gives one, or else the midpoint of its period.
         """
-        from tatc.analysis.check import _get_observation_times
+        from tatc._core.results import get_observation_times
 
         start = pd.Timestamp("2026-01-01", tz="UTC")
         hour = pd.Timedelta(hours=1)
@@ -350,8 +349,8 @@ class TestObservationTimes(IssConstellationTestCase):
                 "end": [start, start + hour, start + 4 * hour],
             }
         )
-        times = _get_observation_times(observations)
+        times = get_observation_times(observations)
         self.assertListEqual(list(times), [start, start + hour, start + 2 * hour])
         self.assertTrue(
-            _get_observation_times(observations, "time").iloc[[0, 2]].isna().all()
+            get_observation_times(observations, "time").iloc[[0, 2]].isna().all()
         )

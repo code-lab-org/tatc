@@ -18,14 +18,27 @@ from skyfield.api import Distance, wgs84
 from skyfield.positionlib import Geocentric
 from skyfield.timelib import Time
 
-from .._warnings import warn
+from .._core.warnings import warn
 from ..constants import timescale
 from ..schemas import OccultationReceiver, Satellite
-from ..utils.ellipsoid import _ellipsoidal_tangent_point, _itrs_rotation
+from .._core.ellipsoid import ellipsoidal_tangent_point, itrs_rotation
 from ..utils.orbital import compute_vnb_frame
-from ..utils.time import _index_orbit_track, _index_time, _to_time_from_offsets
-from .check import _check_satellites, _check_time_window, _get_sounder_indices
+from .._core.time import (
+    check_time_window,
+    index_orbit_track,
+    index_time,
+    to_time,
+    to_time_from_offsets,
+)
+from ._inputs import check_satellites, get_sounder_indices
 from .sampling import _interpolate_profile_point
+from ._frames import (
+    FLOAT,
+    OBJECT,
+    STRING,
+    TIME,
+    build_empty_frame,
+)
 
 
 def _tangent_point_geometry(
@@ -53,7 +66,7 @@ def _tangent_point_geometry(
     rx_p_m = np.array(rx_pv.position.m)
     tx_p_m = np.array(tx_pv.position.m)
     # tangent point position (m)
-    tp_p = _ellipsoidal_tangent_point(rx_p_m, rx_tx_p_m, rx_pv.t)
+    tp_p = ellipsoidal_tangent_point(rx_p_m, rx_tx_p_m, rx_pv.t)
     # intersecting (-1) or parallel (+1) view of tangent point
     tp_sign = np.sign(np.einsum("ij,ij->j", tp_p - tx_p_m, tp_p - rx_p_m))
     # relative transmitter position from receiver in plane normal to receiver orbit
@@ -111,7 +124,7 @@ def _get_receiver_tracks(
         else:
             position = np.zeros(size, dtype=int)
             position[union] = np.arange(len(union))
-            tracks[r] = (orbit.get_orbit_track_at_time(_index_time(t, union)), position)
+            tracks[r] = (orbit.get_orbit_track_at_time(index_time(t, union)), position)
     return tracks
 
 
@@ -131,7 +144,7 @@ def _get_ro_validity(
     None for all of `t`). Each receiver is propagated once for all of its
     parts' times, and each transmitter once for its parts of all of `t`; the
     parts share the Earth orientation quantities cached on `t` (see
-    `tatc.utils.time._index_time`).
+    `tatc._core.time.index_time`).
     """
     # receiver and transmitter positions are compared directly in the
     # inertial frame, in which repeat tracks are expressed at the true time
@@ -147,7 +160,7 @@ def _get_ro_validity(
                 tx_tracks[k] = transmitters[k].get_track(t)
             tx_pv = tx_tracks[k]
         else:
-            rx_pv = _index_orbit_track(rx_track, position[index])
+            rx_pv = index_orbit_track(rx_track, position[index])
             tx_pv = transmitters[k].get_track(rx_pv.t)
         rx_v_u, rx_n_u, rx_b_u = compute_vnb_frame(rx_pv)
         _, tp_sign, _, rx_tx_yaw = _tangent_point_geometry(
@@ -189,7 +202,7 @@ def _find_ro_arcs(
     pairs = [(r, k) for r in range(len(receivers)) for k in range(len(transmitters))]
     if len(pairs) == 0:
         return []
-    t_start, t_end = timescale.from_datetime(start), timescale.from_datetime(end)
+    t_start, t_end = to_time(start), to_time(end)
     jd0, jd1 = t_start.tt, t_end.tt
     if jd0 >= jd1:
         raise ValueError(
@@ -201,7 +214,7 @@ def _find_ro_arcs(
         receivers,
         transmitters,
         pairs,
-        timescale.from_datetimes([start]),
+        to_time([start]),
         everything,
         max_yaw,
     )
@@ -308,7 +321,7 @@ def _tangent_point_tx_azimuth(
     Earth orientation quantities cached on `t` by that propagation, which
     Skyfield would otherwise recompute for every new (sliced) time object.
     """
-    tp_tx = np.einsum("ij...,j...->i...", _itrs_rotation(t), tx_p - tp_p)
+    tp_tx = np.einsum("ij...,j...->i...", itrs_rotation(t), tx_p - tp_p)
     lat, lon = np.radians(latitude), np.radians(longitude)
     east = -np.sin(lon) * tp_tx[0] + np.cos(lon) * tp_tx[1]
     north = (
@@ -371,7 +384,7 @@ def _sample_ro_arcs(
         )
     bounds = np.cumsum([0] + [len(offset) for offset in offsets])
     microseconds = np.concatenate(offsets)
-    t = _to_time_from_offsets(reference, microseconds / 1e6)
+    t = to_time_from_offsets(reference, microseconds / 1e6)
     sample_times = [
         reference + timedelta(microseconds=offset) for offset in microseconds.tolist()
     ]
@@ -402,7 +415,7 @@ def _sample_ro_arcs(
     for r, k in pairs:
         index = samples({(r, k)})
         rx_track, position = rx_tracks[r]
-        rx_pv = _index_orbit_track(rx_track, position[index])
+        rx_pv = index_orbit_track(rx_track, position[index])
         rx_v_u, rx_n_u, rx_b_u = compute_vnb_frame(rx_pv)
         tx_pv = transmitters[k].get_track(rx_pv.t)
         tp_p[:, index], _, rx_tx_pitch[index], rx_tx_yaw[index] = (
@@ -539,21 +552,18 @@ def _get_empty_ro_frame(instrument: bool = False) -> gpd.GeoDataFrame:
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
     """
-    columns = {
-        "receiver": pd.Series([], dtype="str"),
-        **({"instrument": pd.Series([], dtype="str")} if instrument else {}),
-        "transmitter": pd.Series([], dtype="str"),
-        "is_rising": pd.Series([], dtype="float"),
-        "geometry": pd.Series([], dtype="object"),
-        "position": pd.Series([], dtype="object"),
-        "rx_tx_pitch": pd.Series([], dtype="float"),
-        "rx_tx_yaw": pd.Series([], dtype="float"),
-        "tp_tx_azimuth": pd.Series([], dtype="float"),
-        "start": pd.Series([], dtype="datetime64[ns, utc]"),
-        "end": pd.Series([], dtype="datetime64[ns, utc]"),
-        "time": pd.Series([], dtype="datetime64[ns, utc]"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+    return build_empty_frame(
+        {
+            "receiver": STRING,
+            **({"instrument": STRING} if instrument else {}),
+            "transmitter": STRING,
+            "is_rising": FLOAT,
+            "geometry": OBJECT,
+            "position": OBJECT,
+            **dict.fromkeys(["rx_tx_pitch", "rx_tx_yaw", "tp_tx_azimuth"], FLOAT),
+            **dict.fromkeys(["start", "end", "time"], TIME),
+        }
+    )
 
 
 def collect_ro_observations(
@@ -608,9 +618,9 @@ def collect_ro_observations(
             no larger than the shortest profile you expect; a smaller value costs more
             computation but guards against silently skipping brief observation periods.
     """
-    receivers = _check_satellites(receivers, "receivers")
-    transmitters = _check_satellites(transmitters, "transmitters")
-    _check_time_window(start, end)
+    receivers = check_satellites(receivers, "receivers")
+    transmitters = check_satellites(transmitters, "transmitters")
+    check_time_window(start, end)
     # find the valid observation periods of all receivers and transmitters
     # together, scanning at half the shortest profile duration we must not skip
     # (decoupled from time_step so long mission durations don't blow up the
@@ -670,7 +680,7 @@ def _group_receivers(
 ) -> list[list[tuple[Satellite, OccultationReceiver]]]:
     """
     Groups the occultation receivers that satellites carry (see
-    `_get_sounder_indices`) into the groups analyzed together: receivers with
+    `get_sounder_indices`) into the groups analyzed together: receivers with
     the same parameters of the analysis, each satellite at most once in a
     group (as each receiver is named by its satellite).
 
@@ -680,7 +690,7 @@ def _group_receivers(
     """
     groups: dict[tuple, list[list[tuple[Satellite, OccultationReceiver]]]] = {}
     for satellite in receivers:
-        for index in _get_sounder_indices(
+        for index in get_sounder_indices(
             satellite, instrument_index, OccultationReceiver
         ):
             receiver = satellite.instruments[index]
@@ -883,9 +893,9 @@ def collect_occultations(
         ValueError: If a receiver's recording yield is given by constellation
             and one of them is not a catalog navigation system.
     """
-    receivers = _check_satellites(receivers, "receivers")
-    transmitters = _check_satellites(transmitters, "transmitters")
-    _check_time_window(start, end)
+    receivers = check_satellites(receivers, "receivers")
+    transmitters = check_satellites(transmitters, "transmitters")
+    check_time_window(start, end)
     frames = []
     for members in _group_receivers(receivers, instrument_index):
         receiver = members[0][1]

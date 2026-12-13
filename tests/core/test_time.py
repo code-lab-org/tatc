@@ -1,0 +1,68 @@
+"""
+Unit tests for the times of analyses: naive datetimes are rejected, except
+where they are still taken as UTC (deprecated).
+
+@author Paul T. Grogan <paul.grogan@asu.edu>
+"""
+
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from tatc._core.time import as_aware, check_times, to_time
+from tatc.schemas import SunSynchronousOrbit
+from tatc.schemas.architecture import ActiveWindow
+from tatc.utils import compute_subsolar_latitude
+
+AWARE = datetime(2025, 1, 1, tzinfo=timezone.utc)
+NAIVE = datetime(2025, 1, 1)
+
+
+class TestTime(unittest.TestCase):
+    """
+    Unit tests for the times of analyses.
+    """
+
+    def test_check_times(self):
+        """Naive datetimes raise a `ValueError` naming the first."""
+        check_times(None)
+        check_times([AWARE, AWARE + timedelta(hours=1)])
+        with self.assertRaisesRegex(ValueError, "2025-01-01T01:00:00"):
+            check_times([AWARE, NAIVE + timedelta(hours=1)])
+
+    def test_to_time_rejects_naive(self):
+        """Every conversion to Skyfield rejects naive datetimes."""
+        self.assertEqual(to_time(AWARE).utc_datetime(), AWARE)
+        for times in (NAIVE, [AWARE, NAIVE]):
+            with self.subTest(times=times):
+                with self.assertRaisesRegex(ValueError, "timezone-aware"):
+                    to_time(times)
+        orbit = SunSynchronousOrbit(altitude=500e3, equator_crossing_time="10:30")
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            orbit.to_gp_orbit().get_orbit_track([NAIVE])
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            compute_subsolar_latitude(NAIVE)
+
+    def test_as_aware(self):
+        """Naive datetimes are taken as UTC, with a `DeprecationWarning`."""
+        eastern = AWARE.astimezone(timezone(timedelta(hours=-5)))
+        self.assertIs(as_aware(eastern), eastern)
+        with self.assertWarnsRegex(
+            DeprecationWarning, "naive datetime as the start .* raise a ValueError"
+        ):
+            self.assertEqual(as_aware(NAIVE, "start"), AWARE)
+
+    def test_active_window(self):
+        """An active window takes naive datetimes as UTC (deprecated)."""
+        window = ActiveWindow(start=AWARE)
+        self.assertTrue(window.contains(AWARE))
+        with self.assertWarns(DeprecationWarning):
+            self.assertTrue(window.contains(NAIVE))
+        with self.assertWarns(DeprecationWarning):
+            self.assertEqual(
+                window.overlap(NAIVE - timedelta(days=1), NAIVE + timedelta(days=1)),
+                (AWARE, AWARE + timedelta(days=1)),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

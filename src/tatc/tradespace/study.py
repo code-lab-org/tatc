@@ -17,7 +17,7 @@ from typing import Any, Literal, NamedTuple
 import pandas as pd
 from pydantic import ValidationError
 
-from .alerts import _warn
+from .._core.warnings import warn as _warn
 from .executors import _get_executor
 from .fingerprint import _find_stale, _fingerprint_of, get_definition, warn_stale
 from .fingerprint import describe as describe_value
@@ -706,7 +706,6 @@ class Study:
         Evaluates tasks (in this process, or in chunks by workers), adding
         each to the store (if any) in a context, and reporting progress.
         """
-        # pylint: disable=too-many-arguments,too-many-positional-arguments
         outcomes: list[_Outcome] = []
         total = len(tasks)
         if self.executor is None and self.n_jobs == 1:

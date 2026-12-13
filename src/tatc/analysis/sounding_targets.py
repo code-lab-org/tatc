@@ -18,16 +18,14 @@ from shapely import geometry as geo
 
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import LimbSounder, OccultationReceiver, Satellite
-from ..utils.geometry import _get_point_coordinates, hash_geometry
+from ..utils.geometry import hash_geometry
+from .._core.geometry import get_point_coordinates
 from .architecture import _split_targets
-from .check import (
-    _check_instrument_index,
-    _check_satellites,
-    _check_time_window,
-)
+from ._inputs import check_instrument_index, check_satellites
+from .._core.time import check_time_window
 from .limb_sampling import collect_limb_soundings
 from .ro_sampling import collect_occultations
-from .sampling import _get_empty_coverage_frame
+from ._frames import get_empty_coverage_frame
 
 
 def _collect_soundings(
@@ -43,12 +41,12 @@ def _collect_soundings(
     `collect_sounding_observations`): the representative point (`position`)
     and time of each, with its `satellite`, `instrument`, `start`, and `end`.
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-positional-arguments
     if instrument_index is None:
         instruments = satellite.instruments
     else:
         instruments = [
-            satellite.instruments[_check_instrument_index(satellite, instrument_index)]
+            satellite.instruments[check_instrument_index(satellite, instrument_index)]
         ]
     kinds = {
         kind
@@ -151,14 +149,13 @@ def collect_sounding_observations(
     Returns:
         geopandas.GeoDataFrame: The observations, sorted by start time.
     """
-    # pylint: disable=too-many-arguments,too-many-locals
     if radius <= 0:
         raise ValueError("radius must be positive")
-    _check_time_window(start, end)
-    empty = _get_empty_coverage_frame(True)
+    check_time_window(start, end)
+    empty = get_empty_coverage_frame(True)
     if not isinstance(platform, Satellite):
         return empty
-    satellite = _check_satellites(platform)[0]
+    satellite = check_satellites(platform)[0]
     points, regions = _split_targets(targets)
     soundings = _collect_soundings(
         satellite, start, end, instrument_index, transmitters, time_step
@@ -174,7 +171,7 @@ def collect_sounding_observations(
     chord = 2 * np.sin(min(radius / EARTH_MEAN_RADIUS, np.pi) / 2)
     rows = []
     for point in points:
-        target = geo.Point(*_get_point_coordinates(point))
+        target = geo.Point(*get_point_coordinates(point))
         near = np.zeros(len(positions), dtype=bool)
         near[tree.query_ball_point(_get_unit_vectors(target.x, target.y), chord)] = True
         rows.append((hash_geometry(target), [target] * int(near.sum()), near))

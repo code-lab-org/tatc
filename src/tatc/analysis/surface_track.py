@@ -13,15 +13,11 @@ import pandas as pd
 import shapely
 from shapely.geometry import MultiPolygon, Polygon
 
-from .._warnings import warn
+from .._core.deprecation import deprecate
 from ..schemas import SurfacePlatform
-from ._tracks import (
-    Mask,
-    _assemble,
-    _collect_tracks,
-    _FootprintRequest,
-)
-from .check import SURFACE_PLATFORM, _dissolve_footprints
+from ._tracks import Mask, _assemble, _collect_tracks, _FootprintRequest
+from ._frames import dissolve_frame
+from ._platforms import SURFACE_PLATFORM
 
 
 def _get_target_elevation(
@@ -257,7 +253,7 @@ def compute_surface_track(
             track: one row with the observed area, or none if no observation
             is valid.
     """
-    return _dissolve_footprints(
+    return dissolve_frame(
         collect_surface_track(
             platforms,
             times,
@@ -276,10 +272,9 @@ def _warn_renamed(old: str, new: str) -> None:
         old (str): The deprecated name.
         new (str): The new name.
     """
-    warn(
-        f"{old} is deprecated and will be removed in a future release: use {new} "
-        "(whose results name each platform in a surface_platform column)",
-        DeprecationWarning,
+    deprecate(
+        old,
+        f"use {new} (whose results name each platform in a surface_platform " "column)",
     )
 
 

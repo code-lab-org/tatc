@@ -9,10 +9,17 @@ the options of data flow analyses (see `tatc.analysis.compute_data_flow`).
 
 from __future__ import annotations
 
+import functools
+import os
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Annotated, Literal
 
+import numpy as np
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
+
+from ..constants import resources_dir
 
 Band = Literal["S", "X", "Ku", "Ka"]
 """A radio frequency band of space communications (see
@@ -740,3 +747,81 @@ class DataFlow(BaseModel):
         + "flow cannot be modeled (without a rate of generation or of any "
         + "link), rather than to warn and find its latencies by timing alone.",
     )
+
+
+@functools.cache
+def _load_standards() -> dict:
+    """Loads the modes of the standards of modulation and coding."""
+    path = os.path.join(resources_dir, "communications", "modcods.yml")
+    with open(path, encoding="utf-8") as file:
+        return yaml.safe_load(file)["standards"]
+
+
+def get_link_modes(
+    standard: Literal["dvb-s2", "dvb-s2x", "ccsds"],
+    symbol_rate: float,
+    names: Sequence[str] | None = None,
+    implementation_loss: float = 0,
+    linear: bool = True,
+) -> list[LinkMode]:
+    """
+    Gets the modes (modulations and codes) of a standard at a symbol rate:
+    the rate of information of each is the symbol rate times its spectral
+    efficiency (information bits per symbol), and the energy per bit to noise
+    density it requires is its published threshold plus an implementation
+    loss. The thresholds of DVB-S2 (ETSI EN 302 307-1) are ideal, for normal
+    frames without pilots; those of DVB-S2X (ETSI EN 302 307-2, the modes of
+    64, 128, and 256 points of broadband links among them) are ideal, for
+    normal frames of an AWGN linear channel, and include DVB-S2's; those of
+    CCSDS codes are at the error rates their sources state. DVB-S2X's modes
+    whose names end in -L are designed for linear channels, not for
+    transponders driven near saturation (`linear=False` leaves them out).
+
+    Args:
+        standard (Literal["dvb-s2", "dvb-s2x", "ccsds"]): The standard.
+        symbol_rate (float): The symbol rate (symbols per second).
+        names (Sequence[str] | None): The names of the modes to get, or `None`
+            for all of them.
+        implementation_loss (float): The loss (dB) of a modem from the
+            published thresholds.
+        linear (bool): Whether to include the modes designed for linear
+            channels (names ending in -L), when `names` is `None`.
+
+    Returns:
+        list[LinkMode]: The modes, by increasing rate.
+
+    Raises:
+        ValueError: If the standard or a name is not known.
+    """
+    standards = _load_standards()
+    if standard not in standards:
+        raise ValueError(
+            f"unknown standard {standard!r}; known standards are {sorted(standards)}"
+        )
+    table = {}
+    for included in standards[standard].get("includes", []):
+        table |= {mode["name"]: mode for mode in standards[included]["modes"]}
+    table |= {mode["name"]: mode for mode in standards[standard]["modes"]}
+    if names is None:
+        names = [name for name in table if linear or not name.endswith("-L")]
+    unknown = [name for name in names if name not in table]
+    if unknown:
+        raise ValueError(
+            f"unknown modes {unknown} of {standard!r}; known modes are {list(table)}"
+        )
+    modes = []
+    for name in names:
+        mode = table[name]
+        efficiency = float(mode["spectral_efficiency"])
+        if "required_ebn0" in mode:
+            ebn0 = float(mode["required_ebn0"])
+        else:
+            ebn0 = float(mode["required_esn0"]) - 10 * np.log10(efficiency)
+        modes.append(
+            LinkMode(
+                name=name,
+                data_rate=symbol_rate * efficiency,
+                required_ebn0=ebn0 + implementation_loss,
+            )
+        )
+    return sorted(modes, key=lambda mode: mode.data_rate)
