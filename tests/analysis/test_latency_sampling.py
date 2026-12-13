@@ -18,6 +18,7 @@ from tatc.analysis import (
     grid_latencies,
     reduce_latencies,
     summarize_contacts,
+    collect_contact_gaps,
 )
 from tatc.schemas import GroundStation, Point
 from tatc.utils import hash_geometry
@@ -508,6 +509,10 @@ class TestLatencyAnalysis(IssConstellationTestCase):
         # A's overlapping contacts leave gaps of 10, 1405, and 0 minutes
         self.assertEqual(satellites.loc["A", "minutes"], 30.0)
         self.assertEqual(satellites.loc["A", "longest_gap"], pd.Timedelta(minutes=1405))
+        # the mean gap is of the gaps between contacts (not at the edges)
+        self.assertEqual(stations.loc["S1", "mean_gap"], pd.Timedelta(minutes=80))
+        self.assertEqual(satellites.loc["A", "mean_gap"], pd.Timedelta(minutes=1405))
+        self.assertTrue(pd.isna(satellites.loc["B", "mean_gap"]))
         pairs = summarize_contacts(
             contacts, t_0, end, by=["ground_station", "satellite"]
         )
@@ -524,6 +529,44 @@ class TestLatencyAnalysis(IssConstellationTestCase):
             summarize_contacts(contacts, end, t_0)
         with self.assertRaises(ValueError):
             summarize_contacts(contacts, t_0, end, by="relay")
+
+    def test_collect_contact_gaps(self):
+        """
+        Test the gaps of contacts by group, which may overlap, with those at
+        the edges of the period marked.
+        """
+        t_0 = pd.Timestamp("2022-06-01T00:00", tz="UTC")
+        rows = [("S1", "A", 10, 20), ("S2", "A", 15, 25), ("S2", "A", 60, 90)]
+        contacts = pd.DataFrame(
+            {
+                "ground_station": [r[0] for r in rows],
+                "satellite": [r[1] for r in rows],
+                "start": [t_0 + pd.Timedelta(minutes=r[2]) for r in rows],
+                "end": [t_0 + pd.Timedelta(minutes=r[3]) for r in rows],
+            }
+        )
+        end = t_0 + pd.Timedelta(hours=2)
+        gaps = collect_contact_gaps(contacts, t_0, end, by="satellite")
+        self.assertListEqual(
+            list(gaps.columns), ["satellite", "start", "end", "duration", "edge"]
+        )
+        self.assertListEqual(
+            list(gaps.duration), [pd.Timedelta(minutes=m) for m in (10, 35, 30)]
+        )
+        self.assertListEqual(list(gaps.edge), [True, False, True])
+        stations = collect_contact_gaps(contacts, t_0, end)
+        self.assertListEqual(
+            list(stations.ground_station), ["S1", "S1", "S2", "S2", "S2"]
+        )
+        # a contact to the end of the period leaves no gap there
+        whole = collect_contact_gaps(
+            contacts, t_0, t_0 + pd.Timedelta(minutes=90), by=None
+        )
+        self.assertListEqual(list(whole.edge), [True, False])
+        # without contacts, the period is a gap (of no group, if grouped)
+        none = collect_contact_gaps(contacts.iloc[:0], t_0, end, by=None)
+        self.assertEqual(none.duration.iloc[0], pd.Timedelta(hours=2))
+        self.assertTrue(collect_contact_gaps(contacts.iloc[:0], t_0, end).empty)
 
     def test_compute_latencies_during_contact_invalid(self):
         """

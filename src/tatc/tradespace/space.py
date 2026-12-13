@@ -3,9 +3,10 @@ Design spaces: declarative trees of design variables from which designs
 (architectures) are enumerated or sampled for trade studies.
 
 A design space is a tree of nodes. Its leaves are design variables
-(`Real`, `Integer`, `Categorical`), fixed values, values derived from other
-values (`Derived`), and uncertain (nuisance) parameters (`Uncertain`), which
-are drawn for each replicate of a design rather than searched. Its branches
+(`Real`, `Integer`, `Categorical`, and `Subset`, of sets of options), fixed
+values, values derived from other values (`Derived`), and uncertain
+(nuisance) parameters (`Uncertain`), which are drawn for each replicate of a
+design rather than searched. Its branches
 group nodes (`DesignSpace`), choose one of several alternatives (`Choice`),
 or repeat a node a variable number of times (`Repeat`), which makes the
 space hierarchical: for example, a constellation of a variable number of

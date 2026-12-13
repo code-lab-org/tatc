@@ -631,7 +631,9 @@ def optimize_pymoo(
             (see `Criteria`), or the objectives (metrics whose means they
             are) and their directions (`"min"` or `"max"`).
         algorithm (pymoo.core.algorithm.Algorithm | None): The algorithm, or
-            `None` for NSGA-II with populations of 20.
+            `None` for NSGA-II with populations of 20 (with the crossover and
+            mutation of sets of `make_pymoo_operators`, if the design space
+            has subsets of options).
         termination (Any): The termination criterion of `pymoo.optimize.minimize`.
         seed (int | None): The seed of the algorithm (`None` for one drawn
             anew, as pymoo does).
@@ -663,7 +665,14 @@ def optimize_pymoo(
     if algorithm is None:
         from pymoo.algorithms.moo.nsga2 import NSGA2
 
-        algorithm = NSGA2(pop_size=20)
+        from .operators import make_pymoo_operators
+        from .walks import _subset_paths
+
+        operators = {}
+        if _subset_paths(study.space, ""):
+            crossover, mutation = make_pymoo_operators(study.space)
+            operators = {"crossover": crossover, "mutation": mutation}
+        algorithm = NSGA2(pop_size=20, **operators)
     problem = make_pymoo_problem(study, criteria)
     if distinct:
         # a copy, so that the caller's algorithm keeps its own elimination

@@ -19,6 +19,7 @@ from tatc.tradespace import (
     Integer,
     Real,
     Repeat,
+    Subset,
     Uncertain,
 )
 from tatc.tradespace.space import RESERVED_NAMES, STATUS_COLUMNS
@@ -721,6 +722,92 @@ class TestCounts(unittest.TestCase):
             Repeat(Integer(0, 1), count=Real(1, 2))
         with self.assertRaises(ValueError):
             Repeat(Integer(0, 1), count=-1)
+
+
+class TestSubsets(unittest.TestCase):
+    """
+    Unit tests for subsets of options.
+    """
+
+    def test_enumeration(self):
+        """An enumeration walks each set once, its options in their order."""
+        space = DesignSpace(stations=Subset(list("abcde"), 3))
+        designs = space.enumerate()
+        self.assertEqual(len(designs), math.comb(5, 3))
+        self.assertEqual(len({d.key for d in designs}), len(designs))
+        self.assertEqual(designs[0].stations, ("a", "b", "c"))
+        self.assertTrue(all(list(d.stations) == sorted(d.stations) for d in designs))
+        variable = DesignSpace(stations=Subset(list("abcd"), Integer(1, 3)))
+        self.assertEqual(variable.size(), sum(math.comb(4, k) for k in (1, 2, 3)))
+
+    def test_decisions(self):
+        """Sets given in any order (or as sets) are the same design."""
+        space = DesignSpace(stations=Subset(list("abcde"), 3))
+        design = space.design(stations={"e", "a", "c"})
+        self.assertEqual(design.stations, ("a", "c", "e"))
+        self.assertEqual(design.key, space.design(stations=["c", "e", "a"]).key)
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            space.design(stations=["a", "a", "c"])
+        with self.assertRaisesRegex(ValueError, "size"):
+            space.design(stations=["a", "c"])
+        with self.assertRaisesRegex(ValueError, "level"):
+            space.design(stations=["a", "c", "z"])
+        with self.assertRaisesRegex(ValueError, "collection"):
+            space.design(stations="ace")
+
+    def test_keys(self):
+        """Every point of the unit hypercube decodes to a set of the options of
+        the largest keys, and random keys choose sets uniformly."""
+        space = DesignSpace(stations=Subset(list("abcd"), Integer(1, 3)))
+        self.assertEqual(
+            space._unit_paths(),  # pylint: disable=protected-access
+            [
+                "stations.size",
+                "stations[0]",
+                "stations[1]",
+                "stations[2]",
+                "stations[3]",
+            ],
+        )
+        design = space._decode(
+            [0.5, 0.2, 0.9, 0.1, 0.7]
+        )  # pylint: disable=protected-access
+        self.assertEqual(design.stations, ("b", "d"))
+        self.assertEqual(design.flat(), {"stations.size": 2, "stations": ("b", "d")})
+        fixed = DesignSpace(stations=Subset(list("abcd"), 2))
+        counts = pd.Series(
+            [d.stations for d in fixed.sample(3000, method="random", seed=1)]
+        ).value_counts()
+        self.assertEqual(len(counts), 6)
+        self.assertLess(counts.max() / counts.min(), 1.3)
+
+    def test_rebuilt(self):
+        """Designs are rebuilt from their values by path."""
+        space = DesignSpace(stations=Subset(list("abcd"), Categorical([1, 3])))
+        designs = space.enumerate()
+        frame = pd.DataFrame([{"design": d.key, **d.flat()} for d in designs])
+        rebuilt = space.designs_of(frame)
+        self.assertEqual([d.key for d in rebuilt], [d.key for d in designs])
+
+    def test_unordered_items(self):
+        """Unordered items of subsets are sorted by their options."""
+        space = DesignSpace(parts=Repeat(Subset([1, 2, 3], 2), count=2, ordered=False))
+        self.assertEqual(space.size(), 6)  # pairs of the 3 sets, with repetition
+        design = space.design(parts=[[2, 3], [1, 2]])
+        self.assertEqual(list(design.parts), [(1, 2), (2, 3)])
+
+    def test_invalid(self):
+        """Repeated options, and sizes out of range or of other nodes, are rejected."""
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            Subset(["a", "a"], 1)
+        with self.assertRaisesRegex(ValueError, "size"):
+            Subset(["a", "b"], 3)
+        with self.assertRaisesRegex(TypeError, "size"):
+            Subset(["a", "b"], Real(1, 2))
+        with self.assertRaisesRegex(TypeError, "sequence"):
+            Subset("ab", 1)
+        space = DesignSpace(stations=Subset(["a", "b"], Integer(1, 3)))
+        self.assertEqual(space.size(), 3)  # a set of 3 of 2 options is infeasible
 
 
 class TestDomains(unittest.TestCase):

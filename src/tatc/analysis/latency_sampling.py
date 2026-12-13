@@ -402,6 +402,78 @@ def _utc(time: Any) -> pd.Timestamp:
     return stamp.tz_localize("UTC") if stamp.tz is None else stamp.tz_convert("UTC")
 
 
+def _clip_contacts(
+    contacts: pd.DataFrame, start: datetime, end: datetime, keys: list[str]
+) -> tuple[pd.DataFrame, pd.Timestamp, pd.Timestamp]:
+    """
+    Gets the contacts within a period (see `summarize_contacts`): the columns
+    of the groups, and the `start` and `end` of each contact clipped to the
+    period (without those outside it), and the period's start and end (UTC).
+    """
+    begin, stop = _utc(start), _utc(end)
+    if stop <= begin:
+        raise ValueError("the period must end after its start")
+    missing = [c for c in ["start", "end", *keys] if c not in contacts.columns]
+    if missing:
+        raise ValueError(f"the contacts have no columns {missing}")
+    frame = pd.DataFrame(
+        {
+            **{key: contacts[key].to_numpy() for key in keys},
+            "start": pd.to_datetime(contacts["start"], utc=True).clip(lower=begin),
+            "end": pd.to_datetime(contacts["end"], utc=True).clip(upper=stop),
+        }
+    )
+    return frame[frame["end"] > frame["start"]], begin, stop
+
+
+def _get_gaps(
+    group: pd.DataFrame, begin: pd.Timestamp, stop: pd.Timestamp
+) -> pd.DataFrame:
+    """
+    Gets the gaps of a group of contacts within a period (see
+    `collect_contact_gaps`): their `start`, `end`, `duration`, and whether
+    each is at an `edge` of the period, in order.
+    """
+    group = group.sort_values("start")
+
+    def naive(times: Any) -> np.ndarray:
+        """Times (UTC) as naive numpy datetimes (in nanoseconds)."""
+        return pd.DatetimeIndex(times).tz_convert(None).as_unit("ns").to_numpy()
+
+    contact_starts, contact_ends = naive(group["start"]), naive(group["end"])
+    first, last = naive([begin, stop])
+    # each gap is from the latest end of the contacts before a contact (or
+    # the start of the period) to its start, or from the latest end to the
+    # end of the period
+    reached = np.maximum.accumulate(np.concatenate([[first], contact_ends]))
+    starts = reached
+    ends = np.concatenate([contact_starts, [last]])
+    edge = np.zeros(len(starts), dtype=bool)
+    edge[0] = edge[-1] = True
+    keep = ends > starts
+    gaps = pd.DataFrame(
+        {
+            "start": pd.DatetimeIndex(starts[keep]).tz_localize("UTC"),
+            "end": pd.DatetimeIndex(ends[keep]).tz_localize("UTC"),
+            "duration": pd.to_timedelta(ends[keep] - starts[keep]),
+            "edge": edge[keep],
+        }
+    )
+    return gaps
+
+
+def _get_keys(by: str | Sequence[str] | None) -> list[str]:
+    """Gets the columns of the groups of contacts (see `summarize_contacts`)."""
+    return [] if by is None else [by] if isinstance(by, str) else list(by)
+
+
+def _group_index(index: list, keys: list[str]) -> pd.Index:
+    """Gets the index of the groups of contacts (see `summarize_contacts`)."""
+    if len(keys) > 1:
+        return pd.MultiIndex.from_tuples(index, names=keys)
+    return pd.Index(index, name=keys[0])
+
+
 def summarize_contacts(  # pylint: disable=too-many-locals
     contacts: pd.DataFrame,
     start: datetime,
@@ -413,12 +485,15 @@ def summarize_contacts(  # pylint: disable=too-many-locals
     `collect_downlinks` or `collect_relay_contacts`), by group (such as of
     each ground station, satellite, or pair of them), within the period:
     their number and minutes, a day, the mean minutes of a contact, and the
-    longest time without a contact of the group (from the start of the
-    period to the first contact, between contacts, and from the last to the
-    end; contacts of a group may overlap, such as those of a satellite with
-    several stations). The minutes are those of every contact, as antennas
-    are used (or leased, see `tatc.tradespace.lease_rate`), whether or not
-    the contacts of a group overlap.
+    gaps of the group (the times without a contact, see
+    `collect_contact_gaps`): the longest (from the start of the period to
+    the first contact, between contacts, and from the last to the end), and
+    the mean of those between contacts (without the gaps at the edges of the
+    period, which the period cuts short). Contacts of a group may overlap,
+    such as those of a satellite with several stations. The minutes are
+    those of every contact, as antennas are used (or leased, see
+    `tatc.tradespace.lease_rate`), whether or not the contacts of a group
+    overlap.
 
     Args:
         contacts (pandas.DataFrame): The contacts: the `start` and `end` of
@@ -433,26 +508,14 @@ def summarize_contacts(  # pylint: disable=too-many-locals
         pandas.DataFrame: a row per group with contacts in the period
             (indexed by the groups, or one row without groups), and columns
             `contacts`, `minutes`, `contacts_per_day`, `minutes_per_day`,
-            `mean_minutes`, and `longest_gap` (a `timedelta`)
+            `mean_minutes`, `longest_gap`, and `mean_gap` (`timedelta`s,
+            `NaT` for a mean without gaps between contacts)
 
     Raises:
         ValueError: if the period is empty, or the contacts lack a column.
     """
-    begin, stop = _utc(start), _utc(end)
-    if stop <= begin:
-        raise ValueError("the period must end after its start")
-    keys = [] if by is None else [by] if isinstance(by, str) else list(by)
-    missing = [c for c in ["start", "end", *keys] if c not in contacts.columns]
-    if missing:
-        raise ValueError(f"the contacts have no columns {missing}")
-    frame = pd.DataFrame(
-        {
-            **{key: contacts[key].to_numpy() for key in keys},
-            "start": pd.to_datetime(contacts["start"], utc=True).clip(lower=begin),
-            "end": pd.to_datetime(contacts["end"], utc=True).clip(upper=stop),
-        }
-    )
-    frame = frame[frame["end"] > frame["start"]]
+    keys = _get_keys(by)
+    frame, begin, stop = _clip_contacts(contacts, start, end, keys)
     days = (stop - begin).total_seconds() / 86400
     columns = [
         "contacts",
@@ -461,17 +524,25 @@ def summarize_contacts(  # pylint: disable=too-many-locals
         "minutes_per_day",
         "mean_minutes",
         "longest_gap",
+        "mean_gap",
     ]
 
     def summary(group: pd.DataFrame) -> list[Any]:
-        group = group.sort_values("start")
         minutes = (group["end"] - group["start"]).dt.total_seconds().sum() / 60
-        # the latest end of the contacts before each, from the start
-        reached = group["end"].cummax().shift(1).fillna(begin)
-        gaps = (group["start"] - reached).clip(lower=pd.Timedelta(0))
-        longest = max(gaps.max(), stop - group["end"].max())
+        gaps = _get_gaps(group, begin, stop)
+        longest = gaps["duration"].max() if len(gaps) else pd.Timedelta(0)
+        between = gaps["duration"][~gaps["edge"]]
+        mean = between.mean() if len(between) else pd.NaT
         count = len(group)
-        return [count, minutes, count / days, minutes / days, minutes / count, longest]
+        return [
+            count,
+            minutes,
+            count / days,
+            minutes / days,
+            minutes / count,
+            longest,
+            mean,
+        ]
 
     if not keys:
         rows = [summary(frame)] if len(frame) else []
@@ -480,12 +551,62 @@ def summarize_contacts(  # pylint: disable=too-many-locals
     for key, group in frame.groupby(keys if len(keys) > 1 else keys[0], sort=True):
         index.append(key)
         rows.append(summary(group))
-    names = (
-        pd.MultiIndex.from_tuples(index, names=keys)
-        if len(keys) > 1
-        else (pd.Index(index, name=keys[0]))
+    return pd.DataFrame(
+        rows, index=_group_index(index, keys) if rows else None, columns=columns
     )
-    return pd.DataFrame(rows, index=names if rows else None, columns=columns)
+
+
+def collect_contact_gaps(
+    contacts: pd.DataFrame,
+    start: datetime,
+    end: datetime,
+    by: str | Sequence[str] | None = "ground_station",
+) -> pd.DataFrame:
+    """
+    Collects the gaps of the contacts of satellites in a period (such as of
+    `collect_downlinks` or `collect_relay_contacts`), by group (such as of
+    each ground station, satellite, or pair of them): the times within the
+    period without a contact of the group (whose contacts may overlap), from
+    the start of the period to the first contact, between contacts, and from
+    the last contact to the end, whose distribution (such as its mean,
+    quantiles, or the share of time in gaps longer than a limit) measures
+    how often a group is in contact (see `summarize_contacts`). The gaps at
+    the edges of the period (`edge`) are cut short by it, so that
+    statistics of gaps between contacts omit them. Without groups and
+    without contacts, the period is one gap.
+
+    Args:
+        contacts (pandas.DataFrame): The contacts: the `start` and `end` of
+            each, and the columns of the groups.
+        start (datetime.datetime): The start of the period.
+        end (datetime.datetime): The end of the period.
+        by (str | Sequence[str] | None): The column (or columns) of the
+            groups, such as `"ground_station"`, `"satellite"`, or both, or
+            `None` for every contact together.
+
+    Returns:
+        pandas.DataFrame: a row per gap of each group with contacts in the
+            period, in order (the columns of the groups, then `start`, `end`,
+            `duration` (a `timedelta`), and `edge` (`True` for a gap from the
+            start of the period, or to its end))
+
+    Raises:
+        ValueError: if the period is empty, or the contacts lack a column.
+    """
+    keys = _get_keys(by)
+    frame, begin, stop = _clip_contacts(contacts, start, end, keys)
+    if not keys:
+        return _get_gaps(frame, begin, stop)
+    columns = [*keys, "start", "end", "duration", "edge"]
+    parts = [
+        _get_gaps(group, begin, stop).assign(
+            **dict(zip(keys, key if len(keys) > 1 else (key,)))
+        )
+        for key, group in frame.groupby(keys if len(keys) > 1 else keys[0], sort=True)
+    ]
+    if not parts:
+        return _get_gaps(frame.iloc[:0], begin, begin).reindex(columns=columns)
+    return pd.concat(parts, ignore_index=True)[columns]
 
 
 def _get_kept_columns(
