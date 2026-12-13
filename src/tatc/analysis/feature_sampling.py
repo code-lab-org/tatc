@@ -22,14 +22,20 @@ from skyfield.api import wgs84
 from .._core.warnings import warn
 from ..schemas import AllPlatforms
 from ._tracks import _get_viewing_geometry
-from .check import (
-    _check_times,
-    _get_instruments,
-    _get_platform_kinds,
-    _get_platform_lookup,
-    _get_platforms,
-    _group_platforms,
+from ._frames import (
+    FLOAT,
+    INTEGER,
+    OBJECT,
+    STRING,
+    TIME,
+    build_empty_frame,
+    get_instruments,
+    get_platform_kinds,
+    get_platform_lookup,
+    get_platforms,
 )
+from ._inputs import group_platforms
+from .._core.time import check_times
 from ._platforms import PlatformKind, SATELLITE
 from .footprints import (
     _ELEVATION_TOLERANCE,
@@ -60,17 +66,18 @@ def _get_empty_feature_observations(
         geopandas.GeoDataFrame: Empty data frame.
     """
     kinds = kinds or [SATELLITE]
-    columns = {
-        "feature": pd.Series([], dtype="int"),
-        **{kind.column: pd.Series([], dtype="str") for kind in kinds},
-        "instrument": pd.Series([], dtype="str"),
-        "time": pd.Series([], dtype="datetime64[ns, utc]"),
-        "viewed_fraction": pd.Series([], dtype="float"),
-        "viewed_area": pd.Series([], dtype="float"),
-        **{column: pd.Series([], dtype="float") for column in _VIEWING_GEOMETRY},
-        "geometry": pd.Series([], dtype="object"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+    return build_empty_frame(
+        {
+            "feature": INTEGER,
+            **{kind.column: STRING for kind in kinds},
+            "instrument": STRING,
+            "time": TIME,
+            "viewed_fraction": FLOAT,
+            "viewed_area": FLOAT,
+            **dict.fromkeys(_VIEWING_GEOMETRY, FLOAT),
+            "geometry": OBJECT,
+        }
+    )
 
 
 def _check_features(features: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -213,9 +220,9 @@ def _get_feature_pieces(
     pieces = pd.DataFrame(
         {
             "feature": feature,
-            "platform": _get_platforms(track)[footprint],
-            "kind": _get_platform_kinds(track)[footprint],
-            "instrument": _get_instruments(track)[footprint],
+            "platform": get_platforms(track)[footprint],
+            "kind": get_platform_kinds(track)[footprint],
+            "instrument": get_instruments(track)[footprint],
             "time": time[footprint],
             "height": heights[footprint],
             "geometry": shapely.intersection(shapes[feature], footprints[footprint]),
@@ -327,12 +334,12 @@ def collect_feature_observations(
             time.
     """
     features = _check_features(features)
-    groups = _group_platforms(platforms)
-    _check_times(times)
+    groups = group_platforms(platforms)
+    check_times(times)
     kinds = [kind for kind, members in groups.items() if members]
     # each platform, by its key in the footprints (platforms of a kind have
-    # distinct names, see `_group_platforms`)
-    lookup = _get_platform_lookup(platforms)
+    # distinct names, see `group_platforms`)
+    lookup = get_platform_lookup(platforms)
     if len(features) == 0 or len(times) == 0 or len(lookup) == 0:
         return _get_empty_feature_observations(kinds)
     # the elevation of each feature (NaN without z-coordinates)

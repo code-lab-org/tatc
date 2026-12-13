@@ -26,9 +26,20 @@ from .._core.ellipsoid import (
     rectangular_to_geodetic,
 )
 from .._core.geometry import hash_geometries
-from .._core.time import index_time, to_time_from_offsets
-from .check import _check_satellites, _check_time_window
+from .._core.time import (
+    check_time_window,
+    index_time,
+    to_time_from_offsets,
+)
+from ._inputs import check_satellites
 from .sampling import _assemble_periods, _find_crossings
+from ._frames import (
+    FLOAT,
+    STRING,
+    TARGET,
+    TIME,
+    build_empty_frame,
+)
 
 
 def _compute_min_altitude(from_p: np.ndarray, to_p: np.ndarray) -> np.ndarray:
@@ -240,17 +251,17 @@ def _get_empty_space_frame() -> gpd.GeoDataFrame:
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
     """
-    columns = {
-        "target_hash": pd.Series([], dtype="str"),
-        "geometry": pd.Series([], dtype="object"),
-        "from_satellite": pd.Series([], dtype="str"),
-        "to_satellite": pd.Series([], dtype="str"),
-        "start": pd.Series([], dtype="datetime64[ns, utc]"),
-        "end": pd.Series([], dtype="datetime64[ns, utc]"),
-        "closest_time": pd.Series([], dtype="datetime64[ns, utc]"),
-        "closest_range": pd.Series([], dtype="float"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+    return build_empty_frame(
+        {
+            **TARGET,
+            "from_satellite": STRING,
+            "to_satellite": STRING,
+            "start": TIME,
+            "end": TIME,
+            "closest_time": TIME,
+            "closest_range": FLOAT,
+        }
+    )
 
 
 def collect_space_observations(
@@ -319,13 +330,13 @@ def collect_space_observations(
     Returns:
         geopandas.GeoDataFrame: The observation periods, sorted by start.
     """
-    from_satellites = _check_satellites(from_satellites, "from_satellites")
+    from_satellites = check_satellites(from_satellites, "from_satellites")
     to_satellites = (
         from_satellites
         if to_satellites is None
-        else _check_satellites(to_satellites, "to_satellites")
+        else check_satellites(to_satellites, "to_satellites")
     )
-    _check_time_window(start, end)
+    check_time_window(start, end)
     if min_range is not None and max_range is not None and min_range > max_range:
         raise ValueError(
             f"min_range ({min_range}) is greater than max_range ({max_range})"

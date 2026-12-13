@@ -13,9 +13,10 @@ import numpy as np
 from pydantic import AliasChoices, Field
 
 from ... import constants, utils
-from ...utils.cache import get_cached
+from ..._core.cache import get_cached
 from .gp_elements import _init_satrec
 from .base_circular import CircularOrbitBase
+from ..._core.time import to_time
 
 
 class SunSynchronousOrbit(CircularOrbitBase):
@@ -112,7 +113,7 @@ class SunSynchronousOrbit(CircularOrbitBase):
         ) / timedelta(hours=1)
         # local mean solar time of the ascending node
         node_hours = ect_hours + (0 if self.equator_crossing_ascending else 12)
-        epoch_time = constants.timescale.from_datetime(self.epoch)
+        epoch_time = to_time(self.epoch)
         universal_hours = np.mod(epoch_time.ut1 + 0.5, 1) * 24
         return float(np.mod(15 * (epoch_time.gmst + node_hours - universal_hours), 360))
 

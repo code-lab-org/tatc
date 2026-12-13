@@ -19,7 +19,17 @@ from shapely import geometry as geo
 from ...schemas import GroundStation, Satellite
 from ...schemas.architecture import Relay
 from ..._core.computation import run_together
-from ..check import _check_satellites, _check_time_window, _get_platform_columns
+from .._frames import (
+    OBJECT,
+    STRING,
+    WINDOW,
+    build_empty_frame,
+    get_empty_latency_frame,
+    get_empty_relay_contacts_frame,
+    get_platform_columns,
+)
+from .._inputs import check_satellites
+from ..._core.time import as_aware, check_time_window
 from ..._core.results import get_observation_times
 from ..coverage_metrics import _grid_means, _reduce_by_target
 from ..point_sampling import _compute_access_periods
@@ -33,15 +43,9 @@ def _get_empty_downlinks_frame() -> gpd.GeoDataFrame:
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
     """
-    columns = {
-        "ground_station": pd.Series([], dtype="str"),
-        "geometry": pd.Series([], dtype="object"),
-        "satellite": pd.Series([], dtype="str"),
-        "start": pd.Series([], dtype="datetime64[ns, utc]"),
-        "epoch": pd.Series([], dtype="datetime64[ns, utc]"),
-        "end": pd.Series([], dtype="datetime64[ns, utc]"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+    return build_empty_frame(
+        {"ground_station": STRING, "geometry": OBJECT, "satellite": STRING, **WINDOW}
+    )
 
 
 def collect_downlinks(
@@ -66,8 +70,8 @@ def collect_downlinks(
             each naming its ground station in a `ground_station` column,
             sorted by start time.
     """
-    satellites = _check_satellites(satellites)
-    _check_time_window(start, end)
+    satellites = check_satellites(satellites)
+    check_time_window(start, end)
     stations = [stations] if isinstance(stations, GroundStation) else stations
     pairs = [(station, satellite) for satellite in satellites for station in stations]
     access_periods = run_together(
@@ -111,26 +115,6 @@ _RELAY_SEARCH = timedelta(seconds=60)
 if the relay's `min_access_time` is shorter (see `collect_relay_contacts`)."""
 
 
-def _get_empty_relay_contacts_frame() -> gpd.GeoDataFrame:
-    """
-    Gets an empty data frame for relay contacts (see `collect_relay_contacts`).
-
-    Returns:
-        geopandas.GeoDataFrame: Empty data frame.
-    """
-    columns = {
-        "ground_station": pd.Series([], dtype="str"),
-        "relay": pd.Series([], dtype="str"),
-        "relay_satellite": pd.Series([], dtype="str"),
-        "geometry": pd.Series([], dtype="object"),
-        "satellite": pd.Series([], dtype="str"),
-        "start": pd.Series([], dtype="datetime64[ns, utc]"),
-        "epoch": pd.Series([], dtype="datetime64[ns, utc]"),
-        "end": pd.Series([], dtype="datetime64[ns, utc]"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
-
-
 def collect_relay_contacts(
     relays: Relay | list[Relay],
     satellites: Satellite | list[Satellite],
@@ -163,8 +147,8 @@ def collect_relay_contacts(
             geometry of the lines of sight at the start and end of the line
             of sight (see `collect_space_observations`), sorted by start time.
     """
-    satellites = _check_satellites(satellites)
-    _check_time_window(start, end)
+    satellites = check_satellites(satellites)
+    check_time_window(start, end)
     relays = [relays] if isinstance(relays, Relay) else list(relays)
     frames = []
     for relay in relays:
@@ -218,58 +202,17 @@ def collect_relay_contacts(
         sight["relay"] = relay.name
         frames.append(sight)
     if not frames:
-        return _get_empty_relay_contacts_frame()
+        return get_empty_relay_contacts_frame()
     contacts = pd.concat(frames, ignore_index=True)
     contacts["epoch"] = contacts["start"] + (contacts["end"] - contacts["start"]) / 2
     contacts = gpd.GeoDataFrame(
-        contacts[list(_get_empty_relay_contacts_frame().columns)],
+        contacts[list(get_empty_relay_contacts_frame().columns)],
         geometry="geometry",
         crs="EPSG:4326",
     )
     for column in ["start", "epoch", "end"]:
         contacts[column] = contacts[column].dt.as_unit("ns")
     return contacts.sort_values("start", kind="stable").reset_index(drop=True)
-
-
-def _get_empty_latency_frame(
-    platform_columns: list[str] | None = None, angles: bool = True
-) -> gpd.GeoDataFrame:
-    """
-    Gets an empty data frame for latency results.
-
-    Args:
-        platform_columns (list[str] | None): The columns that name the
-            observing platforms (see `PLATFORM_COLUMNS`), by default
-            `satellite`.
-        angles (bool): `True` to include the platform's angles
-            (`platform_alt` and `platform_az`), as of observations that
-            have them.
-
-    Returns:
-        geopandas.GeoDataFrame: Empty data frame.
-    """
-    columns = {
-        "target_hash": pd.Series([], dtype="str"),
-        "geometry": pd.Series([], dtype="object"),
-        **{
-            column: pd.Series([], dtype="str")
-            for column in platform_columns or ["satellite"]
-        },
-        "instrument": pd.Series([], dtype="str"),
-        **(
-            {
-                "platform_alt": pd.Series([], dtype="float"),
-                "platform_az": pd.Series([], dtype="float"),
-            }
-            if angles
-            else {}
-        ),
-        "ground_station": pd.Series([], dtype="str"),
-        "downlinked": pd.Series([], dtype="datetime64[ns, utc]"),
-        "latency": pd.Series([], dtype="timedelta64[ns]"),
-        "observed": pd.Series([], dtype="datetime64[ns, utc]"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
 
 
 def compute_latencies(
@@ -346,8 +289,8 @@ def compute_latencies(
             "aggregating them"
         )
     # the columns of the result, of those the observations have
-    empty = _get_empty_latency_frame(
-        _get_platform_columns(observations),
+    empty = get_empty_latency_frame(
+        get_platform_columns(observations),
         # (by default, those of satellites' observations of points)
         angles="platform_alt" in observations.columns or len(observations.columns) == 0,
     )
@@ -391,11 +334,9 @@ def compute_latencies(
     return obs
 
 
-def _utc(time: Any) -> pd.Timestamp:
-    """Gets a time as a timezone-aware (UTC) timestamp (times without time
-    zones are UTC)."""
-    stamp = pd.Timestamp(time)
-    return stamp.tz_localize("UTC") if stamp.tz is None else stamp.tz_convert("UTC")
+def _utc(time: Any, name: str) -> pd.Timestamp:
+    """Gets a time as a timestamp in UTC (see `as_aware` for a naive time)."""
+    return pd.Timestamp(as_aware(pd.Timestamp(time), name)).tz_convert("UTC")
 
 
 def _clip_contacts(
@@ -406,7 +347,7 @@ def _clip_contacts(
     of the groups, and the `start` and `end` of each contact clipped to the
     period (without those outside it), and the period's start and end (UTC).
     """
-    begin, stop = _utc(start), _utc(end)
+    begin, stop = _utc(start, "start"), _utc(end, "end")
     if stop <= begin:
         raise ValueError("the period must end after its start")
     missing = [c for c in ["start", "end", *keys] if c not in contacts.columns]

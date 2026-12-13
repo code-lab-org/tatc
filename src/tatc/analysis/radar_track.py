@@ -13,30 +13,11 @@ import pandas as pd
 
 from ..schemas import RadarStation
 from ._tracks import Mask, _clip_track, _collect_tracks, _FootprintRequest
-from .check import _dissolve_footprints
+from ._frames import (
+    dissolve_frame,
+    get_empty_radar_track,
+)
 from ._platforms import RADAR_STATION
-
-
-def _get_empty_radar_track(timed: bool = False) -> gpd.GeoDataFrame:
-    """
-    Gets an empty data frame for radar track results.
-
-    Args:
-        timed (bool): `True` to include a `time` column.
-
-    Returns:
-        geopandas.GeoDataFrame: Empty data frame.
-    """
-    columns = {
-        **({"time": pd.Series([], dtype="datetime64[ns, utc]")} if timed else {}),
-        "radar_station": pd.Series([], dtype="str"),
-        "band": pd.Series([], dtype="str"),
-        "inner_ground_range": pd.Series([], dtype="float"),
-        "outer_ground_range": pd.Series([], dtype="float"),
-        "valid_obs": pd.Series([], dtype="bool"),
-        "geometry": pd.Series([], dtype="object"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
 
 
 def collect_radar_track(
@@ -87,7 +68,7 @@ def collect_radar_track(
         RADAR_STATION,
         _FootprintRequest.create(times, None, elevation, mask),
         _collect_radar_station,
-        _get_empty_radar_track,
+        get_empty_radar_track,
     )
 
 
@@ -159,4 +140,4 @@ def compute_radar_track(
             track: one row with the observed area, or none if no
             observation is valid.
     """
-    return _dissolve_footprints(collect_radar_track(stations, elevation, mask))
+    return dissolve_frame(collect_radar_track(stations, elevation, mask))

@@ -18,8 +18,9 @@ from skyfield.positionlib import Geocentric
 from skyfield.timelib import Time
 from skyfield.toposlib import GeographicPosition
 
-from ..constants import de421, timescale
+from ..constants import de421
 from .._core.ellipsoid import geodetic_to_rectangular, rectangular_to_geodetic
+from .._core.time import to_time
 
 
 def _unit(vector: npt.NDArray) -> npt.NDArray:
@@ -198,6 +199,6 @@ def compute_subsolar_latitude(at: datetime) -> float:
     Returns:
         float: The subsolar latitude (degrees).
     """
-    t = timescale.from_datetime(at)
+    t = to_time(at)
     x, y, z = de421["earth"].at(t).observe(de421["sun"]).apparent().frame_xyz(itrs).m
     return float(np.degrees(np.arctan2(z, np.hypot(x, y))))

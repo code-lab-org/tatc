@@ -22,7 +22,7 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
-from ...analysis.communications.contact_scheduling import _get_cliques, _get_values
+from ...analysis.communications._contacts import get_cliques, get_contact_values
 from .cost import GroundServicePrices, _get_station_prices, price_ground_services
 
 
@@ -481,7 +481,7 @@ def _select_program(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     ends = candidates.ends + turnaround
     satellites = frame["satellite"].to_numpy()
     for name in pd.unique(satellites):
-        for clique in _get_cliques(
+        for clique in get_cliques(
             candidates.starts, ends, np.flatnonzero(satellites == name)
         ):
             if len(clique) > 1:
@@ -492,7 +492,7 @@ def _select_program(  # pylint: disable=too-many-arguments,too-many-locals,too-m
             if limit is None:
                 continue
             members = np.flatnonzero(candidates.station == index)
-            for clique in _get_cliques(candidates.starts, ends, members):
+            for clique in get_cliques(candidates.starts, ends, members):
                 if len(clique) > limit:
                     program.add(cs + clique, upper=limit)
     # the prices of the contacts in the period, and the costs of the program
@@ -769,7 +769,7 @@ def select_ground_stations(  # pylint: disable=too-many-arguments,too-many-local
     if value is None:
         values = (candidates.ends - candidates.starts) / 60
     else:
-        values = _get_values(frame, value) * candidates.share()
+        values = get_contact_values(frame, value) * candidates.share()
     table = None if prices is None else _get_prices(candidates, prices)
     started = time.perf_counter()
     if objective == "gap":

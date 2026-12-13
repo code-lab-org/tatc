@@ -14,9 +14,10 @@ from pydantic import AliasChoices, Field
 from skyfield.api import wgs84
 
 from ... import constants, utils
-from ...utils.cache import get_cached
+from ..._core.cache import get_cached
 from .base_circular import CircularOrbitBase
 from .gp import GeneralPerturbationsOrbit
+from ..._core.time import to_time
 
 # mean altitude (meters) yielding an orbit period of exactly one sidereal
 # day, via Kepler's third law
@@ -108,7 +109,7 @@ class GeosynchronousOrbit(CircularOrbitBase):
         Returns:
             float: the right ascension of ascending node (degrees)
         """
-        epoch_time = constants.timescale.from_datetime(self.epoch)
+        epoch_time = to_time(self.epoch)
         # the longitude of the sub-satellite point, from the node's longitude and
         # the argument of latitude
         latitude_argument = np.radians(

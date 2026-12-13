@@ -23,7 +23,7 @@ from .._core.frames import (
     compute_view_frame,
 )
 from .._core.ellipsoid import compute_ellipsoid_intersection
-from .._core.warnings import warn
+from .._core.deprecation import deprecate
 from ._rays import shift_along_track
 
 _MOVED = {
@@ -45,10 +45,9 @@ def __getattr__(name: str) -> Any:
     # the functions of footprints, which moved to tatc.utils.footprints (deprecated)
     if name not in _MOVED:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    warn(
-        f"importing {name} from {__name__} is deprecated and will be removed in "
-        f"TAT-C 4.0: import it from {_MOVED[name]} (or tatc.utils) instead",
-        DeprecationWarning,
+    deprecate(
+        f"importing {name} from {__name__}",
+        f"import it from {_MOVED[name]} (or tatc.utils) instead",
     )
     from . import footprints  # pylint: disable=import-outside-toplevel
 

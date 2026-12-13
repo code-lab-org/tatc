@@ -18,7 +18,7 @@ from skyfield.framelib import itrs
 from skyfield.positionlib import Geocentric
 
 from .. import config
-from .._core.warnings import warn
+from .._core.deprecation import deprecate
 from ..constants import (
     EARTH_ECCENTRICITY,
     EARTH_EQUATORIAL_RADIUS,
@@ -49,15 +49,21 @@ from ..utils._polygons import (
 from ..utils.projection import NadirReference, VelocityFrame
 from .._core.frames import compute_view_frame
 from .._core.computation import TimeRequest, run, run_together
-from .._core.time import to_time, to_time_from_offsets
-from .check import (
-    _check_satellite,
-    _check_satellites,
-    _check_time_window,
-    _combine_results,
-    _get_instrument_indices,
-    _is_single,
-    _warn_low_perigees,
+from .._core.time import (
+    check_time_window,
+    to_time,
+    to_time_from_offsets,
+)
+from ._frames import (
+    combine_results,
+    get_empty_observation_frame,
+)
+from ._inputs import (
+    check_satellite,
+    check_satellites,
+    get_instrument_indices,
+    is_single,
+    warn_low_perigees,
 )
 from .sampling import _refine_access_periods
 
@@ -186,8 +192,8 @@ def _get_visible_polygon_interval_series(
         distance[shapely.contains_xy(geometry, longitude, latitude)] = 0
         return distance - threshold
 
-    t_start = timescale.from_datetime(start).tt
-    t_end = max(timescale.from_datetime(end).tt, t_start)
+    t_start = to_time(start).tt
+    t_end = max(to_time(end).tt, t_start)
     count = int(np.ceil((t_end - t_start) * rate / np.radians(coarse_step))) + 1
     x = np.linspace(t_start, t_end, max(count, 2))
     f = yield from excess(x)
@@ -293,8 +299,8 @@ def compute_region_access_periods(
         pandas.Series: the access periods (`pandas.Interval` of UTC
             timestamps), in time order.
     """
-    _warn_low_perigees([_check_satellite(satellite)])
-    _check_time_window(start, end)
+    warn_low_perigees([check_satellite(satellite)])
+    check_time_window(start, end)
     if not isinstance(region, (geo.Polygon, geo.MultiPolygon)):
         raise TypeError(
             f"region must be a Polygon or MultiPolygon, not a {type(region).__name__}"
@@ -370,25 +376,6 @@ def _get_region_view(
         np.arcsin(np.clip(-np.sum(los * up, axis=0) / distance, -1, 1))
     )
     return angle, sat_elevation, longitude, latitude
-
-
-def _get_empty_region_frame() -> gpd.GeoDataFrame:
-    """
-    Gets an empty data frame for region observations.
-
-    Returns:
-        geopandas.GeoDataFrame: Empty data frame.
-    """
-    columns = {
-        "target_hash": pd.Series([], dtype="str"),
-        "geometry": pd.Series([], dtype="object"),
-        "satellite": pd.Series([], dtype="str"),
-        "instrument": pd.Series([], dtype="str"),
-        "start": pd.Series([], dtype="datetime64[ns, utc]"),
-        "epoch": pd.Series([], dtype="datetime64[ns, utc]"),
-        "end": pd.Series([], dtype="datetime64[ns, utc]"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
 
 
 # the along-track field of view (degrees) of a swept instrument's cross-track
@@ -886,7 +873,7 @@ def _collect_region_observations(
         if period.right - period.left >= instrument.min_access_time
     ]
     if len(periods) == 0:
-        return _get_empty_region_frame()
+        return get_empty_observation_frame()
     # instrument validity (illumination) is only checked at each period's
     # midpoint, for a point of the region within the instrument's view, as an
     # approximation of the whole period (for all periods at once)
@@ -907,7 +894,7 @@ def _collect_region_observations(
     valid = np.atleast_1d(instrument.is_valid_observation(orbit_track, target))
     periods = [period for period, is_valid in zip(periods, valid) if is_valid]
     if len(periods) == 0:
-        return _get_empty_region_frame()
+        return get_empty_observation_frame()
     swaths = yield from _get_swaths(geometry, orbit, instrument, periods, elevation)
     return gpd.GeoDataFrame(
         [
@@ -1003,9 +990,9 @@ def collect_region_observations(
             each region, satellite, and instrument, concatenated and sorted
             by start time.
     """
-    single = _is_single(regions, satellites, instrument_index=instrument_index)
-    satellites = _check_satellites(satellites)
-    _check_time_window(start, end)
+    single = is_single(regions, satellites, instrument_index=instrument_index)
+    satellites = check_satellites(satellites)
+    check_time_window(start, end)
     regions = list(regions) if isinstance(regions, (list, tuple)) else [regions]
     for region in regions:
         if not isinstance(region, (geo.Polygon, geo.MultiPolygon)):
@@ -1018,11 +1005,11 @@ def collect_region_observations(
             _collect_region_observations(region, satellite, start, end, index)
             for region in regions
             for satellite in satellites
-            for index in _get_instrument_indices(satellite, instrument_index)
+            for index in get_instrument_indices(satellite, instrument_index)
         ]
     )
-    return _combine_results(
-        gdfs, single, "start", _get_empty_region_frame, stable=False
+    return combine_results(
+        gdfs, single, "start", get_empty_observation_frame, stable=False
     )
 
 
@@ -1049,9 +1036,8 @@ def collect_multi_region_observations(
     Returns:
         geopandas.GeoDataFrame: The data frame with all recorded observations.
     """
-    warn(
-        "collect_multi_region_observations is deprecated and will be removed in a future release: use "
-        "collect_region_observations with instrument_index=None",
-        DeprecationWarning,
+    deprecate(
+        "collect_multi_region_observations",
+        "use collect_region_observations with instrument_index=None",
     )
     return collect_region_observations(region, satellites, start, end, None)

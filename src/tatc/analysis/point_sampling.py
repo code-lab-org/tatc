@@ -17,8 +17,8 @@ from shapely import geometry as geo
 from skyfield.api import wgs84
 from skyfield.framelib import itrs
 
-from .._core.warnings import warn
-from ..constants import EARTH_POLAR_RADIUS, timescale
+from .._core.deprecation import deprecate
+from ..constants import EARTH_POLAR_RADIUS
 from ..schemas import (
     ConicalInstrument,
     GeneralPerturbationsOrbit,
@@ -33,21 +33,25 @@ from ..utils.orbital import compute_apoapsis_radius
 from ..utils.projection import ViewGeometry
 from .._core.frames import compute_line_of_sight, compute_nadir_axes, compute_view_frame
 from .._core.computation import TimeRequest, run
-from .._core.time import index_orbit_track, to_time, to_time_from_offsets
-from .check import (
-    _check_satellite,
-    _check_satellites,
-    _check_time_window,
-    _combine_results,
-    _get_instrument_indices,
-    _is_single,
-    _warn_low_perigees,
+from .._core.time import (
+    check_time_window,
+    index_orbit_track,
+    to_time,
+    to_time_from_offsets,
+)
+from ._frames import combine_results
+from ._inputs import (
+    check_satellite,
+    check_satellites,
+    get_instrument_indices,
+    is_single,
+    warn_low_perigees,
 )
 from .sampling import (
     _build_observation_frame,
     _find_crossings,
-    _get_empty_coverage_frame,
 )
+from ._frames import get_empty_coverage_frame
 
 
 def _get_elevation_angles(
@@ -67,7 +71,7 @@ def _get_elevation_angles(
     """
     longitude, latitude, elevation = get_point_coordinates(point)
     topos = wgs84.latlon(latitude, longitude, elevation)
-    t_track, t_topos = to_time(times), timescale.from_datetimes(times)
+    t_track, t_topos = to_time(times), to_time(times)
     yield [t_track, t_topos]
     orbit_track = satellite.get_track(t_track)
     return np.atleast_1d((orbit_track - topos.at(t_topos)).altaz()[0].degrees)
@@ -235,8 +239,8 @@ def compute_access_periods(
         pandas.Series: the access periods (`pandas.Interval` of UTC
             timestamps), in time order.
     """
-    _warn_low_perigees([_check_satellite(satellite)])
-    _check_time_window(start, end)
+    warn_low_perigees([check_satellite(satellite)])
+    check_time_window(start, end)
     return run(
         _compute_access_periods(point, satellite, start, end, min_elevation_angle)
     )
@@ -727,7 +731,7 @@ def _collect_batch_observations(
             directions, units[:, block], screening_radius[block]
         )
         if len(local_point) == 0:
-            return _get_empty_coverage_frame(omit_solar)
+            return get_empty_coverage_frame(omit_solar)
         window_point = block[local_point]
         window_lower = screen_times[first_step]
         window_upper = screen_times[last_step + 1]
@@ -793,7 +797,7 @@ def _collect_batch_observations(
         if len(frame) > 0:
             frames.append(frame)
     if len(frames) == 0:
-        return _get_empty_coverage_frame(omit_solar)
+        return get_empty_coverage_frame(omit_solar)
     return frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True)
 
 
@@ -1057,9 +1061,9 @@ def collect_observations(
         points = points.geometry
     if isinstance(points, gpd.GeoSeries):
         points = list(points)
-    single = _is_single(points, satellites, instrument_index=instrument_index)
-    satellites = _check_satellites(satellites)
-    _check_time_window(start, end)
+    single = is_single(points, satellites, instrument_index=instrument_index)
+    satellites = check_satellites(satellites)
+    check_time_window(start, end)
     points = list(points) if isinstance(points, (list, tuple)) else [points]
     for point in points:
         if not isinstance(point, (Point, geo.Point)):
@@ -1076,13 +1080,13 @@ def collect_observations(
             )
         )
         for satellite in satellites
-        for index in _get_instrument_indices(satellite, instrument_index)
+        for index in get_instrument_indices(satellite, instrument_index)
     ]
-    return _combine_results(
+    return combine_results(
         gdfs,
         single,
         "start",
-        lambda: _get_empty_coverage_frame(omit_solar),
+        lambda: get_empty_coverage_frame(omit_solar),
         stable=False,
     )
 
@@ -1112,9 +1116,8 @@ def collect_multi_observations(
     Returns:
         geopandas.GeoDataFrame: The data frame with all recorded observations.
     """
-    warn(
-        "collect_multi_observations is deprecated and will be removed in a future release: use "
-        "collect_observations with instrument_index=None",
-        DeprecationWarning,
+    deprecate(
+        "collect_multi_observations",
+        "use collect_observations with instrument_index=None",
     )
     return collect_observations(point, satellites, start, end, None, omit_solar)

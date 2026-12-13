@@ -25,12 +25,17 @@ from tatc.analysis import (
     select_covering_sites,
 )
 from tatc.constants import EARTH_MEAN_RADIUS
-from tatc.schemas import CircularOrbit, Receiver, Transmitter, WalkerConstellation
+from tatc.schemas import (
+    CircularOrbit,
+    Receiver,
+    Transmitter,
+    WalkerConstellation,
+    get_link_modes,
+)
 from tatc.utils import (
     compute_earth_central_angle,
     compute_link_rate,
     compute_slant_range,
-    get_link_modes,
 )
 
 R = EARTH_MEAN_RADIUS

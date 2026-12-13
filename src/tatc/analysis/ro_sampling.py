@@ -23,9 +23,22 @@ from ..constants import timescale
 from ..schemas import OccultationReceiver, Satellite
 from .._core.ellipsoid import ellipsoidal_tangent_point, itrs_rotation
 from ..utils.orbital import compute_vnb_frame
-from .._core.time import index_orbit_track, index_time, to_time_from_offsets
-from .check import _check_satellites, _check_time_window, _get_sounder_indices
+from .._core.time import (
+    check_time_window,
+    index_orbit_track,
+    index_time,
+    to_time,
+    to_time_from_offsets,
+)
+from ._inputs import check_satellites, get_sounder_indices
 from .sampling import _interpolate_profile_point
+from ._frames import (
+    FLOAT,
+    OBJECT,
+    STRING,
+    TIME,
+    build_empty_frame,
+)
 
 
 def _tangent_point_geometry(
@@ -189,7 +202,7 @@ def _find_ro_arcs(
     pairs = [(r, k) for r in range(len(receivers)) for k in range(len(transmitters))]
     if len(pairs) == 0:
         return []
-    t_start, t_end = timescale.from_datetime(start), timescale.from_datetime(end)
+    t_start, t_end = to_time(start), to_time(end)
     jd0, jd1 = t_start.tt, t_end.tt
     if jd0 >= jd1:
         raise ValueError(
@@ -201,7 +214,7 @@ def _find_ro_arcs(
         receivers,
         transmitters,
         pairs,
-        timescale.from_datetimes([start]),
+        to_time([start]),
         everything,
         max_yaw,
     )
@@ -539,21 +552,18 @@ def _get_empty_ro_frame(instrument: bool = False) -> gpd.GeoDataFrame:
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
     """
-    columns = {
-        "receiver": pd.Series([], dtype="str"),
-        **({"instrument": pd.Series([], dtype="str")} if instrument else {}),
-        "transmitter": pd.Series([], dtype="str"),
-        "is_rising": pd.Series([], dtype="float"),
-        "geometry": pd.Series([], dtype="object"),
-        "position": pd.Series([], dtype="object"),
-        "rx_tx_pitch": pd.Series([], dtype="float"),
-        "rx_tx_yaw": pd.Series([], dtype="float"),
-        "tp_tx_azimuth": pd.Series([], dtype="float"),
-        "start": pd.Series([], dtype="datetime64[ns, utc]"),
-        "end": pd.Series([], dtype="datetime64[ns, utc]"),
-        "time": pd.Series([], dtype="datetime64[ns, utc]"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+    return build_empty_frame(
+        {
+            "receiver": STRING,
+            **({"instrument": STRING} if instrument else {}),
+            "transmitter": STRING,
+            "is_rising": FLOAT,
+            "geometry": OBJECT,
+            "position": OBJECT,
+            **dict.fromkeys(["rx_tx_pitch", "rx_tx_yaw", "tp_tx_azimuth"], FLOAT),
+            **dict.fromkeys(["start", "end", "time"], TIME),
+        }
+    )
 
 
 def collect_ro_observations(
@@ -608,9 +618,9 @@ def collect_ro_observations(
             no larger than the shortest profile you expect; a smaller value costs more
             computation but guards against silently skipping brief observation periods.
     """
-    receivers = _check_satellites(receivers, "receivers")
-    transmitters = _check_satellites(transmitters, "transmitters")
-    _check_time_window(start, end)
+    receivers = check_satellites(receivers, "receivers")
+    transmitters = check_satellites(transmitters, "transmitters")
+    check_time_window(start, end)
     # find the valid observation periods of all receivers and transmitters
     # together, scanning at half the shortest profile duration we must not skip
     # (decoupled from time_step so long mission durations don't blow up the
@@ -670,7 +680,7 @@ def _group_receivers(
 ) -> list[list[tuple[Satellite, OccultationReceiver]]]:
     """
     Groups the occultation receivers that satellites carry (see
-    `_get_sounder_indices`) into the groups analyzed together: receivers with
+    `get_sounder_indices`) into the groups analyzed together: receivers with
     the same parameters of the analysis, each satellite at most once in a
     group (as each receiver is named by its satellite).
 
@@ -680,7 +690,7 @@ def _group_receivers(
     """
     groups: dict[tuple, list[list[tuple[Satellite, OccultationReceiver]]]] = {}
     for satellite in receivers:
-        for index in _get_sounder_indices(
+        for index in get_sounder_indices(
             satellite, instrument_index, OccultationReceiver
         ):
             receiver = satellite.instruments[index]
@@ -883,9 +893,9 @@ def collect_occultations(
         ValueError: If a receiver's recording yield is given by constellation
             and one of them is not a catalog navigation system.
     """
-    receivers = _check_satellites(receivers, "receivers")
-    transmitters = _check_satellites(transmitters, "transmitters")
-    _check_time_window(start, end)
+    receivers = check_satellites(receivers, "receivers")
+    transmitters = check_satellites(transmitters, "transmitters")
+    check_time_window(start, end)
     frames = []
     for members in _group_receivers(receivers, instrument_index):
         receiver = members[0][1]

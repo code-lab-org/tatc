@@ -27,7 +27,7 @@ from spiceypy.spiceypy import edlimb, recgeo
 from .. import config, constants
 from .._core.ellipsoid import intersect_limb
 from .._core.frames import NadirReference, VelocityFrame, ViewGeometry
-from .._core.warnings import warn
+from .._core.deprecation import deprecate
 from ._polygons import build_split_polygons
 from ._rays import (
     compute_projected_rays,
@@ -826,10 +826,7 @@ def buffer_target(
     Returns:
         shapely.geometry.Polygon | shapely.geometry.MultiPolygon: The buffered geometry.
     """
-    warn(
-        "buffer_target is deprecated and will be removed in a future release",
-        DeprecationWarning,
-    )
+    deprecate("buffer_target")
     if distance_crs is None:
         _, min_lat, _, max_lat = geometry.bounds
         lat_ts = min(max(abs(min_lat), abs(max_lat)), 89.9)

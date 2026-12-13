@@ -14,26 +14,7 @@ import numpy as np
 import pandas as pd
 
 from ..._core.warnings import warn
-
-
-def _get_times(contacts: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-    """Gets the start and end of each contact (nanoseconds, UTC)."""
-    starts = pd.to_datetime(contacts["start"], utc=True).dt.as_unit("ns")
-    ends = pd.to_datetime(contacts["end"], utc=True).dt.as_unit("ns")
-    return starts.to_numpy(dtype="int64"), ends.to_numpy(dtype="int64")
-
-
-def _get_values(contacts: pd.DataFrame, value: str | None) -> np.ndarray:
-    """Gets the value of each contact (its minutes, or a column)."""
-    if value is None:
-        starts, ends = _get_times(contacts)
-        return (ends - starts) / 60e9
-    if value not in contacts.columns:
-        raise ValueError(f"the contacts have no column {value!r}")
-    values = contacts[value].to_numpy(dtype=float)
-    if not np.isfinite(values).all():
-        raise ValueError(f"the values of {value!r} must be finite")
-    return values
+from ._contacts import get_cliques, get_contact_times, get_contact_values
 
 
 def _get_antennas(
@@ -53,33 +34,6 @@ def _get_antennas(
     if any(int(count) != count or count < 0 for count in limits.values()):
         raise ValueError("the antennas of a station must be a non-negative integer")
     return {name: int(count) for name, count in limits.items()}
-
-
-def _get_cliques(
-    starts: np.ndarray, ends: np.ndarray, members: np.ndarray
-) -> list[np.ndarray]:
-    """
-    Gets the maximal cliques of the intervals `[start, end)` of the members
-    (indices of contacts) of a group: the intervals in progress at a start,
-    before the earliest of their ends, so that a group may have at most its
-    capacity of these at once. An interval without duration is in progress
-    at its start (with those that began before it and have not ended): it
-    precedes intervals of the same start (by end), whatever the order of
-    the members.
-    """
-    order = np.lexsort((ends[members], starts[members]))
-    members = members[order]
-    group_starts, group_ends = starts[members], ends[members]
-    cliques = []
-    for index, time in enumerate(group_starts):
-        progressing = group_ends[: index + 1] > time
-        progressing[index] = True  # (also without duration)
-        active = members[: index + 1][progressing]
-        following = group_starts[index + 1] if index + 1 < len(members) else None
-        # (maximal, if a member ends before the next starts)
-        if len(active) and (following is None or following >= ends[active].min()):
-            cliques.append(active)
-    return cliques
 
 
 def _schedule_satellite(
@@ -206,10 +160,10 @@ def schedule_contacts(
         raise ValueError(f"the contacts have no column {satellite!r}")
     if turnaround < timedelta(0):
         raise ValueError("the turnaround must not be negative")
-    starts, ends = _get_times(contacts)
+    starts, ends = get_contact_times(contacts)
     if (ends < starts).any():
         raise ValueError("a contact ends before it starts")
-    values = _get_values(contacts, value)
+    values = get_contact_values(contacts, value)
     limits = _get_antennas(contacts, antennas, station)
     # (the contacts block a satellite or an antenna until their turnaround)
     ends = ends + pd.Timedelta(turnaround).value
@@ -220,14 +174,14 @@ def schedule_contacts(
     if limits:
         names = contacts[station].to_numpy()[useful]
         for name, capacity in limits.items():
-            for clique in _get_cliques(starts, ends, useful[names == name]):
+            for clique in get_cliques(starts, ends, useful[names == name]):
                 if len(clique) > capacity:
                     rows.append((clique, capacity))
     if rows:
         for members in groups:
             rows.extend(
                 (clique, 1)
-                for clique in _get_cliques(starts, ends, members)
+                for clique in get_cliques(starts, ends, members)
                 if len(clique) > 1
             )
         chosen = np.zeros(len(contacts), dtype=bool)

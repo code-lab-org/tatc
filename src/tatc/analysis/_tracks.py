@@ -27,19 +27,31 @@ from skyfield.timelib import Time
 from skyfield.toposlib import GeographicPosition
 
 from .. import config
-from .._core.warnings import warn
+from .._core.deprecation import deprecate
 from ..constants import de421
 from ..schemas import AllInstruments, Instrument, PixelShape, PointedInstrument
 from ..utils.geometry import split_polygon
 from ..utils.glint import compute_glint_angle
-from .._core.time import index_orbit_track, to_time, to_time_from_offsets
-from .check import (
-    _check_distinct_names,
-    _check_platforms,
-    _check_times,
-    _combine_results,
-    _get_instrument_indices,
-    _is_single,
+from .._core.time import (
+    check_times,
+    index_orbit_track,
+    to_time,
+    to_time_from_offsets,
+)
+from ._frames import (
+    BOOL,
+    FLOAT,
+    OBJECT,
+    STRING,
+    TIME,
+    build_empty_frame,
+    combine_results,
+)
+from ._inputs import (
+    check_distinct_names,
+    check_platforms,
+    get_instrument_indices,
+    is_single,
 )
 from ._platforms import PlatformKind, get_platform_kind
 
@@ -88,11 +100,10 @@ def _get_platform_altaz(platform_altaz: bool, sat_altaz: bool | None) -> bool:
     """
     if sat_altaz is None:
         return platform_altaz
-    warn(
-        "sat_altaz is deprecated and will be removed in a future release: use "
-        "platform_altaz (whose angles are named platform_alt and platform_az, "
-        "formerly sat_alt and sat_az)",
-        DeprecationWarning,
+    deprecate(
+        "sat_altaz",
+        "use platform_altaz (whose angles are named platform_alt and "
+        "platform_az, formerly sat_alt and sat_az)",
     )
     return platform_altaz or sat_altaz
 
@@ -133,16 +144,10 @@ def _get_empty_track(
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
     """
-    columns = {}
-    if timed:
-        columns["time"] = pd.Series([], dtype="datetime64[ns, utc]")
-    columns[kind.column] = pd.Series([], dtype="str")
-    columns["instrument"] = pd.Series([], dtype="str")
-    columns["valid_obs"] = pd.Series([], dtype="bool")
-    columns["geometry"] = pd.Series([], dtype="object")
-    for name in angles:
-        columns[name] = pd.Series([], dtype="float")
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+    columns = {"time": TIME} if timed else {}
+    columns |= {kind.column: STRING, "instrument": STRING, "valid_obs": BOOL}
+    columns |= {"geometry": OBJECT, **dict.fromkeys(angles, FLOAT)}
+    return build_empty_frame(columns)
 
 
 def _get_mask_geometry(mask: Mask) -> Polygon | MultiPolygon:
@@ -228,7 +233,7 @@ class _FootprintRequest:
         pixel_footprints: PixelShape | None = None,
     ) -> _FootprintRequest:
         """
-        Creates a request, checking its times (see `_check_times`) and
+        Creates a request, checking its times (see `check_times`) and
         splitting its mask (see `_get_mask_geometry`).
 
         Args:
@@ -248,7 +253,7 @@ class _FootprintRequest:
         Returns:
             _FootprintRequest: the request
         """
-        _check_times(times)
+        check_times(times)
         if pixel_footprints is not None:
             if not pixels:
                 raise ValueError("pixel footprints require pixels")
@@ -332,10 +337,10 @@ def _collect_tracks(
 ) -> gpd.GeoDataFrame:
     """
     Collects the tracks (or pixels) of the instruments of platforms of a
-    kind: checks the platforms (see `_check_platforms`, with distinct names,
-    see `_check_distinct_names`), collects the track of each platform's
+    kind: checks the platforms (see `check_platforms`, with distinct names,
+    see `check_distinct_names`), collects the track of each platform's
     instruments (or of each platform without instruments), and combines
-    them (see `_combine_results`): for a single platform and instrument, its
+    them (see `combine_results`): for a single platform and instrument, its
     track; otherwise, those of each platform and instrument, concatenated
     and sorted by time (or, without times, in the order of the platforms and
     their instruments).
@@ -353,9 +358,9 @@ def _collect_tracks(
     Returns:
         geopandas.GeoDataFrame: the tracks
     """
-    single = _is_single(platforms, instrument_index=request.instrument_index)
-    checked = _check_platforms(platforms, kind)
-    _check_distinct_names(checked, kind, kind.argument)
+    single = is_single(platforms, instrument_index=request.instrument_index)
+    checked = check_platforms(platforms, kind)
+    check_distinct_names(checked, kind, kind.argument)
     # fixed platforms without times have static footprints
     timed = not kind.fixed or request.times is not None
 
@@ -374,7 +379,7 @@ def _collect_tracks(
     tracks = []
     for platform in checked:
         indices = (
-            _get_instrument_indices(platform, request.instrument_index)
+            get_instrument_indices(platform, request.instrument_index)
             if kind.instrumented
             else [None]
         )
@@ -382,7 +387,7 @@ def _collect_tracks(
             track = collect(platform, index, request)
             tracks.append(get_empty() if track is None else track)
     if timed:
-        return _combine_results(tracks, single, "time", get_empty)
+        return combine_results(tracks, single, "time", get_empty)
     tracks = [track for track in tracks if not track.empty]
     if len(tracks) == 0:
         return get_empty()

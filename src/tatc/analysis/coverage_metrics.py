@@ -15,13 +15,17 @@ import pandas as pd
 import shapely
 
 from .._core.geometry import hash_geometries
-from .check import (
-    _aggregate_names,
-    _check_time_window,
-    _get_empty_observation_frame,
-    _get_platform_columns,
-    _get_platform_kinds,
+from ._frames import (
+    DURATION,
+    INTEGER,
+    TARGET,
+    aggregate_names,
+    build_empty_frame,
+    get_empty_observation_frame,
+    get_platform_columns,
+    get_platform_kinds,
 )
+from .._core.time import check_time_window
 from ._platforms import PLATFORM_COLUMNS
 
 
@@ -226,9 +230,9 @@ def aggregate_observations(observations: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
             `start`, `epoch`, `end`, `access`, and `revisit` (also when
             empty).
     """
-    platform_columns = _get_platform_columns(observations)
+    platform_columns = get_platform_columns(observations)
     if observations.empty:
-        empty = _get_empty_observation_frame(platform_columns)
+        empty = get_empty_observation_frame(platform_columns)
         empty["access"] = pd.Series([], dtype="timedelta64[ns]")
         empty["revisit"] = pd.Series([], dtype="timedelta64[ns]")
         return empty
@@ -256,14 +260,14 @@ def aggregate_observations(observations: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     # the contributors of each group, in order of their kind and start
     named = grouped
     if len(platform_columns) > 1:
-        rank = pd.Index(PLATFORM_COLUMNS).get_indexer(_get_platform_kinds(gdf))
+        rank = pd.Index(PLATFORM_COLUMNS).get_indexer(get_platform_kinds(gdf))
         by_kind = np.lexsort((rank, group))
         named = gdf.iloc[by_kind].groupby(group[by_kind], sort=False)
     aggregated = gpd.GeoDataFrame(
         {
             "target_hash": grouped["target_hash"].first(),
             **{
-                column: _aggregate_names(named, column).astype(gdf[column].dtype)
+                column: aggregate_names(named, column).astype(gdf[column].dtype)
                 for column in [*platform_columns, "instrument"]
             },
             "start": grouped["start"].min(),
@@ -279,7 +283,7 @@ def aggregate_observations(observations: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     aggregated["epoch"] = (
         aggregated["start"] + (aggregated["end"] - aggregated["start"]) / 2
     )
-    # the columns of the observations (see `_get_empty_observation_frame`)
+    # the columns of the observations (see `get_empty_observation_frame`)
     aggregated = aggregated[
         ["target_hash", "geometry", *platform_columns, "instrument"]
         + ["start", "epoch", "end"]
@@ -304,14 +308,8 @@ def _get_empty_reduce_frame(columns: list[str]) -> gpd.GeoDataFrame:
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
     """
-    return gpd.GeoDataFrame(
-        {
-            "target_hash": pd.Series([], dtype="str"),
-            "geometry": pd.Series([], dtype="object"),
-            **{column: pd.Series([], dtype="timedelta64[ns]") for column in columns},
-            "samples": pd.Series([], dtype="int"),
-        },
-        crs="EPSG:4326",
+    return build_empty_frame(
+        {**TARGET, **dict.fromkeys(columns, DURATION), "samples": INTEGER}
     )
 
 
@@ -510,7 +508,7 @@ def count_observations(
             (`start`): one column (`observations`), or one for each group
             (named by its value, or its values for several columns).
     """
-    _check_time_window(start, end)
+    check_time_window(start, end)
     if step <= timedelta(0):
         raise ValueError(f"step ({step}) must be positive")
     count = int(np.ceil((end - start) / step))

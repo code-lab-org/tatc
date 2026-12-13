@@ -26,9 +26,10 @@ from ...constants import de421
 from ...schemas import GroundStation, Relay, Satellite
 from ...schemas.communication import DataFlow
 from ..._core.time import to_time_from_offsets
-from ..check import _get_platform_columns
+from .._frames import get_platform_columns
 from ..._core.results import get_observation_times
-from .latency_sampling import _find_downlinks, _get_empty_latency_frame
+from .._frames import get_empty_latency_frame
+from .latency_sampling import _find_downlinks
 from .link_sampling import (
     _get_terminals,
     _to_utc,
@@ -1028,8 +1029,8 @@ def compute_data_flow(
         end=end,
         model=model,
     )
-    empty = _get_empty_latency_frame(
-        _get_platform_columns(observations),
+    empty = get_empty_latency_frame(
+        get_platform_columns(observations),
         angles="platform_alt" in observations.columns or len(observations.columns) == 0,
     )
     columns = list(empty.columns)

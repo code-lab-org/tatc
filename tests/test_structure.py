@@ -7,6 +7,8 @@ and private names stay within their package.
 """
 
 import ast
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -44,7 +46,8 @@ UPWARD = {
         "Architecture.evaluate is a shortcut to analysis.evaluate_architecture"
     ),
     ("tatc.utils.link_budget", "tatc.schemas.communication"): (
-        "get_link_modes builds the LinkMode schemas of a link budget"
+        "get_link_modes, moved to tatc.schemas, is imported by its former path "
+        "(deprecated until TAT-C 4.0)"
     ),
 }
 """
@@ -53,7 +56,7 @@ The imports of a package of higher rank, each made when a function is called
 """
 
 PRIVATE = {
-    ("tatc.analysis.architecture", "tatc.schemas.architecture", "_field_of"): (
+    ("tatc.analysis._evaluation", "tatc.schemas.architecture", "_field_of"): (
         "the evaluation of an architecture reads which of its fields holds a member"
     ),
     (
@@ -61,34 +64,6 @@ PRIVATE = {
         "tatc.schemas.instrument.sounder",
         "_default_scan_direction",
     ): "limb sampling applies the default scan direction of a limb sounder",
-    ("tatc.tradespace.missions.observations", "tatc.analysis.architecture", "_Parts"): (
-        "trade studies reuse the stages of evaluating an architecture"
-    ),
-    (
-        "tatc.tradespace.missions.observations",
-        "tatc.analysis.architecture",
-        "_evaluate",
-    ): ("trade studies reuse the stages of evaluating an architecture"),
-    (
-        "tatc.tradespace.missions.observations",
-        "tatc.analysis.architecture",
-        "_collect_contacts",
-    ): "trade studies reuse the stages of evaluating an architecture",
-    (
-        "tatc.tradespace.missions.observations",
-        "tatc.analysis.communications.latency_sampling",
-        "_get_empty_relay_contacts_frame",
-    ): "trade studies reuse the stages of evaluating an architecture",
-    (
-        "tatc.tradespace.missions.stations",
-        "tatc.analysis.communications.contact_scheduling",
-        "_get_cliques",
-    ): ("the selection of ground stations shares the scheduling of contacts"),
-    (
-        "tatc.tradespace.missions.stations",
-        "tatc.analysis.communications.contact_scheduling",
-        "_get_values",
-    ): ("the selection of ground stations shares the scheduling of contacts"),
 }
 """
 The private names imported from another package, by importing module,
@@ -194,6 +169,25 @@ class TestStructure(unittest.TestCase):
             _get_module_name(path)[0]: _get_imports(path)
             for path in sorted(PACKAGE.rglob("*.py"))
         }
+
+    def test_packages_imported_when_used(self):
+        """Importing TAT-C imports its packages only when they are used."""
+        code = (
+            "import sys, tatc; "
+            "print(sorted(m for m in sys.modules if m.count('.') == 1 "
+            "and m.startswith('tatc.') and not m.startswith('tatc._'))); "
+            "tatc.analysis; print('tatc.analysis' in sys.modules)"
+        )
+        lines = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        ).stdout.splitlines()
+        self.assertEqual(lines, ["['tatc.resources']", "True"])
+        for name in tatc.__all__:
+            with self.subTest(package=name):
+                self.assertEqual(getattr(tatc, name).__name__, f"tatc.{name}")
+                self.assertIn(name, dir(tatc))
+        with self.assertRaises(AttributeError):
+            getattr(tatc, "nothing")
 
     def test_every_package_ranked(self):
         """

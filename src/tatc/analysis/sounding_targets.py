@@ -21,10 +21,11 @@ from ..schemas import LimbSounder, OccultationReceiver, Satellite
 from ..utils.geometry import hash_geometry
 from .._core.geometry import get_point_coordinates
 from .architecture import _split_targets
-from .check import _check_instrument_index, _check_satellites, _check_time_window
+from ._inputs import check_instrument_index, check_satellites
+from .._core.time import check_time_window
 from .limb_sampling import collect_limb_soundings
 from .ro_sampling import collect_occultations
-from .sampling import _get_empty_coverage_frame
+from ._frames import get_empty_coverage_frame
 
 
 def _collect_soundings(
@@ -45,7 +46,7 @@ def _collect_soundings(
         instruments = satellite.instruments
     else:
         instruments = [
-            satellite.instruments[_check_instrument_index(satellite, instrument_index)]
+            satellite.instruments[check_instrument_index(satellite, instrument_index)]
         ]
     kinds = {
         kind
@@ -150,11 +151,11 @@ def collect_sounding_observations(
     """
     if radius <= 0:
         raise ValueError("radius must be positive")
-    _check_time_window(start, end)
-    empty = _get_empty_coverage_frame(True)
+    check_time_window(start, end)
+    empty = get_empty_coverage_frame(True)
     if not isinstance(platform, Satellite):
         return empty
-    satellite = _check_satellites(platform)[0]
+    satellite = check_satellites(platform)[0]
     points, regions = _split_targets(targets)
     soundings = _collect_soundings(
         satellite, start, end, instrument_index, transmitters, time_step

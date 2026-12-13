@@ -18,7 +18,7 @@ from sgp4.conveniences import sat_epoch_datetime
 from skyfield.api import EarthSatellite
 
 from ... import constants, utils
-from ...utils.cache import get_cached
+from ..._core.cache import get_cached
 from ...utils._propagation import (
     RepeatCycleSearch,
     compute_repeat_element,

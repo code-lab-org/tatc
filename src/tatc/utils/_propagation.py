@@ -24,6 +24,7 @@ from .. import config, constants
 from .._core.computation import TimeRequest
 from .._core.earth_orientation import interpolate_earth_orientation
 from .._core.warnings import warn
+from .._core.time import to_time
 
 if TYPE_CHECKING:
     from ..schemas.orbit.gp_elements import GeneralPerturbationsElements
@@ -111,9 +112,7 @@ def get_closest_return(
             velocity (m/s), or None if no closest return is found
     """
     # initial position and velocity in the Earth-fixed frame
-    position_0, velocity_0 = satellite.at(
-        constants.timescale.from_datetime(epoch)
-    ).frame_xyz_and_velocity(itrs)
+    position_0, velocity_0 = satellite.at(to_time(epoch)).frame_xyz_and_velocity(itrs)
     p_0_m = np.array(position_0.m)
     v_0_m_per_s = np.array(velocity_0.m_per_s)
 
@@ -124,8 +123,8 @@ def get_closest_return(
     position_error.rough_period = period / 86400  # type: ignore
     window = timedelta(seconds=period / 2)
     times, errors = find_minima(
-        constants.timescale.from_datetime(center - window),
-        constants.timescale.from_datetime(center + window),
+        to_time(center - window),
+        to_time(center + window),
         position_error,
     )
     if len(times) == 0:
@@ -556,7 +555,7 @@ class RepeatTrack:
         self.satellite = element.to_skyfield()
         self.epoch = element.epoch
         self.repeat_cycle = repeat_cycle
-        self.epoch_time = constants.timescale.from_datetime(element.epoch)
+        self.epoch_time = to_time(element.epoch)
 
     def shift(self, t: Time) -> Time:
         """
@@ -673,8 +672,8 @@ class RepeatTrack:
         times, codes = yield from find_events(
             self.satellite,
             topos,
-            constants.timescale.from_datetime(min(p[1] for p in pieces)),
-            constants.timescale.from_datetime(max(p[2] for p in pieces)),
+            to_time(min(p[1] for p in pieces)),
+            to_time(max(p[2] for p in pieces)),
             min_elevation_angle,
         )
         if len(codes) == 0:

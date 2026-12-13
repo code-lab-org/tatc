@@ -25,16 +25,20 @@ from ..utils.geometry import project_polygon_to_elevation, split_polygon
 from .._core.geometry import get_point_coordinates, hash_geometries
 from ._tracks import Mask, _collect_tracks, _FootprintRequest, _get_viewing_geometry
 from .airborne_track import _collect_aircraft
-from .check import (
-    _check_platform_lookup,
-    _dissolve_footprints,
-    _get_empty_observation_frame,
-    _get_instruments,
-    _get_platform_columns,
-    _get_platform_lookup,
-    _get_platforms,
-    _group_platforms,
-    _is_single,
+from ._frames import (
+    PLATFORM_ANGLES,
+    check_platform_lookup,
+    dissolve_frame,
+    get_empty_footprint_observations,
+    get_empty_radar_track,
+    get_instruments,
+    get_platform_columns,
+    get_platform_lookup,
+    get_platforms,
+)
+from ._inputs import (
+    group_platforms,
+    is_single,
 )
 from ._platforms import (
     AIRCRAFT,
@@ -45,7 +49,7 @@ from ._platforms import (
     SURFACE_PLATFORM,
 )
 from .ground_track import _collect_satellite
-from .radar_track import _collect_radar_station, _get_empty_radar_track
+from .radar_track import _collect_radar_station
 from .region_sampling import _get_polygons, _get_region_elevation
 from .surface_track import _collect_surface_platform
 
@@ -53,7 +57,7 @@ _COLLECTORS = {
     SATELLITE: (_collect_satellite,),
     AIRCRAFT: (_collect_aircraft,),
     SURFACE_PLATFORM: (_collect_surface_platform,),
-    RADAR_STATION: (_collect_radar_station, _get_empty_radar_track),
+    RADAR_STATION: (_collect_radar_station, get_empty_radar_track),
 }
 """
 The collector of the footprints of a platform of each kind (see
@@ -150,8 +154,8 @@ def collect_footprints(
             (footprints without a time last, in the order of their
             platforms).
     """
-    single = _is_single(platforms, instrument_index=instrument_index)
-    groups = _group_platforms(platforms)
+    single = is_single(platforms, instrument_index=instrument_index)
+    groups = group_platforms(platforms)
     elevations = _get_kind_elevations(elevation)
     if groups[SATELLITE] and times is None:
         raise ValueError("times are required to collect the footprints of satellites")
@@ -219,7 +223,7 @@ def dissolve_footprints(
             column `geometry`), or one row for each group (with the columns
             of `by`), or none if no observation is valid.
     """
-    return _dissolve_footprints(footprints, by)
+    return dissolve_frame(footprints, by)
 
 
 def collect_footprint_observations(
@@ -309,9 +313,9 @@ def collect_footprint_observations(
             `platform_az`), sorted by start time.
     """
     targets = _get_targets(targets)
-    lookup = None if platforms is None else _get_platform_lookup(platforms)
-    platform_columns = _get_platform_columns(footprints)
-    empty = _get_empty_footprint_observations(platform_columns, lookup is not None)
+    lookup = None if platforms is None else get_platform_lookup(platforms)
+    platform_columns = get_platform_columns(footprints)
+    empty = get_empty_footprint_observations(platform_columns, lookup is not None)
     if len(targets) == 0 or footprints.empty:
         return empty
     if "time" not in footprints.columns or footprints["time"].isna().any():
@@ -320,12 +324,12 @@ def collect_footprint_observations(
             "platforms and radar stations with times"
         )
     frame = footprints.reset_index(drop=True)
-    keys = _get_platforms(frame)
+    keys = get_platforms(frame)
     if lookup is not None:
-        _check_platform_lookup(lookup, keys)
+        check_platform_lookup(lookup, keys)
     times = pd.DatetimeIndex(frame["time"]).tz_convert("UTC").as_unit("ns")
     # the instrument of each footprint (none for a radar station)
-    instruments = _get_instruments(frame)
+    instruments = get_instruments(frame)
     # the track of each platform's instrument, and the position of each
     # footprint in it (in time order)
     track, _ = pd.factorize(
@@ -515,34 +519,6 @@ def _get_swath(
     return swath
 
 
-_ANGLE_COLUMNS = ("platform_alt", "platform_az")
-"""
-The columns of the angles of observations of points by footprints (see
-`collect_footprint_observations`), as of `collect_observations`.
-"""
-
-
-def _get_empty_footprint_observations(
-    platform_columns: list[str], angles: bool
-) -> gpd.GeoDataFrame:
-    """
-    Gets an empty data frame of the observations of targets by footprints
-    (see `collect_footprint_observations`).
-
-    Args:
-        platform_columns (list[str]): The columns that name the platforms.
-        angles (bool): `True` to include the platform's angles.
-
-    Returns:
-        geopandas.GeoDataFrame: Empty data frame.
-    """
-    frame = _get_empty_observation_frame(platform_columns)
-    if angles:
-        for column in _ANGLE_COLUMNS:
-            frame[column] = pd.Series([], dtype="float")
-    return frame
-
-
 def _add_point_angles(
     observations: gpd.GeoDataFrame,
     targets: _Targets,
@@ -565,7 +541,7 @@ def _add_point_angles(
         epoch (pandas.DatetimeIndex): The epoch of each observation.
         lookup (Mapping[str, AllPlatforms]): The platform of each key.
     """
-    angles = {column: np.full(len(observations), np.nan) for column in _ANGLE_COLUMNS}
+    angles = {column: np.full(len(observations), np.nan) for column in PLATFORM_ANGLES}
     points = targets.is_point[observed]
     for key in pd.unique(keys[points]):
         index = np.flatnonzero(points & (keys == key))
@@ -578,7 +554,7 @@ def _add_point_angles(
                 targets.elevations[observed[index]],
             ),
         )
-        for column in _ANGLE_COLUMNS:
+        for column in PLATFORM_ANGLES:
             angles[column][index] = geometry[column]
     for column, values in angles.items():
         observations[column] = values
@@ -713,7 +689,7 @@ def _get_kind_without_elevation(
 
     Args:
         groups (Mapping[PlatformKind, list]): The platforms of each kind
-            (see `tatc.analysis.check._group_platforms`).
+            (see `tatc.analysis._inputs.group_platforms`).
         elevations (Mapping[PlatformKind, float | None]): The elevation of
             each kind (see `_get_kind_elevations`).
 
@@ -743,7 +719,7 @@ def _warn_kind_elevations(frames: list[gpd.GeoDataFrame]) -> None:
         elevations = _get_footprint_elevations(frame.geometry.to_numpy())
         if frame.empty or np.all(np.isnan(elevations)):
             continue
-        ranges[_get_platform_columns(frame)[0]] = (
+        ranges[get_platform_columns(frame)[0]] = (
             np.nanmin(elevations),
             np.nanmax(elevations),
         )

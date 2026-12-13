@@ -10,7 +10,7 @@ import unittest
 
 from pydantic import BaseModel
 
-from tatc.utils.cache import get_cached
+from tatc._core.cache import get_cached
 
 
 class Unpicklable:

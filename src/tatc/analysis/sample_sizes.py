@@ -26,12 +26,12 @@ from ..schemas import (
 )
 from ..utils.projection import VelocityFrame, compute_view_angles
 from ._tracks import _get_viewing_geometry
-from .check import (
-    _check_platform_lookup,
-    _get_instruments,
-    _get_platform_columns,
-    _get_platform_lookup,
-    _get_platforms,
+from ._frames import (
+    check_platform_lookup,
+    get_instruments,
+    get_platform_columns,
+    get_platform_lookup,
+    get_platforms,
 )
 from .._core.results import get_observation_times
 from ._platforms import get_platform_kind
@@ -97,7 +97,7 @@ def _name_receivers(observations: pd.DataFrame) -> pd.DataFrame:
     satellite of their receiver in a `receiver` column (see
     `collect_occultations`), as a satellite.
     """
-    if "receiver" in observations.columns and not _get_platform_columns(observations):
+    if "receiver" in observations.columns and not get_platform_columns(observations):
         return observations.assign(satellite=observations["receiver"])
     return observations
 
@@ -178,7 +178,7 @@ def compute_sample_sizes(
         geopandas.GeoDataFrame: the observations, with the sample sizes,
             spacings, azimuths, slant ranges, and scan angles.
     """
-    lookup = _get_platform_lookup(platforms)
+    lookup = get_platform_lookup(platforms)
     result = observations.copy()
     for column in _COLUMNS:
         result[column] = np.nan
@@ -211,9 +211,9 @@ def compute_sample_sizes(
             longitude[is_position] = shapely.get_x(chosen)
             latitude[is_position] = shapely.get_y(chosen)
             elevation[is_position] = np.nan_to_num(shapely.get_z(chosen))
-    keys = _get_platforms(_name_receivers(observations))
-    _check_platform_lookup(lookup, keys)
-    names = _get_instruments(observations)
+    keys = get_platforms(_name_receivers(observations))
+    check_platform_lookup(lookup, keys)
+    names = get_instruments(observations)
     position = np.arange(len(observations))
     columns = {column: result.columns.get_loc(column) for column in _COLUMNS}
     for (key, name), index in (

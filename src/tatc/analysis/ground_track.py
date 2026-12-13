@@ -26,11 +26,18 @@ from ._tracks import (
     _FootprintRequest,
     _get_platform_altaz,
 )
-from .check import (
-    _check_distinct_names,
-    _check_satellites,
-    _dissolve_footprints,
-    _get_instrument_indices,
+from ._frames import (
+    INTEGER,
+    OBJECT,
+    STRING,
+    TIME,
+    build_empty_frame,
+    dissolve_frame,
+)
+from ._inputs import (
+    check_distinct_names,
+    check_satellites,
+    get_instrument_indices,
 )
 from ._platforms import SATELLITE
 from .region_sampling import compute_region_access_periods
@@ -264,15 +271,16 @@ def _get_empty_orbit_coverage() -> gpd.GeoDataFrame:
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
     """
-    columns = {
-        "satellite": pd.Series([], dtype="str"),
-        "instrument": pd.Series([], dtype="str"),
-        "orbit_id": pd.Series([], dtype="int"),
-        "start": pd.Series([], dtype="datetime64[ns, utc]"),
-        "end": pd.Series([], dtype="datetime64[ns, utc]"),
-        "geometry": pd.Series([], dtype="object"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+    return build_empty_frame(
+        {
+            "satellite": STRING,
+            "instrument": STRING,
+            "orbit_id": INTEGER,
+            "start": TIME,
+            "end": TIME,
+            "geometry": OBJECT,
+        }
+    )
 
 
 def _compute_orbit_coverage(
@@ -366,14 +374,14 @@ def compute_ground_track(
         times, instrument_index, elevation, mask, time_step=time_step
     )
     if dissolve_orbits:
-        return _dissolve_footprints(
+        return dissolve_frame(
             _collect_tracks(satellites, SATELLITE, request, _collect_satellite)
         )
-    checked = _check_satellites(satellites)
-    _check_distinct_names(checked, SATELLITE, SATELLITE.argument)
+    checked = check_satellites(satellites)
+    check_distinct_names(checked, SATELLITE, SATELLITE.argument)
     orbits = []
     for satellite in checked if len(times) > 0 else []:
-        for index in _get_instrument_indices(satellite, instrument_index):
+        for index in get_instrument_indices(satellite, instrument_index):
             track = _collect_satellite(satellite, index, request)
             if track is not None:
                 track = track[track["valid_obs"]]

@@ -14,7 +14,7 @@ import sys
 from types import ModuleType
 from typing import Any
 
-from .warnings import warn
+from .deprecation import deprecate
 
 _MISSIONS = [
     "cache",
@@ -50,6 +50,7 @@ MOVED = {
         f"tatc.analysis.{m}": f"tatc.analysis.communications.{m}"
         for m in _COMMUNICATIONS
     },
+    "tatc.utils.cache": "tatc._core.cache",
 }
 """The current path of each moved module, by its former path."""
 
@@ -58,10 +59,9 @@ def _warn_moved(name: str) -> None:
     """
     Warns that the former path of a moved module is deprecated.
     """
-    warn(
-        f"the module {name} is deprecated and will be removed in TAT-C 4.0: "
+    deprecate(
+        f"the module {name}",
         f"import {MOVED[name]} (or the names of its package) instead",
-        DeprecationWarning,
     )
 
 

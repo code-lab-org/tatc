@@ -27,7 +27,7 @@ from typing import Any
 
 import numpy as np
 
-from ..._core.warnings import warn as _warn
+from ..._core.deprecation import deprecate
 from .events import _per_type, _per_type_values
 from ..nodes import Categorical
 from ..space import DesignSpace
@@ -50,11 +50,7 @@ def _renamed(name: str, module: str) -> Any:
     """
     if name not in _RENAMED:
         raise AttributeError(f"module {module!r} has no attribute {name!r}")
-    _warn(
-        f"{name} is deprecated and will be removed in a future release: use "
-        + _RENAMED[name],
-        DeprecationWarning,
-    )
+    deprecate(name, f"use {_RENAMED[name]}")
     return globals()[_RENAMED[name]]
 
 

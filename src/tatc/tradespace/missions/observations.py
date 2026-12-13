@@ -27,12 +27,10 @@ from pydantic import BaseModel
 
 from ...analysis.architecture import (
     ArchitectureEvaluation,
-    _collect_contacts,
-    _evaluate,
-    _Parts,
     collect_platform_observations,
 )
-from ...analysis.communications.latency_sampling import _get_empty_relay_contacts_frame
+from ...analysis._evaluation import ArchitectureParts, collect_contacts, evaluate_parts
+from ...analysis._frames import get_empty_relay_contacts_frame
 from ...schemas import AllPlatforms, Architecture, GroundStation, Relay, Satellite
 from ...schemas.communication import DataFlow
 from .cache import SatelliteCache, get_satellite_key
@@ -240,7 +238,7 @@ def _contact(start: datetime, end: datetime, link: _Link) -> pd.DataFrame:
     endpoint = link.endpoint
     stations = [endpoint] if isinstance(endpoint, GroundStation) else []
     relays = [endpoint] if isinstance(endpoint, Relay) else []
-    return _collect_contacts(satellite, stations, relays, start, end)
+    return collect_contacts(satellite, stations, relays, start, end)
 
 
 def _as_architecture(built: Architecture | Sequence[Satellite]) -> Architecture:
@@ -258,7 +256,7 @@ class _Cached:
     """
     The analyses of the members of an architecture by observations (of the
     targets of a seed), cached (see `Observations` and
-    `tatc.analysis.architecture._Parts`).
+    `tatc.analysis._evaluation.ArchitectureParts`).
     """
 
     observations: Observations
@@ -293,7 +291,7 @@ class _Cached:
         # pylint: disable-next=protected-access
         contacts = self.observations._contacts(start, end)(links)
         if len(contacts) == 0:
-            return _get_empty_relay_contacts_frame()
+            return get_empty_relay_contacts_frame()
         return contacts.sort_values("start", kind="stable").reset_index(drop=True)
 
 
@@ -580,9 +578,9 @@ class Observations(Forgetful):
         start = self.start_of(design)
         # pylint: disable-next=protected-access
         analyses = _Cached(self, self.targets._seed_of(design))
-        return _evaluate(
+        return evaluate_parts(
             _as_architecture(architecture),
-            _Parts(analyses, start, start + self.duration),
+            ArchitectureParts(analyses, start, start + self.duration),
             metrics,
             self.during_contact,
             self.data_flow,

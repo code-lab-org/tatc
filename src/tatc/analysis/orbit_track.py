@@ -11,7 +11,6 @@ from enum import Enum
 
 import geopandas as gpd
 import numpy as np
-import pandas as pd
 import shapely
 from shapely.geometry import MultiPolygon, Polygon
 from skyfield.api import wgs84
@@ -28,14 +27,21 @@ from ..schemas import (
     Satellite,
 )
 from ..utils.observation import field_of_regard_to_swath_width
-from .._core.time import index_orbit_track, to_time
-from .check import (
-    _check_satellites,
-    _check_times,
-    _combine_results,
-    _get_instrument_indices,
-    _is_single,
+from .._core.time import (
+    check_times,
+    index_orbit_track,
+    to_time,
 )
+from ._frames import (
+    BOOL,
+    FLOAT,
+    OBJECT,
+    STRING,
+    TIME,
+    build_empty_frame,
+    combine_results,
+)
+from ._inputs import check_satellites, get_instrument_indices, is_single
 
 
 def _swath_width(
@@ -70,15 +76,16 @@ def _get_empty_orbit_track() -> gpd.GeoDataFrame:
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
     """
-    columns = {
-        "time": pd.Series([], dtype="datetime64[ns, utc]"),
-        "satellite": pd.Series([], dtype="str"),
-        "instrument": pd.Series([], dtype="str"),
-        "swath_width": pd.Series([], dtype="float"),
-        "valid_obs": pd.Series([], dtype="bool"),
-        "geometry": pd.Series([], dtype="object"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+    return build_empty_frame(
+        {
+            "time": TIME,
+            "satellite": STRING,
+            "instrument": STRING,
+            "swath_width": FLOAT,
+            "valid_obs": BOOL,
+            "geometry": OBJECT,
+        }
+    )
 
 
 class OrbitCoordinate(str, Enum):
@@ -156,9 +163,9 @@ def collect_orbit_track(
             `instrument_index`), in the order of `times`; otherwise, those of
             each satellite and instrument, concatenated and sorted by time.
     """
-    single = _is_single(satellites, instrument_index=instrument_index)
-    satellites = _check_satellites(satellites)
-    _check_times(times)
+    single = is_single(satellites, instrument_index=instrument_index)
+    satellites = check_satellites(satellites)
+    check_times(times)
     if len(times) == 0:
         return _get_empty_orbit_track()
     # the times, shared by every satellite (with their Earth orientation)
@@ -177,9 +184,9 @@ def collect_orbit_track(
             solar_beta,
         )
         for satellite in satellites
-        for index in _get_instrument_indices(satellite, instrument_index, sounders=True)
+        for index in get_instrument_indices(satellite, instrument_index, sounders=True)
     ]
-    return _combine_results(tracks, single, "time", _get_empty_orbit_track)
+    return combine_results(tracks, single, "time", _get_empty_orbit_track)
 
 
 def _collect_orbit_track(

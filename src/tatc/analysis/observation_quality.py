@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from ..schemas import AllInstruments, AllPlatforms
-from .check import _get_instruments, _get_platform_lookup, _get_platforms
+from ._frames import get_instruments, get_platform_lookup, get_platforms
 from .sample_sizes import _get_sized_instrument, _name_receivers, compute_sample_sizes
 
 _QUALITY_COLUMNS = [
@@ -93,15 +93,15 @@ def compute_observation_quality(
         result[column] = np.nan
     if len(result) == 0:
         return result
-    lookup = _get_platform_lookup(platforms)
+    lookup = get_platform_lookup(platforms)
     distance = result["platform_range"].to_numpy(dtype=float)
     position = np.arange(len(result))
     columns = {column: result.columns.get_loc(column) for column in _QUALITY_COLUMNS}
     for (key, name), index in (
         pd.DataFrame(
             {
-                "key": _get_platforms(_name_receivers(observations)),
-                "name": _get_instruments(observations),
+                "key": get_platforms(_name_receivers(observations)),
+                "name": get_instruments(observations),
             }
         )
         .groupby(["key", "name"], sort=False, dropna=False)

@@ -25,14 +25,19 @@ from .._core.ellipsoid import (
     rectangular_to_geodetic,
 )
 from ..utils.orbital import compute_vnb_frame
-from .._core.time import to_time_from_offsets
-from .check import (
-    _check_satellites,
-    _check_time_window,
-    _check_times,
-    _get_sounder_indices,
+from .._core.time import (
+    check_time_window,
+    check_times,
+    to_time_from_offsets,
 )
+from ._inputs import check_satellites, get_sounder_indices
 from .sampling import _interpolate_profile_point
+from ._frames import (
+    OBJECT,
+    STRING,
+    TIME,
+    build_empty_frame,
+)
 
 
 def _limb_tangent_point(
@@ -263,16 +268,15 @@ def _get_empty_limb_frame(instrument: bool = False) -> gpd.GeoDataFrame:
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
     """
-    columns = {
-        "satellite": pd.Series([], dtype="str"),
-        **({"instrument": pd.Series([], dtype="str")} if instrument else {}),
-        "geometry": pd.Series([], dtype="object"),
-        "position": pd.Series([], dtype="object"),
-        "start": pd.Series([], dtype="datetime64[ns, utc]"),
-        "end": pd.Series([], dtype="datetime64[ns, utc]"),
-        "time": pd.Series([], dtype="datetime64[ns, utc]"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+    return build_empty_frame(
+        {
+            "satellite": STRING,
+            **({"instrument": STRING} if instrument else {}),
+            "geometry": OBJECT,
+            "position": OBJECT,
+            **dict.fromkeys(["start", "end", "time"], TIME),
+        }
+    )
 
 
 def collect_limb_observations(
@@ -329,8 +333,8 @@ def collect_limb_observations(
             each scan. Defaults to the midpoint of `scan_elevations`
             (`(min + max) / 2`) when `None`.
     """
-    satellites = _check_satellites(satellites)
-    _check_times(times)
+    satellites = check_satellites(satellites)
+    check_times(times)
     if scan_direction is None:
         scan_direction = _default_scan_direction(scan_azimuth)
     scan_elevations = sorted(
@@ -408,11 +412,11 @@ def collect_limb_soundings(
         geopandas.GeoDataFrame: The observations of the scans, by time, with
             the `satellite` and `instrument` (the sounder's name) of each.
     """
-    satellites = _check_satellites(satellites)
-    _check_time_window(start, end)
+    satellites = check_satellites(satellites)
+    check_time_window(start, end)
     frames = []
     for satellite in satellites:
-        for index in _get_sounder_indices(satellite, instrument_index, LimbSounder):
+        for index in get_sounder_indices(satellite, instrument_index, LimbSounder):
             sounder = satellite.instruments[index]
             for direction, times in sounder.get_scan_times(start, end).items():
                 if not times:

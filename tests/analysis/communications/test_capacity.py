@@ -15,12 +15,11 @@ from tatc.analysis import (
     compute_satellite_capacity,
 )
 from tatc.constants import EARTH_MEAN_RADIUS
-from tatc.schemas import MultibeamPayload, Receiver
+from tatc.schemas import MultibeamPayload, Receiver, get_link_modes
 from tatc.utils import (
     compute_antenna_gain,
     compute_atmospheric_loss,
     compute_free_space_path_loss,
-    get_link_modes,
 )
 
 SPHERE = 4 * math.pi * (180 / math.pi) ** 2  # square degrees in a sphere

@@ -13,10 +13,11 @@ import numpy as np
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from ... import constants, utils
-from ...utils.cache import get_cached
+from ..._core.cache import get_cached
 from .base import _GeneralPerturbationsGetters
 from .gp import GeneralPerturbationsOrbit
 from .gp_elements import GeneralPerturbationsElements
+from ..._core.time import to_time
 
 
 class AscendingNode(BaseModel):
@@ -230,7 +231,7 @@ class RepeatGroundTrackOrbit(_GeneralPerturbationsGetters, BaseModel):
             )
         else:
             inclination = self.inclination
-        epoch_time = constants.timescale.from_datetime(node_time)
+        epoch_time = to_time(node_time)
         element = GeneralPerturbationsElements(
             epoch=node_time,
             mean_motion=mean_motion,
@@ -301,7 +302,7 @@ class RepeatGroundTrackOrbit(_GeneralPerturbationsGetters, BaseModel):
         Returns:
             float: the local mean solar time (hours, from 0 to 24)
         """
-        node_time = constants.timescale.from_datetime(self.ascending_node.time)
+        node_time = to_time(self.ascending_node.time)
         universal_hours = np.mod(node_time.ut1 + 0.5, 1) * 24
         return float(np.mod(universal_hours + self.ascending_node.longitude / 15, 24))
 

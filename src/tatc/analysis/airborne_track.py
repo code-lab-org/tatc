@@ -22,7 +22,7 @@ from ._tracks import (
     _FootprintRequest,
     _get_step_half_spans,
 )
-from .check import _dissolve_footprints
+from ._frames import dissolve_frame
 from ._platforms import AIRCRAFT
 
 
@@ -207,7 +207,7 @@ def compute_airborne_ground_track(
             track: one row with the observed area, or none if no observation
             is valid.
     """
-    return _dissolve_footprints(
+    return dissolve_frame(
         collect_airborne_ground_track(
             aircraft, times, instrument_index, elevation, mask, time_step=time_step
         )

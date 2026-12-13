@@ -16,13 +16,13 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from .check import (
-    _aggregate_names,
-    _get_empty_observation_frame,
-    _get_instruments,
-    _get_platform_columns,
-    _get_platform_kinds,
-    _get_platforms,
+from ._frames import (
+    aggregate_names,
+    get_empty_observation_frame,
+    get_instruments,
+    get_platform_columns,
+    get_platform_kinds,
+    get_platforms,
 )
 from ._platforms import PLATFORM_COLUMNS, PLATFORM_KINDS
 from .coverage_metrics import _get_naive_utc, _get_target_keys, _group_overlapping
@@ -167,9 +167,9 @@ def find_coincident_observations(
     if min_platforms < 2:
         raise ValueError(f"min_platforms must be at least 2, not {min_platforms}")
     half_difference = _check_max_time_difference(max_time_difference) / 2
-    platform_columns = _get_platform_columns(observations)
+    platform_columns = get_platform_columns(observations)
     if observations.empty:
-        return _get_empty_observation_frame(platform_columns)
+        return get_empty_observation_frame(platform_columns)
     if not (observations.geom_type == "Point").all():
         raise ValueError(
             "observations must be of points (see find_coincident_ground_track "
@@ -178,7 +178,7 @@ def find_coincident_observations(
     gdf = observations.reset_index(drop=True)
     # targets (in sorted order of their keys) and platforms of the observations
     target, _ = pd.MultiIndex.from_arrays(_get_target_keys(gdf)).factorize(sort=True)
-    platform, _ = pd.factorize(_get_platforms(gdf))
+    platform, _ = pd.factorize(get_platforms(gdf))
     # observation times: each period, or each epoch if instantaneous
     observed_start = gdf["epoch"] if instantaneous else gdf["start"]
     observed_end = gdf["epoch"] if instantaneous else gdf["end"]
@@ -188,7 +188,7 @@ def find_coincident_observations(
         target, platform, start, end, min_platforms
     )
     if len(period_target) == 0:
-        return _get_empty_observation_frame(platform_columns)
+        return get_empty_observation_frame(platform_columns)
     # each observation overlapping a period contributes to it, in order of
     # its start time
     candidates = pd.DataFrame(
@@ -197,7 +197,7 @@ def find_coincident_observations(
             "widened_start": start,
             "widened_end": end,
             "start": _get_naive_utc(observed_start),
-            "rank": pd.Index(PLATFORM_COLUMNS).get_indexer(_get_platform_kinds(gdf)),
+            "rank": pd.Index(PLATFORM_COLUMNS).get_indexer(get_platform_kinds(gdf)),
             "platform": platform,
             **{column: gdf[column].to_numpy() for column in platform_columns},
             "instrument": gdf["instrument"].to_numpy(),
@@ -226,7 +226,7 @@ def find_coincident_observations(
     )
     contributors = pd.DataFrame(
         {
-            column: _aggregate_names(contributors, column)
+            column: aggregate_names(contributors, column)
             for column in [*platform_columns, "instrument"]
         }
     )
@@ -561,10 +561,10 @@ def find_coincident_ground_track(
     track = track.sort_values("time", kind="stable", na_position="last")
     track = track.reset_index(drop=True)
     geometries = track.geometry.to_numpy()
-    kinds = _get_platform_kinds(track)
+    kinds = get_platform_kinds(track)
     fixed = np.isin(kinds, [kind.column for kind in PLATFORM_KINDS if kind.fixed])
-    instruments, _ = pd.factorize(pd.Series(_get_instruments(track)).astype(str))
-    platforms, names = pd.factorize(_get_platforms(track))
+    instruments, _ = pd.factorize(pd.Series(get_instruments(track)).astype(str))
+    platforms, names = pd.factorize(get_platforms(track))
     times = pd.DatetimeIndex(track["time"])
     valid = (
         track["valid_obs"].eq(True).to_numpy()

@@ -14,9 +14,10 @@ from skyfield.api import wgs84
 from typing_extensions import Self
 
 from ... import constants, utils
-from ...utils.cache import get_cached
+from ..._core.cache import get_cached
 from .gp_elements import _init_satrec
 from .base import OrbitBase
+from ..._core.time import to_time
 
 
 class MolniyaTundraOrbitBase(OrbitBase):
@@ -116,7 +117,7 @@ class MolniyaTundraOrbitBase(OrbitBase):
         # propagated directly (not repeated), as the orbit's own geometry
         satellite = gp_orbit.elements[0].to_skyfield()
         track = satellite.at(
-            constants.timescale.from_datetimes(
+            to_time(
                 [self.epoch + timedelta(minutes=float(offset)) for offset in offsets]
             )
         )
@@ -128,9 +129,7 @@ class MolniyaTundraOrbitBase(OrbitBase):
             0.5 * (radius[k - 1] - radius[k + 1]) / curvature if curvature < 0 else 0
         )
         apogee_time = self.epoch + timedelta(minutes=float(offsets[k] + 0.5 * shift))
-        position = wgs84.subpoint_of(
-            satellite.at(constants.timescale.from_datetime(apogee_time))
-        )
+        position = wgs84.subpoint_of(satellite.at(to_time(apogee_time)))
         return float((position.longitude.degrees + 180) % 360 - 180)
 
     def get_inclination(self) -> float:

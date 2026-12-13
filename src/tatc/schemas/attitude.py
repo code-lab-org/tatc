@@ -24,7 +24,10 @@ from ..utils.orbital import compute_argument_of_latitude
 from ..utils._profiles import check_angle_profile, interpolate_angle_profile
 from ..utils.projection import VelocityFrame, compute_view_angles
 from .._core.frames import compute_line_of_sight, compute_nadir_axes
-from .._core.time import index_orbit_track
+from .._core.time import (
+    index_orbit_track,
+    to_time,
+)
 from .surface.point import Point
 
 
@@ -795,9 +798,7 @@ class AttitudeSchedule(BaseModel):
         Gets the index of the segment in which each time of an orbit track lies,
         as a flat array.
         """
-        starts = np.atleast_1d(
-            orbit_track.t.ts.from_datetimes([s.start for s in self.segments]).tt
-        )
+        starts = np.atleast_1d(to_time([s.start for s in self.segments]).tt)
         tt = np.reshape(np.asarray(orbit_track.t.tt, dtype=float), -1)
         return np.maximum(np.searchsorted(starts, tt, "right") - 1, 0)
 

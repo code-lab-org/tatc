@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from .._core.geometry import hash_geometries
-from .check import _check_time_window
+from .._core.time import check_time_window
 from .._core.results import get_observation_times
 from .communications.commanding import compute_command_times
 from .coverage_metrics import _get_targets
@@ -422,7 +422,7 @@ def compute_response_statistics(
         raise ValueError(f"the quantiles must be from 0 to 1, not {list(quantiles)}")
     if len(set(names)) < len(names):
         raise ValueError(f"the quantiles must be distinct, not {list(quantiles)}")
-    _check_time_window(start, end)
+    check_time_window(start, end)
     start, end = pd.Timestamp(start), pd.Timestamp(end)
     length = (end - start).total_seconds()
     if length <= 0:

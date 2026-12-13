@@ -23,7 +23,7 @@ from skyfield.toposlib import GeographicPosition
 
 from ... import config, constants, utils
 from ..._core.warnings import warn
-from ...utils.cache import get_cached
+from ..._core.cache import get_cached
 from ..._core.computation import TimeRequest, run
 from ..._core.earth_orientation import interpolate_earth_orientation
 from ..._core.geometry import get_point_coordinates
@@ -1152,8 +1152,8 @@ class GeneralPerturbationsOrbit(BaseModel):
                 times, codes = yield from find_events(
                     self.elements[index].to_skyfield(self.remove_drag),
                     topos,
-                    constants.timescale.from_datetime(parts[i]),
-                    constants.timescale.from_datetime(parts[i + 1]),
+                    to_time(parts[i]),
+                    to_time(parts[i + 1]),
                     min_elevation_angle,
                 )
                 if len(codes) > 0:
@@ -1181,7 +1181,7 @@ class GeneralPerturbationsOrbit(BaseModel):
         if len(events) == 0:
             return constants.timescale.tt_jd(np.array([])), np.array([], dtype=int)
         return (
-            constants.timescale.from_datetimes([t for t, _ in events]),
+            to_time([t for t, _ in events]),
             np.array([code for _, code in events], dtype=int),
         )
 

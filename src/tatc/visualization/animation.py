@@ -52,12 +52,12 @@ from .maps import (
     _project_frame,
     create_map,
 )
+from .._core.time import as_aware
 
 
 def _utc(time: datetime) -> pd.Timestamp:
-    """Gets a time in UTC: converted, if aware, or as given, if naive."""
-    time = pd.Timestamp(time)
-    return time.tz_localize("UTC") if time.tz is None else time.tz_convert("UTC")
+    """Gets a time in UTC (see `as_aware` for a naive time)."""
+    return pd.Timestamp(as_aware(pd.Timestamp(time))).tz_convert("UTC")
 
 
 def _title(title: str | Callable[[datetime], str] | None, time: datetime) -> str:

@@ -29,7 +29,6 @@ import numpy.typing as npt
 import pandas as pd
 from skyfield.api import wgs84
 
-from ..constants import timescale
 from ..schemas.agility import Agility
 from ..schemas.attitude import Attitude, AttitudeSchedule, TargetAttitude
 from ..schemas.instrument import Instrument
@@ -38,7 +37,11 @@ from ..schemas.space.base_constellation import BaseConstellation
 from ..schemas.surface.point import Point
 from .._core.geometry import hash_geometries
 from ..utils.projection import compute_view_angles
-from .check import _check_time_window, _get_instrument_indices
+from ._inputs import get_instrument_indices
+from .._core.time import (
+    check_time_window,
+    to_time,
+)
 from .communications.commanding import compute_command_times
 from .point_sampling import collect_observations
 
@@ -118,7 +121,7 @@ def _get_imager_index(satellite: Satellite, instrument_index: int | None) -> int
     first instrument that is not a sounder (None if it has only sounders,
     which view no targets).
     """
-    indices = _get_instrument_indices(satellite, instrument_index)
+    indices = get_instrument_indices(satellite, instrument_index)
     return indices[0] if indices else None
 
 
@@ -172,7 +175,7 @@ def collect_imaging_opportunities(
         ValueError: If the times of the period are not timezone-aware, or
             the labels of the requests are not unique.
     """
-    _check_time_window(start, end)
+    check_time_window(start, end)
     if not requests.index.is_unique:
         raise ValueError("the labels of the requests (their index) must be unique")
     first, last = _get_window(requests, start, end)
@@ -285,9 +288,7 @@ class _Pointing:
         count = max(2, int(np.ceil((end - start) / step)) + 1)
         self.times = pd.date_range(start, end, periods=count)
         self.start = start
-        track = satellite.get_track(
-            timescale.from_datetimes(self.times.to_pydatetime())
-        )
+        track = satellite.get_track(to_time(self.times.to_pydatetime()))
         position = wgs84.latlon(target.y, target.x, target.z if target.has_z else 0)
         roll, pitch = compute_view_angles(
             track, position, nadir_reference=instrument.nadir_reference
@@ -689,7 +690,7 @@ def _get_observations(
             roll, pitch = pointings[image.opportunity].at(epoch)
             angle = _get_angle(origin, image.first)
             target = opportunity["geometry"]
-            track = satellite.get_track(timescale.from_datetime(epoch.to_pydatetime()))
+            track = satellite.get_track(to_time(epoch.to_pydatetime()))
             topos = wgs84.latlon(target.y, target.x, target.z if target.has_z else 0)
             altitude, azimuth, _ = (track - topos.at(track.t)).altaz()
             rows.append(

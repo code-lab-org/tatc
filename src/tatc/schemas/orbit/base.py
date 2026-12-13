@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from ... import constants, utils
-from ...utils.cache import get_cached
+from ..._core.cache import get_cached
 from .gp import GeneralPerturbationsOrbit
 
 
@@ -145,7 +145,7 @@ class OrbitBase(BaseModel):
         Validates that the perigee is above the Earth's (mean) surface, as
         it would not be for a semimajor axis specified in kilometers rather
         than meters (which would otherwise silently give invalid results;
-        see `analysis.check._warn_low_perigees` for altitudes in
+        see `analysis._inputs.warn_low_perigees` for altitudes in
         kilometers). A no-op on classes that cannot derive their perigee.
         """
         try:
