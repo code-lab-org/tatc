@@ -16,8 +16,9 @@ import pandas as pd
 import shapely
 from shapely import geometry as geo
 
+from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import LimbSounder, OccultationReceiver, Satellite
-from ..utils._grids import great_circle_distances
+from ..utils._grids import unit_vectors
 from ..utils.geometry import _get_point_coordinates, hash_geometry
 from .architecture import _split_targets
 from .check import (
@@ -159,10 +160,16 @@ def collect_sounding_observations(
         return empty
     positions = soundings["position"].to_numpy()
     longitude, latitude = shapely.get_x(positions), shapely.get_y(positions)
+    from scipy.spatial import cKDTree  # pylint: disable=import-outside-toplevel
+
+    # the soundings within the great-circle radius of a point: within its chord
+    tree = cKDTree(unit_vectors(longitude, latitude))
+    chord = 2 * np.sin(min(radius / EARTH_MEAN_RADIUS, np.pi) / 2)
     rows = []
     for point in points:
         target = geo.Point(*_get_point_coordinates(point))
-        near = great_circle_distances(target.x, target.y, longitude, latitude) <= radius
+        near = np.zeros(len(positions), dtype=bool)
+        near[tree.query_ball_point(unit_vectors(target.x, target.y)[0], chord)] = True
         rows.append((hash_geometry(target), [target] * int(near.sum()), near))
     for region in regions:
         inside = shapely.contains_xy(region, longitude, latitude)

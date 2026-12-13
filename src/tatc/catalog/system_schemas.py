@@ -26,8 +26,10 @@ import shapely
 from pydantic import Field, TypeAdapter, model_validator
 from shapely.geometry.base import BaseGeometry
 
+from .._warnings import warn
 from ..schemas import (
     AttitudeSchedule,
+    GeneralPerturbationsOrbit,
     GroundStation,
     InSituInstrument,
     RadarStation,
@@ -1021,6 +1023,58 @@ class SatelliteSystem(SystemEntry):
             )
         return carried
 
+    def _get_built_members(
+        self, key: str | None, element_sets: Mapping[int, Sequence[str]] | None
+    ) -> list[str]:
+        """
+        Gets the spacecraft built by default: those of a configuration, or with
+        element sets, neither retired nor in storage (with a warning naming
+        those without element sets).
+        """
+        if element_sets is None:
+            members = [
+                m
+                for m in self.get_default_members()
+                if m in self.configurations[key].orbits
+            ]
+            if not members:
+                raise ValueError(
+                    f"every spacecraft of {self.id}:{key} is retired or in "
+                    "storage; give members"
+                )
+            return members
+        defaults = [self.get_spacecraft(m) for m in self.get_default_members()]
+        members = [s.id for s in defaults if s.norad_id in element_sets]
+        if not members:
+            raise ValueError(
+                f"no spacecraft of {self.id} that is neither retired nor in "
+                "storage has element sets; give members"
+            )
+        absent = [s.name for s in defaults if s.norad_id not in element_sets]
+        if absent:
+            warn(f"{self.id}: no element sets of {absent}, which are not built")
+        return members
+
+    @staticmethod
+    def _build_element_set_orbits(
+        spacecraft: list[Spacecraft], element_sets: Mapping[int, Sequence[str]]
+    ) -> list[GeneralPerturbationsOrbit]:
+        """
+        Builds the orbits of spacecraft from their element sets, by NORAD
+        catalog number.
+        """
+        absent = [
+            f"{s.name} ({s.norad_id})"
+            for s in spacecraft
+            if s.norad_id not in element_sets
+        ]
+        if absent:
+            raise ValueError(f"no element sets of {absent}")
+        return [
+            GeneralPerturbationsOrbit.from_tle(list(element_sets[s.norad_id]))
+            for s in spacecraft
+        ]
+
     def build(  # pylint: disable=too-many-arguments,too-many-locals
         self,
         configuration: str | None = None,
@@ -1034,6 +1088,7 @@ class SatelliteSystem(SystemEntry):
         time_step: float | None = None,
         instrument_grade: Grade | str | None = None,
         attitude: AllAttitudes | AttitudeSchedule | None = None,
+        element_sets: Mapping[int, Sequence[str]] | None = None,
     ) -> list[Satellite]:
         """
         Builds the satellites of a configuration (see `select_configuration`),
@@ -1044,7 +1099,11 @@ class SatelliteSystem(SystemEntry):
         constellation whose operator maintains them, or else with phases (and,
         for inclined orbits, nodes) spaced evenly among the satellites built; a
         geostationary orbit or one maintained on a repeat ground track is built
-        for any epoch. Satellites carry the instruments of the instrument
+        for any epoch. With `element_sets` (such as those of
+        `tatc.utils.read_element_sets`), the satellites instead have the orbits
+        of their spacecraft's element sets, found by NORAD catalog number (see
+        `tatc.schemas.GeneralPerturbationsOrbit.from_tle`), and no
+        configuration is selected. Satellites carry the instruments of the instrument
         catalog's entries that list them (see `get_payload_references`), built
         with `tatc.catalog.build_payload` for the spacecraft, when a `time_step`
         is given (most imagers and sounders tailor a field of view to it),
@@ -1087,20 +1146,32 @@ class SatelliteSystem(SystemEntry):
             attitude (AllAttitudes | AttitudeSchedule | None): The attitude of
                 the satellites, if not their instruments' (see
                 `tatc.catalog.build_payload`).
+            element_sets (Mapping[int, Sequence[str]] | None): The lines of
+                the element sets of satellites, by NORAD catalog number, whose
+                orbits the satellites built have instead of a configuration's;
+                by default, the spacecraft built are then those neither retired
+                nor in storage that have element sets (with a warning naming
+                those that do not).
 
         Returns:
             list[Satellite]: The satellites.
 
         Raises:
-            ValueError: If a member has no orbit in the configuration, an orbit
-                needs an epoch, every spacecraft of the configuration is retired
-                or in storage (and no members are given), a given reference is
-                carried by no
-                satellite built, or an instrument needs a time step.
+            ValueError: If a member has no orbit in the configuration (or no
+                element sets), an orbit needs an epoch, every spacecraft of the
+                configuration is retired or in storage (or none that is not has
+                element sets) and no members are given, a given reference is
+                carried by no satellite built, an instrument needs a time step,
+                or element sets are given with a configuration, grade, or epoch.
             KeyError: If a member is not a spacecraft of the system.
         """
-        key = self._select(configuration, grade)
-        selected = self.configurations[key]
+        if element_sets is not None and (
+            configuration is not None or grade is not None or epoch is not None
+        ):
+            raise ValueError(
+                "element sets give the orbits: give no configuration, grade, or epoch"
+            )
+        key = None if element_sets is not None else self._select(configuration, grade)
         if self.role in ("transmitting", "relaying"):
             if payload not in (None, False):
                 kind = "transmitters" if self.role == "transmitting" else "relays"
@@ -1118,16 +1189,15 @@ class SatelliteSystem(SystemEntry):
                     stacklevel=2,
                 )
         if members is None:
-            members = [m for m in self.get_default_members() if m in selected.orbits]
-            if not members:
-                raise ValueError(
-                    f"every spacecraft of {self.id}:{key} is retired or in "
-                    "storage; give members"
-                )
+            members = self._get_built_members(key, element_sets)
         spacecraft = [self.get_spacecraft(member) for member in _as_list(members)]
         ids = [s.id for s in spacecraft]
         references = self._get_references(payload, ids)
-        orbits = selected.build_orbits(ids, epoch or start)
+        orbits = (
+            self.configurations[key].build_orbits(ids, epoch or start)
+            if element_sets is None
+            else self._build_element_set_orbits(spacecraft, element_sets)
+        )
         satellites = []
         for member, orbit in zip(spacecraft, orbits):
             resources = (

@@ -1,0 +1,102 @@
+provider,station,longitude,latitude,bands
+Atlas,Utqiagvik,-156.81,71.27,S X
+Atlas,Dundee,-3.18,56.4,S X
+Atlas,Chitose,141.62,42.77,S X
+Atlas,Mojave,-118.15,35.05,S X
+Atlas,Dubai,55.35,24.94,S X
+Atlas,Paumalu,-158.03,21.67,S X
+Atlas,Harmon,144.82,13.51,S X
+Atlas,Sunyani,-2.34,7.34,S
+Atlas,Mwulire,30.39,-1.96,S X
+Atlas,Tahiti,-149.6,-17.63,S X
+Atlas,Awarua,168.38,-46.52,S X
+Aws,Alaska,-149.9,71.29,S X
+Aws,Oregon,-119.37,45.51,S X
+Aws,Ohio,-83.12,40.06,S X
+Aws,Hawaii,-157.84,21.32,S X
+Aws,Punta Arenas,-70.87,-52.94,S X
+Aws,Ireland,-6.13,53.24,S X
+Aws,Stockholm,16.35,59.39,S X
+Aws,Bahrain,50.3,26.03,S X
+Aws,Cape Town,18.43,-34.01,S X
+Aws,Seoul,127.02,36.74,S X
+Aws,Singapore,103.7,1.31,S X
+Aws,Dubbo,148.62,-32.18,S X
+Azure,Quincy,-119.86,47.24,S X
+Azure,Longovilo,-71.4,-33.96,S X
+Azure,Singapore,103.85,1.28,S X
+Azure,Johannesburg,28.2,-26.14,S X
+Azure,Gavle,17.14,60.63,S X
+KSAT,Prudhoe Bay,-148.47,70.2,S X
+KSAT,Athens,22.62,37.85,S X Optical
+KSAT,Awarua,168.38,-46.53,S X Ka
+KSAT,Azores,-25.13,36.99,S X
+KSAT,Bangalore,77.37,12.9,S X
+KSAT,Long Beach,-118.15,33.82,S X
+KSAT,Cordoba,-66.1,-33.2,S
+KSAT,Dubai,55.47,25.23,S X
+KSAT,Fairbanks,-147.72,64.82,S X Ka
+KSAT,Miami,-80.38,25.61,S X
+KSAT,Thomaston,-84.26,32.95,S X
+KSAT,Hartebeesthoek,27.71,-25.89,S X
+KSAT,Hawaii,-156.45,20.82,S X
+KSAT,Hokkaido,143.45,42.6,S X
+KSAT,Inuvik,-133.61,68.33,S X
+KSAT,Jan Mayen,-8.72,70.92,S X
+KSAT,Jeju,126.32,33.39,S X
+KSAT,Kourou,-52.8,5.25,S X
+KSAT,Maspalomas,-15.64,27.77,S X Ka
+KSAT,Mauritius,57.45,-20.5,S X
+KSAT,Mingenew,115.34,-29.01,S X
+KSAT,Nuuk,-51.7,64.19,S X
+KSAT,Okinawa,127.81,26.36,S X
+KSAT,Peterborough,138.85,-32.96,S X
+KSAT,Puertollano,-4.16,38.67,S X
+KSAT,Punta Arenas,-70.87,-52.94,S X Ka
+KSAT,Singapore,103.7,1.32,S X
+KSAT,Svalbard,15.41,78.23,S X Ka
+KSAT,Thermopylae,22.69,38.82,S X
+KSAT,Tokyo,139.35,36.0,S X
+KSAT,Tolhuin,-67.12,-54.51,S
+KSAT,Troll,2.53,-72.0,S X Ka
+KSAT,Tromso,18.95,69.66,S X
+KSAT,Tuskuba,140.08,36.13,S X
+KSAT,Vardo,31.03,70.34,S
+KSAT,Weilheim,11.08,47.88,S X
+Leaf Space,Awarua,168.38,-46.53,S X Ka
+Leaf Space,Peterborough,138.85,-32.96,S X
+Leaf Space,Nangetty,115.34,-29.01,S X
+Leaf Space,Kandy,80.72,7.27,S X
+Leaf Space,Absheron,49.49,40.47,S X
+Leaf Space,Lomazzo,9.04,45.7,UHF
+Leaf Space,UNST,-0.86,60.75,UHF S X
+Leaf Space,Puertollano,-4.16,38.67,UHF S
+Leaf Space,Blonduos,-20.24,65.65,S X Ka
+Leaf Space,Santa Maria,-25.14,37.0,UHF S X
+Leaf Space,Kaspichan,27.16,43.31,UHF S
+Leaf Space,Plana,23.45,42.48,S X
+Leaf Space,Punta Arenas,-70.85,-53.04,S X Ka
+Leaf Space,Vimercate,9.36,45.59,UHF S
+Leaf Space,Jeju City,126.32,33.39,S X
+Leaf Space,Mon Loisir,57.87,-20.14,S X
+Leaf Space,La Paz,-110.39,24.1,S X
+Leaf Space,Pretoria,28.45,-25.86,S X
+ssc,Clewiston Satellite Station,-81.0333,26.7333,S X
+ssc,North Pole Satellite Station,-147.65,64.8,S X
+ssc,South Point Satellite Station,-155.6667,19.0167,S X Ku
+ssc,Punta Arenas Satellite Station,-70.85,-52.9333,S X
+ssc,Santiago Satellite Station,-70.6667,-33.1333,S C Ka
+ssc,Siracha Satellite Station,100.9167,13.1,S X
+ssc,Western Australia Space Center (WASC),115.5833,-29.0833,S X Ku
+ssc,Esrange Space Center,21.0667,67.8833,S X UHF
+ssc,Inuvik Satellite Station,-133.5,68.4,S X
+ssc,Stockholm Teleport,18.0833,59.2,Ku Ka
+Viasat,Accra,-0.3,5.6,L S X Ka
+Viasat,Alice Springs,133.88,-23.76,L S X Ka
+Viasat,Cordoba,-64.46,-31.52,S X
+Viasat,Fairbanks,-147.54,64.79,S X Ka
+Viasat,Guildford,-0.62,51.24,S X
+Viasat,Hokkaido,143.45,42.59,S X Ka
+Viasat,Krugersdorp,27.7,-25.88,S X Ka
+Viasat,Pendergrass,-83.67,34.18,S X
+Viasat,Pieta,21.42,65.33,X

@@ -31,6 +31,7 @@ from ..schemas import (
     Instrument,
     LimbSounder,
     OccultationReceiver,
+    RecordingYield,
     PointedInstrument,
     Satellite,
     ScanDirection,
@@ -947,18 +948,33 @@ class Occultation(_CatalogModel):
         description="The tangent point elevation (meters, of the straight line, "
         + "without refraction) of the representative position and time.",
     )
+    recording_yield: dict[str, RecordingYield] | None = Field(
+        default=None,
+        description="The shares of the occultations of each constellation "
+        + "tracked that the receiver records, of setting and rising occultations "
+        + "(see `tatc.schemas.OccultationReceiver.recording_yield`), or `None` "
+        + "if not cataloged (every occultation is recorded).",
+    )
     provenance: dict[str, Provenance] = Field(
         ..., description="The origin of each value."
     )
 
     @model_validator(mode="after")
     def _check_values(self) -> "Occultation":
-        _check_provenance(
-            set(type(self).model_fields) - {"type", "provenance"}, self.provenance
-        )
+        described = set(type(self).model_fields) - {"type", "provenance"}
+        if self.recording_yield is None:
+            described.discard("recording_yield")
+        _check_provenance(described, self.provenance)
         lower, upper = self.range_elevation
         if not lower < self.sample_elevation < upper:
             raise ValueError("the sample elevation is within the range of elevations")
+        if self.recording_yield is not None and set(self.recording_yield) != set(
+            self.constellations
+        ):
+            raise ValueError(
+                "the recording yield has one of each constellation tracked "
+                f"({sorted(self.constellations)}), not {sorted(self.recording_yield)}"
+            )
         return self
 
     def construct_instrument(
@@ -967,6 +983,7 @@ class Occultation(_CatalogModel):
         *,
         performance: InstrumentPerformance | None = None,
         resources: InstrumentResources | None = None,
+        recorded: bool = True,
     ) -> OccultationReceiver:
         """
         Constructs the occultation receiver of these occultations.
@@ -977,6 +994,9 @@ class Occultation(_CatalogModel):
                 performance, if any.
             resources (InstrumentResources | None): The instrument's resources,
                 if any.
+            recorded (bool): True, for a receiver with the recording yield (if
+                cataloged); False, for one that records every occultation (its
+                geometry alone).
 
         Returns:
             OccultationReceiver: The occultation receiver.
@@ -987,6 +1007,11 @@ class Occultation(_CatalogModel):
             max_yaw=self.max_yaw,
             range_elevation=self.range_elevation,
             sample_elevation=self.sample_elevation,
+            recording_yield=(
+                copy.deepcopy(self.recording_yield)
+                if recorded and self.recording_yield is not None
+                else 1
+            ),
             performance=copy.deepcopy(performance),
             resources=copy.deepcopy(resources),
         )
@@ -1010,18 +1035,21 @@ class Occultation(_CatalogModel):
 
         return loader.get_transmitters(list(self.constellations), epoch)
 
-    def collect_observations(
+    def collect_observations(  # pylint: disable=too-many-arguments
         self,
         receivers: Satellite | list[Satellite],
         transmitters: Satellite | list[Satellite],
         start: datetime,
         end: datetime,
         time_step: timedelta = timedelta(seconds=10),
+        *,
+        recorded: bool = True,
     ) -> gpd.GeoDataFrame:
         """
         Collects the radio occultation observations of satellites that carry this
         receiver, in place of their instruments (see
-        `tatc.analysis.collect_occultations`).
+        `tatc.analysis.collect_occultations`): those it records, with its
+        recording yield (if cataloged), or every one.
 
         Args:
             receivers (Satellite | list[Satellite]): The satellites.
@@ -1032,11 +1060,13 @@ class Occultation(_CatalogModel):
             end (datetime.datetime): The end of the analysis.
             time_step (datetime.timedelta): The time step with which each
                 occultation is sampled.
+            recorded (bool): True, for the occultations recorded (with the
+                recording yield, if cataloged); False, for every occultation.
 
         Returns:
             geopandas.GeoDataFrame: The occultations.
         """
-        receiver = self.construct_instrument(_SOUNDING_NAME)
+        receiver = self.construct_instrument(_SOUNDING_NAME, recorded=recorded)
         return collect_occultations(
             _carrying(receivers, receiver),
             transmitters,
@@ -1243,8 +1273,16 @@ class Configuration(_CatalogModel):
                 mode="json", exclude={"provenance"}
             )
         if self.sounding is not None:
+            # a recording yield that is not cataloged leaves the digest as before
+            # the field existed
             content["sounding"] = self.sounding.model_dump(
-                mode="json", exclude={"provenance"}
+                mode="json",
+                exclude={"provenance"}
+                | (
+                    {"recording_yield"}
+                    if getattr(self.sounding, "recording_yield", None) is None
+                    else set()
+                ),
             )
         encoded = json.dumps(content, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()

@@ -20,7 +20,6 @@ from tatc.analysis import (
 from tatc.schemas import PointedInstrument, Satellite, SunSynchronousOrbit
 
 xr = pytest.importorskip("xarray")
-pytest.importorskip("scipy")
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 RADIUS = constants.EARTH_MEAN_RADIUS

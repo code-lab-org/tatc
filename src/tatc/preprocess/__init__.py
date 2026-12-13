@@ -4,9 +4,10 @@ datasets and tools: raster weights and terrain from geospatial datasets (e.g.
 a digital elevation model), which require `pip install tatc[preprocess]`, and
 the trajectories and instruments of aircraft from flight plans, recordings,
 and sensor models (e.g. those of HyPlan, installed with
-`pip install tatc[airborne]`), and the features of the fields of nature runs
+`pip install tatc[airborne]`), the features of the fields of nature runs
 (such as storms) and their tracks over time, which require
-`pip install tatc[osse]`. Each module is imported when first used, so
+`pip install tatc[osse]`, and satellites from files of element sets, which
+require no other dependencies. Each module is imported when first used, so
 that it requires only its own dependencies.
 """
 
@@ -26,6 +27,7 @@ _MODULES = {
     "sample_flight_plan": "airborne",
     "states_from_iwg1": "airborne",
     "find_features": "features",
+    "satellites_from_element_sets": "element_sets",
     "trajectory_from_waypoints": "airborne",
     "TrackingCriteria": "tracking",
     "TransitionType": "tracking",
@@ -48,6 +50,8 @@ def __getattr__(name: str) -> Any:
     module = _MODULES.get(name)
     if module == "airborne":
         from . import airborne as source
+    elif module == "element_sets":
+        from . import element_sets as source
     elif module == "features":
         from . import features as source
     elif module == "raster":

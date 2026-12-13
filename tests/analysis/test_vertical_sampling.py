@@ -15,7 +15,6 @@ from tatc.analysis import collect_limb_observations, sample_field, sample_profil
 from tatc.schemas import Satellite, SunSynchronousOrbit
 
 xr = pytest.importorskip("xarray")
-pytest.importorskip("scipy")
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 HEIGHTS = np.arange(0.0, 20001.0, 1000.0)

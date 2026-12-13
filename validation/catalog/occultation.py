@@ -16,12 +16,18 @@ transmitter's Earth-fixed positions.
   identified transmitter of the constellations tracked, over the day) include one of
   the same receiver, transmitter, and direction within 60 s (`occultation_recall`).
   Predicted occultations that were not recorded are not errors, as receivers track
-  transmitters selectively; their share is reported but not gated.
+  transmitters selectively; the share recorded of each constellation and direction
+  (`recorded_share_<constellation>_<direction>`) is reported but not gated, as is its
+  largest difference from the entry's recording yield (`recording_yield_error_max`,
+  in points). Occultations are predicted without the recording yield.
 * In a sample of occultations, the straight line between the recorded positions gives
   the time and tangent point at the sample elevation, which are compared with the
   predicted occultation's time and position (`epoch_p95`, `tangent_position_median`).
 
-The sample elevation and maximum yaw come from `--fit`, on a day of data. The
+The sample elevation, maximum yaw, and recording yield come from `--fit`, on a day of
+data. The recording yield is the share of the predicted occultations of each
+constellation and direction that were recorded (with a calibrated phase file), rounded
+to two decimals. The
 sample elevation is the median elevation of the straight line at a point of each of a
 sample of UCAR's refractivity profiles, which each script chooses (`PROFILE_POINTS`):
 the profile's reference point (`refLongitude`, `refLatitude`, about 13 km above the
@@ -58,8 +64,9 @@ from skyfield.positionlib import Geocentric
 from tatc.analysis.ro_sampling import _tangent_point_geometry
 from tatc.constants import timescale
 from tatc.schemas import GeneralPerturbationsOrbit, Satellite
-from tatc.utils import compute_tangent_point, compute_vnb_frame
+from tatc.utils import compute_tangent_point, compute_vnb_frame, read_element_sets
 from validation_io import write_results
+from validation_io.archives import _get_norad_ids
 
 CONFIGURATION = "occultations"
 CONSTELLATIONS = {"G": "gps", "R": "glonass", "E": "galileo"}
@@ -90,42 +97,20 @@ GEOD = Geod(ellps="WGS84")
 TO_GEODETIC = Transformer.from_crs("EPSG:4978", "EPSG:4979", always_xy=True)
 
 
-def read_element_sets(paths) -> tuple[dict, dict]:
+def identify(positions, element_sets: dict[int, list[str]]) -> tuple:
     """
-    Reads files of element sets: the element sets of each NORAD catalog number, by
-    epoch, and the satellites' names.
-    """
-    lines = [
-        line.rstrip()
-        for path in paths
-        for line in pathlib.Path(path).read_text().splitlines()
-        if line.strip()
-    ]
-    element_sets, names = collections.defaultdict(dict), {}
-    for i in range(0, len(lines), 3):
-        line1, line2 = lines[i + 1], lines[i + 2]
-        names[line1[2:7]] = lines[i][2:].strip()
-        element_sets[line1[2:7]][float(line1[18:32])] = [line1, line2]
-    return element_sets, names
-
-
-def to_lines(sets: dict) -> list[str]:
-    """Gets the lines of element sets, in the order of their epochs."""
-    return sum((sets[epoch] for epoch in sorted(sets)), [])
-
-
-def identify(positions, element_sets) -> tuple:
-    """
-    Identifies the satellite whose element sets best reproduce recorded Earth-fixed
+    Identifies the satellite whose element sets (by NORAD catalog number, as
+    `tatc.utils.read_element_sets` reads them) best reproduce recorded Earth-fixed
     positions [(time, m)], keeping its element sets within `MAX_ERROR` of all of
-    them: the NORAD catalog number, the kept element sets, and the median error.
+    them: the NORAD catalog number, the lines of the kept element sets, and the
+    median error.
     """
     times = timescale.from_datetimes([t for t, _ in positions])
     rotation = itrs.rotation_at(times)
     recorded = np.array([p for _, p in positions]).T
 
-    def errors(sets):
-        orbit = GeneralPerturbationsOrbit.from_tle(to_lines(sets))
+    def errors(lines):
+        orbit = GeneralPerturbationsOrbit.from_tle(lines)
         p = np.einsum(
             "ij...,j...->i...",
             rotation,
@@ -133,16 +118,20 @@ def identify(positions, element_sets) -> tuple:
         )
         return np.linalg.norm(p - recorded, axis=0) / 1e3
 
+    def pairs(lines):
+        return [lines[i : i + 2] for i in range(0, len(lines), 2)]
+
     best = {
-        norad: min(np.median(errors({e: s})) for e, s in sets.items())
-        for norad, sets in element_sets.items()
+        norad: min(np.median(errors(tle)) for tle in pairs(lines))
+        for norad, lines in element_sets.items()
     }
     norad = min(best, key=best.get)
-    kept = {
-        e: s
-        for e, s in element_sets[norad].items()
-        if errors({e: s}).max() <= MAX_ERROR
-    }
+    kept = [
+        line
+        for tle in pairs(element_sets[norad])
+        if errors(tle).max() <= MAX_ERROR
+        for line in tle
+    ]
     return norad, kept, float(np.median(errors(kept))) if kept else np.nan
 
 
@@ -308,9 +297,17 @@ def fold(yaw) -> np.ndarray:
 
 
 def predict(sounding, receiver, transmitter, start, end) -> pd.DataFrame:
-    """Predicts the occultations of a receiver and transmitter in a period."""
+    """
+    Predicts every occultation of a receiver and transmitter in a period (without
+    the recording yield).
+    """
     return sounding.collect_observations(
-        receiver, transmitter, start, end, time_step=timedelta(seconds=1)
+        receiver,
+        transmitter,
+        start,
+        end,
+        time_step=timedelta(seconds=1),
+        recorded=False,
     )
 
 
@@ -326,12 +323,33 @@ def predict_near(sounding, receiver, transmitter, time, is_rising):
         time - FIXTURE_WINDOW,
         time + FIXTURE_WINDOW,
         time_step=timedelta(seconds=1),
+        recorded=False,
     )
     found = found[found.is_rising == is_rising]
     if found.empty:
         return None
     k = int(np.argmin(np.abs((found.time - pd.Timestamp(time)).dt.total_seconds())))
     return found.time.iloc[k].to_pydatetime(), found.position.iloc[k]
+
+
+def recorded_shares(predicted: pd.DataFrame, pairs: pd.DataFrame) -> dict:
+    """
+    Gets the share of the predicted occultations recorded (paired with a recorded
+    one), by constellation and direction (NaN in a direction without predicted
+    occultations).
+    """
+    recorded = pd.Series(False, index=predicted.index)
+    recorded[pairs.predicted] = True
+    constellations = predicted.transmitter.str[0].map(CONSTELLATIONS)
+    direction = np.where(predicted.is_rising.astype(bool), "rising", "setting")
+    shares = recorded.groupby([constellations, direction]).mean()
+    return {
+        constellation: {
+            d: float(shares.get((constellation, d), np.nan))
+            for d in ("setting", "rising")
+        }
+        for constellation in sorted(set(constellations))
+    }
 
 
 def pair(predicted: pd.DataFrame, observed: pd.DataFrame) -> pd.DataFrame:
@@ -487,7 +505,8 @@ def validate_occultations(
     )
 
     # identify receivers and transmitters
-    element_sets, names = read_element_sets(element_files[key])
+    element_sets = read_element_sets(*element_files[key])
+    spacecraft = {norad: name for name, norad in _get_norad_ids().items()}
     recorded = collections.defaultdict(list)
     for r in sample._data:
         phase = read_phase(local(r))
@@ -502,11 +521,11 @@ def validate_occultations(
     satellites, lines, errors = {}, {}, {}
     for k, (norad, kept, error) in zip(keys, identified):
         if kept:
-            lines[k] = to_lines(kept)
+            lines[k] = kept
             satellites[k] = Satellite(
                 name=k, orbit=GeneralPerturbationsOrbit.from_tle(lines[k])
             )
-            errors[k] = (norad, names[norad], error)
+            errors[k] = (norad, spacecraft.get(norad), error)
     receivers = sorted(k for k in satellites if k.startswith(receiver_prefix))
     transmitters = sorted(k for k in satellites if k[0] in tracked)
     print(
@@ -569,17 +588,13 @@ def validate_occultations(
         ),
         flush=True,
     )
+    max_yaw = float(np.ceil(folded.max()))
     if run.fit:
-        print(
-            json.dumps(
-                {
-                    "sample_elevation": elevation,
-                    "max_yaw": float(np.ceil(folded.max())),
-                }
-            )
+        # the recording yields are fitted to the occultations predicted with the
+        # sample elevation and maximum yaw fitted with them
+        sounding = sounding.model_copy(
+            update={"sample_elevation": elevation, "max_yaw": max_yaw}
         )
-        return
-
     # the predicted occultations of every receiver and transmitter over the day
     results = Parallel(n_jobs=N_JOBS)(
         delayed(predict)(
@@ -594,6 +609,26 @@ def validate_occultations(
     )
     predicted = pd.concat([r for r in results if len(r)], ignore_index=True)
     pairs = pair(predicted, observed)
+    shares = recorded_shares(predicted, pairs)
+    if run.fit:
+        print(
+            json.dumps(
+                {
+                    "sample_elevation": elevation,
+                    "max_yaw": max_yaw,
+                    "receivers": receivers,
+                    # None in a direction without predicted occultations
+                    "recording_yield": {
+                        constellation: {
+                            d: None if np.isnan(v) else round(v, 2)
+                            for d, v in by_direction.items()
+                        }
+                        for constellation, by_direction in shares.items()
+                    },
+                }
+            )
+        )
+        return
     recall = 100 * len(pairs) / len(observed)
     precision = {
         CONSTELLATIONS[code]: float(
@@ -656,7 +691,28 @@ def validate_occultations(
         "sample_elevation_error": (profile_elevation - elevation) / 1e3,
         "profile_position_median": float(accuracy.profile_distance.median()),
         **{f"recorded_share_{name}": value for name, value in precision.items()},
+        **{
+            f"recorded_share_{constellation}_{d}": 100 * value
+            for constellation, by_direction in shares.items()
+            for d, value in by_direction.items()
+            if not np.isnan(value)
+        },
     }
+    if sounding.recording_yield is not None:
+        # the largest difference (points) of the day's recorded shares from the
+        # entry's recording yields, in the directions with predicted occultations
+        metrics["recording_yield_error_max"] = float(
+            100
+            * max(
+                abs(
+                    value
+                    - sounding.recording_yield[constellation].get_share(d == "rising")
+                )
+                for constellation, by_direction in shares.items()
+                for d, value in by_direction.items()
+                if not np.isnan(value)
+            )
+        )
     print(json.dumps({CONFIGURATION: metrics}), flush=True)
     if not run.write:
         return

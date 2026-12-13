@@ -4,7 +4,7 @@ Validation Summary
 
 The validation notebooks compare TAT-C's analyses with data from operational
 missions: recorded orbits, geolocated samples, acquisition catalogs, and
-archives of observations, mostly from 2025 and 2026, and three compare its
+archives of observations, mostly from 2025 and 2026, and four compare its
 trade study capabilities with published studies. This page summarizes
 their headline results by capability, the modeling choices they found to
 matter, and the limits of what TAT-C models. Each result links to the notebook
@@ -372,6 +372,106 @@ Trade Studies
        reconfiguration (684.9 vs. 685.0 $M); with production of 2,400 satellites a year, deploying at capacity leaves 8.7% of
        demand unserved (5.1% at once), and deciding at 60% of capacity 5.2%, for 5% more cost (VoF 40.1% ± 0.1)
        (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
+   * - Ground station selection (`satellites_from_element_sets`, `collect_downlinks`, `summarize_contacts`,
+       `select_ground_stations`, solved with SciPy's HiGHS; the catalog's `commercial_ground_stations`)
+     - Kim, Eddy, Srinivas, and Kochenderfer (2026): Walker-Star constellations with KSAT and Atlas (Figs. 2 and 4,
+       Table IV), and Capella, ICEYE, and Flock with five providers' 86 stations (Tables VI and VII)
+     - Walker-Star optima equal to Figs. 2 and 4 in 99 of 100 gaps (to 0.01 h) and 89 of 100 data (to 0.1 PB), with
+       eccentricity 0.001; Table IV's six stations are the optimum (0.910 vs. 0.9 h); optimal data a year within 1.5 to
+       4% (5.44, 43.85, and 97.90 vs. 5.23, 43.04, and 96.45 PB, with 10 stations, which the paper does not state);
+       every program solved exactly, Flock's data in under 5 minutes, and the least maximum gaps of ICEYE and Flock,
+       for which the paper's program did not converge; least maximum gaps with 10 stations of 1.20, 1.44, and 1.20 h,
+       against the paper's "optimal" 1.42 h for Capella (1.40 h with 9 stations, which the paper's data also allows)
+       and heuristic gaps 1.2 to 1.9 times the optima
+       (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
+   * - Provider networks, surrogate windows, and searches of station sets (`select_ground_stations`,
+       `GroundServicePrices`, `price_ground_services`, `summarize_contacts`, `schedule_contacts`, `DesignSpace`, `Subset`,
+       `Repeat`, `Study`, `optimize_pymoo`, `make_pymoo_operators`)
+     - Eddy, Ho, and Kochenderfer (2025): random satellites and Table I's costs, optimal networks against those of one
+       or two providers (Section III), and the length of the surrogate window (Appendix B)
+     - The optimum downlinks 93 to 134% more than the average one-provider network (the paper: over 300%); 187 to 222%
+       more with the minutes of contacts priced as seconds, as the paper's code does; the paper's cost increases (5 to
+       25%) not reproduced, also as its code reports costs (1.2 to 3.2 times); the cheapest network is one provider's,
+       as cheap as the best one-provider network, and downlinks more than the restricted networks only with the code's
+       objective; contact statistics of 100 satellites steady from 1 to 180 days, but a week's min-max-gap stations
+       give 8% longer gaps in later weeks; genetic searches of a `Subset` with operators of sets find the Walker-Star
+       least maximum gap with every seed (its most data with four of five), Capella's data within 2.8% and its gaps 17
+       to 23% longer, better than with operators of real variables or a `Repeat` of distinct stations
+       (:doc:`trade_studies/ValidateStationSelectionGSaaS`)
+   * - Broadband link budgets with interference and DVB-S2X (`compute_free_space_path_loss`, `compute_antenna_gain`,
+       `combine_carrier_ratios`, `get_link_modes("dvb-s2x")`, `compute_mode_rate`, `MultibeamPayload` with
+       `carrier_to_interference`, `compute_satellite_capacity`)
+     - del Portillo, Cameron, and Crawley (2019): gateway uplinks and user downlinks of Telesat, OneWeb, and SpaceX
+       (Tables 5, 6, and 8)
+     - From the published C/N, with the interference combined and each MODCOD identified by its rate, every link
+       reproduced: Eb/(N0+I0) within 0.09 dB, the modes' required Eb/N0 within 0.03 dB; the published C/N does not
+       follow from its EIRP, losses, and G/T (-6.0 to +2.6 dB; Telesat's gateway is the C/N of a quarter of its
+       bandwidth), and two gateway MODCODs are mislabeled; the published modes are the fastest that close at margins
+       of about 0.6-0.8 dB; peak rates a satellite within 0.5-3.8%, though Table 8's maxima are not the modes of
+       Table 5 (Telesat's is 256APSK 29/45-L, OneWeb's about 16APSK 25/36); SpaceX's user payload 26.9-33.7 Gb/s with the published interference and fade, 30.6-38.2 Gb/s without
+       (paper's rate: 21.6-27.0; filing: 17-23); Anderson et al.'s Starlink budget combines SpaceX's gateway and user
+       links (:doc:`trade_studies/ValidateThroughputMegaConstellations`)
+   * - Constellation throughput (`compute_earth_fixed_positions`, `count_satellites_in_view`,
+       `compute_satellite_demand`, `select_covering_sites`, `compute_station_link_rates`, `get_grid_links`,
+       `compute_network_throughput`, `AttenuationTable`, `sample_exceedances`)
+     - Same study: satellites in line of sight (Fig. 4), demand from GPWv4 population (eq. 1), ground stations
+       (Fig. 10), and total system throughput over ISLs and gateways (Tables 7 and 9)
+     - Satellites in line of sight reproduced (SpaceX 24 at the equator, 56-57 near 50 deg); Telesat within 6-15%
+       of Table 7 (2-5% at 30 stations with its uplinks at Table 8's maximum), saturating at 40 stations (paper:
+       42); OneWeb at its ceiling of demand (1.88 vs. 1.56 Tb/s), lowered from 2.43 Tb/s by its fixed beams (on 15
+       arc-minute cells), and within 2-3% of Table 7 at 30-40 stations with its stations' antennas assigned to their
+       best links regardless of demand and its rate at Table 8's average; SpaceX 46-130% higher (35.7 vs. 23.7 Tb/s
+       at its ceiling of demand, 29.2 Tb/s with its steerable beams capped), limited by the stations' antennas with
+       ISLs, and 42-92% higher with antennas assigned by link; antennas assigned one to one for the most demand
+       change the throughputs by at most 2.3%; weather sampled from ITU-Rpy's attenuations (correlated as P.1853's
+       rain) lowers the throughputs by 1% or less (2% with other earth stations' C/ASI fading), and every station at
+       once at its attenuation exceeded 5% or 0.5% of the time by 0-5% and 0-7% with interference held (Telesat
+       18-33% at 99.5% with 30-40 stations), up to 14% and 26% with C/ASI fading (Telesat 39-51%); the gateways'
+       7 dB fade margin holds only with all interference fading with them (about 1 dB with C/ASI unfaded); coverage
+       at 99% availability (eq. 2) within 0.3 points of a clear sky; the published attenuations are ITU-R's at
+       Boston (at the paper's versions of the recommendations) exceeded 5-8% of the time, not the captions' 0.5-1%
+       (:doc:`trade_studies/ValidateThroughputMegaConstellations`)
+   * - Observation counts of radio occultation constellations (`collect_occultations`, `WalkerConstellation`,
+       `get_transmitters`, `DesignSpace`, `Study`, `Criteria`, `pareto_front`)
+     - Dietrich et al. (2024): 10 designs of one or two constellations of 6 satellites at 520 or 800 km and 24 or
+       72 deg, their daily ionospheric profiles from GPS and GLONASS by latitude region (Table 1, Fig. 6b)
+     - Shares of profiles by latitude region within 3.1 points; 1.9 times the profiles at 520 km (setting
+       occultations alone within 6%); 6.9% and 6.3% fewer at 800 km, from the orbital period, against the paper's 27% and
+       24% (a fifth to a quarter of them); best designs at low (OSSE 7) and high latitudes (OSSE 9) and worst at middle
+       latitudes (OSSEs 1, 3, and 7) as published, ranks correlated 0.93 to 1.00; the paper's best design overall
+       (OSSE 6, from its assimilation's global ranking) within 2% of OSSEs 7 and 9 by TAT-C's counts, without the
+       reduction at 800 km (:doc:`trade_studies/ValidateProfileCountsRO`)
+   * - Ionospheric profiles of real receivers (`collect_occultations`, `SatelliteSystem.build` with `element_sets`)
+     - COSMIC-2 (14 May 2026) and COSMIC (13 March 2015, and 44 days of its orbit raising in 2006 and 2007): profiles
+       of CDAAC
+     - Shares by latitude region within 3.4 points; 30% to 71% of TAT-C's occultations recorded, by transmitter and
+       direction (COSMIC-2: GPS setting 58%, rising 30%, GLONASS 47 to 49%; COSMIC: setting 71%); the same receivers
+       recorded 9.7% fewer profiles at 814 km than at 530 km (95% interval -0.1% to 18.6%; 16.7% with days of few
+       profiles), against TAT-C's 6.6% and the paper's 24 to 27% (:doc:`trade_studies/ValidateProfileCountsRO`)
+   * - Recording yields of occultation receivers (`OccultationReceiver.recording_yield`, `RecordingYield`)
+     - Dietrich et al. (2024), Fig. 6b, with COSMIC-2's recording yields of ionospheric profiles (14 May 2026)
+     - 0.86 to 0.87 times the paper's profiles at 520 km and 1.05 to 1.12 times at 800 km (1.9 to 2.5 times without
+       yields); shares by latitude region within 2.4 points; the reduction at 800 km unchanged (7.0% and 6.3%)
+       (:doc:`trade_studies/ValidateProfileCountsRO`)
+   * - Altitude sizing of very low orbits (`compute_atmospheric_density`, `compute_drag_acceleration`,
+       `size_spacecraft`, `compute_budget_propellant_mass`, `PowerSystem`, `compute_orientation_factor`,
+       `compute_beta_angle_range`, `InstrumentPerformance`)
+     - Crisp et al. (2021): optical and SAR satellites from 150 to 800 km with electric propulsion (Tables 4 and 6,
+       Figs. 4 to 6, digitized from the paper's vector paths)
+     - The paper's drag is TAT-C's thermosphere at high solar activity (within 0.65% at an index of 0.9, with the drag
+       areas of its body and arrays); its propellant is eq. (9)'s, which the rocket equation overstated by 10% at 330
+       km; eq. (4)'s factor of arrays along the flow is their mean over the whole orbit, eclipse included (their mean
+       in daylight at the paper's beta angle of 0 enlarges VHR-2's arrays by 15%, to 6.8 vs. 7.1 m², and over its
+       orbit's beta angles of 19° to 32°, its horizontal arrays need 7.9 m²); Fig. 5's power system is TAT-C's
+       arrays and battery with a fixed mass of 30.6 kg and a depth of discharge of 1 (within 1.2 kg rms); calibrated
+       at 800 km, with ADBSat's Maxwell drag coefficients and no drag factor, TAT-C predicts VHR-2's Fig. 4 within
+       4.0% rms, its least mass (300 kg at 320 km vs. 296 kg at 330 km), lowest altitude (166 vs. 160 km), and
+       propulsion power (within 3%), but VHR-1 only within 45% rms; Table 6's arrays identify the SAR's power (one
+       scale of eq. 3 for both cases, SAR-1's arrays within 2%), with which SAR-2 is fit within 3.3% rms with its
+       frontal area (219 kg at 350 km vs. 217 kg at 370 km) and SAR-1 predicted within 10.8% rms; fitted drag factors
+       are not identified for VHR-2 (0.93) or SAR-1 (1.37), which other inputs fit as well, and VHR-1's (3.64, 3.9
+       times VHR-2's) fits its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
+       (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
 
 Modeling Guidance
 =================
@@ -461,9 +561,47 @@ numerical error in TAT-C:
   footprints over the equator, where a circular orbit is lowest above the
   ellipsoid: designs for the footprints at the mean radius (such as Iridium's)
   leave gaps of seconds there.
+* **Interference-limited links.** Broadband gateway and user links are often
+  limited by interference (C/I of 18 to 21 dB): give it
+  (`Transmitter.carrier_to_interference`,
+  `MultibeamPayload.carrier_to_interference`), or the capacity of a satellite
+  is overstated (by 9% for SpaceX's user payload). Interference that shares
+  the carrier's path (or is under uplink power control) is held under a
+  fade, and such a link's margin understates its fade margin (7 dB beyond
+  the published attenuation for a margin of 1 dB). Interference from other
+  earth stations does not fade with an uplink: give it as
+  `Transmitter.carrier_to_external_interference`, which falls with the
+  attenuation (the margin is then about 1 dB).
+* **Rain fades.** Links are at a clear sky unless an attenuation is given
+  (the `attenuation` of `compute_link_rate` and
+  `compute_station_link_rates`), such as one exceeded a percentage of the time
+  from ITU-R P.618 by ITU-Rpy (`pip install itur`, not a dependency of
+  TAT-C), tabulated at stations by `AttenuationTable`. A ground receiver
+  with a `Receiver.medium_temperature` also takes the atmosphere's noise
+  (0.8 dB more loss for a 363 K terminal at 1.3 dB). Throughputs at every
+  station's attenuation at an availability are pessimistic scenarios, since
+  rain does not fall at every station at once; sample weather instead
+  (`sample_exceedances`) for typical throughputs. Ka-band links at low
+  elevations are the most affected.
+* **Broadband demand and gateway antennas.** A constellation's throughput
+  depends more on its demand and on how its stations' antennas are assigned
+  to satellites than on whether the antennas share their capacity:
+  `compute_network_throughput`'s maximum flow is within 2.3% of a
+  one-to-one assignment for the most demand. Antennas assigned to each
+  station's best links regardless of demand carry up to 30% less with 30
+  stations (OneWeb and SpaceX without ISLs). Steerable beams, each at most
+  its share of a satellite's rate, lower SpaceX's demand by 18% from its
+  whole field of regard. State both choices, and compare them.
 * **Navigation constellations.** Model the operational satellites (those with
   healthy broadcast ephemerides); public TLE groups include others, which make
   DOP 4 to 16% optimistic.
+* **Drag compensation.** Size the propellant and power of drag compensation at
+  high solar activity (`SpacecraftSizing(activity="high")`), the conservative
+  density of conceptual design, which is 2.7 times TAT-C's default moderate
+  density at 330 km. Below about 300 km, the electric thrusters of the
+  published optical design use more power than its 400 W payload, so size
+  their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
+  arrays' drag) rather than a power fraction of the payload's alone.
 
 Not Modeled
 ===========
@@ -483,6 +621,19 @@ Not Modeled
   capability phases of a mission are not summarized over the scenarios of an
   uncertain process (only its cash flows), and interference between the beams
   of a communications satellite is not modeled (beyond frequency reuse).
+* Rain and cloud fades (ITU-R P.618) within TAT-C: links are at a clear sky
+  (beyond their losses and margin) unless attenuations computed elsewhere
+  are given. Sampled weather moves every component of the attenuation
+  (gases, clouds, rain, scintillation) with one process, at the time and
+  spatial correlations of rain, rather than synthesizing each as P.1853
+  does.
+  Interference is a given carrier to interference ratio, not computed from
+  beam patterns, and network flows share antennas rather than assigning them.
+* Drag coefficients from geometry: `size_spacecraft` takes drag coefficients
+  as given, so the drag of very low orbits depends on a study's own
+  coefficients (flat-plate coefficients of free-molecular flow reproduce
+  published designs of novel materials without a drag factor, but not an
+  optical design of current materials, which needs 3.6).
 * Daily cycles of sampled fields: sampling errors model a stationary field, so
   sun-synchronous sampling of a field with a strong daily cycle has errors up
   to 25% larger than predicted, and a small bias (2 to 3% for IMERG
@@ -523,4 +674,13 @@ or added before the results above, including:
   ground stations built at the decisions of stages,
   which the trade studies of
   `ValidateStagedDeploymentMLSD` and `ValidateRiskDominanceFSS` had written
-  themselves.
+  themselves;
+* the propellant of drag compensation, an impulse over the exhaust velocity
+  rather than the rocket equation (which overstated it by 10% at 330 km and
+  40% at 200 km), the power of electric thrusters at the largest drag of a
+  life, and solar arrays, batteries, and propulsion hardware sized with them,
+  which `ValidateAltitudeSizingVLEO` found missing, with the daylight factor
+  of arrays along the flow and the fixed mass of power systems, which it
+  found eq. (4) and a payload's fraction of the dry mass to miss, and arrays
+  sized at the worst beta angle of their orientation over the life rather
+  than at a beta angle of 0.
