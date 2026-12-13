@@ -177,7 +177,8 @@ class Attitude(BaseModel):
             orbit_track.position.m, orbit_track.velocity.m_per_s
         )
         blind = np.zeros(np.shape(argument), dtype=bool)
-        for start, end in self.blind_intervals:
+        # a list here (pylint infers the field's default)
+        for start, end in self.blind_intervals:  # pylint: disable=not-an-iterable
             if start < end:
                 blind |= (argument >= start) & (argument < end)
             else:

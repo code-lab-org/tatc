@@ -110,7 +110,7 @@ def _schedule_satellite(
     return np.array(chosen[::-1], dtype=int)
 
 
-def _schedule_program(  # pylint: disable=too-many-locals
+def _schedule_program(
     rows: list[tuple[np.ndarray, int]],
     values: np.ndarray,
     time_limit: float | None,
@@ -146,7 +146,7 @@ def _schedule_program(  # pylint: disable=too-many-locals
     return result.x > 0.5
 
 
-def schedule_contacts(  # pylint: disable=too-many-arguments,too-many-locals
+def schedule_contacts(
     contacts: pd.DataFrame,
     antennas: int | Mapping[str, int] | None = None,
     *,

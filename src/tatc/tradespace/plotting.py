@@ -552,7 +552,6 @@ def plot_shares(
     Returns:
         matplotlib.axes.Axes: the axes
     """
-    # pylint: disable=too-many-locals
     if groups not in ("factors", "metrics"):
         raise ValueError(f"groups must be 'factors' or 'metrics', not {groups!r}")
     if metrics is None:

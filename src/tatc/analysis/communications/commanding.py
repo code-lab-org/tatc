@@ -23,7 +23,7 @@ def _get_utc(values: Any) -> pd.Series:
     return pd.Series(pd.to_datetime(pd.Series(values), utc=True)).dt.as_unit("ns")
 
 
-def compute_command_times(  # pylint: disable=too-many-locals
+def compute_command_times(
     satellites: Any,
     times: Any,
     uplinks: pd.DataFrame,

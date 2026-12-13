@@ -808,7 +808,6 @@ class DeploymentSchedule:
             Infeasible: if a satellite exceeds the mass capacity of a launch
                 (also a `ValueError`).
         """
-        # pylint: disable=too-many-arguments,too-many-locals
         policy = RestorationPolicy() if policy is None else policy
         stages = tuple(stages)
         staged = [plane for stage in stages for plane in stage.planes]

@@ -232,7 +232,6 @@ def exact_expectations(
             more sets to enumerate than `max_sets` (raised before
             any is enumerated).
     """
-    # pylint: disable=too-many-locals
     if deployment.stages:
         raise ExactExpectationsError(
             "exact expectations need a deployment that is not staged: "

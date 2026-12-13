@@ -769,7 +769,6 @@ class Capability:
         unknown = names - set(self.names)
         if unknown:
             raise ValueError(f"satellites that are not given: {sorted(unknown)}")
-        # pylint: disable-next=protected-access
         return self._cache._metrics_of(
             {name: self._keys[name] for name in names},
             self.observations,

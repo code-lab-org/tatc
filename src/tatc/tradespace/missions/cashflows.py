@@ -207,7 +207,7 @@ class Periods:
         )
 
 
-def _periods(  # pylint: disable=too-many-locals
+def _periods(
     history: MissionHistory,
     grid: Iterable[float] = (),
     scenarios: np.ndarray | None = None,
@@ -582,7 +582,6 @@ class Economics:
         *,
         scenarios: int | None = None,
     ) -> pd.DataFrame:
-        # pylint: disable=too-many-locals
         """
         Estimates the cash flows of a deployment in every scenario of the
         uncertain processes that its stages and income read, at once: the
@@ -675,7 +674,7 @@ class Economics:
         )
         return escalated * self.discount(time)
 
-    def _income(  # pylint: disable=too-many-locals
+    def _income(
         self,
         item: Income,
         history: MissionHistory,

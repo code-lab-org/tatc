@@ -122,7 +122,7 @@ def _get_imager_index(satellite: Satellite, instrument_index: int | None) -> int
     return indices[0] if indices else None
 
 
-def collect_imaging_opportunities(  # pylint: disable=too-many-arguments
+def collect_imaging_opportunities(
     satellites,
     requests: gpd.GeoDataFrame,
     start: datetime,
@@ -610,9 +610,10 @@ def schedule_tasks(
         # timeline, of its opportunities (in order of start, none of which
         # can image it before it starts)
         best: tuple[Any, int, pd.Timestamp] | None = None
+        best_time: pd.Timestamp | None = None
         for index in by_request.get(request, []):
             opportunity = records[index]
-            if best is not None and opportunity.start >= best[2]:
+            if best_time is not None and opportunity.start >= best_time:
                 break
             name = opportunity.satellite
             fitted = _fit(
@@ -624,8 +625,9 @@ def schedule_tasks(
                 period_start,
                 by_name[name].instruments[imagers[name]].field_of_regard / 2,
             )
-            if fitted is not None and (best is None or fitted[1] < best[2]):
+            if fitted is not None and (best_time is None or fitted[1] < best_time):
                 best = (index, *fitted)
+                best_time = fitted[1]
         if best is None:
             continue
         index, position, time = best

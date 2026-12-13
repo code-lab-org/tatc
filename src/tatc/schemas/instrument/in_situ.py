@@ -60,7 +60,7 @@ class InSituInstrument(Instrument):
         del height
         return 2 * self.radius
 
-    def compute_footprint(  # pylint: disable=too-many-locals
+    def compute_footprint(
         self,
         orbit_track: Geocentric,
         number_points: int | None = None,

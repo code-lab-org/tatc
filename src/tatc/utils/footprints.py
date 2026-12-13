@@ -41,7 +41,7 @@ from .observation import field_of_regard_to_swath_width
 from .orbital import compute_ground_surface_velocity
 
 
-def compute_projected_ray_position(  # pylint: disable=too-many-branches,too-many-statements
+def compute_projected_ray_position(
     orbit_track: Geocentric,
     cross_track_field_of_view: float,
     along_track_field_of_view: float,
@@ -578,23 +578,22 @@ def compute_swept_footprints(
     for count in np.unique(counts):
         index = np.flatnonzero(counts == count)
         columns = starts[index, None] + np.arange(count)
-        rings = []
-        for values in (lon, lat):
-            # the left end forward in time, the line at the end from left to
-            # right, the right end backward in time, and the line at the start
-            # from right to left (without repeating the corners)
-            rings.append(
-                np.concatenate(
-                    [
-                        values[0][columns],
-                        values[1:, columns[:, -1]].T,
-                        values[-1][columns[:, -2::-1]],
-                        values[-2:0:-1, columns[:, 0]].T,
-                    ],
-                    axis=1,
-                )
+        # the left end forward in time, the line at the end from left to
+        # right, the right end backward in time, and the line at the start
+        # from right to left (without repeating the corners)
+        lon_rings, lat_rings = (
+            np.concatenate(
+                [
+                    values[0][columns],
+                    values[1:, columns[:, -1]].T,
+                    values[-1][columns[:, -2::-1]],
+                    values[-2:0:-1, columns[:, 0]].T,
+                ],
+                axis=1,
             )
-        footprints[index] = build_split_polygons(*rings)
+            for values in (lon, lat)
+        )
+        footprints[index] = build_split_polygons(lon_rings, lat_rings)
     footprints[hidden] = Polygon()
     # project the footprints to the elevation
     return list(shapely.force_3d(footprints, elevation))

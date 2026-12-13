@@ -51,7 +51,7 @@ def _get_times(values: pd.Series) -> pd.Series:
     return pd.to_datetime(values, utc=True)
 
 
-def compute_event_responses(  # pylint: disable=too-many-locals,too-many-arguments
+def compute_event_responses(
     observations: pd.DataFrame,
     events: gpd.GeoDataFrame,
     *,

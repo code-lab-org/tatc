@@ -399,7 +399,6 @@ class _Manifest:
         are all ready (each plane from a position, see `launch`). Returns
         the launches of each plane.
         """
-        # pylint: disable=too-many-locals
         limit = self.schedule.planes_per_launch
         vehicles: list[_Vehicle] = []
         for time, plane, first in ready:
@@ -443,7 +442,6 @@ class _Manifest:
         `filled` otherwise (its first ones, such as by satellites moved into
         it, see `Stage.reconfigure`) are neither produced nor launched.
         """
-        # pylint: disable=too-many-locals
         filled = {} if filled is None else filled
         ready = []
         for plane in planes:
@@ -496,7 +494,6 @@ class _Manifest:
         shared launch (see `share`) are replaced together, on a shared
         launch.
         """
-        # pylint: disable=too-many-locals
         schedule = self.schedule
         queue: list = []
         order = itertools.count()

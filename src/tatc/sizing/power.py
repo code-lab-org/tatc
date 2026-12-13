@@ -465,7 +465,7 @@ def _compute_beta_angles(
     Computes the beta angles (degrees) of an orbit each day of a duration
     (years).
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-positional-arguments
     days = max(1, math.ceil(duration * 365.25))
     offsets = np.arange(days + 1) * 86400.0
     rate = compute_j2_raan_rate(semimajor_axis, inclination, eccentricity)
@@ -497,7 +497,7 @@ def _compute_beta_angle_range(
     of an orbit over a duration (years), cached for the many spacecraft that
     share orbits.
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-positional-arguments
     magnitudes = np.abs(
         _compute_beta_angles(
             semimajor_axis, eccentricity, inclination, node, epoch, start, duration

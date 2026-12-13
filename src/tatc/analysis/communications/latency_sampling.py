@@ -470,7 +470,7 @@ def _group_index(index: list, keys: list[str]) -> pd.Index:
     return pd.Index(index, name=keys[0])
 
 
-def summarize_contacts(  # pylint: disable=too-many-locals
+def summarize_contacts(
     contacts: pd.DataFrame,
     start: datetime,
     end: datetime,

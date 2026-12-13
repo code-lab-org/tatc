@@ -195,10 +195,9 @@ def collect_platform_observations(
     Returns:
         geopandas.GeoDataFrame: The observations, sorted by start time.
     """
-    # pylint: disable=too-many-locals,too-many-arguments
     kind = get_platform_kind(platform)
     if kind is None:
-        names = ", ".join(kind.type.__name__ for kind in PLATFORM_KINDS)
+        names = ", ".join(kind.schema.__name__ for kind in PLATFORM_KINDS)
         raise TypeError(f"platform must be a {names}, not a {type(platform).__name__}")
     _check_time_window(start, end)
     if isinstance(platform, Satellite):
@@ -328,7 +327,6 @@ class _Direct:
         end: datetime,
     ) -> pd.DataFrame:
         """Gets the contacts of a satellite with ground stations and relays."""
-        # pylint: disable=too-many-arguments,too-many-positional-arguments
         return _collect_contacts(satellite, ground_stations, relays, start, end)
 
 
@@ -478,7 +476,6 @@ def _assemble(
     satellites with a `data_flow` model (see `compute_data_flow`), whose
     result is also given.
     """
-    # pylint: disable=too-many-locals
     frames = []
     for platform in architecture.platforms:
         observed = parts.observations_of(architecture, platform)
@@ -914,7 +911,6 @@ def evaluate_architecture(
     Returns:
         ArchitectureEvaluation: the evaluation
     """
-    # pylint: disable=too-many-arguments
     _check_time_window(start, end)
     if not isinstance(architecture, Architecture):
         raise TypeError(

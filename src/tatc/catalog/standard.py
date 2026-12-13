@@ -591,7 +591,7 @@ class _TieredEntry:
         return min(tiers, key=lambda tier: tier.rank) if tiers else None
 
 
-def _evaluate_record(  # pylint: disable=too-many-arguments
+def _evaluate_record(
     grade: Enum,
     record: ConfigurationRecord | None,
     gates: tuple[Gate, ...],

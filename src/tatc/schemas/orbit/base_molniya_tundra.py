@@ -10,12 +10,12 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 from pydantic import Field, model_validator
-from sgp4.api import WGS72, Satrec
 from skyfield.api import wgs84
 from typing_extensions import Self
 
 from ... import constants, utils
 from ...utils.cache import get_cached
+from .gp_elements import _init_satrec
 from .base import OrbitBase
 
 
@@ -270,9 +270,6 @@ class MolniyaTundraOrbitBase(OrbitBase):
         period = self._compute_j2_corrected_orbit_period(
             constants.EARTH_SIDEREAL_DAY_S / revolutions_per_day
         ).total_seconds()
-        epoch = (self.epoch - datetime(1949, 12, 31, tzinfo=timezone.utc)) / timedelta(
-            days=1
-        )
         # Earth's rotation rate (radians/minute), as SGP4's rates
         rotation_rate = 2 * np.pi / constants.EARTH_SIDEREAL_DAY_S * 60
         for _ in range(5):
@@ -281,21 +278,15 @@ class MolniyaTundraOrbitBase(OrbitBase):
                 1
                 - (constants.EARTH_MEAN_RADIUS + self.perigee_altitude) / semimajor_axis
             )
-            satrec = Satrec()
-            satrec.sgp4init(
-                WGS72,
-                "i",
-                0,
-                epoch,
-                0.0,
-                0.0,
-                0.0,
-                eccentricity,
-                np.radians(self.get_perigee_argument()),
-                np.radians(self.get_inclination()),
-                0.0,
-                2 * np.pi / (period / 60),
-                np.radians(self.right_ascension_ascending_node),
+            satrec = _init_satrec(
+                self.epoch,
+                eccentricity=eccentricity,
+                perigee_argument=np.radians(self.get_perigee_argument()),
+                inclination=np.radians(self.get_inclination()),
+                mean_motion=2 * np.pi / (period / 60),
+                right_ascension_ascending_node=np.radians(
+                    self.right_ascension_ascending_node
+                ),
             )
             # rate of change of the apogee's right ascension with the
             # argument of perigee (zero at the critical inclination)

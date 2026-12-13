@@ -11,6 +11,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic import BaseModel
+
 from ..schemas import Aircraft, RadarStation, Satellite, SurfacePlatform
 
 
@@ -20,7 +22,7 @@ class PlatformKind:
     A kind of observing platform, and how analyses name it.
 
     Attributes:
-        type (type): The schema of platforms of this kind.
+        schema (type): The schema of platforms of this kind.
         column (str): The column that names a platform in results.
         label (str): The kind, as named in errors.
         argument (str): The argument that takes platforms of this kind in
@@ -37,7 +39,7 @@ class PlatformKind:
             required.
     """
 
-    type: type
+    schema: type[BaseModel]
     column: str
     label: str
     argument: str
@@ -130,5 +132,5 @@ def get_platform_kind(platform: object) -> PlatformKind | None:
         PlatformKind | None: the kind, or `None` if it is not a platform
     """
     return next(
-        (kind for kind in PLATFORM_KINDS if isinstance(platform, kind.type)), None
+        (kind for kind in PLATFORM_KINDS if isinstance(platform, kind.schema)), None
     )

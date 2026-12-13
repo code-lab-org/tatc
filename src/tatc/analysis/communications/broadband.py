@@ -228,7 +228,7 @@ def compute_station_link_rates(
         numpy.typing.NDArray: The rates (bits per second), of shape (times,
             satellites, stations).
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    # pylint: disable=too-many-positional-arguments
     positions = _check_positions(positions)
     count = np.size(np.asarray(latitudes))
     rates = np.zeros(positions.shape[:2] + (count,))
@@ -338,7 +338,7 @@ def compute_satellite_demand(
         numpy.typing.NDArray: The demand (bits per second), of shape (times,
             satellites).
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    # pylint: disable=too-many-positional-arguments
     from scipy.spatial import cKDTree  # pylint: disable=import-outside-toplevel
 
     positions = _check_positions(positions)
@@ -481,7 +481,6 @@ class AttenuationTable:
         Returns:
             AttenuationTable: The table.
         """
-        # pylint: disable=too-many-arguments,too-many-positional-arguments
         latitudes = np.ravel(np.asarray(latitudes, dtype=float))
         longitudes = np.ravel(np.asarray(longitudes, dtype=float))
         elevations = np.asarray(elevations, dtype=float)
@@ -684,7 +683,7 @@ def sample_exceedances(
         numpy.typing.NDArray: The percentages of time exceeded, of shape
             (times, stations).
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    # pylint: disable=too-many-positional-arguments
     # pylint: disable-next=import-outside-toplevel,no-name-in-module
     from scipy.special import ndtr
 
@@ -896,7 +895,7 @@ def compute_network_throughput(
     Returns:
         numpy.typing.NDArray: The throughput (bits per second) at each time.
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    # pylint: disable=too-many-positional-arguments
     # pylint: disable=import-outside-toplevel
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import maximum_flow

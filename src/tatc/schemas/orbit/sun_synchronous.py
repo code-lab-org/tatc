@@ -6,15 +6,15 @@ Object schemas for sunsynchronous orbits.
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from typing import Literal
 
 import numpy as np
 from pydantic import AliasChoices, Field
-from sgp4.api import WGS72, Satrec
 
 from ... import constants, utils
 from ...utils.cache import get_cached
+from .gp_elements import _init_satrec
 from .base_circular import CircularOrbitBase
 
 
@@ -79,25 +79,9 @@ class SunSynchronousOrbit(CircularOrbitBase):
         )
         # precession rate (radians/minute) of the mean Sun
         target = 2 * np.pi / constants.TROPICAL_YEAR_S * 60
-        epoch = (self.epoch - datetime(1949, 12, 31, tzinfo=timezone.utc)) / timedelta(
-            days=1
-        )
         for _ in range(5):
-            satrec = Satrec()
-            satrec.sgp4init(
-                WGS72,
-                "i",
-                0,
-                epoch,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                inclination,
-                0.0,
-                mean_motion,
-                0.0,
+            satrec = _init_satrec(
+                self.epoch, inclination=inclination, mean_motion=mean_motion
             )
             # the precession rate is proportional to cos(inclination)
             inclination += (satrec.nodedot - target) / (

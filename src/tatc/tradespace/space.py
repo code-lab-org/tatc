@@ -106,7 +106,6 @@ class Design:
         replicate: int | None = None,
         scenario: str | None = None,
     ):
-        # pylint: disable=too-many-arguments,too-many-positional-arguments
         self.space, self.replicate = space, replicate
         self.decisions = decisions
         """dict: The decisions of the design, as the design space declares
@@ -296,7 +295,6 @@ class Design:
                 `overrides` one that is not of a fixed value or an uncertain
                 parameter.
         """
-        # pylint: disable=too-many-arguments
         _check_seed(seed)
         replicate = _check_replicate(replicate)
         shift = _check_shift(shift)

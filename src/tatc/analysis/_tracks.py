@@ -59,7 +59,7 @@ class _Platform(Protocol):
 
     def get_track(self, times: Any) -> Geocentric:
         """Gets the platform's track at times."""
-        ...  # pylint: disable=unnecessary-ellipsis
+        ...
 
 
 class _InstrumentedPlatform(_Platform, Protocol):
@@ -70,7 +70,7 @@ class _InstrumentedPlatform(_Platform, Protocol):
 
     def get_instrument(self, index: int = 0) -> Instrument:
         """Gets an instrument, bound to the platform's attitude."""
-        ...  # pylint: disable=unnecessary-ellipsis
+        ...
 
 
 def _get_platform_altaz(platform_altaz: bool, sat_altaz: bool | None) -> bool:

@@ -232,7 +232,7 @@ def _frame(value: pd.DataFrame | pd.Series) -> dict:
 
 def _has_contents(cell: Any) -> bool:
     try:
-        cell.cell_contents  # pylint: disable=pointless-statement
+        cell.cell_contents
     except ValueError:  # an empty cell
         return False
     return True
@@ -317,8 +317,6 @@ class _Describer:
     Describes values as plain data (see the module, and `_RULES`), noting
     the modules of the package that they depend on.
     """
-
-    # pylint: disable=too-many-public-methods
 
     def __init__(self):
         self.modules: set[str] = set()
@@ -496,7 +494,6 @@ class _Describer:
         the attributes of it that the function refers to (by their `chains`,
         see `_global_names`), and other values as any other (see `describe`).
         """
-        # pylint: disable=too-many-arguments,too-many-positional-arguments
         function = _wrapped(value) or value
         if (
             isinstance(function, types.FunctionType)
@@ -1103,7 +1100,7 @@ def warn_stale(
     Returns:
         bool: whether it warned
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-positional-arguments
     found = {key: number for key, number in found.items() if number}
     if not found or (once is not None and not once()):
         return False

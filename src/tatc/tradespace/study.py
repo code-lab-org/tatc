@@ -706,7 +706,6 @@ class Study:
         Evaluates tasks (in this process, or in chunks by workers), adding
         each to the store (if any) in a context, and reporting progress.
         """
-        # pylint: disable=too-many-arguments,too-many-positional-arguments
         outcomes: list[_Outcome] = []
         total = len(tasks)
         if self.executor is None and self.n_jobs == 1:

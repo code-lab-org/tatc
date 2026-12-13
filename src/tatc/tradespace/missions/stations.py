@@ -326,7 +326,7 @@ def _cover_program(
     return program
 
 
-def _select_gap(  # pylint: disable=too-many-locals,too-many-branches
+def _select_gap(  # pylint: disable=too-many-branches
     candidates: _Candidates,
     limits: tuple[int | None, int | None],
     *,

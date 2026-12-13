@@ -441,7 +441,13 @@ class Trajectory(BaseModel):
             position = geodetic_to_rectangular(longitude, latitude, self.altitude)
             east, north = _get_local_axes(longitude, latitude)
             parts = self._get_parts()
-            if self.track is None or self.ground_speed is None:
+            track = None if self.track is None else np.radians(self.track)
+            speed = (
+                None
+                if self.ground_speed is None
+                else np.asarray(self.ground_speed, dtype=float)
+            )
+            if track is None or speed is None:
                 # the horizontal velocity, by finite differences of the
                 # positions within each part of the trajectory
                 velocity = np.zeros_like(position)
@@ -451,16 +457,10 @@ class Trajectory(BaseModel):
                     )
                 v_east = np.sum(velocity * east, axis=0)
                 v_north = np.sum(velocity * north, axis=0)
-            track = (
-                np.arctan2(v_east, v_north)
-                if self.track is None
-                else np.radians(self.track)
-            )
-            speed = (
-                np.hypot(v_east, v_north)
-                if self.ground_speed is None
-                else np.asarray(self.ground_speed, dtype=float)
-            )
+                if track is None:
+                    track = np.arctan2(v_east, v_north)
+                if speed is None:
+                    speed = np.hypot(v_east, v_north)
             direction = np.sin(track) * east + np.cos(track) * north
             # the heading relative to the track, continuous in time
             crab = (

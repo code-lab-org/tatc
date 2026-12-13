@@ -108,17 +108,10 @@ def generate_points_fibonacci_lattice(
         longitudes = np.mod(360 * index / phi, 360)
         longitudes = np.where(longitudes > 180, longitudes - 360, longitudes)
     if mask is not None:
-        if isinstance(mask, (Polygon, MultiPolygon)):
-            if not mask.is_valid:
-                raise ValueError("Mask is not a valid Polygon or MultiPolygon.")
-            total_bounds = mask.bounds
-        else:
-            total_bounds = [-180, -90, 180, 90]
-        # use the total_bounds to filter relevant points
-        min_longitude = total_bounds[0]
-        min_latitude = total_bounds[1]
-        max_longitude = 180 if total_bounds[2] == -180 else total_bounds[2]
-        max_latitude = total_bounds[3]
+        # use the bounds of the mask to filter relevant points
+        min_longitude, min_latitude, max_longitude, max_latitude = get_planar_bounds(
+            mask
+        )
         # shift longitudes to the interval [0, 360] for masks beyond 180
         if max_longitude > 180:
             longitudes = np.where(longitudes < 0, longitudes + 360, longitudes)

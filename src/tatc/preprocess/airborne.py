@@ -478,7 +478,7 @@ def _to_quantity(like: Any, value: float, unit: str) -> Any:
     return like.__class__(value, unit)
 
 
-def trajectory_from_waypoints(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def trajectory_from_waypoints(  # pylint: disable=too-many-positional-arguments
     aircraft: Any,
     waypoints: Sequence[tuple[float, float]],
     start: datetime,

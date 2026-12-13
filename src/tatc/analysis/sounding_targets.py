@@ -40,7 +40,7 @@ def _collect_soundings(
     `collect_sounding_observations`): the representative point (`position`)
     and time of each, with its `satellite`, `instrument`, `start`, and `end`.
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-positional-arguments
     if instrument_index is None:
         instruments = satellite.instruments
     else:
@@ -148,7 +148,6 @@ def collect_sounding_observations(
     Returns:
         geopandas.GeoDataFrame: The observations, sorted by start time.
     """
-    # pylint: disable=too-many-arguments,too-many-locals
     if radius <= 0:
         raise ValueError("radius must be positive")
     _check_time_window(start, end)

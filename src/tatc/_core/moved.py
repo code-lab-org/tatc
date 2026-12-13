@@ -72,20 +72,28 @@ class _MovedModuleFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     pickled from it, are the same by either path).
     """
 
+    def __init__(self) -> None:
+        self._specs: dict[str, importlib.machinery.ModuleSpec] = {}
+
     def find_spec(
         self,
         fullname: str,
-        path: Any = None,
-        target: ModuleType | None = None,
+        _path: Any = None,
+        _target: ModuleType | None = None,
     ) -> importlib.machinery.ModuleSpec | None:
+        """
+        Finds the spec of a module by name: of the former path of a moved
+        module, or `None` for any other module.
+        """
         if fullname not in MOVED:
             return None
         return importlib.machinery.ModuleSpec(fullname, self)
 
-    def __init__(self) -> None:
-        self._specs: dict[str, importlib.machinery.ModuleSpec] = {}
-
     def create_module(self, spec: importlib.machinery.ModuleSpec) -> ModuleType:
+        """
+        Creates the module of the former path of a moved module: the module of
+        its current path, imported (with a `DeprecationWarning`).
+        """
         _warn_moved(spec.name)
         module = importlib.import_module(MOVED[spec.name])
         # the import system replaces the spec of the module with that of its
@@ -94,7 +102,10 @@ class _MovedModuleFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         return module
 
     def exec_module(self, module: ModuleType) -> None:
-        # the module of the current path is already executed
+        """
+        Executes nothing (the module of the current path is already executed)
+        but restores the module's spec.
+        """
         for name, spec in list(self._specs.items()):
             if spec.name == module.__name__:
                 module.__spec__ = self._specs.pop(name)

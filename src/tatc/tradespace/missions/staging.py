@@ -117,7 +117,6 @@ def expected_discounts(
     start: float = 0.0,
     rule: Rule = "continuous",
 ) -> PassageDiscounts:
-    # pylint: disable=too-many-arguments,too-many-locals
     """
     Computes the expected discounts of the first passages of a process
     across levels (such as the capacities of the states of a staged
@@ -233,7 +232,6 @@ def optimal_path(
     stages: int | None = None,
     max_stages: int | None = None,
 ) -> StagedPath:
-    # pylint: disable=too-many-locals
     """
     Finds the path of states of least cost by dynamic programming: the cost
     of starting in its first state, of each transition between consecutive
@@ -416,7 +414,6 @@ def threshold_stages(
     trigger: float = 1.0,
     lead_years: float = 0.0,
 ) -> list[Stage]:
-    # pylint: disable=too-many-arguments
     """
     Gets the stages of a deployment that follows a path (see `Stage` and
     `DeploymentSchedule.plan`): the planes of each stage after the first,

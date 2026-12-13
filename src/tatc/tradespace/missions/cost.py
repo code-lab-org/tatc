@@ -491,7 +491,7 @@ class GroundCost:  # pylint: disable=too-many-instance-attributes
         return cls(**values, **fields)
 
 
-def lease_rate(  # pylint: disable=too-many-arguments
+def lease_rate(
     contacts: pd.DataFrame,
     start: Any,
     end: Any,
@@ -607,7 +607,7 @@ def _get_station_prices(
     return pd.DataFrame(rows, columns=columns)
 
 
-def price_ground_services(  # pylint: disable=too-many-arguments,too-many-locals
+def price_ground_services(
     contacts: pd.DataFrame,
     start: Any,
     end: Any,

@@ -164,7 +164,8 @@ class Targets(Forgetful):
         """Gets the targets of a seed (generated, or kept in memory)."""
         if isinstance(self.source, pd.DataFrame):
             return self.source
-        memory = self._memory
+        # set in __init__ (not a field of the frozen dataclass)
+        memory = self._memory  # pylint: disable=no-member
         if seed not in memory:
             if len(memory) >= _MAX_TARGETS:
                 memory.pop(next(iter(memory)))
@@ -187,7 +188,7 @@ def _observe(
     The observations of the targets of a seed by a platform (see
     `Observations`), generating them only if needed (and keeping them).
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-positional-arguments
     # pylint: disable-next=protected-access
     return analysis(targets._of_seed(seed), platform, start, end)
 
@@ -280,7 +281,6 @@ class _Cached:
         end: datetime,
     ) -> pd.DataFrame:
         """Gets the contacts of a satellite with ground stations and relays."""
-        # pylint: disable=too-many-arguments,too-many-positional-arguments
         unnamed = _without_communications(satellite).model_copy(update={"name": ""})
         links = [
             _Link(
@@ -463,11 +463,13 @@ class Observations(Forgetful):
         self, key: tuple, make: Callable[[], SatelliteCache]
     ) -> SatelliteCache:
         """Gets a cache by key, made if needed (and the oldest forgotten)."""
-        if key not in self._caches:
-            if len(self._caches) >= _MAX_TARGETS:
-                self._caches.pop(next(iter(self._caches)))
-            self._caches[key] = make()
-        return self._caches[key]
+        # set in __post_init__ (not a field of the frozen dataclass)
+        caches = self._caches  # pylint: disable=no-member
+        if key not in caches:
+            if len(caches) >= _MAX_TARGETS:
+                caches.pop(next(iter(caches)))
+            caches[key] = make()
+        return caches[key]
 
     def _cache(
         self, seed: Any, start: datetime, end: datetime | None = None
@@ -685,7 +687,6 @@ class _Evaluation:
             record.update(capability(capability.names))
         else:
             record.update(_given_design(self.metrics, design)(observations))
-        # pylint: disable-next=protected-access
         record.update(mission._record())
         return record
 

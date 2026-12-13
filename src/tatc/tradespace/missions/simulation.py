@@ -202,7 +202,6 @@ class _Simulation:
         scenario: int | None = None,
         fixed: Sequence[float | None] | None = None,
     ):
-        # pylint: disable=too-many-arguments
         self.deployment, self.model = deployment, model
         # the scenario of the processes the rules read, or the times at which
         # the stages are deployed (decided before, see Deployment.planned_scenarios)

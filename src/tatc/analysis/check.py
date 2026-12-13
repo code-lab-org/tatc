@@ -74,7 +74,7 @@ def _group_platforms(platforms: object) -> dict[PlatformKind, list]:
         kind = get_platform_kind(platform)
         if kind is None:
             label = f"platforms[{i}]" if is_list else "platforms"
-            names = [kind.type.__name__ for kind in PLATFORM_KINDS]
+            names = [kind.schema.__name__ for kind in PLATFORM_KINDS]
             raise TypeError(
                 f"{label} must be a {', '.join(names[:-1])}, or {names[-1]}, "
                 f"not a {type(platform).__name__}{_get_constellation_hint(platform)}"
@@ -99,11 +99,11 @@ def _check_platform(platform: object, kind: PlatformKind, name: str) -> object:
     Returns:
         object: the checked platform.
     """
-    if isinstance(platform, kind.type):
+    if isinstance(platform, kind.schema):
         return platform
-    article = "an" if kind.type.__name__[0] in "AEIOU" else "a"
+    article = "an" if kind.schema.__name__[0] in "AEIOU" else "a"
     raise TypeError(
-        f"{name} must be {article} {kind.type.__name__}, "
+        f"{name} must be {article} {kind.schema.__name__}, "
         f"not a {type(platform).__name__}{_get_constellation_hint(platform)}"
     )
 
@@ -177,7 +177,7 @@ def _check_platforms(
         checked = [_check_platform(value, kind, name)]
     else:
         raise TypeError(
-            f"{name} must be a list of {kind.type.__name__}s, "
+            f"{name} must be a list of {kind.schema.__name__}s, "
             f"not a {type(value).__name__}{_get_constellation_hint(value)}"
         )
     if kind is SATELLITE:

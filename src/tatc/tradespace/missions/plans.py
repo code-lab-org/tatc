@@ -371,7 +371,6 @@ class MissionPlan:
         sizing, and a `ValueError` if a sizing is given for satellites given
         by their names (without orbits or resources).
         """
-        # pylint: disable=too-many-arguments,too-many-locals
         sizing = _resolve(design, self.sizing, SpacecraftSizing)
         if sizing is not None and not isinstance(sizing, SpacecraftSizing):
             raise TypeError(

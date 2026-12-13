@@ -1037,7 +1037,7 @@ class SatelliteSystem(SystemEntry):
             for s in spacecraft
         ]
 
-    def build(  # pylint: disable=too-many-arguments,too-many-locals
+    def build(
         self,
         configuration: str | None = None,
         *,
@@ -1267,7 +1267,6 @@ class SatelliteSystem(SystemEntry):
             ValueError: If the system's role is not `relaying`, or the service
                 is unknown.
         """
-        # pylint: disable=too-many-arguments
         if self.role != "relaying":
             raise ValueError(
                 f"{self.id}'s satellites are not relays (its role is {self.role})"

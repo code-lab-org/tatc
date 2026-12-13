@@ -780,7 +780,7 @@ def _km(altitude: Any) -> str:
     return "" if altitude is None else f" at {float(altitude) / 1e3:g} km"
 
 
-class _ValuesLayout(Layout):
+class _ValuesLayout(Layout):  # pylint: disable=abstract-method
     """
     A layout of the values of a fragment of a design space in a design.
 
@@ -958,7 +958,7 @@ class PlanesLayout(_PlanesLayout):
 
     def _describe_plane(self, plane: Any) -> str:
         node = float(plane.node)
-        known = "" if node != node else f" (node {node % 360:g} deg)"
+        known = "" if np.isnan(node) else f" (node {node % 360:g} deg)"
         return f"{float(plane.inclination):g} deg{known}"
 
     def describe(self) -> str:

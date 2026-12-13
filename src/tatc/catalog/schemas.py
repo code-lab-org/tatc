@@ -78,7 +78,7 @@ if TYPE_CHECKING:
 
 # the instrument schemas, by their `type`
 _INSTRUMENT_CLASSES: dict[str, type[Instrument]] = {
-    cls.model_fields["type"].default: cls  # pylint: disable=unsubscriptable-object
+    cls.model_fields["type"].default: cls
     for cls in (Instrument, PointedInstrument, ConicalInstrument, InSituInstrument)
 }
 _TAILORED = {"tailor": "time_step"}
@@ -1030,7 +1030,7 @@ class Occultation(_CatalogModel):
 
         return loader.get_transmitters(list(self.constellations), epoch)
 
-    def collect_observations(  # pylint: disable=too-many-arguments
+    def collect_observations(
         self,
         receivers: Satellite | list[Satellite],
         transmitters: Satellite | list[Satellite],
