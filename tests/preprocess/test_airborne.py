@@ -28,7 +28,7 @@ from tatc.preprocess import (
     trajectory_from_waypoints,
 )
 from tatc.schemas import Aircraft, Trajectory
-from tatc.schemas.air.trajectory import _get_radius_of_curvature
+from tatc.schemas.air._paths import get_radius_of_curvature
 from tatc.utils import compute_geoid_height
 
 GEOD = Geod(ellps="WGS84")
@@ -111,7 +111,7 @@ class TestSampleFlightPlan(unittest.TestCase):
         line = states["segment_name"] == "Line 1"
         self.assertEqual(line.sum(), 60)
         # 200 m/s over the ellipsoid, at the aircraft's altitude
-        radius = _get_radius_of_curvature(states["latitude"], states["track"])
+        radius = get_radius_of_curvature(states["latitude"], states["track"])
         np.testing.assert_allclose(
             states["ground_speed"],
             200.0 * (radius + states["altitude"]) / radius,

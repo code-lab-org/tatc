@@ -22,13 +22,13 @@ from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
 from ... import config, constants, utils
-from ..._warnings import warn
-from ...utils.cache import get_cached
-from ...utils.computation import TimeRequest, _run
-from ...utils.earth_orientation import _interpolate_earth_orientation
-from ...utils.geometry import _get_point_coordinates
-from ...utils.propagation import _find_events, _RepeatTrack
-from ...utils.time import _index_time, _to_time
+from ..._core.warnings import warn
+from ..._core.cache import get_cached
+from ..._core.computation import TimeRequest, run
+from ..._core.earth_orientation import interpolate_earth_orientation
+from ..._core.geometry import get_point_coordinates
+from ...utils._propagation import RepeatTrack, find_events
+from ..._core.time import index_time, to_time
 from ..surface import Point
 from .gp_elements import GeneralPerturbationsElements
 
@@ -776,7 +776,7 @@ class GeneralPerturbationsOrbit(BaseModel):
             return None
         return self.elements[index].get_repeat_element(repeat_cycle)
 
-    def _get_repeat_track(self, index: int) -> _RepeatTrack | None:
+    def _get_repeat_track(self, index: int) -> RepeatTrack | None:
         """
         Gets the repeat track of the specified element maintained on its
         repeat ground track (see `get_repeat_element`), which is cached.
@@ -795,10 +795,10 @@ class GeneralPerturbationsOrbit(BaseModel):
             element,
             "repeat_track",
             repeat_cycle,
-            lambda: _RepeatTrack(element, element.refine_repeat_cycle(repeat_cycle)),
+            lambda: RepeatTrack(element, element.refine_repeat_cycle(repeat_cycle)),
         )
 
-    def _get_repeat_tracks(self) -> tuple[_RepeatTrack | None, _RepeatTrack | None]:
+    def _get_repeat_tracks(self) -> tuple[RepeatTrack | None, RepeatTrack | None]:
         """
         Gets the repeat tracks used before the first element's epoch and
         after the last element's epoch (the same for a single element).
@@ -816,8 +816,8 @@ class GeneralPerturbationsOrbit(BaseModel):
         self,
         source: int,
         t: Time,
-        first: _RepeatTrack | None,
-        last: _RepeatTrack | None,
+        first: RepeatTrack | None,
+        last: RepeatTrack | None,
     ) -> Geocentric:
         """
         Propagates times from one source: an element index (propagated
@@ -869,8 +869,8 @@ class GeneralPerturbationsOrbit(BaseModel):
             skyfield.positionlib.Geocentric: the orbit track position/velocity
         """
         # interpolate the costly Earth orientation (see
-        # _interpolate_earth_orientation)
-        _interpolate_earth_orientation(t)
+        # interpolate_earth_orientation)
+        interpolate_earth_orientation(t)
         first, last = self._get_repeat_tracks()
         # the source of each time: the element's index, or a repeat track
         sources = np.asarray(self.get_element_index(t))
@@ -895,7 +895,7 @@ class GeneralPerturbationsOrbit(BaseModel):
             # with each slice, which also leaves them cached on `t` for later
             # frame conversions (e.g. to ITRS)
             mask = sources == source
-            track = self._propagate(int(source), _index_time(t, mask), first, last)
+            track = self._propagate(int(source), index_time(t, mask), first, last)
             position_au[:, mask] = track.position.au
             velocity_au_per_d[:, mask] = track.velocity.au_per_d
         return Geocentric(position_au, velocity_au_per_d, t)
@@ -911,7 +911,7 @@ class GeneralPerturbationsOrbit(BaseModel):
         Returns:
             skyfield.positionlib.Geocentric: the orbit track position/velocity
         """
-        return self.get_orbit_track_at_time(_to_time(times))
+        return self.get_orbit_track_at_time(to_time(times))
 
     def get_geographic_position_at_time(self, t: Time) -> GeographicPosition:
         """
@@ -939,7 +939,7 @@ class GeneralPerturbationsOrbit(BaseModel):
         Returns:
             skyfield.toposlib.GeographicPosition: the geodetic position
         """
-        return self.get_geographic_position_at_time(_to_time(times))
+        return self.get_geographic_position_at_time(to_time(times))
 
     def get_ascending_nodes(self, start: datetime, end: datetime) -> pd.DataFrame:
         """
@@ -960,7 +960,7 @@ class GeneralPerturbationsOrbit(BaseModel):
             pandas.DataFrame: the nodes' times (`time`) and longitudes
                 (`longitude`, decimal degrees)
         """
-        start_time, end_time = _to_time(start), _to_time(end)
+        start_time, end_time = to_time(start), to_time(end)
         step = (
             min(self.get_orbit_period(i) for i in range(len(self.elements)))
             / 40
@@ -1062,7 +1062,7 @@ class GeneralPerturbationsOrbit(BaseModel):
         if len(boundaries) == 0:
             return []
         epsilon = timedelta(milliseconds=1)
-        t = _to_time([b + d for b in boundaries for d in (-epsilon, epsilon)])
+        t = to_time([b + d for b in boundaries for d in (-epsilon, epsilon)])
         yield t
         altitude = (self.get_orbit_track_at_time(t) - topos.at(t)).altaz()[0]
         up = np.reshape(altitude.degrees >= min_elevation_angle, (-1, 2))
@@ -1106,9 +1106,7 @@ class GeneralPerturbationsOrbit(BaseModel):
         Returns:
             tuple[skyfield.timelib.Time, numpy.ndarray]: event times and their rise (0) / culminate (1) / set (2) codes
         """
-        return _run(
-            self._get_observation_events(point, start, end, min_elevation_angle)
-        )
+        return run(self._get_observation_events(point, start, end, min_elevation_angle))
 
     def _get_observation_events(
         self,
@@ -1120,10 +1118,10 @@ class GeneralPerturbationsOrbit(BaseModel):
         """
         Gets the observation events of this orbit with respect to a ground
         point, as a computation (see `get_observation_events` and
-        `tatc.utils.computation.TimeRequest`), so that those of several
+        `tatc._core.computation.TimeRequest`), so that those of several
         orbits or points can be computed together.
         """
-        longitude, latitude, elevation = _get_point_coordinates(point)
+        longitude, latitude, elevation = get_point_coordinates(point)
         topos = wgs84.latlon(latitude, longitude, elevation)
         first, last = self._get_repeat_tracks()
         # events, and boundaries between the sources that propagate them
@@ -1145,17 +1143,17 @@ class GeneralPerturbationsOrbit(BaseModel):
             boundaries.append(last.epoch)
         if direct_start < direct_end:
             self._warn_if_propagating_with_drag(
-                _to_time([direct_start, direct_end]),
+                to_time([direct_start, direct_end]),
                 np.array(self.get_element_index([direct_start, direct_end])),
             )
             parts, indices = self.partition_by_element_index(direct_start, direct_end)
             boundaries.extend(parts[1:-1])
             for i, index in enumerate(indices):
-                times, codes = yield from _find_events(
+                times, codes = yield from find_events(
                     self.elements[index].to_skyfield(self.remove_drag),
                     topos,
-                    constants.timescale.from_datetime(parts[i]),
-                    constants.timescale.from_datetime(parts[i + 1]),
+                    to_time(parts[i]),
+                    to_time(parts[i + 1]),
                     min_elevation_angle,
                 )
                 if len(codes) > 0:
@@ -1183,7 +1181,7 @@ class GeneralPerturbationsOrbit(BaseModel):
         if len(events) == 0:
             return constants.timescale.tt_jd(np.array([])), np.array([], dtype=int)
         return (
-            constants.timescale.from_datetimes([t for t, _ in events]),
+            to_time([t for t, _ in events]),
             np.array([code for _, code in events], dtype=int),
         )
 

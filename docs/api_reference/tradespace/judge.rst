@@ -152,11 +152,6 @@ Plots
 .. autodata:: tatc.tradespace.plotting.STYLE
    :annotation:
 
-.. autodata:: tatc.tradespace.plotting.COLORS
-   :annotation:
-
-.. autodata:: tatc.tradespace.plotting.INK
-   :annotation:
-
-.. autodata:: tatc.tradespace.plotting.GRAY
-   :annotation:
+The plots share the colors of maps: :data:`tatc.visualization.COLORS` (of
+groups), :data:`tatc.visualization.INK` (of text and the rings of efficient
+designs), and :data:`tatc.visualization.GRAY` (of references).

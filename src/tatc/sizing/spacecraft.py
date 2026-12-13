@@ -294,7 +294,7 @@ def _compute_lifetime(
     Computes the lifetime of an orbit (see `compute_orbit_lifetime`), cached
     for the many spacecraft that share orbits and properties.
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-positional-arguments
     return compute_orbit_lifetime(
         semimajor_axis,
         eccentricity,
@@ -787,7 +787,7 @@ def _size_power_system(
     coefficient `c`, the thrusters' power `k` per drag area adds `k c a` per
     watt, so that the whole load is `load / (1 - k c a)`.
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-positional-arguments
     if load is None:
         raise ValueError(
             "sizing a power system requires the power: give it (in the "

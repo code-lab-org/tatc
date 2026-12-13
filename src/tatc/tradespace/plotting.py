@@ -22,25 +22,8 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
+from ..visualization._common import COLORS, GRAY, INK, distinct_values, group_name
 from .tables import feasible_records
-
-COLORS = (
-    "#2a78d6",
-    "#eb6834",
-    "#1baf7a",
-    "#eda100",
-    "#8f5bd6",
-    "#d6457a",
-    "#5aa8b0",
-    "#8a6b4f",
-)
-"""The colors of groups, in order."""
-
-INK = "#2b2b29"
-"""The color of text and of the rings of efficient designs."""
-
-GRAY = "#8a8a86"
-"""The color of references (such as lines of equal values)."""
 
 GRID = "#e6e6e3"
 """The color of grids."""
@@ -144,14 +127,6 @@ def _mask(frame: pd.DataFrame, rows: str | Sequence[bool], name: str) -> np.ndar
     return mask
 
 
-def _name(names: Mapping[Any, str] | Callable[[Any], str] | None, value: Any) -> str:
-    if names is None:
-        return str(value)
-    if callable(names):
-        return names(value)
-    return names.get(value, str(value))
-
-
 def _front(frame: pd.DataFrame, front: str | Sequence[bool] | None) -> Any:
     """
     Gets the efficient rows of a frame to ring (a boolean column, or values),
@@ -165,15 +140,6 @@ def _front(frame: pd.DataFrame, front: str | Sequence[bool] | None) -> Any:
             return None
         raise ValueError(f"the frame has no column {front!r} of efficient designs")
     return _mask(frame, front, "front")
-
-
-def _distinct(values: pd.Series) -> list:
-    """Gets the distinct values (of a column), sorted if they can be."""
-    distinct = list(pd.unique(values.dropna()))
-    try:
-        return sorted(distinct)
-    except TypeError:
-        return distinct
 
 
 def _values_of(frame: pd.DataFrame, by: str | Sequence, name: str) -> pd.Series:
@@ -290,7 +256,7 @@ def plot_designs(
         )
     else:
         groups = _values_of(frame, by, "by")
-        for k, value in enumerate(_distinct(groups)):
+        for k, value in enumerate(distinct_values(groups)):
             selected = (groups == value).to_numpy() & shown
             ax.scatter(
                 xs[selected],
@@ -299,7 +265,7 @@ def plot_designs(
                 color=_color(colors, value, k),
                 alpha=0.55,
                 lw=0,
-                label=_name(names, value),
+                label=group_name(names, value),
             )
         missing = groups.isna().to_numpy() & shown
         if missing.any():
@@ -431,7 +397,8 @@ def plot_means(
         [(None, results)]
         if by is None
         else [
-            (value, results[results[by] == value]) for value in _distinct(results[by])
+            (value, results[results[by] == value])
+            for value in distinct_values(results[by])
         ]
     )
     missing = None if by is None else results[results[by].isna()]
@@ -461,7 +428,11 @@ def plot_means(
             label=(
                 None
                 if value is None
-                else (others or "other") if value is _OTHERS else _name(names, value)
+                else (
+                    (others or "other")
+                    if value is _OTHERS
+                    else group_name(names, value)
+                )
             ),
         )
     ax.set(xlabel=x, ylabel=y)
@@ -523,9 +494,9 @@ def plot_exceedance(
         matrix, cmap=scale, vmin=0, vmax=1, interpolation="nearest", aspect="equal"
     )
     ax.set_xticks(range(len(columns)))
-    ax.set_xticklabels([_name(names, key) for key in columns], rotation=90)
+    ax.set_xticklabels([group_name(names, key) for key in columns], rotation=90)
     ax.set_yticks(range(len(rows)))
-    ax.set_yticklabels([_name(names, key) for key in rows])
+    ax.set_yticklabels([group_name(names, key) for key in rows])
     ax.tick_params(length=0, labelsize=8, colors=INK)
     ax.set(xlabel="Other design", ylabel="Design")
     for spine in ax.spines.values():
@@ -581,7 +552,6 @@ def plot_shares(
     Returns:
         matplotlib.axes.Axes: the axes
     """
-    # pylint: disable=too-many-locals
     if groups not in ("factors", "metrics"):
         raise ValueError(f"groups must be 'factors' or 'metrics', not {groups!r}")
     if metrics is None:
@@ -607,11 +577,13 @@ def plot_shares(
     )
     if groups == "metrics":
         values, errors = values.T, errors.T
-        group_names = [_name(labels, metric) for metric in metrics]
-        bar_keys, bar_names = factors, [_name(names, factor) for factor in factors]
+        group_names = [group_name(labels, metric) for metric in metrics]
+        bar_keys, bar_names = factors, [group_name(names, factor) for factor in factors]
     else:
-        group_names = [_name(names, factor) for factor in factors]
-        bar_keys, bar_names = metrics, [_name(labels, metric) for metric in metrics]
+        group_names = [group_name(names, factor) for factor in factors]
+        bar_keys, bar_names = metrics, [
+            group_name(labels, metric) for metric in metrics
+        ]
     ax = _axes(ax, (7.5, 4) if horizontal else (8, 4))
     positions = np.arange(len(group_names))
     width = 0.8 / max(len(bar_keys), 1)

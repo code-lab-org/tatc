@@ -27,22 +27,33 @@ from skyfield.timelib import Time
 from skyfield.toposlib import GeographicPosition
 
 from .. import config
-from .._warnings import warn
+from .._core.deprecation import deprecate
 from ..constants import de421
 from ..schemas import AllInstruments, Instrument, PixelShape, PointedInstrument
 from ..utils.geometry import split_polygon
 from ..utils.glint import compute_glint_angle
-from ..utils.time import _index_orbit_track, _to_time, _to_time_from_offsets
-from .check import (
-    _check_distinct_names,
-    _check_platforms,
-    _check_times,
-    _combine_results,
-    _get_instrument_indices,
-    _get_platform_kind,
-    _is_single,
-    _PlatformKind,
+from .._core.time import (
+    check_times,
+    index_orbit_track,
+    to_time,
+    to_time_from_offsets,
 )
+from ._frames import (
+    BOOL,
+    FLOAT,
+    OBJECT,
+    STRING,
+    TIME,
+    build_empty_frame,
+    combine_results,
+)
+from ._inputs import (
+    check_distinct_names,
+    check_platforms,
+    get_instrument_indices,
+    is_single,
+)
+from ._platforms import PlatformKind, get_platform_kind
 
 Mask = Polygon | MultiPolygon | gpd.GeoDataFrame | gpd.GeoSeries
 """A mask, in WGS84 (lon/lat) coordinates, to constrain the results of an analysis."""
@@ -60,7 +71,7 @@ class _Platform(Protocol):
 
     def get_track(self, times: Any) -> Geocentric:
         """Gets the platform's track at times."""
-        ...  # pylint: disable=unnecessary-ellipsis
+        ...
 
 
 class _InstrumentedPlatform(_Platform, Protocol):
@@ -71,7 +82,7 @@ class _InstrumentedPlatform(_Platform, Protocol):
 
     def get_instrument(self, index: int = 0) -> Instrument:
         """Gets an instrument, bound to the platform's attitude."""
-        ...  # pylint: disable=unnecessary-ellipsis
+        ...
 
 
 def _get_platform_altaz(platform_altaz: bool, sat_altaz: bool | None) -> bool:
@@ -89,11 +100,10 @@ def _get_platform_altaz(platform_altaz: bool, sat_altaz: bool | None) -> bool:
     """
     if sat_altaz is None:
         return platform_altaz
-    warn(
-        "sat_altaz is deprecated and will be removed in a future release: use "
-        "platform_altaz (whose angles are named platform_alt and platform_az, "
-        "formerly sat_alt and sat_az)",
-        DeprecationWarning,
+    deprecate(
+        "sat_altaz",
+        "use platform_altaz (whose angles are named platform_alt and "
+        "platform_az, formerly sat_alt and sat_az)",
     )
     return platform_altaz or sat_altaz
 
@@ -117,7 +127,7 @@ def _get_angle_columns(platform_altaz: bool, solar_altaz: bool) -> list[str]:
 
 
 def _get_empty_track(
-    kind: _PlatformKind,
+    kind: PlatformKind,
     angles: list[str] | tuple[str, ...] = (),
     timed: bool = True,
 ) -> gpd.GeoDataFrame:
@@ -125,7 +135,7 @@ def _get_empty_track(
     Gets an empty data frame for the track of a platform's instruments.
 
     Args:
-        kind (_PlatformKind): The kind of platform, which names the column
+        kind (PlatformKind): The kind of platform, which names the column
             of the platform.
         angles (list[str] | tuple[str, ...]): The angle columns requested
             (see `_get_angle_columns`).
@@ -134,16 +144,10 @@ def _get_empty_track(
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
     """
-    columns = {}
-    if timed:
-        columns["time"] = pd.Series([], dtype="datetime64[ns, utc]")
-    columns[kind.column] = pd.Series([], dtype="str")
-    columns["instrument"] = pd.Series([], dtype="str")
-    columns["valid_obs"] = pd.Series([], dtype="bool")
-    columns["geometry"] = pd.Series([], dtype="object")
-    for name in angles:
-        columns[name] = pd.Series([], dtype="float")
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+    columns = {"time": TIME} if timed else {}
+    columns |= {kind.column: STRING, "instrument": STRING, "valid_obs": BOOL}
+    columns |= {"geometry": OBJECT, **dict.fromkeys(angles, FLOAT)}
+    return build_empty_frame(columns)
 
 
 def _get_mask_geometry(mask: Mask) -> Polygon | MultiPolygon:
@@ -229,7 +233,7 @@ class _FootprintRequest:
         pixel_footprints: PixelShape | None = None,
     ) -> _FootprintRequest:
         """
-        Creates a request, checking its times (see `_check_times`) and
+        Creates a request, checking its times (see `check_times`) and
         splitting its mask (see `_get_mask_geometry`).
 
         Args:
@@ -249,7 +253,7 @@ class _FootprintRequest:
         Returns:
             _FootprintRequest: the request
         """
-        _check_times(times)
+        check_times(times)
         if pixel_footprints is not None:
             if not pixels:
                 raise ValueError("pixel footprints require pixels")
@@ -279,7 +283,7 @@ class _FootprintRequest:
         """
         Gets the elevation at which to compute a platform's footprints: the
         requested elevation or, if `None`, the default of the platform's
-        kind (see `tatc.analysis.check._PlatformKind.default_elevation`):
+        kind (see `tatc.analysis._platforms.PlatformKind.default_elevation`):
         the WGS 84 ellipsoid for satellites and aircraft, and the ground
         elevation of a surface platform. A radar station has no default.
 
@@ -291,7 +295,7 @@ class _FootprintRequest:
         """
         if self.elevation is not None:
             return self.elevation
-        kind = _get_platform_kind(platform)
+        kind = get_platform_kind(platform)
         if kind is None or kind.default_elevation is None:
             label = "these platforms" if kind is None else f"{kind.label}s"
             raise ValueError(
@@ -305,7 +309,7 @@ class _FootprintRequest:
         The times as Skyfield times, shared (with their Earth orientation)
         by every platform.
         """
-        return _to_time(self.times)
+        return to_time(self.times)
 
     @cached_property
     def half_spans(self) -> npt.NDArray:
@@ -326,24 +330,24 @@ Collects the track (or pixels) of a platform's instrument (by index, or
 
 def _collect_tracks(
     platforms: object,
-    kind: _PlatformKind,
+    kind: PlatformKind,
     request: _FootprintRequest,
     collect: _Collector,
     empty: Callable[[bool], gpd.GeoDataFrame] | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Collects the tracks (or pixels) of the instruments of platforms of a
-    kind: checks the platforms (see `_check_platforms`, with distinct names,
-    see `_check_distinct_names`), collects the track of each platform's
+    kind: checks the platforms (see `check_platforms`, with distinct names,
+    see `check_distinct_names`), collects the track of each platform's
     instruments (or of each platform without instruments), and combines
-    them (see `_combine_results`): for a single platform and instrument, its
+    them (see `combine_results`): for a single platform and instrument, its
     track; otherwise, those of each platform and instrument, concatenated
     and sorted by time (or, without times, in the order of the platforms and
     their instruments).
 
     Args:
         platforms (object): The platform(s).
-        kind (_PlatformKind): The kind of platform.
+        kind (PlatformKind): The kind of platform.
         request (_FootprintRequest): The request, of which no times give an
             empty track.
         collect (_Collector): Collects the track of a platform's instrument.
@@ -354,9 +358,9 @@ def _collect_tracks(
     Returns:
         geopandas.GeoDataFrame: the tracks
     """
-    single = _is_single(platforms, instrument_index=request.instrument_index)
-    checked = _check_platforms(platforms, kind)
-    _check_distinct_names(checked, kind, kind.argument)
+    single = is_single(platforms, instrument_index=request.instrument_index)
+    checked = check_platforms(platforms, kind)
+    check_distinct_names(checked, kind, kind.argument)
     # fixed platforms without times have static footprints
     timed = not kind.fixed or request.times is not None
 
@@ -375,7 +379,7 @@ def _collect_tracks(
     tracks = []
     for platform in checked:
         indices = (
-            _get_instrument_indices(platform, request.instrument_index)
+            get_instrument_indices(platform, request.instrument_index)
             if kind.instrumented
             else [None]
         )
@@ -383,7 +387,7 @@ def _collect_tracks(
             track = collect(platform, index, request)
             tracks.append(get_empty() if track is None else track)
     if timed:
-        return _combine_results(tracks, single, "time", get_empty)
+        return combine_results(tracks, single, "time", get_empty)
     tracks = [track for track in tracks if not track.empty]
     if len(tracks) == 0:
         return get_empty()
@@ -477,7 +481,7 @@ def _get_observing_runs(
     while len(low) > 0 and np.max(high - low) > _BLIND_TOLERANCE:
         middle = (low + high) / 2
         track = platform.get_track(
-            _to_time(
+            to_time(
                 [times[k] + timedelta(seconds=float(m)) for k, m in zip(steps, middle)]
             )
         )
@@ -556,9 +560,9 @@ def _compute_step_footprints(
     instant = np.flatnonzero(~swept)
     if len(instant) > 0:
         instant_track = (
-            platform.get_track(_to_time([times[i] for i in instant]))
+            platform.get_track(to_time([times[i] for i in instant]))
             if track is None
-            else _index_orbit_track(track, instant)
+            else index_orbit_track(track, instant)
         )
         footprints[instant] = instrument.compute_footprint(
             instant_track, elevation=elevation
@@ -579,7 +583,7 @@ def _compute_step_footprints(
     reference = min(times[i] for i in index)
     seconds = np.array([(times[i] - reference).total_seconds() for i in index])
     sub_track = platform.get_track(
-        _to_time_from_offsets(reference, seconds[step] + offset)
+        to_time_from_offsets(reference, seconds[step] + offset)
     )
     observe = np.reshape(instrument.is_observing(sub_track), -1)
     if np.all(observe):
@@ -607,7 +611,7 @@ def _compute_step_footprints(
             )
     pieces = (
         instrument.compute_swept_footprints(
-            platform.get_track(_to_time(run_times)),
+            platform.get_track(to_time(run_times)),
             run_counts,
             elevation=elevation,
         )
@@ -670,7 +674,7 @@ def _assemble_track(
     Returns:
         geopandas.GeoDataFrame: the track
     """
-    kind = _get_platform_kind(platform)
+    kind = get_platform_kind(platform)
     # compute targets
     target = instrument.compute_footprint_center(track, elevation, ground_elevation)
     # determine observation validity
@@ -683,7 +687,7 @@ def _assemble_track(
         # swept footprints whose time falls in a blind interval are valid as
         # at the middle of their longest run of observing times
         moved_track = platform.get_track(
-            _to_time([represent[i] for i in moved])  # type: ignore
+            to_time([represent[i] for i in moved])  # type: ignore
         )
         valid_obs = valid_obs.copy()
         valid_obs[moved] = np.atleast_1d(
@@ -758,7 +762,7 @@ def _assemble_pixels(
         geopandas.GeoDataFrame | None: the pixels, or `None` if there are none
     """
     _check_pixel_instrument(instrument)
-    kind = _get_platform_kind(platform)
+    kind = get_platform_kind(platform)
     offsets = instrument.get_pixel_group_time_offsets()  # type: ignore
     time_list = None if times is None else list(times)
     group_tracks = None
@@ -770,7 +774,7 @@ def _assemble_pixels(
         )
         steps = np.arange(len(time_list))
         group_tracks = [
-            _index_orbit_track(stacked, group * len(time_list) + steps)
+            index_orbit_track(stacked, group * len(time_list) + steps)
             for group in range(len(offsets))
         ]
     arrays = instrument.compute_footprint_pixel_array(  # type: ignore
@@ -814,9 +818,9 @@ def _assemble_pixels(
         np.where(np.isnan(height), elevation, height),
     )
     rows = (
-        _index_orbit_track(track, index)
+        index_orbit_track(track, index)
         if group_tracks is None
-        else _index_orbit_track(stacked, group * len(time_list) + index)  # type: ignore
+        else index_orbit_track(stacked, group * len(time_list) + index)  # type: ignore
     )
     valid_obs = (
         np.atleast_1d(instrument.is_valid_observation(rows, target))

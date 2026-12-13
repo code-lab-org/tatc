@@ -16,7 +16,7 @@ Responses to Events at Any Time
 
 Commands
 --------
-.. automodule:: tatc.analysis.commanding
+.. automodule:: tatc.analysis.communications.commanding
    :no-members:
 
 .. autofunction:: tatc.analysis.compute_command_times

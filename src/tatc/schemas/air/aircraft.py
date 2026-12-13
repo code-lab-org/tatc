@@ -14,7 +14,7 @@ import numpy.typing as npt
 from pydantic import BaseModel, Field, model_validator
 from skyfield.positionlib import Geocentric
 
-from ...utils.time import _to_time
+from ..._core.time import to_time
 from ..instrument import AllInstruments, Instrument, _check_platform_instruments
 from .trajectory import Trajectory
 
@@ -181,5 +181,5 @@ class Aircraft(BaseModel):
             skyfield.positionlib.Geocentric: The position/velocity.
         """
         return self.trajectory.get_orbit_track_at_time(
-            _to_time(self.trajectory.time if times is None else times)
+            to_time(self.trajectory.time if times is None else times)
         )

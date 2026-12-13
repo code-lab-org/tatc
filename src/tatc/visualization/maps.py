@@ -14,7 +14,6 @@ layers.
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from typing import Any
@@ -25,6 +24,7 @@ import pandas as pd
 import shapely
 from shapely.geometry.base import BaseGeometry
 
+from .._core.warnings import warn
 from ._common import (
     COLORS,
     GRAY,
@@ -33,12 +33,12 @@ from ._common import (
     MISSING,
     _crs,
     _add_legend,
-    _distinct,
+    distinct_values,
     _first_color,
     _geographic,
     _group_colors,
     _label,
-    _name,
+    group_name,
     _positions,
     _pyplot,
     _style,
@@ -296,11 +296,10 @@ def _set_extent(
         start = (west + pad - center + 180) % 360 - 180
         end = start + east - west - 2 * pad
         if end > 180 + 1e-6:
-            warnings.warn(
+            warn(
                 f"the extent ({west + pad:g} to {east - pad:g} degrees east) "
                 f"crosses the edge of the map (centered at {center:g} degrees "
                 "east), so the map spans all longitudes (see center)",
-                stacklevel=3,
             )
             west, east = -180.0, 180.0
         else:
@@ -766,7 +765,7 @@ def plot_map(
         if missing is not None and (shown & ~np.isfinite(values)).any():
             handles.append(_handle(kind, MISSING, missing, kwargs))
     elif by is not None:
-        group_colors = _group_colors(_distinct(results[by]), colors)
+        group_colors = _group_colors(distinct_values(results[by]), colors)
         _draw(
             projected,
             ax,
@@ -779,7 +778,7 @@ def plot_map(
             style=kwargs,
         )
         handles.extend(
-            _handle(kind, color, _name(names, group), kwargs)
+            _handle(kind, color, group_name(names, group), kwargs)
             for group, color in group_colors.items()
         )
         if missing is not None and (shown & results[by].isna().to_numpy()).any():
@@ -890,7 +889,7 @@ def plot_track(
     options = {"linewidth": 1.0, **_style(kwargs)}
     color = options.pop("color", None)
     fixed = color is not None
-    groups = [None] if by is None else _distinct(track[by])
+    groups = [None] if by is None else distinct_values(track[by])
     group_colors = (
         {group: color or INK for group in groups}
         if by is None or color is not None
@@ -939,7 +938,7 @@ def plot_track(
         if group is _NO_GROUP:
             handles.append(_handle("line", color, "No value", options))
         elif group is not None:
-            handles.append(_handle("line", color, _name(names, group), options))
+            handles.append(_handle("line", color, group_name(names, group), options))
     one_color = by is None or fixed
     if one_color:
         handles = (
@@ -1101,7 +1100,7 @@ def plot_azimuths(
             "color gives every observation one color, so it cannot color them "
             "by group (see colors)"
         )
-    groups = [None] if by is None else _distinct(observations[by])
+    groups = [None] if by is None else distinct_values(observations[by])
     group_colors = (
         {None: color or _first_color(colors)}
         if by is None
@@ -1134,7 +1133,7 @@ def plot_azimuths(
         if group is _NO_GROUP:
             handles.append(_handle("line", color, "No value", {}))
         elif group is not None:
-            handles.append(_handle("line", color, _name(names, group), {}))
+            handles.append(_handle("line", color, group_name(names, group), {}))
         elif name is not None:
             handles.append(_handle("line", color, name, {}))
     if legend is not None and handles:

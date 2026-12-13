@@ -38,6 +38,8 @@ Communications
 
 .. autopydantic_model:: tatc.schemas.LinkMode
 
+.. autofunction:: tatc.schemas.get_link_modes
+
 .. autopydantic_model:: tatc.schemas.ShannonModem
 
 .. autopydantic_model:: tatc.schemas.DataGeneration

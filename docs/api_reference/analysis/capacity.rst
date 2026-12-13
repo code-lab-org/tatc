@@ -7,7 +7,7 @@ the frequency reuse and carriers of its beams, and a link budget to a user
 terminal, and the subscribers it serves, for constellations sized by
 capacity rather than coverage.
 
-.. automodule:: tatc.analysis.capacity
+.. automodule:: tatc.analysis.communications.capacity
    :no-members:
 
 Compute Satellite Capacity

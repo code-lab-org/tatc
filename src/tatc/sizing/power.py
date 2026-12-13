@@ -9,7 +9,7 @@ eclipse, over the beta angles of their orbits over their lives.
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import datetime
 from functools import lru_cache
 from typing import Literal
 
@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.orbit import AllOrbits
 from ..utils.orbital import compute_j2_raan_rate
+from .._core.time import as_aware
 
 SOLAR_IRRADIANCE = 1361.0
 """float: The mean total solar irradiance (W/m^2) at 1 au (Kopp and Lean,
@@ -465,7 +466,7 @@ def _compute_beta_angles(
     Computes the beta angles (degrees) of an orbit each day of a duration
     (years).
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-positional-arguments
     days = max(1, math.ceil(duration * 365.25))
     offsets = np.arange(days + 1) * 86400.0
     rate = compute_j2_raan_rate(semimajor_axis, inclination, eccentricity)
@@ -497,20 +498,13 @@ def _compute_beta_angle_range(
     of an orbit over a duration (years), cached for the many spacecraft that
     share orbits.
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    # pylint: disable=too-many-positional-arguments
     magnitudes = np.abs(
         _compute_beta_angles(
             semimajor_axis, eccentricity, inclination, node, epoch, start, duration
         )
     )
     return float(np.min(magnitudes)), float(np.max(magnitudes))
-
-
-def _utc(time: datetime) -> datetime:
-    """
-    Gets a time with its time zone (UTC if without).
-    """
-    return time if time.tzinfo is not None else time.replace(tzinfo=timezone.utc)
 
 
 def compute_beta_angle_range(
@@ -531,8 +525,8 @@ def compute_beta_angle_range(
     Returns:
         tuple[float, float]: The least and greatest magnitudes (degrees).
     """
-    epoch = _utc(orbit.get_epoch())
-    start = epoch if start is None else _utc(start)
+    epoch = orbit.get_epoch()
+    start = epoch if start is None else as_aware(start, "start")
     return _compute_beta_angle_range(
         float(orbit.get_semimajor_axis()),
         float(orbit.get_eccentricity()),

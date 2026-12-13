@@ -9,12 +9,13 @@ time in which each is active.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
-from .._warnings import warn
+from .._core.deprecation import deprecate
+from .._core.time import as_aware
 from .air import Aircraft
 from .communication import RelayCommunications
 from .space import Satellite
@@ -23,11 +24,6 @@ from .surface import GroundStation, RadarStation, SurfacePlatform
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..analysis.architecture import ArchitectureEvaluation
-
-
-def _as_utc(time: datetime) -> datetime:
-    """Gets a time with a time zone (UTC if it has none), for comparisons."""
-    return time if time.tzinfo is not None else time.replace(tzinfo=timezone.utc)
 
 
 def _expand_constellations(values: Any) -> Any:
@@ -82,9 +78,10 @@ class ActiveWindow(BaseModel):
             tuple[datetime, datetime] | None: the start and end of the part
                 within the window, or `None` if none is (or only an instant)
         """
-        first = start if self.start is None else max(_as_utc(start), self.start)
-        last = end if self.end is None else min(_as_utc(end), self.end)
-        if _as_utc(last) <= _as_utc(first):
+        start, end = as_aware(start, "start"), as_aware(end, "end")
+        first = start if self.start is None else max(start, self.start)
+        last = end if self.end is None else min(end, self.end)
+        if last <= first:
             return None
         return first, last
 
@@ -99,7 +96,7 @@ class ActiveWindow(BaseModel):
         Returns:
             bool: `True` if the time is within the window
         """
-        time = _as_utc(time)
+        time = as_aware(time, "time")
         return (self.start is None or self.start <= time) and (
             self.end is None or time < self.end
         )
@@ -173,7 +170,7 @@ _FIELDS: dict[type, str] = {
     Relay: "relays",
 }
 """The field of each type of member, in the order of the fields (and of the
-kinds of platforms of the analyses, see `tatc.analysis.check._PLATFORM_KINDS`)."""
+kinds of platforms of the analyses, see `tatc.analysis._platforms.PLATFORM_KINDS`)."""
 
 _PLATFORM_FIELDS = ("satellites", "aircraft", "surface_platforms", "radar_stations")
 """The fields of observing platforms."""
@@ -245,11 +242,7 @@ class Architecture(BaseModel):
         if isinstance(data, dict) and "stations" in data:
             if "ground_stations" in data:
                 raise ValueError("give ground_stations, not also stations")
-            warn(
-                "the stations of an architecture are now ground_stations; "
-                + "stations will be removed",
-                DeprecationWarning,
-            )
+            deprecate("the stations of an architecture", "give ground_stations")
             data = {
                 ("ground_stations" if key == "stations" else key): value
                 for key, value in data.items()

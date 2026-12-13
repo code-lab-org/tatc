@@ -127,13 +127,12 @@ class TestEclipse(unittest.TestCase):
             compute_longest_eclipse_fraction(morning, 0.1),
             compute_longest_eclipse_fraction(morning, 1),
         )
-        # a naive start is in UTC
-        self.assertEqual(
-            compute_longest_eclipse_fraction(
+        # a naive start is in UTC (deprecated)
+        with self.assertWarnsRegex(DeprecationWarning, "naive datetime as the start"):
+            naive = compute_longest_eclipse_fraction(
                 morning, 1, start=EPOCH.replace(tzinfo=None)
-            ),
-            compute_longest_eclipse_fraction(morning, 1),
-        )
+            )
+        self.assertEqual(naive, compute_longest_eclipse_fraction(morning, 1))
         # beyond the range of an ephemeris
         late = SunSynchronousOrbit(
             altitude=330e3,

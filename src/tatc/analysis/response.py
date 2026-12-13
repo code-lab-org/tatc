@@ -23,11 +23,12 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from ..utils.geometry import _hash_geometries
-from .check import _check_time_window, _get_observation_times
-from .commanding import compute_command_times
+from .._core.geometry import hash_geometries
+from .._core.time import check_time_window
+from .._core.results import get_observation_times
+from .communications.commanding import compute_command_times
 from .coverage_metrics import _get_targets
-from .latency_sampling import _find_downlinks
+from .communications.latency_sampling import _find_downlinks
 
 RESPONSE_COLUMNS = (
     "commanded",
@@ -50,7 +51,7 @@ def _get_times(values: pd.Series) -> pd.Series:
     return pd.to_datetime(values, utc=True)
 
 
-def compute_event_responses(  # pylint: disable=too-many-locals,too-many-arguments
+def compute_event_responses(
     observations: pd.DataFrame,
     events: gpd.GeoDataFrame,
     *,
@@ -141,7 +142,7 @@ def compute_event_responses(  # pylint: disable=too-many-locals,too-many-argumen
         if "expires" in events.columns
         else pd.Series(pd.NaT, index=events.index, dtype="datetime64[ns, UTC]")
     )
-    times = _get_observation_times(observations, time_column)
+    times = get_observation_times(observations, time_column)
     platforms = uplinks is not None or downlinks is not None
     satellites = (
         observations["satellite"].to_numpy(dtype=object)
@@ -175,7 +176,7 @@ def compute_event_responses(  # pylint: disable=too-many-locals,too-many-argumen
     places = pd.DataFrame(
         {
             "event": np.arange(len(events)),
-            "target_hash": _hash_geometries(events.geometry),
+            "target_hash": hash_geometries(events.geometry),
             "onset": onset.array,
             "expires": expires.array,
         }
@@ -421,7 +422,7 @@ def compute_response_statistics(
         raise ValueError(f"the quantiles must be from 0 to 1, not {list(quantiles)}")
     if len(set(names)) < len(names):
         raise ValueError(f"the quantiles must be distinct, not {list(quantiles)}")
-    _check_time_window(start, end)
+    check_time_window(start, end)
     start, end = pd.Timestamp(start), pd.Timestamp(end)
     length = (end - start).total_seconds()
     if length <= 0:
@@ -429,7 +430,7 @@ def compute_response_statistics(
     if delivered and "downlinked" not in observations.columns:
         raise ValueError("delivered responses require downlinked times")
     result = _get_targets(observations, targets)
-    times = _get_observation_times(observations, time_column)
+    times = get_observation_times(observations, time_column)
     seconds = np.asarray((times - start).dt.total_seconds(), dtype=float)
     if delivered:
         downlinked = _get_times(observations["downlinked"])

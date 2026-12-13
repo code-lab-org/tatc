@@ -29,7 +29,7 @@ from tatc.schemas import (
     Satellite,
 )
 from tatc.utils import compute_vnb_frame
-from tatc.utils.ellipsoid import _itrs_rotation, rectangular_to_geodetic
+from tatc._core.ellipsoid import itrs_rotation, rectangular_to_geodetic
 
 
 def _make_geocentric(position_m, velocity_m_per_s, t):
@@ -138,7 +138,7 @@ class TestTangentPointGeometry(unittest.TestCase):
         straight-line height of about -50 km), and that it differs by
         kilometers from the line's closest approach to the Earth's center.
         """
-        rotation = _itrs_rotation(self.t)[:, :, 0]
+        rotation = itrs_rotation(self.t)[:, :, 0]
         lat, lon = np.radians(40.0), np.radians(30.0)
         up = rotation.T @ np.array(
             [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]

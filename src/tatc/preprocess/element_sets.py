@@ -21,7 +21,7 @@ from ..schemas import Satellite
 from ..schemas.instrument import AllInstruments
 from ..schemas.orbit import GeneralPerturbationsOrbit
 from ..schemas.orbit.gp_elements import GeneralPerturbationsElements
-from ..utils.element_sets import _by_catalog_number, _parse_element_sets
+from ..utils._element_sets import by_catalog_number, parse_element_sets
 
 
 def _read_text(source: str | os.PathLike | Iterable[str]) -> str:
@@ -61,7 +61,7 @@ def _parse(text: str) -> list[GeneralPerturbationsElements]:
         GeneralPerturbationsElements.from_tle(element_set.lines).model_copy(
             update={"object_name": element_set.name}
         )
-        for element_set in _parse_element_sets(text.splitlines())
+        for element_set in parse_element_sets(text.splitlines())
     ]
 
 
@@ -124,7 +124,7 @@ def satellites_from_element_sets(
         numbers = {catalog_numbers}
     else:
         numbers = {int(number) for number in catalog_numbers}
-    by_number = _by_catalog_number(
+    by_number = by_catalog_number(
         _parse(_read_text(source)), lambda e: e.norad_cat_id, lambda e: e.epoch
     )
     selected = _select(by_number, list(patterns), numbers)

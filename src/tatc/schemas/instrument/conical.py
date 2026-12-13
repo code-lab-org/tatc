@@ -17,16 +17,16 @@ from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
 from ... import config, constants
-from ...utils.geometry import _build_split_polygons, project_polygon_to_elevation
+from ...utils.geometry import project_polygon_to_elevation
+from ...utils._polygons import build_split_polygons
 from ...utils.projection import (
     VelocityFrame,
-    _compute_projected_rays,
-    _shift_along_track,
     compute_cone_and_azimuth,
     compute_ground_sample_azimuth,
     compute_ground_sample_size,
-    compute_projected_ray_position,
 )
+from ...utils.footprints import compute_projected_ray_position
+from ...utils._rays import compute_projected_rays, shift_along_track
 from .simple import Instrument
 
 
@@ -241,7 +241,7 @@ class ConicalInstrument(Instrument):
             number_points = config.get_rc().footprint_points_elliptical
         sweep = self._sweep_time(orbit_track)
         fractions = np.linspace(1, -1, 5)
-        tracks = {f: _shift_along_track(orbit_track, f * sweep) for f in fractions}
+        tracks = {f: shift_along_track(orbit_track, f * sweep) for f in fractions}
 
         def project(rays):
             # rays as (shift fraction, cone azimuth) pairs, projected together
@@ -251,7 +251,7 @@ class ConicalInstrument(Instrument):
             geos = np.empty((2, len(rays)) + np.shape(orbit_track.t))  # type: ignore
             for f in np.unique(shifts):
                 index = np.flatnonzero(shifts == f)
-                geos[:, index] = _compute_projected_rays(
+                geos[:, index] = compute_projected_rays(
                     tracks[f],
                     0,
                     0,
@@ -291,7 +291,7 @@ class ConicalInstrument(Instrument):
         parts = []
         for ring in rings:
             coords = np.swapaxes(ring, 0, 1) if is_vectorized else ring[np.newaxis]
-            parts.append(_build_split_polygons(coords[..., 0], coords[..., 1]))
+            parts.append(build_split_polygons(coords[..., 0], coords[..., 1]))
         footprints = []
         for i in range(len(parts[0])):
             footprint = (
@@ -479,7 +479,7 @@ class ConicalInstrument(Instrument):
         sweep = self._sweep_time(orbit_track)
         angles = [
             compute_cone_and_azimuth(
-                _shift_along_track(orbit_track, f * sweep),
+                shift_along_track(orbit_track, f * sweep),
                 target,
                 self.velocity_frame,
                 self.nadir_reference,

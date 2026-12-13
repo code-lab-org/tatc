@@ -104,7 +104,7 @@ class _Context:
         normalize: Callable[[str, _Domain, Any], Any] | None = None,
         canonical: bool = False,
     ):
-        # pylint: disable=too-many-arguments,too-many-positional-arguments
+        # pylint: disable=too-many-positional-arguments
         self.choose, self.draw, self.check = choose, draw, check
         self.fix, self.normalize = fix, normalize
         self.odometer = odometer
@@ -415,7 +415,7 @@ def _walk_items(
     Decides the items of a repetition (see `_walk_repeat`), and the ranks of
     their decisions, if `ranked` (see `_rank`).
     """
-    # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    # pylint: disable=too-many-positional-arguments
     result = _RepeatValue(count)
     if publish is not None:
         publish(result)

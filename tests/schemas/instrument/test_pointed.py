@@ -28,9 +28,9 @@ from tatc.utils.projection import (
     ViewGeometry,
     compute_ground_advance,
     compute_incidence_angle,
-    compute_projected_ray_position,
     compute_view_angles,
 )
+from tatc.utils.footprints import compute_projected_ray_position
 
 
 class TestPointedInstrument(unittest.TestCase):

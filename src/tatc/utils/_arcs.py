@@ -1,6 +1,6 @@
 """
 Compiled kernel finding the nearest great circle arcs to directions (see
-`tatc.utils.geometry._get_nearest_arc_points`), in its own module so that
+`tatc.utils._polygons.get_nearest_arc_points`), in its own module so that
 numba is imported only when it is first needed.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
@@ -12,7 +12,7 @@ from numba import njit, prange
 
 
 @njit(cache=True, parallel=True)
-def _find_nearest_arc_points(  # pylint: disable=too-many-arguments,too-many-locals,too-many-positional-arguments
+def _find_nearest_arc_points(  # pylint: disable=too-many-positional-arguments
     directions: npt.NDArray[np.float64],
     start: npt.NDArray[np.float64],
     end: npt.NDArray[np.float64],

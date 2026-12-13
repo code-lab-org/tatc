@@ -21,42 +21,12 @@ from skyfield.positionlib import Geocentric
 
 from ..constants import de421
 from ..schemas import GeneralPerturbationsOrbit, Instrument, Satellite
-from ..utils.computation import TimeRequest
+from .._core.computation import TimeRequest
 from ..utils.glint import compute_glint_angle
-from ..utils.time import _to_time_from_offsets
-
-
-def _get_empty_coverage_frame(omit_solar: bool) -> gpd.GeoDataFrame:
-    """
-    Gets an empty data frame for coverage analysis results.
-
-    Args:
-        omit_solar (bool): `True`, to omit solar angles to improve performance.
-
-    Returns:
-        geopandas.GeoDataFrame: Empty data frame.
-    """
-    columns = {
-        "target_hash": pd.Series([], dtype="str"),
-        "geometry": pd.Series([], dtype="object"),
-        "satellite": pd.Series([], dtype="str"),
-        "instrument": pd.Series([], dtype="str"),
-        "start": pd.Series([], dtype="datetime64[ns, utc]"),
-        "epoch": pd.Series([], dtype="datetime64[ns, utc]"),
-        "end": pd.Series([], dtype="datetime64[ns, utc]"),
-        "platform_alt": pd.Series(dtype="float"),
-        "platform_az": pd.Series(dtype="float"),
-    }
-    if not omit_solar:
-        columns = {
-            **columns,
-            "sat_sunlit": pd.Series(dtype="bool"),
-            "solar_alt": pd.Series(dtype="float"),
-            "solar_az": pd.Series(dtype="float"),
-            "solar_time": pd.Series(dtype="float"),
-            "glint_angle": pd.Series(dtype="float"),
-        }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+from .._core.time import to_time_from_offsets
+from ._frames import (
+    get_empty_coverage_frame,
+)
 
 
 def _build_observation_frame(
@@ -98,7 +68,7 @@ def _build_observation_frame(
         geopandas.GeoDataFrame: The data frame with recorded observations.
     """
     if len(epoch) == 0:
-        return _get_empty_coverage_frame(omit_solar)
+        return get_empty_coverage_frame(omit_solar)
     count = len(epoch)
     # times in nanoseconds (as in the empty frame), whatever their source
     epoch = pd.DatetimeIndex(epoch).as_unit("ns")
@@ -162,7 +132,7 @@ def _find_crossings(
     """
     Find a zero of a residual function within each of a set of intervals by
     the Illinois variant of the regula falsi method, vectorized across the
-    intervals, as a computation (see `tatc.utils.computation.TimeRequest`).
+    intervals, as a computation (see `tatc._core.computation.TimeRequest`).
 
     Args:
         residual (Callable[[numpy.ndarray, numpy.ndarray], TimeRequest]):
@@ -228,7 +198,7 @@ def _refine_access_periods(
     satellite passes over separate parts of a region). Periods in which the
     residual is positive at every sample are removed; period ends at which
     it is not positive (for example, at the ends of the analysis period) are
-    kept. As a computation (see `tatc.utils.computation.TimeRequest`).
+    kept. As a computation (see `tatc._core.computation.TimeRequest`).
 
     Args:
         residual (Callable[[skyfield.positionlib.Geocentric], numpy.ndarray]):
@@ -246,7 +216,7 @@ def _refine_access_periods(
     reference = periods[0].left
 
     def evaluate(seconds: np.ndarray, _index: np.ndarray) -> TimeRequest:
-        t = _to_time_from_offsets(reference, seconds)
+        t = to_time_from_offsets(reference, seconds)
         yield t
         return np.reshape(residual(orbit.get_orbit_track_at_time(t)), -1)
 

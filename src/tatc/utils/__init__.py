@@ -4,6 +4,12 @@ Utility functions for the TATC library.
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+from typing import Any
+
+from .._core.moved import (
+    MOVED as _MOVED,
+    get_moved_module as _get_moved_module,
+)
 from .atmosphere import (
     MAX_DENSITY_ALTITUDE,
     MIN_DENSITY_ALTITUDE,
@@ -48,6 +54,7 @@ from .glint import (
     compute_specular_point,
     compute_subsolar_latitude,
 )
+from . import link_budget as _link_budget
 from .link_budget import (
     BandDefaults,
     compute_antenna_gain,
@@ -64,7 +71,6 @@ from .link_budget import (
     get_eirp,
     get_frequency,
     get_g_over_t,
-    get_link_modes,
 )
 from .observation import (
     compute_along_track_field_of_view,
@@ -106,20 +112,22 @@ from .projection import (
     NadirReference,
     VelocityFrame,
     ViewGeometry,
-    buffer_footprint,
-    buffer_target,
     compute_cone_and_azimuth,
-    compute_footprint,
-    compute_limb,
-    compute_projected_ray_position,
-    compute_static_track,
-    compute_swept_footprints,
     compute_ground_advance,
     compute_ground_sample_azimuth,
     compute_ground_sample_size,
     compute_incidence_angle,
     compute_view_angles,
     compute_view_tangents,
+)
+from .footprints import (
+    buffer_footprint,
+    buffer_target,
+    compute_footprint,
+    compute_limb,
+    compute_projected_ray_position,
+    compute_static_track,
+    compute_swept_footprints,
 )
 from .propagation import align_element_switches
 from .radar import (
@@ -150,7 +158,6 @@ __all__ = [
     "get_eirp",
     "get_frequency",
     "get_g_over_t",
-    "get_link_modes",
     "compute_geoid_height",
     "DEFAULT_DRAG_COEFFICIENT",
     "compute_decay_rates",
@@ -245,3 +252,13 @@ __all__ = [
     "rectangular_to_geodetic",
     "compute_vnb_frame",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    # the former modules of utilities (deprecated)
+    if f"{__name__}.{name}" in _MOVED:
+        return _get_moved_module(__name__, name)
+    # get_link_modes, which moved to tatc.schemas (deprecated)
+    if name == "get_link_modes":
+        return _link_budget.get_link_modes
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

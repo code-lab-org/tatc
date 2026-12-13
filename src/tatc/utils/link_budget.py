@@ -19,12 +19,13 @@ import functools
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
 import yaml
 
+from .._core.deprecation import deprecate
 from ..constants import resources_dir
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -91,80 +92,6 @@ def get_band(band: str) -> BandDefaults:
             name: entry[name]["source"] for name in ("frequency", "zenith_attenuation")
         },
     )
-
-
-def get_link_modes(
-    standard: Literal["dvb-s2", "dvb-s2x", "ccsds"],
-    symbol_rate: float,
-    names: Sequence[str] | None = None,
-    implementation_loss: float = 0,
-    linear: bool = True,
-) -> list[LinkMode]:
-    """
-    Gets the modes (modulations and codes) of a standard at a symbol rate:
-    the rate of information of each is the symbol rate times its spectral
-    efficiency (information bits per symbol), and the energy per bit to noise
-    density it requires is its published threshold plus an implementation
-    loss. The thresholds of DVB-S2 (ETSI EN 302 307-1) are ideal, for normal
-    frames without pilots; those of DVB-S2X (ETSI EN 302 307-2, the modes of
-    64, 128, and 256 points of broadband links among them) are ideal, for
-    normal frames of an AWGN linear channel, and include DVB-S2's; those of
-    CCSDS codes are at the error rates their sources state. DVB-S2X's modes
-    whose names end in -L are designed for linear channels, not for
-    transponders driven near saturation (`linear=False` leaves them out).
-
-    Args:
-        standard (Literal["dvb-s2", "dvb-s2x", "ccsds"]): The standard.
-        symbol_rate (float): The symbol rate (symbols per second).
-        names (Sequence[str] | None): The names of the modes to get, or `None`
-            for all of them.
-        implementation_loss (float): The loss (dB) of a modem from the
-            published thresholds.
-        linear (bool): Whether to include the modes designed for linear
-            channels (names ending in -L), when `names` is `None`.
-
-    Returns:
-        list[LinkMode]: The modes, by increasing rate.
-
-    Raises:
-        ValueError: If the standard or a name is not known.
-    """
-    from ..schemas.communication import (  # pylint: disable=import-outside-toplevel
-        LinkMode,
-    )
-
-    standards = _load_table("modcods.yml")["standards"]
-    if standard not in standards:
-        raise ValueError(
-            f"unknown standard {standard!r}; known standards are {sorted(standards)}"
-        )
-    table = {}
-    for included in standards[standard].get("includes", []):
-        table |= {mode["name"]: mode for mode in standards[included]["modes"]}
-    table |= {mode["name"]: mode for mode in standards[standard]["modes"]}
-    if names is None:
-        names = [name for name in table if linear or not name.endswith("-L")]
-    unknown = [name for name in names if name not in table]
-    if unknown:
-        raise ValueError(
-            f"unknown modes {unknown} of {standard!r}; known modes are {list(table)}"
-        )
-    modes = []
-    for name in names:
-        mode = table[name]
-        efficiency = float(mode["spectral_efficiency"])
-        if "required_ebn0" in mode:
-            ebn0 = float(mode["required_ebn0"])
-        else:
-            ebn0 = float(mode["required_esn0"]) - 10 * np.log10(efficiency)
-        modes.append(
-            LinkMode(
-                name=name,
-                data_rate=symbol_rate * efficiency,
-                required_ebn0=ebn0 + implementation_loss,
-            )
-        )
-    return sorted(modes, key=lambda mode: mode.data_rate)
 
 
 def compute_free_space_path_loss(
@@ -572,3 +499,18 @@ def compute_link_rate(
         rate = np.minimum(rate, receiver.max_data_rate)
     rate = np.asarray(rate, dtype=float)
     return float(rate) if np.ndim(rate) == 0 else rate
+
+
+def __getattr__(name: str) -> Any:
+    # get_link_modes, which moved to tatc.schemas.communication (deprecated)
+    if name != "get_link_modes":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    deprecate(
+        f"importing get_link_modes from {__name__}",
+        "import it from tatc.schemas instead",
+    )
+    from ..schemas.communication import (  # pylint: disable=import-outside-toplevel
+        get_link_modes,
+    )
+
+    return get_link_modes

@@ -27,7 +27,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from .check import _get_observation_times
+from .._core.results import get_observation_times
 from .coverage_metrics import _get_naive_utc, _get_targets, _group_overlapping
 from .field_sampling import (
     _field_times,
@@ -55,7 +55,7 @@ def _get_samples(
 ) -> pd.DataFrame:
     """
     Gets the samples of observations: the `target_hash`, time (see
-    `_get_observation_times`), longitude, and latitude of each (and a value,
+    `get_observation_times`), longitude, and latitude of each (and a value,
     if named). With `merge_overlapping`, the overlapping observations of a
     target (by their `start` and `end`, if given, as by several platforms at
     once) are one sample, as `tatc.analysis.aggregate_observations` merges
@@ -82,7 +82,7 @@ def _get_samples(
     samples = pd.DataFrame(
         {
             "target_hash": observations["target_hash"].to_numpy(),
-            "time": _get_observation_times(observations, time_column).to_numpy(),
+            "time": get_observation_times(observations, time_column).to_numpy(),
             "longitude": longitude,
             "latitude": latitude,
             **({} if value is None else {"value": observations[value].to_numpy()}),

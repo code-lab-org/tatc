@@ -29,8 +29,8 @@ from tatc.schemas import (
     Trajectory,
 )
 from tatc.schemas.air.aircraft import _to_body_angles
-from tatc.utils.ellipsoid import geodetic_to_rectangular
-from tatc.utils.projection import _rotate_view_axes
+from tatc._core.ellipsoid import geodetic_to_rectangular
+from tatc._core.frames import rotate_view_axes
 
 from .common import GEOD, straight_trajectory
 
@@ -80,7 +80,7 @@ class TestAircraft(unittest.TestCase):
             psi = np.radians(yaw[i])
             along = np.cos(psi) * forward + np.sin(psi) * left
             cross = np.cos(psi) * left - np.sin(psi) * forward
-            boresight, along, cross = _rotate_view_axes(
+            boresight, along, cross = rotate_view_axes(
                 down, along, cross, body_roll[i], body_pitch[i]
             )
             np.testing.assert_allclose(boresight, matrix[:, 2], atol=1e-12)

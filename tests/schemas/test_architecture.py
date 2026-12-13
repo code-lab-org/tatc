@@ -57,8 +57,9 @@ class TestActiveWindow(unittest.TestCase):
         window = ActiveWindow(start=START, end=START + DAY)
         self.assertTrue(window.contains(START))
         self.assertFalse(window.contains(START + DAY))
-        # (a time without a time zone is UTC)
-        self.assertTrue(window.contains(datetime(2026, 1, 1, 12)))
+        # (a time without a time zone is UTC, deprecated)
+        with self.assertWarns(DeprecationWarning):
+            self.assertTrue(window.contains(datetime(2026, 1, 1, 12)))
         self.assertTrue(ActiveWindow(end=START).contains(START - DAY))
 
     def test_order(self):

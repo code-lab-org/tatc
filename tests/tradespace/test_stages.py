@@ -21,8 +21,8 @@ from tatc.tradespace import (
     Stage,
     walker_space,
 )
-from tatc.tradespace.expectations import exact_expectations
-from tatc.tradespace.mission import Capability, PhaseCache
+from tatc.tradespace.missions.expectations import exact_expectations
+from tatc.tradespace.missions.mission import Capability, PhaseCache
 
 # three planes of two satellites
 LAYOUT = DesignSpace(layout=walker_space(inclination=60, planes=3, per_plane=2))

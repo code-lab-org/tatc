@@ -15,7 +15,7 @@ from skyfield.api import wgs84
 from skyfield.framelib import itrs
 
 from tatc.schemas import Trajectory
-from tatc.utils.time import _to_time
+from tatc._core.time import to_time
 
 from .common import GEOD, START, straight_trajectory, surface_distance
 
@@ -140,7 +140,7 @@ class TestTrajectory(unittest.TestCase):
         """
         data = straight_trajectory(n=10, altitude=8000.0, speed=150.0, track=300.0)
         trajectory = Trajectory.from_dataframe(data)
-        track = trajectory.get_orbit_track_at_time(_to_time(trajectory.time))
+        track = trajectory.get_orbit_track_at_time(to_time(trajectory.time))
         lon, lat, alt = _geodetic(track)
         np.testing.assert_allclose(lon, data["longitude"], atol=1e-8)
         np.testing.assert_allclose(lat, data["latitude"], atol=1e-8)
@@ -157,7 +157,7 @@ class TestTrajectory(unittest.TestCase):
         """
         data = straight_trajectory(n=5, altitude=5000.0, speed=200.0, step=10.0)
         seconds = np.array([2.5, 13.0, 27.5, 39.0])
-        times = _to_time([START + timedelta(seconds=s) for s in seconds])
+        times = to_time([START + timedelta(seconds=s) for s in seconds])
         lon, lat, _ = _geodetic(
             Trajectory.from_dataframe(data).get_orbit_track_at_time(times)
         )
@@ -192,7 +192,7 @@ class TestTrajectory(unittest.TestCase):
         for state, offset in ((0, -2.0), (1, 0.5), (3, 3.0)):
             with self.subTest(state=state, offset=offset):
                 time = trajectory.time[state] + timedelta(seconds=offset)
-                track = trajectory.get_orbit_track_at_time(_to_time(time))
+                track = trajectory.get_orbit_track_at_time(to_time(time))
                 lon, lat, _ = _geodetic(track)
                 azimuth, _, distance = GEOD.inv(
                     trajectory.longitude[state], trajectory.latitude[state], lon, lat
@@ -220,7 +220,7 @@ class TestTrajectory(unittest.TestCase):
         """
         trajectory = Trajectory.from_dataframe(straight_trajectory(n=1, speed=50.0))
         track = trajectory.get_orbit_track_at_time(
-            _to_time([START, START + timedelta(seconds=4)])
+            to_time([START, START + timedelta(seconds=4)])
         )
         lon, lat, _ = _geodetic(track)
         self.assertAlmostEqual(
@@ -236,7 +236,7 @@ class TestTrajectory(unittest.TestCase):
         """
         data = straight_trajectory(n=3, speed=0.0, track=45.0)
         track = Trajectory.from_dataframe(data).get_orbit_track_at_time(
-            _to_time(list(data["time"]) + [START + timedelta(seconds=0.5)])
+            to_time(list(data["time"]) + [START + timedelta(seconds=0.5)])
         )
         azimuth, speed = _ground_velocity(track)
         np.testing.assert_allclose(azimuth, 45.0, atol=1e-6)
@@ -253,7 +253,7 @@ class TestTrajectory(unittest.TestCase):
         data["roll"] = [0.0, 10.0, 10.0]
         trajectory = Trajectory.from_dataframe(data)
         crab, roll, pitch = trajectory.get_angles(
-            _to_time([START + timedelta(seconds=s) for s in (-5.0, 5.0, 15.0, 30.0)])
+            to_time([START + timedelta(seconds=s) for s in (-5.0, 5.0, 15.0, 30.0)])
         )
         np.testing.assert_allclose(crab, [-2.0, 0.0, 3.0, 4.0], atol=1e-6)
         np.testing.assert_allclose(roll, [0.0, 5.0, 10.0, 10.0], atol=1e-6)
@@ -293,7 +293,7 @@ class TestTrajectory(unittest.TestCase):
         estimated = Trajectory.from_dataframe(
             data.drop(columns=["track", "ground_speed"])
         )
-        times = _to_time([START + timedelta(seconds=s) for s in (0.0, 12.5, 45.0)])
+        times = to_time([START + timedelta(seconds=s) for s in (0.0, 12.5, 45.0)])
         np.testing.assert_allclose(
             _ground_velocity(estimated.get_orbit_track_at_time(times)),
             _ground_velocity(given.get_orbit_track_at_time(times)),
@@ -305,7 +305,7 @@ class TestTrajectory(unittest.TestCase):
             pd.concat([data, later]).drop(columns=["track", "ground_speed"])
         )
         azimuth, speed = _ground_velocity(
-            parts.get_orbit_track_at_time(_to_time(parts.time))
+            parts.get_orbit_track_at_time(to_time(parts.time))
         )
         np.testing.assert_allclose(
             azimuth, list(data["track"]) + [180.0] * 2, atol=1e-3
@@ -332,9 +332,7 @@ class TestTrajectory(unittest.TestCase):
                 estimated = Trajectory.from_dataframe(
                     data.drop(columns=["track", "ground_speed"])
                 )
-                times = _to_time(
-                    [START + timedelta(seconds=s) for s in (0.0, 4.5, 9.0)]
-                )
+                times = to_time([START + timedelta(seconds=s) for s in (0.0, 4.5, 9.0)])
                 given_track = given.get_orbit_track_at_time(times)
                 estimated_track = estimated.get_orbit_track_at_time(times)
                 np.testing.assert_allclose(
@@ -351,9 +349,9 @@ class TestTrajectory(unittest.TestCase):
         Tests that assigned fields are validated and change the track.
         """
         trajectory = Trajectory.from_dataframe(straight_trajectory(n=3))
-        before = trajectory.get_angles(_to_time(START))
+        before = trajectory.get_angles(to_time(START))
         trajectory.roll = [5.0, 5.0, 5.0]
-        np.testing.assert_allclose(trajectory.get_angles(_to_time(START))[1], 5.0)
+        np.testing.assert_allclose(trajectory.get_angles(to_time(START))[1], 5.0)
         self.assertEqual(before[1], 0.0)
         with self.assertRaises(ValidationError):
             trajectory.pitch = [1.0]

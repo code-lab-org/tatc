@@ -198,7 +198,6 @@ def make_pymoo_operators(
             self.base = base_crossover
 
         def _do(self, problem, X, *args, random_state=None, **kwargs):
-            # pylint: disable=too-many-locals
             Q = self.base._do(problem, X, *args, random_state=random_state, **kwargs)
             rng = generator(random_state)
             for block in blocks:
@@ -229,7 +228,6 @@ def make_pymoo_operators(
             self.base = base_mutation
 
         def _do(self, problem, X, *args, random_state=None, **kwargs):
-            # pylint: disable=too-many-locals
             Xp = np.array(
                 self.base._do(problem, X, *args, random_state=random_state, **kwargs),
                 dtype=float,

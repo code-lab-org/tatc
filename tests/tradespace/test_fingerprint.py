@@ -449,6 +449,10 @@ class TestFingerprint(unittest.TestCase):
         """Modules of TAT-C import modules by statements only (not by name)."""
         # pylint: disable=protected-access
         for module, path in fingerprint._module_files().items():
+            if module == "tatc._core.moved":
+                # imports moved modules by their former paths, whose objects
+                # have the names (and so the files) of their current modules
+                continue
             tree = ast.parse(path.read_bytes())
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call):
