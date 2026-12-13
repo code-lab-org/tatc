@@ -522,8 +522,8 @@ class FieldGrid:
         rows_sorted = self.latitude[row_order]
         columns_sorted = self.longitude[column_order]
         row_count, column_count = len(rows_sorted), len(columns_sorted)
-        row_step = _median_step(rows_sorted)
-        column_step = _median_step(columns_sorted)
+        row_step = median_step(rows_sorted)
+        column_step = median_step(columns_sorted)
         around = column_count * column_step >= 360 - 1e-6
         row = np.searchsorted(rows_sorted, latitude)
         row = _nearer(rows_sorted, latitude, row)
@@ -593,7 +593,7 @@ class FieldGrid:
         return np.where(found, self.valid[np.minimum(index, total - 1)], -1)
 
 
-def _median_step(values: npt.NDArray[np.float64]) -> float:
+def median_step(values: npt.NDArray[np.float64]) -> float:
     """Gets the median spacing of sorted coordinate values."""
     if len(values) < 2:
         return np.inf
@@ -642,7 +642,7 @@ def _nearest_coordinate(
     """
     order = np.argsort(coordinate, kind="stable")
     ordered = coordinate[order]
-    step = _median_step(ordered)
+    step = median_step(ordered)
     around = longitude and len(ordered) * step >= 360 - 1e-6
     nearest = _nearer(ordered, values, np.searchsorted(ordered, values), around)
     if around or len(ordered) < 2:

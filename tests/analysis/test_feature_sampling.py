@@ -27,7 +27,7 @@ from tatc.schemas import (
     Trajectory,
 )
 from tatc.utils import compute_along_track_field_of_view
-from tatc.utils.time import _to_time
+from tatc._core.time import to_time
 
 from ..schemas.air.common import START, straight_trajectory
 
@@ -65,7 +65,7 @@ class TestFeatureObservations(unittest.TestCase):
         # the sub-satellite point at a sampled time about an hour after the start
         self.nadir_time = self.times[120]
         subpoint = wgs84.subpoint_of(
-            orbit.to_gp_orbit().get_orbit_track_at_time(_to_time(self.nadir_time))
+            orbit.to_gp_orbit().get_orbit_track_at_time(to_time(self.nadir_time))
         )
         self.nadir = (subpoint.longitude.degrees, subpoint.latitude.degrees)
 

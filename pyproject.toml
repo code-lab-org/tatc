@@ -63,10 +63,6 @@ target-version = ["py310"]
     "resources/validation/systems/*.json",
 ]
 
-[tool.pylint.main]
-load-plugins = ["pylint_pydantic"]
-extension-pkg-allow-list = ["pydantic"]
-
 [tool.pytest.ini_options]
 minversion = "8.0"
 addopts = "-ra -q"

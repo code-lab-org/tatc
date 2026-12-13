@@ -23,7 +23,7 @@ from tatc.analysis.space_sampling import (
 from tatc.constants import EARTH_EQUATORIAL_RADIUS, EARTH_POLAR_RADIUS, timescale
 from tatc.schemas import CircularOrbit, Satellite, WalkerConstellation
 from tatc.utils import hash_geometry
-from tatc.utils.ellipsoid import geodetic_to_rectangular
+from tatc._core.ellipsoid import geodetic_to_rectangular
 
 
 def _column(*positions):

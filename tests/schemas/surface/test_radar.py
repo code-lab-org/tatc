@@ -186,7 +186,7 @@ class TestRadarStation(unittest.TestCase):
         # compare areas on a comparable (meters) basis
         import pyproj
 
-        from tatc.utils.projection import _transform
+        from tatc.utils.footprints import _transform
 
         to_crs = pyproj.Transformer.from_crs(
             "EPSG:4326", "+proj=eqc +lat_ts=0 +datum=WGS84 +units=m", always_xy=True

@@ -29,16 +29,15 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from ..utils.time import _to_utc_timestamp
 from ._common import (
     COLORS,
     MISSING,
     _add_legend,
-    _distinct,
+    distinct_values,
     _first_color,
     _group_colors,
     _label,
-    _name,
+    group_name,
     _pyplot,
     _style,
     _times,
@@ -53,6 +52,12 @@ from .maps import (
     _project_frame,
     create_map,
 )
+from .._core.time import as_aware
+
+
+def _utc(time: datetime) -> pd.Timestamp:
+    """Gets a time in UTC (see `as_aware` for a naive time)."""
+    return pd.Timestamp(as_aware(pd.Timestamp(time))).tz_convert("UTC")
 
 
 def _title(title: str | Callable[[datetime], str] | None, time: datetime) -> str:
@@ -64,7 +69,7 @@ def _title(title: str | Callable[[datetime], str] | None, time: datetime) -> str
         return ""
     if callable(title):
         return title(time)
-    return _to_utc_timestamp(time).strftime(title)
+    return _utc(time).strftime(title)
 
 
 def animate_map(
@@ -279,11 +284,7 @@ def animate_results(
     if not times:
         raise ValueError("an animation needs at least one time")
     if window is None:
-        window = (
-            _to_utc_timestamp(times[1]) - _to_utc_timestamp(times[0])
-            if len(times) > 1
-            else timedelta(0)
-        )
+        window = _utc(times[1]) - _utc(times[0]) if len(times) > 1 else timedelta(0)
     window = pd.Timedelta(window)
     if window < pd.Timedelta(0):
         raise ValueError(
@@ -302,9 +303,9 @@ def animate_results(
         if colorbar:
             _add_colorbar(ax, cmap, norm, _label(label, column, results[column], unit))
     elif by is not None:
-        group_colors = _group_colors(_distinct(results[by]), colors)
+        group_colors = _group_colors(distinct_values(results[by]), colors)
         handles = [
-            _handle(kind, color, _name(names, group), kwargs)
+            _handle(kind, color, group_name(names, group), kwargs)
             for group, color in group_colors.items()
         ]
         if results[by].isna().any():
@@ -317,9 +318,7 @@ def animate_results(
     def draw_frame(axes: Any, time: datetime) -> None:
         if draw is not None:
             draw(axes, time)
-        rows = _window(
-            starts, ends, _to_utc_timestamp(time), window, pd.Timedelta(trail)
-        )
+        rows = _window(starts, ends, _utc(time), window, pd.Timedelta(trail))
         if not rows.any():
             return
         _draw(

@@ -35,7 +35,7 @@ except ImportError as error:
     ) from error
 
 from .. import constants
-from .._warnings import warn
+from .._core.warnings import warn
 from ..schemas.surface import RadarStation, SurfacePlatform, TerrainMask
 from ..utils.geoid import compute_geoid_height
 from ..utils.geometry import geodesic_destination

@@ -16,11 +16,14 @@ import pandas as pd
 from shapely.geometry import Point as ShapelyPoint
 from skyfield.api import wgs84
 
-from .._warnings import warn
-from ..constants import timescale
+from .._core.warnings import warn
 from ..schemas import Point, Satellite
-from ..utils.geometry import _get_point_coordinates
-from .check import _check_satellites, _check_times
+from .._core.geometry import get_point_coordinates
+from ._inputs import check_satellites
+from .._core.time import (
+    check_times,
+    to_time,
+)
 
 
 class DopMethod(str, Enum):
@@ -83,8 +86,8 @@ def compute_dop(
       number of visible satellites (`visible`), computed together.
 
     """
-    _check_satellites(satellites, allow_single=False)
-    _check_times(times)
+    check_satellites(satellites, allow_single=False)
+    check_times(times)
     # index each satellite's clock bias (0 for the reference system)
     if systems is None:
         system_index = np.zeros(len(satellites), dtype=int)
@@ -97,10 +100,10 @@ def compute_dop(
         system_index = np.array([system_order.index(s) for s in systems], dtype=int)
 
     # construct skyfield times for each datetime
-    sk_times = timescale.from_datetimes(times)
+    sk_times = to_time(times)
 
     # construct skyfield geodetic position for user
-    longitude, latitude, elevation = _get_point_coordinates(point)
+    longitude, latitude, elevation = get_point_coordinates(point)
     sk_position = wgs84.latlon(latitude, longitude, elevation)
 
     # propagate each satellite's orbit at every requested time, using

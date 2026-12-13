@@ -19,20 +19,25 @@ from skyfield.positionlib import Geocentric
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import LimbSounder, Satellite
 from ..schemas.instrument.sounder import ScanDirection, _default_scan_direction
-from ..utils.ellipsoid import (
-    _ellipsoidal_tangent_distance,
-    _itrs_rotation,
+from .._core.ellipsoid import (
+    ellipsoidal_tangent_distance,
+    itrs_rotation,
     rectangular_to_geodetic,
 )
 from ..utils.orbital import compute_vnb_frame
-from ..utils.time import _to_time_from_offsets
-from .check import (
-    _check_satellites,
-    _check_time_window,
-    _check_times,
-    _get_sounder_indices,
+from .._core.time import (
+    check_time_window,
+    check_times,
+    to_time_from_offsets,
 )
+from ._inputs import check_satellites, get_sounder_indices
 from .sampling import _interpolate_profile_point
+from ._frames import (
+    OBJECT,
+    STRING,
+    TIME,
+    build_empty_frame,
+)
 
 
 def _limb_tangent_point(
@@ -50,7 +55,7 @@ def _limb_tangent_point(
 
     The tangent point is defined with respect to the WGS 84 reference
     ellipsoid -- the point along the look direction `d` with minimum
-    geodetic altitude (see `_ellipsoidal_tangent_distance`) -- and the
+    geodetic altitude (see `ellipsoidal_tangent_distance`) -- and the
     viewing (depression) angle is solved iteratively so that this point's
     geodetic altitude matches the requested elevation (to within
     `tolerance` meters). The samples of each scan (given by `scans`, the
@@ -74,7 +79,7 @@ def _limb_tangent_point(
 
     # GCRS -> ITRS rotation at each sample, to express rays relative to the
     # Earth-fixed WGS 84 ellipsoid (a single matrix for a scalar time)
-    rotation = _itrs_rotation(sat_pv.t)
+    rotation = itrs_rotation(sat_pv.t)
     sat_p_itrs = np.einsum("ij...,j...->i...", rotation, sat_p)
 
     # a valid viewing angle exists only for elevations up to the
@@ -98,7 +103,7 @@ def _limb_tangent_point(
         el = np.arccos(np.clip(cos_el, -1, 1))
         d = np.cos(el) * horizontal - np.sin(el) * b_u
         d_itrs = np.einsum("ij...,j...->i...", rotation, d)
-        s = _ellipsoidal_tangent_distance(sat_p_itrs, d_itrs, target_elevations)
+        s = ellipsoidal_tangent_distance(sat_p_itrs, d_itrs, target_elevations)
         error = rectangular_to_geodetic(sat_p_itrs + s * d_itrs)[2] - target_elevations
         # scans with a sample (in the viewing domain) not yet converged
         unconverged = np.zeros(np.max(scans, initial=-1) + 1, dtype=bool)
@@ -208,7 +213,7 @@ def _sample_limb_scans(
     ]
 
     sat_pv = orbit.get_orbit_track_at_time(
-        _to_time_from_offsets(reference, microseconds / 1e6)
+        to_time_from_offsets(reference, microseconds / 1e6)
     )
     tp_p, in_domain = _limb_tangent_point(
         sat_pv,
@@ -263,16 +268,15 @@ def _get_empty_limb_frame(instrument: bool = False) -> gpd.GeoDataFrame:
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
     """
-    columns = {
-        "satellite": pd.Series([], dtype="str"),
-        **({"instrument": pd.Series([], dtype="str")} if instrument else {}),
-        "geometry": pd.Series([], dtype="object"),
-        "position": pd.Series([], dtype="object"),
-        "start": pd.Series([], dtype="datetime64[ns, utc]"),
-        "end": pd.Series([], dtype="datetime64[ns, utc]"),
-        "time": pd.Series([], dtype="datetime64[ns, utc]"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+    return build_empty_frame(
+        {
+            "satellite": STRING,
+            **({"instrument": STRING} if instrument else {}),
+            "geometry": OBJECT,
+            "position": OBJECT,
+            **dict.fromkeys(["start", "end", "time"], TIME),
+        }
+    )
 
 
 def collect_limb_observations(
@@ -329,8 +333,8 @@ def collect_limb_observations(
             each scan. Defaults to the midpoint of `scan_elevations`
             (`(min + max) / 2`) when `None`.
     """
-    satellites = _check_satellites(satellites)
-    _check_times(times)
+    satellites = check_satellites(satellites)
+    check_times(times)
     if scan_direction is None:
         scan_direction = _default_scan_direction(scan_azimuth)
     scan_elevations = sorted(
@@ -408,11 +412,11 @@ def collect_limb_soundings(
         geopandas.GeoDataFrame: The observations of the scans, by time, with
             the `satellite` and `instrument` (the sounder's name) of each.
     """
-    satellites = _check_satellites(satellites)
-    _check_time_window(start, end)
+    satellites = check_satellites(satellites)
+    check_time_window(start, end)
     frames = []
     for satellite in satellites:
-        for index in _get_sounder_indices(satellite, instrument_index, LimbSounder):
+        for index in get_sounder_indices(satellite, instrument_index, LimbSounder):
             sounder = satellite.instruments[index]
             for direction, times in sounder.get_scan_times(start, end).items():
                 if not times:

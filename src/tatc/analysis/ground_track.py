@@ -16,7 +16,7 @@ from shapely.geometry import MultiPolygon, Polygon
 from skyfield.positionlib import Geocentric
 
 from ..schemas import AllInstruments, PixelShape, Satellite
-from ..utils.time import _index_orbit_track
+from .._core.time import index_orbit_track
 from ._tracks import (
     Mask,
     _assemble,
@@ -26,13 +26,20 @@ from ._tracks import (
     _FootprintRequest,
     _get_platform_altaz,
 )
-from .check import (
-    SATELLITE,
-    _check_distinct_names,
-    _check_satellites,
-    _dissolve_footprints,
-    _get_instrument_indices,
+from ._frames import (
+    INTEGER,
+    OBJECT,
+    STRING,
+    TIME,
+    build_empty_frame,
+    dissolve_frame,
 )
+from ._inputs import (
+    check_distinct_names,
+    check_satellites,
+    get_instrument_indices,
+)
+from ._platforms import SATELLITE
 from .region_sampling import compute_region_access_periods
 
 
@@ -112,7 +119,7 @@ def _cull_orbit_track(
         return None
     # keep the Earth orientation quantities cached on the times
     return (
-        _index_orbit_track(orbit_track, keep),
+        index_orbit_track(orbit_track, keep),
         [footprint[i] for i in keep],
         [represent[i] for i in keep],
     )
@@ -134,7 +141,7 @@ def collect_ground_track(
     Collect the instrument's viewable ground footprint at each requested
     time, projected to a specified elevation by computing the exact
     ray/WGS 84 ellipsoid intersection (see
-    `tatc.utils.projection.compute_footprint`). The footprint of a swept
+    `tatc.utils.footprints.compute_footprint`). The footprint of a swept
     instrument (see `PointedInstrument.is_swept`) is the strip its
     cross-track line sweeps over the time step centered on each time, trimmed
     to the times at which it observes (see `tatc.schemas.Attitude.blind_intervals`).
@@ -264,15 +271,16 @@ def _get_empty_orbit_coverage() -> gpd.GeoDataFrame:
     Returns:
         geopandas.GeoDataFrame: Empty data frame.
     """
-    columns = {
-        "satellite": pd.Series([], dtype="str"),
-        "instrument": pd.Series([], dtype="str"),
-        "orbit_id": pd.Series([], dtype="int"),
-        "start": pd.Series([], dtype="datetime64[ns, utc]"),
-        "end": pd.Series([], dtype="datetime64[ns, utc]"),
-        "geometry": pd.Series([], dtype="object"),
-    }
-    return gpd.GeoDataFrame(columns, crs="EPSG:4326")
+    return build_empty_frame(
+        {
+            "satellite": STRING,
+            "instrument": STRING,
+            "orbit_id": INTEGER,
+            "start": TIME,
+            "end": TIME,
+            "geometry": OBJECT,
+        }
+    )
 
 
 def _compute_orbit_coverage(
@@ -366,14 +374,14 @@ def compute_ground_track(
         times, instrument_index, elevation, mask, time_step=time_step
     )
     if dissolve_orbits:
-        return _dissolve_footprints(
+        return dissolve_frame(
             _collect_tracks(satellites, SATELLITE, request, _collect_satellite)
         )
-    checked = _check_satellites(satellites)
-    _check_distinct_names(checked, SATELLITE, SATELLITE.argument)
+    checked = check_satellites(satellites)
+    check_distinct_names(checked, SATELLITE, SATELLITE.argument)
     orbits = []
     for satellite in checked if len(times) > 0 else []:
-        for index in _get_instrument_indices(satellite, instrument_index):
+        for index in get_instrument_indices(satellite, instrument_index):
             track = _collect_satellite(satellite, index, request)
             if track is not None:
                 track = track[track["valid_obs"]]

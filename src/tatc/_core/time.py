@@ -1,0 +1,206 @@
+"""
+Skyfield times: conversions of datetimes and of offsets from a reference time,
+and indexing that carries over the Earth's orientation cached on times (see
+`earth_orientation`).
+
+@author: Paul T. Grogan <paul.grogan@asu.edu>
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime, timezone
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+from skyfield.positionlib import Geocentric
+from skyfield.timelib import Time
+
+from .. import constants
+from .deprecation import deprecate
+from .earth_orientation import interpolate_earth_orientation
+
+
+def check_aware(name: str, value: datetime) -> None:
+    """
+    Checks that a datetime is timezone-aware, raising a `ValueError` otherwise
+    (a naive datetime would otherwise fail deep within Skyfield).
+
+    Args:
+        name (str): the name of the datetime, for the error message.
+        value (datetime): the datetime.
+    """
+    if isinstance(value, datetime) and value.utcoffset() is None:
+        raise ValueError(
+            f"{name} must be a timezone-aware datetime, "
+            "e.g. datetime(2025, 1, 1, tzinfo=timezone.utc)"
+        )
+
+
+def check_times(times: datetime | Iterable[datetime] | None) -> None:
+    """
+    Checks that the times of an analysis are timezone-aware datetimes,
+    raising a `ValueError` naming the first that is not.
+
+    Args:
+        times (datetime | Iterable[datetime] | None): the time(s), or `None`.
+    """
+    if times is None:
+        return
+    for value in [times] if isinstance(times, datetime) else times:
+        if isinstance(value, datetime):
+            check_aware(f"time {value.isoformat()}", value)
+
+
+def check_time_window(start: datetime, end: datetime) -> None:
+    """
+    Checks that an analysis time window has timezone-aware `start` and `end`
+    datetimes, with `end` no earlier than `start`, raising a `ValueError`
+    otherwise. A naive datetime would otherwise fail deep within Skyfield,
+    and a reversed window would silently give an empty result.
+
+    Args:
+        start (datetime): the start of the time window.
+        end (datetime): the end of the time window.
+    """
+    check_aware("start", start)
+    check_aware("end", end)
+    if end < start:
+        raise ValueError(
+            f"end ({end.isoformat()}) is before start ({start.isoformat()})"
+        )
+
+
+def as_aware(value: datetime, name: str = "time") -> datetime:
+    """
+    Gets a datetime with a time zone, for the few functions that have taken
+    a naive datetime as UTC: they still do, with a `DeprecationWarning`,
+    until TAT-C 4.0 rejects naive datetimes there too (as every analysis
+    already does, see `check_aware`).
+
+    Args:
+        value (datetime): The datetime.
+        name (str): The name of the datetime, for the warning.
+
+    Returns:
+        datetime: The datetime, or a naive datetime in UTC.
+    """
+    if value.utcoffset() is not None:
+        return value
+    deprecate(
+        f"a naive datetime as the {name}",
+        "give a timezone-aware datetime, e.g. datetime(2025, 1, 1, "
+        "tzinfo=timezone.utc) (until then, it is taken as UTC)",
+        change="raise a ValueError",
+    )
+    return value.replace(tzinfo=timezone.utc)
+
+
+def to_utc_timestamp(time: datetime | str | np.datetime64) -> pd.Timestamp:
+    """Gets a time as a timestamp in UTC (a time without a time zone is in
+    UTC; see `as_aware` to warn of a naive datetime that a user gives)."""
+    stamp = pd.Timestamp(time)
+    return stamp.tz_localize("UTC") if stamp.tz is None else stamp.tz_convert("UTC")
+
+
+def to_time(times: datetime | list[datetime] | Time) -> Time:
+    """
+    Converts time(s) to a Skyfield `Time` (a `Time` is returned unchanged),
+    raising a `ValueError` for a naive datetime (see `check_times`).
+
+    Args:
+        times (datetime | list[datetime] | skyfield.timelib.Time): The time(s).
+
+    Returns:
+        skyfield.timelib.Time: the Skyfield time(s)
+    """
+    if isinstance(times, Time):
+        return times
+    check_times(times)
+    if isinstance(times, datetime):
+        return constants.timescale.from_datetime(times)
+    return constants.timescale.from_datetimes(times)
+
+
+def to_time_from_offsets(reference: datetime, seconds: npt.ArrayLike) -> Time:
+    """
+    Converts offsets from a reference time to a Skyfield `Time`, without
+    building a `datetime` for each offset: equivalent to `to_time` of
+    `reference + timedelta(seconds=x)` for each offset `x` (as UTC calendar
+    arithmetic, so each time's leap second offset is that of its UTC day).
+
+    Args:
+        reference (datetime): The (timezone-aware) reference time.
+        seconds (numpy.typing.ArrayLike): The offsets (seconds).
+
+    Returns:
+        skyfield.timelib.Time: the Skyfield time(s)
+    """
+    utc = reference.astimezone(timezone.utc)
+    # split each time into whole days after the reference's UTC day and
+    # seconds of its UTC day (Skyfield's UTC calendar dates allow days
+    # beyond the end of the month)
+    days, second = np.divmod(
+        utc.hour * 3600
+        + utc.minute * 60
+        + utc.second
+        + utc.microsecond / 1e6
+        + np.asarray(seconds, dtype=float),
+        86400,
+    )
+    return constants.timescale.utc(
+        utc.year, utc.month, utc.day + days.astype(int), 0, 0, second
+    )
+
+
+def index_time(t: Time, index: npt.ArrayLike) -> Time:
+    """
+    Indexes a Skyfield `Time`, carrying over its sidereal time and
+    precession-nutation matrix: Skyfield caches these costly per-instant
+    quantities (used to convert between the inertial and Earth-fixed
+    frames) on a `Time`, but indexing a `Time` does not carry them over.
+    Computes them for all of `t` if not already cached (interpolated, see
+    `interpolate_earth_orientation`).
+
+    Args:
+        t (skyfield.timelib.Time): The time(s).
+        index (numpy.typing.ArrayLike): The index (an integer array or a
+            boolean mask).
+
+    Returns:
+        skyfield.timelib.Time: the indexed time(s)
+    """
+    interpolate_earth_orientation(t)
+    gast, precession_nutation = t.gast, t.M
+    indexed = t[index]
+    indexed.gast = gast[index]
+    indexed.M = precession_nutation[:, :, index]
+    if "_nutation_angles_radians" in vars(t):
+        # and the nutation angles, if set or computed (see
+        # interpolate_earth_orientation)
+        indexed._nutation_angles_radians = tuple(  # pylint: disable=protected-access
+            np.asarray(angle)[index]
+            for angle in t._nutation_angles_radians  # pylint: disable=protected-access
+        )
+    return indexed
+
+
+def index_orbit_track(orbit_track: Geocentric, index: npt.ArrayLike) -> Geocentric:
+    """
+    Indexes an orbit track, carrying over the per-instant quantities cached
+    on its times (see `index_time`).
+
+    Args:
+        orbit_track (skyfield.positionlib.Geocentric): The orbit track.
+        index (numpy.typing.ArrayLike): The index (an integer array or a
+            boolean mask).
+
+    Returns:
+        skyfield.positionlib.Geocentric: the indexed orbit track
+    """
+    return Geocentric(
+        orbit_track.position.au[:, index],
+        orbit_track.velocity.au_per_d[:, index],
+        index_time(orbit_track.t, index),
+    )

@@ -13,7 +13,7 @@ from pydantic import Field
 from skyfield.positionlib import Geocentric
 from skyfield.timelib import Time
 
-from ...utils.time import _to_time
+from ..._core.time import to_time
 from ..orbit import AllOrbits
 from .base import SpaceSystem
 
@@ -43,4 +43,4 @@ class Satellite(SpaceSystem):
         Returns:
             skyfield.positionlib.Geocentric: The position/velocity.
         """
-        return self.orbit.to_gp_orbit().get_orbit_track_at_time(_to_time(times))
+        return self.orbit.to_gp_orbit().get_orbit_track_at_time(to_time(times))

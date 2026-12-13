@@ -19,8 +19,8 @@ import pandas as pd
 import shapely
 
 from .. import constants
-from ..utils._grids import FieldGrid, _median_step, unit_vectors
-from .check import _get_observation_times
+from ..utils._grids import FieldGrid, median_step, unit_vectors
+from .._core.results import get_observation_times
 
 
 def _get_points(geometries: gpd.GeoSeries) -> tuple[np.ndarray, np.ndarray]:
@@ -106,7 +106,7 @@ def _around_globe(field: Any, dimension: str) -> tuple[int, int] | None:
     """
     values = np.asarray(field[dimension].to_numpy(), dtype=float)
     order = np.argsort(values, kind="stable")
-    if len(values) < 2 or len(values) * _median_step(values[order]) < 360 - 1e-6:
+    if len(values) < 2 or len(values) * median_step(values[order]) < 360 - 1e-6:
         return None
     return int(order[0]), int(order[-1])
 
@@ -1210,7 +1210,7 @@ def sample_field(
         raise ValueError(
             "weights that vary by observation need method 'nearest' or 'linear'"
         )
-    times = _get_observation_times(observations, time_column)
+    times = get_observation_times(observations, time_column)
     if weighted:
         result[name], result[f"{name}_valid_fraction"] = _sample_weighted(
             observations,
@@ -1333,7 +1333,7 @@ def sample_profiles(
     if vertical is None:
         raise ValueError("profiles need a field with a vertical dimension")
     levels = field[vertical].to_numpy()
-    times = _get_observation_times(observations, time_column).reset_index(drop=True)
+    times = get_observation_times(observations, time_column).reset_index(drop=True)
     geometry = observations.geometry.to_numpy()
     # the vertices of points and multipoints, at heights or not
     pointed = np.isin(

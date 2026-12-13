@@ -36,7 +36,7 @@ from tatc.schemas import (
 )
 from tatc.utils import VelocityFrame, compute_glint_angle, geodesic_distance
 from tatc.utils.orbital import compute_argument_of_latitude
-from tatc.utils.time import _to_time
+from tatc._core.time import to_time
 
 
 class TestAttitude(unittest.TestCase):
@@ -51,7 +51,7 @@ class TestAttitude(unittest.TestCase):
         )
         self.times = [self.start + timedelta(minutes=13 * i) for i in range(7)]
         self.track = self.orbit.to_gp_orbit().get_orbit_track_at_time(
-            _to_time(self.times)
+            to_time(self.times)
         )
 
     def test_angle_bounds_and_profiles(self):
@@ -106,7 +106,7 @@ class TestAttitude(unittest.TestCase):
         np.testing.assert_array_equal(roll, np.where(after, 10, 0))
         np.testing.assert_array_equal(pitch, 0)
         np.testing.assert_array_equal(inertial, ~after)
-        single = self.orbit.to_gp_orbit().get_orbit_track_at_time(_to_time(self.start))
+        single = self.orbit.to_gp_orbit().get_orbit_track_at_time(to_time(self.start))
         yaw, _, _, inertial = schedule.get_body_angles(single)
         self.assertEqual(np.shape(yaw), ())
         self.assertTrue(inertial)
@@ -337,7 +337,7 @@ class TestBlindIntervals(unittest.TestCase):
             name="p", cross_track_field_of_view=100, along_track_field_of_view=1
         )
         self.times = [self.start + timedelta(seconds=30 * i) for i in range(400)]
-        self.track = self.gp_orbit.get_orbit_track_at_time(_to_time(self.times))
+        self.track = self.gp_orbit.get_orbit_track_at_time(to_time(self.times))
         self.argument = compute_argument_of_latitude(
             self.track.position.m, self.track.velocity.m_per_s
         )
@@ -348,7 +348,7 @@ class TestBlindIntervals(unittest.TestCase):
         )
 
     def _arguments(self, times):
-        track = self.gp_orbit.get_orbit_track_at_time(_to_time(list(times)))
+        track = self.gp_orbit.get_orbit_track_at_time(to_time(list(times)))
         return np.atleast_1d(
             compute_argument_of_latitude(track.position.m, track.velocity.m_per_s)
         )
@@ -381,7 +381,7 @@ class TestBlindIntervals(unittest.TestCase):
         self.assertTrue(np.any(blind))
         np.testing.assert_array_equal(attitude.is_observing(self.track), ~blind)
         np.testing.assert_array_equal(Attitude().is_observing(self.track), True)
-        single = self.gp_orbit.get_orbit_track_at_time(_to_time(self.times[0]))
+        single = self.gp_orbit.get_orbit_track_at_time(to_time(self.times[0]))
         self.assertEqual(np.shape(attitude.is_observing(single)), ())
         instrument = self._satellite(attitude).get_instrument()
         np.testing.assert_array_equal(instrument.is_observing(self.track), ~blind)
@@ -479,7 +479,7 @@ class TestTargetAttitude(unittest.TestCase):
         )
         self.times = [self.start + timedelta(minutes=30 + 0.5 * i) for i in range(12)]
         self.track = self.orbit.to_gp_orbit().get_orbit_track_at_time(
-            _to_time(self.times)
+            to_time(self.times)
         )
         subpoint = wgs84.subpoint_of(self.track)
         self.subpoint = subpoint
@@ -644,7 +644,7 @@ class TestGlintAttitude(unittest.TestCase):
         self.orbit = CircularOrbit(altitude=705e3, inclination=98.2, epoch=self.start)
         self.times = [self.start + timedelta(minutes=m) for m in range(0, 100, 4)]
         self.track = self.orbit.to_gp_orbit().get_orbit_track_at_time(
-            _to_time(self.times)
+            to_time(self.times)
         )
         self.instrument = PointedInstrument(
             name="p",

@@ -4,7 +4,7 @@ of the parameters of a design (such as the dry mass of a bus, the power of
 a payload, or the aperture of an instrument), fit to past missions over
 ranges of their parameters, in the amounts of a year (their currency).
 
-TAT-C bundles no relationships (see `tatc.tradespace.cost`), whose common
+TAT-C bundles no relationships (see `tatc.tradespace.missions.cost`), whose common
 forms are restricted or need calibration to an organization's experience.
 `CostRelationship` evaluates those a study gives, checks that a design lies
 within the ranges they were fit over (rejecting designs outside them as

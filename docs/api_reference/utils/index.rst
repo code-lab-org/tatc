@@ -213,8 +213,6 @@ Utility Functions
 
 .. autofunction:: tatc.utils.get_band
 
-.. autofunction:: tatc.utils.get_link_modes
-
 .. autofunction:: tatc.utils.get_eirp
 
 .. autofunction:: tatc.utils.get_frequency

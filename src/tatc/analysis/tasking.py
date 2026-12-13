@@ -29,17 +29,20 @@ import numpy.typing as npt
 import pandas as pd
 from skyfield.api import wgs84
 
-from ..constants import timescale
 from ..schemas.agility import Agility
 from ..schemas.attitude import Attitude, AttitudeSchedule, TargetAttitude
 from ..schemas.instrument import Instrument
 from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
 from ..schemas.surface.point import Point
-from ..utils.geometry import _hash_geometries
+from .._core.geometry import hash_geometries
 from ..utils.projection import compute_view_angles
-from .check import _check_time_window, _get_instrument_indices
-from .commanding import compute_command_times
+from ._inputs import get_instrument_indices
+from .._core.time import (
+    check_time_window,
+    to_time,
+)
+from .communications.commanding import compute_command_times
 from .point_sampling import collect_observations
 
 _ENVELOPE_FIELDS = (
@@ -118,11 +121,11 @@ def _get_imager_index(satellite: Satellite, instrument_index: int | None) -> int
     first instrument that is not a sounder (None if it has only sounders,
     which view no targets).
     """
-    indices = _get_instrument_indices(satellite, instrument_index)
+    indices = get_instrument_indices(satellite, instrument_index)
     return indices[0] if indices else None
 
 
-def collect_imaging_opportunities(  # pylint: disable=too-many-arguments
+def collect_imaging_opportunities(
     satellites,
     requests: gpd.GeoDataFrame,
     start: datetime,
@@ -172,11 +175,11 @@ def collect_imaging_opportunities(  # pylint: disable=too-many-arguments
         ValueError: If the times of the period are not timezone-aware, or
             the labels of the requests are not unique.
     """
-    _check_time_window(start, end)
+    check_time_window(start, end)
     if not requests.index.is_unique:
         raise ValueError("the labels of the requests (their index) must be unique")
     first, last = _get_window(requests, start, end)
-    hashes = pd.Series(_hash_geometries(requests.geometry), index=requests.index)
+    hashes = pd.Series(hash_geometries(requests.geometry), index=requests.index)
     places = requests.geometry[~hashes.duplicated().to_numpy()]
     frames = []
     for satellite in _get_members(satellites):
@@ -285,9 +288,7 @@ class _Pointing:
         count = max(2, int(np.ceil((end - start) / step)) + 1)
         self.times = pd.date_range(start, end, periods=count)
         self.start = start
-        track = satellite.get_track(
-            timescale.from_datetimes(self.times.to_pydatetime())
-        )
+        track = satellite.get_track(to_time(self.times.to_pydatetime()))
         position = wgs84.latlon(target.y, target.x, target.z if target.has_z else 0)
         roll, pitch = compute_view_angles(
             track, position, nadir_reference=instrument.nadir_reference
@@ -610,9 +611,10 @@ def schedule_tasks(
         # timeline, of its opportunities (in order of start, none of which
         # can image it before it starts)
         best: tuple[Any, int, pd.Timestamp] | None = None
+        best_time: pd.Timestamp | None = None
         for index in by_request.get(request, []):
             opportunity = records[index]
-            if best is not None and opportunity.start >= best[2]:
+            if best_time is not None and opportunity.start >= best_time:
                 break
             name = opportunity.satellite
             fitted = _fit(
@@ -624,8 +626,9 @@ def schedule_tasks(
                 period_start,
                 by_name[name].instruments[imagers[name]].field_of_regard / 2,
             )
-            if fitted is not None and (best is None or fitted[1] < best[2]):
+            if fitted is not None and (best_time is None or fitted[1] < best_time):
                 best = (index, *fitted)
+                best_time = fitted[1]
         if best is None:
             continue
         index, position, time = best
@@ -687,7 +690,7 @@ def _get_observations(
             roll, pitch = pointings[image.opportunity].at(epoch)
             angle = _get_angle(origin, image.first)
             target = opportunity["geometry"]
-            track = satellite.get_track(timescale.from_datetime(epoch.to_pydatetime()))
+            track = satellite.get_track(to_time(epoch.to_pydatetime()))
             topos = wgs84.latlon(target.y, target.x, target.z if target.has_z else 0)
             altitude, azimuth, _ = (track - topos.at(track.t)).altaz()
             rows.append(

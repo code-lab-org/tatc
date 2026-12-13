@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from tatc.schemas import LinkMode, Receiver, ShannonModem, Transmitter
+from tatc.schemas import LinkMode, Receiver, ShannonModem, Transmitter, get_link_modes
 from tatc.utils import (
     combine_carrier_ratios,
     compute_antenna_gain,
@@ -18,7 +18,6 @@ from tatc.utils import (
     get_eirp,
     get_frequency,
     get_g_over_t,
-    get_link_modes,
 )
 from tatc.utils.link_budget import _load_table
 
@@ -221,6 +220,19 @@ class TestTables(unittest.TestCase):
             get_link_modes("dvb-s3", 1e6)
         with self.assertRaises(ValueError):
             get_link_modes("dvb-s2", 1e6, ["QPSK 7/8"])
+
+    def test_link_modes_moved(self):
+        """
+        Test that get_link_modes, moved to tatc.schemas, still imports from
+        tatc.utils (deprecated).
+        """
+        import tatc.utils  # pylint: disable=import-outside-toplevel
+        from tatc.utils import link_budget  # pylint: disable=import-outside-toplevel
+
+        for module in (tatc.utils, link_budget):
+            with self.subTest(module=module.__name__):
+                with self.assertWarnsRegex(DeprecationWarning, "tatc.schemas"):
+                    self.assertIs(module.get_link_modes, get_link_modes)
 
     def test_dvb_s2x(self):
         """

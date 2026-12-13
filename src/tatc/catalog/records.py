@@ -7,9 +7,11 @@ write, and of the periods of data they cite.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
@@ -102,6 +104,16 @@ Period = Annotated[str, AfterValidator(_check_period)]
 A period of dates (see `get_period_days`), such as `2026-10-02`,
 `2026-10-03T12:00Z`, `2026-08-15 to 2026-10-08`, or `2026-11-01, 2026-11-03`.
 """
+
+
+def _get_digest(content: dict[str, Any]) -> str:
+    """
+    Gets the digest of the values of a configuration (of an instrument or a
+    system) that affect analysis results, with which a validation record
+    identifies the configuration it tested.
+    """
+    encoded = json.dumps(content, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _get_days_apart(first: str, second: str) -> int:

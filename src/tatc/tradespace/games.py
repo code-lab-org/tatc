@@ -531,7 +531,7 @@ class GameStatistic(Statistic):
         return f"GameStatistic(..., {self.measure!r}, {self.actor!r})"
 
 
-def strategic_outcomes(  # pylint: disable=too-many-locals,too-many-arguments
+def strategic_outcomes(
     results: pd.DataFrame,
     metrics: str | Sequence[str],
     *,

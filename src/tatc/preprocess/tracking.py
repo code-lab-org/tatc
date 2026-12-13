@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pyproj import Geod
 
 from .. import constants
-from .._warnings import warn
+from .._core.warnings import warn
 from ..utils._grids import FieldGrid, unit_vectors
 from .features import _get_time_dimension
 

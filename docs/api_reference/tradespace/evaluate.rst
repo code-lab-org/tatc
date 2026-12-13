@@ -11,7 +11,7 @@ Trade Studies
 Observation Studies
 ===================
 
-.. automodule:: tatc.tradespace.observations
+.. automodule:: tatc.tradespace.missions.observations
    :no-members:
 
 .. autoclass:: tatc.tradespace.ObservationStudy
@@ -29,17 +29,17 @@ The parts of observation studies read the values of designs by references
 Missions of Designs
 ===================
 
-.. automodule:: tatc.tradespace.plans
+.. automodule:: tatc.tradespace.missions.plans
    :no-members:
 
 .. autoclass:: tatc.tradespace.MissionPlan
    :members: plan_mission
 
-.. autodata:: tatc.tradespace.plans.SIZING_COLUMNS
+.. autodata:: tatc.tradespace.missions.plans.SIZING_COLUMNS
 
 .. autoclass:: tatc.tradespace.Failures
 
-.. autoclass:: tatc.tradespace.mission.Mission
+.. autoclass:: tatc.tradespace.missions.mission.Mission
    :members: phases, estimate, histories, capability, requirements, sizing
 
 Stores of Results
@@ -51,13 +51,13 @@ Stores of Results
 Caches of Satellites
 ====================
 
-.. automodule:: tatc.tradespace.cache
+.. automodule:: tatc.tradespace.missions.cache
    :no-members:
 
 .. autoclass:: tatc.tradespace.SatelliteCache
    :members: __call__, prune, clear_memory, folder, fingerprint, hits, misses
 
-.. autofunction:: tatc.tradespace.cache.get_satellite_key
+.. autofunction:: tatc.tradespace.missions.cache.get_satellite_key
 
 Fingerprints
 ============

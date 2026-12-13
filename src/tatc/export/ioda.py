@@ -145,7 +145,7 @@ def to_ioda(
             `time`, or `closest_time`, or else the midpoint of `start` and
             `end`.
     """
-    # pylint: disable=import-outside-toplevel,too-many-locals,no-member
+    # pylint: disable=import-outside-toplevel,no-member
     import netCDF4
 
     errors = dict(errors or {})

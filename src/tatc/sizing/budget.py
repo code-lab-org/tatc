@@ -292,7 +292,6 @@ def _get_disposal_delta_v(
     Gets the velocity to dispose of a spacecraft (see
     `compute_disposal_delta_v`) whose perigee is in the rule's region.
     """
-    # pylint: disable=too-many-arguments
     if not isinstance(activity, SolarCycle):
         start = None  # the same for any start
     return _compute_disposal_delta_v(

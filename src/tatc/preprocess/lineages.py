@@ -31,7 +31,7 @@ import pandas as pd
 import shapely
 
 from ..utils._grids import great_circle_distances
-from ..utils.time import _to_utc_timestamp
+from .._core.time import to_utc_timestamp
 from .tracking import (
     _CENSORING,
     ChangeKind,
@@ -400,9 +400,9 @@ class FeatureGraph:
         times = pd.to_datetime(self.features["time"], utc=True)
         keep = np.ones(len(self.features), dtype=bool)
         if start is not None:
-            keep &= (times >= _to_utc_timestamp(start)).to_numpy()
+            keep &= (times >= to_utc_timestamp(start)).to_numpy()
         if end is not None:
-            keep &= (times <= _to_utc_timestamp(end)).to_numpy()
+            keep &= (times <= to_utc_timestamp(end)).to_numpy()
         longitude = self.features["lon"].to_numpy(dtype=float)
         latitude = self.features["lat"].to_numpy(dtype=float)
         if isinstance(region, tuple):

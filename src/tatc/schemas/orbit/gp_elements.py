@@ -18,15 +18,79 @@ from sgp4.conveniences import sat_epoch_datetime
 from skyfield.api import EarthSatellite
 
 from ... import constants, utils
-from ...utils.cache import get_cached
-from ...utils.propagation import (
+from ..._core.cache import get_cached
+from ...utils._propagation import (
     RepeatCycleSearch,
-    _compute_repeat_element,
-    _search_repeat_cycle,
+    compute_repeat_element,
+    search_repeat_cycle,
 )
 
 SUN_SYNCHRONOUS_NODAL_DAY_TOLERANCE_S = 10
 """Maximum difference (seconds) between the nodal day of a sun-synchronous orbit and a mean solar day."""
+
+
+_SGP4_EPOCH = datetime(1949, 12, 31, tzinfo=timezone.utc)
+"""The origin of SGP4's epochs (which it counts in days)."""
+
+
+def _init_satrec(
+    epoch: datetime,
+    *,
+    inclination: float,
+    mean_motion: float,
+    eccentricity: float = 0.0,
+    perigee_argument: float = 0.0,
+    right_ascension_ascending_node: float = 0.0,
+    mean_anomaly: float = 0.0,
+    bstar: float = 0.0,
+    mean_motion_dot: float = 0.0,
+    mean_motion_ddot: float = 0.0,
+    catalog_number: int = 0,
+    satrec: Satrec | None = None,
+) -> Satrec:
+    """
+    Initializes an SGP4 record with the WGS 72 constants (in the improved
+    mode), in SGP4's units: angles in radians, and the mean motion and its
+    derivatives in radians per minute (squared, cubed).
+
+    Args:
+        epoch (datetime.datetime): The epoch of the elements.
+        inclination (float): The inclination (radians).
+        mean_motion (float): The mean motion (radians per minute).
+        eccentricity (float): The eccentricity.
+        perigee_argument (float): The argument of perigee (radians).
+        right_ascension_ascending_node (float): The right ascension of
+            ascending node (radians).
+        mean_anomaly (float): The mean anomaly (radians).
+        bstar (float): The drag term (per Earth radius).
+        mean_motion_dot (float): The first derivative of the mean motion
+            (radians per minute squared).
+        mean_motion_ddot (float): The second derivative of the mean motion
+            (radians per minute cubed).
+        catalog_number (int): The satellite's catalog number.
+        satrec (sgp4.api.Satrec | None): The record to initialize, or `None`
+            for a new one.
+
+    Returns:
+        sgp4.api.Satrec: the record
+    """
+    satrec = Satrec() if satrec is None else satrec
+    satrec.sgp4init(
+        WGS72,
+        "i",
+        catalog_number,
+        (epoch - _SGP4_EPOCH) / timedelta(days=1),
+        bstar,
+        mean_motion_dot,
+        mean_motion_ddot,
+        eccentricity,
+        perigee_argument,
+        inclination,
+        mean_anomaly,
+        mean_motion,
+        right_ascension_ascending_node,
+    )
+    return satrec
 
 
 class GeneralPerturbationsElements(BaseModel):
@@ -139,23 +203,20 @@ class GeneralPerturbationsElements(BaseModel):
         satrec.ephtype = self.ephemeris_type
         satrec.elnum = self.element_set_num
         satrec.revnum = self.revolution_num
-        satrec.sgp4init(
-            WGS72,
-            "i",
-            self.norad_cat_id,
-            (self.epoch - datetime(1949, 12, 31, tzinfo=timezone.utc))
-            / timedelta(days=1),
-            self.bstar,
-            np.radians(self.mean_motion_dot) * 60**2,
-            np.radians(self.mean_motion_ddot) * 60**3,
-            self.eccentricity,
-            np.radians(self.arg_of_pericenter),
-            np.radians(self.inclination),
-            np.radians(self.mean_anomaly),
-            np.radians(self.mean_motion) * 60,
-            np.radians(self.ra_of_asc_node),
+        return _init_satrec(
+            self.epoch,
+            catalog_number=self.norad_cat_id,
+            bstar=self.bstar,
+            mean_motion_dot=np.radians(self.mean_motion_dot) * 60**2,
+            mean_motion_ddot=np.radians(self.mean_motion_ddot) * 60**3,
+            eccentricity=self.eccentricity,
+            perigee_argument=np.radians(self.arg_of_pericenter),
+            inclination=np.radians(self.inclination),
+            mean_anomaly=np.radians(self.mean_anomaly),
+            mean_motion=np.radians(self.mean_motion) * 60,
+            right_ascension_ascending_node=np.radians(self.ra_of_asc_node),
+            satrec=satrec,
         )
-        return satrec
 
     def get_orbit_period(self) -> timedelta:
         """
@@ -372,7 +433,7 @@ class GeneralPerturbationsElements(BaseModel):
             self,
             "repeat_element",
             (self._get_key(), repeat_cycle),
-            lambda: _compute_repeat_element(self, repeat_cycle),
+            lambda: compute_repeat_element(self, repeat_cycle),
         )
 
     def get_repeat_cycle(
@@ -457,7 +518,7 @@ class GeneralPerturbationsElements(BaseModel):
             self,
             "repeat_cycle",
             (self._get_key(), search),
-            lambda: _search_repeat_cycle(self, search),
+            lambda: search_repeat_cycle(self, search),
         )
 
     def refine_repeat_cycle(self, repeat_cycle: timedelta) -> timedelta:

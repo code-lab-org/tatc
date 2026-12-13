@@ -18,7 +18,7 @@ import pandas as pd
 import shapely
 from shapely.geometry.base import BaseGeometry
 
-from ..analysis.check import _TIME_COLUMNS
+from .._core.results import TIME_COLUMNS
 
 COLORS = (
     "#2a78d6",
@@ -30,13 +30,19 @@ COLORS = (
     "#5aa8b0",
     "#8a6b4f",
 )
-"""The colors of groups (such as satellites), in order."""
+"""The colors of groups (such as satellites, or designs), in order."""
 
 INK = "#2b2b29"
-"""The color of text, markers of stations, and tracks without groups."""
+"""
+The color of text, markers of stations, tracks without groups, and the rings
+of efficient designs.
+"""
 
 GRAY = "#8a8a86"
-"""The color of coastlines and references (such as quantiles)."""
+"""
+The color of coastlines and references (such as quantiles, and lines of equal
+values).
+"""
 
 LAND = "#efeeea"
 """The color of land, when it is drawn."""
@@ -124,7 +130,7 @@ def _label(
     return text
 
 
-def _distinct(values: pd.Series) -> list:
+def distinct_values(values: pd.Series) -> list:
     """Gets the distinct values of a column, sorted if they can be."""
     distinct = list(pd.unique(values.dropna()))
     try:
@@ -218,7 +224,9 @@ def _add_legend(ax: Any, handles: Sequence[Any], loc: str) -> Any:
     )
 
 
-def _name(names: Mapping[Any, str] | Callable[[Any], str] | None, value: Any) -> str:
+def group_name(
+    names: Mapping[Any, str] | Callable[[Any], str] | None, value: Any
+) -> str:
     """Gets the name of a group, as given, or its value."""
     if names is None:
         return str(value)
@@ -227,10 +235,10 @@ def _name(names: Mapping[Any, str] | Callable[[Any], str] | None, value: Any) ->
     return names.get(value, str(value))
 
 
-_INSTANTS = _TIME_COLUMNS
+_INSTANTS = TIME_COLUMNS
 """
 The columns of the instants of results, in order of preference (as of the
-times of observations, see `tatc.analysis.check._TIME_COLUMNS`).
+times of observations, see `tatc._core.results.TIME_COLUMNS`).
 """
 
 
