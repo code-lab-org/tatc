@@ -149,8 +149,6 @@ Utility Functions
 
 .. autofunction:: tatc.utils.compute_activity_index
 
-.. autofunction:: tatc.utils.compute_exospheric_temperature
-
 .. autofunction:: tatc.utils.get_solar_activity
 
 .. autofunction:: tatc.utils.varies_over_time

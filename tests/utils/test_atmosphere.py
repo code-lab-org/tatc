@@ -19,7 +19,6 @@ from tatc.utils import (
     altitude_to_pressure,
     compute_activity_index,
     compute_atmospheric_density,
-    compute_exospheric_temperature,
     get_solar_activity,
     get_years_between,
     pressure_to_altitude,
@@ -273,47 +272,33 @@ class TestSolarActivityHistory(unittest.TestCase):
     geomagnetic indices, space weather files, and histories.
     """
 
-    def test_exospheric_temperature(self):
-        """
-        Test Jacchia's (1971) exospheric temperature: the nighttime minimum
-        of the mean flux, raised by the daily flux and geomagnetic activity.
-        """
-        self.assertAlmostEqual(compute_exospheric_temperature(150, 150, 0), 865)
-        self.assertAlmostEqual(
-            compute_exospheric_temperature(160, 150, 0)
-            - compute_exospheric_temperature(150, 150, 0),
-            13,
-        )
-        self.assertAlmostEqual(
-            compute_exospheric_temperature(150, 150, 50)
-            - compute_exospheric_temperature(150, 150, 0),
-            50 + 100 * (1 - np.exp(-4)),
-        )
-
     def test_activity_index(self):
         """
-        Test that the reference levels' indices are their indices,
-        interpolated and extrapolated linearly in exospheric temperature.
+        Test that the index of measured indices is about those of the
+        reference levels at their indices, grows with each, weighs the daily
+        flux less than its mean, and is linear beyond its fit's range.
         """
         np.testing.assert_allclose(
             compute_activity_index([65, 140, 250], [65, 140, 250], [0, 15, 45]),
             [0, 0.5, 1],
-            atol=1e-12,
+            atol=0.03,
         )
         self.assertIsInstance(compute_activity_index(140, 140, 15), float)
-        # midway in temperature between the moderate and high levels
-        middle = (
-            compute_exospheric_temperature(140, 140, 15)
-            + compute_exospheric_temperature(250, 250, 45)
-        ) / 2
-        flux = (middle - 379) / 3.24
-        self.assertAlmostEqual(compute_activity_index(flux, flux, 0), 0.75)
-        # storms beyond the high level, a quieter Sun below the low level
-        self.assertGreater(compute_activity_index(250, 250, 200), 1)
-        self.assertLess(compute_activity_index(63, 63, 0), 0)
+        base = compute_activity_index(140, 140, 15)
+        self.assertGreater(compute_activity_index(150, 140, 15), base)
+        self.assertGreater(compute_activity_index(140, 140, 30), base)
         self.assertGreater(
-            compute_activity_index(100, 100, 20), compute_activity_index(100, 100, 10)
+            compute_activity_index(150, 150, 15) - base,
+            compute_activity_index(150, 140, 15) - base,
         )
+        # storms beyond the high level, a quieter Sun below the low level
+        self.assertGreater(compute_activity_index(250, 250, 300), 1)
+        self.assertLess(
+            compute_activity_index(60, 60, 0), compute_activity_index(65, 65, 0)
+        )
+        beyond = compute_activity_index([450, 500, 550], [450, 500, 550], [0, 0, 0])
+        self.assertAlmostEqual(beyond[2] - beyond[1], beyond[1] - beyond[0])
+        self.assertGreater(beyond[1], beyond[0])
 
     def test_read_space_weather(self):
         """

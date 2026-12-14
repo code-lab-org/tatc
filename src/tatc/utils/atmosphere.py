@@ -229,25 +229,38 @@ class SolarCycle(BaseModel):
         )
 
 
-_REFERENCE_LEVELS = ((65.0, 0.0), (140.0, 15.0), (250.0, 45.0))
-"""The F10.7 (solar flux units) and Ap of the low, moderate, and high
-reference levels of activity (see `SOLAR_ACTIVITY_LEVELS`), whose 81-day mean
-of F10.7 equals its daily value."""
+_INDEX_COEFFICIENTS = (0.297, 0.2361, 0.06833, 0.4221, 0.4882, -0.0581)
+"""The coefficients of `compute_activity_index` (the weights of the daily
+flux and of geomagnetic activity, the rate of geomagnetic saturation, and the
+constant, linear, and quadratic terms of the index), fitted to NRLMSIS 2.1 by
+`validation/atmosphere/fit_activity_index.py` of the repository."""
+
+_INDEX_FLUX_RANGE = (56.1, 417.2)
+"""The range (solar flux units) of the effective fluxes of the fit of
+`compute_activity_index`, beyond which its index is extrapolated linearly."""
 
 
-def compute_exospheric_temperature(
+def compute_activity_index(
     f107: float | npt.ArrayLike,
     f107_mean: float | npt.ArrayLike,
     ap: float | npt.ArrayLike,
 ) -> float | npt.NDArray:
     """
-    Computes the global exospheric temperature (kelvin) of the thermosphere
-    by the solar and geomagnetic activity of Jacchia (1971, "Revised static
-    models of the thermosphere and exosphere with empirical temperature
-    profiles", SAO Special Report 332): the nighttime minimum,
-    `379 + 3.24 * F_mean`, raised by `1.3 * (F - F_mean)` for the daily flux
-    and by `ap + 100 * (1 - exp(-0.08 * ap))` for geomagnetic activity, by
-    which `compute_activity_index` reduces activity to one index.
+    Computes the index of solar activity (see `SolarActivity`) of measured
+    (or forecast) solar and geomagnetic indices: the index at which TAT-C's
+    table of densities best gives NRLMSIS 2.1's global-mean density at them,
+    from 200 to 500 km (within 1.3% at 200 km to 7.4% at 500 km rms, biased
+    by less than 1%, from 1999 to 2024). It is a quadratic function of an effective flux
+    of the form of Jacchia's (1971, "Revised static models of the thermosphere
+    and exosphere with empirical temperature profiles", SAO Special Report
+    332) exospheric temperature,
+    `F_mean + a (F - F_mean) + b (ap + 100 (1 - exp(-k ap)))`, whose
+    coefficients are fitted to NRLMSIS 2.1 on a grid of indices (`a = 0.30`,
+    `b = 0.24`, `k = 0.068`, smaller weights than Jacchia's, which bias the
+    density by -9% at 400 km), and extrapolated linearly beyond the grid. It
+    is about 0, 0.5, and 1 at the reference levels, below 0 for a quieter Sun,
+    and above 1 for storms (from which the density of the thermosphere is
+    extrapolated log-linearly, see `interpolate_density`).
 
     Args:
         f107 (float | numpy.typing.ArrayLike): The daily F10.7 (solar flux
@@ -258,54 +271,25 @@ def compute_exospheric_temperature(
             day's mean of the three-hourly ap).
 
     Returns:
-        float | numpy.typing.NDArray: The temperature (kelvin).
+        float | numpy.typing.NDArray: The index of activity.
     """
     f107, f107_mean, ap = (
         np.asarray(value, dtype=float) for value in (f107, f107_mean, ap)
     )
-    temperature = (
-        379.0
-        + 3.24 * f107_mean
-        + 1.3 * (f107 - f107_mean)
-        + ap
-        + 100.0 * (1 - np.exp(-0.08 * ap))
+    daily, geomagnetic, rate, constant, linear, quadratic = _INDEX_COEFFICIENTS
+    flux = (
+        f107_mean
+        + daily * (f107 - f107_mean)
+        + geomagnetic * (ap + 100 * (1 - np.exp(-rate * ap)))
     )
-    return float(temperature) if np.ndim(temperature) == 0 else temperature
-
-
-def compute_activity_index(
-    f107: float | npt.ArrayLike,
-    f107_mean: float | npt.ArrayLike,
-    ap: float | npt.ArrayLike,
-) -> float | npt.NDArray:
-    """
-    Computes the index of solar activity (see `SolarActivity`) of measured
-    (or forecast) solar and geomagnetic indices: the index whose reference
-    levels' exospheric temperatures (see `compute_exospheric_temperature`)
-    bracket theirs, interpolated linearly in temperature between the low (0),
-    moderate (0.5), and high (1) levels, and extrapolated beyond them, below 0
-    for a quieter Sun and above 1 for storms (from which the density of the
-    thermosphere is extrapolated log-linearly, see `interpolate_density`).
-
-    Args:
-        f107 (float | numpy.typing.ArrayLike): The daily F10.7 (solar flux
-            units) of the previous day.
-        f107_mean (float | numpy.typing.ArrayLike): The 81-day mean of F10.7
-            (solar flux units), centered on the day.
-        ap (float | numpy.typing.ArrayLike): The geomagnetic index Ap.
-
-    Returns:
-        float | numpy.typing.NDArray: The index of activity.
-    """
-    low, moderate, high = (
-        compute_exospheric_temperature(flux, flux, index)
-        for flux, index in _REFERENCE_LEVELS
-    )
-    temperature = np.asarray(compute_exospheric_temperature(f107, f107_mean, ap))
-    index = np.where(
-        temperature > moderate,
-        0.5 + 0.5 * (temperature - moderate) / (high - moderate),
-        0.5 * (temperature - low) / (moderate - low),
+    x = (flux - 140) / 100
+    bounded = (np.clip(flux, *_INDEX_FLUX_RANGE) - 140) / 100
+    # the quadratic within the fit's range, and its tangent beyond it
+    index = (
+        constant
+        + linear * bounded
+        + quadratic * bounded**2
+        + (linear + 2 * quadratic * bounded) * (x - bounded)
     )
     return float(index) if np.ndim(index) == 0 else index
 
