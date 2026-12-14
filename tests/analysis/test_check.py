@@ -4,6 +4,7 @@ Unit tests for the input validation shared by tatc.analysis functions.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import os
 import warnings
 from datetime import datetime, time, timedelta, timezone
 
@@ -321,10 +322,14 @@ class TestValidation(IssConstellationTestCase):
                     call()
                 messages = [w for w in caught if "perigee" in str(w.message)]
                 self.assertEqual(len(messages), 1)
-                self.assertEqual(messages[0].filename, __file__)
+                self.assertEqual(
+                    os.path.normcase(messages[0].filename), os.path.normcase(__file__)
+                )
                 deprecated = [w for w in caught if w.category is DeprecationWarning]
                 for warning in deprecated:
-                    self.assertEqual(warning.filename, __file__)
+                    self.assertEqual(
+                        os.path.normcase(warning.filename), os.path.normcase(__file__)
+                    )
 
 
 class TestObservationTimes(IssConstellationTestCase):

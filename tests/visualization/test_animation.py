@@ -46,7 +46,15 @@ def _draw(animation, frame: int) -> None:
     if not getattr(animation, "_started_in_test", False):
         animation._fig.canvas.draw()
         animation._started_in_test = True
+        _rendered(animation)
     animation._func(frame)
+
+
+def _rendered(animation) -> None:
+    """Marks an animation as rendered, as saving it does: its figure is
+    closed, so drawing it does not start the animation, which matplotlib warns
+    of when it is deleted."""
+    animation._draw_was_started = True  # pylint: disable=protected-access
 
 
 def _shown(ax) -> int:
@@ -312,6 +320,7 @@ class TestAnimation(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ImportError, "save_animation"):
                 show_animation(animation, dpi=20)
+        _rendered(animation)
 
     def test_alt_text_of_html(self):
         try:

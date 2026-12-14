@@ -7,6 +7,7 @@ them with a `DeprecationWarning`.
 
 import importlib
 import importlib.util
+import os
 import pickle
 import sys
 import unittest
@@ -44,7 +45,9 @@ class TestMoved(unittest.TestCase):
         self.assertTrue(cost.__spec__.origin.endswith("cost.py"))
         self.assertEqual(len(caught), 1)
         self.assertIs(caught[0].category, DeprecationWarning)
-        self.assertEqual(caught[0].filename, __file__)
+        self.assertEqual(
+            os.path.normcase(caught[0].filename), os.path.normcase(__file__)
+        )
         self.assertIn("tatc.tradespace.missions.cost", str(caught[0].message))
 
     def test_former_attribute_of_package(self):
