@@ -162,14 +162,21 @@ class SolarCycle(BaseModel):
     """
     A solar cycle, by which the activity of the Sun (and the density of the
     thermosphere) varies over time as a cosine between the low level of
-    activity at its minima and the high level halfway between them: the index
+    activity at its minima and its strength halfway between them: the index
     of activity (see `SolarActivity`) is
-    `(1 - cos(2 * pi * (time - minimum) / period)) / 2`. Real cycles differ
-    in length (9 to 14 years) and strength, and rise faster than they fall;
-    the cosine is a mean cycle for predictions over years, such as orbit
-    lifetimes. By default, its minimum is that of December 2019, which began
-    solar cycle 25 (NASA, "Solar Cycle 25 Is Here", 15 September 2020,
-    https://www.nasa.gov/news-release/solar-cycle-25-is-here-nasa-noaa-scientists-explain-what-that-means/).
+    `strength * (1 - cos(2 * pi * (time - minimum) / period)) / 2`. Real
+    cycles differ in length (9 to 14 years) and strength, and rise faster
+    than they fall; the cosine is a mean cycle for predictions over years,
+    such as orbit lifetimes. By default, its minimum is that of December
+    2019, which began solar cycle 25 (NASA, "Solar Cycle 25 Is Here", 15
+    September 2020,
+    https://www.nasa.gov/news-release/solar-cycle-25-is-here-nasa-noaa-scientists-explain-what-that-means/),
+    and its strength is the high reference level (1). Recent cycles were
+    weaker: the largest 81-day means of the index of measured activity (see
+    `compute_activity_index`) were about 0.86 in cycle 23 and 0.57 in cycle
+    24, whose activity the default overstates, shortening the lifetimes of
+    orbits that decay near its maxima by up to a factor of 4; a strength from a
+    forecast of the cycle (or that of the last cycle) predicts them better.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -181,10 +188,17 @@ class SolarCycle(BaseModel):
     period: float = Field(
         11.0, gt=0, description="The period (years) of the cycle, minimum to minimum."
     )
+    strength: float = Field(
+        1.0,
+        gt=0,
+        description="The index of activity at its maxima (1, the high reference "
+        + "level, by default; above 1, the density is extrapolated).",
+    )
 
     def get_activity(self, time: datetime | npt.ArrayLike) -> float | npt.NDArray:
         """
-        Gets the index of activity at times: 0 at a minimum, 1 at a maximum.
+        Gets the index of activity at times: 0 at a minimum, its strength at a
+        maximum.
 
         Args:
             time (datetime.datetime | numpy.typing.ArrayLike): The time(s)
@@ -205,7 +219,11 @@ class SolarCycle(BaseModel):
         Returns:
             float | numpy.typing.NDArray: The index of activity.
         """
-        activity = (1 - np.cos(2 * np.pi * np.asarray(years) / self.period)) / 2
+        activity = (
+            self.strength
+            * (1 - np.cos(2 * np.pi * np.asarray(years) / self.period))
+            / 2
+        )
         return float(activity) if np.ndim(activity) == 0 else activity
 
     def get_peak_activity(self, start: datetime, duration: float) -> float:
@@ -223,7 +241,7 @@ class SolarCycle(BaseModel):
         # the first maximum (half a period after a minimum) at or after the start
         peak = self.period * (math.ceil(offset / self.period - 0.5) + 0.5)
         if peak - offset <= duration:
-            return 1.0
+            return self.strength
         return max(
             self.get_activity_after(offset), self.get_activity_after(offset + duration)
         )

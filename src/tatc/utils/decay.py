@@ -216,7 +216,11 @@ def compute_orbit_decay(
     the perigee, and that resolve a solar cycle or a history. Its accuracy is that of the
     density: the global mean of the thermosphere at a level of activity, or
     under a mean solar cycle, about which real lifetimes vary by a factor of
-    about 2 with the timing and strength of solar cycles and storms.
+    about 2 with the timing and strength of solar cycles and storms, and by
+    up to 4 near the maxima of cycles weaker than the cycle's strength (see
+    `SolarCycle.strength`); under measured activity (see
+    `SolarActivityHistory`), lifetimes of spheres of known drag are within
+    about 15%.
 
     Args:
         semimajor_axis (float): The semimajor axis (meters).

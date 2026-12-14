@@ -253,6 +253,32 @@ class TestAtmosphericDensity(unittest.TestCase):
         )
         self.assertEqual(get_solar_activity(cycle, cycle.minimum), 0)
 
+    def test_solar_cycle_strength(self):
+        """
+        Test that a solar cycle's strength is its index at its maxima, which
+        scales its indices and its peak, and must be positive.
+        """
+        start = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        weak = SolarCycle(minimum=start, period=10, strength=0.6)
+        year = timedelta(days=365.25)
+        self.assertAlmostEqual(weak.get_activity(start + 5 * year), 0.6)
+        self.assertAlmostEqual(
+            weak.get_activity(start + 2.5 * year),
+            0.6 * SolarCycle(minimum=start, period=10).get_activity(start + 2.5 * year),
+        )
+        self.assertAlmostEqual(weak.get_peak_activity(start, 6), 0.6)
+        self.assertAlmostEqual(
+            weak.get_peak_activity(start, 1), weak.get_activity(start + year)
+        )
+        self.assertGreater(
+            compute_atmospheric_density(
+                400e3, SolarCycle(strength=1.2), datetime(2025, 6, 1)
+            ),
+            compute_atmospheric_density(400e3, "high"),
+        )
+        with self.assertRaises(ValueError):
+            SolarCycle(strength=0)
+
     def test_years_between(self):
         """
         Test that the years between times are Julian years.

@@ -230,6 +230,26 @@ class TestDecay(unittest.TestCase):
         self.assertLess(compute_orbit_lifetime(a, 0, 98, 100, activity="high"), cycle)
         self.assertLess(cycle, compute_orbit_lifetime(a, 0, 98, 100, activity="low"))
 
+    def test_solar_cycle_strength(self):
+        """
+        Test that a weaker solar cycle lengthens lifetimes and lowers the
+        largest drag at its maximum.
+        """
+        a = EARTH_MEAN_RADIUS + 500e3
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        strong, weak = SolarCycle(), SolarCycle(strength=0.5)
+        self.assertGreater(
+            compute_orbit_lifetime(a, 0, 98, 100, activity=weak, start=start),
+            compute_orbit_lifetime(a, 0, 98, 100, activity=strong, start=start),
+        )
+        self.assertAlmostEqual(
+            compute_drag_acceleration(
+                330e3, 97, 100, duration=11, activity=weak, start=start
+            )
+            / compute_drag_acceleration(330e3, 97, 100, activity="moderate"),
+            1,
+        )
+
     def test_history(self):
         """
         Test that the decay and drag under a history of solar activity are

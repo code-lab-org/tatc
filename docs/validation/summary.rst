@@ -49,8 +49,8 @@ Orbits and Propagation
        activity, the spheres' lifetimes are predicted within 13% in the median (1.2% to 37%; fitted drag coefficients
        2.18 ± 0.32, low in the deep minimum of 2007 to 2010), and ROSAT's and UARS's within 9.4% from ballistic
        coefficients fitted to their first 30 days; median errors 5% to 19% from 7 days to a year before reentry, and
-       11% to 27% fully predictive under a mean solar cycle, whose maximum overstates cycles 23 and 24 (errors to -75%)
-       (:doc:`orbits/ValidateLifetimeDecay`)
+       10% to 27% fully predictive under a mean solar cycle, whose default maximum overstates cycles 23 and 24 (errors to
+       -75%, to -65% with the last cycle's strength, `SolarCycle.strength`) (:doc:`orbits/ValidateLifetimeDecay`)
    * - Drifting orbits
      - Terra, since its inclination adjustments ended
      - A single TLE reproduces the local time drift (39.5 vs. 37.3 minutes per year) within 0.3 minutes over three
