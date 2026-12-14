@@ -235,7 +235,7 @@ flux and of geomagnetic activity, the rate of geomagnetic saturation, and the
 constant, linear, and quadratic terms of the index), fitted to NRLMSIS 2.1 by
 `validation/atmosphere/fit_activity_index.py` of the repository."""
 
-_INDEX_FLUX_RANGE = (56.1, 417.2)
+_INDEX_FLUX_RANGE = (56.1, 418.2)
 """The range (solar flux units) of the effective fluxes of the fit of
 `compute_activity_index`, beyond which its index is extrapolated linearly."""
 
