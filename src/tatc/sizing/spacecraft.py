@@ -22,7 +22,11 @@ from ..schemas.orbit import AllOrbits
 from ..schemas.resources import InstrumentResources, SpacecraftResources
 from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
-from ..utils.atmosphere import MIN_DENSITY_ALTITUDE, SolarActivity, SolarCycle
+from ..utils.atmosphere import (
+    MIN_DENSITY_ALTITUDE,
+    SolarActivity,
+    varies_over_time,
+)
 from ..utils.decay import (
     DEFAULT_DRAG_COEFFICIENT,
     compute_drag_acceleration,
@@ -685,7 +689,7 @@ def _get_lifetime(
         float(orbit.get_inclination()),
         float(ballistic_coefficient),
         activity,
-        start if isinstance(activity, SolarCycle) else None,
+        start if varies_over_time(activity) else None,
         _get_horizon(life, sizing.disposal),
     )
 

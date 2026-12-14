@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from ..constants import EARTH_MEAN_RADIUS, EARTH_MU, STANDARD_GRAVITY
 from ..schemas.orbit import AllOrbits
-from ..utils.atmosphere import YEAR_S, SolarActivity, SolarCycle
+from ..utils.atmosphere import YEAR_S, SolarActivity, varies_over_time
 from ..utils.decay import compute_drag_delta_v, compute_orbit_lifetime
 from ..utils.orbital import compute_hohmann_delta_v
 
@@ -292,7 +292,7 @@ def _get_disposal_delta_v(
     Gets the velocity to dispose of a spacecraft (see
     `compute_disposal_delta_v`) whose perigee is in the rule's region.
     """
-    if not isinstance(activity, SolarCycle):
+    if not varies_over_time(activity):
         start = None  # the same for any start
     return _compute_disposal_delta_v(
         float(altitude),

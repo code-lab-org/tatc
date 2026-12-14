@@ -4,6 +4,8 @@ Unit tests for the tatc.utils.atmosphere module.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import os
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -12,13 +14,40 @@ import numpy as np
 from tatc.utils import (
     MAX_DENSITY_ALTITUDE,
     MIN_DENSITY_ALTITUDE,
+    SolarActivityHistory,
     SolarCycle,
     altitude_to_pressure,
+    compute_activity_index,
     compute_atmospheric_density,
+    compute_exospheric_temperature,
     get_solar_activity,
     get_years_between,
     pressure_to_altitude,
+    read_space_weather,
+    varies_over_time,
 )
+
+SPACE_WEATHER_HEADER = (
+    "DATE,BSRN,ND,KP1,KP2,KP3,KP4,KP5,KP6,KP7,KP8,KP_SUM,AP1,AP2,AP3,AP4,AP5,"
+    + "AP6,AP7,AP8,AP_AVG,CP,C9,ISN,F10.7_OBS,F10.7_ADJ,F10.7_DATA_TYPE,"
+    + "F10.7_OBS_CENTER81,F10.7_OBS_LAST81,F10.7_ADJ_CENTER81,F10.7_ADJ_LAST81"
+)
+
+
+def write_space_weather(path, rows):
+    """
+    Writes a space weather file of CelesTrak's columns with rows of the date,
+    F10.7, its centered 81-day mean, Ap (or None), and the data type.
+    """
+    lines = [SPACE_WEATHER_HEADER]
+    for date, f107, mean, ap, kind in rows:
+        aps = ",".join([""] * 8 + [""]) if ap is None else ",".join([str(ap)] * 9)
+        lines.append(
+            f"{date},0,0,{','.join([''] * 9)},{aps},,,0,{f107},{f107},{kind},"
+            + f"{mean},{mean},{mean},{mean}"
+        )
+    with open(path, "w", encoding="utf-8") as file:
+        file.write("\n".join(lines) + "\n")
 
 
 class TestAtmosphere(unittest.TestCase):
@@ -236,3 +265,178 @@ class TestAtmosphericDensity(unittest.TestCase):
         self.assertAlmostEqual(
             get_years_between(datetime(2020, 1, 1), start - timedelta(days=730.5)), -2
         )
+
+
+class TestSolarActivityHistory(unittest.TestCase):
+    """
+    Unit tests for measured solar activity: the index of solar and
+    geomagnetic indices, space weather files, and histories.
+    """
+
+    def test_exospheric_temperature(self):
+        """
+        Test Jacchia's (1971) exospheric temperature: the nighttime minimum
+        of the mean flux, raised by the daily flux and geomagnetic activity.
+        """
+        self.assertAlmostEqual(compute_exospheric_temperature(150, 150, 0), 865)
+        self.assertAlmostEqual(
+            compute_exospheric_temperature(160, 150, 0)
+            - compute_exospheric_temperature(150, 150, 0),
+            13,
+        )
+        self.assertAlmostEqual(
+            compute_exospheric_temperature(150, 150, 50)
+            - compute_exospheric_temperature(150, 150, 0),
+            50 + 100 * (1 - np.exp(-4)),
+        )
+
+    def test_activity_index(self):
+        """
+        Test that the reference levels' indices are their indices,
+        interpolated and extrapolated linearly in exospheric temperature.
+        """
+        np.testing.assert_allclose(
+            compute_activity_index([65, 140, 250], [65, 140, 250], [0, 15, 45]),
+            [0, 0.5, 1],
+            atol=1e-12,
+        )
+        self.assertIsInstance(compute_activity_index(140, 140, 15), float)
+        # midway in temperature between the moderate and high levels
+        middle = (
+            compute_exospheric_temperature(140, 140, 15)
+            + compute_exospheric_temperature(250, 250, 45)
+        ) / 2
+        flux = (middle - 379) / 3.24
+        self.assertAlmostEqual(compute_activity_index(flux, flux, 0), 0.75)
+        # storms beyond the high level, a quieter Sun below the low level
+        self.assertGreater(compute_activity_index(250, 250, 200), 1)
+        self.assertLess(compute_activity_index(63, 63, 0), 0)
+        self.assertGreater(
+            compute_activity_index(100, 100, 20), compute_activity_index(100, 100, 10)
+        )
+
+    def test_read_space_weather(self):
+        """
+        Test that the observed and interpolated days are read, with the
+        daily forecasts if asked, and never the monthly forecasts.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "SW-All.csv")
+            write_space_weather(
+                path,
+                [
+                    ("2024-05-08", 195.0, 179.0, 5, "OBS"),
+                    ("2024-05-09", 200.0, 180.0, 10, "OBS"),
+                    ("2024-05-10", 210.0, 181.0, 200, "INT"),
+                    ("2024-05-11", 205.0, 182.0, 150, "PRD"),
+                    ("2024-06-01", 190.0, 183.0, None, "PRM"),
+                ],
+            )
+            weather = read_space_weather(path)
+            self.assertEqual(list(weather.data_type), ["OBS", "OBS", "INT"])
+            self.assertEqual(
+                weather.index[0], datetime(2024, 5, 8, tzinfo=timezone.utc)
+            )
+            self.assertEqual(list(weather.ap), [5, 10, 200])
+            self.assertEqual(list(weather.f107_mean), [179, 180, 181])
+            predicted = read_space_weather(path, predicted=True)
+            self.assertEqual(list(predicted.data_type), ["OBS", "OBS", "INT", "PRD"])
+            history = SolarActivityHistory.from_space_weather(path)
+        # from the second day, at noon, by the previous day's F10.7
+        self.assertEqual(
+            history.times,
+            (
+                datetime(2024, 5, 9, 12, tzinfo=timezone.utc),
+                datetime(2024, 5, 10, 12, tzinfo=timezone.utc),
+            ),
+        )
+        np.testing.assert_allclose(
+            history.indices,
+            compute_activity_index([195, 200], [180, 181], [10, 200]),
+        )
+
+    def make_history(self, then=None):
+        """
+        Makes a history of four daily indices from 2024-01-01.
+        """
+        start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        return SolarActivityHistory(
+            times=[start + timedelta(days=k) for k in range(4)],
+            indices=[0.2, 0.4, 1.3, 0.6],
+            then=then,
+        )
+
+    def test_history(self):
+        """
+        Test that a history interpolates its indices, follows its activity
+        after its last time, and rejects times outside it.
+        """
+        history = self.make_history()
+        start = history.times[0]
+        self.assertTrue(varies_over_time(history))
+        self.assertFalse(varies_over_time("high"))
+        self.assertAlmostEqual(history.get_activity(start + timedelta(hours=12)), 0.3)
+        np.testing.assert_allclose(
+            history.get_activity([start, start + timedelta(days=2)]), [0.2, 1.3]
+        )
+        self.assertAlmostEqual(history.step, 1 / 365.25)
+        self.assertAlmostEqual(get_solar_activity(history, datetime(2024, 1, 2)), 0.4)
+        self.assertGreater(
+            compute_atmospheric_density(400e3, history, start + timedelta(days=2)),
+            compute_atmospheric_density(400e3, "high"),
+        )
+        with self.assertRaises(ValueError):
+            history.get_activity(start - timedelta(days=1))
+        with self.assertRaises(ValueError):
+            history.get_activity(start + timedelta(days=4))
+        with self.assertRaises(ValueError):
+            get_solar_activity(history)
+        later = start + timedelta(days=10)
+        self.assertEqual(self.make_history("low").get_activity(later), 0)
+        cycle = SolarCycle()
+        self.assertAlmostEqual(
+            self.make_history(cycle).get_activity(later), cycle.get_activity(later)
+        )
+
+    def test_history_peak(self):
+        """
+        Test that the peak of a history is the largest of its indices within
+        a duration and of the activity after it.
+        """
+        history = self.make_history()
+        start = history.times[0]
+        day = 1 / 365.25
+        self.assertAlmostEqual(history.get_peak_activity(start, 1.5 * day), 0.85)
+        self.assertAlmostEqual(history.get_peak_activity(start, 3 * day), 1.3)
+        self.assertAlmostEqual(
+            history.get_peak_activity(start + timedelta(days=2.5), 0.5 * day), 0.95
+        )
+        with self.assertRaises(ValueError):
+            history.get_peak_activity(start, 10 * day)
+        self.assertEqual(self.make_history("high").get_peak_activity(start, 1.0), 1.3)
+        self.assertEqual(
+            self.make_history(0.9).get_peak_activity(start + timedelta(days=5), 1.0),
+            0.9,
+        )
+        cycle = SolarCycle()
+        self.assertEqual(self.make_history(cycle).get_peak_activity(start, 6.0), 1.3)
+        self.assertEqual(self.make_history(cycle).get_peak_activity(start, 12.0), 1.3)
+
+    def test_invalid_history(self):
+        """
+        Test that histories without increasing times, an index at each time,
+        finite indices, or a valid activity after them raise errors.
+        """
+        start = datetime(2024, 1, 1)
+        with self.assertRaises(ValueError):
+            SolarActivityHistory(times=[start, start], indices=[0, 1])
+        with self.assertRaises(ValueError):
+            SolarActivityHistory(times=[start, start + timedelta(days=1)], indices=[0])
+        with self.assertRaises(ValueError):
+            SolarActivityHistory(
+                times=[start, start + timedelta(days=1)], indices=[0, np.nan]
+            )
+        with self.assertRaises(ValueError):
+            SolarActivityHistory(
+                times=[start, start + timedelta(days=1)], indices=[0, 1], then=1.5
+            )

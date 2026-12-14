@@ -1,5 +1,10 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Added:
+ - Measured solar activity: `utils.SolarActivityHistory`, a history of indices of activity, is a `SolarActivity` that the thermosphere, orbit decay, drag, and sizing take like a solar cycle (with a start). It interpolates its indices, follows another activity after its last time (`then`: a level, an index, or a solar cycle), and may fall below 0 or exceed 1 (for storms), beyond which the density is extrapolated. `SolarActivityHistory.from_space_weather` makes the daily history of a CelesTrak space weather file, read by `utils.read_space_weather` (observed and interpolated days, and if asked NOAA's 45-day forecast). `utils.compute_activity_index` reduces F10.7, its 81-day mean, and Ap to one index by Jacchia's (1971) exospheric temperature (`utils.compute_exospheric_temperature`), interpolated between those of the reference levels. `SolarCycle.get_peak_activity` and `SolarActivityHistory.get_peak_activity` give the largest index over a duration, and `utils.varies_over_time` whether an activity needs times.
+
 ## 3.10.0
 
 Added seven validation notebooks of published studies (spacecraft sizing in very low Earth orbit, radio occultation profile counts and architectures, a federated Earth-observation and broadband system, commercial ground station selection, staged deployment of mega-constellations, and broadband constellation throughput), and the capabilities they use: the power, solar arrays, batteries, and propulsion hardware of sized spacecraft; ground station selection, contact schedules, and service prices; broadband throughput with interference and DVB-S2X modes; recording yields of occultation receivers; and uncertain processes, staged deployment paths, cash flows, ground segment costs, and games of collaborative systems in trade studies. scipy is now required, naive datetimes are rejected everywhere, importing `tatc` is lazy and no longer imports numba, and the modules of missions move to `tatc.tradespace.missions`.

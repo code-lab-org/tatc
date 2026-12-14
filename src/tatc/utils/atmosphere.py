@@ -8,15 +8,23 @@ which drags low orbits.
 
 from __future__ import annotations
 
+import math
 import os
 from datetime import datetime, timezone
 from functools import cache
-from typing import Literal, Union
+from typing import Any, Literal, Union
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 
 from ..constants import STANDARD_GRAVITY, resources_dir
 from ._arrays import broadcast_floats
@@ -200,14 +208,378 @@ class SolarCycle(BaseModel):
         activity = (1 - np.cos(2 * np.pi * np.asarray(years) / self.period)) / 2
         return float(activity) if np.ndim(activity) == 0 else activity
 
+    def get_peak_activity(self, start: datetime, duration: float) -> float:
+        """
+        Gets the largest index of activity over a duration from a start.
 
-SolarActivity = Union[Literal["low", "moderate", "high"], float, SolarCycle]
+        Args:
+            start (datetime.datetime): The start (UTC if without time zone).
+            duration (float): The duration (years).
+
+        Returns:
+            float: The largest index of activity.
+        """
+        offset = get_years_between(self.minimum, start)
+        # the first maximum (half a period after a minimum) at or after the start
+        peak = self.period * (math.ceil(offset / self.period - 0.5) + 0.5)
+        if peak - offset <= duration:
+            return 1.0
+        return max(
+            self.get_activity_after(offset), self.get_activity_after(offset + duration)
+        )
+
+
+_REFERENCE_LEVELS = ((65.0, 0.0), (140.0, 15.0), (250.0, 45.0))
+"""The F10.7 (solar flux units) and Ap of the low, moderate, and high
+reference levels of activity (see `SOLAR_ACTIVITY_LEVELS`), whose 81-day mean
+of F10.7 equals its daily value."""
+
+
+def compute_exospheric_temperature(
+    f107: float | npt.ArrayLike,
+    f107_mean: float | npt.ArrayLike,
+    ap: float | npt.ArrayLike,
+) -> float | npt.NDArray:
+    """
+    Computes the global exospheric temperature (kelvin) of the thermosphere
+    by the solar and geomagnetic activity of Jacchia (1971, "Revised static
+    models of the thermosphere and exosphere with empirical temperature
+    profiles", SAO Special Report 332): the nighttime minimum,
+    `379 + 3.24 * F_mean`, raised by `1.3 * (F - F_mean)` for the daily flux
+    and by `ap + 100 * (1 - exp(-0.08 * ap))` for geomagnetic activity, by
+    which `compute_activity_index` reduces activity to one index.
+
+    Args:
+        f107 (float | numpy.typing.ArrayLike): The daily F10.7 (solar flux
+            units) of the previous day.
+        f107_mean (float | numpy.typing.ArrayLike): The 81-day mean of F10.7
+            (solar flux units), centered on the day.
+        ap (float | numpy.typing.ArrayLike): The geomagnetic index Ap (the
+            day's mean of the three-hourly ap).
+
+    Returns:
+        float | numpy.typing.NDArray: The temperature (kelvin).
+    """
+    f107, f107_mean, ap = (
+        np.asarray(value, dtype=float) for value in (f107, f107_mean, ap)
+    )
+    temperature = (
+        379.0
+        + 3.24 * f107_mean
+        + 1.3 * (f107 - f107_mean)
+        + ap
+        + 100.0 * (1 - np.exp(-0.08 * ap))
+    )
+    return float(temperature) if np.ndim(temperature) == 0 else temperature
+
+
+def compute_activity_index(
+    f107: float | npt.ArrayLike,
+    f107_mean: float | npt.ArrayLike,
+    ap: float | npt.ArrayLike,
+) -> float | npt.NDArray:
+    """
+    Computes the index of solar activity (see `SolarActivity`) of measured
+    (or forecast) solar and geomagnetic indices: the index whose reference
+    levels' exospheric temperatures (see `compute_exospheric_temperature`)
+    bracket theirs, interpolated linearly in temperature between the low (0),
+    moderate (0.5), and high (1) levels, and extrapolated beyond them, below 0
+    for a quieter Sun and above 1 for storms (from which the density of the
+    thermosphere is extrapolated log-linearly, see `interpolate_density`).
+
+    Args:
+        f107 (float | numpy.typing.ArrayLike): The daily F10.7 (solar flux
+            units) of the previous day.
+        f107_mean (float | numpy.typing.ArrayLike): The 81-day mean of F10.7
+            (solar flux units), centered on the day.
+        ap (float | numpy.typing.ArrayLike): The geomagnetic index Ap.
+
+    Returns:
+        float | numpy.typing.NDArray: The index of activity.
+    """
+    low, moderate, high = (
+        compute_exospheric_temperature(flux, flux, index)
+        for flux, index in _REFERENCE_LEVELS
+    )
+    temperature = np.asarray(compute_exospheric_temperature(f107, f107_mean, ap))
+    index = np.where(
+        temperature > moderate,
+        0.5 + 0.5 * (temperature - moderate) / (high - moderate),
+        0.5 * (temperature - low) / (moderate - low),
+    )
+    return float(index) if np.ndim(index) == 0 else index
+
+
+def read_space_weather(
+    path: str | os.PathLike, *, predicted: bool = False
+) -> pd.DataFrame:
+    """
+    Reads the daily solar and geomagnetic indices of a space weather file of
+    CelesTrak (`SW-All.csv`, https://celestrak.org/SpaceData/, whose columns
+    https://celestrak.org/SpaceData/SpaceWx-format.php describes): the
+    observed (or interpolated) F10.7, its 81-day mean centered on the day, and
+    Ap, and if asked NOAA's daily forecasts of the coming 45 days.
+
+    Args:
+        path (str | os.PathLike): The path of the file.
+        predicted (bool): Whether to keep the daily forecasts (monthly
+            forecasts, without Ap, are never kept).
+
+    Returns:
+        pandas.DataFrame: a row per day (`date`, UTC midnight, as the index):
+            `f107` (solar flux units), `f107_mean` (solar flux units), `ap`,
+            and `data_type` (`"OBS"` observed, `"INT"` interpolated, or
+            `"PRD"` forecast).
+    """
+    table = pd.read_csv(path)
+    types = ["OBS", "INT", "PRD"] if predicted else ["OBS", "INT"]
+    table = table[table["F10.7_DATA_TYPE"].isin(types)]
+    weather = pd.DataFrame(
+        {
+            "f107": table["F10.7_OBS"].to_numpy(dtype=float),
+            "f107_mean": table["F10.7_OBS_CENTER81"].to_numpy(dtype=float),
+            "ap": table["AP_AVG"].to_numpy(dtype=float),
+            "data_type": table["F10.7_DATA_TYPE"].to_numpy(dtype=str),
+        },
+        index=pd.DatetimeIndex(pd.to_datetime(table["DATE"], utc=True), name="date"),
+    )
+    return weather.dropna(subset=["f107", "f107_mean", "ap"])
+
+
+def _to_timestamp(time: datetime) -> pd.Timestamp:
+    """
+    Gets the UTC timestamp of a time (UTC if without time zone).
+    """
+    stamp = pd.Timestamp(time)
+    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+
+
+_ConstantActivity = Union[Literal["low", "moderate", "high"], float, SolarCycle, None]
+
+
+class SolarActivityHistory(BaseModel):
+    """
+    A history of the activity of the Sun: indices of activity (see
+    `SolarActivity`) at times, such as the measured indices of a space
+    weather file (see `from_space_weather`), between which the index is
+    interpolated linearly, and after which it may follow another activity
+    (`then`), such as a solar cycle. Its indices may fall below 0 and exceed
+    1, for a quieter Sun than the low reference level and for storms.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    times: tuple[datetime, ...] = Field(
+        ...,
+        min_length=2,
+        description="The times of the indices, increasing (UTC if without time zone).",
+    )
+    indices: tuple[float, ...] = Field(..., description="The indices of activity.")
+    then: _ConstantActivity = Field(
+        None,
+        description="The activity after the last time (a reference level, an "
+        + "index from 0 to 1, or a solar cycle), or `None` if a time after "
+        + "it is an error.",
+    )
+    _years: npt.NDArray = PrivateAttr()
+    _values: npt.NDArray = PrivateAttr()
+
+    @field_validator("times")
+    @classmethod
+    def _check_times(cls, times: tuple[datetime, ...]) -> tuple[datetime, ...]:
+        times = tuple(
+            time.replace(tzinfo=timezone.utc) if time.tzinfo is None else time
+            for time in times
+        )
+        if any(later <= earlier for earlier, later in zip(times, times[1:])):
+            raise ValueError("the times of a history must increase")
+        return times
+
+    @field_validator("then")
+    @classmethod
+    def _check_then(cls, then: _ConstantActivity) -> _ConstantActivity:
+        if then is not None and not isinstance(then, SolarCycle):
+            get_solar_activity(then)
+        return then
+
+    @model_validator(mode="after")
+    def _check_indices(self) -> SolarActivityHistory:
+        if len(self.indices) != len(self.times):
+            raise ValueError("a history needs an index at each time")
+        if not np.all(np.isfinite(self.indices)):
+            raise ValueError("the indices of a history must be finite")
+        return self
+
+    def model_post_init(self, context: Any, /) -> None:
+        self._years = np.asarray(get_years_between(self.times[0], self.times))
+        self._values = np.asarray(self.indices, dtype=float)
+
+    @property
+    def step(self) -> float:
+        """float: The longest interval (years) between its times."""
+        return float(np.max(np.diff(self._years)))
+
+    @classmethod
+    def from_space_weather(
+        cls,
+        weather: pd.DataFrame | str | os.PathLike,
+        *,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        then: _ConstantActivity = None,
+    ) -> SolarActivityHistory:
+        """
+        Makes the history of the daily indices of a space weather file (see
+        `read_space_weather`): the index of each day (see
+        `compute_activity_index`) at its noon, by the F10.7 of the previous
+        day, as NRLMSIS takes it, the 81-day mean centered on it, and its Ap.
+
+        Args:
+            weather (pandas.DataFrame | str | os.PathLike): The indices (as
+                `read_space_weather` reads them), or the path of a file.
+            start (datetime.datetime | None): The first day to keep, or
+                `None` for the first of the file (UTC if without time zone).
+            end (datetime.datetime | None): The last day to keep, or `None`
+                for the last of the file (UTC if without time zone).
+            then (SolarActivity | None): The activity after the last day (a
+                reference level, an index, or a solar cycle), or `None`.
+
+        Returns:
+            SolarActivityHistory: The history.
+        """
+        if not isinstance(weather, pd.DataFrame):
+            weather = read_space_weather(weather)
+        previous = weather["f107"].shift(1, freq="D").reindex(weather.index)
+        days = weather.assign(previous=previous).dropna(subset=["previous"])
+        if start is not None:
+            days = days[days.index >= _to_timestamp(start).floor("D")]
+        if end is not None:
+            days = days[days.index <= _to_timestamp(end)]
+        indices = compute_activity_index(days.previous, days.f107_mean, days.ap)
+        times = (days.index + pd.Timedelta(hours=12)).to_pydatetime()
+        return cls(times=tuple(times), indices=tuple(np.atleast_1d(indices)), then=then)
+
+    def get_activity(self, time: datetime | npt.ArrayLike) -> float | npt.NDArray:
+        """
+        Gets the index of activity at times.
+
+        Args:
+            time (datetime.datetime | numpy.typing.ArrayLike): The time(s)
+                (UTC if without time zone).
+
+        Returns:
+            float | numpy.typing.NDArray: The index of activity.
+
+        Raises:
+            ValueError: If a time is before the first, or after the last
+                without an activity to follow it.
+        """
+        return self.get_activity_after(get_years_between(self.times[0], time))
+
+    def get_activity_after(self, years: float | npt.ArrayLike) -> float | npt.NDArray:
+        """
+        Gets the index of activity a number of years after its first time.
+
+        Args:
+            years (float | numpy.typing.ArrayLike): The years after its first
+                time.
+
+        Returns:
+            float | numpy.typing.NDArray: The index of activity.
+
+        Raises:
+            ValueError: If a time is before the first, or after the last
+                without an activity to follow it.
+        """
+        years = np.asarray(years, dtype=float)
+        if np.any(years < 0):
+            raise ValueError(f"a time is before the history's first ({self.times[0]})")
+        after = years > self._years[-1]
+        if np.any(after) and self.then is None:
+            raise ValueError(
+                f"a time is after the history's last ({self.times[-1]}), "
+                + "which it has no activity to follow"
+            )
+        activity = np.interp(years, self._years, self._values)
+        if np.any(after):
+            activity = np.where(after, self._get_then(years), activity)
+        return float(activity) if np.ndim(activity) == 0 else activity
+
+    def _get_then(self, years: npt.NDArray) -> npt.NDArray:
+        """
+        Gets the index of the activity after the last time, at years after
+        the first time.
+        """
+        if isinstance(self.then, SolarCycle):
+            offset = get_years_between(self.then.minimum, self.times[0])
+            return np.asarray(self.then.get_activity_after(offset + years))
+        return np.full(np.shape(years), get_solar_activity(self.then))
+
+    def get_peak_activity(self, start: datetime, duration: float) -> float:
+        """
+        Gets the largest index of activity over a duration from a start.
+
+        Args:
+            start (datetime.datetime): The start (UTC if without time zone).
+            duration (float): The duration (years).
+
+        Returns:
+            float: The largest index of activity.
+
+        Raises:
+            ValueError: If the start is before the first time, or the duration
+                ends after the last without an activity to follow it.
+        """
+        begin = get_years_between(self.times[0], start)
+        finish = begin + duration
+        last = float(self._years[-1])
+        peak = -math.inf
+        if begin <= last:
+            # the record's indices within the duration, and its ends
+            inside = (self._years > begin) & (self._years < finish)
+            ends = self.get_activity_after([begin, min(finish, last)])
+            peak = max(float(np.max(self._values[inside], initial=-np.inf)), *ends)
+        if finish > last:
+            if self.then is None:
+                self.get_activity_after(finish)  # raises
+            after = max(begin, last)
+            if isinstance(self.then, SolarCycle):
+                then_start = _to_timestamp(self.times[0]) + pd.Timedelta(
+                    seconds=after * YEAR_S
+                )
+                then_peak = self.then.get_peak_activity(
+                    then_start.to_pydatetime(), finish - after
+                )
+            else:
+                then_peak = get_solar_activity(self.then)
+            peak = max(peak, then_peak)
+        return float(peak)
+
+
+SolarActivity = Union[
+    Literal["low", "moderate", "high"], float, SolarCycle, SolarActivityHistory
+]
 """
 The activity of the Sun that sets the density of the thermosphere: a
 reference level (`"low"`, `"moderate"`, or `"high"`, see
-`SOLAR_ACTIVITY_LEVELS`), an index of activity from 0 (low) to 1 (high), or a
-solar cycle (`SolarCycle`) by which it varies over time.
+`SOLAR_ACTIVITY_LEVELS`), an index of activity from 0 (low) to 1 (high), a
+solar cycle (`SolarCycle`) by which it varies over time, or a history of
+indices (`SolarActivityHistory`), such as measured ones.
 """
+
+
+def varies_over_time(activity: SolarActivity) -> bool:
+    """
+    Gets whether an activity varies over time (a solar cycle or a history),
+    whose density needs times.
+
+    Args:
+        activity (SolarActivity): The activity.
+
+    Returns:
+        bool: Whether it varies over time.
+    """
+    return isinstance(activity, (SolarCycle, SolarActivityHistory))
 
 
 def get_years_between(
@@ -237,23 +609,26 @@ def get_solar_activity(
 ) -> float | npt.NDArray:
     """
     Gets the index of solar activity, from 0 (low) to 1 (high), of a level, an
-    index, or a solar cycle at times.
+    index, a solar cycle, or a history at times.
 
     Args:
         activity (SolarActivity): The activity (see `SolarActivity`).
         time (datetime.datetime | numpy.typing.ArrayLike | None): The time(s)
-            of a solar cycle, ignored for a level or an index.
+            of a solar cycle or a history, ignored for a level or an index.
 
     Returns:
         float | numpy.typing.NDArray: The index of activity.
 
     Raises:
         ValueError: If a level is not known, an index is not between 0 and 1,
-            or a solar cycle has no time.
+            or a solar cycle or a history has no time (or a time outside a
+            history).
     """
-    if isinstance(activity, SolarCycle):
+    if varies_over_time(activity):
         if time is None:
-            raise ValueError("the activity of a solar cycle requires a time")
+            raise ValueError(
+                "the activity of a solar cycle or a history requires a time"
+            )
         return activity.get_activity(time)
     if isinstance(activity, str):
         if activity not in SOLAR_ACTIVITY_LEVELS:
@@ -346,10 +721,10 @@ def compute_atmospheric_density(
         altitude (float | numpy.typing.ArrayLike): The altitude(s) (meters)
             above the mean radius.
         activity (SolarActivity): The solar activity: a reference level, an
-            index from 0 (low) to 1 (high), or a solar cycle.
+            index from 0 (low) to 1 (high), a solar cycle, or a history.
         time (datetime.datetime | numpy.typing.ArrayLike | None): The time(s)
-            of a solar cycle (broadcast with the altitudes), ignored for a
-            level or an index.
+            of a solar cycle or a history (broadcast with the altitudes),
+            ignored for a level or an index.
 
     Returns:
         float | numpy.typing.NDArray: The density (kg/m^3): NaN below 100 km
