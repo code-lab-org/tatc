@@ -527,7 +527,7 @@ class TestScheduleTasks(unittest.TestCase):
             target = wgs84.latlon(image.geometry.y, image.geometry.x)
             times = [
                 image.epoch.to_pydatetime(),
-                (image.start - image.slew_time / 2).to_pydatetime(),
+                (image.start - image.slew_time / 2).round("us").to_pydatetime(),
             ]
             track = tasked.get_track(timescale.from_datetimes(times))
             self.assertTrue(instrument.is_in_field_of_view(track, target)[0])

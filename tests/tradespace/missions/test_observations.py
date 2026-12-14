@@ -1336,13 +1336,16 @@ class TestDataFlowStudy(unittest.TestCase):
 
     def setUp(self):
         self.design = SPACE.enumerate()[3]
+        # the baseline satellites communicate too, so that the data flow of
+        # every satellite is modeled
         self.baseline = BASELINE.model_copy(
             update={
+                "satellites": _communicating(BASELINE.satellites),
                 "ground_stations": [
                     BASELINE.ground_stations[0].model_copy(
                         update={"communications": StationCommunications(antennas=1)}
                     )
-                ]
+                ],
             }
         )
 

@@ -4,6 +4,7 @@ Unit tests for the radio occultation (RO) coverage analysis functions in tatc.an
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import os
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -713,7 +714,7 @@ class TestCollectOccultations(unittest.TestCase):
                 self.start,
                 self.end,
             )
-        self.assertEqual(caught.filename, __file__)
+        self.assertEqual(os.path.normcase(caught.filename), os.path.normcase(__file__))
         self.assertEqual(
             self._keys(unknown),
             self._keys(

@@ -169,7 +169,8 @@ class TestEqualAreaCells(unittest.TestCase):
         self.assertTrue(
             cells.geometry.geom_type.isin(["Polygon", "MultiPolygon"]).all()
         )
-        self.assertAlmostEqual(cells.geometry.area.sum(), mask.area)
+        # planar areas in degrees, as of the mask
+        self.assertAlmostEqual(shapely.area(cells.geometry.array).sum(), mask.area)
         self.assertTrue(cells.geometry.has_z.all())
 
     def test_invalid_arguments_raise(self):

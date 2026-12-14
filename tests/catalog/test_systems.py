@@ -6,6 +6,7 @@ standard that validates them.
 """
 
 import copy
+import os
 import unittest
 import warnings
 from datetime import datetime, timedelta, timezone
@@ -671,10 +672,24 @@ def _summarize_gaps(validation) -> list[str]:
     ]
 
 
+def _ignore_unvalidated(test: unittest.TestCase) -> None:
+    """Ignores, for a test, the warnings of building configurations that are
+    not validated (see `TestBuild.test_unvalidated_configuration_warns`)."""
+    catcher = warnings.catch_warnings()
+    catcher.__enter__()  # pylint: disable=unnecessary-dunder-call
+    test.addCleanup(catcher.__exit__, None, None, None)
+    warnings.filterwarnings(
+        "ignore", r".* is (nominal|partial), not validated", UserWarning
+    )
+
+
 class TestLoading(unittest.TestCase):
     """
     Unit tests for loading systems.
     """
+
+    def setUp(self):
+        _ignore_unvalidated(self)
 
     def test_systems(self):
         """
@@ -1108,6 +1123,9 @@ class TestBuild(unittest.TestCase):
     """
     Unit tests for building the platforms of systems.
     """
+
+    def setUp(self):
+        _ignore_unvalidated(self)
 
     def test_sun_synchronous_planes(self):
         """
@@ -1646,10 +1664,10 @@ class TestBuild(unittest.TestCase):
         # the warning names the caller's line, through either function
         with self.assertWarnsRegex(UserWarning, "no element sets") as caught:
             (transmitter,) = get_transmitters("gps", element_sets={40294: gps})
-        self.assertEqual(caught.filename, __file__)
+        self.assertEqual(os.path.normcase(caught.filename), os.path.normcase(__file__))
         with self.assertWarnsRegex(UserWarning, "no element sets") as caught:
             get_system("gps").build(element_sets={40294: gps})
-        self.assertEqual(caught.filename, __file__)
+        self.assertEqual(os.path.normcase(caught.filename), os.path.normcase(__file__))
         self.assertEqual(transmitter.name, "GPS BIIF-8")
         self.assertEqual(transmitter.orbit, GeneralPerturbationsOrbit.from_tle(gps))
         with self.assertRaisesRegex(ValueError, "not both"):
