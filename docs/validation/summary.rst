@@ -490,6 +490,27 @@ Trade Studies
        are not identified for VHR-2 (0.93) or SAR-1 (1.37), which other inputs fit as well, and VHR-1's (3.64, 3.9
        times VHR-2's) fits its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
+   * - Visits of nanosatellite constellations (`collect_observations`, `swath_width_to_field_of_regard`,
+       `WalkerConstellation`)
+     - Cheng and Lucia (2025): Planet's Dove constellation and synthetic constellations of 160 satellites
+       (Figs. 5 to 8, digitized from the paper's vector paths)
+     - The 152 Doves imaging on 1 July 2024 give Fig. 5's visits a day within 6% from the equator to 69 deg, and
+       Fig. 6's median and 95th-percentile intervals between visits within 0.2 and 0.6 h (with Flock 1C, drifted 4 to
+       7 h in local time from the other Doves, the medians move by 3 to 5 h); toward the Doves' highest latitude,
+       TAT-C's visits follow the swath geometry within 2%, twice Fig. 5's at 81 deg; evenly spaced planes reproduce
+       Fig. 7's intervals within 0.13 h, and Fig. 8's visits a day by inclination, swath, and footprint within 7%
+       (:doc:`trade_studies/ValidateCaptureLatencyNanosatellites`)
+   * - Capture latency within a budget (`select_captures`, `compute_response_statistics` with `onset_density`)
+     - Cheng and Lucia (2025): the Geoduck scheduler and its baselines for fires (NASA FIRMS) and landslides (NASA's
+       Global Landslide Catalog) (Figs. 11 to 14 and 16)
+     - Latencies by number of planes within 0.2 h of Fig. 16's medians from two captures a day; Fig. 14's plateaus are
+       those of synthetic constellations of several planes, not of the Doves (7.2 vs. 4.0 h at the equator); with
+       smoothed seasonal densities, Geoduck reduces the median latency by 1.39 to 2.56 times against Random (Fig. 11:
+       1.43 to 2.53) and the tail by 1.84 to 3.67 times (1.78 to 3.08), with medians within 2.7 h of Fig. 11's;
+       the reductions fall to 1 by three captures a day (Fig. 12), and Geoduck needs about half Random's captures for
+       median latencies of 8 to 30 h (Fig. 13); Random's medians follow a Poisson process (16.6 h), 6 to 29% above
+       Fig. 11's; the exact statistics fall within the spread of the paper's 1000 sampled onsets (about ±6%)
+       (:doc:`trade_studies/ValidateCaptureLatencyNanosatellites`)
 
 Modeling Guidance
 =================
@@ -620,6 +641,18 @@ numerical error in TAT-C:
   published optical design use more power than its 400 W payload, so size
   their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
   arrays' drag) rather than a power fraction of the payload's alone.
+* **Priors of capture schedules.** An optimal schedule trusts its density of
+  onsets: with the prior year's daily events as Geoduck's prior
+  (`select_captures` with `onset_density`), places of tens to hundreds of
+  events a year wait 46 to 157 h at the median (9 to 12 h with a smoothed
+  density), as days without events in the prior year get no captures. Smooth
+  a prior of past events (such as a kernel density of their days) or mix it
+  with a uniform density before scheduling with it.
+* **Retired satellites of a fleet.** A catalog's group of a fleet includes
+  satellites no longer operating, whose orbits may have drifted from the
+  others': Planet's Flock 1C, 4 to 7 h from the other Doves in local time,
+  fills the gap between the modes of their intervals between visits and moves
+  their medians by 3 to 5 h. Model the operating satellites.
 
 Not Modeled
 ===========
