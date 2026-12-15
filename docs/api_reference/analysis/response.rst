@@ -14,6 +14,10 @@ Responses to Events at Any Time
 -------------------------------
 .. autofunction:: tatc.analysis.compute_response_statistics
 
+Captures Within a Budget
+------------------------
+.. autofunction:: tatc.analysis.select_captures
+
 Commands
 --------
 .. automodule:: tatc.analysis.communications.commanding

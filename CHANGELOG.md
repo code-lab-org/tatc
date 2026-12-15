@@ -1,5 +1,11 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Added:
+ - Densities of onsets in `compute_response_statistics`: `onset_density` gives the relative rate of onsets over the period (such as a season of fires, from the events of past years), piecewise constant, for exact statistics of the responses to events that are not equally likely at any time.
+ - Captures within a budget: `select_captures` chooses, for each target, the observations to capture (such as the images a satellite's energy allows) that minimize the mean response to events of a period, equally likely at any time or of a density of onsets, by the exact dynamic program of Cheng and Lucia's Geoduck scheduler (SenSys 2025), evaluated on lower envelopes in time proportional to the observations times the captures.
+
 ## 3.10.0
 
 Added seven validation notebooks of published studies (spacecraft sizing in very low Earth orbit, radio occultation profile counts and architectures, a federated Earth-observation and broadband system, commercial ground station selection, staged deployment of mega-constellations, and broadband constellation throughput), and the capabilities they use: the power, solar arrays, batteries, and propulsion hardware of sized spacecraft; ground station selection, contact schedules, and service prices; broadband throughput with interference and DVB-S2X modes; recording yields of occultation receivers; and uncertain processes, staged deployment paths, cash flows, ground segment costs, and games of collaborative systems in trade studies. scipy is now required, naive datetimes are rejected everywhere, importing `tatc` is lazy and no longer imports numba, and the modules of missions move to `tatc.tradespace.missions`.
