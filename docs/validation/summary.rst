@@ -42,14 +42,16 @@ Orbits and Propagation
        ICESat-2's 91 days not detected, but refined to within 25 s when declared (:doc:`instruments/ValidateLidarICESat2`)
    * - Orbit decay and lifetimes (`compute_orbit_decay`, `compute_orbit_lifetime`, `SolarActivityHistory`,
        `compute_activity_index`, `SolarCycle`)
-     - Element set histories of eight drag spheres (Starshine, ANDE, SpinSat), ROSAT, and UARS to their reentries;
+     - Element set histories of eight drag spheres (Starshine, ANDE, SpinSat), ROSAT, UARS, Tiangong-1, Phobos-Grunt,
+       and GOCE to their reentries;
        NRLMSIS 2.1 at measured solar and geomagnetic indices, 1999 to 2024
      - One index gives NRLMSIS's seasonal-mean density within 1.3% (200 km) to 7.4% (500 km) rms (Jacchia's
        temperature: biased by up to -9.6%); with published masses and diameters, a drag coefficient of 2.2, and measured
        activity, the spheres' lifetimes are predicted within 13% in the median (1.2% to 37%; fitted drag coefficients
-       2.18 ± 0.32, low in the deep minimum of 2007 to 2010), and ROSAT's and UARS's within 9.4% from ballistic
-       coefficients fitted to their first 30 days; median errors 5% to 19% from 7 days to a year before reentry, and
-       10% to 28% fully predictive under a mean solar cycle, whose default maximum overstates cycles 23 and 24 (errors to
+       2.18 ± 0.32, low in the deep minimum of 2007 to 2010), and those of four large satellites (21 days to 12.7 years,
+       Phobos-Grunt's eccentric) within 3.5% to 9.4% from ballistic coefficients fitted to the start of their records,
+       but Tiangong-1's within -28% as its coefficient doubled; median errors 5% to 23% from 7 days to a year before
+       reentry, and 7% to 30% fully predictive under a mean solar cycle, whose default maximum overstates cycles 23 and 24 (errors to
        -75%, to -65% with the last cycle's strength, `SolarCycle.strength`) (:doc:`orbits/ValidateLifetimeDecay`)
    * - Drifting orbits
      - Terra, since its inclination adjustments ended
