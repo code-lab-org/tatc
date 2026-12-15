@@ -624,10 +624,27 @@ numerical error in TAT-C:
 * **Navigation constellations.** Model the operational satellites (those with
   healthy broadcast ephemerides); public TLE groups include others, which make
   DOP 4 to 16% optimistic.
-* **Drag compensation.** Size the propellant and power of drag compensation at
-  high solar activity (`SpacecraftSizing(activity="high")`), the conservative
-  density of conceptual design, which is 2.7 times TAT-C's default moderate
-  density at 330 km. Below about 300 km, the electric thrusters of the
+* **Solar activity in lifetimes and drag.** The default `SolarCycle` is a
+  mean cycle, not a forecast: its strength of 1 exceeds every cycle since
+  1964 (whose largest 81-day mean indices were 0.57 to 0.89), and its cosine
+  falls later than real cycles (0.83 in December 2026, when the measured
+  index was 0.33). Its lifetimes err short, which is safe for propellant and
+  for outlasting a life but not for disposal: for a mission from 2027, its
+  altitude window without propulsion lies 40 to 90 km above that of sampled
+  forecasts. State today's activity and the expected next minimum as a
+  `SolarActivityHistory` followed by a `SolarCycle`, sample the next cycle's
+  timing, length, and strength (`SolarCycle.strength`), and the drag
+  coefficient (2.2 ± 0.3 for spheres, more for a spacecraft in design), and
+  check each requirement at its own end: the shortest lifetimes for an orbit
+  that must outlast its life, the longest for the disposal rule, and the
+  most drag for propellant (:doc:`../examples/sizing/PlanForSolarActivity`).
+  Under measured activity, lifetimes are within about 15%, as for operations.
+* **Drag compensation.** Size the power of drag compensation at high solar
+  activity (`SpacecraftSizing(activity="high")`), the conservative density
+  of conceptual design, which is 2.7 times TAT-C's default moderate density
+  at 330 km; held over a life, it overstates the propellant by 1.7 times
+  even for a life that spans a solar maximum, and by 7 times for one in a
+  declining phase (:doc:`../examples/sizing/PlanForSolarActivity`). Below about 300 km, the electric thrusters of the
   published optical design use more power than its 400 W payload, so size
   their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
   arrays' drag) rather than a power fraction of the payload's alone.
