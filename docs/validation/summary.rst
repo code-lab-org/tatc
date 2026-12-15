@@ -46,8 +46,8 @@ Orbits and Propagation
        NRLMSIS 2.1 at measured solar and geomagnetic indices, 1999 to 2024
      - One index gives NRLMSIS's seasonal-mean density within 1.3% (200 km) to 7.4% (500 km) rms (Jacchia's
        temperature: biased by up to -9.6%); with published masses and diameters, a drag coefficient of 2.2, and measured
-       activity, the spheres' lifetimes are predicted within 13% in the median (1.2% to 37%; fitted drag coefficients
-       2.18 ± 0.32, low in the deep minimum of 2007 to 2010), and ROSAT's and UARS's within 9.4% from ballistic
+       activity, the spheres' lifetimes are predicted within 13% in the median (1.1% to 37%; fitted drag coefficients
+       2.18 ± 0.32, low in the deep minimum of 2007 to 2010), and ROSAT's and UARS's within 9.5% from ballistic
        coefficients fitted to their first 30 days; median errors 5% to 19% from 7 days to a year before reentry, and
        10% to 27% fully predictive under a mean solar cycle, whose default maximum overstates cycles 23 and 24 (errors to
        -75%, to -65% with the last cycle's strength, `SolarCycle.strength`) (:doc:`orbits/ValidateLifetimeDecay`)
