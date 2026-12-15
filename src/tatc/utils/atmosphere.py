@@ -12,7 +12,7 @@ import math
 import os
 from datetime import datetime, timezone
 from functools import cache
-from typing import Any, Literal, Union
+from typing import Literal, Union
 
 import numpy as np
 import numpy.typing as npt
@@ -253,7 +253,7 @@ flux and of geomagnetic activity, the rate of geomagnetic saturation, and the
 constant, linear, and quadratic terms of the index), fitted to NRLMSIS 2.1 by
 `validation/atmosphere/fit_activity_index.py` of the repository."""
 
-_INDEX_FLUX_RANGE = (56.1, 418.2)
+_INDEX_FLUX_RANGE = (65.0, 418.2)
 """The range (solar flux units) of the effective fluxes of the fit of
 `compute_activity_index`, beyond which its index is extrapolated linearly."""
 
@@ -383,8 +383,7 @@ class SolarActivityHistory(BaseModel):
         + "index from 0 to 1, or a solar cycle), or `None` if a time after "
         + "it is an error.",
     )
-    _years: npt.NDArray = PrivateAttr()
-    _values: npt.NDArray = PrivateAttr()
+    _knots: tuple | None = PrivateAttr(None)
 
     @field_validator("times")
     @classmethod
@@ -412,14 +411,38 @@ class SolarActivityHistory(BaseModel):
             raise ValueError("the indices of a history must be finite")
         return self
 
-    def model_post_init(self, context: Any, /) -> None:
-        self._years = np.asarray(get_years_between(self.times[0], self.times))
-        self._values = np.asarray(self.indices, dtype=float)
+    def __eq__(self, other: object) -> bool:
+        # by its fields alone, not its cached arrays
+        if not isinstance(other, SolarActivityHistory):
+            return NotImplemented
+        return (self.times, self.indices, self.then) == (
+            other.times,
+            other.indices,
+            other.then,
+        )
+
+    def __hash__(self) -> int:
+        return hash((self.times, self.indices, self.then))
+
+    def _get_knots(self) -> tuple[npt.NDArray, npt.NDArray]:
+        """
+        Gets the years of its times after the first and its indices, as
+        arrays, computed again if its fields have changed (as in a copy).
+        """
+        knots = self._knots
+        if knots is None or knots[0] is not self.times or knots[1] is not self.indices:
+            years = np.asarray(
+                get_years_between(self.times[0], self.times), dtype=float
+            )
+            values = np.asarray(self.indices, dtype=float)
+            knots = (self.times, self.indices, years, values)
+            self._knots = knots
+        return knots[2], knots[3]
 
     @property
-    def step(self) -> float:
-        """float: The longest interval (years) between its times."""
-        return float(np.max(np.diff(self._years)))
+    def years(self) -> npt.NDArray:
+        """numpy.typing.NDArray: The years of its times after its first."""
+        return self._get_knots()[0].copy()
 
     @classmethod
     def from_space_weather(
@@ -493,16 +516,17 @@ class SolarActivityHistory(BaseModel):
             ValueError: If a time is before the first, or after the last
                 without an activity to follow it.
         """
+        knots, values = self._get_knots()
         years = np.asarray(years, dtype=float)
         if np.any(years < 0):
             raise ValueError(f"a time is before the history's first ({self.times[0]})")
-        after = years > self._years[-1]
+        after = years > knots[-1]
         if np.any(after) and self.then is None:
             raise ValueError(
                 f"a time is after the history's last ({self.times[-1]}), "
                 + "which it has no activity to follow"
             )
-        activity = np.interp(years, self._years, self._values)
+        activity = np.interp(years, knots, values)
         if np.any(after):
             activity = np.where(after, self._get_then(years), activity)
         return float(activity) if np.ndim(activity) == 0 else activity
@@ -532,15 +556,16 @@ class SolarActivityHistory(BaseModel):
             ValueError: If the start is before the first time, or the duration
                 ends after the last without an activity to follow it.
         """
+        knots, values = self._get_knots()
         begin = get_years_between(self.times[0], start)
         finish = begin + duration
-        last = float(self._years[-1])
+        last = float(knots[-1])
         peak = -math.inf
         if begin <= last:
             # the record's indices within the duration, and its ends
-            inside = (self._years > begin) & (self._years < finish)
+            inside = (knots > begin) & (knots < finish)
             ends = self.get_activity_after([begin, min(finish, last)])
-            peak = max(float(np.max(self._values[inside], initial=-np.inf)), *ends)
+            peak = max(float(np.max(values[inside], initial=-np.inf)), *ends)
         if finish > last:
             if self.then is None:
                 self.get_activity_after(finish)  # raises

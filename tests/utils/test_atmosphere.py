@@ -4,6 +4,7 @@ Unit tests for the tatc.utils.atmosphere module.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import copy
 import os
 import tempfile
 import unittest
@@ -390,7 +391,7 @@ class TestSolarActivityHistory(unittest.TestCase):
         np.testing.assert_allclose(
             history.get_activity([start, start + timedelta(days=2)]), [0.2, 1.3]
         )
-        self.assertAlmostEqual(history.step, 1 / 365.25)
+        np.testing.assert_allclose(history.years, np.arange(4) / 365.25)
         self.assertAlmostEqual(get_solar_activity(history, datetime(2024, 1, 2)), 0.4)
         self.assertGreater(
             compute_atmospheric_density(400e3, history, start + timedelta(days=2)),
@@ -408,6 +409,22 @@ class TestSolarActivityHistory(unittest.TestCase):
         self.assertAlmostEqual(
             self.make_history(cycle).get_activity(later), cycle.get_activity(later)
         )
+
+    def test_history_equality_and_copies(self):
+        """
+        Test that histories of the same fields are equal and hash alike, and
+        that a copy with new indices interpolates them.
+        """
+        first, second = self.make_history("moderate"), self.make_history("moderate")
+        first.get_activity(first.times[1])  # caches its arrays
+        self.assertEqual(first, second)
+        self.assertEqual(hash(first), hash(second))
+        self.assertNotEqual(first, self.make_history("low"))
+        self.assertEqual(first, copy.deepcopy(first))
+        self.assertEqual(first, SolarActivityHistory.model_validate(first.model_dump()))
+        changed = first.model_copy(update={"indices": (0.5, 0.5, 0.5, 0.5)})
+        self.assertAlmostEqual(changed.get_activity(first.times[1]), 0.5)
+        self.assertAlmostEqual(first.get_activity(first.times[1]), 0.4)
 
     def test_history_peak(self):
         """

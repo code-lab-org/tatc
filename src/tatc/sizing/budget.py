@@ -267,7 +267,7 @@ def compute_disposal_delta_v(
         rule (DisposalRule | None): The rule, or `None` for the default rule.
         activity (SolarActivity): The solar activity after its disposal.
         start (datetime.datetime | None): The time of its disposal, required
-            for a solar cycle.
+            for a solar cycle or a history.
 
     Returns:
         float: The velocity (meters per second).

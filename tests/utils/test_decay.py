@@ -299,6 +299,41 @@ class TestDecay(unittest.TestCase):
             # decays beyond a history without an activity after it
             compute_orbit_lifetime(a, 0, 98, 100, activity=moderate, start=start)
 
+    def test_uneven_history(self):
+        """
+        Test that the drag and decay under a history with dense times followed
+        by a sparse one resolve its dense times, and that the decay after a
+        history steps by the activity after it.
+        """
+        start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        days = [start + timedelta(days=k) for k in range(366)]
+        indices = [1.5 if 10 <= k < 40 else 0.5 for k in range(366)]
+        dense = SolarActivityHistory(times=days, indices=indices)
+        # the same activity, with no times between day 60 and the last
+        sparse = SolarActivityHistory(
+            times=days[:60] + days[-1:], indices=indices[:60] + indices[-1:]
+        )
+        self.assertAlmostEqual(
+            compute_drag_delta_v(300e3, 97, 50, 0.99, activity=sparse, start=start)
+            / compute_drag_delta_v(300e3, 97, 50, 0.99, activity=dense, start=start),
+            1,
+            delta=1e-3,
+        )
+        a = EARTH_MEAN_RADIUS + 300e3
+        self.assertAlmostEqual(
+            compute_orbit_lifetime(a, 0, 97, 50, activity=sparse, start=start)
+            / compute_orbit_lifetime(a, 0, 97, 50, activity=dense, start=start),
+            1,
+            delta=1e-3,
+        )
+        # after a daily history, steps of the constant activity that follows it
+        then = SolarActivityHistory(
+            times=days[:30], indices=[0.5] * 30, then="moderate"
+        )
+        a = EARTH_MEAN_RADIUS + 650e3
+        decay = compute_orbit_decay(a, 0, 97, 50, activity=then, start=start)
+        self.assertLessEqual(len(decay), len(compute_orbit_decay(a, 0, 97, 50)) + 30)
+
     def test_invalid_inputs(self):
         """
         Test that perigees below 100 km and ballistic coefficients that are
