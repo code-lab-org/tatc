@@ -638,7 +638,8 @@ numerical error in TAT-C:
   check each requirement at its own end: the shortest lifetimes for an orbit
   that must outlast its life, the longest for the disposal rule, and the
   most drag for propellant (:doc:`../examples/sizing/PlanForSolarActivity`).
-  Under measured activity, lifetimes are within about 15%, as for operations.
+  Under measured activity, lifetimes are within about 15% in the median, and
+  up to about 40%, as for operations.
 * **Drag compensation.** Size the power of drag compensation at high solar
   activity (`SpacecraftSizing(activity="high")`), the conservative density
   of conceptual design, which is 2.7 times TAT-C's default moderate density

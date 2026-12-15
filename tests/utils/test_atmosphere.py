@@ -11,6 +11,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
+import pandas as pd
 
 from tatc.utils import (
     MAX_DENSITY_ALTITUDE,
@@ -367,6 +368,43 @@ class TestSolarActivityHistory(unittest.TestCase):
             compute_activity_index([195, 200], [180, 181], [10, 200]),
         )
 
+    def test_space_weather_covers_start_and_end(self):
+        """
+        Test that a history of a space weather file runs from the noon at or
+        before its start to the noon at or after its end, so that a decay
+        may start at its start, and that its start and end must be aware.
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "SW-All.csv")
+            write_space_weather(
+                path,
+                [
+                    (f"2024-05-{day:02d}", 150.0, 150.0, 15, "OBS")
+                    for day in range(1, 11)
+                ],
+            )
+            weather = read_space_weather(path)
+        start = datetime(2024, 5, 4, tzinfo=timezone.utc)
+        end = datetime(2024, 5, 7, 13, tzinfo=timezone.utc)
+        history = SolarActivityHistory.from_space_weather(weather, start=start, end=end)
+        self.assertEqual(
+            history.times[0], datetime(2024, 5, 3, 12, tzinfo=timezone.utc)
+        )
+        self.assertEqual(
+            history.times[-1], datetime(2024, 5, 8, 12, tzinfo=timezone.utc)
+        )
+        self.assertAlmostEqual(
+            history.get_activity(start), compute_activity_index(150, 150, 15)
+        )
+        later = SolarActivityHistory.from_space_weather(
+            weather, start=start + timedelta(hours=12)
+        )
+        self.assertEqual(later.times[0], start + timedelta(hours=12))
+        with self.assertRaises(ValueError):
+            SolarActivityHistory.from_space_weather(weather, start=datetime(2024, 5, 4))
+        with self.assertRaises(ValueError):
+            SolarActivityHistory.from_space_weather(weather, end=datetime(2024, 5, 7))
+
     def make_history(self, then=None):
         """
         Makes a history of four daily indices from 2024-01-01.
@@ -392,7 +430,9 @@ class TestSolarActivityHistory(unittest.TestCase):
             history.get_activity([start, start + timedelta(days=2)]), [0.2, 1.3]
         )
         np.testing.assert_allclose(history.years, np.arange(4) / 365.25)
-        self.assertAlmostEqual(get_solar_activity(history, datetime(2024, 1, 2)), 0.4)
+        self.assertAlmostEqual(
+            get_solar_activity(history, datetime(2024, 1, 2, tzinfo=timezone.utc)), 0.4
+        )
         self.assertGreater(
             compute_atmospheric_density(400e3, history, start + timedelta(days=2)),
             compute_atmospheric_density(400e3, "high"),
@@ -425,6 +465,38 @@ class TestSolarActivityHistory(unittest.TestCase):
         changed = first.model_copy(update={"indices": (0.5, 0.5, 0.5, 0.5)})
         self.assertAlmostEqual(changed.get_activity(first.times[1]), 0.5)
         self.assertAlmostEqual(first.get_activity(first.times[1]), 0.4)
+        self.assertNotEqual(changed, first)
+        self.assertEqual(hash(changed), hash(changed.model_copy(deep=True)))
+        self.assertEqual(
+            hash(changed),
+            hash(
+                self.make_history("moderate").model_copy(
+                    update={"indices": (0.5, 0.5, 0.5, 0.5)}
+                )
+            ),
+        )
+
+    def test_history_rejects_naive_times(self):
+        """
+        Test that a history's times, and the times at which it is evaluated,
+        must be timezone-aware.
+        """
+        naive = datetime(2024, 1, 2)
+        with self.assertRaises(ValueError):
+            SolarActivityHistory(times=[datetime(2024, 1, 1), naive], indices=[0, 1])
+        history = self.make_history("moderate")
+        with self.assertRaises(ValueError):
+            history.get_activity(naive)
+        with self.assertRaises(ValueError):
+            history.get_activity([naive])
+        with self.assertRaises(ValueError):
+            history.get_activity(pd.date_range("2024-01-02", periods=2))
+        with self.assertRaises(ValueError):
+            history.get_peak_activity(naive, 1)
+        # numpy times are in UTC
+        self.assertAlmostEqual(
+            history.get_activity(np.datetime64("2024-01-02T00:00")), 0.4
+        )
 
     def test_history_peak(self):
         """
@@ -455,7 +527,7 @@ class TestSolarActivityHistory(unittest.TestCase):
         Test that histories without increasing times, an index at each time,
         finite indices, or a valid activity after them raise errors.
         """
-        start = datetime(2024, 1, 1)
+        start = datetime(2024, 1, 1, tzinfo=timezone.utc)
         with self.assertRaises(ValueError):
             SolarActivityHistory(times=[start, start], indices=[0, 1])
         with self.assertRaises(ValueError):

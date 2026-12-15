@@ -345,6 +345,27 @@ class TestDecay(unittest.TestCase):
             compute_orbit_decay(EARTH_MEAN_RADIUS + 400e3, 0, 0, 0)
         with self.assertRaises(ValueError):
             compute_drag_delta_v(400e3, 0, 100, -1)
+        cycle, start = SolarCycle(), datetime(2027, 1, 1, tzinfo=timezone.utc)
+        for duration in (math.inf, math.nan):
+            with self.assertRaises(ValueError):
+                compute_drag_delta_v(
+                    400e3, 0, 100, duration, activity=cycle, start=start
+                )
+        history = SolarActivityHistory(
+            times=[start, start + timedelta(days=1)],
+            indices=[0.5, 0.5],
+            then="moderate",
+        )
+        with self.assertRaises(ValueError):
+            # a naive start under a history
+            compute_orbit_lifetime(
+                EARTH_MEAN_RADIUS + 400e3,
+                0,
+                0,
+                100,
+                activity=history,
+                start=datetime(2027, 1, 1),
+            )
 
     def test_drag_delta_v(self):
         """

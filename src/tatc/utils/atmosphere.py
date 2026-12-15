@@ -26,6 +26,7 @@ from pydantic import (
     model_validator,
 )
 
+from .._core.time import check_aware, check_times
 from ..constants import STANDARD_GRAVITY, resources_dir
 from ._arrays import broadcast_floats
 
@@ -348,6 +349,20 @@ def read_space_weather(
     return weather.dropna(subset=["f107", "f107_mean", "ap"])
 
 
+def _check_aware_times(time: datetime | npt.ArrayLike) -> None:
+    """
+    Checks that times are not naive datetimes or pandas times without a time
+    zone (numpy `datetime64` values have none, and are taken as UTC).
+    """
+    if isinstance(time, (pd.DatetimeIndex, pd.Series)):
+        if isinstance(time.dtype, np.dtype) and time.dtype.kind == "M":
+            raise ValueError("the times must be timezone-aware")
+    elif isinstance(time, (list, tuple)):
+        check_times(time)
+    else:
+        check_aware("the time", time)
+
+
 def _to_timestamp(time: datetime) -> pd.Timestamp:
     """
     Gets the UTC timestamp of a time (UTC if without time zone).
@@ -374,7 +389,7 @@ class SolarActivityHistory(BaseModel):
     times: tuple[datetime, ...] = Field(
         ...,
         min_length=2,
-        description="The times of the indices, increasing (UTC if without time zone).",
+        description="The times of the indices, increasing (timezone-aware).",
     )
     indices: tuple[float, ...] = Field(..., description="The indices of activity.")
     then: _ConstantActivity = Field(
@@ -384,14 +399,12 @@ class SolarActivityHistory(BaseModel):
         + "it is an error.",
     )
     _knots: tuple | None = PrivateAttr(None)
+    _hash: tuple | None = PrivateAttr(None)
 
     @field_validator("times")
     @classmethod
     def _check_times(cls, times: tuple[datetime, ...]) -> tuple[datetime, ...]:
-        times = tuple(
-            time.replace(tzinfo=timezone.utc) if time.tzinfo is None else time
-            for time in times
-        )
+        check_times(times)
         if any(later <= earlier for earlier, later in zip(times, times[1:])):
             raise ValueError("the times of a history must increase")
         return times
@@ -415,6 +428,10 @@ class SolarActivityHistory(BaseModel):
         # by its fields alone, not its cached arrays
         if not isinstance(other, SolarActivityHistory):
             return NotImplemented
+        if self is other:
+            return True
+        if hash(self) != hash(other):
+            return False
         return (self.times, self.indices, self.then) == (
             other.times,
             other.indices,
@@ -422,7 +439,13 @@ class SolarActivityHistory(BaseModel):
         )
 
     def __hash__(self) -> int:
-        return hash((self.times, self.indices, self.then))
+        # of its fields, computed again if they have changed (as in a copy)
+        cached = self._hash
+        fields = (self.times, self.indices, self.then)
+        if cached is None or any(a is not b for a, b in zip(cached[0], fields)):
+            cached = (fields, hash(fields))
+            self._hash = cached
+        return cached[1]
 
     def _get_knots(self) -> tuple[npt.NDArray, npt.NDArray]:
         """
@@ -462,26 +485,35 @@ class SolarActivityHistory(BaseModel):
         Args:
             weather (pandas.DataFrame | str | os.PathLike): The indices (as
                 `read_space_weather` reads them), or the path of a file.
-            start (datetime.datetime | None): The first day to keep, or
-                `None` for the first of the file (UTC if without time zone).
-            end (datetime.datetime | None): The last day to keep, or `None`
-                for the last of the file (UTC if without time zone).
-            then (SolarActivity | None): The activity after the last day (a
-                reference level, an index, or a solar cycle), or `None`.
+            start (datetime.datetime | None): The first time to cover (from
+                the noon at or before it, so that a decay may start at it),
+                or `None` for the first day of the file (timezone-aware).
+            end (datetime.datetime | None): The last time to cover (to the
+                noon at or after it), or `None` for the last day of the file
+                (timezone-aware).
+            then (str | float | SolarCycle | None): The activity after the
+                last day (a reference level, an index, or a solar cycle, not
+                another history), or `None`.
 
         Returns:
             SolarActivityHistory: The history.
+
+        Raises:
+            ValueError: If the start or end is not timezone-aware.
         """
+        check_aware("the start", start)
+        check_aware("the end", end)
         if not isinstance(weather, pd.DataFrame):
             weather = read_space_weather(weather)
         previous = weather["f107"].shift(1, freq="D").reindex(weather.index)
         days = weather.assign(previous=previous).dropna(subset=["previous"])
+        noon = pd.Timedelta(hours=12)
         if start is not None:
-            days = days[days.index >= _to_timestamp(start).floor("D")]
+            days = days[days.index >= (_to_timestamp(start) - noon).floor("D")]
         if end is not None:
-            days = days[days.index <= _to_timestamp(end)]
+            days = days[days.index <= (_to_timestamp(end) + noon).floor("D")]
         indices = compute_activity_index(days.previous, days.f107_mean, days.ap)
-        times = (days.index + pd.Timedelta(hours=12)).to_pydatetime()
+        times = (days.index + noon).to_pydatetime()
         return cls(times=tuple(times), indices=tuple(np.atleast_1d(indices)), then=then)
 
     def get_activity(self, time: datetime | npt.ArrayLike) -> float | npt.NDArray:
@@ -489,16 +521,18 @@ class SolarActivityHistory(BaseModel):
         Gets the index of activity at times.
 
         Args:
-            time (datetime.datetime | numpy.typing.ArrayLike): The time(s)
-                (UTC if without time zone).
+            time (datetime.datetime | numpy.typing.ArrayLike): The time(s):
+                timezone-aware datetimes (or pandas times), or numpy
+                `datetime64` values in UTC.
 
         Returns:
             float | numpy.typing.NDArray: The index of activity.
 
         Raises:
-            ValueError: If a time is before the first, or after the last
-                without an activity to follow it.
+            ValueError: If a time is a naive datetime, before the first, or
+                after the last without an activity to follow it.
         """
+        _check_aware_times(time)
         return self.get_activity_after(get_years_between(self.times[0], time))
 
     def get_activity_after(self, years: float | npt.ArrayLike) -> float | npt.NDArray:
@@ -546,16 +580,17 @@ class SolarActivityHistory(BaseModel):
         Gets the largest index of activity over a duration from a start.
 
         Args:
-            start (datetime.datetime): The start (UTC if without time zone).
+            start (datetime.datetime): The start (timezone-aware).
             duration (float): The duration (years).
 
         Returns:
             float: The largest index of activity.
 
         Raises:
-            ValueError: If the start is before the first time, or the duration
-                ends after the last without an activity to follow it.
+            ValueError: If the start is naive or before the first time, or the
+                duration ends after the last without an activity to follow it.
         """
+        check_aware("the start", start)
         knots, values = self._get_knots()
         begin = get_years_between(self.times[0], start)
         finish = begin + duration

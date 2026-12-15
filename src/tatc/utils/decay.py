@@ -15,6 +15,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from .._core.time import check_aware
 from ..constants import EARTH_MEAN_RADIUS, EARTH_MU, EARTH_ROTATION_RATE
 from .atmosphere import (
     MAX_DENSITY_ALTITUDE,
@@ -199,6 +200,7 @@ def _get_activity_function(activity: SolarActivity, start: datetime | None):
             lambda years: cycle_step,
         )
     if isinstance(activity, SolarActivityHistory):
+        check_aware("the start", start)
         offset = get_years_between(activity.times[0], start)
         knots = activity.years - offset  # years from the start
         then_step = (
@@ -242,7 +244,7 @@ def compute_orbit_decay(
     up to 4 near the maxima of cycles weaker than the cycle's strength (see
     `SolarCycle.strength`); under measured activity (see
     `SolarActivityHistory`), lifetimes of spheres of known drag are within
-    about 15%.
+    about 15% in the median, and up to about 40%.
 
     Args:
         semimajor_axis (float): The semimajor axis (meters).
@@ -449,8 +451,10 @@ def _check_drag_arguments(
     """
     if ballistic_coefficient <= 0:
         raise ValueError("the ballistic coefficient must be positive")
-    if duration < 0:
-        raise ValueError("the duration must not be negative")
+    if not 0 <= duration < math.inf:
+        raise ValueError(
+            f"the duration must be finite and not negative, not {duration}"
+        )
     if altitude < MIN_DENSITY_ALTITUDE:
         raise ValueError("the altitude must be at least 100 km above the mean radius")
 
