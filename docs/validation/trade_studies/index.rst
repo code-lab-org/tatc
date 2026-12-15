@@ -15,3 +15,4 @@ These notebooks test correlated cost risk, production blocks, and study periods 
   ValidateProfileCountsRO.ipynb
   ValidateArchitectureRO.ipynb
   ValidateAltitudeSizingVLEO.ipynb
+  ValidateCaptureLatencyNanosatellites.ipynb
