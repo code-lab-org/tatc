@@ -3,7 +3,8 @@ Methods to assess the quality of observations: the resolution of their
 samples, and the noise of their measurements relative to that of an
 instrument's nominal performance (see `tatc.schemas.InstrumentPerformance`),
 from which to simulate observation errors in an observing system simulation
-experiment (OSSE).
+experiment (OSSE); and the chance that observations succeed (such as that
+their places are clear of clouds), from which to simulate which do.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -11,12 +12,14 @@ experiment (OSSE).
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import timedelta
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
 
 from ..schemas import AllInstruments, AllPlatforms
+from .._core.results import get_observation_times
 from ._frames import get_instruments, get_platform_lookup, get_platforms
 from .sample_sizes import _get_sized_instrument, _name_receivers, compute_sample_sizes
 
@@ -223,3 +226,111 @@ def simulate_observation_errors(
         sampled[name].to_numpy(dtype=float) + _get_values(sampled, bias, 0.0) + error
     )
     return result
+
+
+def simulate_clear_sky(
+    observations: gpd.GeoDataFrame,
+    probability_column: str,
+    *,
+    correlation_time: timedelta | None = None,
+    realizations: int = 1,
+    name: str = "clear",
+    time_column: str | None = None,
+    seed: int | np.random.Generator | None = None,
+) -> gpd.GeoDataFrame:
+    """
+    Simulates whether each observation succeeds (`name`, such as whether its
+    place is clear of clouds), given the chance that it does
+    (`probability_column`, such as one less the mean cloud fraction of a
+    climatology, see `sample_climatology`), with the persistence of the
+    weather: the successes of a target's observations follow a stationary
+    Gaussian process in time (a latent weather), whose correlation decays as
+    `exp(-dt / correlation_time)` between observations `dt` apart, so that
+    each succeeds where the latent weather is below the quantile of its
+    chance. Each observation thus succeeds with its chance, and observations
+    close in time (such as those of satellites minutes apart, or on days of
+    the same spell of weather) tend to succeed or fail together, which
+    lengthens the gaps between successes of a target beyond those of
+    independent chances (as `compute_response_statistics` takes them).
+    Without a correlation time, observations succeed independently. The
+    targets' weather is independent of each other's.
+
+    Args:
+        observations (geopandas.GeoDataFrame): The observations, with the
+            `target_hash`, the time (`time_column`), and the chance of
+            success (`probability_column`, from 0 to 1) of each.
+        probability_column (str): The column of the chances of success.
+        correlation_time (datetime.timedelta | None): The time over which the
+            correlation of the latent weather decays by a factor of `e`, or
+            `None` (default) for independent observations.
+        realizations (int): The number of realizations of the weather: with
+            more than one, the observations repeat for each, numbered by a
+            column `realization` (from 0).
+        name (str): The column of the successes.
+        time_column (str | None): The column of the times of the
+            observations, or `None` (default) for the first of `epoch`,
+            `time`, or `closest_time`, or else the midpoint of `start` and
+            `end`.
+        seed (int | numpy.random.Generator | None): The seed of the random
+            weather (or a generator of it), for reproducible successes.
+
+    Returns:
+        geopandas.GeoDataFrame: the observations (of each realization), with
+            whether each succeeds
+
+    Raises:
+        ValueError: If the chances are not from 0 to 1, the correlation time
+            is not positive, or the number of realizations is less than one.
+    """
+    # pylint: disable-next=import-outside-toplevel,no-name-in-module
+    from scipy.special import ndtri
+
+    if realizations < 1:
+        raise ValueError(f"realizations must be at least 1, not {realizations}")
+    if correlation_time is not None and correlation_time <= timedelta(0):
+        raise ValueError("the correlation time must be positive")
+    chances = np.asarray(observations[probability_column], dtype=float)
+    if not np.all((chances >= 0) & (chances <= 1)):
+        raise ValueError(
+            f"the chances of the observations ({probability_column}) must be "
+            + "from 0 to 1"
+        )
+    generator = (
+        seed if isinstance(seed, np.random.Generator) else np.random.default_rng(seed)
+    )
+    count = len(observations)
+    noise = generator.standard_normal((count, realizations))
+    if correlation_time is None or count == 0:
+        latent = noise
+    else:
+        times = get_observation_times(observations, time_column)
+        seconds = np.asarray((times - times.min()).dt.total_seconds(), dtype=float)
+        codes = pd.factorize(observations["target_hash"].to_numpy())[0]
+        order = np.lexsort((seconds, codes))
+        # the correlation with the previous observation of the same target
+        decay = np.zeros(count)
+        same = codes[order][1:] == codes[order][:-1]
+        steps = np.diff(seconds[order])
+        decay[1:] = np.where(
+            same, np.exp(-steps / correlation_time.total_seconds()), 0.0
+        )
+        innovation = np.sqrt(1 - decay**2)
+        ordered = np.empty((count, realizations))
+        ordered[0] = noise[order[0]]
+        for i in range(1, count):
+            ordered[i] = decay[i] * ordered[i - 1] + innovation[i] * noise[order[i]]
+        latent = np.empty_like(ordered)
+        latent[order] = ordered
+    # each succeeds where its latent weather is below the quantile of its chance
+    with np.errstate(divide="ignore"):
+        thresholds = ndtri(chances)
+    succeeded = latent < thresholds[:, None]
+    if realizations == 1:
+        return observations.assign(**{name: succeeded[:, 0]})
+    return pd.concat(
+        [
+            observations.assign(**{name: succeeded[:, r], "realization": r})
+            for r in range(realizations)
+        ],
+        ignore_index=True,
+    )

@@ -368,6 +368,86 @@ def _get_waits(
     )
 
 
+_NEGLIGIBLE = 1e-12
+"""float: The chance of an onset that none of the remaining observations
+answers (each succeeding independently) below which they are not followed
+further (see `_get_probable_waits`)."""
+
+
+def _get_probable_waits(
+    look: np.ndarray,
+    answer: np.ndarray,
+    probability: np.ndarray,
+    length: float,
+    breaks: np.ndarray,
+    rates: np.ndarray,
+    *,
+    at_end: bool = False,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Gets the waits of `_get_waits` for looks that each succeed with a
+    probability, independently of the others (such as that the sky is clear):
+    an onset is answered by the earliest answer of the successful looks at
+    or after it. For the onsets of each piece (see `_get_waits`), the looks
+    that follow are taken in order of their answers, and each answers with
+    the chance that it succeeds and that none of those with earlier answers
+    did, so that its waits fall uniformly within an interval, weighted by
+    that chance. Looks are followed until the chance that none has answered
+    is negligible; with `at_end`, that chance (if not negligible) is answered
+    at the end of the period.
+
+    Returns:
+        tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]: the low and high
+            ends of the interval of the waits of each piece of onsets and
+            look that answers it, and the density of its onsets (per second)
+            times the chance that the look answers them
+    """
+    inside = breaks[(breaks > 0) & (breaks < length)]
+    edges = np.unique(np.concatenate([[0.0, length], np.clip(look, 0, length), inside]))
+    low_onset, high_onset = edges[:-1], edges[1:]
+    following = np.searchsorted(look, high_onset, side="left")
+    rate = rates[np.searchsorted(breaks, low_onset, side="right") - 1]
+    # looks without answers (never delivered) answer nothing
+    chance = np.where(np.isfinite(answer), probability, 0.0)
+    # the looks that may answer, in order of their answers (and of time, for
+    # equal answers): in order of time, unless deliveries are out of order
+    possible = np.flatnonzero(chance > 0)
+    possible = possible[np.lexsort((possible, answer[possible]))]
+    in_order = bool(np.all(np.diff(possible) > 0))
+    lows, highs, weights = [], [], []
+    for piece in np.flatnonzero(rate > 0):
+        if in_order:
+            begin = int(np.searchsorted(possible, following[piece], side="left"))
+            candidates = possible[begin:]
+        else:
+            candidates = possible[possible >= following[piece]]
+        # the chance that each candidate is the first to answer, following
+        # more of them until the chance that none has answered is negligible
+        size = 64
+        while True:
+            missed = np.cumprod(1 - chance[candidates[:size]])
+            if size >= len(candidates) or missed[-1] <= _NEGLIGIBLE:
+                break
+            size *= 4
+        before = np.concatenate([[1.0], missed])[: len(missed)]
+        count = int(np.searchsorted(-before, -_NEGLIGIBLE, side="left"))
+        candidates = candidates[:count]
+        first = chance[candidates] * before[:count]
+        times = answer[candidates]
+        remaining = float(missed[count - 1]) if count > 0 else 1.0
+        if at_end and remaining > _NEGLIGIBLE:
+            times = np.append(times, length)
+            first = np.append(first, remaining)
+        lows.append(times - high_onset[piece])
+        highs.append(times - low_onset[piece])
+        weights.append(rate[piece] * first)
+    if not lows:
+        return np.empty(0), np.empty(0), np.empty(0)
+    low, high, weight = (np.concatenate(v) for v in (lows, highs, weights))
+    kept = weight > 0
+    return low[kept], high[kept], weight[kept]
+
+
 def _get_wait_statistics(
     low: np.ndarray,
     high: np.ndarray,
@@ -455,6 +535,7 @@ def compute_response_statistics(
     time_column: str | None = None,
     onset_density: pd.Series | None = None,
     answer_at_end: bool = False,
+    probability_column: str | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Computes statistics of the responses of each target's observations to
@@ -490,6 +571,20 @@ def compute_response_statistics(
     (also those of targets not observed): the convention of
     `select_captures`, whose captures minimize the mean response so counted.
 
+    Observations may succeed only by chance (`probability_column`), such as
+    an optical image whose place is clear of clouds (see
+    `sample_climatology` for chances from a climatology of clouds), each
+    independently of the others: an onset is then answered by the first
+    successful observation after it (or, with `delivered`, the earliest
+    delivery of those successful), and the statistics remain exact, over
+    the onsets and the chances. `responded` is then the chance that an onset
+    is answered, and the quantiles of the waits answer such questions as how
+    long it takes to have a 90% chance of a clear image (`response p90`, of
+    the onsets answered, or of all of them with `answer_at_end` and a period
+    whose end follows enough observations). Observations are followed until
+    the chance that none has answered an onset is negligible (1e-12), so
+    that `max_response` is the longest wait of a chance above that.
+
     Args:
         observations (pandas.DataFrame): The observations, with the
             `target_hash` and time (`time_column`) of each, and, with
@@ -519,6 +614,10 @@ def compute_response_statistics(
             observation answers (those after the last observation, or, with
             `delivered`, after the last delivered) at the end of the period,
             or `False` (default) to leave them unanswered.
+        probability_column (str | None): The column of the chance (from 0 to
+            1) that each observation succeeds, independently of the others
+            (such as that its place is clear of clouds), or `None` (default)
+            for observations that all succeed.
 
     Returns:
         geopandas.GeoDataFrame: a row per target, with `responded`,
@@ -531,7 +630,7 @@ def compute_response_statistics(
             `delivered` observations have no `downlinked` column, or the
             density of onsets is invalid (times without time zones or out
             of order, negative or infinite rates, or no onsets during the
-            period).
+            period), or the chances of the observations are not from 0 to 1.
     """
     names = [f"response p{100 * q:g}" for q in quantiles]
     if any(not 0 <= q <= 1 for q in quantiles):
@@ -555,9 +654,18 @@ def compute_response_statistics(
         answers = np.where(np.isnan(answers), np.inf, answers)
     else:
         answers = seconds
+    if probability_column is not None:
+        chances = np.asarray(observations[probability_column], dtype=float)
+        if not np.all((chances >= 0) & (chances <= 1)):
+            raise ValueError(
+                f"the chances of the observations ({probability_column}) must "
+                + "be from 0 to 1"
+            )
     # observations without times answer no onsets
     timed = ~np.isnan(seconds)
     seconds, answers = seconds[timed], answers[timed]
+    if probability_column is not None:
+        chances = chances[timed]
     codes, keys = pd.factorize(observations["target_hash"].to_numpy()[timed])
     order = np.lexsort((seconds, codes))
     bounds = np.searchsorted(codes[order], np.arange(len(keys) + 1))
@@ -565,9 +673,25 @@ def compute_response_statistics(
     statistics = []
     for k in range(len(keys)):
         rows = order[bounds[k] : bounds[k + 1]]
-        low, high, rate = _get_waits(
-            seconds[rows], answers[rows], length, breaks, rates, at_end=answer_at_end
-        )
+        if probability_column is None:
+            low, high, rate = _get_waits(
+                seconds[rows],
+                answers[rows],
+                length,
+                breaks,
+                rates,
+                at_end=answer_at_end,
+            )
+        else:
+            low, high, rate = _get_probable_waits(
+                seconds[rows],
+                answers[rows],
+                chances[rows],
+                length,
+                breaks,
+                rates,
+                at_end=answer_at_end,
+            )
         statistics.append(_get_wait_statistics(low, high, rate, quantiles, limit))
     index = pd.Index(keys).get_indexer(result["target_hash"].to_numpy())
     empty = _get_unobserved_statistics(

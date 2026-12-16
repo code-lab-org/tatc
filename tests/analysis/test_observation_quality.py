@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
 import numpy as np
+from scipy.stats import multivariate_normal, norm
 from shapely.geometry import Point
 
 from tatc.analysis import (
@@ -16,6 +17,7 @@ from tatc.analysis import (
     collect_observations,
     collect_occultations,
     compute_observation_quality,
+    simulate_clear_sky,
     simulate_observation_errors,
 )
 from tatc.schemas import (
@@ -292,3 +294,102 @@ class TestObservationErrors(unittest.TestCase):
         np.testing.assert_allclose(result.value_error_std, 0.3)
         with self.assertRaisesRegex(ValueError, "no column"):
             simulate_observation_errors(self.sampled, "other", 0.3)
+
+
+def _looks(hours, chance, places=(Point(0, 0),)):
+    """Observations of places, each at hours after a start, with a chance."""
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    rows = [(place, hour) for place in places for hour in hours]
+    return gpd.GeoDataFrame(
+        {
+            "target_hash": [str(place) for place, _ in rows],
+            "epoch": [start + timedelta(hours=float(hour)) for _, hour in rows],
+            "chance": chance,
+        },
+        geometry=[place for place, _ in rows],
+        crs="EPSG:4326",
+    )
+
+
+class TestClearSky(unittest.TestCase):
+    """
+    Tests simulating whether observations are clear of clouds.
+    """
+
+    def test_independent(self):
+        """
+        Tests that independent observations succeed with their chances.
+        """
+        looks = _looks(np.arange(20000), 0.3)
+        clear = simulate_clear_sky(looks, "chance", seed=1).clear.to_numpy()
+        self.assertAlmostEqual(clear.mean(), 0.3, delta=0.01)
+        both = np.mean(clear[1:] & clear[:-1])
+        self.assertAlmostEqual(both, 0.09, delta=0.01)
+
+    def test_persistent(self):
+        """
+        Tests that observations a day apart, with a correlation time of a
+        day, succeed together as the Gaussian copula of their correlation
+        `exp(-1)` gives, in each realization.
+        """
+        looks = _looks(np.arange(0, 24 * 4000, 24), 0.3)
+        simulated = simulate_clear_sky(
+            looks,
+            "chance",
+            correlation_time=timedelta(days=1),
+            realizations=3,
+            seed=2,
+        )
+        self.assertEqual(len(simulated), 3 * len(looks))
+        threshold = norm.ppf(0.3)
+        rho = np.exp(-1)
+        expected = multivariate_normal(cov=[[1, rho], [rho, 1]]).cdf(
+            [threshold, threshold]
+        )
+        for _, realization in simulated.groupby("realization"):
+            clear = realization.clear.to_numpy()
+            self.assertAlmostEqual(clear.mean(), 0.3, delta=0.03)
+            self.assertAlmostEqual(
+                np.mean(clear[1:] & clear[:-1]), expected, delta=0.02
+            )
+
+    def test_simultaneous_and_targets(self):
+        """
+        Tests that simultaneous observations of a target agree, that those of
+        other targets are independent, and that certain chances hold.
+        """
+        looks = _looks([0, 0, 5, 5], 0.5, places=[Point(0, 0), Point(1, 1)])
+        looks = looks.loc[np.tile(np.arange(len(looks)), 2000)].reset_index(drop=True)
+        looks["target_hash"] = [
+            f"{h}-{i // 8}" for i, h in enumerate(looks.target_hash)
+        ]
+        clear = (
+            simulate_clear_sky(
+                looks, "chance", correlation_time=timedelta(hours=1), seed=3
+            )
+            .clear.to_numpy()
+            .reshape(-1, 8)
+        )
+        np.testing.assert_array_equal(clear[:, 0], clear[:, 1])
+        # 5 h apart (a correlation of exp(-5)) and other targets, nearly independent
+        self.assertAlmostEqual(np.mean(clear[:, 0] & clear[:, 2]), 0.25, delta=0.04)
+        self.assertAlmostEqual(np.mean(clear[:, 0] & clear[:, 4]), 0.25, delta=0.04)
+        looks["chance"] = np.where(np.arange(len(looks)) % 2 == 0, 1.0, 0.0)
+        certain = simulate_clear_sky(looks, "chance", seed=4).clear.to_numpy()
+        np.testing.assert_array_equal(certain, np.arange(len(looks)) % 2 == 0)
+
+    def test_reproducible_and_invalid(self):
+        """
+        Tests that a seed reproduces the successes, and that invalid chances,
+        correlation times, and realizations are rejected.
+        """
+        looks = _looks(np.arange(50), 0.5)
+        first = simulate_clear_sky(looks, "chance", seed=5, name="sunny")
+        second = simulate_clear_sky(looks, "chance", seed=5, name="sunny")
+        np.testing.assert_array_equal(first.sunny, second.sunny)
+        with self.assertRaises(ValueError):
+            simulate_clear_sky(looks.assign(chance=1.5), "chance")
+        with self.assertRaises(ValueError):
+            simulate_clear_sky(looks, "chance", correlation_time=timedelta(0))
+        with self.assertRaises(ValueError):
+            simulate_clear_sky(looks, "chance", realizations=0)

@@ -3,6 +3,10 @@
 ## Unreleased
 
 Added:
+ - Observations that succeed by chance in `compute_response_statistics`: `probability_column` gives each observation's chance of success (such as that its place is clear of clouds), independent of the others, and the statistics of the waits for the first successful observation (or delivery) remain exact, so that a quantile of the waits is the time needed for that chance of a clear image.
+ - `build_climatology` (`tatc.preprocess`): climatologies of a field over time (such as the cloud fraction of a satellite record or a reanalysis) by month and optionally by local solar time of day: the means, counts, and fractions of values at most thresholds of each cell.
+ - `sample_climatology`: samples a climatology at the month and local solar time of each observation (linearly or nearest around the day), at its point, footprint, or region as `sample_field` does, such as the chance that its sky is cloudy.
+ - `simulate_clear_sky`: draws whether each observation succeeds (such as clear of clouds) from its chance, with the persistence of weather as a latent Gaussian process of each target whose correlation decays with a correlation time, in one or more realizations.
  - `estimate_onset_density`: a density of onsets from the times of past events (such as the fires of past years), a Gaussian kernel density integrated exactly over each step, folded over a period of repetition (such as a year) with the kernel wrapped around it, Scott's rule (with the circular spread over a period) by default, or the counts of events without smoothing, optionally mixed with a uniform density.
  - `answer_at_end` in `compute_response_statistics`: onsets after a target's last observation (and those of targets without observations) are answered at the end of the period, as `select_captures` counts them.
  - `with_swath_width` (`tatc.preprocess`): sizes an instrument of each satellite or constellation for a swath at its mean altitude, so that a fleet built from element sets observes swaths of one width.

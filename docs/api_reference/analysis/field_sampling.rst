@@ -23,6 +23,18 @@ Sample Fields
 
 .. autofunction:: tatc.analysis.sample_profiles
 
+Sample Climatologies
+--------------------
+Climatologies (such as of cloud fraction by month and local solar time, see
+:func:`tatc.preprocess.build_climatology`) are sampled at the time of year and
+place of each observation, as the chance that its sky is cloudy.
+
+.. autofunction:: tatc.analysis.sample_climatology
+
 Observation Errors
 ------------------
 .. autofunction:: tatc.analysis.simulate_observation_errors
+
+Clear Skies
+-----------
+.. autofunction:: tatc.analysis.simulate_clear_sky

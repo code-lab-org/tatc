@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 from shapely.geometry import Point
 
-from tatc.analysis import compare_sampled_means, sample_field
+from tatc.analysis import compare_sampled_means, sample_climatology, sample_field
 from tatc.utils import hash_geometry
 
 xr = pytest.importorskip("xarray")
@@ -261,3 +261,89 @@ class TestGrids(unittest.TestCase):
         for result in results:
             np.testing.assert_allclose(result.true_mean, results[0].true_mean)
             self.assertTrue(np.isnan(result.true_mean[2]))
+
+
+def _climatology(hours=None):
+    """
+    A global climatology (1 degree) of 100 times the month plus the latitude
+    (degrees) over 100, and, with local solar times (hours), plus the hour.
+    """
+    lat = np.arange(-89.5, 90, 1.0)
+    lon = np.arange(-179.5, 180, 1.0)
+    months = np.arange(1, 13)
+    if hours is None:
+        values = months[:, None, None] * 100 + lat[None, :, None] / 100 + 0 * lon
+        dims = ("month", "lat", "lon")
+        coords = {"month": months, "lat": lat, "lon": lon}
+    else:
+        hours = np.asarray(hours, dtype=float)
+        values = (
+            months[:, None, None, None] * 100
+            + hours[None, :, None, None]
+            + lat[None, None, :, None] / 100
+            + 0 * lon
+        )
+        dims = ("month", "local_hour", "lat", "lon")
+        coords = {"month": months, "local_hour": hours, "lat": lat, "lon": lon}
+    return xr.DataArray(values, dims=dims, coords=coords, name="cloud")
+
+
+class TestSampleClimatology(unittest.TestCase):
+    """
+    Tests sampling climatologies by month and local solar time.
+    """
+
+    def test_months(self):
+        """
+        Tests that each observation takes the month of its time.
+        """
+        observations = _observations([(10.2, 20.3), (-50.1, -40.2)], [0, 24 * 200])
+        sampled = sample_climatology(observations, _climatology())
+        np.testing.assert_allclose(sampled.cloud, [100 + 0.205, 700 - 0.405])
+        linear = sample_climatology(observations, _climatology(), method="linear")
+        np.testing.assert_allclose(linear.cloud, [100 + 0.203, 700 - 0.402])
+
+    def test_local_hours(self):
+        """
+        Tests linear and nearest local solar times of day, around midnight.
+        """
+        # local solar times 0.2 + 6 = 6.2 h, and 23 + 3 = 2 h (the next day)
+        observations = _observations([(90.0, 0.5), (45.0, 0.5)], [0.2, 23])
+        climatology = _climatology([1.5, 7.5, 13.5, 19.5])
+        linear = sample_climatology(observations, climatology, name="value")
+        # 6.2 h lies between 1.5 h and 7.5 h, and 2 h between 1.5 h and 7.5 h
+        np.testing.assert_allclose(
+            linear.value,
+            [100 + 1.5 + 6 * (4.7 / 6) + 0.005, 100 + 1.5 + 0.5 + 0.005],
+        )
+        nearest = sample_climatology(
+            observations, climatology, local_time_method="nearest"
+        )
+        np.testing.assert_allclose(nearest.cloud, [107.505, 101.505])
+        # just after midnight, between 19.5 h and 1.5 h
+        midnight = sample_climatology(_observations([(0.0, 0.5)], [0.5]), climatology)
+        np.testing.assert_allclose(midnight.cloud, 100 + 19.5 - 18 * (5 / 6) + 0.005)
+
+    def test_empty(self):
+        """
+        Tests that no observations sample nothing.
+        """
+        observations = _observations([(0.0, 0.5)], [0]).iloc[:0]
+        sampled = sample_climatology(observations, _climatology([12.0]))
+        self.assertEqual(len(sampled), 0)
+        self.assertIn("cloud", sampled.columns)
+
+    def test_invalid(self):
+        """
+        Tests that climatologies without months 1 to 12 or with local solar
+        times out of order are rejected.
+        """
+        observations = _observations([(0.0, 0.5)], [0])
+        with self.assertRaises(ValueError):
+            sample_climatology(observations, _climatology().isel(month=slice(0, 6)))
+        with self.assertRaises(ValueError):
+            sample_climatology(observations, _climatology().rename(month="m"))
+        with self.assertRaises(ValueError):
+            sample_climatology(observations, _climatology([13.0, 1.0]))
+        with self.assertRaises(ValueError):
+            sample_climatology(observations, _climatology(), local_time_method="cubic")
