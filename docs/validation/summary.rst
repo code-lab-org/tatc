@@ -511,6 +511,29 @@ Trade Studies
        than Random for median latencies of 8 to 30 h (Fig. 13: 1.8 to 2.2); Random's medians follow a Poisson process (16.6 h), 6 to 29% above
        Fig. 11's; the exact statistics fall within the spread of the paper's 1000 sampled onsets (about ±6%)
        (:doc:`trade_studies/ValidateCaptureLatencyNanosatellites`)
+   * - Passes of Sentinel-2 (`collect_observations`, `GeneralPerturbationsOrbit.from_tle` with `repeat_cycle`)
+     - McGrath et al. (2023): Sentinel-2A and 2B over four sites, 2018 to 2022 (Tables 2 to 4), and the archive's
+       Level 2A acquisitions (Microsoft Planetary Computer)
+     - Passes predicted from element sets of 2026 include all 2,126 acquisitions of the sites, of which the archive
+       holds 96 to 99% of the passes, with no drift over the five years; 146 and 73 passes a year match Table 3
+       (151 and 73) within 4%; the paper's analytical images a year (reproduced within 3%) overstate Madrid's passes
+       by 36%, as a site sees a fixed set of relative orbits
+       (:doc:`trade_studies/ValidateCloudFreeRevisitSentinel2`)
+   * - Chances of a clear site (`build_climatology`, `sample_climatology`, `sample_field`)
+     - McGrath et al. (2023): the archive's scene classification of each acquisition (1 km square), with MODIS
+       Terra and Aqua and ERA5 cloud fraction
+     - Climatologies' mean chances within 0.06 of the archive's clear shares (ERA5 within 0.01) at three sites and
+       0.09 low at Bobo-Dioulasso; ERA5 at the pass lowers Brier scores by 23 to 42% at three sites; tiles under X%
+       cloud within 4 points of Table 4 at Madrid and Bobo-Dioulasso, while ERA5's cell shares under X% are 10 to
+       40% low
+       (:doc:`trade_studies/ValidateCloudFreeRevisitSentinel2`)
+   * - Time to a clear image (`compute_response_statistics` with `probability_column`, `simulate_clear_sky`)
+     - McGrath et al. (2023): days needed for a 60 to 90% chance of a cloud-free image (Table 2) and mean days
+       between images under X% cloud (Tables 5 to 8)
+     - Exact days for a 90% chance with ERA5's climatology within 15% of the archive's (22.8, 19.5, 26.1, 24.1 vs.
+       19.9, 22.6, 30.1, 22.8 days), against Table 2's 15 to 60% short (17, 9, 17, 14); persistent weather (0.9 to
+       1.7 day correlation) adds up to 3.1 days; mean days between clear acquisitions within 4% at three sites
+       (:doc:`trade_studies/ValidateCloudFreeRevisitSentinel2`)
 
 Modeling Guidance
 =================
@@ -654,6 +677,20 @@ numerical error in TAT-C:
   others': Planet's Flock 1C, 4 to 7 h from the other Doves in local time,
   fills the gap between the modes of their intervals between visits and moves
   their medians by 3 to 5 h. Model the operating satellites.
+* **Clouds at a point and over an area.** A mean cloud fraction is the chance
+  that a point (such as a site's 1 km square) is cloudy: sample a
+  climatology's mean (`sample_climatology`) at the month and local time of
+  each pass. The chance that an area (such as a 110 km tile) is nearly clear
+  is far smaller; the share of times a reanalysis's cell is nearly clear
+  (`at_most` of `build_climatology`) underestimates it by 10 to 40%.
+* **Time to a clear image.** Take the quantiles of the waits with each pass's
+  chance (`compute_response_statistics` with `probability_column`) rather than
+  ln(1 - p) / ln f images at an analytical rate, which with an annual
+  cloud fraction and a longitude-averaged count of images needed 15 to 60%
+  fewer days than Sentinel-2's archive. Add persistent weather
+  (`simulate_clear_sky`, correlation times of 1 to 2 days) where clear images
+  in a row matter: the longest waits grow by up to 12%. A single year of
+  archive varies by tens of percent about the five-year value.
 
 Not Modeled
 ===========
