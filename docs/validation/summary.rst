@@ -490,6 +490,19 @@ Trade Studies
        are not identified for VHR-2 (0.93) or SAR-1 (1.37), which other inputs fit as well, and VHR-1's (3.64, 3.9
        times VHR-2's) fits its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
+   * - Latency through inter-satellite links and the cost of ground networks (`collect_crosslinks`,
+       `compute_latencies` with `crosslinks` and `processing_time`, `price_ground_services`)
+     - Kling, Moser, Hiebl, and Ziegler (2023): Walker constellations at 600 and 700 km, 11 ground stations, six areas
+       of interest, and every network's latency (PM2AOS) and OPEX (Figs. 7 to 13, Table 4)
+     - Mean latencies of Fig. 7's networks 74.1, 53.0, and 20.7 vs. ~77, ~53, and 20 min (waiting for the next
+       acquisition of signal; 13.4 for the last if downlinked during a contact), OPEX within 1.5 M EUR except one network
+       (12.2 vs. 9); fronts of the 90th percentile from 40.2 (contacts of 8 min or more; paper: above 40) and 30.6 (all
+       contacts) to 313 min (~320); lower OPEX at 600 km and higher with five planes at the same latency, but a gap at
+       600 km between 40 and 60 min, not 20 and 40; 60 min of processing 136.8 min onboard vs. 100.2 on the ground (~140,
+       ~100); with ISLs (downlinked once in view, as the paper's algorithm stops) least 20.3 min (~20), 19.3 with five
+       planes, 8.0 with shorter link times (~10), 25.0 within planes only, fronts ending at 67 min (~50); Table 4's
+       points within 2 min of latency, the star at 6.7 vs. 5 M EUR and the triangle's network not found
+       (:doc:`trade_studies/ValidateLatencyCrosslinks`)
 
 Modeling Guidance
 =================
@@ -620,6 +633,12 @@ numerical error in TAT-C:
   published optical design use more power than its 400 W payload, so size
   their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
   arrays' drag) rather than a power fraction of the payload's alone.
+* **Downlink during a contact.** Whether data observed while its satellite
+  is in contact is downlinked at once (`during_contact="immediate"`) or waits
+  for the next contact (`"next"`) changes a network's mean latency by a third
+  (13.4 against 20.7 minutes for Kling et al.'s three polar and southern
+  stations), and the advantage of inter-satellite links by 6 minutes. State
+  the rule, and use the same one with and without crosslinks.
 
 Not Modeled
 ===========
@@ -634,6 +653,9 @@ Not Modeled
   schedules (only `schedule_tasks` times slews, by an agility, between the
   images it plans).
 * Acquisition plans, downlink processing time, and data gaps.
+* The Sun's interference with optical crosslinks: `collect_crosslinks` takes
+  lines of sight regardless of the Sun's direction (Kling et al. find its
+  interference negligible).
 * Reconfiguration of satellites between shells and launches shared by planes,
   which `ValidateStagedDeploymentMLSD` writes in the notebook. The failures and
   capability phases of a mission are not summarized over the scenarios of an
@@ -701,4 +723,7 @@ or added before the results above, including:
   of arrays along the flow and the fixed mass of power systems, which it
   found eq. (4) and a payload's fraction of the dry mass to miss, and arrays
   sized at the worst beta angle of their orientation over the life rather
-  than at a beta angle of 0.
+  than at a beta angle of 0;
+* crosslinks between satellites, the routing of data through them to the
+  earliest downlink, and the time to process data onboard before it is sent,
+  which `ValidateLatencyCrosslinks` needed.

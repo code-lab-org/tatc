@@ -5,6 +5,7 @@
 Added:
  - Crosslinks: `collect_crosslinks` collects the lines of sight between satellites (each pair once) above a grazing altitude and within a range, within orbit planes, between them, or both.
  - Routing of data through crosslinks in `compute_latencies`: with `crosslinks`, data is stored and forwarded through other satellites, each crosslink taking `crosslink_time` and each satellite that receives the data `buffer_time`, to the earliest downlink of any satellite it reaches (`downlink_satellite`, with the crosslinks that carried it in `hops`); `processing_time` delays when the data of an observation is ready to send, as with onboard processing.
+ - Validation notebook `ValidateLatencyCrosslinks`: the trade of the latency of Earth observation data (from the start of a measurement to the next acquisition of signal) against the operating cost of ground station networks of Kling et al. (2023), for every network of 11 stations, with contacts of any length or of at least eight minutes, two altitudes and numbers of planes, onboard or ground processing, and inter-satellite links within planes, between them, or both. It identifies how the paper times a downlink without links (at the next acquisition of signal) and with them (as soon as a satellite holding the data is in view), with which it reproduces the paper's fronts and marked networks, but not its gap in latency at 600 km.
 
 ## 3.10.0
 
