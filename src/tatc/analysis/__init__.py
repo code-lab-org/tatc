@@ -102,7 +102,12 @@ from .space_sampling import collect_space_observations
 from .communications.commanding import compute_command_times
 from .communications.contact_scheduling import schedule_contacts
 from .response import compute_event_responses, compute_response_statistics
-from .tasking import TaskingPlan, collect_imaging_opportunities, schedule_tasks
+from .tasking import (
+    TaskingPlan,
+    collect_imaging_opportunities,
+    compute_tasking_metrics,
+    schedule_tasks,
+)
 from .sufficiency import (
     compare_sampled_means,
     compute_local_time_coverage,
@@ -189,6 +194,7 @@ __all__ = [
     "compute_response_statistics",
     "collect_imaging_opportunities",
     "schedule_tasks",
+    "compute_tasking_metrics",
     "TaskingPlan",
     "compute_sample_sizes",
     "compute_surface_track",

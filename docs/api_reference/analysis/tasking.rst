@@ -14,7 +14,15 @@ Schedules
 ---------
 .. autofunction:: tatc.analysis.schedule_tasks
 
+.. autodata:: tatc.analysis.tasking.ORDERS
+
 .. autoclass:: tatc.analysis.TaskingPlan
    :members: observations, unscheduled, attitudes, satellites
+
+Metrics
+-------
+.. autofunction:: tatc.analysis.compute_tasking_metrics
+
+.. autodata:: tatc.analysis.tasking.TASKING_METRICS
 
 (See :class:`tatc.schemas.Agility` for the agility of satellites.)
