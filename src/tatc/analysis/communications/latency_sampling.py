@@ -221,6 +221,7 @@ def compute_latencies(
     during_contact: Literal["next", "end", "immediate"] = "end",
     *,
     keep: bool | Sequence[str] = False,
+    processing: timedelta = timedelta(0),
 ) -> gpd.GeoDataFrame:
     """
     Collect latencies between an observation and the first downlink opportunity.
@@ -235,6 +236,12 @@ def compute_latencies(
     observed (real-time downlink), at the later of the observation epoch and
     the start of the downlink in progress. Each observation is assigned the
     earliest of these downlink times.
+
+    The latency ends when the data reaches the ground (as when a satellite's
+    raw data is received), unless a `processing` time is given, which is
+    added to every latency for the data to be available as a product (such
+    as the few minutes in which NOAA's JPSS satellites' raw data become
+    calibrated records and their BUFR messages).
 
     The observations are those of each satellite (not aggregated, see
     `aggregate_observations`, whose periods may merge several satellites'):
@@ -257,6 +264,9 @@ def compute_latencies(
             as the `start` and `end` of observations of regions, or columns
             of a study's own); the observations' time (`epoch`, or `time`)
             is the `observed` column.
+        processing (datetime.timedelta): The time after each downlink until
+            the data is available (such as to process it into a product),
+            added to every latency (`downlinked` is the downlink's time).
 
     Returns:
         geopandas.GeoDataFrame: The data frame of collected latency results, sorted by the 'observed'
@@ -275,13 +285,16 @@ def compute_latencies(
         - 'platform_az' (float64): Azimuth of the satellite at the time of observation.
         - 'ground_station' (object): Name or identifier of the ground station for downlink.
         - 'downlinked' (datetime64[ns, UTC]): Timestamp when the observation data was downlinked.
-        - 'latency' (timedelta64[ns]): Latency between observation and downlink.
+        - 'latency' (timedelta64[ns]): Latency between observation and
+          downlink, plus the processing time.
         - 'observed' (datetime64[ns, UTC]): Timestamp when the observation was made.
     """
     if during_contact not in ("next", "end", "immediate"):
         raise ValueError(
             f"during_contact must be 'next', 'end', or 'immediate', not {during_contact!r}"
         )
+    if pd.Timedelta(processing) < pd.Timedelta(0):
+        raise ValueError(f"the processing time must not be negative, not {processing}")
     if "revisit" in observations.columns:
         raise ValueError(
             "observations must be those of each satellite, not aggregated "
@@ -308,7 +321,7 @@ def compute_latencies(
     obs = obs.sort_values(by="end").reset_index(drop=True)
 
     # compute latency
-    obs["latency"] = obs["downlinked"] - obs["epoch"]
+    obs["latency"] = obs["downlinked"] - obs["epoch"] + pd.Timedelta(processing)
     obs = obs.rename(columns={"epoch": "observed"})
 
     # select relevant columns, of those the observations have (and the relay

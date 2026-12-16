@@ -290,7 +290,7 @@ class TestLatencyAnalysis(IssConstellationTestCase):
             "end": t_0 + pd.Timedelta(minutes=end),
         }
 
-    def _synthetic_latencies(self, during_contact, downlinks=None):
+    def _synthetic_latencies(self, during_contact, downlinks=None, **options):
         """
         Compute latencies (in minutes, by target_hash) of three synthetic
         observations: one before, one during, and one partly during a
@@ -314,6 +314,7 @@ class TestLatencyAnalysis(IssConstellationTestCase):
             observations,
             gpd.GeoDataFrame(downlinks, crs="EPSG:4326"),
             during_contact=during_contact,
+            **options,
         ).set_index("target_hash")
         return latencies.latency.dt.total_seconds() / 60, latencies.ground_station
 
@@ -567,6 +568,41 @@ class TestLatencyAnalysis(IssConstellationTestCase):
         none = collect_contact_gaps(contacts.iloc[:0], t_0, end, by=None)
         self.assertEqual(none.duration.iloc[0], pd.Timedelta(hours=2))
         self.assertTrue(collect_contact_gaps(contacts.iloc[:0], t_0, end).empty)
+
+    def test_compute_latencies_processing(self):
+        """
+        Test that a processing time is added to every latency (whatever the
+        downlink), that an observation without a downlink keeps an undefined
+        latency, and that a negative processing time raises a ValueError.
+        """
+        for during_contact in ["next", "end", "immediate"]:
+            latency, station = self._synthetic_latencies(during_contact)
+            processed, processed_station = self._synthetic_latencies(
+                during_contact, processing=timedelta(minutes=5)
+            )
+            self.assertTrue((processed - latency == 5).all())
+            self.assertEqual(list(processed_station), list(station))
+        observations = gpd.GeoDataFrame(
+            [
+                self._make_observation(0, 2, 3, 4),
+                self._make_observation(1, 200, 201, 202),
+            ],
+            crs="EPSG:4326",
+        )
+        downlinks = gpd.GeoDataFrame(
+            [self._make_downlink("S1", 10, 20)], crs="EPSG:4326"
+        )
+        latencies = compute_latencies(
+            observations, downlinks, processing=timedelta(minutes=5)
+        ).set_index("target_hash")
+        self.assertEqual(latencies.latency[0], pd.Timedelta(minutes=15 - 3 + 5))
+        # (the downlink's time, without the processing)
+        self.assertEqual(
+            latencies.downlinked[0], pd.Timestamp("2022-06-01T00:15", tz="UTC")
+        )
+        self.assertTrue(pd.isna(latencies.latency[1]))
+        with self.assertRaisesRegex(ValueError, "processing"):
+            compute_latencies(observations, downlinks, processing=timedelta(minutes=-1))
 
     def test_compute_latencies_during_contact_invalid(self):
         """

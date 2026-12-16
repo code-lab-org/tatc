@@ -6,6 +6,7 @@ Added:
  - Validation notebook `ValidateLatencyStagesJPSS`: TAT-C's latency against the chain of ATMS products of Suomi NPP, NOAA-20, and NOAA-21 (raw data records, sensor data records, BUFR messages, and NUCAPS soundings, with their archiving), from NOAA's open data. It tests which contacts each satellite plays back its data in, the time within a contact at which its raw data reaches the ground, the `during_contact` options, the choice of contacts (every station, the stations used, or `schedule_contacts`), the processing time of each product, and ASPEN's latency of ATMS. Its inputs, which NOAA keeps for about 90 days, are stored with it.
  - Configurations of the catalog's NOAA ground stations for latency: `jpss_playback` (SvalSat and McMurdo, at which NOAA-20 and NOAA-21 play back their data) and `suomi_npp_playback` (FCDAS and SvalSat, one contact per orbit), from `ValidateLatencyStagesJPSS`. The `jpss` configuration's limitations note that every contact with its stations makes latency too short.
  - A ground station configuration may give a `turnaround`, the least time between the contacts a satellite uses (such as one contact per orbit), and `GroundNetwork.collect_contacts` collects a configuration's contacts as downlinks, scheduling them with `schedule_contacts` if it has a turnaround.
+ - `compute_latencies` takes a `processing` time, added to every latency for the data to be available as a product (the `downlinked` column remains the downlink's time).
 
 ## 3.10.0
 
