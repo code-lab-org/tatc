@@ -1,5 +1,12 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Added:
+ - GNSS reflectometry receivers: `ReflectometryReceiver` (a sounder that only a satellite carries), with receiving antennas fixed in its satellite's body (`ReceiverAntenna`, a beam of a peak gain and beamwidth about a boresight, or a gain tabulated by the body's directions, `GainPattern`), the most reflections it tracks at once, the least range-corrected gain and largest incidence angle of a reflection, and a roll of its body. `tatc.catalog.get_transmitters` builds the transmitters of its constellations.
+ - `collect_reflections`: the reflections that reflectometry receivers track at each time step, the specular points of the transmitters' signals on the WGS 84 ellipsoid of the greatest range-corrected gain (as CYGNSS's receivers rank them), with their incidence angles, ranges, antennas, directions in the receiver's body, gains, and range-corrected gains.
+ - `compute_reflection_point` (`tatc.utils`): the specular point on the WGS 84 ellipsoid (at an elevation) where a signal from a transmitter reflects toward a receiver, by Newton steps along and across the plane of incidence.
+
 ## 3.10.0
 
 Added seven validation notebooks of published studies (spacecraft sizing in very low Earth orbit, radio occultation profile counts and architectures, a federated Earth-observation and broadband system, commercial ground station selection, staged deployment of mega-constellations, and broadband constellation throughput), and the capabilities they use: the power, solar arrays, batteries, and propulsion hardware of sized spacecraft; ground station selection, contact schedules, and service prices; broadband throughput with interference and DVB-S2X modes; recording yields of occultation receivers; and uncertain processes, staged deployment paths, cash flows, ground segment costs, and games of collaborative systems in trade studies. scipy is now required, naive datetimes are rejected everywhere, importing `tatc` is lazy and no longer imports numba, and the modules of missions move to `tatc.tradespace.missions`.

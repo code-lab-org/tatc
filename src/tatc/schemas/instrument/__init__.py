@@ -22,6 +22,7 @@ from .sounder import (
     ScanDirection,
     ScanStart,
 )
+from .reflectometry import GainPattern, ReceiverAntenna, ReflectometryReceiver
 
 _BASE_FIELDS = set(Instrument.model_fields)
 _POINTED_FIELDS = set(PointedInstrument.model_fields) - _BASE_FIELDS
@@ -32,6 +33,9 @@ _IN_SITU_FIELDS = set(InSituInstrument.model_fields) - _BASE_FIELDS
 _LIMB_FIELDS = set(LimbSounder.model_fields) - set(OccultationReceiver.model_fields)
 _OCCULTATION_FIELDS = set(OccultationReceiver.model_fields) - set(
     LimbSounder.model_fields
+)
+_REFLECTOMETRY_FIELDS = (
+    set(ReflectometryReceiver.model_fields) - _BASE_FIELDS - {"constellations"}
 )
 
 
@@ -54,6 +58,8 @@ def _get_instrument_type(value: Any) -> str | None:
         return "in_situ"
     if _LIMB_FIELDS.intersection(value):
         return "limb"
+    if _REFLECTOMETRY_FIELDS.intersection(value):
+        return "reflectometry"
     if _OCCULTATION_FIELDS.intersection(value):
         return "occultation"
     if _CONICAL_FIELDS.intersection(value):
@@ -69,7 +75,8 @@ AllInstruments = Annotated[
     | Annotated[ConicalInstrument, Tag("conical")]
     | Annotated[InSituInstrument, Tag("in_situ")]
     | Annotated[LimbSounder, Tag("limb")]
-    | Annotated[OccultationReceiver, Tag("occultation")],
+    | Annotated[OccultationReceiver, Tag("occultation")]
+    | Annotated[ReflectometryReceiver, Tag("reflectometry")],
     Discriminator(_get_instrument_type),
 ]
 """Instruments, identified by their `type` or, if omitted, by their fields."""
@@ -87,8 +94,8 @@ def _check_platform_instruments(
     a satellite (an aircraft or a surface platform), raising a `ValueError`
     otherwise: without roll or pitch angle profiles (which vary with an
     orbit's argument of latitude) or an inertial velocity frame (aligned with
-    an orbit plane), not a sounder (a `LimbSounder` or `OccultationReceiver`,
-    which only a satellite carries), unless `allow_conical`, not a
+    an orbit plane), not a sounder (a `LimbSounder`, `OccultationReceiver`, or
+    `ReflectometryReceiver`, which only a satellite carries), unless `allow_conical`, not a
     `ConicalInstrument`, and, unless `allow_in_situ`, not an `InSituInstrument`.
 
     Args:
@@ -101,7 +108,9 @@ def _check_platform_instruments(
         allow_in_situ (bool): `True` to accept an `InSituInstrument`.
     """
     for instrument in instruments:
-        if isinstance(instrument, (LimbSounder, OccultationReceiver)):
+        if isinstance(
+            instrument, (LimbSounder, OccultationReceiver, ReflectometryReceiver)
+        ):
             raise ValueError(
                 f"instrument {instrument.name!r}: a {type(instrument).__name__} is "
                 f"only supported on a satellite, not on {platform}"
@@ -137,13 +146,16 @@ def _check_platform_instruments(
 __all__ = [
     "AllInstruments",
     "ConicalInstrument",
+    "GainPattern",
     "InSituInstrument",
     "Instrument",
     "LimbSounder",
     "OccultationReceiver",
     "PixelShape",
     "PointedInstrument",
+    "ReceiverAntenna",
     "RecordingYield",
+    "ReflectometryReceiver",
     "ScanDirection",
     "ScanStart",
 ]

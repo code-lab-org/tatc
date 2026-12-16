@@ -18,7 +18,12 @@ from typing import Any
 
 import yaml
 
-from ..schemas import AttitudeSchedule, OccultationReceiver, Satellite
+from ..schemas import (
+    AttitudeSchedule,
+    OccultationReceiver,
+    ReflectometryReceiver,
+    Satellite,
+)
 from ..schemas.orbit import AllOrbits
 from ..schemas.space.base import AllAttitudes
 from .schemas import InstrumentEntry, InstrumentPayload
@@ -330,15 +335,19 @@ def get_system(system_id: str) -> SystemEntry:
 
 
 def get_transmitters(
-    receiver: OccultationReceiver | Satellite | str | Sequence[str],
+    receiver: (
+        OccultationReceiver | ReflectometryReceiver | Satellite | str | Sequence[str]
+    ),
     epoch: datetime | None = None,
     *,
     element_sets: Mapping[int, Sequence[str]] | None = None,
 ) -> list[Satellite]:
     """
-    Builds the transmitters of radio occultation receivers: the satellites of
-    the catalog's navigation systems of the constellations they track (see
-    `tatc.schemas.OccultationReceiver.constellations`), with idealized orbits
+    Builds the transmitters of radio occultation or GNSS reflectometry
+    receivers: the satellites of the catalog's navigation systems of the
+    constellations they track (see
+    `tatc.schemas.OccultationReceiver.constellations` and
+    `tatc.schemas.ReflectometryReceiver.constellations`), with idealized orbits
     (see `tatc.catalog.SatelliteSystem.build`): their planes, with each
     satellite's node and phase relative to the others, at an epoch (such as
     the start of an analysis). With `element_sets` (such as those of
@@ -349,8 +358,8 @@ def get_transmitters(
     each (as a receiver's `recording_yield` by constellation needs).
 
     Args:
-        receiver (OccultationReceiver | Satellite | str | Sequence[str]): The
-            receiver, a satellite (whose receivers' constellations are
+        receiver (OccultationReceiver | ReflectometryReceiver | Satellite | str | Sequence[str]):
+            The receiver, a satellite (whose receivers' constellations are
             tracked), or the identifiers of the constellations (such as
             `"gps"` or `["gps", "galileo"]`).
         epoch (datetime.datetime | None): The epoch of the idealized orbits,
@@ -373,13 +382,13 @@ def get_transmitters(
         raise ValueError("give an epoch or element sets (not both)")
     if isinstance(receiver, str):
         constellations = [receiver]
-    elif isinstance(receiver, OccultationReceiver):
+    elif isinstance(receiver, (OccultationReceiver, ReflectometryReceiver)):
         constellations = list(receiver.constellations)
     elif isinstance(receiver, Satellite):
         constellations = [
             constellation
             for instrument in receiver.instruments
-            if isinstance(instrument, OccultationReceiver)
+            if isinstance(instrument, (OccultationReceiver, ReflectometryReceiver))
             for constellation in instrument.constellations
         ]
     else:

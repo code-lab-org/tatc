@@ -65,9 +65,10 @@ _UNUSED_FIELDS = (
 
 class _Sounder(Instrument):
     """
-    Base class of instruments that profile the atmosphere through the limb, whose
-    observations are collected with their own analyses rather than as views of
-    targets. Only a satellite carries one, and its view is measured from the
+    Base class of instruments whose observations are collected with their own
+    analyses rather than as views of targets: those that profile the atmosphere
+    through the limb, and receivers of reflections (see
+    `tatc.schemas.ReflectometryReceiver`). Only a satellite carries one, and its view is measured from the
     satellite's inertial velocity, without the attitude of its body.
     """
 

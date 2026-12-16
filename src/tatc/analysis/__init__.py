@@ -95,6 +95,7 @@ from .region_sampling import (
     collect_region_observations,
     compute_region_access_periods,
 )
+from .reflectometry import collect_reflections
 from .ro_sampling import collect_occultations, collect_ro_observations
 from .sample_sizes import compute_sample_sizes
 from .sounding_targets import collect_sounding_observations
@@ -165,6 +166,7 @@ __all__ = [
     "collect_platform_observations",
     "collect_platform_track",
     "collect_radar_track",
+    "collect_reflections",
     "collect_region_observations",
     "collect_relay_contacts",
     "collect_occultations",

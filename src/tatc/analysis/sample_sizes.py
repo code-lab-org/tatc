@@ -23,6 +23,7 @@ from ..schemas import (
     LimbSounder,
     OccultationReceiver,
     PointedInstrument,
+    ReflectometryReceiver,
 )
 from ..utils.projection import VelocityFrame, compute_view_angles
 from ._tracks import _get_viewing_geometry
@@ -229,7 +230,9 @@ def compute_sample_sizes(
             track, target
         )["platform_range"]
         sized = _get_sized_instrument(platform, name, instrument)
-        if sized is None or isinstance(sized, (LimbSounder, OccultationReceiver)):
+        if sized is None or isinstance(
+            sized, (LimbSounder, OccultationReceiver, ReflectometryReceiver)
+        ):
             # without instruments, or of sounders, which view no targets
             continue
         velocity_frame = (

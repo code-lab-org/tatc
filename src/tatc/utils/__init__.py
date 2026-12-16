@@ -26,6 +26,7 @@ from .atmosphere import (
 from .element_sets import read_element_sets
 from .ellipsoid import (
     compute_ellipsoid_intersection,
+    compute_reflection_point,
     compute_tangent_point,
     geodetic_to_rectangular,
     rectangular_to_geodetic,
@@ -247,6 +248,7 @@ __all__ = [
     "true_anomaly_to_mean_anomaly",
     "zero_pad",
     "compute_ellipsoid_intersection",
+    "compute_reflection_point",
     "compute_tangent_point",
     "geodetic_to_rectangular",
     "rectangular_to_geodetic",

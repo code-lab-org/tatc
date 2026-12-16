@@ -13,7 +13,9 @@ from skyfield.framelib import itrs
 
 from tatc._core.ellipsoid import (
     compute_ellipsoid_intersection,
+    compute_reflection_point,
     compute_tangent_point,
+    get_surface_normal,
     ellipsoidal_tangent_point,
     geodetic_to_rectangular,
     itrs_rotation,
@@ -223,6 +225,107 @@ class TestComputeTangentPoint(unittest.TestCase):
         )
         residual = (tp - position) - np.einsum("ij,ij->j", tp - position, d) * d
         np.testing.assert_allclose(np.linalg.norm(residual, axis=0), 0, atol=1e-6)
+
+
+class TestComputeReflectionPoint(unittest.TestCase):
+    """
+    Unit tests for `compute_reflection_point`.
+    """
+
+    @staticmethod
+    def _pairs(count, seed=2):
+        """
+        Receivers at 500 km and transmitters at 20,200 km above random points,
+        with the transmitters up to 60 degrees away (in view of a common
+        surface point).
+        """
+        rng = np.random.default_rng(seed)
+        longitude = rng.uniform(-180, 180, count)
+        latitude = rng.uniform(-80, 80, count)
+        receiver = geodetic_to_rectangular(longitude, latitude, 500e3)
+        axis = np.cross(receiver, rng.normal(size=(3, count)), axis=0)
+        axis /= np.linalg.norm(axis, axis=0)
+        angle = np.radians(rng.uniform(0, 60, count))
+        up = receiver / np.linalg.norm(receiver, axis=0)
+        direction = up * np.cos(angle) + np.cross(axis, up, axis=0) * np.sin(angle)
+        return receiver, direction * 26.56e6
+
+    def test_equal_angles_in_the_plane(self):
+        """
+        Test that the directions to the receiver and the transmitter make
+        equal angles with the normal, in its plane, at the surface's
+        elevation, and that the total path is least there.
+        """
+        receiver, transmitter = self._pairs(400)
+        for elevation in (0.0, 1500.0):
+            point = compute_reflection_point(receiver, transmitter, elevation)
+            longitude, latitude, altitude = rectangular_to_geodetic(point)
+            np.testing.assert_allclose(altitude, elevation, atol=1e-6)
+            normal = get_surface_normal(longitude, latitude)
+            to_receiver = receiver - point
+            to_transmitter = transmitter - point
+            to_receiver /= np.linalg.norm(to_receiver, axis=0)
+            to_transmitter /= np.linalg.norm(to_transmitter, axis=0)
+            visible = np.einsum("ij,ij->j", to_transmitter, normal) > 0
+            self.assertGreater(visible.mean(), 0.5)
+            np.testing.assert_allclose(
+                np.einsum("ij,ij->j", to_receiver, normal)[visible],
+                np.einsum("ij,ij->j", to_transmitter, normal)[visible],
+                atol=1e-9,
+            )
+            coplanar = np.einsum(
+                "ij,ij->j", normal, np.cross(to_receiver, to_transmitter, axis=0)
+            )
+            np.testing.assert_allclose(coplanar[visible], 0, atol=1e-9)
+
+            def path(lon, lat):
+                surface = geodetic_to_rectangular(lon, lat, elevation)
+                return np.linalg.norm(receiver - surface, axis=0) + np.linalg.norm(
+                    transmitter - surface, axis=0
+                )
+
+            least = path(longitude, latitude)
+            for d_lon, d_lat in ((1e-3, 0), (-1e-3, 0), (0, 1e-3), (0, -1e-3)):
+                self.assertTrue(
+                    np.all(
+                        path(longitude + d_lon, latitude + d_lat)[visible]
+                        > least[visible]
+                    )
+                )
+
+    def test_nadir_and_grazing(self):
+        """
+        Test that a transmitter above the receiver reflects below it, and
+        that grazing reflections (incidence near 80 degrees) converge.
+        """
+        receiver = geodetic_to_rectangular([30.0], [45.0], 500e3)
+        transmitter = geodetic_to_rectangular([30.0], [45.0], 20200e3)
+        point = compute_reflection_point(receiver, transmitter)
+        longitude, latitude, _ = rectangular_to_geodetic(point)
+        np.testing.assert_allclose([longitude[0], latitude[0]], [30, 45], atol=1e-7)
+        receiver = geodetic_to_rectangular([0.0], [0.0], 500e3)
+        for angle in (40.0, 55.0, 62.0):
+            transmitter = 26.56e6 * np.array(
+                [[np.cos(np.radians(angle))], [np.sin(np.radians(angle))], [0.0]]
+            )
+            point = compute_reflection_point(receiver, transmitter)
+            longitude, latitude, _ = rectangular_to_geodetic(point)
+            normal = get_surface_normal(longitude, latitude)
+            incidence = np.degrees(
+                np.arccos(
+                    np.einsum("ij,ij->j", receiver - point, normal)
+                    / np.linalg.norm(receiver - point, axis=0)
+                )
+            )
+            exit_angle = np.degrees(
+                np.arccos(
+                    np.einsum("ij,ij->j", transmitter - point, normal)
+                    / np.linalg.norm(transmitter - point, axis=0)
+                )
+            )
+            np.testing.assert_allclose(incidence, exit_angle, atol=1e-6)
+            self.assertGreater(longitude[0], 0)
+            self.assertLess(longitude[0], angle)
 
 
 if __name__ == "__main__":

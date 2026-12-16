@@ -175,6 +175,8 @@ Utility Functions
 
 .. autofunction:: tatc.utils.compute_tangent_point
 
+.. autofunction:: tatc.utils.compute_reflection_point
+
 .. autofunction:: tatc.utils.compute_radar_beam_height
 
 .. autofunction:: tatc.utils.compute_radar_ground_range
