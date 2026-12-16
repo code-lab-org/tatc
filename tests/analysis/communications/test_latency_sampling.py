@@ -637,6 +637,13 @@ class TestLatencyAnalysis(IssConstellationTestCase):
         latencies = compute_latencies(
             both, contacts, {"A": "next", "B": "immediate", "C": "end"}
         ).set_index("target_hash")
+        # (or by a function of the satellites' names)
+        pd.testing.assert_frame_equal(
+            compute_latencies(
+                both, contacts, lambda name: "next" if name == "A" else "immediate"
+            ).set_index("target_hash"),
+            latencies,
+        )
         minutes = latencies.latency.dt.total_seconds() / 60
         for satellite, option, offset in [("A", "next", 0), ("B", "immediate", 3)]:
             latency, station = self._synthetic_latencies(option)
@@ -661,6 +668,10 @@ class TestLatencyAnalysis(IssConstellationTestCase):
             compute_latencies(both, contacts, {"A": "next"})
         with self.assertRaisesRegex(ValueError, "of 'B'"):
             compute_latencies(both, contacts, {"A": "next", "B": "later"})
+        with self.assertRaisesRegex(ValueError, "of 'B'"):
+            compute_latencies(
+                both, contacts, lambda name: "next" if name == "A" else "later"
+            )
 
     def test_compute_latencies_during_contact_invalid(self):
         """

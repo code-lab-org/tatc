@@ -112,6 +112,12 @@ def _metrics(observations):
     return {"observed": 100 * observations.target_hash.nunique() / N_POINTS}
 
 
+def _next_but_baseline(name):
+    """Each satellite's during_contact option: "next", but "end" for the
+    baseline."""
+    return "end" if name == "baseline" else "next"
+
+
 def _observations(directory=None):
     return Observations(TARGETS, START, HOURS, directory=directory)
 
@@ -1280,6 +1286,80 @@ class TestArchitectureStudy(unittest.TestCase):
         values = evaluation.leave_one_out()
         pd.testing.assert_frame_equal(values, expected.leave_one_out())
         self.assertIn("svalbard", values.index)
+
+    def test_during_contact_by_satellite(self):
+        """Each satellite's observations are downlinked by its own
+        during_contact option (a copy of the mapping, which the fingerprint
+        describes whatever its order), as an architecture's evaluation does;
+        a satellite without an option, or an unknown option, raises a
+        ValueError."""
+        d = self.designs[2].realize(0)
+        architecture = Architecture(satellites=_build(d)).merge(BASELINE)
+        options = {s.name: "immediate" for s in architecture.satellites}
+        options["baseline"] = "next"
+        given = dict(options)
+        observations = Observations(TARGETS, START, HOURS, during_contact=given)
+        given.clear()
+        self.assertEqual(observations.during_contact, options)
+        found = observations.evaluate(architecture, d, _latency_metrics)
+        expected = evaluate_architecture(
+            architecture,
+            TARGETS._of(d),
+            START,
+            START + HOURS,
+            _latency_metrics,
+            during_contact=options,
+        )
+        self.assertEqual(found.metrics, expected.metrics)
+        self.assertEqual(found.during_contact, options)
+        # (of each option alone, with the baseline's)
+        alone = Observations(TARGETS, START, HOURS, during_contact="immediate")
+        self.assertNotEqual(
+            found.metrics["latency"],
+            alone.evaluate(architecture, d, _latency_metrics).metrics["latency"],
+        )
+        prints = {
+            ObservationStudy(
+                SPACE,
+                _build,
+                Observations(TARGETS, START, HOURS, during_contact=value),
+                _metrics,
+            ).fingerprint
+            for value in ("end", options, dict(reversed(list(options.items()))))
+        }
+        self.assertEqual(len(prints), 2)
+        # by a function of the names, for constellations of any size
+        by_name = ObservationStudy(
+            SPACE,
+            _build,
+            Observations(TARGETS, START, HOURS, during_contact=_next_but_baseline),
+            _latency_metrics,
+            baseline=BASELINE,
+        )
+        results = by_name.run(self.designs)
+        self.assertGreater(len({len(_build(d)) for d in self.designs}), 1)
+        for (_, row), design in zip(results.iterrows(), self.designs):
+            built = by_name.architecture_of(design)
+            expected = evaluate_architecture(
+                built,
+                TARGETS._of(by_name.realize(design, 0)),
+                START,
+                START + HOURS,
+                _latency_metrics,
+                during_contact={
+                    s.name: _next_but_baseline(s.name) for s in built.satellites
+                },
+            ).metrics
+            self.assertAlmostEqual(row["latency"], expected["latency"])
+        with self.assertRaisesRegex(ValueError, "no option.*'baseline'"):
+            Observations(
+                TARGETS,
+                START,
+                HOURS,
+                during_contact={s.name: "end" for s in _build(d)},
+            ).evaluate(architecture, d)
+        with self.assertRaisesRegex(ValueError, "of 'baseline'"):
+            Observations(TARGETS, START, HOURS, during_contact={"baseline": "later"})
 
     def test_windows_and_contacts_cached(self):
         """Members are observed in their windows, and contacts are cached on

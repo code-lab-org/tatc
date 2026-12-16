@@ -31,11 +31,11 @@ from .communications.data_flow import (
     find_data_flow_downlinks,
 )
 from .communications.latency_sampling import (
-    DuringContact,
+    DuringContactOptions,
     _check_during_contact,
-    _check_satellites_named,
     _find_downlinks,
     _get_during_contact,
+    _get_satellite_options,
     collect_downlinks,
     collect_relay_contacts,
 )
@@ -258,7 +258,7 @@ def _geometric_content(model: Any) -> str:
 def _assemble(
     architecture: Architecture,
     parts: ArchitectureParts,
-    during_contact: DuringContact | Mapping[str, DuringContact],
+    during_contact: DuringContactOptions,
     data_path: bool,
     data_flow: DataFlow | None = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, DataFlowResult | None]:
@@ -410,7 +410,7 @@ class ArchitectureEvaluation:  # pylint: disable=too-many-instance-attributes
     metric: Callable[[pd.DataFrame], Mapping[str, Any]] | None = dataclasses.field(
         default=None, repr=False
     )
-    during_contact: DuringContact | Mapping[str, DuringContact] = "end"
+    during_contact: DuringContactOptions = "end"
     data_path: bool = False
     data_flow: DataFlow | None = None
     flow: DataFlowResult | None = dataclasses.field(default=None, repr=False)
@@ -619,7 +619,7 @@ def evaluate_parts(
     architecture: Architecture,
     parts: ArchitectureParts,
     metrics: Callable[[pd.DataFrame], Mapping[str, Any]] | None,
-    during_contact: DuringContact | Mapping[str, DuringContact],
+    during_contact: DuringContactOptions,
     data_flow: DataFlow | None = None,
 ) -> ArchitectureEvaluation:
     """
@@ -630,14 +630,14 @@ def evaluate_parts(
     if isinstance(during_contact, Mapping):
         # (a copy, which later changes to the mapping do not change)
         during_contact = dict(during_contact)
-        options = set(during_contact.values())
-    else:
-        options = {during_contact}
+    names = [satellite.name for satellite in architecture.satellites]
     if data_flow is None:
-        _check_satellites_named(
-            during_contact, [satellite.name for satellite in architecture.satellites]
-        )
-    elif options - {"end"}:
+        _get_satellite_options(during_contact, names)
+    elif (
+        set(during_contact.values())
+        if isinstance(during_contact, Mapping)
+        else set(_get_satellite_options(during_contact, names).values())
+    ) - {"end"}:
         warn(
             "during_contact is ignored with a data flow model, through which "
             + "data is delivered as links allow (see DataFlow.streaming for "

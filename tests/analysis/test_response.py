@@ -418,6 +418,13 @@ class TestCommandedResponses(unittest.TestCase):
                 latencies, events, time_column="observed"
             )
             pd.testing.assert_series_equal(found["delivered"], expected["delivered"])
+            by_name = compute_event_responses(
+                PASSES,
+                events,
+                downlinks=downlinks,
+                during_contact=options.__getitem__,
+            )
+            pd.testing.assert_frame_equal(by_name, found)
         with self.assertRaisesRegex(ValueError, "no option.*'b'"):
             compute_event_responses(
                 PASSES, events, downlinks=downlinks, during_contact={"a": "end"}

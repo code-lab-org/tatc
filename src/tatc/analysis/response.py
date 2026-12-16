@@ -15,7 +15,7 @@ observations of each target).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 import geopandas as gpd
@@ -28,7 +28,7 @@ from .._core.results import get_observation_times
 from .communications.commanding import compute_command_times
 from .coverage_metrics import _get_targets
 from .communications.latency_sampling import (
-    DuringContact,
+    DuringContactOptions,
     _check_during_contact,
     _find_downlinks,
     _get_during_contact,
@@ -63,7 +63,7 @@ def compute_event_responses(
     uplinks: pd.DataFrame | None = None,
     command_delay: timedelta = timedelta(0),
     downlinks: pd.DataFrame | None = None,
-    during_contact: DuringContact | Mapping[str, DuringContact] = "end",
+    during_contact: DuringContactOptions = "end",
 ) -> gpd.GeoDataFrame:
     """
     Computes the response of observations to events: for each event (a place,
@@ -118,11 +118,12 @@ def compute_event_responses(
         downlinks (pandas.DataFrame | None): The downlink contacts of the
             satellites (see `collect_downlinks`), for the deliveries of the
             observations, or `None` for their `downlinked` times, if any.
-        during_contact (str | Mapping[str, str]): How observations made
-            during a downlink contact are downlinked (see
-            `compute_latencies`), or a mapping of each satellite's name to
-            its option, which must name every satellite of the
-            observations.
+        during_contact (str | Mapping[str, str] | Callable[[str], str]): How
+            observations made during a downlink contact are downlinked (see
+            `compute_latencies`), or each satellite's option: a mapping of
+            names to options, which must name every satellite of the
+            observations, or a function of a satellite's name that gives its
+            option.
 
     Returns:
         geopandas.GeoDataFrame: the events, with the columns of their

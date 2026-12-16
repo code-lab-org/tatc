@@ -496,6 +496,19 @@ class TestEvaluateArchitecture(unittest.TestCase):
                 latency(evaluation.observations, satellite),
                 latency(alone.observations, satellite),
             )
+        # (or by a function of the satellites' names)
+        by_name = self.architecture.evaluate(
+            self.points, START, END, _metrics, during_contact=options.get
+        )
+        for satellite in options:
+            pd.testing.assert_series_equal(
+                latency(by_name.observations, satellite),
+                latency(evaluation.observations, satellite),
+            )
+        with self.assertRaisesRegex(ValueError, "of 's2'"):
+            self.architecture.evaluate(
+                self.points, START, END, during_contact={"s1": "next"}.get
+            )
         without = evaluation.without_members("mcmurdo")
         self.assertEqual(without.during_contact, options)
         expected = evaluate_architecture(

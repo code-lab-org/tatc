@@ -20,7 +20,7 @@ import warnings
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Any, Literal
+from typing import Any
 
 import pandas as pd
 from pydantic import BaseModel
@@ -31,6 +31,10 @@ from ...analysis.architecture import (
 )
 from ...analysis._evaluation import ArchitectureParts, collect_contacts, evaluate_parts
 from ...analysis._frames import get_empty_relay_contacts_frame
+from ...analysis.communications.latency_sampling import (
+    DuringContactOptions,
+    _check_during_contact,
+)
 from ...schemas import AllPlatforms, Architecture, GroundStation, Relay, Satellite
 from ...schemas.communication import DataFlow
 from .cache import SatelliteCache, get_satellite_key
@@ -346,9 +350,16 @@ class Observations(Forgetful):
             disk, or `None` to cache in memory only.
         namespace (str): An identifier of what the fingerprint of the
             analysis cannot see.
-        during_contact (str): Downlink of observations that end during a
-            contact: `"end"` (default), `"next"`, or `"immediate"` (see
-            `tatc.analysis.compute_latencies`).
+        during_contact (str | Mapping[str, str] | Callable[[str], str]):
+            Downlink of observations that end during a contact: `"end"`
+            (default), `"next"`, or `"immediate"` (see
+            `tatc.analysis.compute_latencies`), or each satellite's option:
+            a mapping of names to options, which must name every satellite
+            of the architectures evaluated (the members of constellations by
+            their own names), or a function of a satellite's name that gives
+            its option (such as for constellations whose number of members
+            the designs vary; a function of a module, rather than a lambda,
+            for parallel studies).
         data_flow (DataFlow | None): A model of the flow of data, through
             which to find the downlink of each observation of satellites (see
             `tatc.analysis.compute_data_flow`), or `None` to find it by timing
@@ -374,18 +385,17 @@ class Observations(Forgetful):
         default=None, metadata={"fingerprint": False}
     )
     namespace: str = ""
-    during_contact: Literal["next", "end", "immediate"] = "end"
+    during_contact: DuringContactOptions = "end"
     data_flow: DataFlow | None = None
     _forgotten = ("_caches",)  # (copies sent to parallel workers)
 
     def __post_init__(self):
         if isinstance(self.targets, pd.DataFrame):
             object.__setattr__(self, "targets", Targets(self.targets))
-        if self.during_contact not in ("next", "end", "immediate"):
-            raise ValueError(
-                "during_contact must be 'next', 'end', or 'immediate', not "
-                + repr(self.during_contact)
-            )
+        _check_during_contact(self.during_contact)
+        if isinstance(self.during_contact, Mapping):
+            # (a copy, which later changes to the mapping do not change)
+            object.__setattr__(self, "during_contact", dict(self.during_contact))
         object.__setattr__(self, "_caches", {})
 
     def _references(self) -> list[tuple[str, Any]]:

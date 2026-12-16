@@ -7,7 +7,7 @@ Added:
  - Configurations of the catalog's NOAA ground stations for latency: `jpss_playback` (SvalSat and McMurdo, at which NOAA-20 and NOAA-21 play back their data) and `suomi_npp_playback` (FCDAS and SvalSat, one contact per orbit), from `ValidateLatencyStagesJPSS`. The `jpss` configuration's limitations note that every contact with its stations makes latency too short.
  - A ground station configuration may give a `turnaround`, the least time between the contacts a satellite uses (such as one contact per orbit), and `GroundNetwork.collect_contacts` collects a configuration's contacts as downlinks, scheduling them with `schedule_contacts` if it has a turnaround.
  - `compute_latencies` takes a `processing` time, added to every latency for the data to be available as a product (the `downlinked` column remains the downlink's time).
- - `compute_latencies`, `evaluate_architecture` (and `Architecture.evaluate`), and `compute_event_responses` take a `during_contact` option for each satellite, as a mapping of satellites' names to options, for satellites that downlink differently.
+ - `compute_latencies`, `evaluate_architecture` (and `Architecture.evaluate`), `compute_event_responses`, and `tradespace.Observations` take a `during_contact` option for each satellite, as a mapping of satellites' names to options or a function of a satellite's name (such as for the members of constellations), for satellites that downlink differently.
 
 Fixed:
  - `compute_event_responses` rejects an unknown `during_contact` option, which it took as `"immediate"`.
