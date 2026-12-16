@@ -584,3 +584,54 @@ def compute_min_altitude(
         - constants.EARTH_MEAN_RADIUS
     )
     return _out(altitude)
+
+
+@broadcast_floats
+def estimate_visits_per_day(
+    latitude: float | np.ndarray,
+    altitude: float | np.ndarray,
+    inclination: float | np.ndarray,
+    swath_width: float | np.ndarray,
+) -> float | np.ndarray:
+    """
+    Fast estimate of the visits a day of a point at a latitude by a satellite
+    with a swath in a circular orbit, averaged over longitudes, from the
+    geometry of the swath: the satellite crosses the latitude twice a
+    revolution (northward and southward) below its highest latitude, and
+    each pass covers the width of the swath across its track, whose angle to
+    the parallel follows from the inclination, so that the visits a day are
+    `n w / (pi R sqrt(cos^2(latitude) - cos^2(inclination)))` for `n`
+    revolutions a day (of a Keplerian orbit), a swath width `w`, and the
+    Earth's mean radius `R`. Sum the visits of the satellites of a
+    constellation (they do not depend on its arrangement in planes).
+
+    The estimate neglects the Earth's rotation under the track and the
+    curvature of the swath, and counts no visits beyond the highest latitude
+    (where a swath reaches half its width further); it rises steeply toward
+    the highest latitude, where the tracks run along the parallel, and is at
+    most two visits a revolution. Within a few degrees of the highest
+    latitude, collect observations instead (see
+    `tatc.analysis.collect_observations`); elsewhere, it is within a few
+    percent of them for swaths of tens of kilometers.
+
+    Args:
+        latitude (float | numpy.ndarray): The latitude (degrees) of the point.
+        altitude (float | numpy.ndarray): The altitude (meters) of the orbit.
+        inclination (float | numpy.ndarray): The inclination (degrees) of the
+            orbit.
+        swath_width (float | numpy.ndarray): The width (meters) of the swath
+            on the ground (see `field_of_regard_to_swath_width`).
+
+    Returns:
+        float | numpy.ndarray: The visits a day.
+    """
+    revolutions = (
+        semimajor_axis_to_mean_motion(constants.EARTH_MEAN_RADIUS + altitude)
+        * 86400
+        / 360
+    )
+    cos2 = np.cos(np.radians(latitude)) ** 2
+    cos2i = np.cos(np.radians(inclination)) ** 2
+    excess = np.where(cos2 > cos2i, cos2 - cos2i, np.inf)
+    visits = revolutions * swath_width / (np.pi * constants.EARTH_MEAN_RADIUS)
+    return np.minimum(visits / np.sqrt(excess), 2 * revolutions)

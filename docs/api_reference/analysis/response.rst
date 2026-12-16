@@ -14,6 +14,10 @@ Responses to Events at Any Time
 -------------------------------
 .. autofunction:: tatc.analysis.compute_response_statistics
 
+Densities of Onsets
+-------------------
+.. autofunction:: tatc.analysis.estimate_onset_density
+
 Captures Within a Budget
 ------------------------
 .. autofunction:: tatc.analysis.select_captures

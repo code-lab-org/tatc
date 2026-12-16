@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+from scipy.stats import norm
 from shapely.geometry import Point
 
 import itertools
@@ -18,6 +19,7 @@ from tatc.analysis import (
     compute_event_responses,
     compute_latencies,
     compute_response_statistics,
+    estimate_onset_density,
     select_captures,
 )
 from tatc.utils.geometry import hash_geometry
@@ -481,6 +483,259 @@ class TestSelectCaptures(unittest.TestCase):
             select_captures(
                 observations, START, END, 1, onset_density=_density({0.0: -1.0})
             )
+
+
+class TestAnswerAtEnd(unittest.TestCase):
+    """
+    Tests the responses of onsets after the last observation at the end of
+    the period.
+    """
+
+    LOOKS = TestResponseStatistics.LOOKS
+
+    def _statistics(self, looks, delivered, **keywords):
+        return compute_response_statistics(
+            _observations({PLACE: looks}),
+            START,
+            END,
+            quantiles=(0.25, 0.5, 0.9),
+            deadline=timedelta(hours=1),
+            delivered=delivered,
+            **keywords,
+        ).iloc[0]
+
+    def test_virtual_look_at_end(self):
+        """
+        Tests that answering at the end is a look (and delivery) at the end
+        of the period, with and without a density of onsets.
+        """
+        end = (END - START) / timedelta(hours=1)
+        for delivered in (False, True):
+            for density in (None, _density(TestOnsetDensity.RATES)):
+                actual = self._statistics(
+                    self.LOOKS, delivered, answer_at_end=True, onset_density=density
+                )
+                expected = self._statistics(
+                    self.LOOKS + [(end, end)], delivered, onset_density=density
+                )
+                self.assertAlmostEqual(actual.responded, 1)
+                for column in expected.index.drop("target_hash", errors="ignore"):
+                    if isinstance(expected[column], timedelta):
+                        self.assertAlmostEqual(
+                            actual[column] / timedelta(seconds=1),
+                            expected[column] / timedelta(seconds=1),
+                            places=3,
+                        )
+                    elif isinstance(expected[column], float):
+                        self.assertAlmostEqual(actual[column], expected[column])
+
+    def test_targets_without_observations(self):
+        """
+        Tests that the onsets of targets without observations wait for the
+        end of the period.
+        """
+        statistics = compute_response_statistics(
+            _observations({PLACE: self.LOOKS}),
+            START,
+            END,
+            targets=gpd.GeoSeries([PLACE, OTHER], crs="EPSG:4326"),
+            answer_at_end=True,
+        ).iloc[1]
+        self.assertEqual(statistics.responded, 1)
+        self.assertAlmostEqual(statistics.response / timedelta(hours=1), 5)
+        self.assertAlmostEqual(statistics.max_response / timedelta(hours=1), 10)
+
+    def test_selected_captures(self):
+        """
+        Tests that the mean response of selected captures answered at the
+        end is the mean wait that the selection minimizes.
+        """
+        hours = TestSelectCaptures.HOURS
+        observations = _observations({PLACE: [(hour, None) for hour in hours]})
+        selected = select_captures(observations, START, END, 3)
+        statistics = compute_response_statistics(
+            selected, START, END, answer_at_end=True
+        ).iloc[0]
+        self.assertAlmostEqual(
+            statistics.response / timedelta(hours=1),
+            _mean_wait_to_end(
+                [(t - START) / timedelta(hours=1) for t in selected.epoch]
+            ),
+            places=4,
+        )
+
+
+class TestEstimateOnsetDensity(unittest.TestCase):
+    """
+    Tests the estimates of densities of onsets from past events.
+    """
+
+    DAY = timedelta(days=1)
+
+    def test_counts_without_smoothing(self):
+        """
+        Tests that the density without smoothing is the counts of events in
+        each step, relative to their mean, and that weights count as events.
+        """
+        events = [START + timedelta(hours=h) for h in (2, 50, 51, 60)]
+        density = estimate_onset_density(
+            events, START, START + 4 * self.DAY, bandwidth=None
+        )
+        self.assertEqual(density.name, "onset_density")
+        self.assertEqual(list(density.index), [START + i * self.DAY for i in range(4)])
+        self.assertTrue(np.allclose(density, [1, 0, 3, 0]))
+        weighted = estimate_onset_density(
+            [START + timedelta(hours=2), START + timedelta(hours=50)],
+            START,
+            START + 4 * self.DAY,
+            weights=[1, 3],
+            bandwidth=None,
+        )
+        self.assertTrue(np.allclose(weighted, density))
+
+    def test_last_step_shorter(self):
+        """
+        Tests that a last step shorter than the others has the rate of its
+        events over its own duration.
+        """
+        events = [START + timedelta(hours=h) for h in (6, 54)]
+        density = estimate_onset_density(
+            events, START, START + 2.5 * self.DAY, bandwidth=None
+        )
+        self.assertEqual(len(density), 3)
+        # half the events in a day, half in half a day, over 2.5 days
+        self.assertTrue(np.allclose(density, [1.25, 0, 2.5]))
+
+    def test_kernel_mass(self):
+        """
+        Tests that each step has the mass of the kernel within it.
+        """
+        length = 20 * self.DAY
+        density = estimate_onset_density(
+            [START + 10 * self.DAY],
+            START,
+            START + length,
+            bandwidth=self.DAY,
+            step=timedelta(hours=6),
+        )
+        edges = np.arange(0, 20.01, 0.25) - 10
+        mass = np.diff(norm.cdf(edges)) / (norm.cdf(10) - norm.cdf(-10))
+        self.assertTrue(np.allclose(density, mass / 0.25 * 20))
+        self.assertAlmostEqual(density.mean(), 1)
+
+    def test_periodic(self):
+        """
+        Tests that events of past repetitions count at their phase in the
+        period, and that the kernel wraps around the period.
+        """
+        period = 10 * self.DAY
+        events = [START - 3 * period + timedelta(hours=12)]
+        density = estimate_onset_density(
+            events, START, START + period, period=period, bandwidth=None
+        )
+        self.assertTrue(np.allclose(density, [10] + [0] * 9))
+        wrapped = estimate_onset_density(
+            [START], START, START + period, period=period, bandwidth=self.DAY
+        )
+        self.assertTrue(np.allclose(wrapped.iloc[:5], wrapped.iloc[::-1].iloc[:5]))
+        self.assertAlmostEqual(wrapped.mean(), 1)
+        unwrapped = estimate_onset_density(
+            [START], START, START + period, bandwidth=self.DAY
+        )
+        self.assertGreater(wrapped.iloc[-1], 100 * unwrapped.iloc[-1])
+
+    def test_scott(self):
+        """
+        Tests Scott's rule, with the circular spread of events over a
+        period, and without spread for events at one time.
+        """
+        days = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
+        events = [START + d * self.DAY for d in days + 10]
+        end = START + 20 * self.DAY
+        width = days.std() * len(days) ** -0.2
+        self.assertTrue(
+            np.allclose(
+                estimate_onset_density(events, START, end),
+                estimate_onset_density(events, START, end, bandwidth=width * self.DAY),
+            )
+        )
+        # events about the turn of a year are close over the year
+        year = timedelta(days=365)
+        turn = [START - 2 * self.DAY, START + 2 * self.DAY, START + year - self.DAY]
+        seasonal = estimate_onset_density(turn, START, START + year, period=year)
+        self.assertGreater(seasonal.iloc[0], 30)
+        self.assertGreater(seasonal.iloc[-1], 30)
+        self.assertLess(seasonal.iloc[180], 1e-6)
+        self.assertTrue(
+            np.allclose(
+                estimate_onset_density(events[:1] * 3, START, end),
+                estimate_onset_density(events[:1], START, end, bandwidth=None),
+            )
+        )
+
+    def test_uniform_fraction(self):
+        """
+        Tests the mixture of a density with a uniform density.
+        """
+        events = [START + timedelta(hours=h) for h in (2, 50, 51, 60)]
+        end = START + 4 * self.DAY
+        density = estimate_onset_density(events, START, end, bandwidth=None)
+        mixed = estimate_onset_density(
+            events, START, end, bandwidth=None, uniform_fraction=0.25
+        )
+        self.assertTrue(np.allclose(mixed, 0.75 * density + 0.25))
+        uniform = estimate_onset_density(
+            events, START, end, bandwidth=None, uniform_fraction=1
+        )
+        self.assertTrue(np.allclose(uniform, 1))
+
+    def test_onsets(self):
+        """
+        Tests that the estimate is a density of onsets of the response
+        statistics and the selection of captures.
+        """
+        density = estimate_onset_density(
+            [START + timedelta(hours=h) for h in (1, 7, 8)],
+            START,
+            END,
+            bandwidth=timedelta(hours=1),
+            step=timedelta(minutes=30),
+        )
+        observations = _observations({PLACE: TestResponseStatistics.LOOKS})
+        statistics = compute_response_statistics(
+            observations, START, END, onset_density=density
+        )
+        self.assertEqual(len(statistics), 1)
+        self.assertEqual(
+            len(select_captures(observations, START, END, 2, onset_density=density)),
+            2,
+        )
+
+    def test_invalid(self):
+        """
+        Tests that invalid events, weights, and options raise errors.
+        """
+        events = [START + timedelta(hours=2)]
+        naive = [datetime(2026, 1, 1, 2)]
+        cases = [
+            (naive, {}),
+            (events, {"weights": [1, 2]}),
+            (events, {"weights": [-1]}),
+            (events, {"weights": [np.nan]}),
+            (events, {"weights": [0]}),
+            (events, {"step": timedelta(0)}),
+            (events, {"period": timedelta(0)}),
+            (events, {"bandwidth": "silverman"}),
+            (events, {"bandwidth": timedelta(hours=-1)}),
+            (events, {"uniform_fraction": 1.5}),
+            ([START - timedelta(hours=2)], {"bandwidth": None}),
+        ]
+        for values, keywords in cases:
+            with self.subTest(keywords=keywords, naive=values is naive):
+                with self.assertRaises(ValueError):
+                    estimate_onset_density(values, START, END, **keywords)
+        with self.assertRaises(ValueError):
+            estimate_onset_density(events, END, START)
 
 
 class TestEventResponses(unittest.TestCase):

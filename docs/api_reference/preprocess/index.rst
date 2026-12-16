@@ -64,12 +64,18 @@ Satellites
 ==========
 
 Satellites are built from files of element sets, such as a catalog's group of
-an operator's fleet, selected by name or catalog number.
+an operator's fleet, selected by name or catalog number, and their instruments
+sized for a swath at each satellite's altitude.
 
 Satellites from Element Sets
 ----------------------------
 
 .. autofunction:: tatc.preprocess.satellites_from_element_sets
+
+Instruments Sized for a Swath
+-----------------------------
+
+.. autofunction:: tatc.preprocess.with_swath_width
 
 Rasters
 =======

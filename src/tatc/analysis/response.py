@@ -8,9 +8,11 @@ Events may be given (`compute_event_responses`: each with its place, onset,
 and optional expiry), or taken to begin at any time of a period, with equal
 chance or with a given density of onsets, such as a season of fires
 (`compute_response_statistics`: the distribution of the responses, computed
-exactly from the times of the observations of each target). With a budget of
-captures (such as the images a satellite's energy allows), `select_captures`
-chooses the observations of each target that minimize the mean response.
+exactly from the times of the observations of each target). A density of
+onsets may be estimated from the times of past events
+(`estimate_onset_density`). With a budget of captures (such as the images a
+satellite's energy allows), `select_captures` chooses the observations of
+each target that minimize the mean response.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -322,6 +324,8 @@ def _get_waits(
     length: float,
     breaks: np.ndarray,
     rates: np.ndarray,
+    *,
+    at_end: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Gets the waits for events whose onsets have a piecewise-constant density
@@ -332,7 +336,9 @@ def _get_waits(
     one look and before the next (or after the start of the period, before
     the first) is answered by the earliest answer of the next look and those
     after it, so that, within a piece of constant density, its wait falls
-    uniformly within an interval.
+    uniformly within an interval. With `at_end`, a look at the end of the
+    period answers at once (as though observed and delivered then), so that
+    every onset is answered by the end at the latest.
 
     Returns:
         tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]: the low and high
@@ -340,6 +346,10 @@ def _get_waits(
             answered (the length of each is that of its onsets), and the
             density of its onsets (per second)
     """
+    if at_end:
+        position = int(np.searchsorted(look, length, side="right"))
+        look = np.insert(look, position, length)
+        answer = np.insert(answer, position, length)
     # the earliest answer of each look and those after it
     earliest = np.minimum.accumulate(answer[::-1])[::-1]
     inside = breaks[(breaks > 0) & (breaks < length)]
@@ -415,6 +425,25 @@ def _get_wait_statistics(
     return statistics
 
 
+def _get_unobserved_statistics(
+    length: float,
+    breaks: np.ndarray,
+    rates: np.ndarray,
+    quantiles: Sequence[float],
+    deadline: float | None,
+    *,
+    at_end: bool,
+) -> dict[str, float]:
+    """
+    Gets the statistics of the waits of a target without observations (see
+    `_get_wait_statistics`): none answered, or, `at_end`, all answered at the
+    end of the period.
+    """
+    nothing = np.empty(0)
+    waits = _get_waits(nothing, nothing, length, breaks, rates, at_end=at_end)
+    return _get_wait_statistics(*waits, quantiles, deadline)
+
+
 def compute_response_statistics(
     observations: pd.DataFrame,
     start: datetime,
@@ -426,6 +455,7 @@ def compute_response_statistics(
     targets: gpd.GeoDataFrame | gpd.GeoSeries | None = None,
     time_column: str | None = None,
     onset_density: pd.Series | None = None,
+    answer_at_end: bool = False,
 ) -> gpd.GeoDataFrame:
     """
     Computes statistics of the responses of each target's observations to
@@ -448,13 +478,18 @@ def compute_response_statistics(
     so that the waits of each piece are uniform, weighted by its onsets, and
     the statistics remain exact. A density applies to every target: for
     densities of different targets, compute the statistics of the
-    observations of each.
+    observations of each (see `estimate_onset_density` for a density of the
+    times of past events).
 
     Onsets after a target's last observation (or, with `delivered`, the last
     one delivered) are not answered: `responded` is the fraction of onsets
     answered, and the mean (`response`), quantiles (`response p50`, ...),
     and longest (`max_response`) waits are of those answered. Observations
-    after the end of the period answer onsets before it, if given.
+    after the end of the period answer onsets before it, if given. With
+    `answer_at_end`, such onsets wait until the end of the period instead,
+    as though observed (and delivered) then, so that every onset is answered
+    (also those of targets not observed): the convention of
+    `select_captures`, whose captures minimize the mean response so counted.
 
     Args:
         observations (pandas.DataFrame): The observations, with the
@@ -481,6 +516,9 @@ def compute_response_statistics(
             (non-negative), indexed by the timezone-aware times (distinct,
             in order) from which they hold, or `None` (default) for onsets
             equally likely at any time.
+        answer_at_end (bool): `True` to answer the onsets after the last
+            observation (or delivery) at the end of the period, or `False`
+            (default) to leave them unanswered.
 
     Returns:
         geopandas.GeoDataFrame: a row per target, with `responded`,
@@ -528,12 +566,13 @@ def compute_response_statistics(
     for k in range(len(keys)):
         rows = order[bounds[k] : bounds[k + 1]]
         low, high, rate = _get_waits(
-            seconds[rows], answers[rows], length, breaks, rates
+            seconds[rows], answers[rows], length, breaks, rates, at_end=answer_at_end
         )
         statistics.append(_get_wait_statistics(low, high, rate, quantiles, limit))
     index = pd.Index(keys).get_indexer(result["target_hash"].to_numpy())
-    nothing = np.empty(0)
-    empty = _get_wait_statistics(nothing, nothing, nothing, quantiles, limit)
+    empty = _get_unobserved_statistics(
+        length, breaks, rates, quantiles, limit, at_end=answer_at_end
+    )
 
     def column(name: str) -> np.ndarray:
         return np.array(
@@ -676,8 +715,9 @@ def select_captures(
     are not captured.
 
     The responses of the captures follow from `compute_response_statistics`
-    (with the same density), which leaves onsets after the last capture
-    unanswered (`responded`) rather than waiting until the end.
+    (with the same density): with `answer_at_end`, as the selection counts
+    them, or else with onsets after the last capture unanswered
+    (`responded`).
 
     Args:
         observations (pandas.DataFrame): The observations, with the
@@ -737,3 +777,205 @@ def select_captures(
         selected.append(positions[rows][chosen])
     kept = np.sort(np.concatenate([np.empty(0, dtype=int), *selected]))
     return observations.iloc[kept]
+
+
+def _get_bandwidth(
+    positions: np.ndarray, weights: np.ndarray, period: float | None
+) -> float:
+    """
+    Gets the bandwidth (seconds) of a Gaussian kernel density of events at
+    positions (seconds) with weights, by Scott's rule: the standard deviation
+    of the positions (their circular standard deviation over a period)
+    times the number of events (the sum of the weights) to the power -1/5,
+    and at most the period.
+    """
+    total = float(np.sum(weights))
+    if period is None:
+        mean = float(np.sum(weights * positions)) / total
+        spread = np.sqrt(float(np.sum(weights * (positions - mean) ** 2)) / total)
+    else:
+        angles = 2 * np.pi * positions / period
+        resultant = abs(complex(np.sum(weights * np.exp(1j * angles)))) / total
+        spread = (
+            period / (2 * np.pi) * np.sqrt(-2 * np.log(resultant))
+            if resultant > 0
+            else np.inf
+        )
+    bandwidth = spread * total**-0.2
+    return float(min(bandwidth, period)) if period is not None else float(bandwidth)
+
+
+def _get_event_weights(
+    count: int, weights: Sequence[float] | np.ndarray | pd.Series | None
+) -> np.ndarray:
+    """
+    Gets the weights of a number of events (one each, if `None`), checked
+    to be one for each event, finite, non-negative, and not all zero.
+    """
+    values = (
+        np.ones(count) if weights is None else np.asarray(weights, dtype=float).ravel()
+    )
+    if len(values) != count:
+        raise ValueError(
+            f"the weights must be one for each event ({count}), not {len(values)}"
+        )
+    if not np.all(np.isfinite(values)) or np.any(values < 0):
+        raise ValueError("the weights of the events must be finite and non-negative")
+    if not np.any(values > 0):
+        raise ValueError("the events have no positive weight")
+    return values
+
+
+def _get_step_masses(
+    positions: np.ndarray,
+    weights: np.ndarray,
+    edges: np.ndarray,
+    width: float | None,
+    period: float | None,
+) -> np.ndarray:
+    """
+    Gets the masses of events (at positions, seconds, with weights) in each
+    step between edges (seconds): of a Gaussian kernel of each (of a
+    standard deviation `width`, seconds), integrated exactly over each
+    step, or of the events themselves (without a width), repeated every
+    period (seconds), if any.
+    """
+    # pylint: disable-next=import-outside-toplevel,no-name-in-module
+    from scipy.special import ndtr
+
+    length = edges[-1]
+    # the repetitions of each event that may reach the period
+    reach = 8 * width if width else 0.0
+    shifts = (
+        np.zeros(1)
+        if period is None
+        else period
+        * np.arange(
+            np.floor(-reach / period) - 1, np.ceil((length + reach) / period) + 1
+        )
+    )
+    masses = np.zeros(len(edges) - 1)
+    for chunk in range(0, len(positions), 4096):
+        centers = (positions[chunk : chunk + 4096, None] + shifts[None, :]).ravel()
+        mass = np.repeat(weights[chunk : chunk + 4096], len(shifts))
+        if width:
+            # the mass of each kernel in each step, from its distribution function
+            cumulative = ndtr((edges[None, :] - centers[:, None]) / width)
+            masses += mass @ np.diff(cumulative, axis=1)
+        else:
+            inside = (centers >= 0) & (centers < length)
+            steps = np.searchsorted(edges, centers[inside], side="right") - 1
+            masses += np.bincount(steps, weights=mass[inside], minlength=len(masses))
+    return masses
+
+
+def estimate_onset_density(
+    events: pd.Series | pd.DatetimeIndex | Sequence[datetime],
+    start: datetime,
+    end: datetime,
+    *,
+    weights: Sequence[float] | np.ndarray | pd.Series | None = None,
+    period: timedelta | None = None,
+    bandwidth: timedelta | Literal["scott"] | None = "scott",
+    step: timedelta = timedelta(days=1),
+    uniform_fraction: float = 0.0,
+) -> pd.Series:
+    """
+    Estimates a density of onsets over a period (see
+    `compute_response_statistics` and `select_captures`) from the times of
+    past events, such as the fires or landslides of past years: a Gaussian
+    kernel density of their times, integrated exactly over each step of the
+    period, as relative rates (whose mean over the period is one).
+
+    With a `period` of repetition (such as a year), each event counts at its
+    phase in the period (its time from `start`, modulo the period) in every
+    repetition, and the kernel wraps around the period, so that the events of
+    past years give a season over the period of analysis. A year of
+    365.2425 days (the mean of the calendar) keeps the events of past years
+    on their days of the year, within a day over centuries; one of 365 days
+    shifts them by a day every four years.
+
+    A density of the events themselves (without smoothing, `bandwidth=None`)
+    is zero on the steps without events, on which a schedule that trusts it
+    (such as `select_captures`) observes nothing, so that the next events of
+    those steps wait long: smooth the events, as Scott's rule does by
+    default (the standard deviation of their times, or their circular
+    standard deviation over a period, times their number, the sum of their
+    weights, to the power -1/5), or mix the density with a uniform density
+    (`uniform_fraction`). Events at one time have no spread, so that Scott's
+    rule gives their counts in each step, as without smoothing.
+
+    Args:
+        events (pandas.Series | pandas.DatetimeIndex | Sequence[datetime.datetime]):
+            The timezone-aware times of the events.
+        start (datetime.datetime): The start of the period of onsets.
+        end (datetime.datetime): The end of the period of onsets.
+        weights (Sequence[float] | numpy.ndarray | pandas.Series | None): The
+            weights (non-negative) of the events, such as their counts on a
+            day, or `None` (default) for one each.
+        period (datetime.timedelta | None): The period of repetition of the
+            events (such as a year), or `None` (default) to count the
+            events at their own times.
+        bandwidth (datetime.timedelta | str | None): The standard deviation
+            of the kernel, `"scott"` (default) for Scott's rule, or `None`
+            for the events without smoothing (their counts in each step).
+        step (datetime.timedelta): The duration of each step of the density
+            (from `start`; the last may be shorter).
+        uniform_fraction (float): The fraction (from 0 to 1) of the density
+            that is uniform over the period (default 0).
+
+    Returns:
+        pandas.Series: the relative rates of onsets (`onset_density`),
+            indexed by the start of each step
+
+    Raises:
+        ValueError: If the period is empty or its times are not
+            timezone-aware, the events are not timezone-aware or have no
+            positive weight (or, without a period and smoothing, none falls
+            within the period), the weights are negative or not finite or
+            not one for each event, or the period of repetition, bandwidth,
+            or step is not positive, or the uniform fraction is not from 0
+            to 1.
+    """
+    check_time_window(start, end)
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    length = (end - start).total_seconds()
+    if length <= 0:
+        raise ValueError("the period must end after it starts")
+    times = pd.DatetimeIndex(events)
+    if len(times) > 0 and times.tz is None:
+        raise ValueError("the times of the events must be timezone-aware")
+    values = _get_event_weights(len(times), weights)
+    if step.total_seconds() <= 0:
+        raise ValueError(f"the step must be positive, not {step}")
+    if period is not None and period.total_seconds() <= 0:
+        raise ValueError(f"the period of repetition must be positive, not {period}")
+    if not 0 <= uniform_fraction <= 1:
+        raise ValueError(
+            f"the uniform fraction must be from 0 to 1, not {uniform_fraction}"
+        )
+    repeat = None if period is None else period.total_seconds()
+    positions = np.asarray((times - start).total_seconds(), dtype=float)
+    if repeat is not None:
+        positions = np.mod(positions, repeat)
+    positions, values = positions[values > 0], values[values > 0]
+    # the events at the same position, together
+    positions, inverse = np.unique(positions, return_inverse=True)
+    values = np.bincount(inverse, weights=values)
+    if isinstance(bandwidth, str):
+        if bandwidth != "scott":
+            raise ValueError(f"the bandwidth must be 'scott', not {bandwidth!r}")
+        width = _get_bandwidth(positions, values, repeat)
+    else:
+        width = None if bandwidth is None else bandwidth.total_seconds()
+        if width is not None and width <= 0:
+            raise ValueError(f"the bandwidth must be positive, not {bandwidth}")
+    edges = np.append(np.arange(0.0, length, step.total_seconds()), length)
+    masses = _get_step_masses(positions, values, edges, width, repeat)
+    total = float(np.sum(masses))
+    if total <= 0:
+        raise ValueError("no events fall within the period")
+    rates = masses / np.diff(edges) / (total / length)
+    rates = (1 - uniform_fraction) * rates + uniform_fraction
+    index = pd.DatetimeIndex(start + pd.to_timedelta(edges[:-1], unit="s"))
+    return pd.Series(rates, index=index, name="onset_density")

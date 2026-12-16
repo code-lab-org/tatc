@@ -505,10 +505,10 @@ Trade Studies
        Global Landslide Catalog) (Figs. 11 to 14 and 16)
      - Latencies by number of planes within 0.2 h of Fig. 16's medians from two captures a day; Fig. 14's plateaus are
        those of synthetic constellations of several planes, not of the Doves (7.2 vs. 4.0 h at the equator); with
-       smoothed seasonal densities, Geoduck reduces the median latency by 1.39 to 2.56 times against Random (Fig. 11:
-       1.43 to 2.53) and the tail by 1.84 to 3.67 times (1.78 to 3.08), with medians within 2.7 h of Fig. 11's;
-       the reductions fall to 1 by three captures a day (Fig. 12), and Geoduck needs about half Random's captures for
-       median latencies of 8 to 30 h (Fig. 13); Random's medians follow a Poisson process (16.6 h), 6 to 29% above
+       smoothed seasonal densities, Geoduck reduces the median latency by 1.38 to 2.58 times against Random (Fig. 11:
+       1.43 to 2.53) and the tail by 1.66 to 3.40 times (1.78 to 3.08), with medians within 2.7 h of Fig. 11's;
+       the reductions fall to 1 by three captures a day (Fig. 12), and Geoduck needs 2.2 to 2.5 times fewer captures
+       than Random for median latencies of 8 to 30 h (Fig. 13: 1.8 to 2.2); Random's medians follow a Poisson process (16.6 h), 6 to 29% above
        Fig. 11's; the exact statistics fall within the spread of the paper's 1000 sampled onsets (about ±6%)
        (:doc:`trade_studies/ValidateCaptureLatencyNanosatellites`)
 
@@ -644,10 +644,11 @@ numerical error in TAT-C:
 * **Priors of capture schedules.** An optimal schedule trusts its density of
   onsets: with the prior year's daily events as Geoduck's prior
   (`select_captures` with `onset_density`), places of tens to hundreds of
-  events a year wait 46 to 157 h at the median (9 to 12 h with a smoothed
+  events a year wait 43 to 157 h at the median (9 to 12 h with a smoothed
   density), as days without events in the prior year get no captures. Smooth
-  a prior of past events (such as a kernel density of their days) or mix it
-  with a uniform density before scheduling with it.
+  a prior of past events (`estimate_onset_density`, a kernel density of their
+  days of the year) or mix it with a uniform density (its
+  `uniform_fraction`) before scheduling with it.
 * **Retired satellites of a fleet.** A catalog's group of a fleet includes
   satellites no longer operating, whose orbits may have drifted from the
   others': Planet's Flock 1C, 4 to 7 h from the other Doves in local time,

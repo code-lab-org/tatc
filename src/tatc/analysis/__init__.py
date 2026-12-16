@@ -104,6 +104,7 @@ from .communications.contact_scheduling import schedule_contacts
 from .response import (
     compute_event_responses,
     compute_response_statistics,
+    estimate_onset_density,
     select_captures,
 )
 from .tasking import TaskingPlan, collect_imaging_opportunities, schedule_tasks
@@ -191,6 +192,7 @@ __all__ = [
     "compute_command_times",
     "compute_event_responses",
     "compute_response_statistics",
+    "estimate_onset_density",
     "select_captures",
     "collect_imaging_opportunities",
     "schedule_tasks",
