@@ -24,6 +24,7 @@ from tatc.analysis.tasking import (
     _get_direction,
     _get_order,
     _get_slew_angle,
+    _Image,
     _Pointing,
     _View,
 )
@@ -605,6 +606,13 @@ class TestSchedulingOptions(unittest.TestCase):
         for image in plan.observations.itertuples():
             expected = 3 if image.request % 2 else DWELL.total_seconds()
             self.assertEqual(image.end - image.start, timedelta(seconds=expected))
+        mixed = requests.assign(
+            dwell=[timedelta(seconds=3) if i % 2 else 4 for i in range(20)]
+        )
+        plan = schedule_tasks(SATELLITE, mixed, START, END, FAST)
+        for image in plan.observations.itertuples():
+            expected = 3 if image.request % 2 else 4
+            self.assertEqual(image.end - image.start, timedelta(seconds=expected))
         with self.assertRaisesRegex(ValueError, "dwell"):
             schedule_tasks(SATELLITE, requests, START, END, FAST)
         with self.assertRaisesRegex(ValueError, "positive"):
@@ -764,6 +772,167 @@ class TestSchedulingOptions(unittest.TestCase):
                 axes,
                 dwell=DWELL,
                 opportunities=angled.assign(yaw=[[0.0]] * len(angled)),
+            )
+
+    def test_full_orbits(self):
+        """
+        Tests that an image whose earliest time falls in a full orbit fits at
+        the start of the next orbit, within the same opportunity, and not
+        beyond the opportunity.
+        """
+        start = pd.Timestamp(START)
+        period = 600.0
+        zeros = np.zeros(1201)
+        pointing = _Pointing.from_samples(start, timedelta(seconds=1), zeros, zeros)
+        view = pointing.view(start)
+        timeline = [
+            _Image(0, "agile", 0, start, start + pd.Timedelta(seconds=5), view, view)
+        ]
+        agility = Agility(max_rate=5, slew_angle="axes")
+        opportunity = SimpleNamespace(
+            start=start + pd.Timedelta(seconds=500),
+            end=start + pd.Timedelta(seconds=700),
+        )
+        fitted = _fit(
+            timeline,
+            opportunity,
+            pointing,
+            agility,
+            timedelta(seconds=10),
+            start,
+            None,
+            limit=(period, 1),
+        )
+        self.assertEqual(fitted, (1, start + pd.Timedelta(seconds=period)))
+        short = SimpleNamespace(
+            start=opportunity.start, end=start + pd.Timedelta(seconds=605)
+        )
+        self.assertIsNone(
+            _fit(
+                timeline,
+                short,
+                pointing,
+                agility,
+                timedelta(seconds=10),
+                start,
+                None,
+                limit=(period, 1),
+            )
+        )
+        # a period whose next orbit starts, rounded to a microsecond, at a
+        # time counted in the full orbit
+        odd = 5606.569132000923
+        crossing = SimpleNamespace(
+            start=start + pd.Timedelta(seconds=odd - 100),
+            end=start + pd.Timedelta(seconds=odd + 100),
+        )
+        position, time = _fit(
+            timeline,
+            crossing,
+            pointing,
+            agility,
+            timedelta(seconds=10),
+            start,
+            None,
+            limit=(odd, 1),
+        )
+        self.assertEqual(position, 1)
+        self.assertEqual(int((time - start).total_seconds() // odd), 1)
+        self.assertLess(time - start, pd.Timedelta(seconds=odd + 1e-5))
+        # bounds of the request narrow the opportunity
+        bounded = _fit(
+            [],
+            opportunity,
+            pointing,
+            agility,
+            timedelta(seconds=10),
+            start,
+            None,
+            bounds=(start + pd.Timedelta(seconds=650), start + pd.Timedelta(hours=1)),
+        )
+        self.assertEqual(bounded, (0, start + pd.Timedelta(seconds=650)))
+
+    def test_given_bounds(self):
+        """
+        Tests that requests are imaged within given opportunities only from
+        their onsets to their expiry times, within the period.
+        """
+        requests = _dense_requests()
+        opportunities = collect_imaging_opportunities(SATELLITE, requests, START, END)
+        # bounds within the satellite's pass over the requests
+        first, last = opportunities["start"].min(), opportunities["end"].max()
+        onset, expires = first + (last - first) / 4, first + (last - first) * 3 / 4
+        bounded = requests.assign(
+            onset=[onset] * len(requests), expires=[expires] * len(requests)
+        )
+        plan = schedule_tasks(
+            SATELLITE,
+            bounded,
+            START,
+            END,
+            FAST,
+            dwell=DWELL,
+            opportunities=opportunities,
+        )
+        images = plan.observations
+        self.assertGreater(len(images), 0)
+        self.assertGreaterEqual(images["start"].min(), onset)
+        self.assertLessEqual(images["end"].max(), expires)
+        ended = schedule_tasks(
+            SATELLITE,
+            requests,
+            START,
+            expires.to_pydatetime(),
+            FAST,
+            dwell=DWELL,
+            opportunities=opportunities,
+        )
+        self.assertGreater(len(ended.observations), 0)
+        self.assertLessEqual(ended.observations["end"].max(), expires)
+
+    def test_given_angles_checked(self):
+        """
+        Tests that given angles need both roll and pitch, finite, and that
+        unknown requests of labels of mixed types are reported.
+        """
+        requests = _dense_requests()
+        opportunities = collect_imaging_opportunities(SATELLITE, requests, START, END)
+        samples = [
+            np.zeros(int((row.end - row.start).total_seconds()) + 1)
+            for row in opportunities.itertuples()
+        ]
+        with self.assertRaisesRegex(ValueError, "both roll and pitch"):
+            schedule_tasks(
+                SATELLITE,
+                requests,
+                START,
+                END,
+                FAST,
+                dwell=DWELL,
+                opportunities=opportunities.assign(roll=samples),
+            )
+        missing = [np.full(len(values), np.nan) for values in samples]
+        with self.assertRaisesRegex(ValueError, "finite"):
+            schedule_tasks(
+                SATELLITE,
+                requests,
+                START,
+                END,
+                FAST,
+                dwell=DWELL,
+                opportunities=opportunities.assign(roll=missing, pitch=samples),
+            )
+        mixed = opportunities.astype({"request": object})
+        mixed.loc[mixed.index[:2], "request"] = ["x", 10**6]
+        with self.assertRaisesRegex(ValueError, "unknown requests"):
+            schedule_tasks(
+                SATELLITE,
+                requests,
+                START,
+                END,
+                FAST,
+                dwell=DWELL,
+                opportunities=mixed,
             )
 
     def test_slew_angles(self):
