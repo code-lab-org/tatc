@@ -471,15 +471,28 @@ class TestEvaluateArchitecture(unittest.TestCase):
 
     def test_latencies_by_satellite(self):
         """
-        Tests that each satellite's observations are downlinked by its own
-        during_contact option, as with that option alone, also with members
-        left out or added, and that a satellite without an option raises a
-        ValueError.
+        Tests that each satellite's observations are downlinked by the
+        during_contact option of its communications (as by that option for
+        every satellite), also with members left out or added, unless an
+        option is given for every satellite.
         """
         options = {"s1": "next", "s2": "immediate"}
-        evaluation = self.architecture.evaluate(
-            self.points, START, END, _metrics, during_contact=options
+        architecture = self.architecture.model_copy(
+            update={
+                "satellites": [
+                    satellite.model_copy(
+                        update={
+                            "communications": SpacecraftCommunications(
+                                during_contact=options[satellite.name]
+                            )
+                        }
+                    )
+                    for satellite in self.satellites
+                ]
+            }
         )
+        evaluation = architecture.evaluate(self.points, START, END, _metrics)
+        self.assertIsNone(evaluation.during_contact)
 
         def latency(observations, satellite):
             return (
@@ -496,49 +509,35 @@ class TestEvaluateArchitecture(unittest.TestCase):
                 latency(evaluation.observations, satellite),
                 latency(alone.observations, satellite),
             )
-        # (or by a function of the satellites' names)
-        by_name = self.architecture.evaluate(
-            self.points, START, END, _metrics, during_contact=options.get
-        )
+        # (an option given for every satellite, and the default without
+        # communications)
+        given = architecture.evaluate(self.points, START, END, during_contact="end")
+        default = self.architecture.evaluate(self.points, START, END)
         for satellite in options:
             pd.testing.assert_series_equal(
-                latency(by_name.observations, satellite),
-                latency(evaluation.observations, satellite),
+                latency(given.observations, satellite),
+                latency(default.observations, satellite),
             )
-        with self.assertRaisesRegex(ValueError, "of 's2'"):
-            self.architecture.evaluate(
-                self.points, START, END, during_contact={"s1": "next"}.get
-            )
+        # members left out and added keep their own options
         without = evaluation.without_members("mcmurdo")
-        self.assertEqual(without.during_contact, options)
         expected = evaluate_architecture(
-            Architecture(
-                satellites=self.satellites,
-                ground_stations=self.stations[:1],
-                relays=[self.relay],
-                windows={"s2": ActiveWindow(start=START + 4 * HOUR)},
-            ),
-            self.points,
-            START,
-            END,
-            during_contact=options,
+            architecture.without_members("mcmurdo"), self.points, START, END
         )
         for satellite in options:
             pd.testing.assert_series_equal(
                 latency(without.observations, satellite),
                 latency(expected.observations, satellite),
             )
-        with self.assertRaisesRegex(ValueError, "no option.*'s2'"):
-            self.architecture.evaluate(
-                self.points, START, END, during_contact={"s1": "next"}
-            )
-        with self.assertRaisesRegex(ValueError, "of 's2'"):
-            self.architecture.evaluate(
-                self.points, START, END, during_contact={"s1": "next", "s2": "x"}
-            )
-        # (a candidate satellite without an option)
-        with self.assertRaisesRegex(ValueError, "no option.*'s3'"):
-            evaluation.add_one([_satellite("s3", "06:00")])
+        candidate = _satellite("s3", "06:00").model_copy(
+            update={"communications": SpacecraftCommunications(during_contact="next")}
+        )
+        added = evaluation.add_one([candidate])
+        alone = evaluate_architecture(
+            architecture.with_members(candidate), self.points, START, END, _metrics
+        )
+        self.assertEqual(added.loc["s3", "latency"], alone.metrics["latency"])
+        with self.assertRaises(ValueError):
+            architecture.evaluate(self.points, START, END, during_contact="later")
 
     def test_leave_one_out(self):
         evaluation = self.architecture.evaluate(self.points, START, END, _metrics)
@@ -803,16 +802,23 @@ class TestDataFlowArchitecture(unittest.TestCase):
                 data_flow=DataFlow(),
                 during_contact="next",
             )
-        # (by satellite, unless every option is the default, without
-        # requiring every satellite's)
+        # (that of a satellite's communications, unless every satellite's is
+        # the default)
+        first, second = self.satellites
+        playback = first.model_copy(
+            update={
+                "communications": first.communications.model_copy(
+                    update={"during_contact": "next"}
+                )
+            }
+        )
         with self.assertWarns(UserWarning):
             evaluate_architecture(
-                self.architecture,
+                self.architecture.model_copy(update={"satellites": [playback, second]}),
                 self.points,
                 START,
                 START + HOUR,
                 data_flow=DataFlow(),
-                during_contact={"s1": "next"},
             )
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
@@ -822,7 +828,6 @@ class TestDataFlowArchitecture(unittest.TestCase):
                 START,
                 START + HOUR,
                 data_flow=DataFlow(),
-                during_contact={"s1": "end"},
             )
         self.assertFalse(any("during_contact" in str(w.message) for w in caught))
 

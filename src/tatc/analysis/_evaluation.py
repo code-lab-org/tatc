@@ -31,11 +31,10 @@ from .communications.data_flow import (
     find_data_flow_downlinks,
 )
 from .communications.latency_sampling import (
-    DuringContactOptions,
-    _check_during_contact,
+    DuringContact,
+    _check_option,
     _find_downlinks,
     _get_during_contact,
-    _get_satellite_options,
     collect_downlinks,
     collect_relay_contacts,
 )
@@ -255,10 +254,33 @@ def _geometric_content(model: Any) -> str:
     return model.model_dump_json(exclude=exclude)
 
 
+def _get_options(
+    architecture: Architecture, during_contact: DuringContact | None
+) -> dict[str, DuringContact]:
+    """
+    Gets the `during_contact` option of each satellite of an architecture:
+    the option given, or else that of the satellite's communications (see
+    `SpacecraftCommunications.during_contact`, `"end"` without
+    communications).
+    """
+    return {
+        satellite.name: (
+            during_contact
+            if during_contact is not None
+            else (
+                satellite.communications.during_contact
+                if satellite.communications is not None
+                else "end"
+            )
+        )
+        for satellite in architecture.satellites
+    }
+
+
 def _assemble(
     architecture: Architecture,
     parts: ArchitectureParts,
-    during_contact: DuringContactOptions,
+    during_contact: DuringContact | None,
     data_path: bool,
     data_flow: DataFlow | None = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, DataFlowResult | None]:
@@ -268,7 +290,9 @@ def _assemble(
     `ArchitectureParts`), with the downlink of each observation if it has a
     `data_path`: by timing alone, or through the flow of data of its
     satellites with a `data_flow` model (see `compute_data_flow`), whose
-    result is also given.
+    result is also given. By timing alone, each satellite's observations are
+    downlinked by the `during_contact` option given, or else its own (see
+    `_get_options`).
     """
     frames = []
     for platform in architecture.platforms:
@@ -300,7 +324,11 @@ def _assemble(
             observed["end"] = observed["epoch"]
         if data_flow is None:
             found = _find_downlinks(
-                observed, downlinks, _get_during_contact(observed, during_contact)
+                observed,
+                downlinks,
+                _get_during_contact(
+                    observed, _get_options(architecture, during_contact)
+                ),
             )
         else:
             periods = {
@@ -410,7 +438,7 @@ class ArchitectureEvaluation:  # pylint: disable=too-many-instance-attributes
     metric: Callable[[pd.DataFrame], Mapping[str, Any]] | None = dataclasses.field(
         default=None, repr=False
     )
-    during_contact: DuringContactOptions = "end"
+    during_contact: DuringContact | None = None
     data_path: bool = False
     data_flow: DataFlow | None = None
     flow: DataFlowResult | None = dataclasses.field(default=None, repr=False)
@@ -619,24 +647,17 @@ def evaluate_parts(
     architecture: Architecture,
     parts: ArchitectureParts,
     metrics: Callable[[pd.DataFrame], Mapping[str, Any]] | None,
-    during_contact: DuringContactOptions,
+    during_contact: DuringContact | None,
     data_flow: DataFlow | None = None,
 ) -> ArchitectureEvaluation:
     """
     Evaluates an architecture from the analyses of its members (see
     `ArchitectureParts`), such as cached analyses (see `tatc.tradespace.Observations`).
     """
-    _check_during_contact(during_contact)
-    if isinstance(during_contact, Mapping):
-        # (a copy, which later changes to the mapping do not change)
-        during_contact = dict(during_contact)
-    names = [satellite.name for satellite in architecture.satellites]
-    if data_flow is None:
-        _get_satellite_options(during_contact, names)
-    elif (
-        set(during_contact.values())
-        if isinstance(during_contact, Mapping)
-        else set(_get_satellite_options(during_contact, names).values())
+    if during_contact is not None:
+        _check_option(during_contact)
+    if data_flow is not None and set(
+        _get_options(architecture, during_contact).values()
     ) - {"end"}:
         warn(
             "during_contact is ignored with a data flow model, through which "

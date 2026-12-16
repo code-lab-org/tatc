@@ -118,12 +118,11 @@ def compute_event_responses(
         downlinks (pandas.DataFrame | None): The downlink contacts of the
             satellites (see `collect_downlinks`), for the deliveries of the
             observations, or `None` for their `downlinked` times, if any.
-        during_contact (str | Mapping[str, str] | Callable[[str], str]): How
-            observations made during a downlink contact are downlinked (see
-            `compute_latencies`), or each satellite's option: a mapping of
-            names to options, which must name every satellite of the
-            observations, or a function of a satellite's name that gives its
-            option.
+        during_contact (str | Mapping[str, str]): How observations made
+            during a downlink contact are downlinked (see
+            `compute_latencies`), or a mapping of each satellite's name to
+            its option, which must name every satellite of the
+            observations.
 
     Returns:
         geopandas.GeoDataFrame: the events, with the columns of their

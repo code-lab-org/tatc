@@ -38,7 +38,7 @@ from ._evaluation import (
     evaluate_parts,
 )
 from ._platforms import PLATFORM_KINDS, get_platform_kind
-from .communications.latency_sampling import DuringContactOptions
+from .communications.latency_sampling import DuringContact
 from .._core.time import check_time_window
 from .footprints import (
     collect_footprint_observations,
@@ -251,7 +251,7 @@ def evaluate_architecture(
     time_step: timedelta | None = None,
     instrument_index: int | None = 0,
     elevation: float | Mapping[str, float | None] | None = None,
-    during_contact: DuringContactOptions = "end",
+    during_contact: DuringContact | None = None,
     data_flow: DataFlow | None = None,
 ) -> ArchitectureEvaluation:
     """
@@ -284,15 +284,12 @@ def evaluate_architecture(
             (meters) above the WGS 84 ellipsoid of the footprints of
             platforms other than satellites, or that of each kind (see
             `collect_footprints`): required for radar stations.
-        during_contact (str | Mapping[str, str] | Callable[[str], str]):
-            Downlink of observations that end during a contact: `"end"`
-            (default), `"next"`, or `"immediate"` (see `compute_latencies`),
-            by timing alone, or each satellite's option: a mapping of names
-            to options, which must name every satellite of the architecture
-            (and any candidate added to it, see
-            `ArchitectureEvaluation.add_one`), or a function of a satellite's
-            name that gives its option (such as for the members of
-            constellations, named after them).
+        during_contact (str | None): Downlink of observations that end
+            during a contact, by timing alone: `"end"`, `"next"`, or
+            `"immediate"` (see `compute_latencies`) for every satellite, or
+            `None` (default) for each satellite's own (its communications'
+            `during_contact`, see `tatc.schemas.SpacecraftCommunications`,
+            `"end"` without communications).
         data_flow (DataFlow | None): A model of the flow of data, through
             which to find the downlink of each observation of satellites
             (see `compute_data_flow`), or `None` to find it by timing alone.
