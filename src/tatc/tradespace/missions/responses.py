@@ -14,18 +14,34 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Literal
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
+from shapely.geometry import Point
 
 from ..._core.time import check_time_window
-from ...analysis.response import (
-    _get_onset_density,
-    _get_unobserved_statistics,
-    compute_response_statistics,
-    select_captures,
-)
+from ...analysis.response import compute_response_statistics, select_captures
 
 _STATISTICS = ("mean", "median", "max")
+
+_NOWHERE = gpd.GeoSeries([Point(0, 0)], crs="EPSG:4326")
+"""A target, for the statistics of one without observations."""
+
+
+def _in_hours(statistics: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """
+    Gets columns of response statistics, with their waits in hours.
+    """
+    return pd.DataFrame(
+        {
+            column: (
+                statistics[column].dt.total_seconds() / 3600
+                if pd.api.types.is_timedelta64_dtype(statistics[column])
+                else statistics[column].astype(float)
+            )
+            for column in columns
+        }
+    )
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -137,13 +153,45 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
             raise ValueError(
                 f"the quantiles must be distinct, not {list(self.quantiles)}"
             )
-        _get_onset_density(
-            self.onset_density, pd.Timestamp(self.start), pd.Timestamp(self.end)
-        )
+        # checks the density of onsets
+        self._statistics(self._unobserved(), targets=_NOWHERE)
 
     def _quantile_names(self) -> list[str]:
         """The names of the columns of the quantiles of the waits."""
         return [f"response p{100 * q:g}" for q in self.quantiles]
+
+    def _columns(self) -> list[str]:
+        """The names of the columns of the metrics (without the prefix)."""
+        columns = ["responded", "response", *self._quantile_names(), "max_response"]
+        return columns + ([] if self.deadline is None else ["within_deadline"])
+
+    @staticmethod
+    def _unobserved() -> gpd.GeoDataFrame:
+        """Observations of no targets."""
+        return gpd.GeoDataFrame(
+            {
+                "target_hash": pd.Series(dtype=str),
+                "epoch": pd.Series(dtype="datetime64[ns, UTC]"),
+            },
+            geometry=gpd.GeoSeries([], crs="EPSG:4326"),
+        )
+
+    def _statistics(
+        self, observations: pd.DataFrame, targets: gpd.GeoSeries | None = None
+    ) -> pd.DataFrame:
+        """The response statistics of the targets (waits in hours)."""
+        statistics = compute_response_statistics(
+            observations,
+            pd.Timestamp(self.start),
+            pd.Timestamp(self.end),
+            quantiles=self.quantiles,
+            deadline=self.deadline,
+            delivered=self.delivered,
+            onset_density=self.onset_density,
+            answer_at_end=self.answer_at_end,
+            targets=targets,
+        )
+        return _in_hours(statistics, self._columns())
 
     def _reduce(self, values: np.ndarray) -> float:
         """The statistic of the targets' waits (of those answered)."""
@@ -169,68 +217,35 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
         """
         start, end = pd.Timestamp(self.start), pd.Timestamp(self.end)
         names = self._quantile_names()
-        columns = ["responded", "response", *names, "max_response"]
-        if self.deadline is not None:
-            columns.append("within_deadline")
+        columns = self._columns()
         observed = int(observations["target_hash"].nunique())
-        if len(observations) > 0:
-            if self.captures is not None:
-                observations = select_captures(
-                    observations,
-                    start,
-                    end,
-                    self.captures,
-                    onset_density=self.onset_density,
-                )
-            statistics = compute_response_statistics(
+        if self.captures is not None and len(observations) > 0:
+            observations = select_captures(
                 observations,
                 start,
                 end,
-                quantiles=self.quantiles,
-                deadline=self.deadline,
-                delivered=self.delivered,
+                self.captures,
                 onset_density=self.onset_density,
-                answer_at_end=self.answer_at_end,
             )
-            frame = pd.DataFrame(
-                {
-                    column: (
-                        statistics[column].dt.total_seconds() / 3600
-                        if pd.api.types.is_timedelta64_dtype(statistics[column])
-                        else statistics[column]
-                    )
-                    for column in columns
-                }
-            )
-        else:
-            frame = pd.DataFrame(columns=columns, dtype=float)
+        frame = (
+            self._statistics(observations)
+            if len(observations) > 0
+            else pd.DataFrame(columns=columns, dtype=float)
+        )
         count = observed if self.targets is None else self.targets
         if count < observed:
             raise ValueError(
                 f"{observed} targets are observed, more than the {count} targets"
             )
         if count > len(frame):
-            breaks, rates = _get_onset_density(self.onset_density, start, end)
-            limit = None if self.deadline is None else self.deadline.total_seconds()
-            empty = _get_unobserved_statistics(
-                (end - start).total_seconds(),
-                breaks,
-                rates,
-                self.quantiles,
-                limit,
-                at_end=self.answer_at_end,
+            # the targets not observed (or without captures in the period)
+            row = self._statistics(self._unobserved(), targets=_NOWHERE)
+            unobserved = row.loc[row.index.repeat(count - len(frame))]
+            frame = (
+                unobserved
+                if len(frame) == 0
+                else pd.concat([frame, unobserved], ignore_index=True)
             )
-            row = {
-                "responded": empty["answered"],
-                "response": empty["response"] / 3600,
-                **{n: empty[f"q{q}"] / 3600 for n, q in zip(names, self.quantiles)},
-                "max_response": empty["max"] / 3600,
-                "within_deadline": empty["within"],
-            }
-            unobserved = pd.DataFrame(
-                {column: [row[column]] * (count - len(frame)) for column in columns}
-            )
-            frame = unobserved if len(frame) == 0 else pd.concat([frame, unobserved])
         if count == 0:
             return {f"{self.prefix}{column}": float("nan") for column in columns}
         metrics = {
