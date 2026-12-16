@@ -93,6 +93,8 @@ def _as_score(value: Any) -> Callable[[Any], Any] | None:
         return None
     if callable(value):
         return value
+    if isinstance(value, np.ndarray) and value.ndim == 1:
+        value = value.tolist()
     if isinstance(value, Sequence) and not isinstance(value, str):
         if len(value) == 2:
             return UsefulRange(float(value[0]), float(value[1]))
@@ -216,8 +218,8 @@ class Application:
             index=self.variables, columns=self.attributes
         )
         scores = pd.DataFrame(np.nan, index=self.variables, columns=self.attributes)
-        for i in range(len(self.variables)):
-            for j in range(len(self.attributes)):
+        for i, variable in enumerate(self.variables):
+            for j, attribute in enumerate(self.attributes):
                 function = self.functions.iat[i, j]
                 if function is None:
                     continue
@@ -225,7 +227,13 @@ class Application:
                 if value is None or (isinstance(value, float) and math.isnan(value)):
                     scores.iat[i, j] = 0.0
                 else:
-                    score = float(np.asarray(function(value), dtype=float))
+                    score = np.asarray(function(value), dtype=float)
+                    if score.size != 1:
+                        raise ValueError(
+                            f"the score of {variable!r} {attribute!r}"
+                            f" must be one value, not {score.size}"
+                        )
+                    score = float(score.reshape(()))
                     scores.iat[i, j] = 0.0 if math.isnan(score) else score
         for attribute in self.fundamental:
             unusable = scores[attribute] == 0
@@ -375,10 +383,15 @@ def evaluate_portfolios(
 
     Raises:
         ValueError: if a system has no cost, a portfolio names an unknown
-            system, a weight is not positive, or the combinations are too
-            many (more than 2^22).
+            system, a weight is not positive, an application is named as a
+            column of the result (other than a single one named `benefit`),
+            or the combinations are too many (more than 2^22).
     """
     applications = _as_applications(applications)
+    reserved = {"systems", "size", "cost", "benefit", "benefit_per_cost"}
+    clashes = [app for app in applications if app in reserved]
+    if clashes and not (len(applications) == 1 and clashes == ["benefit"]):
+        raise ValueError(f"applications named as columns of the result: {clashes}")
     names = list(performances)
     missing = [name for name in names if name not in costs]
     if missing:
@@ -496,20 +509,20 @@ class PowerLawTransfer:
 
     def _share(self, benefit: Any) -> np.ndarray:
         """The share of the way from the future benefit to the current one
-        (not beyond the future benefit)."""
-        share = (np.asarray(benefit, dtype=float) - self.future_benefit) / (
+        (negative beyond the future benefit)."""
+        return (np.asarray(benefit, dtype=float) - self.future_benefit) / (
             self.current_benefit - self.future_benefit
         )
-        return np.maximum(share, 0.0)
 
     def __call__(self, benefit: Any) -> np.ndarray:
         return self.future_outcome + (
             self.current_outcome - self.future_outcome
-        ) * self._share(benefit) ** float(self.order)
+        ) * np.maximum(self._share(benefit), 0.0) ** float(self.order)
 
     def slope(self, benefit: Any) -> np.ndarray:
         """
-        Gets the slope of the outcome by the benefit (Eq. 2).
+        Gets the slope of the outcome by the benefit (Eq. 2), 0 beyond the
+        future benefit (whose outcome is flat).
 
         Args:
             benefit (Any): The benefits.
@@ -520,7 +533,12 @@ class PowerLawTransfer:
         line = (self.current_outcome - self.future_outcome) / (
             self.current_benefit - self.future_benefit
         )
-        return self.order * line * self._share(benefit) ** (float(self.order) - 1)
+        share = self._share(benefit)
+        with np.errstate(divide="ignore"):
+            slope = (
+                self.order * line * np.maximum(share, 0.0) ** (float(self.order) - 1)
+            )
+        return np.where(share < 0, 0.0, slope)
 
     def linearized(self, benefit: Any) -> np.ndarray:
         """
@@ -599,10 +617,11 @@ def efficient_frontier(
     effective, and better in one, see `pareto_front`), and, if `extended`,
     that no mix of two others dominates either (extended dominance, as in
     cost-effectiveness analysis): those on the upper boundary of the convex
-    hull of effect against cost, along which each step costs more for each
-    unit of effect gained than the step before (increasing incremental
-    cost-effectiveness ratios). Of alternatives with the same effect and
-    cost, the first is efficient.
+    hull of effect against cost, along which no step costs less for each
+    unit of effect gained than the step before (incremental cost-effectiveness
+    ratios that do not decrease). Alternatives on a line between two others
+    (of the same ratio) are efficient, as a mix does not dominate them. Of
+    alternatives with the same effect and cost, the first is efficient.
 
     Args:
         frame (pandas.DataFrame): The alternatives.
@@ -626,14 +645,14 @@ def efficient_frontier(
         if front and effects[row] <= effects[front[-1]]:
             continue
         if extended:
-            # drop the last of the frontier while it lies on or below the
-            # line from the one before it to this one
+            # drop the last of the frontier while it lies below the line
+            # from the one before it to this one
             while len(front) >= 2:
                 a, b = front[-2], front[-1]
                 cross = (costs[b] - costs[a]) * (effects[row] - effects[a]) - (
                     effects[b] - effects[a]
                 ) * (costs[row] - costs[a])
-                if cross >= 0:
+                if cross > 0:
                     front.pop()
                 else:
                     break

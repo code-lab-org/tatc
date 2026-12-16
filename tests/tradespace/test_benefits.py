@@ -116,6 +116,16 @@ class TestApplication(unittest.TestCase):
             {"T": {"dx": 1}},
         )
         self.assertAlmostEqual(application.benefit({"T": {"dx": 30}}), 0.4)
+        # ranges as arrays, and scores of one value in an array
+        arrays = Application(
+            {"T": {"dx": np.array([50, 2]), "D": lambda x: np.array([x])}},
+            {"T": {"dx": 1, "D": 1}},
+        )
+        self.assertAlmostEqual(arrays.benefit({"T": {"dx": 26, "D": 0.5}}), 0.5)
+        with self.assertRaises(ValueError):
+            Application(
+                {"T": {"dx": lambda x: np.array([x, x])}}, {"T": {"dx": 1}}
+            ).scores({"T": {"dx": 1}})
 
     def test_best_by_variable(self):
         """Each variable is supplied by the system that gives the most benefit
@@ -227,6 +237,18 @@ class TestPortfolios(unittest.TestCase):
                 self.costs,
                 weights={"nwp": 0},
             )
+        # applications named as columns of the result
+        for name in ("cost", "size", "systems", "benefit_per_cost"):
+            with self.assertRaises(ValueError):
+                evaluate_portfolios(
+                    _application(name=name), self.performances, self.costs
+                )
+        with self.assertRaises(ValueError):
+            evaluate_portfolios(
+                {"benefit": _application(), "nwp": _application()},
+                self.performances,
+                self.costs,
+            )
 
 
 class TestTransfer(unittest.TestCase):
@@ -245,6 +267,11 @@ class TestTransfer(unittest.TestCase):
         np.testing.assert_allclose(transfer(0), 10 + 90 * 4)
         self.assertAlmostEqual(float(transfer.slope(0.5)), 2 * -180)
         self.assertAlmostEqual(float(transfer.slope(1)), 0)
+        # flat beyond the future benefit, whatever the order
+        for order in (0.5, 1, 2):
+            beyond = PowerLawTransfer(0.5, 100, 10, order=order)
+            self.assertEqual(float(beyond.slope(1.2)), 0)
+        self.assertAlmostEqual(float(PowerLawTransfer(0.5, 100, 10).slope(1)), -180)
         np.testing.assert_allclose(transfer.linearized([0.5, 0.6]), [100, 64])
         linear = PowerLawTransfer(0.5, 100, 0)
         np.testing.assert_allclose(linear([0, 0.25, 1]), [200, 150, 0])
@@ -295,6 +322,11 @@ class TestTransfer(unittest.TestCase):
         )
         hull = efficient_frontier(frame)
         self.assertEqual(list(frame.index[hull]), ["BL", "GEO", "ALL", "ALL-MC"])
+        # alternatives of the same ratio (on a line) are efficient
+        line = pd.DataFrame({"benefit": [0, 1, 2, 2.5], "cost": [0, 1, 2, 4]})
+        self.assertEqual(efficient_frontier(line).tolist(), [True, True, True, True])
+        line.loc[1, "benefit"] = 0.9
+        self.assertEqual(efficient_frontier(line).tolist(), [True, False, True, True])
         # the same front as pareto_front, apart from ties
         np.testing.assert_array_equal(
             pareto.to_numpy()[:-1],
