@@ -804,19 +804,21 @@ def _find_routed_downlinks(
         else np.full(len(observations), None, dtype=object)
     )
     ends = as_nanoseconds(observations["end"])
-    # an observation of each satellite that each observation's data reaches
+    # an observation of each satellite that each observation's data reaches,
+    # at each time it could be ready there (with fewer crosslinks if later)
     origin, holder, hops, times = [], [], [], []
     for row, (satellite, end) in enumerate(zip(satellites, ends)):
         if satellite is None or pd.isna(satellite) or satellite not in windows:
             continue
-        for other, (time, count) in route_data(
+        for other, routes in route_data(
             windows, satellite, int(end), duration=duration, buffer=buffer
         ).items():
-            if count > 0:
-                origin.append(row)
-                holder.append(other)
-                hops.append(count)
-                times.append(time)
+            for time, count in routes:
+                if count > 0:
+                    origin.append(row)
+                    holder.append(other)
+                    hops.append(count)
+                    times.append(time)
     reached = pd.to_datetime(np.array(times, dtype=np.int64), utc=True).as_unit("ns")
     rows = pd.DataFrame(
         {

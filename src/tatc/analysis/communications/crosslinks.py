@@ -8,7 +8,6 @@ through them (see `tatc.analysis.compute_latencies`).
 from __future__ import annotations
 
 import bisect
-import heapq
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -193,35 +192,47 @@ def get_crosslink_windows(crosslinks: pd.DataFrame, duration: timedelta) -> Wind
 
 def route_data(
     windows: Windows, source: Any, ready: int, *, duration: int, buffer: int
-) -> dict[Any, tuple[int, int]]:
+) -> dict[Any, list[tuple[int, int]]]:
     """
     Routes data through crosslinks from a satellite where it is ready
-    (nanoseconds): the earliest time (and the fewest crosslinks, of the
-    earliest routes) that each other satellite reached has the data ready to
-    send, receiving it over a crosslink that lasts the whole `duration` and
-    buffering it for `buffer` (see `compute_latencies`). A satellite may
-    hold data until a crosslink is available, so the earliest arrival at
-    each satellite is found in order of arrival (Dijkstra's algorithm on a
-    time-dependent network whose links are first in, first out).
+    (nanoseconds): the times that each satellite reached has the data ready
+    to send, receiving it over a crosslink that lasts the whole `duration`
+    and buffering it for `buffer` (see `compute_latencies`), with the
+    crosslinks that carry it there. A satellite may hold data until a
+    crosslink is available, so the earliest arrival at each satellite by at
+    most each number of crosslinks is found in rounds of one more crosslink
+    (on a time-dependent network whose links are first in, first out).
+
+    Returns:
+        dict: the routes to each satellite reached (and to the source, by no
+            crosslinks): the time it has the data ready and the number of
+            crosslinks that carry the data there, the earliest by at most
+            each number of crosslinks, so each route is earlier than those
+            of fewer crosslinks (any of which may still downlink the data as
+            early, by fewer crosslinks).
     """
-    best = {source: (ready, 0)}
-    heap = [(ready, 0, source)]
-    done = set()
-    while heap:
-        time, hops, satellite = heapq.heappop(heap)
-        if satellite in done:
-            continue
-        done.add(satellite)
-        for other, starts, ends in windows.get(satellite, ()):
-            if other in done:
-                continue
-            # the first crosslink that lasts the whole duration from when
-            # the data is ready (or from its start, if later)
-            k = bisect.bisect_left(ends, time + duration)
-            if k == len(ends):
-                continue
-            arrival = (max(time, starts[k]) + duration + buffer, hops + 1)
-            if other not in best or arrival < best[other]:
-                best[other] = arrival
-                heapq.heappush(heap, (*arrival, other))
-    return best
+    best = {source: ready}
+    routes = {source: [(ready, 0)]}
+    # the satellites whose earliest arrival improved in the last round
+    frontier = {source: ready}
+    hops = 0
+    while frontier:
+        hops += 1
+        improved: dict[Any, int] = {}
+        for satellite, time in frontier.items():
+            for other, starts, ends in windows.get(satellite, ()):
+                # the first crosslink that lasts the whole duration from when
+                # the data is ready (or from its start, if later)
+                k = bisect.bisect_left(ends, time + duration)
+                if k == len(ends):
+                    continue
+                arrival = max(time, starts[k]) + duration + buffer
+                if other in best and arrival >= best[other]:
+                    continue
+                if other not in improved or arrival < improved[other]:
+                    improved[other] = arrival
+        for other, arrival in improved.items():
+            best[other] = arrival
+            routes.setdefault(other, []).append((arrival, hops))
+        frontier = improved
+    return routes

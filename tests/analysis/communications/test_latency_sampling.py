@@ -838,6 +838,22 @@ class TestCrosslinkLatencies(unittest.TestCase):
             [("A", "B", 0, 50), ("B", "C", 0, 50), ("A", "C", 0, 50)]
         )
         self.assertEqual(self._latency(crosslinks), (30, "C", 1))
+        # a route that reaches C later, by fewer crosslinks, downlinks as early
+        later = self._crosslinks(
+            [("A", "B", 0, 50), ("B", "C", 0, 50), ("A", "C", 3, 50)]
+        )
+        self.assertEqual(self._latency(later), (30, "C", 1))
+        # as does one that reaches a satellite D later, by fewer crosslinks,
+        # before D's crosslink with C
+        relayed = self._crosslinks(
+            [
+                ("A", "B", 0, 50),
+                ("B", "D", 0, 50),
+                ("A", "D", 3, 50),
+                ("D", "C", 20, 25),
+            ]
+        )
+        self.assertEqual(self._latency(relayed), (30, "C", 2))
         # (without the crosslinks of satellite C, directly)
         self.assertEqual(
             self._latency(crosslinks[crosslinks.satellite == "B"]), (100, "A", 0)
