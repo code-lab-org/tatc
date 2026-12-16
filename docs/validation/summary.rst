@@ -490,6 +490,19 @@ Trade Studies
        are not identified for VHR-2 (0.93) or SAR-1 (1.37), which other inputs fit as well, and VHR-1's (3.64, 3.9
        times VHR-2's) fits its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
+   * - Agile scheduling (`schedule_tasks` with given opportunities, `Agility.slew_times`, `order`,
+       `max_images_per_orbit`, `compute_tasking_metrics`)
+     - Yin et al. (2026), EOS-Bench: 20 agile satellites imaging 500 targets over 12 hours, with access windows and
+       the schedules of 8 solvers
+     - The instance's windows follow its orbits from 27 April 2026 17:29:55 UTC, not their stated epoch (its epoch
+       format falls back to the time of generation; 3% of windows above the horizon from the stated epoch, 97% by
+       SGP4 from the fitted one), and its envelope bounds inertial attitude angles (median 60° off nadir); the
+       published metrics are reproduced, but every published schedule slews faster than the paper's transition
+       times (its angles are never read, so slews take a constant 11.66 s); on the same windows and rules, TAT-C's
+       greedy insertion by flexibility exceeds every published solver (TP 2841 vs. 2833, TCR 0.990 vs. 0.986, in
+       0.5 vs. 86 s); the exact MIP's candidates reach 21% of the windows; as stated, the instance is lightly
+       constrained (all tasks imaged by 20 satellites; with 1 to 3, the per-orbit energy budget binds before the
+       slews) (:doc:`trade_studies/ValidateSchedulingEOSBench`)
 
 Modeling Guidance
 =================
@@ -620,6 +633,14 @@ numerical error in TAT-C:
   published optical design use more power than its 400 W payload, so size
   their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
   arrays' drag) rather than a power fraction of the payload's alone.
+* **Scheduling benchmarks.** Check a benchmark's access windows against its
+  stated orbits and attitude envelope, and its published schedules against
+  its stated rules, before comparing schedulers on them; then compare them on
+  the same windows and rules (`schedule_tasks(opportunities=...)` with the
+  benchmark's angles, durations, slew times, and per-orbit limits). The
+  published EOS-Bench instance follows neither its stated epoch nor its
+  stated envelope, and its published schedules do not follow its transition
+  times.
 
 Not Modeled
 ===========
@@ -701,4 +722,9 @@ or added before the results above, including:
   of arrays along the flow and the fixed mass of power systems, which it
   found eq. (4) and a payload's fraction of the dry mass to miss, and arrays
   sized at the worst beta angle of their orientation over the life rather
-  than at a beta angle of 0.
+  than at a beta angle of 0;
+* tables of slew times by angle, slew angles summed by axes, task orders by
+  profit and flexibility, durations by task, limits of images per orbit,
+  given opportunities with their attitude angles, and schedule metrics in
+  `schedule_tasks`, which `ValidateSchedulingEOSBench` needed to compare it
+  with published schedulers on the same windows and rules.

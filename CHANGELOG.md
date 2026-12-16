@@ -1,5 +1,18 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Added:
+ - Validation notebook `ValidateSchedulingEOSBench`: the published instance of the EOS-Bench agile scheduling benchmark of Yin et al. (2026), 20 satellites imaging 500 targets, whose access windows are checked against its stated orbits and attitude envelope, whose eight published schedules are checked against its stated rules, and which TAT-C's `schedule_tasks` schedules on the same windows and rules and on its stated geometry.
+ - Slew time tables in `Agility`: `slew_times` gives the time of a slew by its angle (interpolated, constant below the first angle and extended at the last slope), in place of `max_rate`, and `slew_angle="axes"` measures a slew by the sum of the changes of its roll, pitch, and yaw angles rather than the eigenaxis angle.
+ - Task orders in `schedule_tasks`: `order` inserts requests by priority (the default), by profit (a `profit` column), by flexibility (fewest opportunities first), or in a given sequence of labels (`tasking.ORDERS`).
+ - Durations and per-orbit limits in `schedule_tasks`: `dwell` (or a `dwell` column of the requests) sets each request's imaging time, and `max_images_per_orbit` limits the images of each satellite in each orbit.
+ - Given opportunities in `schedule_tasks`: `opportunities` schedules a table of opportunities collected elsewhere, optionally with sampled `roll`, `pitch`, and `yaw` angles of each, in place of collecting them.
+ - `compute_tasking_metrics`: the images, profit, completion, balance, and timeliness of a tasking plan (`tasking.TASKING_METRICS`).
+
+Changed:
+ - `Agility.max_rate` is optional, required unless `slew_times` is given.
+
 ## 3.10.0
 
 Added seven validation notebooks of published studies (spacecraft sizing in very low Earth orbit, radio occultation profile counts and architectures, a federated Earth-observation and broadband system, commercial ground station selection, staged deployment of mega-constellations, and broadband constellation throughput), and the capabilities they use: the power, solar arrays, batteries, and propulsion hardware of sized spacecraft; ground station selection, contact schedules, and service prices; broadband throughput with interference and DVB-S2X modes; recording yields of occultation receivers; and uncertain processes, staged deployment paths, cash flows, ground segment costs, and games of collaborative systems in trade studies. scipy is now required, naive datetimes are rejected everywhere, importing `tatc` is lazy and no longer imports numba, and the modules of missions move to `tatc.tradespace.missions`.
