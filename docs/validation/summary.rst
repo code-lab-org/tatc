@@ -490,6 +490,18 @@ Trade Studies
        are not identified for VHR-2 (0.93) or SAR-1 (1.37), which other inputs fit as well, and VHR-1's (3.64, 3.9
        times VHR-2's) fits its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
+   * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
+       `compare_cost_effectiveness`, `efficient_frontier`)
+     - Boukabara and Hoffman (2022): ATMS's benefit to global NWP (Figs. 2 and 3); Hoffman et al. (2025): eight
+       constellations' lives saved from CAT events and cost effectiveness (Figs. 4, 8, and 12)
+     - Fig. 3b's scores reproduced except the refresh of the temperature and humidity profiles (0 in Fig. 3b, 0.67
+       from Fig. 2's tables): benefit 0.454 from the tables, 0.429 from Fig. 3b's scores (paper 0.43); lives saved
+       within 4 a year for an event and 2 in total in six cases (1279 vs. 1278 in the standard case); INB within
+       $0.01B; the paper's efficient frontier (BL-EC, GEO-EC, ALL-EC, ALL-MC) with extended dominance (BL-MC
+       is not dominated); in the MC Costs case, GEO-MC joins it and BL-MC lies $0.014B below it (the paper adds
+       both). TAT-C's simulation of one ATMS refreshes every 11.5 h (ASPEN 12 h), with latencies of 0.33 to 0.81 h
+       by network (1.5 h) and a benefit of 0.452 to 0.455 (0.454); a second satellite raises the benefit to 0.486,
+       which the maximum benefit by variable misses (:doc:`trade_studies/ValidateBenefitASPEN`)
 
 Modeling Guidance
 =================
@@ -620,6 +632,15 @@ numerical error in TAT-C:
   published optical design use more power than its 400 W payload, so size
   their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
   arrays' drag) rather than a power fraction of the payload's alone.
+* **Benefits of constellations.** The maximum benefit by variable credits a
+  constellation with its best system's performance in each variable, so it
+  gives no benefit to more satellites of one design: it suits applications
+  that view each variable from its best source, but is a lower bound for those
+  that assimilate every observation, such as global NWP. Score the performance
+  of the constellation as a whole (its simulated refresh and coverage) for
+  those. Judge alternatives by the efficient frontier with extended dominance,
+  as cost-effectiveness analysis does; without it, alternatives that a mix of
+  two others beats stay on the frontier.
 
 Not Modeled
 ===========
@@ -634,6 +655,11 @@ Not Modeled
   schedules (only `schedule_tasks` times slews, by an agility, between the
   images it plans).
 * Acquisition plans, downlink processing time, and data gaps.
+* Synergies of observing systems in benefits: an `Application` scores one
+  performance table, so combining systems needs a table of their joint
+  performance, or the maximum benefit by variable; the benefit of
+  redundancy, and of performance past an application's most useful values,
+  is not valued.
 * Reconfiguration of satellites between shells and launches shared by planes,
   which `ValidateStagedDeploymentMLSD` writes in the notebook. The failures and
   capability phases of a mission are not summarized over the scenarios of an
