@@ -60,6 +60,23 @@ def _place(latitudes: pd.Series, longitudes: pd.Series) -> tuple[float, float]:
     return round((row + 0.5) * CELL, 3), round((column + 0.5) * CELL, 3)
 
 
+def _in_box(
+    table: pd.DataFrame, south: float, north: float, west: float, east: float
+) -> pd.Series:
+    """
+    Whether each row's latitude and longitude are within a box, whose
+    longitudes run east from `west` to `east` (across the antimeridian if
+    `west` is greater than `east`).
+    """
+    longitudes = table["longitude"]
+    within = (
+        longitudes.between(west, east)
+        if west <= east
+        else (longitudes >= west) | (longitudes <= east)
+    )
+    return table["latitude"].between(south, north) & within
+
+
 def _daily(dates: pd.Series, region: str, column: str) -> pd.DataFrame:
     """
     The number of events of each day with any.
@@ -84,11 +101,7 @@ def main(firms: Path, landslides: Path) -> None:
                 usecols=["latitude", "longitude", "acq_date", "type"],
             )
             detections.append(
-                table[
-                    (table["type"] == 0)
-                    & table["latitude"].between(south, north)
-                    & table["longitude"].between(west, east)
-                ]
+                table[(table["type"] == 0) & _in_box(table, south, north, west, east)]
             )
         table = pd.concat(detections)
         latitude, longitude = _place(table["latitude"], table["longitude"])
