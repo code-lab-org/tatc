@@ -45,7 +45,10 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
 
     With a budget of `captures`, each target's observations are those that
     `tatc.analysis.select_captures` selects (such as the images a
-    satellite's energy allows), to minimize the mean response.
+    satellite's energy allows), to minimize the mean response to their
+    observation (not to the delivery of their data, even if `delivered`);
+    an observed target without captures in the period counts as one not
+    observed.
 
     The metrics are the share of onsets answered (`responded`, from 0 to 1,
     the mean of the targets'), the mean, quantiles, and longest waits
@@ -169,6 +172,7 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
         columns = ["responded", "response", *names, "max_response"]
         if self.deadline is not None:
             columns.append("within_deadline")
+        observed = int(observations["target_hash"].nunique())
         if len(observations) > 0:
             if self.captures is not None:
                 observations = select_captures(
@@ -200,10 +204,10 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
             )
         else:
             frame = pd.DataFrame(columns=columns, dtype=float)
-        count = len(frame) if self.targets is None else self.targets
-        if count < len(frame):
+        count = observed if self.targets is None else self.targets
+        if count < observed:
             raise ValueError(
-                f"{len(frame)} targets are observed, more than the {count} targets"
+                f"{observed} targets are observed, more than the {count} targets"
             )
         if count > len(frame):
             breaks, rates = _get_onset_density(self.onset_density, start, end)

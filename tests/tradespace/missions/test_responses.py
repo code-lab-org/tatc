@@ -104,6 +104,19 @@ class TestResponseMetrics(unittest.TestCase):
         with self.assertRaises(ValueError):
             ResponseMetrics(START, END, targets=2)(_observations())
 
+    def test_targets_without_captures(self):
+        """
+        Tests that an observed target without captures in the period counts
+        as one not observed.
+        """
+        late = _observations({**HOURS, 2: [11.0]})
+        metrics = ResponseMetrics(START, END, captures=10)(late)
+        padded = ResponseMetrics(START, END, targets=3)(
+            _observations({0: HOURS[0], 1: HOURS[1]})
+        )
+        self.assertAlmostEqual(metrics["responded"], padded["responded"])
+        self.assertAlmostEqual(metrics["response"], padded["response"])
+
     def test_captures_deadline_and_prefix(self):
         """
         Tests a budget of captures, a deadline, and a prefix of the names.

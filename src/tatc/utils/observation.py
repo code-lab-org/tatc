@@ -609,7 +609,9 @@ def estimate_visits_per_day(
     curvature of the swath, and counts no visits beyond the highest latitude
     (where a swath reaches half its width further); it rises steeply toward
     the highest latitude, where the tracks run along the parallel, and is at
-    most two visits a revolution. Within a few degrees of the highest
+    most two visits a revolution, and one a revolution at the highest
+    latitude itself (such as the equator of an equatorial orbit), whose
+    track touches the parallel once a revolution. Within a few degrees of the highest
     latitude, collect observations instead (see
     `tatc.analysis.collect_observations`); elsewhere, it is within a few
     percent of them for swaths of tens of kilometers.
@@ -632,6 +634,10 @@ def estimate_visits_per_day(
     )
     cos2 = np.cos(np.radians(latitude)) ** 2
     cos2i = np.cos(np.radians(inclination)) ** 2
-    excess = np.where(cos2 > cos2i, cos2 - cos2i, np.inf)
+    # the highest latitude, within rounding
+    turning = np.abs(cos2 - cos2i) <= 1e-12
+    excess = np.where((cos2 > cos2i) & ~turning, cos2 - cos2i, np.inf)
     visits = revolutions * swath_width / (np.pi * constants.EARTH_MEAN_RADIUS)
-    return np.minimum(visits / np.sqrt(excess), 2 * revolutions)
+    return np.where(
+        turning, revolutions, np.minimum(visits / np.sqrt(excess), 2 * revolutions)
+    )

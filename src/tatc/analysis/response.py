@@ -336,9 +336,10 @@ def _get_waits(
     one look and before the next (or after the start of the period, before
     the first) is answered by the earliest answer of the next look and those
     after it, so that, within a piece of constant density, its wait falls
-    uniformly within an interval. With `at_end`, a look at the end of the
-    period answers at once (as though observed and delivered then), so that
-    every onset is answered by the end at the latest.
+    uniformly within an interval. With `at_end`, the onsets that no look
+    answers are answered at the end of the period (as though observed and
+    delivered then), and the others keep their answers (also those after the
+    end, of looks or deliveries after it).
 
     Returns:
         tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]: the low and high
@@ -346,10 +347,6 @@ def _get_waits(
             answered (the length of each is that of its onsets), and the
             density of its onsets (per second)
     """
-    if at_end:
-        position = int(np.searchsorted(look, length, side="right"))
-        look = np.insert(look, position, length)
-        answer = np.insert(answer, position, length)
     # the earliest answer of each look and those after it
     earliest = np.minimum.accumulate(answer[::-1])[::-1]
     inside = breaks[(breaks > 0) & (breaks < length)]
@@ -361,6 +358,8 @@ def _get_waits(
     rate = rates[np.searchsorted(breaks, low_onset, side="right") - 1]
     answers = np.full(len(low_onset), np.inf)
     answers[answered] = earliest[following[answered]]
+    if at_end:
+        answers[~np.isfinite(answers)] = length
     kept = np.isfinite(answers) & (rate > 0)
     return (
         (answers - high_onset)[kept],
@@ -516,9 +515,10 @@ def compute_response_statistics(
             (non-negative), indexed by the timezone-aware times (distinct,
             in order) from which they hold, or `None` (default) for onsets
             equally likely at any time.
-        answer_at_end (bool): `True` to answer the onsets after the last
-            observation (or delivery) at the end of the period, or `False`
-            (default) to leave them unanswered.
+        answer_at_end (bool): `True` to answer the onsets that no
+            observation answers (those after the last observation, or, with
+            `delivered`, after the last delivered) at the end of the period,
+            or `False` (default) to leave them unanswered.
 
     Returns:
         geopandas.GeoDataFrame: a row per target, with `responded`,
@@ -796,6 +796,8 @@ def _get_bandwidth(
     else:
         angles = 2 * np.pi * positions / period
         resultant = abs(complex(np.sum(weights * np.exp(1j * angles)))) / total
+        # rounding can leave the resultant of events at one phase just above one
+        resultant = min(resultant, 1.0)
         spread = (
             period / (2 * np.pi) * np.sqrt(-2 * np.log(resultant))
             if resultant > 0
@@ -826,6 +828,30 @@ def _get_event_weights(
     return values
 
 
+def _get_cumulative_mass(
+    points: np.ndarray, centers: np.ndarray, weights: np.ndarray, width: float | None
+) -> np.ndarray:
+    """
+    Gets the mass of events (at centers, seconds, with weights) before each
+    point (seconds): of a Gaussian kernel of each (of a standard deviation
+    `width`, seconds), or of the events themselves (without a width).
+    """
+    if not width:
+        order = np.argsort(centers)
+        cumulative = np.concatenate([[0.0], np.cumsum(weights[order])])
+        return cumulative[np.searchsorted(centers[order], points, side="left")]
+    # pylint: disable-next=import-outside-toplevel,no-name-in-module
+    from scipy.special import ndtr
+
+    result = np.zeros(len(points))
+    # events a chunk, so that each holds about 2^22 values of kernels and points
+    size = max(1, 2**22 // len(points))
+    for chunk in range(0, len(centers), size):
+        kernels = ndtr((points[None, :] - centers[chunk : chunk + size, None]) / width)
+        result += weights[chunk : chunk + size] @ kernels
+    return result
+
+
 def _get_step_masses(
     positions: np.ndarray,
     weights: np.ndarray,
@@ -839,34 +865,27 @@ def _get_step_masses(
     standard deviation `width`, seconds), integrated exactly over each
     step, or of the events themselves (without a width), repeated every
     period (seconds), if any.
-    """
-    # pylint: disable-next=import-outside-toplevel,no-name-in-module
-    from scipy.special import ndtr
 
-    length = edges[-1]
-    # the repetitions of each event that may reach the period
+    With a period, the mass from the start to a time is that of the whole
+    periods before it and of its phase in the period, of the repetitions of
+    the events that reach one period: a few, however long the analysis.
+    """
+    if period is None:
+        return np.diff(_get_cumulative_mass(edges, positions, weights, width))
+    # the repetitions of each event that may reach one period
     reach = 8 * width if width else 0.0
-    shifts = (
-        np.zeros(1)
-        if period is None
-        else period
-        * np.arange(
-            np.floor(-reach / period) - 1, np.ceil((length + reach) / period) + 1
-        )
+    shifts = period * np.arange(
+        np.floor(-reach / period) - 1, np.ceil((period + reach) / period) + 1
     )
-    masses = np.zeros(len(edges) - 1)
-    for chunk in range(0, len(positions), 4096):
-        centers = (positions[chunk : chunk + 4096, None] + shifts[None, :]).ravel()
-        mass = np.repeat(weights[chunk : chunk + 4096], len(shifts))
-        if width:
-            # the mass of each kernel in each step, from its distribution function
-            cumulative = ndtr((edges[None, :] - centers[:, None]) / width)
-            masses += mass @ np.diff(cumulative, axis=1)
-        else:
-            inside = (centers >= 0) & (centers < length)
-            steps = np.searchsorted(edges, centers[inside], side="right") - 1
-            masses += np.bincount(steps, weights=mass[inside], minlength=len(masses))
-    return masses
+    centers = (positions[:, None] + shifts[None, :]).ravel()
+    repeated = np.repeat(weights, len(shifts))
+    phases, inverse = np.unique(
+        np.concatenate([[0.0, period], np.mod(edges, period)]), return_inverse=True
+    )
+    cumulative = _get_cumulative_mass(phases, centers, repeated, width)
+    cumulative = cumulative[inverse] - cumulative[inverse[0]]
+    whole = cumulative[1]  # the mass of one period
+    return np.diff(np.floor(edges / period) * whole + cumulative[2:])
 
 
 def estimate_onset_density(

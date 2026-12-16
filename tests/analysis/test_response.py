@@ -529,6 +529,22 @@ class TestAnswerAtEnd(unittest.TestCase):
                     elif isinstance(expected[column], float):
                         self.assertAlmostEqual(actual[column], expected[column])
 
+    def test_answers_after_end(self):
+        """
+        Tests that onsets answered by a delivery after the end of the period
+        keep their answer, and those that nothing answers wait for the end.
+        """
+        observations = _observations({PLACE: [(5.0, 12.0)]})
+        statistics = compute_response_statistics(
+            observations, START, END, delivered=True, answer_at_end=True
+        ).iloc[0]
+        hours = timedelta(hours=1)
+        self.assertAlmostEqual(statistics.responded, 1)
+        self.assertAlmostEqual(statistics.max_response / hours, 12)
+        # onsets to 5 h wait for 12 h, those after it for 10 h
+        mean = (5 * (12 - 2.5) + 5 * (10 - 7.5)) / 10
+        self.assertAlmostEqual(statistics.response / hours, mean)
+
     def test_targets_without_observations(self):
         """
         Tests that the onsets of targets without observations wait for the
@@ -644,6 +660,33 @@ class TestEstimateOnsetDensity(unittest.TestCase):
         )
         self.assertGreater(wrapped.iloc[-1], 100 * unwrapped.iloc[-1])
 
+    def test_short_period(self):
+        """
+        Tests a period of repetition much shorter than the analysis: the
+        density repeats every period, of the events of any day.
+        """
+        events = [START + timedelta(hours=h) for h in (-30.5, 6.25, 6.5, 100.0)]
+        density = estimate_onset_density(
+            events,
+            START,
+            START + 60 * self.DAY,
+            period=self.DAY,
+            bandwidth=timedelta(hours=2),
+            step=timedelta(hours=1),
+        )
+        days = density.to_numpy().reshape(60, 24)
+        self.assertTrue(np.allclose(days, days[0]))
+        self.assertAlmostEqual(density.mean(), 1)
+        hours = np.arange(24) + 0.5
+        expected = sum(
+            norm.pdf((hours - center + 24 * k) / 2)
+            for center in (17.5, 6.25, 6.5, 4.0)
+            for k in (-1, 0, 1)
+        )
+        self.assertTrue(
+            np.allclose(days[0] / days[0].max(), expected / expected.max(), atol=0.01)
+        )
+
     def test_scott(self):
         """
         Tests Scott's rule, with the circular spread of events over a
@@ -672,6 +715,13 @@ class TestEstimateOnsetDensity(unittest.TestCase):
                 estimate_onset_density(events[:1], START, end, bandwidth=None),
             )
         )
+        # one event of a past year, whose circular spread rounds to zero
+        past = [datetime(2020, 3, 4, 5, 17, tzinfo=timezone.utc)]
+        year = timedelta(days=365.2425)
+        start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        single = estimate_onset_density(past, start, start + year, period=year)
+        self.assertEqual(single.idxmax(), datetime(2024, 3, 4, tzinfo=timezone.utc))
+        self.assertEqual(int((single > 0).sum()), 1)
 
     def test_uniform_fraction(self):
         """

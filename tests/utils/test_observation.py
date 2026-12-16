@@ -522,6 +522,14 @@ class TestEstimateVisitsPerDay(unittest.TestCase):
         self.assertTrue(np.all(np.diff(visits[2:7]) > 0))
         self.assertTrue(np.allclose(visits[:2], visits[3:5][::-1]))
         self.assertTrue(np.all(visits[7:] == 0))
+        # one visit a revolution at the highest latitude, as at the equator of
+        # an equatorial orbit
+        for latitude, inclination in [(30, 30), (0, 0), (-45, 135)]:
+            self.assertAlmostEqual(
+                estimate_visits_per_day(latitude, 500e3, inclination, 25e3),
+                estimate_visits_per_day(0, 500e3, 90, 2 * np.pi * EARTH_MEAN_RADIUS)
+                / 2,
+            )
         self.assertLess(estimate_visits_per_day(82.59, 500e3, 97.4, 3e6), 31)
 
     def test_observations(self):
