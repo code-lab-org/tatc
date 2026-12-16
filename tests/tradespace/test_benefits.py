@@ -146,10 +146,13 @@ class TestApplication(unittest.TestCase):
     def test_invalid(self):
         """Requirements need priorities, and only they, not negative or all
         0, and fundamental attributes must be required."""
-        with self.assertRaises(ValueError):
-            Application({"T": {"dx": (50, 2)}}, {"T": {"dx": 1, "D": 1}})
-        with self.assertRaises(ValueError):
-            Application({"T": {"dx": (50, 2), "D": (0, 1)}}, {"T": {"dx": 1}})
+        for ranges, priorities in (
+            ({"T": {"dx": (50, 2)}}, {"T": {"dx": 1, "D": 1}}),
+            ({"T": {"dx": (50, 2)}}, {"T": {"dx": 1}, "RH": {"dx": 1}}),
+            ({"T": {"dx": (50, 2), "D": (0, 1)}}, {"T": {"dx": 1}}),
+        ):
+            with self.assertRaisesRegex(ValueError, "needs a priority"):
+                Application(ranges, priorities)
         with self.assertRaises(ValueError):
             Application({"T": {"dx": (50, 2)}}, {"T": {"dx": -1}})
         with self.assertRaises(ValueError):
@@ -230,6 +233,16 @@ class TestPortfolios(unittest.TestCase):
             evaluate_portfolios(
                 _application(), self.performances, self.costs, include=["radar"]
             )
+        # include and sizes are only of combinations
+        for options in ({"include": ["sounder"]}, {"sizes": [1]}):
+            with self.assertRaisesRegex(ValueError, "not with portfolios"):
+                evaluate_portfolios(
+                    _application(),
+                    self.performances,
+                    self.costs,
+                    portfolios=[["imager"]],
+                    **options,
+                )
         with self.assertRaises(ValueError):
             evaluate_portfolios(
                 {"nwp": _application()},

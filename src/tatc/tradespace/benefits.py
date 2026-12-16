@@ -150,6 +150,7 @@ class Application:
         variables = list(dict.fromkeys([*ranges.index, *priorities.index]))
         attributes = list(dict.fromkeys([*ranges.columns, *priorities.columns]))
         ranges = ranges.reindex(index=variables, columns=attributes)
+        ranges = ranges.astype(object).where(ranges.notna(), None)
         priorities = priorities.reindex(index=variables, columns=attributes)
         functions = pd.DataFrame(
             [[_as_score(value) for value in row] for row in ranges.to_numpy()],
@@ -369,9 +370,9 @@ def evaluate_portfolios(
             their systems), or `None` for every combination of the systems
             (of `sizes`, with those of `include`).
         include (Iterable): Systems of every combination (such as a
-            baseline).
+            baseline), not with `portfolios`.
         sizes (Iterable[int] | None): The numbers of systems of the
-            combinations, or `None` for any.
+            combinations, or `None` for any, not with `portfolios`.
         weights (Mapping[Any, float] | None): The weight of each application
             (positive), or `None` for equal weights.
 
@@ -383,7 +384,8 @@ def evaluate_portfolios(
 
     Raises:
         ValueError: if a system has no cost, a portfolio names an unknown
-            system, a weight is not positive, an application is named as a
+            system, `include` or `sizes` is given with `portfolios`, a
+            weight is not positive, an application is named as a
             column of the result (other than a single one named `benefit`),
             or the combinations are too many (more than 2^22).
     """
@@ -401,8 +403,10 @@ def evaluate_portfolios(
         weights = {app: 1.0 for app in applications}
     if set(weights) != set(applications) or any(not w > 0 for w in weights.values()):
         raise ValueError("weights must be positive and of each application")
+    include = list(dict.fromkeys(include))
+    if portfolios is not None and (include or sizes is not None):
+        raise ValueError("include and sizes are of combinations: not with portfolios")
     if portfolios is None:
-        include = list(dict.fromkeys(include))
         unknown = [name for name in include if name not in index]
         if unknown:
             raise ValueError(f"unknown systems to include: {unknown}")
