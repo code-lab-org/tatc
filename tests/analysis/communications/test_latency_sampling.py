@@ -604,6 +604,64 @@ class TestLatencyAnalysis(IssConstellationTestCase):
         with self.assertRaisesRegex(ValueError, "processing"):
             compute_latencies(observations, downlinks, processing=timedelta(minutes=-1))
 
+    def test_compute_latencies_during_contact_by_satellite(self):
+        """
+        Test that each satellite's observations are downlinked by its own
+        during_contact option, as with that option alone, that the
+        observations of other platforms need none, and that a satellite
+        without an option, or an unknown option, raises a ValueError.
+        """
+        observations = [
+            self._make_observation(0, 2, 3, 4),
+            self._make_observation(1, 12, 13, 14),
+            self._make_observation(2, 6, 8, 11),
+        ]
+        downlinks = [
+            self._make_downlink("S1", 10, 20),
+            self._make_downlink("S2", 100, 110),
+        ]
+        both = gpd.GeoDataFrame(
+            [
+                *observations,
+                *(
+                    {**o, "target_hash": o["target_hash"] + 3, "satellite": "B"}
+                    for o in observations
+                ),
+            ],
+            crs="EPSG:4326",
+        )
+        contacts = gpd.GeoDataFrame(
+            [*downlinks, *({**d, "satellite": "B"} for d in downlinks)],
+            crs="EPSG:4326",
+        )
+        latencies = compute_latencies(
+            both, contacts, {"A": "next", "B": "immediate", "C": "end"}
+        ).set_index("target_hash")
+        minutes = latencies.latency.dt.total_seconds() / 60
+        for satellite, option, offset in [("A", "next", 0), ("B", "immediate", 3)]:
+            latency, station = self._synthetic_latencies(option)
+            for target in range(3):
+                self.assertEqual(minutes[target + offset], latency[target])
+                self.assertEqual(
+                    latencies.ground_station[target + offset], station[target]
+                )
+                self.assertEqual(latencies.satellite[target + offset], satellite)
+        # (the observations of other platforms are kept without a downlink)
+        aircraft = {**observations[0], "target_hash": 9, "aircraft": "P-3"}
+        del aircraft["satellite"]
+        mixed = gpd.GeoDataFrame([observations[1], aircraft], crs="EPSG:4326")
+        latencies = compute_latencies(mixed, contacts, {"A": "immediate"}).set_index(
+            "target_hash"
+        )
+        self.assertEqual(latencies.latency[1], pd.Timedelta(0))
+        self.assertTrue(pd.isna(latencies.latency[9]))
+        alone = gpd.GeoDataFrame([aircraft], crs="EPSG:4326")
+        self.assertTrue(compute_latencies(alone, contacts, {})["latency"].isna().all())
+        with self.assertRaisesRegex(ValueError, "no option.*'B'"):
+            compute_latencies(both, contacts, {"A": "next"})
+        with self.assertRaisesRegex(ValueError, "of 'B'"):
+            compute_latencies(both, contacts, {"A": "next", "B": "later"})
+
     def test_compute_latencies_during_contact_invalid(self):
         """
         Test that an unknown during_contact option raises a ValueError.
