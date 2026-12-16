@@ -3,7 +3,7 @@
 ## Unreleased
 
 Added:
- - Validation notebook `ValidateSchedulingEOSBench`: an audit of the published instance of the EOS-Bench agile scheduling benchmark of Yin et al. (2026), 20 satellites imaging 500 targets, whose access windows (computed by Orekit) cross-check TAT-C's orbits and viewing geometry and whose eight published schedules are checked against its stated model of agility, with TAT-C's `schedule_tasks` compared on the same windows and rules.
+ - Validation notebook `ValidateGeometryEOSBench`: an audit of the published instance of the EOS-Bench agile scheduling benchmark of Yin et al. (2026), 20 satellites imaging 500 targets, whose access windows (computed by Orekit) cross-check TAT-C's orbits and viewing geometry and whose eight published schedules are checked against its stated model of agility, with TAT-C's `schedule_tasks` compared on the same windows and rules.
  - Slew time tables in `Agility`: `slew_times` gives the time of a slew by its angle (interpolated, constant below the first angle and extended at the last slope), in place of `max_rate`, and `slew_angle="axes"` measures a slew by the sum of the changes of its roll, pitch, and yaw angles rather than the eigenaxis angle.
  - Task orders in `schedule_tasks`: `order` inserts requests by priority (the default), by profit (a `profit` column), by flexibility (fewest opportunities first), or in a given sequence of labels (`tasking.ORDERS`).
  - Durations and per-orbit limits in `schedule_tasks`: `dwell` (or a `dwell` column of the requests) sets each request's imaging time, and `max_images_per_orbit` limits the images of each satellite in each orbit (an image whose earliest time falls in a full orbit is tried from the start of the next).

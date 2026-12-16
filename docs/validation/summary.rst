@@ -504,7 +504,7 @@ Trade Studies
        21% of the windows. The instance is not a reference for scheduling quality: on the same windows and rules,
        TAT-C's greedy insertion compares like for like with the published solvers (TP 2838 within the
        benchmark's count of images by orbit, vs. SA's 2833)
-       (:doc:`trade_studies/ValidateSchedulingEOSBench`)
+       (:doc:`trade_studies/ValidateGeometryEOSBench`)
 
 Modeling Guidance
 =================
@@ -728,7 +728,7 @@ or added before the results above, including:
 * tables of slew times by angle, slew angles summed by axes, task orders by
   profit and flexibility, durations by task, limits of images per orbit,
   given opportunities with their attitude angles, and schedule metrics in
-  `schedule_tasks`, which `ValidateSchedulingEOSBench` needed to compare it
+  `schedule_tasks`, which `ValidateGeometryEOSBench` needed to compare it
   with published schedulers on the same windows and rules, and an image's
   move to the next orbit when its earliest orbit holds as many images as a
   limit.
