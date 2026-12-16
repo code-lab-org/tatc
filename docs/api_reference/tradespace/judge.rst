@@ -142,6 +142,8 @@ Benefits of Observing Systems
 
 .. autofunction:: tatc.tradespace.evaluate_portfolios
 
+.. autofunction:: tatc.tradespace.efficient_frontier
+
 .. autoclass:: tatc.tradespace.PowerLawTransfer
    :members: slope, linearized
 

@@ -15,6 +15,7 @@ from tatc.tradespace import (
     PowerLawTransfer,
     UsefulRange,
     compare_cost_effectiveness,
+    efficient_frontier,
     evaluate_portfolios,
     pareto_front,
 )
@@ -265,3 +266,37 @@ class TestTransfer(unittest.TestCase):
         np.testing.assert_allclose(result["net_benefit"], [0, -1, -3, -2])
         with self.assertRaises(ValueError):
             compare_cost_effectiveness(frame, "future")
+
+    def test_frontier(self):
+        """
+        The frontier excludes alternatives that another dominates, and with
+        extended dominance those below a line between two others.
+        """
+        frame = pd.DataFrame(
+            {
+                "benefit": [-183, -94, -76, -133, 0, 43, -16, -27, 0],
+                "cost": [-2.22, -0.94, -1.34, -1.37, 0, 2.39, 0.95, 0.01, 0],
+            },
+            index=[
+                "BL",
+                "LEO",
+                "GEO",
+                "BL-MC",
+                "ALL",
+                "ALL-MC",
+                "LEO-MC",
+                "GEO-MC",
+                "copy",
+            ],
+        )
+        pareto = efficient_frontier(frame, extended=False)
+        self.assertEqual(
+            list(frame.index[pareto]), ["BL", "GEO", "BL-MC", "ALL", "ALL-MC"]
+        )
+        hull = efficient_frontier(frame)
+        self.assertEqual(list(frame.index[hull]), ["BL", "GEO", "ALL", "ALL-MC"])
+        # the same front as pareto_front, apart from ties
+        np.testing.assert_array_equal(
+            pareto.to_numpy()[:-1],
+            pareto_front(frame.iloc[:-1], {"benefit": "max", "cost": "min"}),
+        )

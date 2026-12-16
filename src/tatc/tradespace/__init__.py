@@ -158,6 +158,7 @@ from .benefits import (
     PowerLawTransfer,
     UsefulRange,
     compare_cost_effectiveness,
+    efficient_frontier,
     evaluate_portfolios,
 )
 
@@ -259,6 +260,7 @@ __all__ = [
     "UsefulRange",
     "PowerLawTransfer",
     "compare_cost_effectiveness",
+    "efficient_frontier",
     "evaluate_portfolios",
     "deviation_loss",
     "exceedance",

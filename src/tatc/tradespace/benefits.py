@@ -7,10 +7,11 @@ or a constellation of sensors) for each geophysical variable and attribute
 from 0 at the least useful value an application requires to 1 at the most
 useful, and the scores are weighted by the application's priorities into
 its benefit. Portfolios of systems are judged by their benefits against
-their costs (`evaluate_portfolios`, whose efficient frontier `pareto_front`
-finds), and benefits translate to outcomes (such as lives saved, see
-`PowerLawTransfer`) whose cost effectiveness compares portfolios with a
-reference (`compare_cost_effectiveness`, as by Hoffman et al., 2025).
+their costs (`evaluate_portfolios`, whose efficient frontier
+`efficient_frontier` finds, with or without extended dominance), and
+benefits translate to outcomes (such as lives saved, see `PowerLawTransfer`)
+whose cost effectiveness compares portfolios with a reference
+(`compare_cost_effectiveness`, as by Hoffman et al., 2025).
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -347,7 +348,8 @@ def evaluate_portfolios(
     with the priorities of their categories, ASPEN's roll-up), with the
     benefit per cost (the cost effectiveness). The portfolios on the
     efficient frontier of benefit against cost are those of `pareto_front`
-    (`{"benefit": "max", "cost": "min"}`).
+    (`{"benefit": "max", "cost": "min"}`), or `efficient_frontier` (with
+    extended dominance).
 
     Args:
         applications (Application | Mapping[Any, Application]): The
@@ -581,3 +583,61 @@ def compare_cost_effectiveness(
         },
         index=frame.index,
     )
+
+
+def efficient_frontier(
+    frame: pd.DataFrame,
+    *,
+    effect: str = "benefit",
+    cost: str = "cost",
+    extended: bool = True,
+) -> pd.Series:
+    """
+    Finds the alternatives (rows, such as portfolios of systems) on the
+    efficient frontier of effect (such as benefit, or lives saved) against
+    cost: those that no other alternative dominates (as cheap and as
+    effective, and better in one, see `pareto_front`), and, if `extended`,
+    that no mix of two others dominates either (extended dominance, as in
+    cost-effectiveness analysis): those on the upper boundary of the convex
+    hull of effect against cost, along which each step costs more for each
+    unit of effect gained than the step before (increasing incremental
+    cost-effectiveness ratios). Of alternatives with the same effect and
+    cost, the first is efficient.
+
+    Args:
+        frame (pandas.DataFrame): The alternatives.
+        effect (str): The column of the effect (larger is better).
+        cost (str): The column of the cost.
+        extended (bool): Whether to exclude alternatives that a mix of two
+            others dominates.
+
+    Returns:
+        pandas.Series: whether each row is efficient (boolean, with the
+            frame's index)
+    """
+    effects = frame[effect].to_numpy(dtype=float)
+    costs = frame[cost].to_numpy(dtype=float)
+    valid = np.flatnonzero(~(np.isnan(effects) | np.isnan(costs)))
+    # by cost, then most effective first, keeping each that is more
+    # effective than every cheaper one
+    order = valid[np.lexsort((-effects[valid], costs[valid]))]
+    front: list[int] = []
+    for row in order:
+        if front and effects[row] <= effects[front[-1]]:
+            continue
+        if extended:
+            # drop the last of the frontier while it lies on or below the
+            # line from the one before it to this one
+            while len(front) >= 2:
+                a, b = front[-2], front[-1]
+                cross = (costs[b] - costs[a]) * (effects[row] - effects[a]) - (
+                    effects[b] - effects[a]
+                ) * (costs[row] - costs[a])
+                if cross >= 0:
+                    front.pop()
+                else:
+                    break
+        front.append(row)
+    efficient = np.zeros(len(frame), dtype=bool)
+    efficient[front] = True
+    return pd.Series(efficient, index=frame.index, name="efficient")

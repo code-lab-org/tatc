@@ -7,7 +7,8 @@ Added:
    - `Application` holds the useful range of each attribute of each variable that an application requires (`UsefulRange`, or any scoring function) and its priorities.
    - An application scores a performance table (`scores`, `contributions`, `variable_benefits`, `benefit`). A requirement that is not performed scores 0, and a `fundamental` attribute (such as geographic coverage) that scores 0 makes its whole variable score 0.
    - `Application.best_by_variable` combines systems by the maximum benefit by variable.
-   - `evaluate_portfolios` gives the cost, benefit and cost effectiveness of combinations of systems; their efficient frontier is that of `pareto_front`.
+   - `evaluate_portfolios` gives the cost, benefit and cost effectiveness of combinations of systems.
+   - `efficient_frontier` finds the alternatives on the frontier of effect against cost, optionally also excluding those that a mix of two others beats (extended dominance).
    - `PowerLawTransfer` maps a benefit to an outcome (as of Hoffman et al., 2025).
    - `compare_cost_effectiveness` compares alternatives with a reference by their incremental cost-effectiveness ratio and net benefit.
 
