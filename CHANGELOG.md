@@ -1,5 +1,10 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Added:
+ - Validation notebook `ValidateLatencyStagesJPSS`: TAT-C's latency against the chain of ATMS products of Suomi NPP, NOAA-20, and NOAA-21 (raw data records, sensor data records, BUFR messages, and NUCAPS soundings, with their archiving), from NOAA's open data. It tests which contacts each satellite plays back its data in, the time within a contact at which its raw data reaches the ground, the `during_contact` options, the choice of contacts (every station, the stations used, or `schedule_contacts`), the processing time of each product, and ASPEN's latency of ATMS. Its inputs, which NOAA keeps for about 90 days, are stored with it.
+
 ## 3.10.0
 
 Added seven validation notebooks of published studies (spacecraft sizing in very low Earth orbit, radio occultation profile counts and architectures, a federated Earth-observation and broadband system, commercial ground station selection, staged deployment of mega-constellations, and broadband constellation throughput), and the capabilities they use: the power, solar arrays, batteries, and propulsion hardware of sized spacecraft; ground station selection, contact schedules, and service prices; broadband throughput with interference and DVB-S2X modes; recording yields of occultation receivers; and uncertain processes, staged deployment paths, cash flows, ground segment costs, and games of collaborative systems in trade studies. scipy is now required, naive datetimes are rejected everywhere, importing `tatc` is lazy and no longer imports numba, and the modules of missions move to `tatc.tradespace.missions`.
