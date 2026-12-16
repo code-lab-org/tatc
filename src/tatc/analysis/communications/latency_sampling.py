@@ -298,8 +298,7 @@ def compute_latencies(
           downlink, plus the processing time.
         - 'observed' (datetime64[ns, UTC]): Timestamp when the observation was made.
     """
-    if not isinstance(during_contact, Mapping):
-        _check_during_contact(during_contact)
+    _check_during_contact(during_contact)
     if pd.Timedelta(processing) < pd.Timedelta(0):
         raise ValueError(f"the processing time must not be negative, not {processing}")
     if "revisit" in observations.columns:
@@ -568,16 +567,43 @@ def collect_contact_gaps(
     return pd.concat(parts, ignore_index=True)[columns]
 
 
-def _check_during_contact(option: Any, satellite: Any = None) -> None:
+def _check_during_contact(
+    during_contact: DuringContact | Mapping[str, DuringContact],
+) -> None:
     """
-    Checks an option of `compute_latencies`' `during_contact` (of a
-    satellite, if named).
+    Checks a `during_contact` option (see `compute_latencies`), or each
+    satellite's of a mapping of satellites' names to options.
     """
-    if not isinstance(option, str) or option not in _DURING_CONTACT:
-        of = "" if satellite is None else f" of {satellite!r}"
-        raise ValueError(
-            f"during_contact{of} must be 'next', 'end', or 'immediate', not {option!r}"
-        )
+    options = (
+        during_contact.items()
+        if isinstance(during_contact, Mapping)
+        else [(None, during_contact)]
+    )
+    for satellite, option in options:
+        if not isinstance(option, str) or option not in _DURING_CONTACT:
+            of = "" if satellite is None else f" of {satellite!r}"
+            raise ValueError(
+                f"during_contact{of} must be 'next', 'end', or 'immediate', "
+                + f"not {option!r}"
+            )
+
+
+def _check_satellites_named(
+    during_contact: DuringContact | Mapping[str, DuringContact],
+    satellites: Any,
+) -> None:
+    """
+    Checks that a mapping of satellites' names to `during_contact` options
+    names each of the satellites given (missing names, of platforms other
+    than satellites, are skipped).
+    """
+    if not isinstance(during_contact, Mapping):
+        return
+    missing = sorted(
+        {s for s in satellites if not pd.isna(s)} - set(during_contact), key=str
+    )
+    if missing:
+        raise ValueError(f"during_contact gives no option for the satellites {missing}")
 
 
 def _get_during_contact(
@@ -590,17 +616,14 @@ def _get_during_contact(
     names to options, that of each observation's satellite (`"end"` for the
     observations of other platforms, which are not downlinked).
     """
+    _check_during_contact(during_contact)
     if not isinstance(during_contact, Mapping):
         return during_contact
-    for satellite, option in during_contact.items():
-        _check_during_contact(option, satellite)
     if "satellite" not in observations.columns:
         return np.full(len(observations), "end", dtype=object)
     satellites = pd.Series(observations["satellite"].to_numpy(), dtype=object)
     named = satellites.notna().to_numpy()
-    missing = sorted(set(satellites[named]) - set(during_contact), key=str)
-    if missing:
-        raise ValueError(f"during_contact gives no option for the satellites {missing}")
+    _check_satellites_named(during_contact, satellites[named])
     return np.array(
         [during_contact[s] if n else "end" for s, n in zip(satellites, named)],
         dtype=object,
