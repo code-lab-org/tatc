@@ -458,16 +458,26 @@ class GroundConfiguration(_SystemConfiguration):
         le=90,
         description="The minimum elevation angle (degrees) of a contact.",
     )
+    turnaround: float | None = Field(
+        default=None,
+        gt=0,
+        description="The least time (seconds) between the contacts that a "
+        + "satellite uses, such as for one contact per orbit (see "
+        + "`GroundNetwork.collect_contacts`), or none for every contact.",
+    )
     provenance: dict[str, Provenance] = Field(
         ...,
-        description="The origin of the members (`members`, if given) and the "
-        + "minimum elevation angle (`min_elevation_angle`).",
+        description="The origin of the members (`members`, if given), the "
+        + "minimum elevation angle (`min_elevation_angle`), and the turnaround "
+        + "(`turnaround`, if given).",
     )
 
     @model_validator(mode="after")
     def _check_values(self) -> GroundConfiguration:
         _check_provenance(
-            {"min_elevation_angle"} | ({"members"} if self.members else set()),
+            {"min_elevation_angle"}
+            | ({"members"} if self.members else set())
+            | ({"turnaround"} if self.turnaround is not None else set()),
             self.provenance,
         )
         return self
@@ -477,10 +487,14 @@ class GroundConfiguration(_SystemConfiguration):
         return [p for p in self.provenance.values() if p.kind == "measured"]
 
     def get_content(self) -> dict[str, Any]:
-        return {
+        content: dict[str, Any] = {
             "members": list(self.members),
             "min_elevation_angle": self.min_elevation_angle,
         }
+        # (only if given, so that the digests of other configurations hold)
+        if self.turnaround is not None:
+            content["turnaround"] = self.turnaround
+        return content
 
 
 @functools.lru_cache(maxsize=None)
@@ -1609,6 +1623,64 @@ class GroundNetwork(_NetworkSystem):
             )
             for row, elevation in zip(table.itertuples(), ground)
         ]
+
+    def collect_contacts(
+        self,
+        satellites: Satellite | Sequence[Satellite],
+        start: datetime,
+        end: datetime,
+        configuration: str | None = None,
+        *,
+        grade: SystemGrade | str | None = None,
+        members: str | Sequence[str] | None = None,
+        min_elevation_angle: float | None = None,
+    ) -> pd.DataFrame:
+        """
+        Collects the contacts that satellites use with the stations of a
+        configuration (see `build` and `tatc.analysis.collect_downlinks`), as
+        downlinks for `tatc.analysis.compute_latencies`: every contact, or,
+        with the configuration's `turnaround`, those that each satellite uses
+        one at a time, at least the turnaround apart, for the most minutes of
+        contact (see `tatc.analysis.schedule_contacts`).
+
+        Args:
+            satellites (Satellite | Sequence[Satellite]): The satellites.
+            start (datetime.datetime): Start of the analysis period.
+            end (datetime.datetime): End of the analysis period.
+            configuration (str | None): The configuration, if not selected by
+                grade.
+            grade (SystemGrade | str | None): The grade of the use, if any.
+            members (str | Sequence[str] | None): The identifiers (or names)
+                of the stations, by default those of the configuration.
+            min_elevation_angle (float | None): The minimum elevation angle
+                (degrees) of a contact, instead of the configuration's.
+
+        Returns:
+            pandas.DataFrame: The contacts (see
+                `tatc.analysis.collect_downlinks`), sorted by start.
+        """
+        # (imported here: the analysis package imports the catalog's schemas)
+        from ..analysis import (  # pylint: disable=import-outside-toplevel
+            collect_downlinks,
+            schedule_contacts,
+        )
+
+        # (build warns if the configuration is not validated)
+        key = self.select_configuration(configuration, grade=grade)
+        selected = self.configurations[key]
+        stations = self.build(
+            key,
+            members=members,
+            min_elevation_angle=min_elevation_angle,
+            communications=False,
+        )
+        contacts = collect_downlinks(stations, satellites, start, end)
+        if selected.turnaround is None or contacts.empty:
+            return contacts
+        scheduled = schedule_contacts(
+            contacts, turnaround=timedelta(seconds=selected.turnaround)
+        )
+        return scheduled.sort_values("start", kind="stable").reset_index(drop=True)
 
 
 AnySystem = Annotated[
