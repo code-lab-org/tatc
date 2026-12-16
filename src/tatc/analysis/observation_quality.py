@@ -310,7 +310,8 @@ def simulate_clear_sky(
         # the correlation with the previous observation of the same target
         decay = np.zeros(count)
         same = codes[order][1:] == codes[order][:-1]
-        steps = np.diff(seconds[order])
+        # (steps between targets, which may be negative, are not used)
+        steps = np.where(same, np.diff(seconds[order]), 0.0)
         decay[1:] = np.where(
             same, np.exp(-steps / correlation_time.total_seconds()), 0.0
         )
