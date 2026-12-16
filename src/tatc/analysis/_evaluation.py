@@ -13,7 +13,7 @@ import dataclasses
 import numbers
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
 import geopandas as gpd
 import numpy as np
@@ -31,7 +31,11 @@ from .communications.data_flow import (
     find_data_flow_downlinks,
 )
 from .communications.latency_sampling import (
+    DuringContactOptions,
+    _check_during_contact,
     _find_downlinks,
+    _get_during_contact,
+    _get_satellite_options,
     collect_downlinks,
     collect_relay_contacts,
 )
@@ -254,7 +258,7 @@ def _geometric_content(model: Any) -> str:
 def _assemble(
     architecture: Architecture,
     parts: ArchitectureParts,
-    during_contact: Literal["next", "end", "immediate"],
+    during_contact: DuringContactOptions,
     data_path: bool,
     data_flow: DataFlow | None = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, DataFlowResult | None]:
@@ -295,7 +299,9 @@ def _assemble(
         if "end" not in observed.columns:
             observed["end"] = observed["epoch"]
         if data_flow is None:
-            found = _find_downlinks(observed, downlinks, during_contact)
+            found = _find_downlinks(
+                observed, downlinks, _get_during_contact(observed, during_contact)
+            )
         else:
             periods = {
                 satellite.name: period
@@ -404,7 +410,7 @@ class ArchitectureEvaluation:  # pylint: disable=too-many-instance-attributes
     metric: Callable[[pd.DataFrame], Mapping[str, Any]] | None = dataclasses.field(
         default=None, repr=False
     )
-    during_contact: Literal["next", "end", "immediate"] = "end"
+    during_contact: DuringContactOptions = "end"
     data_path: bool = False
     data_flow: DataFlow | None = None
     flow: DataFlowResult | None = dataclasses.field(default=None, repr=False)
@@ -613,18 +619,25 @@ def evaluate_parts(
     architecture: Architecture,
     parts: ArchitectureParts,
     metrics: Callable[[pd.DataFrame], Mapping[str, Any]] | None,
-    during_contact: Literal["next", "end", "immediate"],
+    during_contact: DuringContactOptions,
     data_flow: DataFlow | None = None,
 ) -> ArchitectureEvaluation:
     """
     Evaluates an architecture from the analyses of its members (see
     `ArchitectureParts`), such as cached analyses (see `tatc.tradespace.Observations`).
     """
-    if during_contact not in ("next", "end", "immediate"):
-        raise ValueError(
-            f"during_contact must be 'next', 'end', or 'immediate', not {during_contact!r}"
-        )
-    if data_flow is not None and during_contact != "end":
+    _check_during_contact(during_contact)
+    if isinstance(during_contact, Mapping):
+        # (a copy, which later changes to the mapping do not change)
+        during_contact = dict(during_contact)
+    names = [satellite.name for satellite in architecture.satellites]
+    if data_flow is None:
+        _get_satellite_options(during_contact, names)
+    elif (
+        set(during_contact.values())
+        if isinstance(during_contact, Mapping)
+        else set(_get_satellite_options(during_contact, names).values())
+    ) - {"end"}:
         warn(
             "during_contact is ignored with a data flow model, through which "
             + "data is delivered as links allow (see DataFlow.streaming for "

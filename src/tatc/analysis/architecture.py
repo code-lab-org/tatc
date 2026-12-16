@@ -13,7 +13,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
@@ -38,6 +38,7 @@ from ._evaluation import (
     evaluate_parts,
 )
 from ._platforms import PLATFORM_KINDS, get_platform_kind
+from .communications.latency_sampling import DuringContactOptions
 from .._core.time import check_time_window
 from .footprints import (
     collect_footprint_observations,
@@ -250,7 +251,7 @@ def evaluate_architecture(
     time_step: timedelta | None = None,
     instrument_index: int | None = 0,
     elevation: float | Mapping[str, float | None] | None = None,
-    during_contact: Literal["next", "end", "immediate"] = "end",
+    during_contact: DuringContactOptions = "end",
     data_flow: DataFlow | None = None,
 ) -> ArchitectureEvaluation:
     """
@@ -283,9 +284,15 @@ def evaluate_architecture(
             (meters) above the WGS 84 ellipsoid of the footprints of
             platforms other than satellites, or that of each kind (see
             `collect_footprints`): required for radar stations.
-        during_contact (str): Downlink of observations that end during a
-            contact: `"end"` (default), `"next"`, or `"immediate"` (see
-            `compute_latencies`), by timing alone.
+        during_contact (str | Mapping[str, str] | Callable[[str], str]):
+            Downlink of observations that end during a contact: `"end"`
+            (default), `"next"`, or `"immediate"` (see `compute_latencies`),
+            by timing alone, or each satellite's option: a mapping of names
+            to options, which must name every satellite of the architecture
+            (and any candidate added to it, see
+            `ArchitectureEvaluation.add_one`), or a function of a satellite's
+            name that gives its option (such as for the members of
+            constellations, named after them).
         data_flow (DataFlow | None): A model of the flow of data, through
             which to find the downlink of each observation of satellites
             (see `compute_data_flow`), or `None` to find it by timing alone.

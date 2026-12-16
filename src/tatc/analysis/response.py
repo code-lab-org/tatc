@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timedelta
-from typing import Literal
 
 import geopandas as gpd
 import numpy as np
@@ -28,7 +27,12 @@ from .._core.time import check_time_window
 from .._core.results import get_observation_times
 from .communications.commanding import compute_command_times
 from .coverage_metrics import _get_targets
-from .communications.latency_sampling import _find_downlinks
+from .communications.latency_sampling import (
+    DuringContactOptions,
+    _check_during_contact,
+    _find_downlinks,
+    _get_during_contact,
+)
 
 RESPONSE_COLUMNS = (
     "commanded",
@@ -59,7 +63,7 @@ def compute_event_responses(
     uplinks: pd.DataFrame | None = None,
     command_delay: timedelta = timedelta(0),
     downlinks: pd.DataFrame | None = None,
-    during_contact: Literal["next", "end", "immediate"] = "end",
+    during_contact: DuringContactOptions = "end",
 ) -> gpd.GeoDataFrame:
     """
     Computes the response of observations to events: for each event (a place,
@@ -114,8 +118,12 @@ def compute_event_responses(
         downlinks (pandas.DataFrame | None): The downlink contacts of the
             satellites (see `collect_downlinks`), for the deliveries of the
             observations, or `None` for their `downlinked` times, if any.
-        during_contact (str): How observations made during a downlink
-            contact are downlinked (see `compute_latencies`).
+        during_contact (str | Mapping[str, str] | Callable[[str], str]): How
+            observations made during a downlink contact are downlinked (see
+            `compute_latencies`), or each satellite's option: a mapping of
+            names to options, which must name every satellite of the
+            observations, or a function of a satellite's name that gives its
+            option.
 
     Returns:
         geopandas.GeoDataFrame: the events, with the columns of their
@@ -129,6 +137,7 @@ def compute_event_responses(
     """
     if "onset" not in events.columns:
         raise ValueError("events require an onset column")
+    _check_during_contact(during_contact)
     onset = _get_times(events["onset"])
     if onset.isna().any():
         raise ValueError("every event requires an onset")
@@ -189,22 +198,21 @@ def compute_event_responses(
         & (matched["expires"].isna() | (matched["time"] <= matched["expires"]))
     ]
     if downlinks is not None:
+        taken = pd.DataFrame(
+            {
+                "satellite": matched["satellite"].to_numpy(dtype=object),
+                "epoch": matched["time"].array,
+                # (a commanded observation is taken at an instant)
+                "end": (
+                    matched["time"]
+                    if uplinks is not None
+                    else matched[["time", "end"]].max(axis=1)
+                ).array,
+            }
+        )
         matched = matched.assign(
             downlinked=_find_downlinks(
-                pd.DataFrame(
-                    {
-                        "satellite": matched["satellite"].to_numpy(dtype=object),
-                        "epoch": matched["time"].array,
-                        # (a commanded observation is taken at an instant)
-                        "end": (
-                            matched["time"]
-                            if uplinks is not None
-                            else matched[["time", "end"]].max(axis=1)
-                        ).array,
-                    }
-                ),
-                downlinks,
-                during_contact,
+                taken, downlinks, _get_during_contact(taken, during_contact)
             )["downlinked"].to_numpy()
         )
     grouped = matched.groupby("event")
