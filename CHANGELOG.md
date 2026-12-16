@@ -6,6 +6,7 @@ Added:
  - GNSS reflectometry receivers: `ReflectometryReceiver` (a sounder that only a satellite carries), with receiving antennas fixed in its satellite's body (`ReceiverAntenna`, a beam of a peak gain and beamwidth about a boresight, or a gain tabulated by the body's directions, `GainPattern`), the most reflections it tracks at once, the least range-corrected gain and largest incidence angle of a reflection, and a roll of its body. `tatc.catalog.get_transmitters` builds the transmitters of its constellations.
  - `collect_reflections`: the reflections that reflectometry receivers track at each time step, the specular points of the transmitters' signals on the WGS 84 ellipsoid of the greatest range-corrected gain (as CYGNSS's receivers rank them), with their incidence angles, ranges, antennas, directions in the receiver's body, gains, and range-corrected gains.
  - `compute_reflection_point` (`tatc.utils`): the specular point on the WGS 84 ellipsoid (at an elevation) where a signal from a transmitter reflects toward a receiver, by Newton steps along and across the plane of incidence.
+ - Validation notebook `ValidateReflectionsCYGNSS`: TAT-C's specular points, antennas, reflections tracked, and sampling against CYGNSS's Level 1 data of 13 December 2026 (read from PO.DAAC by `cygnss/build_cygnss_records.py`), with antenna patterns tabulated from its records, and the spatial and temporal coverage of the GNSS reflectometry constellations of Winkelried, Ruf, and Gleason (2023, Table 1).
 
 ## 3.10.0
 
