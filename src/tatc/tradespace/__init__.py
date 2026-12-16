@@ -153,6 +153,13 @@ from .store import ResultStore
 from .study import Study
 from .summary import pareto_probability, summarize
 from .utility import ExponentialUtility, LinearUtility, PiecewiseUtility, Utility
+from .benefits import (
+    Application,
+    PowerLawTransfer,
+    UsefulRange,
+    compare_cost_effectiveness,
+    evaluate_portfolios,
+)
 
 __all__ = [
     # design spaces
@@ -232,6 +239,7 @@ __all__ = [
     "threshold_stages",
     # criteria and summaries
     "Across",
+    "Application",
     "Criteria",
     "ExponentialUtility",
     "Game",
@@ -248,6 +256,10 @@ __all__ = [
     "StandardDeviation",
     "Statistic",
     "Utility",
+    "UsefulRange",
+    "PowerLawTransfer",
+    "compare_cost_effectiveness",
+    "evaluate_portfolios",
     "deviation_loss",
     "exceedance",
     "hypervolume",

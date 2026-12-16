@@ -129,6 +129,26 @@ Utility
 
 .. autoclass:: tatc.tradespace.PiecewiseUtility
 
+Benefits of Observing Systems
+=============================
+
+.. automodule:: tatc.tradespace.benefits
+   :no-members:
+
+.. autoclass:: tatc.tradespace.Application
+   :members: variables, attributes, scores, contributions, variable_benefits, benefit, best_by_variable
+
+.. autoclass:: tatc.tradespace.UsefulRange
+
+.. autofunction:: tatc.tradespace.evaluate_portfolios
+
+.. autoclass:: tatc.tradespace.PowerLawTransfer
+   :members: slope, linearized
+
+.. autofunction:: tatc.tradespace.compare_cost_effectiveness
+
+.. autodata:: tatc.tradespace.benefits.Table
+
 Plots
 =====
 

@@ -1,5 +1,16 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Added:
+ - Benefits of observing systems to applications as the satisfaction of their requirements, after NOAA's ASPEN (Boukabara and Hoffman, 2022), in `tatc.tradespace`:
+   - `Application` holds the useful range of each attribute of each variable that an application requires (`UsefulRange`, or any scoring function) and its priorities.
+   - An application scores a performance table (`scores`, `contributions`, `variable_benefits`, `benefit`). A requirement that is not performed scores 0, and a `fundamental` attribute (such as geographic coverage) that scores 0 makes its whole variable score 0.
+   - `Application.best_by_variable` combines systems by the maximum benefit by variable.
+   - `evaluate_portfolios` gives the cost, benefit and cost effectiveness of combinations of systems; their efficient frontier is that of `pareto_front`.
+   - `PowerLawTransfer` maps a benefit to an outcome (as of Hoffman et al., 2025).
+   - `compare_cost_effectiveness` compares alternatives with a reference by their incremental cost-effectiveness ratio and net benefit.
+
 ## 3.10.0
 
 Added seven validation notebooks of published studies (spacecraft sizing in very low Earth orbit, radio occultation profile counts and architectures, a federated Earth-observation and broadband system, commercial ground station selection, staged deployment of mega-constellations, and broadband constellation throughput), and the capabilities they use: the power, solar arrays, batteries, and propulsion hardware of sized spacecraft; ground station selection, contact schedules, and service prices; broadband throughput with interference and DVB-S2X modes; recording yields of occultation receivers; and uncertain processes, staged deployment paths, cash flows, ground segment costs, and games of collaborative systems in trade studies. scipy is now required, naive datetimes are rejected everywhere, importing `tatc` is lazy and no longer imports numba, and the modules of missions move to `tatc.tradespace.missions`.
