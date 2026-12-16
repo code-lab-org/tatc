@@ -117,6 +117,7 @@ def _get_candidates(
         dict[str, numpy.ndarray]: The time and transmitter indices of each
             reflection and its attributes.
     """
+    # pylint: disable=too-many-positional-arguments,too-many-locals
     receiver_radius = np.linalg.norm(receiver_itrs, axis=0)
     receiver_horizon = np.arccos(np.minimum(EARTH_POLAR_RADIUS / receiver_radius, 1))
     parts: dict[str, list[np.ndarray]] = {}
@@ -245,18 +246,22 @@ def collect_reflections(
             in the receiver's body (`off_nadir_angle` and `azimuth`,
             degrees), and its `gain` (dBi) and `range_corrected_gain`.
     """
+    # pylint: disable=too-many-positional-arguments
     receivers = check_satellites(receivers, "receivers")
     transmitters = check_satellites(transmitters, "transmitters")
     check_time_window(start, end)
     if time_step <= timedelta(0):
         raise ValueError("the time step is positive")
+    # each receiver by its index in the list (names need not be distinct)
     members = [
-        (satellite, satellite.instruments[index])
-        for satellite in receivers
+        (number, satellite, satellite.instruments[index])
+        for number, satellite in enumerate(receivers)
         for index in get_sounder_indices(
             satellite, instrument_index, ReflectometryReceiver
         )
     ]
+    if not members:
+        return _get_empty_reflections()
     step = time_step.total_seconds()
     offsets = np.arange(0, (end - start).total_seconds(), step)
     frames = []
@@ -273,16 +278,16 @@ def collect_reflections(
             for transmitter in transmitters
         ]
         tracks = {}
-        for satellite, receiver in members:
-            if satellite.name not in tracks:
+        for number, satellite, receiver in members:
+            if number not in tracks:
                 track = satellite.orbit.to_gp_orbit().get_orbit_track_at_time(t)
                 position = np.asarray(track.position.m)
-                tracks[satellite.name] = (
+                tracks[number] = (
                     position,
                     np.asarray(track.velocity.m_per_s),
                     np.einsum("ijn,jn->in", rotation, position),
                 )
-            position, velocity, receiver_itrs = tracks[satellite.name]
+            position, velocity, receiver_itrs = tracks[number]
             candidates = _get_candidates(
                 receiver, position, velocity, rotation, receiver_itrs, transmitters_itrs
             )

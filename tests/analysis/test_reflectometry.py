@@ -224,6 +224,27 @@ class TestCollectReflections(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "collect_reflections"):
             get_instrument_indices(_receiver(), 0)
 
+    def test_receivers_of_one_name(self):
+        """
+        Test that receivers of one name each take their own orbits.
+        """
+        other = _receiver().model_copy(
+            update={
+                "orbit": CircularOrbit(altitude=520e3, inclination=35, true_anomaly=90)
+            }
+        )
+        both = collect_reflections(
+            [_receiver(), other], GPS, START, END, time_step=STEP
+        )
+        alone = collect_reflections(other, GPS, START, END, time_step=STEP)
+        self.assertEqual(len(both), len(self.tracked) + len(alone))
+        np.testing.assert_allclose(
+            np.sort(both.receiver_range),
+            np.sort(
+                np.concatenate([self.tracked.receiver_range, alone.receiver_range])
+            ),
+        )
+
     def test_transmitters_of_receiver(self):
         """
         Test the catalog's transmitters of a receiver's constellations.

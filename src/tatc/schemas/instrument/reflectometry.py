@@ -11,7 +11,7 @@ from typing import ClassVar, Literal
 
 import numpy as np
 import numpy.typing as npt
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .sounder import _Sounder
 
@@ -40,11 +40,18 @@ class GainPattern(BaseModel):
         min_length=2,
         description="The azimuths (degrees), increasing, from 0 to less than 360.",
     )
-    gain: list[list[float]] = Field(
+    gain: list[list[float | None]] = Field(
         ...,
         description="The gain (dBi) of each angle off nadir (rows) and azimuth "
-        + "(columns), or `NaN` where unknown.",
+        + "(columns), or `NaN` where unknown (`None`, or `null` in JSON, is read "
+        + "as `NaN`).",
     )
+
+    @field_validator("gain", mode="after")
+    @classmethod
+    def _read_missing(cls, value: list[list[float | None]]) -> list[list[float]]:
+        # JSON writes NaN as null, which is read back as NaN
+        return [[np.nan if x is None else x for x in row] for row in value]
 
     @model_validator(mode="after")
     def _check_grid(self) -> "GainPattern":

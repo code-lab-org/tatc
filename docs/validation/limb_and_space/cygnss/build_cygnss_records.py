@@ -67,7 +67,9 @@ VARIABLES = [
 
 def _granules(day):
     """The names of the granules of a day that start on it."""
-    import earthaccess  # pylint: disable=import-outside-toplevel
+    # pylint: disable=import-outside-toplevel
+    import earthaccess
+    import requests
 
     found = earthaccess.search_data(
         short_name=SHORT_NAME, temporal=(day, day + "T23:59:59")
@@ -80,7 +82,9 @@ def _granules(day):
 
 def download():
     """Downloads the subsets of the granules of the days."""
-    import earthaccess  # pylint: disable=import-outside-toplevel
+    # pylint: disable=import-outside-toplevel
+    import earthaccess
+    import requests
 
     earthaccess.login(strategy="netrc")
     session = earthaccess.get_requests_https_session()
@@ -94,13 +98,19 @@ def download():
             f"https://opendap.earthdata.nasa.gov/collections/{COLLECTION}/granules/"
             f"{name}.dap.nc4?dap4.ce=" + ";".join("/" + v for v in VARIABLES)
         )
+        error = None
         for attempt in range(5):
-            response = session.get(url, timeout=900)
-            if response.status_code == 200:
-                path.write_bytes(response.content)
-                return name, f"{len(response.content) / 1e6:.1f} MB"
+            try:
+                response = session.get(url, timeout=900)
+            except requests.RequestException as exception:
+                error = exception
+            else:
+                if response.status_code == 200:
+                    path.write_bytes(response.content)
+                    return name, f"{len(response.content) / 1e6:.1f} MB"
+                error = f"HTTP {response.status_code}"
             time.sleep(10 * (attempt + 1))
-        raise RuntimeError(f"{name}: HTTP {response.status_code}")
+        raise RuntimeError(f"{name}: {error}")
 
     names = [name for day in PATTERN_DAYS for name in _granules(day)]
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
@@ -280,7 +290,10 @@ def tracked():
     frame = pd.concat(rows, ignore_index=True).sort_values(
         ["spacecraft", "second", "prn"]
     )
-    frame = frame.astype({"prn": int, "figure_of_merit": int, "antenna": int})
+    # without the reflections of no figure of merit or antenna (fill values)
+    frame = frame.dropna(subset=["figure_of_merit", "antenna"]).astype(
+        {"prn": int, "figure_of_merit": int, "antenna": int}
+    )
     frame.to_csv(
         HERE / f"cygnss_tracked_{TEST_DAY.replace('-', '')}.csv.gz", index=False
     )
@@ -291,7 +304,8 @@ def coverage():
     """Grids the specular points of each spacecraft every second of the test day."""
     latitudes = np.arange(-45, 45, 0.25) + 0.125
     longitudes = np.arange(-180, 180, 0.25) + 0.125
-    masks, counts, spacecraft, spans = [], [], [], []
+    # of each spacecraft, from all its granules of the day
+    masks, counts, spans = {}, {}, {}
     for path in _files(TEST_DAY):
         seconds = _seconds(path)
         values = _read(path, ["sp_lat", "sp_lon", "prn_code"])
@@ -314,19 +328,33 @@ def coverage():
         for k in range(4):
             in_bin = (hours[inside] // 6) == k
             np.bitwise_or.at(mask, (row[in_bin], column[in_bin]), np.uint8(1 << k))
-        masks.append(mask)
-        counts.append(np.histogram(lat, bins=np.arange(-90, 91, 1))[0])
-        spacecraft.append(_spacecraft(path))
-        spans.append((seconds[whole].min(), seconds[whole].max()))
+        key = _spacecraft(path)
+        count = np.histogram(lat, bins=np.arange(-90, 91, 1))[0]
+        span = (seconds[whole].min(), seconds[whole].max())
+        if key in masks:
+            mask |= masks[key]
+            count += counts[key]
+            span = (min(span[0], spans[key][0]), max(span[1], spans[key][1]))
+        masks[key], counts[key], spans[key] = mask, count, span
+    spacecraft = sorted(masks)
     data = xr.Dataset(
         {
-            "sampled": (("spacecraft", "lat", "lon"), np.stack(masks)),
+            "sampled": (
+                ("spacecraft", "lat", "lon"),
+                np.stack([masks[key] for key in spacecraft]),
+            ),
             "count": (
                 ("spacecraft", "latitude_band"),
-                np.stack(counts).astype("int32"),
+                np.stack([counts[key] for key in spacecraft]).astype("int32"),
             ),
-            "first_second": ("spacecraft", np.array([s[0] for s in spans])),
-            "last_second": ("spacecraft", np.array([s[1] for s in spans])),
+            "first_second": (
+                "spacecraft",
+                np.array([spans[key][0] for key in spacecraft]),
+            ),
+            "last_second": (
+                "spacecraft",
+                np.array([spans[key][1] for key in spacecraft]),
+            ),
         },
         coords={
             "spacecraft": spacecraft,
@@ -342,7 +370,7 @@ def coverage():
         HERE / f"cygnss_coverage_{TEST_DAY.replace('-', '')}.nc",
         encoding={"sampled": {"zlib": True}, "count": {"zlib": True}},
     )
-    print({s: int((m > 0).sum()) for s, m in zip(spacecraft, masks)}, "cells sampled")
+    print({key: int((masks[key] > 0).sum()) for key in spacecraft}, "cells sampled")
 
 
 if __name__ == "__main__":

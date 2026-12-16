@@ -327,6 +327,21 @@ class TestComputeReflectionPoint(unittest.TestCase):
             self.assertGreater(longitude[0], 0)
             self.assertLess(longitude[0], angle)
 
+    def test_one_pair_and_convergence(self):
+        """
+        Test a single pair of positions of shape (3,), positions of different
+        shapes, and the warning of points not converged.
+        """
+        receiver, transmitter = self._pairs(3)
+        points = compute_reflection_point(receiver, transmitter)
+        one = compute_reflection_point(receiver[:, 1], transmitter[:, 1])
+        self.assertEqual(one.shape, (3,))
+        np.testing.assert_allclose(one, points[:, 1], atol=1e-6)
+        with self.assertRaisesRegex(ValueError, "same shape"):
+            compute_reflection_point(receiver, transmitter[:, :2])
+        with self.assertWarnsRegex(RuntimeWarning, "not converged"):
+            compute_reflection_point(receiver, transmitter, max_iterations=1)
+
 
 if __name__ == "__main__":
     unittest.main()

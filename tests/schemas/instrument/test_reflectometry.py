@@ -89,6 +89,20 @@ class TestReceiverAntenna(unittest.TestCase):
             GainPattern(off_nadir=[0, 10], azimuth=[0, 360], gain=[[0, 0], [0, 0]])
         with self.assertRaisesRegex(ValidationError, "a row of each"):
             GainPattern(off_nadir=[0, 10], azimuth=[0, 90], gain=[[0, 0]])
+        # missing values round-trip through JSON (as null)
+        antenna = ReceiverAntenna(pattern=pattern, min_gain=-20)
+        copy = ReceiverAntenna.model_validate_json(antenna.model_dump_json())
+        self.assertTrue(np.isnan(copy.pattern.gain[1][2]))
+        np.testing.assert_array_equal(
+            np.asarray(copy.pattern.gain), np.asarray(pattern.gain)
+        )
+        self.assertTrue(
+            np.isnan(
+                GainPattern(
+                    off_nadir=[0, 1], azimuth=[0, 1], gain=[[None, 0], [0, 0]]
+                ).gain[0][0]
+            )
+        )
 
 
 class TestReflectometryReceiver(unittest.TestCase):
@@ -110,6 +124,20 @@ class TestReflectometryReceiver(unittest.TestCase):
         self.assertEqual(adapter.validate_python(data), receiver)
         del data["type"]
         self.assertEqual(adapter.validate_python(data), receiver)
+        # a pointed instrument's roll without a type is still a pointed one
+        self.assertEqual(
+            type(
+                adapter.validate_python(
+                    {
+                        "name": "P",
+                        "roll_angle": 20,
+                        "cross_track_field_of_view": 10,
+                        "along_track_field_of_view": 10,
+                    }
+                )
+            ).__name__,
+            "PointedInstrument",
+        )
 
     def test_gain_of_antennas(self):
         """

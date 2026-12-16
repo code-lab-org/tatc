@@ -34,8 +34,14 @@ _LIMB_FIELDS = set(LimbSounder.model_fields) - set(OccultationReceiver.model_fie
 _OCCULTATION_FIELDS = set(OccultationReceiver.model_fields) - set(
     LimbSounder.model_fields
 )
+# without the fields other kinds share (an occultation receiver's constellations
+# and a pointed instrument's roll_angle)
 _REFLECTOMETRY_FIELDS = (
-    set(ReflectometryReceiver.model_fields) - _BASE_FIELDS - {"constellations"}
+    set(ReflectometryReceiver.model_fields)
+    - _BASE_FIELDS
+    - _POINTED_FIELDS
+    - _CONICAL_FIELDS
+    - _OCCULTATION_FIELDS
 )
 
 

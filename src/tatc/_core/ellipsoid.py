@@ -10,6 +10,8 @@ reflects toward a receiver).
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import numpy.typing as npt
 from skyfield.framelib import itrs
@@ -193,23 +195,33 @@ def compute_reflection_point(
 
     Args:
         receiver (numpy.typing.ArrayLike): The receivers' positions (meters,
-            Earth-fixed, shape (3, N)).
+            Earth-fixed, shape (3, N), or (3,) for one pair).
         transmitter (numpy.typing.ArrayLike): The transmitters' positions
-            (meters, Earth-fixed, shape (3, N)).
+            (meters, Earth-fixed, of the receivers' shape).
         elevation (numpy.typing.ArrayLike): The elevation (meters) of the
             surface above the WGS 84 ellipsoid, or one of each pair.
         tolerance (float): The largest step (meters) of a converged point.
         max_iterations (int): The most Newton steps.
 
     Returns:
-        numpy.typing.NDArray: the reflection points (meters, Earth-fixed,
-            shape (3, N))
+        numpy.typing.NDArray: the reflection points (meters, Earth-fixed, of
+            the receivers' shape)
+
+    Warns:
+        RuntimeWarning: if some points have not converged within the tolerance
+            in `max_iterations` steps.
     """
-    receiver = np.asarray(receiver, dtype=float)
-    transmitter = np.asarray(transmitter, dtype=float)
-    elevation = np.broadcast_to(
-        np.asarray(elevation, dtype=float), receiver.shape[1:]
-    ).copy()
+    shape = np.shape(receiver)
+    if np.shape(transmitter) != shape or not shape or shape[0] != 3:
+        raise ValueError(
+            "the receivers and transmitters are positions of the same shape, "
+            f"(3,) or (3, N), not {shape} and {np.shape(transmitter)}"
+        )
+    receiver = np.asarray(receiver, dtype=float).reshape(3, -1)
+    transmitter = np.asarray(transmitter, dtype=float).reshape(3, -1)
+    elevation = np.broadcast_to(np.asarray(elevation, dtype=float), shape[1:]).reshape(
+        -1
+    )
     receiver_radius = np.linalg.norm(receiver, axis=0)
     transmitter_radius = np.linalg.norm(transmitter, axis=0)
     # the surface point toward the receiver's direction, weighted toward the
@@ -220,6 +232,7 @@ def compute_reflection_point(
     )
     longitude, latitude, _ = rectangular_to_geodetic(guess)
     point = geodetic_to_rectangular(longitude, latitude, elevation)
+    moved = np.full(point.shape[1], np.inf)
     for _ in range(max_iterations):
         normal = get_surface_normal(longitude, latitude)
         to_receiver = receiver - point
@@ -244,8 +257,12 @@ def compute_reflection_point(
             fallback / np.where(fallback_size > 1e-12, fallback_size, 1.0),
             np.array([[1.0], [0.0], [0.0]]),
         )
+        # near normal incidence (within about 0.2 millidegrees), whose curvature
+        # is the same in every direction, the plane of incidence is ill-defined
+        # (rounding would tilt it out of the tangent plane), so any tangent
+        # direction serves
         along = np.where(
-            size > 1e-12, along / np.where(size > 1e-12, size, 1.0), fallback
+            size > 1e-6, along / np.where(size > 1e-6, size, 1.0), fallback
         )
         across = np.cross(normal, along, axis=0)
         inverse = 1 / receiver_range + 1 / transmitter_range
@@ -259,7 +276,14 @@ def compute_reflection_point(
         point = updated
         if not np.any(moved > tolerance):
             break
-    return point
+    else:
+        warnings.warn(
+            f"{np.count_nonzero(moved > tolerance)} reflection points have not "
+            f"converged within {tolerance} m in {max_iterations} iterations",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    return point.reshape(shape)
 
 
 def get_surface_normal(
