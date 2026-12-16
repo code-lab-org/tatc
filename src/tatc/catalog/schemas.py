@@ -357,15 +357,35 @@ class ReceiverSpecification(Receiver):
 
 class SpacecraftCommunicationsSpecification(_CatalogModel):
     """
-    The transmitters of a spacecraft (see
-    `tatc.schemas.SpacecraftCommunications`), with the origin of each value.
-    The data it generates is that of the instruments it carries (see
+    The transmitters of a spacecraft and when it downlinks the data it
+    observes during a contact (see `tatc.schemas.SpacecraftCommunications`),
+    with the origin of each value: at least one of them. The data it
+    generates is that of the instruments it carries (see
     `tatc.analysis.get_generation_rate`).
     """
 
     transmitters: tuple[TransmitterSpecification, ...] = Field(
-        ..., min_length=1, description="The transmitters."
+        (), description="The transmitters, if known."
     )
+    during_contact: Literal["next", "end", "immediate"] | None = Field(
+        default=None,
+        description="When the spacecraft downlinks the data it observes "
+        + "during a contact (see "
+        + "`tatc.schemas.SpacecraftCommunications.during_contact`), if known.",
+    )
+    provenance: dict[str, Provenance] = Field(
+        {}, description="The origin of `during_contact`, if given."
+    )
+
+    @model_validator(mode="after")
+    def _check_values(self) -> "SpacecraftCommunicationsSpecification":
+        if not self.transmitters and self.during_contact is None:
+            raise ValueError("give the transmitters, during_contact, or both")
+        _check_provenance(
+            {"during_contact"} if self.during_contact is not None else set(),
+            self.provenance,
+        )
+        return self
 
     def to_communications(self) -> SpacecraftCommunications:
         """
@@ -375,7 +395,12 @@ class SpacecraftCommunicationsSpecification(_CatalogModel):
             SpacecraftCommunications: The communications.
         """
         return SpacecraftCommunications(
-            transmitters=[t.to_transmitter() for t in self.transmitters]
+            transmitters=[t.to_transmitter() for t in self.transmitters],
+            **(
+                {}
+                if self.during_contact is None
+                else {"during_contact": self.during_contact}
+            ),
         )
 
 

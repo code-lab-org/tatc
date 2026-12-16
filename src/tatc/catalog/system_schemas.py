@@ -102,9 +102,11 @@ class Spacecraft(_CatalogModel):
     )
     communications: SpacecraftCommunicationsSpecification | None = Field(
         default=None,
-        description="The spacecraft's transmitters, with their provenance, "
-        + "which the satellites built of it have (see `SatelliteSystem.build` "
-        + "and `tatc.analysis.compute_data_flow`). They are not validated and "
+        description="The spacecraft's transmitters and when it downlinks the "
+        + "data it observes during a contact, with their provenance, which the "
+        + "satellites built of it have (see `SatelliteSystem.build`, "
+        + "`tatc.analysis.compute_data_flow`, and "
+        + "`tatc.analysis.evaluate_architecture`). They are not validated and "
         + "are not part of a configuration's digest.",
     )
 

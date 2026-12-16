@@ -44,6 +44,13 @@ spacecraft:
             frequency:
               kind: nominal
               source: "WMO OSCAR/Space, NOAA-20: \"SMD | S-E | 26703.4 MHz | 300000 kHz | RHCP | D | 300000 kbps | Stored Mission Data\" (https://space.oscar.wmo.int/satellites/view/noaa_20)"
+      during_contact: end
+      provenance:
+        during_contact:
+          kind: measured
+          source: "ValidateLatencyStagesJPSS: with every contact at SvalSat and McMurdo (the configuration jpss_playback of noaa_ground_stations), the data observed during a contact downlinked at its end reproduce the creation of ATMS's raw data records (NOAA's open data) within 0.1 minutes on average on 10 October 2026"
+          platforms: [noaa-20]
+          period: "2026-10-10"
   - id: noaa-21
     name: NOAA-21
     norad_id: 54234
@@ -83,6 +90,13 @@ spacecraft:
             frequency:
               kind: derived
               source: "The middle of the band of WMO OSCAR/Space, NOAA-21: \"SMD | S-E | 26553.4 MHz - 26853.4 MHz | - | RHCP | D | 261000 kbps | Stored Mission Data (info data rate)\" (https://space.oscar.wmo.int/satellites/view/noaa_21)"
+      during_contact: end
+      provenance:
+        during_contact:
+          kind: measured
+          source: "ValidateLatencyStagesJPSS: with every contact at SvalSat and McMurdo (the configuration jpss_playback of noaa_ground_stations), the data observed during a contact downlinked at its end reproduce the creation of ATMS's raw data records (NOAA's open data) within 0.1 minutes on average on 10 October 2026"
+          platforms: [noaa-21]
+          period: "2026-10-10"
   - id: suomi-npp
     name: Suomi NPP
     norad_id: 37849
@@ -114,6 +128,14 @@ spacecraft:
         downlink_rate:
           kind: nominal
           source: "eoPortal, Suomi NPP: \"Downlink data rate 300 Mbit/s in X-band\" (https://www.eoportal.org/satellite-missions/suomi-npp)"
+    communications:
+      during_contact: next
+      provenance:
+        during_contact:
+          kind: measured
+          source: "ValidateLatencyStagesJPSS: with one contact per orbit at FCDAS or SvalSat (the configuration suomi_npp_playback of noaa_ground_stations), the data observed during a contact waits for the next contact (2.4 minutes early on average in the creation of ATMS's raw data records, NOAA's open data, against 13 minutes early when downlinked at the contact's end) on 10 October 2026"
+          platforms: [suomi-npp]
+          period: "2026-10-10"
 default_configuration: plane
 configurations:
   plane:

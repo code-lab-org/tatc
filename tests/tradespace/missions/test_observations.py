@@ -112,10 +112,11 @@ def _metrics(observations):
     return {"observed": 100 * observations.target_hash.nunique() / N_POINTS}
 
 
-def _next_but_baseline(name):
-    """Each satellite's during_contact option: "next", but "end" for the
-    baseline."""
-    return "end" if name == "baseline" else "next"
+def _build_playback(d):
+    """The satellites of a design, each of which plays back its recorder once
+    per contact."""
+    playback = SpacecraftCommunications(during_contact="next")
+    return [s.model_copy(update={"communications": playback}) for s in _build(d)]
 
 
 def _observations(directory=None):
@@ -1288,78 +1289,51 @@ class TestArchitectureStudy(unittest.TestCase):
         self.assertIn("svalbard", values.index)
 
     def test_during_contact_by_satellite(self):
-        """Each satellite's observations are downlinked by its own
-        during_contact option (a copy of the mapping, which the fingerprint
-        describes whatever its order), as an architecture's evaluation does;
-        a satellite without an option, or an unknown option, raises a
+        """Each satellite's observations are downlinked by the during_contact
+        option of its communications (whatever the size of its
+        constellation), as an architecture's evaluation does, unless the
+        observations give one for every satellite; an unknown option raises a
         ValueError."""
-        d = self.designs[2].realize(0)
-        architecture = Architecture(satellites=_build(d)).merge(BASELINE)
-        options = {s.name: "immediate" for s in architecture.satellites}
-        options["baseline"] = "next"
-        given = dict(options)
-        observations = Observations(TARGETS, START, HOURS, during_contact=given)
-        given.clear()
-        self.assertEqual(observations.during_contact, options)
-        found = observations.evaluate(architecture, d, _latency_metrics)
-        expected = evaluate_architecture(
-            architecture,
-            TARGETS._of(d),
-            START,
-            START + HOURS,
-            _latency_metrics,
-            during_contact=options,
+        self.assertGreater(len({len(_build(d)) for d in self.designs}), 1)
+        # points within reach of the designs (inclined 60 deg) and of Svalbard,
+        # observed during its contacts
+        lattice = generate_points_fibonacci_lattice(count=2000)
+        x, y = lattice.geometry.x, lattice.geometry.y
+        near = Targets(
+            lattice[(y > 50) & (y < 65) & (x > -10) & (x < 40)].reset_index(drop=True)
         )
-        self.assertEqual(found.metrics, expected.metrics)
-        self.assertEqual(found.during_contact, options)
-        # (of each option alone, with the baseline's)
-        alone = Observations(TARGETS, START, HOURS, during_contact="immediate")
-        self.assertNotEqual(
-            found.metrics["latency"],
-            alone.evaluate(architecture, d, _latency_metrics).metrics["latency"],
-        )
-        prints = {
-            ObservationStudy(
-                SPACE,
-                _build,
-                Observations(TARGETS, START, HOURS, during_contact=value),
-                _metrics,
-            ).fingerprint
-            for value in ("end", options, dict(reversed(list(options.items()))))
-        }
-        self.assertEqual(len(prints), 2)
-        # by a function of the names, for constellations of any size
-        by_name = ObservationStudy(
+        study = ObservationStudy(
             SPACE,
-            _build,
-            Observations(TARGETS, START, HOURS, during_contact=_next_but_baseline),
+            _build_playback,
+            Observations(near, START, HOURS),
             _latency_metrics,
             baseline=BASELINE,
         )
-        results = by_name.run(self.designs)
-        self.assertGreater(len({len(_build(d)) for d in self.designs}), 1)
-        for (_, row), design in zip(results.iterrows(), self.designs):
-            built = by_name.architecture_of(design)
-            expected = evaluate_architecture(
-                built,
-                TARGETS._of(by_name.realize(design, 0)),
-                START,
-                START + HOURS,
-                _latency_metrics,
-                during_contact={
-                    s.name: _next_but_baseline(s.name) for s in built.satellites
-                },
-            ).metrics
-            self.assertAlmostEqual(row["latency"], expected["latency"])
-        with self.assertRaisesRegex(ValueError, "no option.*'baseline'"):
-            Observations(
-                TARGETS,
-                START,
-                HOURS,
-                during_contact={s.name: "end" for s in _build(d)},
-            ).evaluate(architecture, d)
-        with self.assertRaisesRegex(ValueError, "of 'baseline'"):
-            Observations(TARGETS, START, HOURS, during_contact={"baseline": "later"})
+        given = ObservationStudy(
+            SPACE,
+            _build_playback,
+            Observations(near, START, HOURS, during_contact="end"),
+            _latency_metrics,
+            baseline=BASELINE,
+        )
+        self.assertNotEqual(study.fingerprint, given.fingerprint)
+        own, every = study.run(self.designs), given.run(self.designs)
+        for i, design in enumerate(self.designs):
+            built = study.architecture_of(design)
+            self.assertEqual(built.satellites[0].communications.during_contact, "next")
+            for results, option in [(own, None), (every, "end")]:
+                expected = evaluate_architecture(
+                    built,
+                    near._of(study.realize(design, 0)),
+                    START,
+                    START + HOURS,
+                    _latency_metrics,
+                    during_contact=option,
+                ).metrics
+                self.assertAlmostEqual(results["latency"].iloc[i], expected["latency"])
+        self.assertFalse((own["latency"] == every["latency"]).all())
+        with self.assertRaisesRegex(ValueError, "during_contact"):
+            Observations(TARGETS, START, HOURS, during_contact="later")
 
     def test_windows_and_contacts_cached(self):
         """Members are observed in their windows, and contacts are cached on
