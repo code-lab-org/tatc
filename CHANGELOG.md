@@ -1,5 +1,11 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Added:
+ - Crosslinks: `collect_crosslinks` collects the lines of sight between satellites (each pair once) above a grazing altitude and within a range, within orbit planes, between them, or both.
+ - Routing of data through crosslinks in `compute_latencies`: with `crosslinks`, data is stored and forwarded through other satellites, each crosslink taking `crosslink_time` and each satellite that receives the data `buffer_time`, to the earliest downlink of any satellite it reaches (`downlink_satellite`, with the crosslinks that carried it in `hops`); `processing_time` delays when the data of an observation is ready to send, as with onboard processing.
+
 ## 3.10.0
 
 Added seven validation notebooks of published studies (spacecraft sizing in very low Earth orbit, radio occultation profile counts and architectures, a federated Earth-observation and broadband system, commercial ground station selection, staged deployment of mega-constellations, and broadband constellation throughput), and the capabilities they use: the power, solar arrays, batteries, and propulsion hardware of sized spacecraft; ground station selection, contact schedules, and service prices; broadband throughput with interference and DVB-S2X modes; recording yields of occultation receivers; and uncertain processes, staged deployment paths, cash flows, ground segment costs, and games of collaborative systems in trade studies. scipy is now required, naive datetimes are rejected everywhere, importing `tatc` is lazy and no longer imports numba, and the modules of missions move to `tatc.tradespace.missions`.

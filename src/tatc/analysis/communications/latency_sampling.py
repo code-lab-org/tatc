@@ -34,6 +34,7 @@ from ..._core.results import get_observation_times
 from ..coverage_metrics import _grid_means, _reduce_by_target
 from ..point_sampling import _compute_access_periods
 from ..space_sampling import collect_space_observations
+from .crosslinks import Windows, as_nanoseconds, get_crosslink_windows, route_data
 
 
 def _get_empty_downlinks_frame() -> gpd.GeoDataFrame:
@@ -221,6 +222,10 @@ def compute_latencies(
     during_contact: Literal["next", "end", "immediate"] = "end",
     *,
     keep: bool | Sequence[str] = False,
+    processing_time: timedelta = timedelta(0),
+    crosslinks: pd.DataFrame | None = None,
+    crosslink_time: timedelta = timedelta(0),
+    buffer_time: timedelta = timedelta(0),
 ) -> gpd.GeoDataFrame:
     """
     Collect latencies between an observation and the first downlink opportunity.
@@ -247,6 +252,20 @@ def compute_latencies(
     column of their kind) are kept without a downlink, as an observation
     without a matching downlink is (`NaT` latency).
 
+    With a `processing_time`, the data of an observation is ready to send
+    that long after the observation (its time and end), as when it is
+    processed onboard. With `crosslinks` (see `collect_crosslinks`), the
+    data is also routed through other satellites (store and forward, as by
+    Kling et al., 2023): once ready, a satellite sends it to another while
+    they have a crosslink for a whole `crosslink_time` (to establish the
+    link and transfer the data), which can send it on after a further
+    `buffer_time`, whenever their crosslinks allow. Each observation is
+    downlinked at the earliest time that any satellite holding its data
+    could downlink it (with the rule of `during_contact`, as of an
+    observation of that satellite at the time its data is ready), which
+    the latencies name (`downlink_satellite`) with the number of crosslinks
+    (`hops`) that carried the data to it.
+
     Args:
         observations (geopandas.GeoDataFrame): The data frame of observations to downlink.
         downlinks (geopandas.GeoDataFrame): The data frame of downlink opportunities.
@@ -257,6 +276,17 @@ def compute_latencies(
             as the `start` and `end` of observations of regions, or columns
             of a study's own); the observations' time (`epoch`, or `time`)
             is the `observed` column.
+        processing_time (datetime.timedelta): The time after an observation
+            that its data is ready to send.
+        crosslinks (pandas.DataFrame | None): The crosslinks of the
+            satellites, each naming its two satellites (`satellite` and
+            `crosslink_satellite`), with its `start` and `end` (see
+            `collect_crosslinks`), or `None` to downlink each observation
+            from its own satellite.
+        crosslink_time (datetime.timedelta): The time to establish a
+            crosslink and transfer data over it.
+        buffer_time (datetime.timedelta): The time a satellite buffers data
+            it receives over a crosslink before it can send it on.
 
     Returns:
         geopandas.GeoDataFrame: The data frame of collected latency results, sorted by the 'observed'
@@ -274,6 +304,9 @@ def compute_latencies(
         - 'platform_alt' (float64): Altitude of the satellite at the time of observation.
         - 'platform_az' (float64): Azimuth of the satellite at the time of observation.
         - 'ground_station' (object): Name or identifier of the ground station for downlink.
+        - 'downlink_satellite' (object) and 'hops' (Int64): With
+          crosslinks, the satellite that downlinks the data and the number
+          of crosslinks that carry it there (missing without a downlink).
         - 'downlinked' (datetime64[ns, UTC]): Timestamp when the observation data was downlinked.
         - 'latency' (timedelta64[ns]): Latency between observation and downlink.
         - 'observed' (datetime64[ns, UTC]): Timestamp when the observation was made.
@@ -294,6 +327,19 @@ def compute_latencies(
         # (by default, those of satellites' observations of points)
         angles="platform_alt" in observations.columns or len(observations.columns) == 0,
     )
+    for name, value in [
+        ("processing_time", processing_time),
+        ("crosslink_time", crosslink_time),
+        ("buffer_time", buffer_time),
+    ]:
+        if value < timedelta(0):
+            raise ValueError(f"{name} ({value}) must not be negative")
+    if crosslinks is not None:
+        # the satellite that downlinks each observation, and the crosslinks
+        # that carry its data there
+        position = empty.columns.get_loc("downlinked")
+        empty.insert(position, "hops", pd.Series(dtype="Int64"))
+        empty.insert(position, "downlink_satellite", pd.Series(dtype=STRING))
     extra = _get_kept_columns(observations, keep, empty.columns)
     if observations.empty:
         kept = observations[extra].iloc[:0].reset_index(drop=True)
@@ -303,7 +349,23 @@ def compute_latencies(
     obs["epoch"] = get_observation_times(observations).dt.as_unit("ns").to_numpy()
     if "end" not in obs.columns:
         obs["end"] = obs["epoch"]
-    found = _find_downlinks(obs, downlinks, during_contact)
+    # the times its data is ready to send
+    ready = obs[[c for c in ["satellite", "epoch", "end"] if c in obs.columns]]
+    if processing_time > timedelta(0):
+        ready = ready.assign(
+            epoch=ready["epoch"] + processing_time, end=ready["end"] + processing_time
+        )
+    if crosslinks is None:
+        found = _find_downlinks(ready, downlinks, during_contact)
+    else:
+        found = _find_routed_downlinks(
+            ready,
+            downlinks,
+            during_contact,
+            get_crosslink_windows(crosslinks, crosslink_time),
+            duration=pd.Timedelta(crosslink_time).value,
+            buffer=pd.Timedelta(buffer_time).value,
+        )
     obs = obs.assign(**{column: found[column] for column in found.columns})
     obs = obs.sort_values(by="end").reset_index(drop=True)
 
@@ -717,6 +779,77 @@ def _find_downlinks(
         {column: found[column].array for column in [*named, "downlinked"]},
         index=observations.index,
     )
+
+
+def _find_routed_downlinks(
+    observations: pd.DataFrame,
+    downlinks: pd.DataFrame,
+    during_contact: Literal["next", "end", "immediate"],
+    windows: Windows,
+    *,
+    duration: int,
+    buffer: int,
+) -> pd.DataFrame:
+    """
+    Finds the downlink of each observation (see `_find_downlinks`), with
+    its data routed through crosslinks (see `compute_latencies`): the
+    earliest of the downlinks of its own satellite and of each satellite
+    its data reaches, as of an observation of that satellite when the data
+    is ready there, naming that satellite (`downlink_satellite`) and the
+    crosslinks that carried the data to it (`hops`).
+    """
+    satellites = (
+        observations["satellite"].to_numpy(dtype=object)
+        if "satellite" in observations.columns
+        else np.full(len(observations), None, dtype=object)
+    )
+    ends = as_nanoseconds(observations["end"])
+    # an observation of each satellite that each observation's data reaches
+    origin, holder, hops, times = [], [], [], []
+    for row, (satellite, end) in enumerate(zip(satellites, ends)):
+        if satellite is None or pd.isna(satellite) or satellite not in windows:
+            continue
+        for other, (time, count) in route_data(
+            windows, satellite, int(end), duration=duration, buffer=buffer
+        ).items():
+            if count > 0:
+                origin.append(row)
+                holder.append(other)
+                hops.append(count)
+                times.append(time)
+    reached = pd.to_datetime(np.array(times, dtype=np.int64), utc=True).as_unit("ns")
+    rows = pd.DataFrame(
+        {
+            "satellite": np.concatenate([satellites, np.array(holder, dtype=object)]),
+            "epoch": np.concatenate(
+                [observations["epoch"].dt.as_unit("ns").array, reached.array]
+            ),
+            "end": np.concatenate(
+                [observations["end"].dt.as_unit("ns").array, reached.array]
+            ),
+        }
+    )
+    rows["epoch"] = pd.to_datetime(rows["epoch"], utc=True).dt.as_unit("ns")
+    rows["end"] = pd.to_datetime(rows["end"], utc=True).dt.as_unit("ns")
+    found = _find_downlinks(rows, downlinks, during_contact)
+    found["downlink_satellite"] = rows["satellite"].to_numpy()
+    found["hops"] = np.concatenate(
+        [np.zeros(len(observations), dtype=np.int64), np.array(hops, dtype=np.int64)]
+    )
+    found["_origin"] = np.concatenate(
+        [np.arange(len(observations)), np.array(origin, dtype=np.int64)]
+    )
+    # the earliest downlink of each observation (with the fewest crosslinks)
+    found = found.sort_values(
+        ["_origin", "downlinked", "hops"], na_position="last", kind="stable"
+    ).drop_duplicates("_origin")
+    found = found.set_index("_origin").sort_index()
+    missing = found["downlinked"].isna()
+    found["downlink_satellite"] = found["downlink_satellite"].astype(object)
+    found.loc[missing, "downlink_satellite"] = None
+    found["hops"] = found["hops"].astype("Int64").mask(missing)
+    found.index = observations.index
+    return found
 
 
 def reduce_latencies(

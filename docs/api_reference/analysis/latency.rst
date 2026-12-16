@@ -9,6 +9,10 @@ Collect Relay Contacts
 ----------------------
 .. autofunction:: tatc.analysis.collect_relay_contacts
 
+Collect Crosslinks
+------------------
+.. autofunction:: tatc.analysis.collect_crosslinks
+
 Summarize Contacts
 ------------------
 .. autofunction:: tatc.analysis.summarize_contacts

@@ -60,6 +60,7 @@ from .ground_track import (
     collect_ground_track,
     compute_ground_track,
 )
+from .communications.crosslinks import collect_crosslinks
 from .communications.latency_sampling import (
     collect_contact_gaps,
     collect_downlinks,
@@ -166,6 +167,7 @@ __all__ = [
     "collect_platform_track",
     "collect_radar_track",
     "collect_region_observations",
+    "collect_crosslinks",
     "collect_relay_contacts",
     "collect_occultations",
     "collect_ro_observations",
