@@ -119,6 +119,21 @@ class TestSpecifications(unittest.TestCase):
         self.assertEqual(
             spacecraft.to_communications().transmitters[0].max_data_rate, 1e6
         )
+        self.assertEqual(spacecraft.to_communications().during_contact, "end")
+        # when a spacecraft downlinks the data it observes during a contact,
+        # with or without transmitters, needs provenance
+        playback = SpacecraftCommunicationsSpecification(
+            during_contact="next", provenance={"during_contact": SOURCE}
+        )
+        communications = playback.to_communications()
+        self.assertEqual(communications.during_contact, "next")
+        self.assertEqual(communications.transmitters, [])
+        with self.assertRaises(ValidationError):
+            SpacecraftCommunicationsSpecification(during_contact="next")
+        with self.assertRaises(ValidationError):
+            SpacecraftCommunicationsSpecification(provenance={"during_contact": SOURCE})
+        with self.assertRaises(ValidationError):
+            SpacecraftCommunicationsSpecification()
 
 
 class TestSystemCommunications(unittest.TestCase):
@@ -153,6 +168,24 @@ class TestSystemCommunications(unittest.TestCase):
             self.assertEqual(
                 satellite.communications.transmitters[0].max_data_rate, 384e6
             )
+
+    def test_during_contact(self):
+        """
+        Tests that the satellites of JPSS are built with when they downlink
+        the data they observe during a contact: Suomi NPP at its next
+        contact, NOAA-20 and NOAA-21 at the end of the contact.
+        """
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            satellites = get_system("jpss").build(
+                members=["noaa-20", "noaa-21", "suomi-npp"],
+                epoch=EPOCH,
+                payload=False,
+            )
+        self.assertEqual(
+            {s.name: s.communications.during_contact for s in satellites},
+            {"NOAA-20": "end", "NOAA-21": "end", "Suomi NPP": "next"},
+        )
 
     def test_relay_service(self):
         """

@@ -20,7 +20,7 @@ import warnings
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Any, Literal
+from typing import Any
 
 import pandas as pd
 from pydantic import BaseModel
@@ -31,6 +31,7 @@ from ...analysis.architecture import (
 )
 from ...analysis._evaluation import ArchitectureParts, collect_contacts, evaluate_parts
 from ...analysis._frames import get_empty_relay_contacts_frame
+from ...analysis.communications.latency_sampling import DuringContact
 from ...schemas import AllPlatforms, Architecture, GroundStation, Relay, Satellite
 from ...schemas.communication import DataFlow
 from .cache import SatelliteCache, get_satellite_key
@@ -346,9 +347,11 @@ class Observations(Forgetful):
             disk, or `None` to cache in memory only.
         namespace (str): An identifier of what the fingerprint of the
             analysis cannot see.
-        during_contact (str): Downlink of observations that end during a
-            contact: `"end"` (default), `"next"`, or `"immediate"` (see
-            `tatc.analysis.compute_latencies`).
+        during_contact (str | None): Downlink of observations that end
+            during a contact: `"end"`, `"next"`, or `"immediate"` (see
+            `tatc.analysis.compute_latencies`) for every satellite, or `None`
+            (default) for each satellite's own (its communications'
+            `during_contact`, see `tatc.schemas.SpacecraftCommunications`).
         data_flow (DataFlow | None): A model of the flow of data, through
             which to find the downlink of each observation of satellites (see
             `tatc.analysis.compute_data_flow`), or `None` to find it by timing
@@ -374,16 +377,16 @@ class Observations(Forgetful):
         default=None, metadata={"fingerprint": False}
     )
     namespace: str = ""
-    during_contact: Literal["next", "end", "immediate"] = "end"
+    during_contact: DuringContact | None = None
     data_flow: DataFlow | None = None
     _forgotten = ("_caches",)  # (copies sent to parallel workers)
 
     def __post_init__(self):
         if isinstance(self.targets, pd.DataFrame):
             object.__setattr__(self, "targets", Targets(self.targets))
-        if self.during_contact not in ("next", "end", "immediate"):
+        if self.during_contact not in (None, "next", "end", "immediate"):
             raise ValueError(
-                "during_contact must be 'next', 'end', or 'immediate', not "
+                "during_contact must be 'next', 'end', 'immediate', or None, not "
                 + repr(self.during_contact)
             )
         object.__setattr__(self, "_caches", {})
