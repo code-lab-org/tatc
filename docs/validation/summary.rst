@@ -492,16 +492,19 @@ Trade Studies
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)
-     - Boukabara and Hoffman (2022): ATMS's benefit to global NWP (Figs. 2 and 3); Hoffman et al. (2025): eight
-       constellations' lives saved from CAT events and cost effectiveness (Figs. 4, 8, and 12)
+     - Boukabara and Hoffman (2022): ATMS's benefit to global NWP (Figs. 2 and 3); Hoffman et al. (2025, WCAS): eight
+       constellations' lives saved from CAT events and cost effectiveness (Figs. 4, 8, and 12); Hoffman et al. (2025,
+       JTECH): sensor costs, design ensembles, and the refresh of copies of a sensor
      - Fig. 3b's scores reproduced except the refresh of the temperature and humidity profiles (0 in Fig. 3b, 0.67
        from Fig. 2's tables): benefit 0.454 from the tables, 0.429 from Fig. 3b's scores (paper 0.43); lives saved
        within 4 a year for an event and 2 in total in six cases (1279 vs. 1278 in the standard case); INB within
        $0.01B; the paper's efficient frontier (BL-EC, GEO-EC, ALL-EC, ALL-MC) with extended dominance (BL-MC
        is not dominated); in the MC Costs case, GEO-MC joins it and BL-MC lies $0.014B below it (the paper adds
-       both). TAT-C's simulation of one ATMS refreshes every 11.5 h (ASPEN 12 h), with latencies of 0.33 to 0.81 h
-       by network (1.5 h) and a benefit of 0.452 to 0.455 (0.454); a second satellite raises the benefit to 0.486,
-       which the maximum benefit by variable misses (:doc:`trade_studies/ValidateBenefitASPEN`)
+       both); JTECH's design ensembles (1023 and 1,151,999 constellations, $56M to $6.84B and $14.96B). TAT-C's
+       simulation of one ATMS refreshes every 11.5 h (ASPEN 12 h), with latencies of 0.33 to 0.81 h by network (1.5 h)
+       and a benefit of 0.452 to 0.455 (0.454); constellations of two to four refresh 4 to 15% faster than ASPEN's rule
+       of 12 h over the number of satellites, depending on their planes, and agree with it that two satisfy the refresh
+       of global NWP (:doc:`trade_studies/ValidateBenefitASPEN`)
 
 Modeling Guidance
 =================
@@ -632,15 +635,16 @@ numerical error in TAT-C:
   published optical design use more power than its 400 W payload, so size
   their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
   arrays' drag) rather than a power fraction of the payload's alone.
-* **Benefits of constellations.** The maximum benefit by variable credits a
-  constellation with its best system's performance in each variable, so it
-  gives no benefit to more satellites of one design: it suits applications
-  that view each variable from its best source, but is a lower bound for those
-  that assimilate every observation, such as global NWP. Score the performance
-  of the constellation as a whole (its simulated refresh and coverage) for
-  those. Judge alternatives by the efficient frontier with extended dominance,
-  as cost-effectiveness analysis does; without it, alternatives that a mix of
-  two others beats stay on the frontier.
+* **Benefits of constellations.** ASPEN's refresh of *n* copies of a LEO
+  sensor (its refresh divided by *n*) is 4 to 15% slower than simulated, and
+  does not depend on their planes. The maximum benefit by variable combines
+  sensors of different types without combining their sampling: it suits
+  applications that view each variable from its best source, but is a lower
+  bound for those that assimilate every observation, such as global NWP. Score
+  the performance of the constellation as a whole (its simulated refresh and
+  coverage) for those. Judge alternatives by the efficient frontier with
+  extended dominance, as cost-effectiveness analysis does; without it,
+  alternatives that a mix of two others beats stay on the frontier.
 
 Not Modeled
 ===========
