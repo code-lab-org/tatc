@@ -214,6 +214,13 @@ EXPECTED_STATUS = {
         },
         [],
     ),
+    "ddmi": (
+        "validated",
+        {
+            "reflections": ("validated", 31, []),
+        },
+        [],
+    ),
     "dpr": (
         "validated",
         {

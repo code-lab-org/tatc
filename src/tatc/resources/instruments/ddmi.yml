@@ -1,0 +1,53 @@
+id: ddmi
+name: DDMI
+aliases: [Delay Doppler Mapping Instrument, CYGNSS GNSS reflectometry receiver]
+instrument_class: reflectometry
+selection: GNSS reflectometry receiver of the CYGNSS satellites in low-inclination orbits, which tracks the GPS signals reflected by the sea at their specular points to measure ocean surface winds, with public data products (with a NASA Earthdata login) that record every reflection tracked.
+platforms: [cygnss-fm01, cygnss-fm02, cygnss-fm03, cygnss-fm04, cygnss-fm05, cygnss-fm07, cygnss-fm08]
+data_products:
+  - name: CYGNSS Level 1 Science Data Record, version 3.2 (delay-Doppler maps, specular points, and the receivers' geometry)
+    provider: NASA PO.DAAC
+    url: https://doi.org/10.5067/CYGNS-L1X32
+    access: registration
+default_configuration: reflections
+configurations:
+  reflections:
+    grade: coverage
+    description: The reflections of GPS signals tracked by the receiver's four channels, of the greatest range-corrected gain toward their specular points on the WGS 84 ellipsoid, received by two nadir antennas facing starboard and port, modeled as parabolic beams fitted to the gains recorded toward the specular points, with the spacecraft's body at nadir (no roll).
+    platforms: [cygnss-fm01, cygnss-fm02, cygnss-fm03, cygnss-fm04, cygnss-fm07, cygnss-fm08]
+    velocity_frame: inertial
+    sounding:
+      type: reflectometry
+      constellations: [gps]
+      antennas:
+        - {name: starboard, peak_gain: 13.3, beamwidth: 34.1, boresight_off_nadir: 28.7, boresight_azimuth: 90.6, min_gain: -37.9}
+        - {name: port, peak_gain: 13.6, beamwidth: 33.5, boresight_off_nadir: 28.8, boresight_azimuth: 270.9, min_gain: -37.9}
+      max_reflections: 4
+      min_range_corrected_gain: 0
+      max_incidence_angle: 90
+      provenance:
+        constellations:
+          kind: derived
+          source: The transmitters of the reflections recorded in CYGNSS's Level 1 data (GPS PRNs)
+        antennas:
+          kind: measured
+          source: validate_catalog_ddmi.py --fit, parabolic beams fitted to each antenna's gains recorded toward the specular points it received (binned by the angles of the body), within 15 dB of the peak, with the least binned gain as the minimum gain
+          platforms: [cygnss-fm01, cygnss-fm02, cygnss-fm03, cygnss-fm04, cygnss-fm05, cygnss-fm07, cygnss-fm08]
+          period: "2026-11-12"
+        max_reflections:
+          kind: derived
+          source: The four delay-Doppler maps of each sample of CYGNSS's Level 1 data (its ddm dimension), one of each reflection tracked
+        min_range_corrected_gain:
+          kind: derived
+          source: TAT-C's default, without a threshold, as the receiver ranks reflections by their figure of merit without one (Level 1 metadata of prn_fig_of_merit)
+        max_incidence_angle:
+          kind: derived
+          source: TAT-C's default, every incidence angle, as recorded reflections reach grazing incidence
+    limitations:
+      - The receiver ranks reflections by range-corrected gain alone; CYGNSS's receiver ranks them by a figure of merit quantized from a map of range-corrected gain, and also tracks reflections that it ranks lowest (a figure of merit of 0), which TAT-C ranks lower than the four it tracks.
+      - The spacecraft's body is at nadir. CYGNSS rolls some spacecraft by 10 or 16 degrees, held for days; give their roll (`Reflection.collect_observations(..., roll_angle=)`), as the share of recorded reflections tracked is tested only on spacecraft at nadir.
+      - The antennas are parabolic beams, which fit the recorded gains with errors of about 2 dB; a tabulated pattern of the recorded gains (`tatc.schemas.GainPattern`) tracks more of the recorded reflections (see ValidateReflectionsCYGNSS).
+      - Specular points are on the WGS 84 ellipsoid, without terrain, which moves CYGNSS's specular points over land by hundreds of meters to kilometers.
+limitations:
+  - The transmitters are the satellites of an analysis, those of the catalog's GPS system (`sounding.get_transmitters`, with idealized orbits) or others (such as those of current element sets).
+  - FM05 had no Level 1 data on the test days, so it was not tested.

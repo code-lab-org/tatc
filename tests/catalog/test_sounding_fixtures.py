@@ -3,10 +3,12 @@ Regression tests that recompute the results of the sounder entries from reduced
 fixtures: the limb sounders MLS and SABER (scans and reference tangent points, written
 by `validation/catalog/validate_catalog_mls.py` and
 `validation/catalog/validate_catalog_saber.py`, see `validation/catalog/sounding.py`),
-and the radio occultation receivers TGRS of COSMIC-2 and GRAS of Metop (occultations
+the radio occultation receivers TGRS of COSMIC-2 and GRAS of Metop (occultations
 and the tangent points of the straight lines between recorded positions, written by
 `validation/catalog/validate_catalog_tgrs.py` and
-`validation/catalog/validate_catalog_gras.py`, see `validation/catalog/occultation.py`).
+`validation/catalog/validate_catalog_gras.py`, see `validation/catalog/occultation.py`),
+and the reflectometry receivers DDMI of CYGNSS (recorded specular points, written by
+`validation/catalog/validate_catalog_ddmi.py`).
 
 These detect changes in TAT-C's results without network access. They do not themselves
 establish agreement with the reference data, which the scripts do.
@@ -16,7 +18,7 @@ establish agreement with the reference data, which the scripts do.
 
 import pathlib
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -241,6 +243,63 @@ class TestGRASFixture(_OccultationFixture, unittest.TestCase):
     """
 
     entry_id = "gras"
+
+
+class TestDDMIFixture(unittest.TestCase):
+    """
+    Regression tests of CYGNSS's reflections: each sampled reflection is seen at its
+    time, at the recorded distances from the recorded specular points.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        with np.load(FIXTURES / "ddmi.npz", allow_pickle=False) as data:
+            use_fixture_earth_orientation(cls, data)
+            cls.data = {key: data[key] for key in data.files}
+        cls.entry = get_entry("ddmi")
+        cls.sounding = cls.entry.configurations["reflections"].sounding
+        cls.satellites = {
+            name: Satellite(
+                name=name,
+                orbit=GeneralPerturbationsOrbit.from_tle(lines.split("\n")),
+            )
+            for name, lines in zip(cls.data["satellites"], cls.data["element_sets"])
+        }
+        cls.recorded = cls.entry.record.configurations["reflections"].fixture_metrics
+
+    def test_reflections(self):
+        """
+        Test that every sampled reflection is seen, at the recorded distances from
+        the recorded specular points.
+        """
+        distances = []
+        for receiver, transmitter, day, seconds, longitude, latitude in zip(
+            self.data["receiver"],
+            self.data["transmitter"],
+            self.data["row_day"],
+            self.data["true_seconds"],
+            self.data["true_longitude"],
+            self.data["true_latitude"],
+        ):
+            time = datetime.fromisoformat(str(day)).replace(
+                tzinfo=timezone.utc
+            ) + timedelta(seconds=float(seconds))
+            found = self.sounding.collect_observations(
+                self.satellites[str(receiver)],
+                self.satellites[str(transmitter)],
+                time,
+                time + timedelta(seconds=1),
+                time_step=timedelta(seconds=1),
+                tracked=False,
+            )
+            self.assertEqual(len(found), 1)
+            point = found.geometry.iloc[0]
+            distances.append(GEOD.inv(point.x, point.y, longitude, latitude)[2] / 1e3)
+        self.assertAlmostEqual(
+            float(np.median(distances)),
+            self.recorded["specular_position_median"],
+            places=4,
+        )
 
 
 if __name__ == "__main__":

@@ -182,6 +182,18 @@ def render_configuration(entry, key: str) -> str:
             "observations of satellites that carry it with "
             "``tatc.analysis.collect_limb_soundings(satellites, start, end)``.\n"
         )
+    elif configuration.sounding is not None and configuration.sounding.type == (
+        "reflectometry"
+    ):
+        parts.append(
+            "It is a GNSS reflectometry receiver "
+            "(``tatc.schemas.ReflectometryReceiver``): collect the reflections "
+            "that satellites that carry it track with "
+            "``tatc.analysis.collect_reflections(receivers, transmitters, start, "
+            "end)``, with the satellites of the constellations it tracks as "
+            "transmitters (from the catalog's navigation systems, "
+            "``tatc.catalog.get_transmitters(receiver, start)``).\n"
+        )
     elif configuration.sounding is not None:
         parts.append(
             "It is a radio occultation receiver "
@@ -423,12 +435,14 @@ end of the analysis to configurations whose tilt is scheduled by day, such as
 OCI's. The entries hold no element sets, as they age; supply a recent one for
 the analysis period.
 
-Limb sounders (MLS and SABER) and radio occultation receivers (GRAS and TGRS)
-have no views of targets: their configurations hold the sounding from which
-their instrument (``tatc.schemas.LimbSounder`` or
-``tatc.schemas.OccultationReceiver``) is built, with its resources, whose
-observations ``tatc.analysis.collect_limb_soundings`` and
-``tatc.analysis.collect_occultations`` collect. ``to_satellite`` builds a
+Limb sounders (MLS and SABER), radio occultation receivers (GRAS and TGRS),
+and GNSS reflectometry receivers (DDMI) have no views of targets: their
+configurations hold the sounding from which their instrument
+(``tatc.schemas.LimbSounder``, ``tatc.schemas.OccultationReceiver``, or
+``tatc.schemas.ReflectometryReceiver``) is built, with its resources, whose
+observations ``tatc.analysis.collect_limb_soundings``,
+``tatc.analysis.collect_occultations``, and ``tatc.analysis.collect_reflections``
+collect. ``to_satellite`` builds a
 satellite that carries one, and ``build_payload`` carries them with other
 instruments, after them and without their attitude.
 
