@@ -22,6 +22,7 @@ from tatc.analysis import (
     summarize_contacts,
     collect_contact_gaps,
 )
+from tatc.analysis.communications.crosslinks import get_crosslink_windows
 from tatc.schemas import (
     CircularOrbit,
     GroundStation,
@@ -874,6 +875,33 @@ class TestCrosslinkLatencies(unittest.TestCase):
         self.assertNotIn("hops", latencies.columns)
         unchanged = compute_latencies(self.observations, self.downlinks, "immediate")
         self.assertEqual(unchanged.latency.iloc[0], pd.Timedelta(minutes=100))
+
+    def test_windows(self):
+        """
+        Test that crosslink windows long enough for the crosslink time are
+        kept in both directions, with overlapping windows of a pair merged.
+        """
+        windows = get_crosslink_windows(
+            self._crosslinks(
+                [
+                    ("A", "B", 20, 30),
+                    ("B", "A", 0, 10),
+                    ("A", "B", 5, 12),
+                    ("A", "C", 0, 1),
+                ]
+            ),
+            timedelta(minutes=2),
+        )
+        links = {
+            (u, v): [(int(a), int(b)) for a, b in zip(starts, ends)]
+            for u, v, starts, ends in windows.links
+        }
+        expected = [
+            tuple(pd.Timestamp(_minutes(m)).value for m in window)
+            for window in [(0, 12), (20, 30)]
+        ]
+        a, b = windows.index["A"], windows.index["B"]
+        self.assertEqual(links, {(a, b): expected, (b, a): expected})
 
     def test_without_downlink(self):
         """

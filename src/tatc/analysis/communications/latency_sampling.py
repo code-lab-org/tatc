@@ -803,44 +803,31 @@ def _find_routed_downlinks(
         if "satellite" in observations.columns
         else np.full(len(observations), None, dtype=object)
     )
+    epochs = as_nanoseconds(observations["epoch"])
     ends = as_nanoseconds(observations["end"])
     # an observation of each satellite that each observation's data reaches,
     # at each time it could be ready there (with fewer crosslinks if later)
-    origin, holder, hops, times = [], [], [], []
-    for row, (satellite, end) in enumerate(zip(satellites, ends)):
-        if satellite is None or pd.isna(satellite) or satellite not in windows:
-            continue
-        for other, routes in route_data(
-            windows, satellite, int(end), duration=duration, buffer=buffer
-        ).items():
-            for time, count in routes:
-                if count > 0:
-                    origin.append(row)
-                    holder.append(other)
-                    hops.append(count)
-                    times.append(time)
-    reached = pd.to_datetime(np.array(times, dtype=np.int64), utc=True).as_unit("ns")
+    sources = np.array([windows.index.get(name, -1) for name in satellites])
+    sources[pd.isna(observations["end"]).to_numpy()] = -1
+    origin, holder, times, hops = route_data(
+        windows,
+        sources,
+        ends,
+        duration=duration,
+        buffer=buffer,
+    )
+    names = np.array(list(windows.index), dtype=object)
     rows = pd.DataFrame(
         {
-            "satellite": np.concatenate([satellites, np.array(holder, dtype=object)]),
-            "epoch": np.concatenate(
-                [observations["epoch"].dt.as_unit("ns").array, reached.array]
-            ),
-            "end": np.concatenate(
-                [observations["end"].dt.as_unit("ns").array, reached.array]
-            ),
+            "satellite": np.concatenate([satellites, names[holder]]),
+            "epoch": pd.to_datetime(np.concatenate([epochs, times]), utc=True),
+            "end": pd.to_datetime(np.concatenate([ends, times]), utc=True),
         }
     )
-    rows["epoch"] = pd.to_datetime(rows["epoch"], utc=True).dt.as_unit("ns")
-    rows["end"] = pd.to_datetime(rows["end"], utc=True).dt.as_unit("ns")
     found = _find_downlinks(rows, downlinks, during_contact)
     found["downlink_satellite"] = rows["satellite"].to_numpy()
-    found["hops"] = np.concatenate(
-        [np.zeros(len(observations), dtype=np.int64), np.array(hops, dtype=np.int64)]
-    )
-    found["_origin"] = np.concatenate(
-        [np.arange(len(observations)), np.array(origin, dtype=np.int64)]
-    )
+    found["hops"] = np.concatenate([np.zeros(len(observations), dtype=np.int64), hops])
+    found["_origin"] = np.concatenate([np.arange(len(observations)), origin])
     # the earliest downlink of each observation (with the fewest crosslinks)
     found = found.sort_values(
         ["_origin", "downlinked", "hops"], na_position="last", kind="stable"
