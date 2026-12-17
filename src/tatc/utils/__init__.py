@@ -25,7 +25,6 @@ from .atmosphere import (
     interpolate_density,
     pressure_to_altitude,
     read_space_weather,
-    varies_over_time,
 )
 from .element_sets import read_element_sets
 from .ellipsoid import (
@@ -193,7 +192,6 @@ __all__ = [
     "get_years_between",
     "interpolate_density",
     "read_space_weather",
-    "varies_over_time",
     "buffer_footprint",
     "buffer_target",
     "compute_apoapsis_radius",

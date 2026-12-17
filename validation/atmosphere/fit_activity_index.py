@@ -12,7 +12,10 @@ averaged as the table is (over the sphere by area, local times, and seasons),
 and the index of the table that gives each density (its equivalent index). It
 fits the equivalent indices, averaged over the heights, by a quadratic
 function of an effective flux of the form of Jacchia's (1971) exospheric
-temperature, `F_mean + a (F - F_mean) + b (ap + 100 (1 - exp(-k ap)))`, and
+temperature, `F_mean + a (F - F_mean) + b (ap + 100 (1 - exp(-k ap)))` (the
+form of `compute_activity_index`, whose `_INDEX_COEFFICIENTS` and
+`_INDEX_FLUX_RANGE` are the coefficients and range of effective fluxes it
+reports), and
 reports the errors of the fit, and those of the densities of measured indices
 (CelesTrak's space weather file, every 30 days from 1999 to 2024) with the
 fitted index and with Jacchia's temperature interpolated between the
@@ -33,71 +36,24 @@ import itertools
 import sys
 
 import numpy as np
-import pymsis
+from build_density_table import compute_global_mean
 from scipy.optimize import brentq, least_squares
 
 from tatc.utils import interpolate_density, read_space_weather
+from tatc.utils.atmosphere import _compute_activity_index, _get_effective_flux
 
-# WGS 84, as tatc.constants
-EQUATORIAL_RADIUS = 6378137.0  # m
-POLAR_RADIUS = 6356752.314245179  # m
-MEAN_RADIUS = (2 * EQUATORIAL_RADIUS + POLAR_RADIUS) / 3  # m
-
-VERSION = 2.1
 HEIGHTS = np.array([200e3, 300e3, 400e3, 500e3])  # m above the mean radius
-LATITUDES = np.arange(-87.5, 90, 5.0)  # deg
-LONGITUDES = np.arange(0, 360, 15.0)  # deg
-SEASONS = np.array(
-    [
-        np.datetime64(f"2021-{month:02d}-15T{hour:02d}", "s")
-        for month in range(1, 13)
-        for hour in (0, 12)
-    ]
-)
 MEAN_FLUXES = (65, 80, 100, 125, 150, 175, 200, 250, 300)
 DAILY_OFFSETS = (-30, 0, 30, 80)
 AP_VALUES = (0, 4, 7, 15, 30, 60, 120, 200, 300)
-REFERENCE_FLUX = 140.0  # sfu, the center of the quadratic
-FLUX_SCALE = 100.0  # sfu, the scale of the quadratic
 
 
-def get_surface_radius(latitude):
+def compute_mean_densities(f107, f107_mean, ap):
     """
-    Gets the distance (m) from the Earth's center to the WGS 84 ellipsoid at a
-    latitude (degrees), as `build_density_table.py`.
+    Computes NRLMSIS's density (kg/m^3) at each height, averaged as the
+    table is (see `build_density_table.compute_global_mean`).
     """
-    phi = np.radians(latitude)
-    a, b = EQUATORIAL_RADIUS, POLAR_RADIUS
-    return np.sqrt(
-        ((a**2 * np.cos(phi)) ** 2 + (b**2 * np.sin(phi)) ** 2)
-        / ((a * np.cos(phi)) ** 2 + (b * np.sin(phi)) ** 2)
-    )
-
-
-def compute_global_mean(f107, f107_mean, ap):
-    """
-    Computes NRLMSIS's density (kg/m^3) at each height, averaged over the
-    sphere by area, local times, and seasons, at constant indices.
-    """
-    weights = np.cos(np.radians(LATITUDES))
-    weights = weights / weights.sum()
-    count = len(SEASONS)
-    mean = np.zeros(len(HEIGHTS))
-    for weight, latitude in zip(weights, LATITUDES):
-        altitudes = (MEAN_RADIUS + HEIGHTS - get_surface_radius(latitude)) / 1e3
-        output = pymsis.calculate(
-            SEASONS,
-            LONGITUDES,
-            [latitude],
-            altitudes,
-            f107s=np.full(count, f107),
-            f107as=np.full(count, f107_mean),
-            aps=np.full((count, 7), ap),
-            version=VERSION,
-        )
-        density = output[:, :, 0, :, pymsis.Variable.MASS_DENSITY]
-        mean += weight * density.mean(axis=(0, 1))
-    return mean
+    return compute_global_mean(f107, ap, f107_mean, HEIGHTS)
 
 
 def get_equivalent_index(height, density):
@@ -110,26 +66,12 @@ def get_equivalent_index(height, density):
     )
 
 
-def get_effective_flux(coefficients, f107, f107_mean, ap):
-    """
-    Gets the effective flux (sfu) of the fitted form.
-    """
-    daily, geomagnetic, rate = coefficients[:3]
-    return (
-        f107_mean
-        + daily * (f107 - f107_mean)
-        + geomagnetic * (ap + 100 * (1 - np.exp(-rate * ap)))
-    )
-
-
 def get_index(coefficients, f107, f107_mean, ap):
     """
-    Gets the fitted index of activity.
+    Gets the fitted index of activity: `compute_activity_index` with
+    coefficients, without its linear extrapolation beyond the fit's range.
     """
-    flux = get_effective_flux(coefficients, f107, f107_mean, ap)
-    x = (flux - REFERENCE_FLUX) / FLUX_SCALE
-    constant, linear, quadratic = coefficients[3:]
-    return constant + linear * x + quadratic * x**2
+    return _compute_activity_index(f107, f107_mean, ap, coefficients, flux_range=None)
 
 
 def get_jacchia_index(f107, f107_mean, ap):
@@ -186,7 +128,7 @@ def main():
         [
             [
                 get_equivalent_index(height, density)
-                for height, density in zip(HEIGHTS, compute_global_mean(*point))
+                for height, density in zip(HEIGHTS, compute_mean_densities(*point))
             ]
             for point in grid
         ]
@@ -216,21 +158,20 @@ def main():
         np.array([65, 140, 250.0]),
         np.array([0, 15, 45.0]),
     )
-    flux = get_effective_flux(fit.x, f107, f107_mean, ap)
+    flux = _get_effective_flux(f107, f107_mean, ap, *fit.x[:3])
     print(f"effective fluxes of the grid: {flux.min():.1f} to {flux.max():.1f} sfu")
     print("reference levels:", ", ".join(f"{value:.3f}" for value in reference))
 
     if len(sys.argv) > 1:
         weather = read_space_weather(sys.argv[1])
-        weather["previous"] = weather.f107.shift(1, freq="D").reindex(weather.index)
-        days = weather.loc["1999-01-01":"2024-12-31"].dropna().iloc[::30]
+        days = weather.loc["1999-01-01":"2024-12-31"].iloc[::30]
         densities = np.array(
             [
-                compute_global_mean(row.previous, row.f107_mean, row.ap)
+                compute_mean_densities(row.f107_previous, row.f107_mean, row.ap)
                 for row in days.itertuples()
             ]
         )
-        args = (days.previous.values, days.f107_mean.values, days.ap.values)
+        args = (days.f107_previous.values, days.f107_mean.values, days.ap.values)
         report_density_errors("fitted", get_index(fit.x, *args), densities)
         report_density_errors("Jacchia", get_jacchia_index(*args), densities)
 

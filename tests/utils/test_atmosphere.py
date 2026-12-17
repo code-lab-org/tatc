@@ -25,8 +25,8 @@ from tatc.utils import (
     get_years_between,
     pressure_to_altitude,
     read_space_weather,
-    varies_over_time,
 )
+from tatc.utils.atmosphere import varies_over_time
 
 SPACE_WEATHER_HEADER = (
     "DATE,BSRN,ND,KP1,KP2,KP3,KP4,KP5,KP6,KP7,KP8,KP_SUM,AP1,AP2,AP3,AP4,AP5,"
@@ -330,8 +330,9 @@ class TestSolarActivityHistory(unittest.TestCase):
 
     def test_read_space_weather(self):
         """
-        Test that the observed and interpolated days are read, with the
-        daily forecasts if asked, and never the monthly forecasts.
+        Test that the observed and interpolated days after the first are
+        read, with the previous day's F10.7, with the daily forecasts if
+        asked, and never the monthly forecasts.
         """
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "SW-All.csv")
@@ -346,14 +347,16 @@ class TestSolarActivityHistory(unittest.TestCase):
                 ],
             )
             weather = read_space_weather(path)
-            self.assertEqual(list(weather.data_type), ["OBS", "OBS", "INT"])
+            self.assertEqual(list(weather.data_type), ["OBS", "INT"])
             self.assertEqual(
-                weather.index[0], datetime(2024, 5, 8, tzinfo=timezone.utc)
+                weather.index[0], datetime(2024, 5, 9, tzinfo=timezone.utc)
             )
-            self.assertEqual(list(weather.ap), [5, 10, 200])
-            self.assertEqual(list(weather.f107_mean), [179, 180, 181])
+            self.assertEqual(list(weather.ap), [10, 200])
+            self.assertEqual(list(weather.f107_mean), [180, 181])
+            self.assertEqual(list(weather.f107_previous), [195, 200])
             predicted = read_space_weather(path, predicted=True)
-            self.assertEqual(list(predicted.data_type), ["OBS", "OBS", "INT", "PRD"])
+            self.assertEqual(list(predicted.data_type), ["OBS", "INT", "PRD"])
+            self.assertEqual(predicted.f107_previous.iloc[-1], 210)
             history = SolarActivityHistory.from_space_weather(path)
         # from the second day, at noon, by the previous day's F10.7
         self.assertEqual(
@@ -404,6 +407,11 @@ class TestSolarActivityHistory(unittest.TestCase):
             SolarActivityHistory.from_space_weather(weather, start=datetime(2024, 5, 4))
         with self.assertRaises(ValueError):
             SolarActivityHistory.from_space_weather(weather, end=datetime(2024, 5, 7))
+        # fewer than two days of the file
+        with self.assertRaisesRegex(ValueError, "1 day"):
+            SolarActivityHistory.from_space_weather(
+                weather, start=datetime(2024, 5, 10, 12, tzinfo=timezone.utc)
+            )
 
     def make_history(self, then=None):
         """
@@ -492,6 +500,14 @@ class TestSolarActivityHistory(unittest.TestCase):
         with self.assertRaises(ValueError):
             history.get_activity(pd.date_range("2024-01-02", periods=2))
         with self.assertRaises(ValueError):
+            history.get_activity(np.array([naive], dtype=object))
+        with self.assertRaises(ValueError):
+            history.get_activity(pd.Series([naive], dtype=object))
+        np.testing.assert_allclose(
+            history.get_activity(pd.date_range("2024-01-02", periods=2, tz="UTC")),
+            [0.4, 1.3],
+        )
+        with self.assertRaises(ValueError):
             history.get_peak_activity(naive, 1)
         # numpy times are in UTC
         self.assertAlmostEqual(
@@ -521,6 +537,11 @@ class TestSolarActivityHistory(unittest.TestCase):
         cycle = SolarCycle()
         self.assertEqual(self.make_history(cycle).get_peak_activity(start, 6.0), 1.3)
         self.assertEqual(self.make_history(cycle).get_peak_activity(start, 12.0), 1.3)
+        # durations must not be negative
+        with self.assertRaises(ValueError):
+            history.get_peak_activity(start + timedelta(days=2), -day)
+        with self.assertRaises(ValueError):
+            cycle.get_peak_activity(start, -1.0)
 
     def test_invalid_history(self):
         """

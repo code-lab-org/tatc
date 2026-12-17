@@ -40,14 +40,34 @@ def check_aware(name: str, value: datetime) -> None:
 def check_times(times: datetime | Iterable[datetime] | None) -> None:
     """
     Checks that the times of an analysis are timezone-aware datetimes,
-    raising a `ValueError` naming the first that is not.
+    raising a `ValueError` naming the first that is not: datetimes, iterables
+    of them (lists, object arrays, pandas series), and pandas times, which
+    must have a time zone; numpy `datetime64` values have none, and other
+    values are not checked.
 
     Args:
         times (datetime | Iterable[datetime] | None): the time(s), or `None`.
     """
     if times is None:
         return
-    for value in [times] if isinstance(times, datetime) else times:
+    dtype = getattr(times, "dtype", None)
+    if dtype is not None and dtype.kind == "M":
+        # pandas times without a time zone have a numpy dtype
+        if not isinstance(times, (np.ndarray, np.generic)) and isinstance(
+            dtype, np.dtype
+        ):
+            raise ValueError(
+                "the times must be timezone-aware, "
+                "e.g. pandas.to_datetime(times, utc=True)"
+            )
+        return
+    if isinstance(times, datetime):
+        times = [times]
+    elif isinstance(times, np.ndarray):
+        times = times.ravel()
+    elif not isinstance(times, Iterable):
+        return
+    for value in times:
         if isinstance(value, datetime):
             check_aware(f"time {value.isoformat()}", value)
 

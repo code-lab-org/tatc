@@ -151,8 +151,6 @@ Utility Functions
 
 .. autofunction:: tatc.utils.get_solar_activity
 
-.. autofunction:: tatc.utils.varies_over_time
-
 .. autofunction:: tatc.utils.get_years_between
 
 .. autodata:: tatc.utils.atmosphere.SOLAR_ACTIVITY_LEVELS
