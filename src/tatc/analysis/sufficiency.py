@@ -27,7 +27,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from .._core.results import get_observation_times
+from .._core.results import get_local_hours, get_observation_times
 from .coverage_metrics import _get_naive_utc, _get_targets, _group_overlapping
 from .field_sampling import (
     _field_times,
@@ -573,11 +573,8 @@ def compute_local_time_coverage(
     samples = _get_samples(
         observations, time_column, merge_overlapping, sample_interval=sample_interval
     )
-    times = pd.to_datetime(samples["time"], utc=True)
-    hours = (
-        times.dt.hour + times.dt.minute / 60 + times.dt.second / 3600
-    ).to_numpy() + samples["longitude"].to_numpy() / 15
-    index = np.floor((hours % 24) / (24 / bins)).astype(int) % bins
+    hours = get_local_hours(samples["time"], samples["longitude"])
+    index = np.floor(hours / (24 / bins)).astype(int) % bins
     counts = (
         pd.crosstab(samples["target_hash"].to_numpy(), index)
         .reindex(columns=range(bins), fill_value=0)
@@ -592,6 +589,110 @@ def compute_local_time_coverage(
     result["local_bins_sampled"] = sampled
     result["local_time_coverage"] = sampled / bins
     return result
+
+
+def compute_local_time_trajectories(
+    track: gpd.GeoDataFrame,
+    interval: timedelta = timedelta(days=1),
+    start: datetime | None = None,
+    time_column: str | None = None,
+) -> pd.DataFrame:
+    """
+    Computes the local (mean solar) times of day at which satellites sample
+    over time, as their trajectories through the day (as an orbit that
+    precesses relative to the Sun drifts through it, see
+    `tatc.schemas.PrecessingOrbit`): for each satellite, each side of its
+    orbit (`ascending`, moving north, or `descending`), and each interval
+    (from `start`), the number of `samples`, their median local time
+    (`local_time`, hours), and its spread (`local_time_std`, the standard
+    deviation, hours). The local time of a sample is the universal time plus
+    the longitude of its point (15 degrees per hour, as of a sub-satellite
+    point), as for `compute_local_time_coverage`. The median and spread are
+    found about the circular mean of the local times, so that they are
+    continuous across midnight. The side of a sample is that of its
+    satellite's motion, from the change in latitude to its next sample (or
+    from its previous one, for the last), so the samples of each satellite
+    must follow its track closely (as `collect_orbit_track` or
+    `collect_ground_track` at short steps).
+
+    Args:
+        track (geopandas.GeoDataFrame): The samples of the satellites, with
+            the `satellite` and the time (`time_column`) of each.
+        interval (datetime.timedelta): The duration of each interval.
+        start (datetime.datetime | None): The start of the first interval,
+            or `None` for the start of the day (UTC) of the first sample.
+        time_column (str | None): The column of the times of the samples,
+            or `None` (default) for the first of `epoch`, `time`, or
+            `closest_time`, or else the midpoint of `start` and `end`.
+
+    Returns:
+        pandas.DataFrame: a row per satellite, side, and interval with
+            samples (by the `start` of the interval)
+    """
+    if interval <= timedelta(0):
+        raise ValueError(f"interval must be positive, not {interval}")
+    if "satellite" not in track.columns:
+        raise ValueError("the track needs the satellite of each sample")
+    longitude, latitude = _get_points(track.geometry)
+    times = pd.DatetimeIndex(
+        pd.to_datetime(get_observation_times(track, time_column), utc=True)
+    )
+    samples = pd.DataFrame(
+        {
+            "satellite": track["satellite"].to_numpy(),
+            "time": times,
+            "latitude": latitude,
+            "hours": get_local_hours(times, longitude),
+        }
+    ).sort_values(["satellite", "time"], kind="stable")
+    if len(samples) == 0:
+        return pd.DataFrame(
+            columns=[
+                "satellite",
+                "side",
+                "start",
+                "samples",
+                "local_time",
+                "local_time_std",
+            ]
+        )
+    # the change in latitude to the next sample of the satellite (or from
+    # the previous one, for the last)
+    grouped = samples.groupby("satellite", sort=False)["latitude"]
+    change = (-grouped.diff(-1)).fillna(grouped.diff())
+    samples["side"] = np.where(change.to_numpy() >= 0, "ascending", "descending")
+    if start is None:
+        origin = times.min().normalize()
+    else:
+        origin = pd.Timestamp(start)
+        origin = (
+            origin.tz_localize("UTC")
+            if origin.tzinfo is None
+            else origin.tz_convert("UTC")
+        )
+    step = pd.Timedelta(interval)
+    samples["start"] = origin + ((samples["time"] - origin) // step) * step
+    keys = ["satellite", "side", "start"]
+    # the circular mean of each group's local times, and the times about it
+    angle = samples["hours"].to_numpy() * np.pi / 12
+    samples["sin"], samples["cos"] = np.sin(angle), np.cos(angle)
+    sums = samples.groupby(keys, sort=True)[["sin", "cos"]].transform("sum")
+    center = np.arctan2(sums["sin"], sums["cos"]).to_numpy() * 12 / np.pi
+    samples["deviation"] = (samples["hours"].to_numpy() - center + 12) % 24 - 12
+    samples["center"] = center
+    grouped = samples.groupby(keys, sort=True)
+    result = grouped.agg(
+        samples=("hours", "size"),
+        center=("center", "first"),
+        median=("deviation", "median"),
+        local_time_std=("deviation", "std"),
+    ).reset_index()
+    local_time = (result["center"] + result["median"]).to_numpy() % 24
+    # (a time just before midnight may round to 24)
+    result["local_time"] = np.where(local_time >= 24, 0.0, local_time)
+    return result[
+        ["satellite", "side", "start", "samples", "local_time", "local_time_std"]
+    ]
 
 
 def compare_sampled_means(

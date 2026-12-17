@@ -16,6 +16,7 @@ from ..constants import EARTH_MEAN_RADIUS
 from ..utils.geometry import get_planar_bounds
 from .._core.geometry import hash_geometries
 from ..utils.surface import compute_number_samples
+from ..utils._polygons import project_equal_area
 from ._grid import clip_to_mask, generate_indices_uniform_spacing
 
 # limits on the rounds and size of random draws to sample points in a mask
@@ -167,14 +168,7 @@ def _share_of(mask: Polygon | MultiPolygon) -> float:
     """
     if not isinstance(mask, (Polygon, MultiPolygon)) or not mask.is_valid:
         raise ValueError("Mask is not a valid Polygon or MultiPolygon.")
-    dense = shapely.segmentize(mask, 0.5)
-    projected = shapely.transform(
-        dense,
-        lambda xy: np.column_stack(
-            [np.radians(xy[:, 0]), np.sin(np.radians(xy[:, 1]))]
-        ),
-    )
-    share = projected.area / (4 * np.pi)
+    share = project_equal_area(mask).area / (4 * np.pi)
     if share <= 0:
         raise ValueError("Mask has no area.")
     return min(share, 1.0)

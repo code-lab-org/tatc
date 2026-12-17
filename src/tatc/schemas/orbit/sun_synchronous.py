@@ -6,7 +6,7 @@ Object schemas for sunsynchronous orbits.
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import time
 from typing import Literal
 
 import numpy as np
@@ -14,9 +14,13 @@ from pydantic import AliasChoices, Field
 
 from ... import constants, utils
 from ..._core.cache import get_cached
-from .gp_elements import _init_satrec
+from ._precession import (
+    _SUN_RATE,
+    _crossing_right_ascension,
+    _shift_crossing_time,
+    _solve_precession_inclination,
+)
 from .base_circular import CircularOrbitBase
-from ..._core.time import to_time
 
 
 class SunSynchronousOrbit(CircularOrbitBase):
@@ -45,8 +49,8 @@ class SunSynchronousOrbit(CircularOrbitBase):
         Gets the inclination (decimal degrees) for which the orbit plane, as
         propagated by SGP4, precesses at the rate of the mean Sun (360 degrees
         per tropical year), so that the local mean solar time of the
-        equator crossings stays constant. Starting from the classical J2
-        estimate (cos i = -(a / 12,352 km)^(7/2)), the inclination is refined
+        equator crossings stays constant. Starting from the first-order (J2)
+        estimate, the inclination is refined
         with SGP4's secular precession rate of the ascending node (which
         includes the Earth's J2 and J4 oblateness terms) for the orbit's
         general perturbations elements. The result is cached.
@@ -73,22 +77,7 @@ class SunSynchronousOrbit(CircularOrbitBase):
         Returns:
             float: the inclination (degrees)
         """
-        inclination = np.arccos(-np.power(semimajor_axis / 12352000, 7 / 2))
-        # mean motion (radians/minute), as for the general perturbations elements
-        mean_motion = (
-            np.radians(utils.orbital.semimajor_axis_to_mean_motion(semimajor_axis)) * 60
-        )
-        # precession rate (radians/minute) of the mean Sun
-        target = 2 * np.pi / constants.TROPICAL_YEAR_S * 60
-        for _ in range(5):
-            satrec = _init_satrec(
-                self.epoch, inclination=inclination, mean_motion=mean_motion
-            )
-            # the precession rate is proportional to cos(inclination)
-            inclination += (satrec.nodedot - target) / (
-                satrec.nodedot * np.tan(inclination)
-            )
-        return float(np.degrees(inclination))
+        return _solve_precession_inclination(self.epoch, semimajor_axis, _SUN_RATE)
 
     def get_right_ascension_ascending_node(self) -> float:
         """
@@ -105,17 +94,9 @@ class SunSynchronousOrbit(CircularOrbitBase):
         Returns:
             float: the right ascension of ascending node
         """
-        ect_hours = timedelta(
-            hours=self.equator_crossing_time.hour,
-            minutes=self.equator_crossing_time.minute,
-            seconds=self.equator_crossing_time.second,
-            microseconds=self.equator_crossing_time.microsecond,
-        ) / timedelta(hours=1)
-        # local mean solar time of the ascending node
-        node_hours = ect_hours + (0 if self.equator_crossing_ascending else 12)
-        epoch_time = to_time(self.epoch)
-        universal_hours = np.mod(epoch_time.ut1 + 0.5, 1) * 24
-        return float(np.mod(15 * (epoch_time.gmst + node_hours - universal_hours), 360))
+        return _crossing_right_ascension(
+            self.epoch, self.equator_crossing_time, self.equator_crossing_ascending
+        )
 
     def get_derived_orbit(
         self, delta_mean_anomaly: float, delta_raan: float
@@ -134,14 +115,11 @@ class SunSynchronousOrbit(CircularOrbitBase):
         true_anomaly = utils.orbital.mean_anomaly_to_true_anomaly(
             np.mod(self.get_mean_anomaly() + delta_mean_anomaly, 360)
         )
-        # every 15 degrees of raan shift ect by 1 hour
-        equator_crossing_time = (
-            datetime.combine(date(2000, 1, 1), self.equator_crossing_time)
-            + timedelta(hours=delta_raan / 15)
-        ).time()
         return SunSynchronousOrbit(
             mean_altitude=self.mean_altitude,
-            equator_crossing_time=equator_crossing_time,
+            equator_crossing_time=_shift_crossing_time(
+                self.equator_crossing_time, delta_raan
+            ),
             equator_crossing_ascending=self.equator_crossing_ascending,
             true_anomaly=true_anomaly,
             epoch=self.epoch,

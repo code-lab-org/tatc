@@ -7,6 +7,8 @@ and over the poles, and the great circle arcs of their boundaries.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import numpy.typing as npt
 import shapely
@@ -20,6 +22,29 @@ from shapely.geometry import (
 from shapely.ops import split
 
 from .._core.ellipsoid import get_surface_directions
+
+
+def project_equal_area(geometry: Any, segment: float = 0.5) -> Any:
+    """
+    Projects geometries with edges straight in longitude and latitude (as
+    clipped, or as cells of latitude and longitude) to a cylindrical
+    equal-area projection (longitude and the sine of latitude, in radians),
+    with their edges divided into segments of at most `segment` degrees, so
+    that their areas there are their areas on the unit sphere.
+
+    Args:
+        geometry (Any): The geometry, or an array of geometries.
+        segment (float): The longest segment (degrees).
+
+    Returns:
+        Any: the projected geometry (or array)
+    """
+    return shapely.transform(
+        shapely.segmentize(geometry, segment),
+        lambda xy: np.column_stack(
+            [np.radians(xy[:, 0]), np.sin(np.radians(xy[:, 1]))]
+        ),
+    )
 
 
 def flatten_polygons(pgons: list[Polygon | MultiPolygon]) -> list[Polygon]:

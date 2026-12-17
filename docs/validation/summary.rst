@@ -257,6 +257,13 @@ Coverage Analyses
        errors 1.02 to 1.05; 94 to 95% within 2 predicted standard deviations); designs ranked by an order of magnitude,
        as predicted; independent samples (`sigma / sqrt(n)`) overpredict dense sampling by up to 1.8 times
        (:doc:`coverage/ValidateSamplingErrorIMERG`)
+   * - Global means of wide-field radiometers (`sample_field` radiometer, `PrecessingOrbit`, `compare_binned_means`)
+     - Hocking et al. (2024): 48 radiometers in polar, sun-synchronous, and precessing orbits, hourly CERES SYN1deg,
+       2001-2003
+     - Precessing inclinations within 0.04 deg, drifting 6 and 4 times a year; kernel within 0.002 of the view factor;
+       errors of 12 constellations within 0.05 W/m² of the study's tables with the shortwave correction (0.09 without);
+       single satellites match its figures (correlations 0.996 to 1.000) once sampled with its half-hour lag of the
+       hourly fields (:doc:`coverage/ValidateGlobalMeanSamplingCERES`)
 
 Limb, Occultation, and Satellite-to-Satellite Analyses
 ======================================================
@@ -554,6 +561,12 @@ numerical error in TAT-C:
   0.16); smoothed or regional standard deviations, from climatology or another
   period, give calibrated sampling errors, and one regional decorrelation time
   suffices.
+* **Times of hourly fields.** Give `sample_field` the times of hourly means at
+  the middles of their hours, so that nearest values take the hour that
+  contains each sample. Taking the last time stamp at or before each sample
+  of means stamped at their middles (as Hocking et al.'s code does) lags the
+  fields by half an hour, which moves the biases of single satellites by half
+  an hour of local time, though not the errors of their ensembles.
 * **Correlation of cost growth.** `CostModel.correlation` correlates the normal
   scores from which the growths of components are drawn; the growths of skewed
   distributions are correlated slightly less (0.486 for 0.5, with the cost
@@ -710,3 +723,7 @@ or added before the results above, including:
   found eq. (4) and a payload's fraction of the dry mass to miss, and arrays
   sized at the worst beta angle of their orientation over the life rather
   than at a beta angle of 0.
+* orbits whose planes drift through local time (`PrecessingOrbit`), a
+  wide-field radiometer in `sample_field`, global means of samples binned by
+  cell (`compare_binned_means`, `summarize_binned_means`), and the local-time
+  trajectories of satellites, which `ValidateGlobalMeanSamplingCERES` needed.
