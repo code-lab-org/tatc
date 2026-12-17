@@ -49,10 +49,13 @@ PARKING = SparesPolicy(
 
 class TestEvaluateSpares(unittest.TestCase):
     def test_shortage(self):
-        mean = np.array([0.5, 3.0])
-        k = np.arange(4, 200)
-        expected = [np.sum((k - 3) * stats.poisson.pmf(k, m)) for m in mean]
-        np.testing.assert_allclose(_get_shortage(3, mean), expected)
+        mean = np.array([0.0, 0.5, 3.0, 800.0])
+        for reorder in [0, 3, 900]:
+            k = np.arange(reorder + 1, reorder + 2000)
+            expected = [np.sum((k - reorder) * stats.poisson.pmf(k, m)) for m in mean]
+            np.testing.assert_allclose(
+                _get_shortage(reorder, mean), expected, atol=1e-9, err_msg=reorder
+            )
 
     def test_in_plane_case_study(self):
         # the study's optimum without parking orbits: 503.2 M$ a year
@@ -68,13 +71,14 @@ class TestEvaluateSpares(unittest.TestCase):
 
     def test_parking_case_study(self):
         # the study's optimum with parking orbits: 319.1 M$ a year (319.2 with
-        # altitudes above the mean radius of the Earth rather than equatorial)
+        # altitudes above the mean radius of the Earth rather than equatorial,
+        # and Julian years rather than years of 365 days)
         metrics = evaluate_spares(CHAIN, PARKING, COSTS)
         self.assertAlmostEqual(metrics.cost, 319.1, delta=0.1)
         self.assertAlmostEqual(metrics.launch, 47.6 * 80 / 32)  # 32 a launch
         self.assertGreater(metrics.total_fill_rate, 0.95)
         self.assertGreater(metrics.maneuvering, 0)
-        self.assertEqual(metrics.to_dict()["cost"], metrics.cost)
+        self.assertEqual(metrics.metrics()["cost"], metrics.cost)
 
     def test_more_parking_spares_fill_more(self):
         fills = [

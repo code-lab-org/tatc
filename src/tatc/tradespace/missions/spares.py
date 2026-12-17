@@ -27,18 +27,18 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy import stats
 
-from ...constants import EARTH_MEAN_RADIUS, EARTH_MU
-from ...sizing import compute_propellant_mass
-from ...utils.orbital import compute_hohmann_delta_v, compute_j2_raan_rate
+from ...constants import EARTH_MEAN_RADIUS
+from ...sizing import compute_propellant_mass, compute_transfer_delta_v
+from ...utils.orbital import compute_j2_raan_rate, semimajor_axis_to_orbit_period
 from ..nodes import Infeasible, Integer, Real
 from ..space import DesignSpace
 from ..values import Scope
 from .cost import LaunchCost
 
-_SECONDS_PER_YEAR = 365 * 86400.0
-"""float: The seconds of a year (of 365 days, as the study's)."""
+_SECONDS_PER_YEAR = 365.25 * 86400.0
+"""float: The seconds of a (Julian) year, as of the other modules of
+missions."""
 
 _QUADRATURE = 48
 """int: The nodes of the quadratures over lead times."""
@@ -258,13 +258,13 @@ class SparesMetrics:  # pylint: disable=too-many-instance-attributes
         """float: The total cost each year."""
         return self.manufacturing + self.holding + self.launch + self.maneuvering
 
-    def to_dict(self) -> dict[str, float]:
+    def metrics(self) -> dict[str, float]:
         """
-        Gets the metrics, with the total cost, as for the evaluation of a
-        study (see `Study`).
+        Gets the metrics, with the total cost (`cost`), as metrics of an
+        evaluation (see `Study`).
 
         Returns:
-            dict[str, float]: the metrics by name
+            dict[str, float]: the metrics
         """
         values = {f.name: getattr(self, f.name) for f in fields(self)}
         return {**values, "cost": self.cost}
@@ -298,8 +298,9 @@ def _get_transfers(chain: SupplyChain, policy: SparesPolicy) -> _Transfers:
     )
     if abs(drift) * _SECONDS_PER_YEAR < 1e-9:
         raise Infeasible("the parking orbits do not drift relative to the planes")
-    delta_v = float(compute_hohmann_delta_v(parking, radius))
-    flight = math.pi * math.sqrt((radius + parking) ** 3 / (8 * EARTH_MU))
+    delta_v = compute_transfer_delta_v(policy.parking_altitude, chain.altitude)
+    # half the period of the transfer ellipse (Eq. 4)
+    flight = semimajor_axis_to_orbit_period((radius + parking) / 2) / 2
     return _Transfers(
         drift=drift * _SECONDS_PER_YEAR,
         flight=flight / _SECONDS_PER_YEAR,
@@ -314,9 +315,12 @@ def _get_shortage(reorder: int, mean: np.ndarray) -> np.ndarray:
     Gets the expected shortage of Poisson demands of means over a reorder
     point: the expectation of the demand beyond it (Eq. 5 of the study).
     """
-    k = np.arange(reorder + 1)
-    below = stats.poisson.pmf(k[:, None], mean[None, :])
-    return mean - reorder + ((reorder - k)[:, None] * below).sum(axis=0)
+    k = np.arange(reorder + 1)[:, None]
+    factorials = np.concatenate([[0.0], np.cumsum(np.log(np.arange(1, reorder + 1)))])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        powers = np.where(k == 0, 0.0, k * np.log(mean[None, :]))
+    below = np.exp(powers - mean[None, :] - factorials[:, None])  # Poisson
+    return mean - reorder + ((reorder - k) * below).sum(axis=0)
 
 
 def _get_ground_times(chain: SupplyChain) -> tuple[np.ndarray, np.ndarray]:
@@ -380,7 +384,11 @@ def evaluate_spares(
     Hohmann transfer to the plane. The parking orbits share the orders of
     the planes equally. The model assumes that few failures wait for
     spares, as in policies of high fill rates; for policies of many
-    shortages its fill rates and stocks are poor, and kept at least 0.
+    shortages its fill rates and stocks are poor, and kept at least 0. As in
+    the study, the spares sent to a plane leave the stock of their parking
+    orbit when they are ordered, so that holding omits the spares in orbit
+    that drift to their planes (the failures of a year times the mean lead
+    time of the planes' orders, with parking orbits).
 
     Args:
         chain (SupplyChain): The constellation and its launches.
@@ -509,11 +517,7 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
         chain = self.chain
         if self.counting:
             self.launches += 1
-        wait = (
-            self.rng.exponential(chain.launch_wait_years)
-            if chain.launch_wait_years
-            else 0
-        )
+        wait = self.rng.exponential(chain.launch_wait_years)
         return self.time + chain.procurement_years + wait
 
     def get_drifts(self, plane: int) -> np.ndarray:
@@ -522,12 +526,15 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
         relative = self.parking_angles - self.plane_angles[plane] + drift * self.time
         return np.mod(-np.sign(drift) * relative, 2 * math.pi) / abs(drift)
 
-    def transfer(self, plane: int, parking: int, ordered: float) -> None:
-        """Transfers an order of a plane from a parking orbit."""
+    def transfer(
+        self, plane: int, parking: int, ordered: float, drift: float | None = None
+    ) -> None:
+        """Transfers an order of a plane from a parking orbit, after its drift."""
         self.units[parking] -= 1
         if self.counting:
             self.transferred += self.policy.order
-        drift = self.get_drifts(plane)[parking]
+        if drift is None:
+            drift = self.get_drifts(plane)[parking]
         self.schedule(
             self.time + drift + self.transfers.flight, "plane", plane, ordered
         )
@@ -553,7 +560,7 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
                 self.parking_filled += bool(self.units[first] > 0)
             if stocked.size:
                 parking = int(stocked[np.argmin(drifts[stocked])])
-                self.transfer(plane, parking, self.time)
+                self.transfer(plane, parking, self.time, drifts[parking])
             else:
                 parking = first
                 self.parking_waiting[parking].append((plane, self.time))
@@ -673,9 +680,11 @@ def simulate_spares(
     the orders of the planes whose first parking orbit to drift to them had
     spares, the mean lead time of the orders of the planes that arrived, and
     the costs of the satellites and launches ordered from the ground, the
-    spares held, and the propellant of the transfers. The total fill rate is
-    the study's bound (see `SparesMetrics.total_fill_rate`), of the fill
-    rates of the run.
+    spares held, and the propellant of the transfers. As in
+    `evaluate_spares`, the spares sent to a plane leave their parking
+    orbit's stock when they are ordered, so that the spares held omit those
+    that drift to their planes. The total fill rate is the study's bound
+    (see `SparesMetrics.total_fill_rate`), of the fill rates of the run.
 
     Args:
         chain (SupplyChain): The constellation and its launches.
@@ -702,7 +711,7 @@ def simulate_spares(
     records = [
         _Simulation(chain, policy, costs, rng, warmup_years)
         .run(warmup_years + years)
-        .to_dict()
+        .metrics()
         for _ in range(runs)
     ]
     return pd.DataFrame.from_records(records).rename_axis("run")

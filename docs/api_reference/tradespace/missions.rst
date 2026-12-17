@@ -163,7 +163,7 @@ Spares
 .. autofunction:: tatc.tradespace.simulate_spares
 
 .. autoclass:: tatc.tradespace.SparesMetrics
-   :members: cost, to_dict
+   :members: cost, metrics
 
 .. autofunction:: tatc.tradespace.spares_space
 
