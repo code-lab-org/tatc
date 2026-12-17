@@ -9,6 +9,8 @@ Added:
  - `compute_latencies` takes a `processing` time, added to every latency for the data to be available as a product (the `downlinked` column remains the downlink's time).
  - `SpacecraftCommunications.during_contact`: when a satellite downlinks the data it observes during a contact (`"end"`, `"next"`, or `"immediate"`), which `evaluate_architecture` (and `Architecture.evaluate`) and `tradespace.Observations` apply to each satellite unless their `during_contact` gives one for every satellite. The catalog's spacecraft communications may give it, with or without transmitters, and those of JPSS do (`"next"` for Suomi NPP, `"end"` for NOAA-20 and NOAA-21).
  - `compute_latencies` and `compute_event_responses` take a `during_contact` option for each satellite, as a mapping of satellites' names to options.
+ - Validation notebook `ValidateRevisitLandsatSentinel2`: the global revisit statistics of Landsat 8 and Sentinel-2A and 2B over 2016 of Li and Roy (2017), from the catalog's repeat ground track orbits, with the acquisitions of 2016 and 2019 at land sites (Microsoft Planetary Computer).
+ - Configuration `ground_track` of the catalog's Landsat system: Landsat 8 and 9 maintained on the Worldwide Reference System 2 (233 orbits in 16 days), with ascending nodes fitted to their element sets.
 
 Changed:
  - The `during_contact` of `evaluate_architecture` (and `Architecture.evaluate`) and `tradespace.Observations` defaults to `None`, each satellite's own (`"end"` without communications, as before).

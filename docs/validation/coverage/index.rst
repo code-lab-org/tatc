@@ -8,6 +8,7 @@ These notebooks test revisit, regional and polar coverage, the observation of tr
   :maxdepth: 1
 
   ValidateRevisitSentinel2.ipynb
+  ValidateRevisitLandsatSentinel2.ipynb
   ValidateRegionSentinel2.ipynb
   ValidateRegionPolarSentinel1.ipynb
   ValidateFeaturesTCPRIMED.ipynb
