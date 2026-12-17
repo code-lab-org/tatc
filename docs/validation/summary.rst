@@ -498,6 +498,17 @@ Trade Studies
        are not identified for VHR-2 (0.93) or SAR-1 (1.37), which other inputs fit as well, and VHR-1's (3.64, 3.9
        times VHR-2's) fits its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
+   * - Multi-echelon spares (`SupplyChain`, `SparesPolicy`, `SparesCost`, `evaluate_spares`, `simulate_spares`,
+       `spares_space`, `Study`, `optimize_pymoo`)
+     - Jakob et al. (2019): spares of 40 planes of 40 satellites at 1,200 km in each plane and in parking orbits that
+       drift under the planes (Table 6), 25 random problems (Tables 3 and 4), and savings by failure rate (Fig. 6)
+     - Both published costs reproduced (503.2 and 319.2 vs. 319.1 million USD a year; 319.1 with altitudes above the
+       equatorial radius), a saving of 36.6%; the parking altitude (792.3 km) within 3 to 4 km of the highest that
+       meets the required fill rate, where the optimum of the paper's other variables lies; analytic model within
+       0.4% of simulations on average (paper: 4.1%); cheaper policies than both published optima (484.2 in-plane, Q =
+       21 and s = 3; 309.0 with three parking orbits at 722 km, 309.7 simulated), found by genetic searches that
+       end at 309.0 to 318.7 by seed; Fig. 6's peak saving at 0.01 failures a year and single parking orbit at 0.001
+       reproduced, savings within 6.4 points (:doc:`trade_studies/ValidateSparesMultiEchelon`)
 
 Modeling Guidance
 =================

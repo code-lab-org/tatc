@@ -1,0 +1,173 @@
+import math
+import unittest
+
+import numpy as np
+from scipy import stats
+
+from tatc.tradespace import (
+    Infeasible,
+    LaunchCost,
+    SparesCost,
+    SparesPolicy,
+    SupplyChain,
+    configure,
+    evaluate_spares,
+    simulate_spares,
+    spares_space,
+)
+from tatc.tradespace.missions.spares import _get_shortage
+
+# the case study of Jakob et al. (2019): 40 planes of 40 satellites at 1,200 km
+CHAIN = SupplyChain(
+    planes=40,
+    satellites_per_plane=40,
+    altitude=1200e3,
+    inclination=50,
+    failure_rate=0.05,
+    procurement_years=90 / 365,
+    launch_wait_years=66.7 / 365,
+    launch_capacity=34,
+    dry_mass=150,
+    specific_impulse=2160 / 9.80665,
+)
+COSTS = SparesCost(
+    satellite=0.5,
+    holding=0.5,
+    launches=[LaunchCost(per_launch=47.6), LaunchCost(per_satellite=10)],
+    maneuvering=0.001,
+)
+IN_PLANE = SparesPolicy(order=20, reorder=4)
+PARKING = SparesPolicy(
+    order=4,
+    reorder=3,
+    parking_orbits=3,
+    parking_altitude=792.3e3,
+    parking_order=8,
+    parking_reorder=8,
+)
+
+
+class TestEvaluateSpares(unittest.TestCase):
+    def test_shortage(self):
+        mean = np.array([0.5, 3.0])
+        k = np.arange(4, 200)
+        expected = [np.sum((k - 3) * stats.poisson.pmf(k, m)) for m in mean]
+        np.testing.assert_allclose(_get_shortage(3, mean), expected)
+
+    def test_in_plane_case_study(self):
+        # the study's optimum without parking orbits: 503.2 M$ a year
+        metrics = evaluate_spares(CHAIN, IN_PLANE, COSTS)
+        self.assertAlmostEqual(metrics.cost, 503.2, delta=0.05)
+        self.assertEqual(metrics.manufacturing, 0.5 * 80)
+        self.assertAlmostEqual(metrics.launch, 47.6 * 80 / 20)
+        self.assertEqual(metrics.maneuvering, 0)
+        self.assertEqual(metrics.parking_fill_rate, 1)
+        lead = (90 + 66.7) / 365
+        self.assertAlmostEqual(metrics.lead_time, lead)
+        self.assertAlmostEqual(metrics.plane_stock, 20 / 2 + 4 - 2 * lead + 0.5)
+
+    def test_parking_case_study(self):
+        # the study's optimum with parking orbits: 319.1 M$ a year (319.2 with
+        # altitudes above the mean radius of the Earth rather than equatorial)
+        metrics = evaluate_spares(CHAIN, PARKING, COSTS)
+        self.assertAlmostEqual(metrics.cost, 319.1, delta=0.1)
+        self.assertAlmostEqual(metrics.launch, 47.6 * 80 / 32)  # 32 a launch
+        self.assertGreater(metrics.total_fill_rate, 0.95)
+        self.assertGreater(metrics.maneuvering, 0)
+        self.assertEqual(metrics.to_dict()["cost"], metrics.cost)
+
+    def test_more_parking_spares_fill_more(self):
+        fills = [
+            evaluate_spares(
+                CHAIN, configure(PARKING, parking_reorder=k), COSTS
+            ).parking_fill_rate
+            for k in range(2, 9)
+        ]
+        self.assertTrue(np.all(np.diff(fills) > 0))
+
+    def test_infeasible(self):
+        with self.assertRaises(Infeasible):  # 40 satellites a launch
+            evaluate_spares(CHAIN, configure(PARKING, parking_order=10), COSTS)
+        with self.assertRaises(Infeasible):  # no drift
+            evaluate_spares(CHAIN, configure(PARKING, parking_altitude=1200e3), COSTS)
+
+    def test_invalid(self):
+        with self.assertRaises(ValueError):
+            SparesPolicy(order=0)
+        with self.assertRaises(ValueError):
+            SparesPolicy(parking_orbits=2)
+        with self.assertRaises(ValueError):
+            SparesCost(1, 1, launches=[])
+        with self.assertRaises(ValueError):
+            SparesPolicy(order=2.5)
+        policy = SparesPolicy(
+            order=3.0, parking_orbits=np.int64(2), parking_altitude=8e5
+        )
+        self.assertIsInstance(policy.order, int)
+        self.assertIsInstance(policy.parking_orbits, int)
+
+    def test_price_launch(self):
+        costs = SparesCost(
+            1, 1, [LaunchCost(per_launch=50), LaunchCost(per_satellite=2, per_kg=0.1)]
+        )
+        self.assertEqual(costs.price_launch(4, 100), 4 * (2 + 10))
+        self.assertEqual(costs.price_launch(5, 100), 50)
+
+
+class TestSimulateSpares(unittest.TestCase):
+    def test_agrees_with_analytic(self):
+        for policy in [IN_PLANE, PARKING]:
+            expected = evaluate_spares(CHAIN, policy, COSTS)
+            runs = simulate_spares(CHAIN, policy, COSTS, runs=20, seed=1)
+            self.assertEqual(len(runs), 20)
+            means = runs.mean()
+            for name in ["plane_stock", "lead_time", "cost"]:
+                self.assertAlmostEqual(
+                    means[name] / getattr(expected, name), 1, delta=0.03, msg=name
+                )
+            for name in ["plane_fill_rate", "parking_fill_rate"]:
+                self.assertAlmostEqual(
+                    means[name], getattr(expected, name), delta=0.005, msg=name
+                )
+
+    def test_seed(self):
+        first = simulate_spares(CHAIN, PARKING, COSTS, runs=2, seed=3)
+        second = simulate_spares(CHAIN, PARKING, COSTS, runs=2, seed=3)
+        self.assertTrue(first.equals(second))
+
+    def test_shortage_waits(self):
+        # a scarce policy: failures wait for spares, and orders for parking orbits
+        policy = SparesPolicy(1, 0, 1, 700e3, 1, 0)
+        runs = simulate_spares(CHAIN, policy, COSTS, years=3, runs=3, seed=0)
+        self.assertTrue((runs.plane_fill_rate < 0.5).all())
+        self.assertTrue((runs.parking_fill_rate < 1).all())
+        self.assertTrue(np.isfinite(runs.cost).all())
+
+    def test_invalid(self):
+        with self.assertRaises(ValueError):
+            simulate_spares(CHAIN, PARKING, COSTS, years=0)
+        with self.assertRaises(Infeasible):
+            simulate_spares(CHAIN, configure(PARKING, parking_order=10), COSTS)
+
+
+class TestSparesSpace(unittest.TestCase):
+    def test_defaults(self):
+        space = spares_space()
+        designs = space.sample(20, seed=0)
+        for design in designs:
+            policy = configure(SparesPolicy(), design)
+            self.assertTrue(1 <= policy.parking_orbits <= 20)
+            self.assertTrue(700e3 <= policy.parking_altitude <= 1000e3)
+
+    def test_in_plane(self):
+        space = spares_space(
+            parking_orbits=0, parking_altitude=None, parking_order=1, parking_reorder=0
+        )
+        for design in space.sample(5, seed=0):
+            policy = configure(SparesPolicy(), design)
+            self.assertEqual(policy.parking_orbits, 0)
+            self.assertFalse(math.isnan(evaluate_spares(CHAIN, policy, COSTS).cost))
+
+
+if __name__ == "__main__":
+    unittest.main()

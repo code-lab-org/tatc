@@ -139,6 +139,15 @@ from .scenarios import robustness
 from .screening import Screening, screen
 from .sensitivity import main_effects, sensitivity
 from .space import Design, DesignSpace
+from .missions.spares import (
+    SparesCost,
+    SparesMetrics,
+    SparesPolicy,
+    SupplyChain,
+    evaluate_spares,
+    simulate_spares,
+    spares_space,
+)
 from .missions.stations import StationSelection, select_ground_stations
 from .statistics import (
     Maximum,
@@ -177,6 +186,7 @@ __all__ = [
     "planes_space",
     "policy_space",
     "soc_space",
+    "spares_space",
     "sso_planes_space",
     "value_of",
     "walker_space",
@@ -228,6 +238,12 @@ __all__ = [
     "price_ground_services",
     "StationSelection",
     "select_ground_stations",
+    "SparesCost",
+    "SparesMetrics",
+    "SparesPolicy",
+    "SupplyChain",
+    "evaluate_spares",
+    "simulate_spares",
     "escalate",
     "threshold_stages",
     # criteria and summaries

@@ -143,6 +143,30 @@ Failures
 .. autoclass:: tatc.tradespace.RestorationPolicy
    :members: orbit_spares_of, ground_spares_of
 
+Spares
+======
+
+.. automodule:: tatc.tradespace.missions.spares
+   :no-members:
+
+.. autoclass:: tatc.tradespace.SupplyChain
+   :members: plane_failures, failures
+
+.. autoclass:: tatc.tradespace.SparesPolicy
+   :members: launch_size
+
+.. autoclass:: tatc.tradespace.SparesCost
+   :members: price_launch
+
+.. autofunction:: tatc.tradespace.evaluate_spares
+
+.. autofunction:: tatc.tradespace.simulate_spares
+
+.. autoclass:: tatc.tradespace.SparesMetrics
+   :members: cost, to_dict
+
+.. autofunction:: tatc.tradespace.spares_space
+
 Missions
 ========
 
