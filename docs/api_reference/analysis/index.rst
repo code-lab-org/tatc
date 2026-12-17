@@ -9,6 +9,7 @@ Analysis functions simulate mission operation to compute key performance metrics
 
   architecture
   coverage
+  constellation_patterns
   sufficiency
   field_sampling
   track

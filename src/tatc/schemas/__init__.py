@@ -56,6 +56,7 @@ from .orbit import (
 from .resources import InstrumentPerformance, InstrumentResources, SpacecraftResources
 from .space import (
     AllSpaceObjects,
+    CommonGroundTrackConstellation,
     MOGConstellation,
     Satellite,
     SOCConstellation,
@@ -107,6 +108,7 @@ __all__ = [
     "AttitudeSegment",
     "Agility",
     "CircularOrbit",
+    "CommonGroundTrackConstellation",
     "ConicalInstrument",
     "GeneralPerturbationsOrbit",
     "GeosynchronousOrbit",

@@ -19,6 +19,41 @@ from .base_constellation import BaseConstellation
 from .satellite import Satellite
 
 
+def get_trailing_offsets(orbit: AllOrbits, delay: timedelta) -> tuple[float, float]:
+    """
+    Gets the differences in mean anomaly and right ascension of ascending
+    node (decimal degrees) of a satellite that trails an orbit by a delay
+    along its ground track: it occupies, in the Earth-fixed frame, the
+    position of the orbit one delay earlier. It trails along the orbit by the
+    delay at the orbit's propagated rate (by SGP4, including the Earth's
+    oblateness) of its mean anomaly or, for a near-circular orbit
+    (eccentricity below 0.01), whose perigee is not meaningful, of its
+    argument of latitude (the mean anomaly plus the argument of perigee);
+    and its ascending node is shifted east by the Earth's rotation (relative
+    to inertial space, i.e. the sidereal day) during the delay, less the
+    precession of the orbit plane during the delay. (For a sun-synchronous
+    orbit, a delay of whole days therefore keeps the satellite in the same
+    plane.)
+
+    Args:
+        orbit (AllOrbits): The orbit trailed.
+        delay (datetime.timedelta): The delay.
+
+    Returns:
+        tuple[float, float]: the differences in mean anomaly and right
+            ascension of ascending node
+    """
+    satrec = orbit.to_gp_orbit().elements[0].to_satrec()
+    along = satrec.mdot + (satrec.argpdot if orbit.get_eccentricity() < 0.01 else 0)
+    # sgp4 rates are in radians per minute
+    seconds = delay.total_seconds()
+    return (
+        -np.degrees(along) / 60 * seconds,
+        (360 / constants.EARTH_SIDEREAL_DAY_S - np.degrees(satrec.nodedot) / 60)
+        * seconds,
+    )
+
+
 class TrainConstellation(BaseConstellation):
     """
     A constellation that arranges member satellites in sequence.
@@ -40,27 +75,6 @@ class TrainConstellation(BaseConstellation):
         description="True, if the train satellites should repeat the same ground track.",
     )
 
-    def _get_secular_rates(self) -> tuple[float, float]:
-        """
-        Gets the secular rates (degrees/second) at which the lead orbit, as
-        propagated (by SGP4, including the Earth's oblateness), advances
-        along its orbit and its right ascension of ascending node
-        precesses. The rate along the orbit is that of the mean anomaly or,
-        for a near-circular orbit (eccentricity below 0.01), whose perigee
-        is not meaningful, that of the argument of latitude (the mean
-        anomaly plus the argument of perigee).
-
-        Returns:
-            tuple[float, float]: the rates along the orbit and of the right
-                ascension of ascending node
-        """
-        satrec = self.orbit.to_gp_orbit().elements[0].to_satrec()
-        along = satrec.mdot + (
-            satrec.argpdot if self.orbit.get_eccentricity() < 0.01 else 0
-        )
-        # sgp4 rates are in radians per minute
-        return np.degrees(along) / 60, np.degrees(satrec.nodedot) / 60
-
     def get_delta_mean_anomaly(self) -> float:
         """
         Gets the difference in mean anomaly (decimal degrees) for adjacent
@@ -70,29 +84,21 @@ class TrainConstellation(BaseConstellation):
         Returns:
             float: the difference in mean anomaly
         """
-        along, _ = self._get_secular_rates()
-        return -along * self.interval.total_seconds()
+        return get_trailing_offsets(self.orbit, self.interval)[0]
 
     def get_delta_raan(self) -> float:
         """
         Gets the difference in right ascension of ascending node (decimal
         degrees) for adjacent member satellites. When repeating the ground
         track, each satellite occupies, in the Earth-fixed frame, the
-        position of the one ahead of it one interval earlier: its ascending
-        node is shifted by the Earth's rotation (relative to inertial space,
-        i.e. the sidereal day) during the interval, less the precession of
-        the orbit plane during the interval. (For a sun-synchronous orbit,
-        an interval of whole days therefore keeps the satellites in the same
-        plane.)
+        position of the one ahead of it one interval earlier (see
+        `get_trailing_offsets`); otherwise, the satellites share a plane.
 
         Returns:
             float: the difference in right ascension of ascending node
         """
         if self.repeat_ground_track:
-            _, precession = self._get_secular_rates()
-            return (
-                360 / constants.EARTH_SIDEREAL_DAY_S - precession
-            ) * self.interval.total_seconds()
+            return get_trailing_offsets(self.orbit, self.interval)[1]
         return 0
 
     def generate_members(self) -> list[Satellite]:

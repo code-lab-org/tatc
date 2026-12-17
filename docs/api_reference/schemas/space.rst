@@ -92,6 +92,15 @@ Satellite
   :members:
   :inherited-members: BaseModel
 
+Common Ground Track Constellation
+---------------------------------
+
+.. autopydantic_model:: tatc.schemas.CommonGroundTrackConstellation
+  :members:
+  :inherited-members: BaseModel
+
+.. autofunction:: tatc.schemas.space.train.get_trailing_offsets
+
 Train Constellation
 -------------------
 
