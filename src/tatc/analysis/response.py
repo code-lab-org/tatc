@@ -279,6 +279,25 @@ def _commanded(
     return matched
 
 
+def _get_period(
+    start: datetime, end: datetime
+) -> tuple[pd.Timestamp, pd.Timestamp, float]:
+    """
+    Gets the start and end of a period of onsets, as timestamps, and its
+    length (seconds).
+
+    Raises:
+        ValueError: If the times are not timezone-aware, or the period does
+            not end after it starts.
+    """
+    check_time_window(start, end)
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    length = (end - start).total_seconds()
+    if length <= 0:
+        raise ValueError("the period must end after it starts")
+    return start, end, length
+
+
 def _get_onset_density(
     density: pd.Series | None, start: pd.Timestamp, end: pd.Timestamp
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -538,11 +557,7 @@ def compute_response_statistics(
         raise ValueError(f"the quantiles must be from 0 to 1, not {list(quantiles)}")
     if len(set(names)) < len(names):
         raise ValueError(f"the quantiles must be distinct, not {list(quantiles)}")
-    check_time_window(start, end)
-    start, end = pd.Timestamp(start), pd.Timestamp(end)
-    length = (end - start).total_seconds()
-    if length <= 0:
-        raise ValueError("the period must end after it starts")
+    start, end, length = _get_period(start, end)
     if delivered and "downlinked" not in observations.columns:
         raise ValueError("delivered responses require downlinked times")
     breaks, rates = _get_onset_density(onset_density, start, end)
@@ -747,11 +762,7 @@ def select_captures(
         raise ValueError(f"the captures must be an integer, not {captures!r}")
     if captures < 0:
         raise ValueError(f"the captures must be non-negative, not {captures}")
-    check_time_window(start, end)
-    start, end = pd.Timestamp(start), pd.Timestamp(end)
-    length = (end - start).total_seconds()
-    if length <= 0:
-        raise ValueError("the period must end after it starts")
+    start, end, length = _get_period(start, end)
     breaks, rates = _get_onset_density(onset_density, start, end)
     times = get_observation_times(observations, time_column)
     seconds = np.asarray((times - start).dt.total_seconds(), dtype=float)
@@ -956,11 +967,7 @@ def estimate_onset_density(
             or step is not positive, or the uniform fraction is not from 0
             to 1.
     """
-    check_time_window(start, end)
-    start, end = pd.Timestamp(start), pd.Timestamp(end)
-    length = (end - start).total_seconds()
-    if length <= 0:
-        raise ValueError("the period must end after it starts")
+    start, end, length = _get_period(start, end)
     times = pd.DatetimeIndex(events)
     if len(times) > 0 and times.tz is None:
         raise ValueError("the times of the events must be timezone-aware")

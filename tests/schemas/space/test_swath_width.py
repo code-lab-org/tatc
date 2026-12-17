@@ -1,12 +1,12 @@
 """
-Unit tests for the tatc.preprocess.swath module.
+Unit tests of instruments and space systems sized for a swath
+(`Instrument.with_swath_width` and `SpaceSystem.with_swath_width`).
 
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
 import unittest
 
-from tatc.preprocess import with_swath_width
 from tatc.schemas import (
     CircularOrbit,
     Instrument,
@@ -36,8 +36,8 @@ class TestWithSwathWidth(unittest.TestCase):
         and that the satellites given are not changed.
         """
         satellites = [_satellite("low", 450e3), _satellite("high", 550e3)]
-        sized = with_swath_width(satellites, 25e3)
-        self.assertIsInstance(sized, list)
+        sized = [satellite.with_swath_width(25e3) for satellite in satellites]
+        self.assertIsInstance(sized[0], Satellite)
         for satellite, original in zip(sized, satellites):
             self.assertEqual(satellite.name, original.name)
             self.assertAlmostEqual(
@@ -66,8 +66,8 @@ class TestWithSwathWidth(unittest.TestCase):
             number_planes=2,
             instruments=[Instrument(name="radio"), Instrument(name="old")],
         )
-        sized = with_swath_width(
-            walker, 100e3, instrument_index=1, instrument=Instrument(name="camera")
+        sized = walker.with_swath_width(
+            100e3, instrument_index=1, instrument=Instrument(name="camera")
         )
         self.assertIsInstance(sized, WalkerConstellation)
         self.assertEqual([i.name for i in sized.instruments], ["radio", "camera"])
@@ -87,15 +87,31 @@ class TestWithSwathWidth(unittest.TestCase):
         its field of regard, and a swath beyond the horizon raise errors.
         """
         with self.assertRaises(ValueError):
-            with_swath_width(_satellite("none", 500e3, []), 25e3)
+            _satellite("none", 500e3, []).with_swath_width(25e3)
         with self.assertRaises(ValueError):
-            with_swath_width(_satellite("one", 500e3), 25e3, instrument_index=1)
+            _satellite("one", 500e3).with_swath_width(25e3, instrument_index=1)
         with self.assertRaises(ValueError):
-            with_swath_width(_satellite("one", 500e3), 2e7)
+            _satellite("one", 500e3).with_swath_width(2e7)
         pointed = PointedInstrument(
             name="imager",
             cross_track_field_of_view=2,
             along_track_field_of_view=2,
         )
         with self.assertRaises(TypeError):
-            with_swath_width(_satellite("pointed", 500e3, [pointed]), 25e3)
+            _satellite("pointed", 500e3, [pointed]).with_swath_width(25e3)
+        with self.assertRaises(TypeError):
+            pointed.with_swath_width(500e3, 25e3)
+
+    def test_instrument(self):
+        """
+        Tests that an instrument sized for a swath at a height has that
+        swath (the inverse of `get_swath_width`), and that a swath must be
+        positive and within the horizon.
+        """
+        camera = Instrument(name="camera").with_swath_width(500e3, 25e3)
+        self.assertAlmostEqual(camera.get_swath_width(500e3), 25e3, delta=1e-3)
+        self.assertEqual(camera.name, "camera")
+        for swath_width in (0.0, -1.0, 2e7):
+            with self.subTest(swath_width=swath_width):
+                with self.assertRaises(ValueError):
+                    Instrument(name="camera").with_swath_width(500e3, swath_width)

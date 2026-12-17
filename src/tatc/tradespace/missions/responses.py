@@ -19,7 +19,6 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import Point
 
-from ..._core.time import check_time_window
 from ...analysis.response import compute_response_statistics, select_captures
 
 _STATISTICS = ("mean", "median", "max")
@@ -62,9 +61,10 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
     With a budget of `captures`, each target's observations are those that
     `tatc.analysis.select_captures` selects (such as the images a
     satellite's energy allows), to minimize the mean response to their
-    observation (not to the delivery of their data, even if `delivered`);
-    an observed target without captures in the period counts as one not
-    observed.
+    observation (not to the delivery of their data, even if `delivered`),
+    counting the onsets after the last capture as answered at the end of
+    the period (`answer_at_end`, by default with captures); an observed
+    target without captures in the period counts as one not observed.
 
     The metrics are the share of onsets answered (`responded`, from 0 to 1,
     the mean of the targets'), the mean, quantiles, and longest waits
@@ -97,9 +97,11 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
         delivered (bool): `True` for the waits for the delivery of data (of
             observations with `downlinked` times, as those of an
             architecture with ground stations or relays).
-        answer_at_end (bool): `True` to answer onsets after a target's last
-            observation at the end of the period, as `select_captures`
-            counts them.
+        answer_at_end (bool | None): `True` to answer onsets after a
+            target's last observation at the end of the period, as
+            `select_captures` counts them, `False` to leave them unanswered,
+            or `None` (default) for `True` with `captures` and `False`
+            without.
         statistic (str): The statistic of the targets' waits: `"mean"`
             (default), `"median"`, or `"max"`.
         prefix (str): A prefix of the names of the metrics (such as `"fire "`
@@ -121,14 +123,14 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
     quantiles: Sequence[float] = (0.5, 0.9)
     deadline: timedelta | None = None
     delivered: bool = False
-    answer_at_end: bool = False
+    answer_at_end: bool | None = None
     statistic: Literal["mean", "median", "max"] = "mean"
     prefix: str = ""
+    _unobserved_row: pd.DataFrame | None = dataclasses.field(
+        default=None, init=False, repr=False, metadata={"fingerprint": False}
+    )
 
     def __post_init__(self):
-        check_time_window(self.start, self.end)
-        if pd.Timestamp(self.end) <= pd.Timestamp(self.start):
-            raise ValueError("the period must end after it starts")
         for name in ("targets", "captures"):
             value = getattr(self, name)
             if value is not None and (
@@ -144,17 +146,15 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
                 f"the statistic must be one of {list(_STATISTICS)}, not {self.statistic!r}"
             )
         object.__setattr__(self, "quantiles", tuple(float(q) for q in self.quantiles))
-        names = self._quantile_names()
-        if any(not 0 <= q <= 1 for q in self.quantiles):
-            raise ValueError(
-                f"the quantiles must be from 0 to 1, not {list(self.quantiles)}"
-            )
-        if len(set(names)) < len(names):
-            raise ValueError(
-                f"the quantiles must be distinct, not {list(self.quantiles)}"
-            )
-        # checks the density of onsets
-        self._statistics(self._unobserved(), targets=_NOWHERE)
+        if self.answer_at_end is None:
+            object.__setattr__(self, "answer_at_end", self.captures is not None)
+        # the statistics of a target not observed, which also checks the
+        # period, quantiles, and density of onsets
+        object.__setattr__(
+            self,
+            "_unobserved_row",
+            self._statistics(self._unobserved(), targets=_NOWHERE),
+        )
 
     def _quantile_names(self) -> list[str]:
         """The names of the columns of the quantiles of the waits."""
@@ -239,7 +239,7 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
             )
         if count > len(frame):
             # the targets not observed (or without captures in the period)
-            row = self._statistics(self._unobserved(), targets=_NOWHERE)
+            row = self._unobserved_row
             unobserved = row.loc[row.index.repeat(count - len(frame))]
             frame = (
                 unobserved
