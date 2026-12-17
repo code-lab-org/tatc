@@ -569,6 +569,26 @@ class TestProbableResponses(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self._statistics(False, chances=chances)
 
+    def test_without_times(self):
+        """
+        Tests that the chances of observations without times, which answer
+        no onsets, are not checked.
+        """
+        observations = _observations({PLACE: self.LOOKS})
+        observations["clear"] = self.CHANCES
+        untimed = pd.concat(
+            [observations, observations.iloc[:1].assign(epoch=pd.NaT, clear=np.nan)],
+            ignore_index=True,
+        )
+        expected, statistics = (
+            compute_response_statistics(
+                frame, START, END, probability_column="clear"
+            ).iloc[0]
+            for frame in (observations, untimed)
+        )
+        self.assertAlmostEqual(statistics.responded, expected.responded)
+        self.assertEqual(statistics.response, expected.response)
+
 
 class TestSelectCaptures(unittest.TestCase):
     """

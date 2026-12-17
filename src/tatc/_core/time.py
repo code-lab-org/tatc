@@ -1,7 +1,7 @@
 """
 Skyfield times: conversions of datetimes and of offsets from a reference time,
 and indexing that carries over the Earth's orientation cached on times (see
-`earth_orientation`).
+`earth_orientation`); checks of datetimes; and local solar times of day.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -10,9 +10,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime, timezone
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 from skyfield.positionlib import Geocentric
 from skyfield.timelib import Time
 
@@ -89,6 +91,35 @@ def check_time_window(start: datetime, end: datetime) -> None:
         raise ValueError(
             f"end ({end.isoformat()}) is before start ({start.isoformat()})"
         )
+
+
+def get_local_solar_hours(times: Any, longitudes: npt.ArrayLike) -> np.ndarray:
+    """
+    Gets the local (mean) solar times of day of universal times at
+    longitudes: the universal time of day plus 15 degrees of longitude per
+    hour, from 0 to 24 hours. Times and longitudes broadcast against each
+    other, as numpy arrays do.
+
+    Args:
+        times (Any): the times: pandas times or series of times, datetimes,
+            or numpy `datetime64` values (of any shape), taken as universal
+            times if without a time zone. Missing times give `NaN`.
+        longitudes (numpy.typing.ArrayLike): the longitudes (degrees).
+
+    Returns:
+        numpy.ndarray: the local solar times of day (hours)
+    """
+    if isinstance(times, (pd.Series, pd.Index)):
+        shape: tuple[int, ...] = (len(times),)
+        flat = times
+    else:
+        values = np.asarray(times)
+        shape, flat = values.shape, values.ravel()
+    stamps = pd.DatetimeIndex(pd.to_datetime(flat, utc=True))
+    seconds = stamps.second + stamps.microsecond / 1e6
+    hours = stamps.hour + stamps.minute / 60 + seconds / 3600
+    universal = np.reshape(np.asarray(hours, dtype=float), shape)
+    return np.mod(universal + np.asarray(longitudes, dtype=float) / 15, 24)
 
 
 def as_aware(value: datetime, name: str = "time") -> datetime:

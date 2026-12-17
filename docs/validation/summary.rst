@@ -728,8 +728,9 @@ numerical error in TAT-C:
   ln(1 - p) / ln f images at an analytical rate, which with an annual
   cloud fraction and a longitude-averaged count of images needed 15 to 60%
   fewer days than Sentinel-2's archive. Add persistent weather
-  (`simulate_clear_sky`, correlation times of 1 to 2 days) where clear images
-  in a row matter: the longest waits grow by up to 12%. A single year of
+  (`simulate_clear_sky`, correlation times of 1 to 2 days from
+  `estimate_correlation_time` of a reanalysis) where clear images in a row
+  matter: the longest waits grow by up to 12%. A single year of
   archive varies by tens of percent about the five-year value.
 
 Not Modeled

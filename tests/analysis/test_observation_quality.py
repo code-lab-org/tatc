@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 from scipy.stats import multivariate_normal, norm
 from shapely.geometry import Point
 
@@ -17,6 +18,7 @@ from tatc.analysis import (
     collect_observations,
     collect_occultations,
     compute_observation_quality,
+    estimate_correlation_time,
     simulate_clear_sky,
     simulate_observation_errors,
 )
@@ -393,3 +395,68 @@ class TestClearSky(unittest.TestCase):
             simulate_clear_sky(looks, "chance", correlation_time=timedelta(0))
         with self.assertRaises(ValueError):
             simulate_clear_sky(looks, "chance", realizations=0)
+
+    def test_without_times(self):
+        """
+        Tests that an observation without a time succeeds independently and
+        leaves the others (also of other targets) to their chances.
+        """
+        looks = _looks(np.arange(400), 0.999, places=[Point(0, 0), Point(1, 1)])
+        looks.loc[3, "epoch"] = pd.NaT
+        clear = simulate_clear_sky(
+            looks, "chance", correlation_time=timedelta(days=1), seed=6
+        ).clear
+        self.assertGreater(clear.drop(index=3).mean(), 0.99)
+
+
+def _weather(steps, rho, seed=7):
+    """A daily series of an AR(1) process of the correlation `rho` a day."""
+    generator = np.random.default_rng(seed)
+    values = np.empty(steps)
+    values[0] = generator.standard_normal()
+    for i in range(1, steps):
+        values[i] = rho * values[i - 1] + np.sqrt(1 - rho**2) * (
+            generator.standard_normal()
+        )
+    times = pd.date_range("2000-01-01 10:30", periods=steps, freq="D", tz="UTC")
+    return pd.Series(values, index=times)
+
+
+class TestCorrelationTime(unittest.TestCase):
+    """
+    Tests estimating the correlation time of the weather.
+    """
+
+    def test_persistent(self):
+        """
+        Tests that the correlation time of an AR(1) process is recovered,
+        also of values transformed monotonically within each month.
+        """
+        weather = _weather(20000, np.exp(-1 / 1.5))
+        estimated = estimate_correlation_time(weather)
+        self.assertAlmostEqual(estimated / timedelta(days=1), 1.5, delta=0.1)
+        # cloud fractions from the weather, with a season of each month
+        season = np.cos(2 * np.pi * weather.index.month / 12)
+        cloud = norm.cdf(weather + season)
+        seasonal = estimate_correlation_time(pd.Series(cloud, index=weather.index))
+        self.assertAlmostEqual(seasonal / estimated, 1.0, places=9)
+        self.assertGreater(
+            estimate_correlation_time(
+                pd.Series(cloud, index=weather.index), by_month=False
+            ),
+            seasonal,
+        )
+
+    def test_independent_and_invalid(self):
+        """
+        Tests that values uncorrelated a step apart have no correlation time,
+        and that irregular series, too few values, and lags are rejected.
+        """
+        weather = _weather(5000, -0.3)
+        self.assertIsNone(estimate_correlation_time(weather))
+        with self.assertRaises(ValueError):
+            estimate_correlation_time(weather.drop(weather.index[10]))
+        with self.assertRaises(ValueError):
+            estimate_correlation_time(weather.iloc[:5])
+        with self.assertRaises(ValueError):
+            estimate_correlation_time(weather, max_lag=0)

@@ -1,12 +1,15 @@
 """
 Checks of the inputs of analyses: the platforms (and their kinds), the
-satellites (warning of low perigees), and the instruments that an analysis
-uses.
+satellites (warning of low perigees), the instruments that an analysis
+uses, and the chances of success of observations.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
 from __future__ import annotations
+
+import numpy as np
+import pandas as pd
 
 from .. import constants
 from .._core.warnings import warn
@@ -374,3 +377,24 @@ def get_sounder_indices(
             f"{'an' if kind.__name__[0] in 'AEIOU' else 'a'} {kind.__name__}"
         )
     return [instrument_index]
+
+
+def get_chances(
+    observations: pd.DataFrame, column: str, kept: np.ndarray | None = None
+) -> np.ndarray:
+    """
+    Gets the chances that observations succeed (such as that their places
+    are clear of clouds), of those `kept` (a mask, or all), checking that
+    they are from 0 to 1.
+
+    Raises:
+        ValueError: If a chance is not from 0 to 1.
+    """
+    chances = np.asarray(observations[column], dtype=float)
+    if kept is not None:
+        chances = chances[kept]
+    if not np.all((chances >= 0) & (chances <= 1)):
+        raise ValueError(
+            f"the chances of the observations ({column}) must be from 0 to 1"
+        )
+    return chances

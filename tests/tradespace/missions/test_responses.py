@@ -80,6 +80,37 @@ class TestResponseMetrics(unittest.TestCase):
                     metrics[column], getattr(np, name)(_hours(statistics, column))
                 )
 
+    def test_chances(self):
+        """
+        Tests that the metrics take each observation's chance of success,
+        also with captures (selected without regard to the chances) and
+        targets not observed.
+        """
+        observations = _observations().assign(
+            clear=np.linspace(0.2, 0.9, len(_observations()))
+        )
+        metrics = ResponseMetrics(START, END, targets=4, probability_column="clear")(
+            observations
+        )
+        statistics = compute_response_statistics(
+            observations, START, END, probability_column="clear"
+        )
+        self.assertAlmostEqual(metrics["responded"], statistics.responded.sum() / 4)
+        self.assertLess(statistics.responded.max(), 1)
+        self.assertAlmostEqual(
+            metrics["response"], _hours(statistics, "response").mean()
+        )
+        captured = ResponseMetrics(START, END, captures=1, probability_column="clear")(
+            observations
+        )
+        selected = select_captures(observations, START, END, 1)
+        expected = compute_response_statistics(
+            selected, START, END, answer_at_end=True, probability_column="clear"
+        )
+        self.assertAlmostEqual(
+            captured["response"], _hours(expected, "response").mean()
+        )
+
     def test_unobserved_targets(self):
         """
         Tests that unobserved targets answer no onsets, or all at the end of

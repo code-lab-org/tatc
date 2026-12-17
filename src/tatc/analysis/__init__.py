@@ -81,6 +81,7 @@ from .limb_sampling import (
 )
 from .observation_quality import (
     compute_observation_quality,
+    estimate_correlation_time,
     simulate_clear_sky,
     simulate_observation_errors,
 )
@@ -202,6 +203,7 @@ __all__ = [
     "compute_surface_track",
     "count_observations",
     "dissolve_footprints",
+    "estimate_correlation_time",
     "estimate_sampling_error",
     "evaluate_architecture",
     "find_coincident_ground_track",

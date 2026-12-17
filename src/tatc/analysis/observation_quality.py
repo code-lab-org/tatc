@@ -4,7 +4,8 @@ samples, and the noise of their measurements relative to that of an
 instrument's nominal performance (see `tatc.schemas.InstrumentPerformance`),
 from which to simulate observation errors in an observing system simulation
 experiment (OSSE); and the chance that observations succeed (such as that
-their places are clear of clouds), from which to simulate which do.
+their places are clear of clouds), from which to simulate which do, with the
+persistence of the weather estimated from a series of a field.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -21,6 +22,7 @@ import pandas as pd
 from ..schemas import AllInstruments, AllPlatforms
 from .._core.results import get_observation_times
 from ._frames import get_instruments, get_platform_lookup, get_platforms
+from ._inputs import get_chances
 from .sample_sizes import _get_sized_instrument, _name_receivers, compute_sample_sizes
 
 _QUALITY_COLUMNS = [
@@ -253,7 +255,8 @@ def simulate_clear_sky(
     lengthens the gaps between successes of a target beyond those of
     independent chances (as `compute_response_statistics` takes them).
     Without a correlation time, observations succeed independently. The
-    targets' weather is independent of each other's.
+    targets' weather is independent of each other's, and an observation
+    without a time succeeds independently of the others.
 
     Args:
         observations (geopandas.GeoDataFrame): The observations, with the
@@ -289,12 +292,7 @@ def simulate_clear_sky(
         raise ValueError(f"realizations must be at least 1, not {realizations}")
     if correlation_time is not None and correlation_time <= timedelta(0):
         raise ValueError("the correlation time must be positive")
-    chances = np.asarray(observations[probability_column], dtype=float)
-    if not np.all((chances >= 0) & (chances <= 1)):
-        raise ValueError(
-            f"the chances of the observations ({probability_column}) must be "
-            + "from 0 to 1"
-        )
+    chances = get_chances(observations, probability_column)
     generator = (
         seed if isinstance(seed, np.random.Generator) else np.random.default_rng(seed)
     )
@@ -310,10 +308,14 @@ def simulate_clear_sky(
         # the correlation with the previous observation of the same target
         decay = np.zeros(count)
         same = codes[order][1:] == codes[order][:-1]
-        # (steps between targets, which may be negative, are not used)
-        steps = np.where(same, np.diff(seconds[order]), 0.0)
+        steps = np.diff(seconds[order])
+        # an observation without a time is uncorrelated with the one before
+        # it, as is the first of each target (steps between targets, which
+        # may be negative, are not used)
+        linked = same & np.isfinite(steps)
+        steps = np.where(linked, steps, 0.0)
         decay[1:] = np.where(
-            same, np.exp(-steps / correlation_time.total_seconds()), 0.0
+            linked, np.exp(-steps / correlation_time.total_seconds()), 0.0
         )
         innovation = np.sqrt(1 - decay**2)
         ordered = np.empty((count, realizations))
@@ -335,3 +337,61 @@ def simulate_clear_sky(
         ],
         ignore_index=True,
     )
+
+
+def estimate_correlation_time(
+    values: pd.Series, *, max_lag: int = 5, by_month: bool = True
+) -> timedelta | None:
+    """
+    Estimates the correlation time of the persistence of the weather (see
+    `simulate_clear_sky`) from a regular series of a field at a place, such
+    as the cloud fraction of a reanalysis each day at the local time of a
+    satellite's passes. The values become standard normal scores by their
+    ranks (within each month, with `by_month`, so that the seasons do not
+    count as persistence), and the autocorrelations of the scores at lags of
+    1 to `max_lag` steps are fitted by `exp(-lag / correlation_time)` (least
+    squares of their logarithms, through the origin), over the lags up to
+    the first whose autocorrelation is not positive.
+
+    Args:
+        values (pandas.Series): The values, indexed by times equally spaced
+            (missing values, `NaN`, are left out).
+        max_lag (int): The most steps of the lags of the fit.
+        by_month (bool): `True` (default) to rank the values within each
+            month of the year, or `False` to rank them all together.
+
+    Returns:
+        datetime.timedelta | None: the correlation time, or `None` if the
+            values one step apart are not positively correlated (for
+            observations that succeed independently)
+
+    Raises:
+        ValueError: If the times are not equally spaced, or the series has
+            too few values for the lags, or `max_lag` is less than one.
+    """
+    # pylint: disable-next=import-outside-toplevel,no-name-in-module
+    from scipy.special import ndtri
+
+    if max_lag < 1:
+        raise ValueError(f"max_lag must be at least 1, not {max_lag}")
+    if len(values) < max_lag + 2:
+        raise ValueError(
+            f"the series has {len(values)} values, too few for lags of {max_lag} steps"
+        )
+    index = pd.DatetimeIndex(values.index)
+    steps = (index[1:] - index[:-1]).unique()
+    if len(steps) != 1 or steps[0] <= pd.Timedelta(0):
+        raise ValueError("the times of the series must be equally spaced and in order")
+    series = pd.Series(np.asarray(values, dtype=float), index=index)
+    groups = index.month if by_month else np.zeros(len(index), dtype=int)
+    scores = series.groupby(groups).transform(
+        lambda v: ndtri((v.rank(method="average") - 0.5) / v.count())
+    )
+    lags = np.arange(1, max_lag + 1)
+    rho = np.array([scores.autocorr(int(lag)) for lag in lags])
+    positive = np.cumprod(np.nan_to_num(rho, nan=0.0) > 0).astype(bool)
+    if not positive[0]:
+        return None
+    lags, rho = lags[positive], rho[positive]
+    correlation_steps = -np.sum(lags**2) / np.sum(lags * np.log(rho))
+    return timedelta(seconds=float(correlation_steps * steps[0].total_seconds()))

@@ -37,4 +37,9 @@ Observation Errors
 
 Clear Skies
 -----------
+Whether observations succeed (such as clear of clouds) from their chances,
+with the persistence of the weather estimated from a series of a field.
+
 .. autofunction:: tatc.analysis.simulate_clear_sky
+
+.. autofunction:: tatc.analysis.estimate_correlation_time

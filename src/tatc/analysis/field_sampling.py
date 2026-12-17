@@ -21,6 +21,7 @@ import shapely
 from .. import constants
 from ..utils._grids import FieldGrid, median_step, unit_vectors
 from .._core.results import get_observation_times
+from .._core.time import get_local_solar_hours
 
 
 def _get_points(geometries: gpd.GeoSeries) -> tuple[np.ndarray, np.ndarray]:
@@ -1462,16 +1463,6 @@ _CLIMATOLOGY_ORIGIN = pd.Timestamp("2000-01-01")
 slices are a day apart, as `sample_climatology` samples them."""
 
 
-def _get_local_solar_hours(times: pd.Series, longitude: np.ndarray) -> np.ndarray:
-    """
-    Gets the local solar times (hours, from 0 to 24) of times (universal) at
-    longitudes (degrees): the universal time plus 15 degrees per hour.
-    """
-    times = pd.to_datetime(times, utc=True)
-    hours = times.dt.hour + times.dt.minute / 60 + times.dt.second / 3600
-    return (np.asarray(hours, dtype=float) + longitude / 15) % 24
-
-
 def sample_climatology(
     observations: gpd.GeoDataFrame,
     climatology: Any,
@@ -1482,6 +1473,7 @@ def sample_climatology(
     footprint: str = "gaussian",
     min_valid_fraction: float = 0.5,
     local_time_method: str = "linear",
+    variable: str = "mean",
 ) -> gpd.GeoDataFrame:
     """
     Samples a climatology (such as the mean cloud fraction of each month,
@@ -1504,10 +1496,12 @@ def sample_climatology(
         observations (geopandas.GeoDataFrame): The observations, with the time
             (`time_column`) of each sample (and, for footprints, the sizes and
             azimuth of each sample, see `compute_sample_sizes`).
-        climatology (xarray.DataArray): The climatology, with a dimension
-            `month` (1 to 12), optionally `local_hour` (hours from 0 to 24,
-            in order), and the latitudes and longitudes of its grid (see
-            `sample_field`).
+        climatology (xarray.DataArray | xarray.Dataset): The climatology,
+            with a dimension `month` (1 to 12), optionally `local_hour`
+            (hours from 0 to 24, in order), and the latitudes and longitudes
+            of its grid (see `sample_field`), or a dataset of climatologies
+            (such as `build_climatology` gives) of which to sample one
+            (`variable`).
         name (str | None): The column of the sampled values, or `None` for the
             climatology's name (or `"value"`).
         method (str): `"nearest"`, `"linear"` (of a regular grid),
@@ -1524,6 +1518,9 @@ def sample_climatology(
             region's weight on cells with values for it to have a value.
         local_time_method (str): The local solar times of day, if the
             climatology has them: `"linear"` or `"nearest"`.
+        variable (str): The climatology to sample of a dataset: `"mean"`
+            (default), `"count"`, or a fraction of values at most a
+            threshold (such as `"at_most_0.1"`).
 
     Returns:
         geopandas.GeoDataFrame: the observations, with the sampled values
@@ -1533,7 +1530,7 @@ def sample_climatology(
     Raises:
         ValueError: If the climatology has no dimension of months, or its
             months are not 1 to 12, or its local solar times are not in
-            order from 0 to 24 hours.
+            order from 0 to 24 hours, or a dataset has no such `variable`.
     """
     # pylint: disable=too-many-locals
     if local_time_method not in ("nearest", "linear"):
@@ -1541,6 +1538,16 @@ def sample_climatology(
             "local_time_method must be 'nearest' or 'linear', not "
             + f"{local_time_method!r}"
         )
+    # pylint: disable-next=import-outside-toplevel
+    import xarray as xr
+
+    if isinstance(climatology, xr.Dataset):
+        if variable not in climatology.data_vars:
+            raise ValueError(
+                f"the climatology has no variable {variable!r}, only "
+                + f"{list(climatology.data_vars)}"
+            )
+        climatology = climatology[variable]
     dimensions = dict(dimensions or {})
     month_dim = dimensions.pop("month", "month")
     hour_dim = dimensions.pop("local_hour", "local_hour")
@@ -1598,7 +1605,7 @@ def sample_climatology(
         return at(month_index)
     count = len(centers)
     longitude, _ = _get_points(observations.geometry)
-    hours = _get_local_solar_hours(times, longitude)
+    hours = get_local_solar_hours(times, longitude)
     # the time of the climatology at or before each hour, around the day
     before = (np.searchsorted(centers, hours, side="right") - 1) % count
     after = (before + 1) % count

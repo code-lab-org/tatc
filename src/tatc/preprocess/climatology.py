@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .._core.time import get_local_solar_hours
 from ..utils._grids import FieldGrid
 
 MONTH_DIMENSION = "month"
@@ -33,8 +34,7 @@ def _get_local_hours(
 ) -> Any:
     """
     Gets the local solar time (hours, from 0 to 24) of each time and cell of
-    a field: the universal time plus the cell's longitude (15 degrees per
-    hour).
+    a field (see `get_local_solar_hours`).
     """
     # pylint: disable-next=import-outside-toplevel
     import xarray as xr
@@ -43,15 +43,19 @@ def _get_local_hours(
         field, dimensions.get("lat"), dimensions.get("lon"), time_dim
     )
     if grid.kind == "regular":
-        longitude = xr.DataArray(grid.longitude, dims=(grid.dims[1],))
+        dims = (grid.dims[1],)
+        longitude = np.asarray(grid.longitude, dtype=float)
     else:
+        dims = grid.dims
         shape = tuple(field.sizes[d] for d in grid.dims)
-        longitude = xr.DataArray(np.reshape(grid.longitude, shape), dims=grid.dims)
-    hours = xr.DataArray(
-        np.asarray(times.hour + times.minute / 60 + times.second / 3600, dtype=float),
-        dims=(time_dim,),
+        longitude = np.reshape(grid.longitude, shape)
+    # universal times, one per row, against the longitudes of the cells
+    universal = times.tz_convert(None).to_numpy()
+    universal = np.reshape(universal, (-1,) + (1,) * longitude.ndim)
+    return xr.DataArray(
+        get_local_solar_hours(universal, longitude[np.newaxis]),
+        dims=(time_dim, *dims),
     )
-    return (hours + longitude / 15) % 24
 
 
 def build_climatology(

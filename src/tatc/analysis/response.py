@@ -30,6 +30,7 @@ from .._core.geometry import hash_geometries
 from .._core.time import check_time_window
 from .._core.results import get_observation_times
 from .communications.commanding import compute_command_times
+from ._inputs import get_chances
 from .coverage_metrics import _get_targets
 from .communications.latency_sampling import (
     DuringContactOptions,
@@ -656,7 +657,8 @@ def compute_response_statistics(
             `delivered` observations have no `downlinked` column, or the
             density of onsets is invalid (times without time zones or out
             of order, negative or infinite rates, or no onsets during the
-            period), or the chances of the observations are not from 0 to 1.
+            period), or the chances of the observations (with times) are
+            not from 0 to 1.
     """
     names = [f"response p{100 * q:g}" for q in quantiles]
     if any(not 0 <= q <= 1 for q in quantiles):
@@ -676,18 +678,11 @@ def compute_response_statistics(
         answers = np.where(np.isnan(answers), np.inf, answers)
     else:
         answers = seconds
-    if probability_column is not None:
-        chances = np.asarray(observations[probability_column], dtype=float)
-        if not np.all((chances >= 0) & (chances <= 1)):
-            raise ValueError(
-                f"the chances of the observations ({probability_column}) must "
-                + "be from 0 to 1"
-            )
     # observations without times answer no onsets
     timed = ~np.isnan(seconds)
     seconds, answers = seconds[timed], answers[timed]
     if probability_column is not None:
-        chances = chances[timed]
+        chances = get_chances(observations, probability_column, timed)
     codes, keys = pd.factorize(observations["target_hash"].to_numpy()[timed])
     order = np.lexsort((seconds, codes))
     bounds = np.searchsorted(codes[order], np.arange(len(keys) + 1))

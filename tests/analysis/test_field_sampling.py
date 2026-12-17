@@ -347,3 +347,19 @@ class TestSampleClimatology(unittest.TestCase):
             sample_climatology(observations, _climatology([13.0, 1.0]))
         with self.assertRaises(ValueError):
             sample_climatology(observations, _climatology(), local_time_method="cubic")
+        with self.assertRaisesRegex(ValueError, "no variable"):
+            sample_climatology(
+                observations, _climatology().to_dataset(name="mean"), variable="other"
+            )
+
+    def test_dataset(self):
+        """
+        Tests that a dataset of climatologies samples its mean by default, or
+        another variable.
+        """
+        observations = _observations([(10.2, 20.3)], [0])
+        dataset = xr.Dataset({"mean": _climatology(), "count": _climatology() * 2})
+        mean = sample_climatology(observations, dataset)
+        np.testing.assert_allclose(mean["mean"], [100 + 0.205])
+        count = sample_climatology(observations, dataset, name="n", variable="count")
+        np.testing.assert_allclose(count.n, [2 * (100 + 0.205)])
