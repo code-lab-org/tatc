@@ -21,7 +21,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timedelta
-from typing import Literal
 
 import geopandas as gpd
 import numpy as np
@@ -32,7 +31,12 @@ from .._core.time import check_time_window
 from .._core.results import get_observation_times
 from .communications.commanding import compute_command_times
 from .coverage_metrics import _get_targets
-from .communications.latency_sampling import _find_downlinks
+from .communications.latency_sampling import (
+    DuringContactOptions,
+    _check_during_contact,
+    _find_downlinks,
+    _get_during_contact,
+)
 
 RESPONSE_COLUMNS = (
     "commanded",
@@ -63,7 +67,7 @@ def compute_event_responses(
     uplinks: pd.DataFrame | None = None,
     command_delay: timedelta = timedelta(0),
     downlinks: pd.DataFrame | None = None,
-    during_contact: Literal["next", "end", "immediate"] = "end",
+    during_contact: DuringContactOptions = "end",
 ) -> gpd.GeoDataFrame:
     """
     Computes the response of observations to events: for each event (a place,
@@ -118,8 +122,11 @@ def compute_event_responses(
         downlinks (pandas.DataFrame | None): The downlink contacts of the
             satellites (see `collect_downlinks`), for the deliveries of the
             observations, or `None` for their `downlinked` times, if any.
-        during_contact (str): How observations made during a downlink
-            contact are downlinked (see `compute_latencies`).
+        during_contact (str | Mapping[str, str]): How observations made
+            during a downlink contact are downlinked (see
+            `compute_latencies`), or a mapping of each satellite's name to
+            its option, which must name every satellite of the
+            observations.
 
     Returns:
         geopandas.GeoDataFrame: the events, with the columns of their
@@ -133,6 +140,7 @@ def compute_event_responses(
     """
     if "onset" not in events.columns:
         raise ValueError("events require an onset column")
+    _check_during_contact(during_contact)
     onset = _get_times(events["onset"])
     if onset.isna().any():
         raise ValueError("every event requires an onset")
@@ -193,22 +201,21 @@ def compute_event_responses(
         & (matched["expires"].isna() | (matched["time"] <= matched["expires"]))
     ]
     if downlinks is not None:
+        taken = pd.DataFrame(
+            {
+                "satellite": matched["satellite"].to_numpy(dtype=object),
+                "epoch": matched["time"].array,
+                # (a commanded observation is taken at an instant)
+                "end": (
+                    matched["time"]
+                    if uplinks is not None
+                    else matched[["time", "end"]].max(axis=1)
+                ).array,
+            }
+        )
         matched = matched.assign(
             downlinked=_find_downlinks(
-                pd.DataFrame(
-                    {
-                        "satellite": matched["satellite"].to_numpy(dtype=object),
-                        "epoch": matched["time"].array,
-                        # (a commanded observation is taken at an instant)
-                        "end": (
-                            matched["time"]
-                            if uplinks is not None
-                            else matched[["time", "end"]].max(axis=1)
-                        ).array,
-                    }
-                ),
-                downlinks,
-                during_contact,
+                taken, downlinks, _get_during_contact(taken, during_contact)
             )["downlinked"].to_numpy()
         )
     grouped = matched.groupby("event")
@@ -277,6 +284,25 @@ def _commanded(
     later = matched["commanded"].notna() & (matched["commanded"] > matched["time"])
     matched.loc[later, "time"] = matched.loc[later, "commanded"]
     return matched
+
+
+def _get_period(
+    start: datetime, end: datetime
+) -> tuple[pd.Timestamp, pd.Timestamp, float]:
+    """
+    Gets the start and end of a period of onsets, as timestamps, and its
+    length (seconds).
+
+    Raises:
+        ValueError: If the times are not timezone-aware, or the period does
+            not end after it starts.
+    """
+    check_time_window(start, end)
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    length = (end - start).total_seconds()
+    if length <= 0:
+        raise ValueError("the period must end after it starts")
+    return start, end, length
 
 
 def _get_onset_density(
@@ -637,11 +663,7 @@ def compute_response_statistics(
         raise ValueError(f"the quantiles must be from 0 to 1, not {list(quantiles)}")
     if len(set(names)) < len(names):
         raise ValueError(f"the quantiles must be distinct, not {list(quantiles)}")
-    check_time_window(start, end)
-    start, end = pd.Timestamp(start), pd.Timestamp(end)
-    length = (end - start).total_seconds()
-    if length <= 0:
-        raise ValueError("the period must end after it starts")
+    start, end, length = _get_period(start, end)
     if delivered and "downlinked" not in observations.columns:
         raise ValueError("delivered responses require downlinked times")
     breaks, rates = _get_onset_density(onset_density, start, end)
@@ -871,11 +893,7 @@ def select_captures(
         raise ValueError(f"the captures must be an integer, not {captures!r}")
     if captures < 0:
         raise ValueError(f"the captures must be non-negative, not {captures}")
-    check_time_window(start, end)
-    start, end = pd.Timestamp(start), pd.Timestamp(end)
-    length = (end - start).total_seconds()
-    if length <= 0:
-        raise ValueError("the period must end after it starts")
+    start, end, length = _get_period(start, end)
     breaks, rates = _get_onset_density(onset_density, start, end)
     times = get_observation_times(observations, time_column)
     seconds = np.asarray((times - start).dt.total_seconds(), dtype=float)
@@ -1080,11 +1098,7 @@ def estimate_onset_density(
             or step is not positive, or the uniform fraction is not from 0
             to 1.
     """
-    check_time_window(start, end)
-    start, end = pd.Timestamp(start), pd.Timestamp(end)
-    length = (end - start).total_seconds()
-    if length <= 0:
-        raise ValueError("the period must end after it starts")
+    start, end, length = _get_period(start, end)
     times = pd.DatetimeIndex(events)
     if len(times) > 0 and times.tz is None:
         raise ValueError("the times of the events must be timezone-aware")

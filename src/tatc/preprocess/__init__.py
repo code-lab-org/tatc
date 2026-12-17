@@ -7,8 +7,7 @@ and sensor models (e.g. those of HyPlan, installed with
 `pip install tatc[airborne]`), the features of the fields of nature runs
 (such as storms) and climatologies of fields over time (such as cloud
 fractions), which require `pip install tatc[osse]`, and satellites from
-files of element sets and their instruments sized for a swath, which require
-no other dependencies. Each module is
+files of element sets, which require no other dependencies. Each module is
 imported when first used, so that it requires only its own dependencies.
 """
 
@@ -32,7 +31,6 @@ _MODULES = {
     "compute_terrain_slope_aspect": "terrain",
     "get_copernicus_dem_tile_urls": "terrain",
     "sample_dem_elevation": "terrain",
-    "with_swath_width": "swath",
 }
 
 
@@ -54,8 +52,6 @@ def __getattr__(name: str) -> Any:
         from . import raster as source
     elif module == "terrain":
         from . import terrain as source
-    elif module == "swath":
-        from . import swath as source
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return getattr(source, name)

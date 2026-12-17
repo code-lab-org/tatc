@@ -22,6 +22,7 @@ from tatc.sizing import (
     compute_transfer_delta_v,
 )
 from tatc.utils import (
+    SolarActivityHistory,
     SolarCycle,
     compute_drag_delta_v,
     compute_hohmann_delta_v,
@@ -286,6 +287,20 @@ class TestDeltaVBudget(unittest.TestCase):
         )
         self.assertAlmostEqual(budget.total, 1.1 * (budget.raising + budget.drag + 10))
         self.assertIn("total", budget.model_dump())
+
+    def test_disposal_under_history(self):
+        """
+        Tests that the disposal under a history of solar activity depends on
+        its start, which a constant activity ignores.
+        """
+        days = [EPOCH + timedelta(days=k) for k in range(2)]
+        history = SolarActivityHistory(times=days, indices=[0.5, 0.5], then="moderate")
+        self.assertAlmostEqual(
+            compute_disposal_delta_v(750e3, 98, 100, activity=history, start=EPOCH),
+            compute_disposal_delta_v(750e3, 98, 100, activity="moderate"),
+        )
+        with self.assertRaises(ValueError):
+            compute_disposal_delta_v(750e3, 98, 100, activity=history)
 
     def test_disposal_after_life(self):
         """

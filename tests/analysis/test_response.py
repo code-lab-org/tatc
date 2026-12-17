@@ -1119,6 +1119,39 @@ class TestCommandedResponses(unittest.TestCase):
                 PASSES.assign(downlinked=_hours(9)), events, uplinks=UPLINKS
             )
 
+    def test_downlinks_by_satellite(self):
+        """Each satellite's observations are delivered by its own
+        during_contact option, as with its latencies; a satellite without an
+        option, or an unknown option, raises a ValueError."""
+        events = self._events([(PLACE, 0.0), (PLACE, 4.0)])
+        satellites = PASSES[PASSES.satellite.notna()]
+        # b's pass at 1 h ends during its contact from 1 to 1.5 h
+        downlinks = pd.concat(
+            [DOWNLINKS, _contacts([("b", 1.0, 1.5), ("b", 3.0, 3.5)])],
+            ignore_index=True,
+        )
+        for during, delivered in [("next", 3.25), ("end", 1.5), ("immediate", 1.0)]:
+            options = {"a": "end", "b": during}
+            found = compute_event_responses(
+                PASSES, events, downlinks=downlinks, during_contact=options
+            )
+            self.assertEqual(found["delivered"].iloc[0], _hours(delivered))
+            # (after b's pass, a's at 5 h is delivered at its contact at 6 h)
+            self.assertEqual(found["delivered"].iloc[1], _hours(6.25))
+            latencies = compute_latencies(satellites, downlinks, options)
+            expected = compute_event_responses(
+                latencies, events, time_column="observed"
+            )
+            pd.testing.assert_series_equal(found["delivered"], expected["delivered"])
+        with self.assertRaisesRegex(ValueError, "no option.*'b'"):
+            compute_event_responses(
+                PASSES, events, downlinks=downlinks, during_contact={"a": "end"}
+            )
+        with self.assertRaisesRegex(ValueError, "during_contact"):
+            compute_event_responses(
+                PASSES, events, downlinks=downlinks, during_contact="later"
+            )
+
     def test_downlinks_as_latencies(self):
         """Without commands, deliveries by the downlinks are those of the
         observations' latencies."""

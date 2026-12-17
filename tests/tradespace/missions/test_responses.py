@@ -111,7 +111,7 @@ class TestResponseMetrics(unittest.TestCase):
         """
         late = _observations({**HOURS, 2: [11.0]})
         metrics = ResponseMetrics(START, END, captures=10)(late)
-        padded = ResponseMetrics(START, END, targets=3)(
+        padded = ResponseMetrics(START, END, targets=3, answer_at_end=True)(
             _observations({0: HOURS[0], 1: HOURS[1]})
         )
         self.assertAlmostEqual(metrics["responded"], padded["responded"])
@@ -125,8 +125,9 @@ class TestResponseMetrics(unittest.TestCase):
             START, END, captures=1, deadline=timedelta(hours=1), prefix="fire "
         )(_observations())
         selected = select_captures(_observations(), START, END, 1)
+        # onsets after the last capture are answered at the end, by default
         statistics = compute_response_statistics(
-            selected, START, END, deadline=timedelta(hours=1)
+            selected, START, END, deadline=timedelta(hours=1), answer_at_end=True
         )
         self.assertTrue(all(name.startswith("fire ") for name in metrics))
         self.assertAlmostEqual(
@@ -135,6 +136,13 @@ class TestResponseMetrics(unittest.TestCase):
         self.assertAlmostEqual(
             metrics["fire within_deadline"], statistics.within_deadline.mean()
         )
+        self.assertEqual(metrics["fire responded"], 1)
+        unanswered = ResponseMetrics(START, END, captures=1, answer_at_end=False)(
+            _observations()
+        )
+        without_end = compute_response_statistics(selected, START, END)
+        self.assertAlmostEqual(unanswered["responded"], without_end.responded.mean())
+        self.assertLess(unanswered["responded"], 1)
 
     def test_without_observations(self):
         """

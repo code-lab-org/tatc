@@ -6,12 +6,13 @@ Unit tests for the tatc.utils.decay module.
 
 import math
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 
 from tatc.constants import EARTH_MEAN_RADIUS, EARTH_MU, EARTH_ROTATION_RATE
 from tatc.utils import (
+    SolarActivityHistory,
     SolarCycle,
     compute_atmospheric_density,
     compute_decay_rates,
@@ -229,6 +230,110 @@ class TestDecay(unittest.TestCase):
         self.assertLess(compute_orbit_lifetime(a, 0, 98, 100, activity="high"), cycle)
         self.assertLess(cycle, compute_orbit_lifetime(a, 0, 98, 100, activity="low"))
 
+    def test_solar_cycle_strength(self):
+        """
+        Test that a weaker solar cycle lengthens lifetimes and lowers the
+        largest drag at its maximum.
+        """
+        a = EARTH_MEAN_RADIUS + 500e3
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        strong, weak = SolarCycle(), SolarCycle(strength=0.5)
+        self.assertGreater(
+            compute_orbit_lifetime(a, 0, 98, 100, activity=weak, start=start),
+            compute_orbit_lifetime(a, 0, 98, 100, activity=strong, start=start),
+        )
+        self.assertAlmostEqual(
+            compute_drag_acceleration(
+                330e3, 97, 100, duration=11, activity=weak, start=start
+            )
+            / compute_drag_acceleration(330e3, 97, 100, activity="moderate"),
+            1,
+        )
+
+    def test_history(self):
+        """
+        Test that the decay and drag under a history of solar activity are
+        those of its indices, and of the activity that follows it.
+        """
+        a = EARTH_MEAN_RADIUS + 350e3
+        start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        days = [start + timedelta(days=k) for k in range(731)]
+        moderate = SolarActivityHistory(times=days, indices=[0.5] * len(days))
+        with self.assertRaises(ValueError):
+            compute_orbit_lifetime(a, 0, 51.6, 50, activity=moderate)
+        lifetime = compute_orbit_lifetime(a, 0, 51.6, 50)
+        self.assertLess(lifetime, 2)
+        self.assertAlmostEqual(
+            compute_orbit_lifetime(a, 0, 51.6, 50, activity=moderate, start=start)
+            / lifetime,
+            1,
+            delta=1e-3,
+        )
+        self.assertAlmostEqual(
+            compute_drag_delta_v(350e3, 51.6, 50, 1, activity=moderate, start=start)
+            / compute_drag_delta_v(350e3, 51.6, 50, 1),
+            1,
+        )
+        # a storm on the second day sets the largest drag
+        storm = SolarActivityHistory(times=days[:3], indices=[0.5, 1.4, 0.5])
+        self.assertAlmostEqual(
+            compute_drag_acceleration(
+                350e3, 51.6, 50, duration=2 / 365.25, activity=storm, start=start
+            )
+            / compute_drag_acceleration(350e3, 51.6, 50, activity="high"),
+            float(interpolate_density(350e3, 1.4) / interpolate_density(350e3, 1.0)),
+        )
+        # a short history, then a solar cycle: that of the cycle from the start
+        cycle = SolarCycle()
+        short = SolarActivityHistory(
+            times=days[:2], indices=list(cycle.get_activity(days[:2])), then=cycle
+        )
+        a = EARTH_MEAN_RADIUS + 500e3
+        self.assertAlmostEqual(
+            compute_orbit_lifetime(a, 0, 98, 100, activity=short, start=start)
+            / compute_orbit_lifetime(a, 0, 98, 100, activity=cycle, start=start),
+            1,
+            delta=0.01,
+        )
+        with self.assertRaises(ValueError):
+            # decays beyond a history without an activity after it
+            compute_orbit_lifetime(a, 0, 98, 100, activity=moderate, start=start)
+
+    def test_uneven_history(self):
+        """
+        Test that the drag and decay under a history with dense times followed
+        by a sparse one resolve its dense times, and that the decay after a
+        history steps by the activity after it.
+        """
+        start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        days = [start + timedelta(days=k) for k in range(366)]
+        indices = [1.5 if 10 <= k < 40 else 0.5 for k in range(366)]
+        dense = SolarActivityHistory(times=days, indices=indices)
+        # the same activity, with no times between day 60 and the last
+        sparse = SolarActivityHistory(
+            times=days[:60] + days[-1:], indices=indices[:60] + indices[-1:]
+        )
+        self.assertAlmostEqual(
+            compute_drag_delta_v(300e3, 97, 50, 0.99, activity=sparse, start=start)
+            / compute_drag_delta_v(300e3, 97, 50, 0.99, activity=dense, start=start),
+            1,
+            delta=1e-3,
+        )
+        a = EARTH_MEAN_RADIUS + 300e3
+        self.assertAlmostEqual(
+            compute_orbit_lifetime(a, 0, 97, 50, activity=sparse, start=start)
+            / compute_orbit_lifetime(a, 0, 97, 50, activity=dense, start=start),
+            1,
+            delta=1e-3,
+        )
+        # after a daily history, steps of the constant activity that follows it
+        then = SolarActivityHistory(
+            times=days[:30], indices=[0.5] * 30, then="moderate"
+        )
+        a = EARTH_MEAN_RADIUS + 650e3
+        decay = compute_orbit_decay(a, 0, 97, 50, activity=then, start=start)
+        self.assertLessEqual(len(decay), len(compute_orbit_decay(a, 0, 97, 50)) + 30)
+
     def test_invalid_inputs(self):
         """
         Test that perigees below 100 km and ballistic coefficients that are
@@ -240,6 +345,27 @@ class TestDecay(unittest.TestCase):
             compute_orbit_decay(EARTH_MEAN_RADIUS + 400e3, 0, 0, 0)
         with self.assertRaises(ValueError):
             compute_drag_delta_v(400e3, 0, 100, -1)
+        cycle, start = SolarCycle(), datetime(2027, 1, 1, tzinfo=timezone.utc)
+        for duration in (math.inf, math.nan):
+            with self.assertRaises(ValueError):
+                compute_drag_delta_v(
+                    400e3, 0, 100, duration, activity=cycle, start=start
+                )
+        history = SolarActivityHistory(
+            times=[start, start + timedelta(days=1)],
+            indices=[0.5, 0.5],
+            then="moderate",
+        )
+        with self.assertRaises(ValueError):
+            # a naive start under a history
+            compute_orbit_lifetime(
+                EARTH_MEAN_RADIUS + 400e3,
+                0,
+                0,
+                100,
+                activity=history,
+                start=datetime(2027, 1, 1),
+            )
 
     def test_drag_delta_v(self):
         """
