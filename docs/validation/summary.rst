@@ -40,6 +40,19 @@ Orbits and Propagation
      - SWOT, OCO-2, ICESat-2
      - SWOT's 20.86-day cycle within 3.1 s (:doc:`instruments/ValidateSwathSWOT`); OCO-2's 16 days (:doc:`instruments/ValidatePointingOCO2`);
        ICESat-2's 91 days not detected, but refined to within 25 s when declared (:doc:`instruments/ValidateLidarICESat2`)
+   * - Orbit decay and lifetimes (`compute_orbit_decay`, `compute_orbit_lifetime`, `SolarActivityHistory`,
+       `compute_activity_index`, `SolarCycle`)
+     - Element set histories of eight drag spheres (Starshine, ANDE, SpinSat), ROSAT, UARS, Tiangong-1, Phobos-Grunt,
+       and GOCE to their reentries;
+       NRLMSIS 2.1 at measured solar and geomagnetic indices, 1999 to 2024
+     - One index gives NRLMSIS's seasonal-mean density within 1.3% (200 km) to 7.4% (500 km) rms (Jacchia's
+       temperature: biased by up to -9.6%); with published masses and diameters, a drag coefficient of 2.2, and measured
+       activity, the spheres' lifetimes are predicted within 13% in the median (1.2% to 37%; fitted drag coefficients
+       2.18 ± 0.32, low in the deep minimum of 2007 to 2010), and those of four large satellites (21 days to 12.7 years,
+       Phobos-Grunt's eccentric) within 3.5% to 9.4% from ballistic coefficients fitted to the start of their records,
+       but Tiangong-1's within -28% as its coefficient doubled; median errors 5% to 23% from 7 days to a year before
+       reentry, and 7% to 30% fully predictive under a mean solar cycle, whose default maximum overstates cycles 23 and 24 (errors to
+       -75%, to -65% with the last cycle's strength, `SolarCycle.strength`) (:doc:`orbits/ValidateLifetimeDecay`)
    * - Drifting orbits
      - Terra, since its inclination adjustments ended
      - A single TLE reproduces the local time drift (39.5 vs. 37.3 minutes per year) within 0.3 minutes over three
@@ -308,6 +321,14 @@ Ground Systems and Navigation
      - NOAA-20 product granules
      - Mean latency 21 vs. 23 minutes, within 9 minutes per granule (95th percentile), the difference being processing
        time (:doc:`ground_systems/ValidateLatencyNOAA20`)
+   * - Latency definitions (`compute_latencies`, `schedule_contacts`)
+     - ATMS raw, calibrated, BUFR, and NUCAPS granules of Suomi NPP, NOAA-20, and NOAA-21
+     - Contact midpoint within 0.1 minutes of the mean ground receipt of NOAA-20 and NOAA-21 (4.6 minutes per granule,
+       95th percentile), better than the contact start; Suomi NPP needs `during_contact="next"` and one contact per
+       orbit; every contact of the catalog's JPSS stations makes latency 18 to 55% too short; processing to BUFR adds
+       about 4 minutes, its median (`processing`) within about a minute for NOAA-20 and NOAA-21; ASPEN's 1.5 h for
+       ATMS is four times the ground receipt of NOAA-20
+       (:doc:`ground_systems/ValidateLatencyStagesJPSS`)
    * - Dilution of precision (`compute_dop`)
      - GPS, Galileo, BeiDou, and GLONASS broadcast ephemerides at six IGS stations
      - Within 0.01% (median) of an independent computation for the same satellites, including a clock per system
@@ -634,10 +655,28 @@ numerical error in TAT-C:
 * **Navigation constellations.** Model the operational satellites (those with
   healthy broadcast ephemerides); public TLE groups include others, which make
   DOP 4 to 16% optimistic.
-* **Drag compensation.** Size the propellant and power of drag compensation at
-  high solar activity (`SpacecraftSizing(activity="high")`), the conservative
-  density of conceptual design, which is 2.7 times TAT-C's default moderate
-  density at 330 km. Below about 300 km, the electric thrusters of the
+* **Solar activity in lifetimes and drag.** The default `SolarCycle` is a
+  mean cycle, not a forecast: its strength of 1 exceeds every cycle since
+  1964 (whose largest 81-day mean indices were 0.57 to 0.89), and its cosine
+  falls later than real cycles (0.83 in December 2026, when the measured
+  index was 0.33). Its lifetimes err short, which is safe for propellant and
+  for outlasting a life but not for disposal: for a mission from 2027, its
+  altitude window without propulsion lies 40 to 90 km above that of sampled
+  forecasts. State today's activity and the expected next minimum as a
+  `SolarActivityHistory` followed by a `SolarCycle`, sample the next cycle's
+  timing, length, and strength (`SolarCycle.strength`), and the drag
+  coefficient (2.2 ± 0.3 for spheres, more for a spacecraft in design), and
+  check each requirement at its own end: the shortest lifetimes for an orbit
+  that must outlast its life, the longest for the disposal rule, and the
+  most drag for propellant (:doc:`../examples/sizing/PlanForSolarActivity`).
+  Under measured activity, lifetimes are within about 15% in the median, and
+  up to about 40%, as for operations.
+* **Drag compensation.** Size the power of drag compensation at high solar
+  activity (`SpacecraftSizing(activity="high")`), the conservative density
+  of conceptual design, which is 2.7 times TAT-C's default moderate density
+  at 330 km; held over a life, it overstates the propellant by 1.7 times
+  even for a life that spans a solar maximum, and by 7 times for one in a
+  declining phase (:doc:`../examples/sizing/PlanForSolarActivity`). Below about 300 km, the electric thrusters of the
   published optical design use more power than its 400 W payload, so size
   their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
   arrays' drag) rather than a power fraction of the payload's alone.
