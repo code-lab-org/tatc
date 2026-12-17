@@ -498,6 +498,18 @@ Trade Studies
        are not identified for VHR-2 (0.93) or SAR-1 (1.37), which other inputs fit as well, and VHR-1's (3.64, 3.9
        times VHR-2's) fits its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
+   * - Regional coverage patterns on a common ground track (`CommonGroundTrackConstellation`,
+       `compute_access_profiles`, `compute_coverage_timeline`, `design_constellation_pattern`)
+     - Lee et al. (2020): five examples of satellites trailing a seed on one repeat ground track (APC
+       decomposition, quasi-symmetric baseline, and BILP with Gurobi)
+     - With the J2000 epoch in TT (noon UTC leaves two printed patterns 13 steps short), every member of the
+       printed patterns, propagated on its own orbit, sees its points as the seed does shifted by its steps; the
+       baseline's numbers of satellites (22, 33, 6, 96) and patterns reproduced; the printed BILP patterns keep
+       their requirements, and Example 5's coverage shares reproduced to 0.1%; with HiGHS in 20 minutes, the
+       paper's 18 and 10 satellites without proof of optimality, 25 against 24, and on a grid of Antarctica
+       other than the paper's, 7 (bound 5) against the baseline's 6; Example 4 is optimal at 32 against 29, a gap
+       no change of points, epoch, inclination, or vertical explains, but within the access a degree of
+       elevation adds (:doc:`trade_studies/ValidateConstellationPatternsAPC`)
 
 Modeling Guidance
 =================
@@ -628,6 +640,14 @@ numerical error in TAT-C:
   published optical design use more power than its 400 W payload, so size
   their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
   arrays' drag) rather than a power fraction of the payload's alone.
+* **Constellation patterns.** Give `design_constellation_pattern` a time
+  limit: SciPy's HiGHS finds published patterns of the fewest satellites but
+  may not prove them optimal in hours, and on large problems its
+  time-limited pattern can need more satellites than the quasi-symmetric
+  baseline (`method="symmetric"`), so compare the two, and report the lower
+  bound. A pattern found within a time limit depends on the machine and its
+  load. Elements "in J2000" are at noon TT, 64 s before noon UTC, which moves
+  a ground track enough to break a published pattern.
 
 Not Modeled
 ===========
@@ -709,4 +729,8 @@ or added before the results above, including:
   of arrays along the flow and the fixed mass of power systems, which it
   found eq. (4) and a payload's fraction of the dry mass to miss, and arrays
   sized at the worst beta angle of their orientation over the life rather
-  than at a beta angle of 0.
+  than at a beta angle of 0;
+* constellations of satellites trailing a seed on a common ground track by
+  any delays, and the access profiles, coverage timelines, and patterns of
+  the fewest satellites of Lee et al. (2020), which
+  `ValidateConstellationPatternsAPC` found missing.
