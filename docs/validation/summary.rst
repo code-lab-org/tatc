@@ -321,6 +321,14 @@ Ground Systems and Navigation
      - NOAA-20 product granules
      - Mean latency 21 vs. 23 minutes, within 9 minutes per granule (95th percentile), the difference being processing
        time (:doc:`ground_systems/ValidateLatencyNOAA20`)
+   * - Latency definitions (`compute_latencies`, `schedule_contacts`)
+     - ATMS raw, calibrated, BUFR, and NUCAPS granules of Suomi NPP, NOAA-20, and NOAA-21
+     - Contact midpoint within 0.1 minutes of the mean ground receipt of NOAA-20 and NOAA-21 (4.6 minutes per granule,
+       95th percentile), better than the contact start; Suomi NPP needs `during_contact="next"` and one contact per
+       orbit; every contact of the catalog's JPSS stations makes latency 18 to 55% too short; processing to BUFR adds
+       about 4 minutes, its median (`processing`) within about a minute for NOAA-20 and NOAA-21; ASPEN's 1.5 h for
+       ATMS is four times the ground receipt of NOAA-20
+       (:doc:`ground_systems/ValidateLatencyStagesJPSS`)
    * - Dilution of precision (`compute_dop`)
      - GPS, Galileo, BeiDou, and GLONASS broadcast ephemerides at six IGS stations
      - Within 0.01% (median) of an independent computation for the same satellites, including a clock per system
