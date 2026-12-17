@@ -34,9 +34,9 @@ import numpy.typing as npt
 from skyfield.framelib import itrs
 
 from ..schemas.orbit import AllOrbits
+from .._core.ellipsoid import geodetic_to_rectangular, get_surface_normals
 from .._core.geometry import get_point_coordinates
-from .._core.time import to_time
-from ..utils.ellipsoid import geodetic_to_rectangular
+from .._core.time import to_time_from_offsets
 
 _POINTS_PER_CHUNK = 256
 """Points whose elevation angles are computed together (to bound memory)."""
@@ -61,9 +61,9 @@ class ConstellationPattern:
     pattern that meets the requirement (only for `method="minimum"`, solved
     to optimality)."""
     lower_bound: int | None
-    """The fewest satellites that any pattern needs, as proven by the
-    solver (for `method="minimum"`; the number of satellites if optimal),
-    or None."""
+    """The fewest satellites that any pattern needs, as proven by then (for
+    `method="minimum"`: at least the largest requirement, and the number of
+    satellites if optimal), or None."""
 
     @property
     def number_satellites(self) -> int:
@@ -106,7 +106,9 @@ def compute_access_profiles(
     if cycle is None:
         raise ValueError("the orbit has no repeat cycle")
     start = orbit.get_epoch() if start is None else start
-    times = to_time([start + cycle * step / steps for step in range(steps)])
+    times = to_time_from_offsets(
+        start, cycle.total_seconds() * np.arange(steps) / steps
+    )
     positions = np.asarray(gp_orbit.get_orbit_track_at_time(times).frame_xyz(itrs).m)
     coordinates = np.array(
         [get_point_coordinates(point) for point in points], dtype=float
@@ -120,11 +122,7 @@ def compute_access_profiles(
             first : first + _POINTS_PER_CHUNK
         ].T
         sites = geodetic_to_rectangular(longitude, latitude, elevation).T
-        lat, lon = np.radians(latitude), np.radians(longitude)
-        # the normals of the ellipsoid (local vertical)
-        up = np.stack(
-            [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1
-        )
+        up = get_surface_normals(longitude, latitude)
         offsets = positions.T[None, :, :] - sites[:, None, :]
         sine = np.einsum("psk,pk->ps", offsets, up) / np.linalg.norm(offsets, axis=-1)
         bound = np.sin(np.radians(minimum[first : first + _POINTS_PER_CHUNK]))
@@ -135,16 +133,18 @@ def compute_access_profiles(
 def _as_profiles(profiles: Any) -> list[npt.NDArray[np.bool_]]:
     """Gets the access profiles of each sub-constellation, as boolean
     arrays of points by steps of the same shape."""
-    if isinstance(profiles, np.ndarray) and profiles.ndim == 3:
-        arrays = list(profiles)
-    elif isinstance(profiles, np.ndarray) or (
+    # sub-constellations: a 3-D array, or a sequence of arrays of points by
+    # steps (anything else, such as nested lists, is one sub-constellation's)
+    if isinstance(profiles, np.ndarray):
+        arrays = list(profiles) if profiles.ndim == 3 else [profiles]
+    elif (
         isinstance(profiles, Sequence)
         and len(profiles) > 0
-        and np.ndim(profiles[0]) == 0
+        and all(np.ndim(item) == 2 for item in profiles)
     ):
-        arrays = [profiles]
-    else:
         arrays = list(profiles)
+    else:
+        arrays = [profiles]
     arrays = [np.atleast_2d(np.asarray(array, dtype=bool)) for array in arrays]
     if len(arrays) == 0:
         raise ValueError("there are no access profiles")
@@ -179,8 +179,8 @@ def compute_coverage_timeline(profiles: Any, patterns: Any) -> npt.NDArray[np.in
     Args:
         profiles (Any): The access profiles (see `compute_access_profiles`)
             of one sub-constellation (an array of points by steps, or of
-            steps for one point), or a list of those of each
-            sub-constellation.
+            steps for one point), or a list (or 3-D array) of the arrays of
+            points by steps of each sub-constellation.
         patterns (Any): The pattern (the time steps by which its members
             trail its seed orbit) of each sub-constellation, a sequence of
             steps for one sub-constellation, or a `ConstellationPattern`.
@@ -273,16 +273,13 @@ def _repair(
     unmet requirements (of points and steps); the counts of each step are by
     circular cross-correlation."""
     steps = arrays[0].shape[1]
-    chosen = list(chosen)
+    chosen = [int(column) for column in chosen]
     spectra = [np.fft.rfft(array.astype(float), axis=1) for array in arrays]
+    timeline = np.zeros(requirement.shape, dtype=np.int64)
+    for column in chosen:
+        timeline += np.roll(arrays[column // steps], column % steps, axis=1)
     while True:
-        patterns = [
-            [c % steps for c in chosen if c // steps == index]
-            for index in range(len(arrays))
-        ]
-        unmet = (compute_coverage_timeline(arrays, patterns) < requirement).astype(
-            float
-        )
+        unmet = (timeline < requirement).astype(float)
         if not unmet.any():
             return np.array(sorted(chosen), dtype=np.int64)
         unmet_spectrum = np.fft.rfft(unmet, axis=1)
@@ -296,7 +293,9 @@ def _repair(
         )
         # a step holds one satellite (an unmet requirement has steps left)
         gains[chosen] = -np.inf
-        chosen.append(int(np.argmax(gains)))
+        column = int(np.argmax(gains))
+        chosen.append(column)
+        timeline += np.roll(arrays[column // steps], column % steps, axis=1)
 
 
 def _design_minimum(
@@ -321,7 +320,8 @@ def _design_minimum(
     active[np.linspace(0, len(rows) - 1, min(_ROWS, len(rows))).astype(int)] = True
     deadline = None if time_limit is None else time.monotonic() + time_limit
     chosen = np.zeros(0, dtype=np.int64)
-    lower_bound = 0
+    # each satellite counts once at a point and step
+    lower_bound = int(values.max())
     optimal = False
     while True:
         remaining = None if deadline is None else deadline - time.monotonic()
@@ -402,8 +402,9 @@ def design_constellation_pattern(
     Args:
         profiles (Any): The access profiles (see `compute_access_profiles`)
             of the seed orbit of one sub-constellation (an array of points by
-            steps, or of steps for one point), or a list of those of each
-            sub-constellation (whose repeat cycles must be the same).
+            steps, or of steps for one point), or a list (or 3-D array) of
+            the arrays of points by steps of each sub-constellation (whose
+            repeat cycles must be the same).
         requirement (numpy.typing.ArrayLike): The number of satellites in
             view required at each point and step, broadcast to points by
             steps: a number for every point and step, an array of steps for
@@ -417,7 +418,11 @@ def design_constellation_pattern(
     Returns:
         ConstellationPattern: the pattern
     """
+    if method not in ("minimum", "symmetric"):
+        raise ValueError(f"unknown method {method!r}")
     arrays = _as_profiles(profiles)
+    if method == "symmetric" and len(arrays) != 1:
+        raise ValueError("a symmetric pattern has one sub-constellation")
     required = _get_requirement(requirement, arrays[0].shape)
     rows, columns = np.nonzero(required)
     values = required[rows, columns]
@@ -431,9 +436,5 @@ def design_constellation_pattern(
     if len(rows) == 0:
         return ConstellationPattern(tuple(() for _ in arrays), True, 0)
     if method == "symmetric":
-        if len(arrays) != 1:
-            raise ValueError("a symmetric pattern has one sub-constellation")
         return _design_symmetric(arrays[0], rows, columns, values)
-    if method == "minimum":
-        return _design_minimum(arrays, required, time_limit)
-    raise ValueError(f"unknown method {method!r}")
+    return _design_minimum(arrays, required, time_limit)

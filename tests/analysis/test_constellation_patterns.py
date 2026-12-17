@@ -136,6 +136,21 @@ class TestComputeCoverageTimeline(unittest.TestCase):
         with self.assertRaises(ValueError):
             compute_coverage_timeline([profile, profile], [0, 1])
 
+    def test_nested_lists(self):
+        """Nested lists of points by steps are one sub-constellation's
+        profiles."""
+        timeline = compute_coverage_timeline(
+            [[True, False, False], [False, True, False]], [0, 1]
+        )
+        np.testing.assert_array_equal(timeline, [[1, 1, 0], [0, 1, 1]])
+
+    def test_three_dimensional_array(self):
+        """A 3-D array holds the profiles of each sub-constellation."""
+        profiles = np.zeros((2, 1, 4), dtype=bool)
+        profiles[:, 0, 0] = True
+        timeline = compute_coverage_timeline(profiles, [[0], [2]])
+        np.testing.assert_array_equal(timeline, [[1, 0, 1, 0]])
+
     def test_mismatched_profiles(self):
         """The profiles of sub-constellations must have the same shape."""
         with self.assertRaises(ValueError):
@@ -183,7 +198,8 @@ class TestDesignConstellationPattern(unittest.TestCase):
         requirement, and is not proven optimal."""
         design = design_constellation_pattern(self.profile, 2, time_limit=0)
         self.assertFalse(design.optimal)
-        self.assertEqual(design.lower_bound, 0)
+        # the largest requirement bounds the fewest satellites
+        self.assertEqual(design.lower_bound, 2)
         self.assertTrue(np.all(compute_coverage_timeline(self.profile, design) >= 2))
         steps = design.patterns[0]
         self.assertEqual(len(steps), len(set(steps)))
@@ -267,6 +283,17 @@ class TestDesignConstellationPattern(unittest.TestCase):
                 design_constellation_pattern(self.profile, requirement)
 
     def test_unknown_method(self):
-        """An unknown method raises an error."""
+        """An unknown method raises an error, whatever the requirement."""
+        for requirement in (0, 1):
+            with self.assertRaises(ValueError):
+                design_constellation_pattern(
+                    self.profile, requirement, method="genetic"
+                )
+
+    def test_symmetric_one_sub_constellation_no_requirement(self):
+        """A symmetric pattern of sub-constellations raises an error even
+        without a requirement."""
         with self.assertRaises(ValueError):
-            design_constellation_pattern(self.profile, method="genetic")
+            design_constellation_pattern(
+                [self.profile, self.profile], 0, method="symmetric"
+            )

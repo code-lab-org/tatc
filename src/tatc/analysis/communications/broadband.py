@@ -37,6 +37,7 @@ from ...schemas.communication import Receiver, Transmitter
 from ...schemas.space import Satellite, WalkerConstellation
 from ...utils.link_budget import compute_link_rate
 from ...utils.observation import compute_earth_central_angle
+from ..._core.ellipsoid import get_surface_normals
 from ..._core.time import to_time
 
 
@@ -74,17 +75,6 @@ def compute_earth_fixed_positions(
     if velocities:
         return stacked, np.stack(rates, 1) if rates else np.zeros(shape)
     return stacked
-
-
-def _unit_vectors(
-    latitudes: npt.ArrayLike, longitudes: npt.ArrayLike
-) -> npt.NDArray[np.float64]:
-    """Unit vectors (Earth-fixed) of geocentric latitudes and longitudes (degrees)."""
-    lat = np.radians(np.asarray(latitudes, dtype=float))
-    lon = np.radians(np.asarray(longitudes, dtype=float))
-    return np.stack(
-        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1
-    )
 
 
 def _check_positions(positions: npt.ArrayLike) -> npt.NDArray[np.float64]:
@@ -132,7 +122,7 @@ def count_satellites_in_view(
     from scipy.spatial import cKDTree  # pylint: disable=import-outside-toplevel
 
     positions = _check_positions(positions)
-    points = _unit_vectors(latitudes, longitudes).reshape(-1, 3)
+    points = get_surface_normals(longitudes, latitudes).reshape(-1, 3)
     units, angles = _coverage_angles(positions, min_elevation_angle)
     counts = np.zeros((positions.shape[0], len(points)), dtype=np.int64)
     if len(points) == 0 or positions.shape[1] == 0:
@@ -171,7 +161,7 @@ def compute_station_geometry(
             satellites, stations).
     """
     positions = _check_positions(positions)
-    up = _unit_vectors(latitudes, longitudes).reshape(-1, 3)
+    up = get_surface_normals(longitudes, latitudes).reshape(-1, 3)
     shape = positions.shape[:2] + (len(up),)
     elevation, distance = np.empty(shape), np.empty(shape)
     for t, position in enumerate(positions):  # the offsets of one time at a time
@@ -343,7 +333,7 @@ def compute_satellite_demand(
 
     positions = _check_positions(positions)
     population = np.asarray(population, dtype=float).ravel()
-    cells = _unit_vectors(latitudes, longitudes).reshape(-1, 3)
+    cells = get_surface_normals(longitudes, latitudes).reshape(-1, 3)
     if len(cells) != len(population):
         raise ValueError("give a population for each cell")
     if beams < 1:
@@ -692,7 +682,7 @@ def sample_exceedances(
         raise ValueError("The times must be in increasing order.")
     if rate <= 0:
         raise ValueError("The rate must be positive.")
-    units = _unit_vectors(np.ravel(latitudes), np.ravel(longitudes))
+    units = get_surface_normals(np.ravel(longitudes), np.ravel(latitudes))
     if correlation is None:
         root = np.eye(len(units))
     else:

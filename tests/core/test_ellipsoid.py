@@ -16,6 +16,7 @@ from tatc._core.ellipsoid import (
     compute_tangent_point,
     ellipsoidal_tangent_point,
     geodetic_to_rectangular,
+    get_surface_normals,
     itrs_rotation,
     rectangular_to_geodetic,
 )
@@ -223,6 +224,30 @@ class TestComputeTangentPoint(unittest.TestCase):
         )
         residual = (tp - position) - np.einsum("ij,ij->j", tp - position, d) * d
         np.testing.assert_allclose(np.linalg.norm(residual, axis=0), 0, atol=1e-6)
+
+
+class TestGetSurfaceNormals(unittest.TestCase):
+    """
+    Tests `get_surface_normals`.
+    """
+
+    def test_normal_to_ellipsoid(self):
+        """The normals are unit vectors along the change of the surface
+        position with elevation."""
+        longitude, latitude = np.array([0.0, 45.0, -120.0]), np.array(
+            [0.0, 30.0, -75.0]
+        )
+        normals = get_surface_normals(longitude, latitude)
+        self.assertEqual(normals.shape, (3, 3))
+        np.testing.assert_allclose(np.linalg.norm(normals, axis=-1), 1)
+        rise = geodetic_to_rectangular(
+            longitude, latitude, 1.0
+        ) - geodetic_to_rectangular(longitude, latitude, 0.0)
+        np.testing.assert_allclose(normals, rise.T, atol=1e-9)
+
+    def test_scalar(self):
+        """A scalar position has one normal."""
+        np.testing.assert_allclose(get_surface_normals(90, 0), [0, 1, 0], atol=1e-15)
 
 
 if __name__ == "__main__":
