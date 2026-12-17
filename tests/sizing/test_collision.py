@@ -17,6 +17,7 @@ from tatc.schemas import CircularOrbit, KeplerianOrbit
 from tatc.sizing import (
     FRAGMENT_LENGTH,
     DebrisFlux,
+    SpacecraftSizing,
     compute_collision_probability,
     compute_fragment_count,
 )
@@ -79,6 +80,16 @@ class TestDebrisFlux(unittest.TestCase):
             DebrisFlux(altitudes=[250e3, 300e3], inclinations=[0, 180], flux=[[1, 2]])
         with self.assertRaisesRegex(ValidationError, "negative"):
             DebrisFlux(altitudes=[250e3, 300e3], inclinations=[0, 180], flux=[[-1]])
+
+    def test_hashable(self):
+        """
+        Tests that a flux, and a sizing that gives one, are hashable.
+        """
+        self.assertEqual(hash(FLUX), hash(FLUX.model_copy()))
+        self.assertIsInstance(FLUX.altitudes, tuple)
+        hash(
+            SpacecraftSizing(dry_mass=10, design_life=1, drag_area=1, debris_flux=FLUX)
+        )
 
     def test_circular_orbit(self):
         """

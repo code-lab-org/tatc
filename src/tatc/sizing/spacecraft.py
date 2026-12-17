@@ -28,17 +28,17 @@ from ..utils.decay import (
     compute_drag_acceleration,
     compute_orbit_lifetime,
 )
-from .collision import (
-    DebrisFlux,
-    compute_collision_probability,
-    compute_fragment_count,
-)
 from .budget import (
     MAX_ECCENTRICITY,
     DeltaVBudget,
     DisposalRule,
     _split_budget,
     compute_delta_v_budget,
+)
+from .collision import (
+    DebrisFlux,
+    compute_collision_probability,
+    compute_fragment_count,
 )
 from .power import (
     PowerSystem,
@@ -886,7 +886,7 @@ def _get_collision_risk(
         if power.system is not None:
             area += power.system.array_area / 2
     members = (
-        list(spacecraft.generate_members())
+        spacecraft.generate_members()
         if isinstance(spacecraft, BaseConstellation)
         else [spacecraft]
     )

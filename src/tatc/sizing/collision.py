@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.orbit import AllOrbits
+from ..utils._arrays import broadcast_floats
 
 FRAGMENT_LENGTH = 0.1
 """float: The least characteristic length (meters) of the fragments of a
@@ -44,18 +45,18 @@ class DebrisFlux(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    altitudes: list[float] = Field(
+    altitudes: tuple[float, ...] = Field(
         ...,
         min_length=2,
         description="The edges of the cells of altitude (meters above the mean "
         + "radius), ascending.",
     )
-    inclinations: list[float] = Field(
+    inclinations: tuple[float, ...] = Field(
         ...,
         min_length=2,
         description="The edges of the cells of inclination (degrees), ascending.",
     )
-    flux: list[list[float]] = Field(
+    flux: tuple[tuple[float, ...], ...] = Field(
         ...,
         description="The flux (per square meter per year) of each cell, by "
         + "inclination (rows) and altitude (columns).",
@@ -137,17 +138,16 @@ class DebrisFlux(BaseModel):
         return float(np.sum(flux * weights) / np.sum(weights))
 
 
-def _get_cells(edges: list[float], values: npt.ArrayLike, name: str) -> npt.NDArray:
+def _get_cells(
+    edges: tuple[float, ...], values: npt.ArrayLike, name: str
+) -> npt.NDArray:
     """
     Gets the indices of the cells of edges that contain values, each cell
     including its upper edge (and the first, its lower one).
     """
     values = np.asarray(values, dtype=float)
-    if (
-        np.any(values < edges[0])
-        or np.any(values > edges[-1])
-        or np.any(np.isnan(values))
-    ):
+    # NaN fails both comparisons
+    if not np.all((values >= edges[0]) & (values <= edges[-1])):
         raise ValueError(
             f"the {name} must be within the table's cells, from {edges[0]:.6g} "
             + f"to {edges[-1]:.6g}"
@@ -155,6 +155,7 @@ def _get_cells(edges: list[float], values: npt.ArrayLike, name: str) -> npt.NDAr
     return np.maximum(np.searchsorted(edges, values, side="left") - 1, 0)
 
 
+@broadcast_floats
 def compute_collision_probability(
     flux: npt.ArrayLike,
     area: npt.ArrayLike,
@@ -184,15 +185,12 @@ def compute_collision_probability(
     Raises:
         ValueError: If an argument is negative.
     """
-    arguments = [
-        np.asarray(value, dtype=float) for value in (flux, area, duration, count)
-    ]
-    if any(np.any(value < 0) for value in arguments):
+    if any(np.any(np.asarray(value) < 0) for value in (flux, area, duration, count)):
         raise ValueError("the flux, area, duration, and count must not be negative")
-    probability = -np.expm1(-np.prod(np.broadcast_arrays(*arguments), axis=0))
-    return float(probability) if np.ndim(probability) == 0 else probability
+    return -np.expm1(-np.asarray(flux * area * duration * count))
 
 
+@broadcast_floats
 def compute_fragment_count(
     mass: npt.ArrayLike, length: float = FRAGMENT_LENGTH
 ) -> float | npt.NDArray:
@@ -216,10 +214,8 @@ def compute_fragment_count(
     Raises:
         ValueError: If a mass is negative or the length is not positive.
     """
-    mass = np.asarray(mass, dtype=float)
-    if np.any(mass < 0):
+    if np.any(np.asarray(mass) < 0):
         raise ValueError("the mass must not be negative")
     if length <= 0:
         raise ValueError("the characteristic length must be positive")
-    fragments = 0.1 * mass**0.75 * length**-1.71
-    return float(fragments) if np.ndim(fragments) == 0 else fragments
+    return 0.1 * mass**0.75 * length**-1.71
