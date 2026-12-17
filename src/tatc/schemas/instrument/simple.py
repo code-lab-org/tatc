@@ -23,6 +23,7 @@ from ...utils.glint import compute_glint_angle
 from ...utils.observation import (
     compute_min_elevation_angle,
     field_of_regard_to_swath_width,
+    swath_width_to_field_of_regard,
 )
 from ...utils.projection import NadirReference
 from ...utils.footprints import compute_footprint, compute_projected_ray_position
@@ -205,6 +206,50 @@ class Instrument(BaseModel):
             float: The observation diameter (meters).
         """
         return field_of_regard_to_swath_width(height, self.field_of_regard)
+
+    def with_swath_width(
+        self, height: float, swath_width: float, elevation: float = 0.0
+    ) -> Instrument:
+        """
+        Gets a copy of the instrument whose field of regard spans a swath on
+        the ground from a height (the inverse of `get_swath_width`, see
+        `tatc.utils.swath_width_to_field_of_regard`), such as for satellites
+        at different altitudes that observe swaths of the same width (see
+        `SpaceSystem.with_swath_width`).
+
+        Args:
+            height (float): Height (meters) above the mean Earth radius.
+            swath_width (float): The width (meters) of the swath.
+            elevation (float): The elevation (meters) of the swath above the
+                mean Earth radius (default 0).
+
+        Returns:
+            Instrument: The copy.
+
+        Raises:
+            TypeError: If the instrument is of a subclass (whose swath is not
+                set by its field of regard alone).
+            ValueError: If the swath is not positive or reaches beyond the
+                horizon of the height.
+        """
+        if type(self) is not Instrument:  # pylint: disable=unidiomatic-typecheck
+            raise TypeError(
+                "the swath of a field of regard is that of an Instrument, not a "
+                + f"{type(self).__name__} (instrument {self.name!r})"
+            )
+        horizon = float(field_of_regard_to_swath_width(height, 180, elevation))
+        field_of_regard = float(
+            swath_width_to_field_of_regard(height, swath_width, elevation)
+        )
+        if (
+            not 0 < swath_width <= horizon
+            or not np.isfinite(field_of_regard)
+            or not 0 < field_of_regard <= 180
+        ):
+            raise ValueError(
+                f"a swath of {swath_width} m is not observable from {height:.0f} m"
+            )
+        return self.model_copy(update={"field_of_regard": field_of_regard})
 
     def get_min_elevation_angle(self, height: float) -> float:
         """
