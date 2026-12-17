@@ -8,6 +8,9 @@ where they are still taken as UTC (deprecated).
 import unittest
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
+import pandas as pd
+
 from tatc._core.time import as_aware, check_times, to_time
 from tatc.schemas import SunSynchronousOrbit
 from tatc.schemas.architecture import ActiveWindow
@@ -28,6 +31,33 @@ class TestTime(unittest.TestCase):
         check_times([AWARE, AWARE + timedelta(hours=1)])
         with self.assertRaisesRegex(ValueError, "2025-01-01T01:00:00"):
             check_times([AWARE, NAIVE + timedelta(hours=1)])
+
+    def test_check_times_of_arrays(self):
+        """
+        Naive datetimes in object arrays and pandas series, and pandas times
+        without a time zone, raise; numpy `datetime64` values and other
+        values do not.
+        """
+        for times in (
+            np.array([AWARE, NAIVE], dtype=object),
+            np.array([[NAIVE]], dtype=object),
+            pd.Series([NAIVE], dtype=object),
+            pd.date_range("2025-01-01", periods=2),
+            pd.Series(pd.date_range("2025-01-01", periods=2)),
+        ):
+            with self.subTest(times=times):
+                with self.assertRaisesRegex(ValueError, "timezone-aware"):
+                    check_times(times)
+        for times in (
+            np.array([AWARE], dtype=object),
+            pd.date_range("2025-01-01", periods=2, tz="UTC"),
+            np.array(["2025-01-01"], dtype="datetime64[s]"),
+            np.datetime64("2025-01-01"),
+            np.array(AWARE, dtype=object),
+            0.5,
+        ):
+            with self.subTest(times=times):
+                check_times(times)
 
     def test_to_time_rejects_naive(self):
         """Every conversion to Skyfield rejects naive datetimes."""

@@ -142,6 +142,13 @@ Utility Functions
 .. autopydantic_model:: tatc.utils.SolarCycle
    :members:
 
+.. autopydantic_model:: tatc.utils.SolarActivityHistory
+   :members:
+
+.. autofunction:: tatc.utils.read_space_weather
+
+.. autofunction:: tatc.utils.compute_activity_index
+
 .. autofunction:: tatc.utils.get_solar_activity
 
 .. autofunction:: tatc.utils.get_years_between
