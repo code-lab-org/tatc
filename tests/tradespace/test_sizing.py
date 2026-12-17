@@ -18,7 +18,7 @@ from tatc.schemas import (
     Satellite,
     SpacecraftResources,
 )
-from tatc.sizing import PowerSystem, SpacecraftSizing, size_spacecraft
+from tatc.sizing import DebrisFlux, PowerSystem, SpacecraftSizing, size_spacecraft
 from tatc.tradespace import (
     Categorical,
     DeploymentSchedule,
@@ -222,6 +222,32 @@ class TestSizing(unittest.TestCase):
         self.assertAlmostEqual(
             mission.sizing["array area"], sized.power_system.array_area
         )
+
+    def test_collision_columns(self):
+        """
+        Tests that a plan sized with a flux of debris records the
+        probability of a collision of any satellite and the sum of their
+        emission potentials.
+        """
+        flux = DebrisFlux(
+            altitudes=[400e3, 600e3], inclinations=[0, 180], flux=[[1e-4]]
+        )
+        sizing = SIZING.model_copy(update={"debris_flux": flux})
+        mission, satellites = _plan(
+            _design(), MissionPlan(DeploymentSchedule(), sizing=sizing)
+        )
+        sized = [size_spacecraft(satellite, sizing) for satellite in satellites]
+        self.assertAlmostEqual(
+            mission.sizing["collision probability"],
+            1 - math.prod(1 - s.collision_probability for s in sized),
+        )
+        self.assertAlmostEqual(
+            mission.sizing["emission potential"],
+            sum(s.emission_potential for s in sized),
+        )
+        unsized, _ = _plan(_design(), MissionPlan(DeploymentSchedule(), sizing=SIZING))
+        self.assertTrue(math.isnan(unsized.sizing["collision probability"]))
+        self.assertTrue(math.isnan(unsized.sizing["emission potential"]))
 
     def test_schedule_design_life(self):
         """

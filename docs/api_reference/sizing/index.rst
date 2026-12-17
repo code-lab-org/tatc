@@ -8,7 +8,7 @@ against drag, and to dispose of it, and the propellant these take; and size
 spacecraft from their payloads by assumptions a study states, checking that
 their orbits last their lives and meet their disposal rules, with the
 power of electric thrusters and the solar arrays and batteries that give
-it. The drag
+it, and assessing their risk of collision with orbital debris. The drag
 of the thermosphere and the decay of orbits are utility functions (see
 :func:`tatc.utils.compute_atmospheric_density` and
 :func:`tatc.utils.compute_orbit_lifetime`).
@@ -21,7 +21,7 @@ Spacecraft
 .. autopydantic_model:: tatc.sizing.SpacecraftSizing
 
 .. autopydantic_model:: tatc.sizing.SizedSpacecraft
-   :members: feasible, power_margin
+   :members: feasible, emission_potential, power_margin
 
 .. autodata:: tatc.sizing.spacecraft.LIFETIME_HORIZON
 
@@ -71,3 +71,15 @@ Propellant
 .. autofunction:: tatc.sizing.compute_propellant_mass
 
 .. autofunction:: tatc.sizing.compute_budget_propellant_mass
+
+Collision Risk
+--------------
+
+.. autopydantic_model:: tatc.sizing.DebrisFlux
+   :members: get_flux, get_orbit_flux
+
+.. autofunction:: tatc.sizing.compute_collision_probability
+
+.. autofunction:: tatc.sizing.compute_fragment_count
+
+.. autodata:: tatc.sizing.collision.FRAGMENT_LENGTH
