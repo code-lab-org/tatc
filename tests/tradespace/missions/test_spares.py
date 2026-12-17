@@ -68,6 +68,7 @@ class TestEvaluateSpares(unittest.TestCase):
         lead = (90 + 66.7) / 365
         self.assertAlmostEqual(metrics.lead_time, lead)
         self.assertAlmostEqual(metrics.plane_stock, 20 / 2 + 4 - 2 * lead + 0.5)
+        self.assertEqual(metrics.drifting_stock, 0)
 
     def test_parking_case_study(self):
         # the study's optimum with parking orbits: 319.1 M$ a year (319.2 with
@@ -79,6 +80,20 @@ class TestEvaluateSpares(unittest.TestCase):
         self.assertGreater(metrics.total_fill_rate, 0.95)
         self.assertGreater(metrics.maneuvering, 0)
         self.assertEqual(metrics.metrics()["cost"], metrics.cost)
+        # the spares drifting to their planes, by Little's law
+        self.assertAlmostEqual(metrics.drifting_stock, 80 * metrics.lead_time)
+
+    def test_hold_drifting(self):
+        held = evaluate_spares(CHAIN, PARKING, configure(COSTS, hold_drifting=True))
+        metrics = evaluate_spares(CHAIN, PARKING, COSTS)
+        self.assertEqual(held.drifting_stock, metrics.drifting_stock)
+        self.assertAlmostEqual(
+            held.holding - metrics.holding, 0.5 * metrics.drifting_stock
+        )
+        in_plane = evaluate_spares(
+            CHAIN, IN_PLANE, configure(COSTS, hold_drifting=True)
+        )
+        self.assertEqual(in_plane.cost, evaluate_spares(CHAIN, IN_PLANE, COSTS).cost)
 
     def test_more_parking_spares_fill_more(self):
         fills = [
@@ -129,10 +144,24 @@ class TestSimulateSpares(unittest.TestCase):
                 self.assertAlmostEqual(
                     means[name] / getattr(expected, name), 1, delta=0.03, msg=name
                 )
+            self.assertAlmostEqual(
+                means.drifting_stock,
+                expected.drifting_stock,
+                delta=0.03 * expected.drifting_stock,
+            )
             for name in ["plane_fill_rate", "parking_fill_rate"]:
                 self.assertAlmostEqual(
                     means[name], getattr(expected, name), delta=0.005, msg=name
                 )
+
+    def test_hold_drifting(self):
+        held = simulate_spares(
+            CHAIN, PARKING, configure(COSTS, hold_drifting=True), runs=2, seed=3
+        )
+        runs = simulate_spares(CHAIN, PARKING, COSTS, runs=2, seed=3)
+        np.testing.assert_allclose(
+            held.holding - runs.holding, 0.5 * runs.drifting_stock
+        )
 
     def test_seed(self):
         first = simulate_spares(CHAIN, PARKING, COSTS, runs=2, seed=3)

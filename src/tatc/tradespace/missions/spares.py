@@ -180,7 +180,10 @@ class SparesCost:
     The costs of spares: of manufacturing each satellite, of holding each
     spare each year, of each launch (the cheapest of `launches`, such as a
     dedicated launch and a price per satellite), and of each kg of
-    propellant to transfer a spare from a parking orbit.
+    propellant to transfer a spare from a parking orbit. As in Jakob et al.
+    (2019), holding charges the spares of the planes and the parking orbits,
+    but not the spares that drift from the parking orbits to their planes
+    (`SparesMetrics.drifting_stock`), unless `hold_drifting`.
 
     Args:
         satellite (float): The cost of each satellite.
@@ -189,12 +192,15 @@ class SparesCost:
             each launch pays the cheapest (of its satellites, and their
             mass with the propellant of their transfers).
         maneuvering (float): The cost of each kg of propellant.
+        hold_drifting (bool): Whether holding also charges the spares that
+            drift from the parking orbits to their planes.
     """
 
     satellite: float
     holding: float
     launches: Sequence[LaunchCost] = field(default_factory=lambda: (LaunchCost(),))
     maneuvering: float = 0.0
+    hold_drifting: bool = False
 
     def __post_init__(self):
         object.__setattr__(self, "launches", tuple(self.launches))
@@ -230,6 +236,11 @@ class SparesMetrics:  # pylint: disable=too-many-instance-attributes
     """float: The mean spares of each plane."""
     parking_stock: float
     """float: The mean spares of each parking orbit (satellites)."""
+    drifting_stock: float
+    """float: The mean spares sent from the parking orbits that have not
+    arrived at their planes, as they drift to the planes and transfer to
+    them (in all, 0 without parking orbits), which the stocks of neither
+    the planes nor the parking orbits hold."""
     plane_fill_rate: float
     """float: The share of the failures of the planes that find a spare in
     their plane."""
@@ -247,7 +258,8 @@ class SparesMetrics:  # pylint: disable=too-many-instance-attributes
     manufacturing: float
     """float: The cost of the satellites manufactured each year."""
     holding: float
-    """float: The cost of holding the spares each year."""
+    """float: The cost of holding the spares each year (with those that
+    drift to their planes if `SparesCost.hold_drifting`)."""
     launch: float
     """float: The cost of the launches each year."""
     maneuvering: float
@@ -386,9 +398,10 @@ def evaluate_spares(
     spares, as in policies of high fill rates; for policies of many
     shortages its fill rates and stocks are poor, and kept at least 0. As in
     the study, the spares sent to a plane leave the stock of their parking
-    orbit when they are ordered, so that holding omits the spares in orbit
-    that drift to their planes (the failures of a year times the mean lead
-    time of the planes' orders, with parking orbits).
+    orbit when they are ordered; those that drift to their planes (the
+    failures of a year times the mean lead time of the planes' orders, by
+    Little's law, with parking orbits) are held only if
+    `SparesCost.hold_drifting`.
 
     Args:
         chain (SupplyChain): The constellation and its launches.
@@ -425,6 +438,7 @@ def evaluate_spares(
     else:
         parking_fill, parking_stock = 1.0, 0.0
     lead = float(weights @ times)
+    drifting = failures * lead if policy.parking_orbits else 0.0
     shortage = float(
         weights @ _get_shortage(policy.reorder, chain.plane_failures * times)
     )
@@ -436,13 +450,18 @@ def evaluate_spares(
     return SparesMetrics(
         plane_stock=plane_stock,
         parking_stock=parking_stock,
+        drifting_stock=drifting,
         plane_fill_rate=plane_fill,
         parking_fill_rate=parking_fill,
         total_fill_rate=plane_fill**chain.planes * parking_fill**policy.parking_orbits,
         lead_time=lead,
         manufacturing=costs.satellite * failures,
         holding=costs.holding
-        * (plane_stock * chain.planes + parking_stock * policy.parking_orbits),
+        * (
+            plane_stock * chain.planes
+            + parking_stock * policy.parking_orbits
+            + (drifting if costs.hold_drifting else 0.0)
+        ),
         launch=costs.price_launch(policy.launch_size, mass)
         * failures
         / policy.launch_size,
@@ -482,13 +501,14 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
             deque() for _ in range(count)
         ]
         self.parking_ordered = np.zeros(count, dtype=int)
+        self.drifting = 0  # orders of the planes sent from parking orbits
         self.parking_angles = 2 * math.pi * np.arange(count) / count + rng.uniform(
             0, 2 * math.pi
         )
         mass = chain.dry_mass + (self.transfers.propellant if count else 0.0)
         self.launch_price = costs.price_launch(policy.launch_size, mass)
         # the tallies (from the start)
-        self.plane_area = self.parking_area = 0.0
+        self.plane_area = self.parking_area = self.drifting_area = 0.0
         self.failures = self.filled = 0
         self.requests = self.parking_filled = 0
         self.lead_times: list[float] = []
@@ -505,6 +525,7 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
         if elapsed > 0:
             self.plane_area += self.on_hand.sum() * elapsed
             self.parking_area += self.units.sum() * self.policy.order * elapsed
+            self.drifting_area += self.drifting * self.policy.order * elapsed
         self.time = time
 
     @property
@@ -531,6 +552,7 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
     ) -> None:
         """Transfers an order of a plane from a parking orbit, after its drift."""
         self.units[parking] -= 1
+        self.drifting += 1
         if self.counting:
             self.transferred += self.policy.order
         if drift is None:
@@ -595,6 +617,8 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
         if self.counting:
             self.lead_times.append(self.time - ordered)
         self.ordered[plane] -= 1
+        if self.policy.parking_orbits:
+            self.drifting -= 1
         replaced = min(self.waiting[plane], self.policy.order)
         self.waiting[plane] -= replaced
         self.on_hand[plane] += self.policy.order - replaced
@@ -636,15 +660,19 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
             else 1.0
         )
         propellant = self.transfers.propellant if count else 0.0
+        held = self.plane_area + self.parking_area
+        if costs.hold_drifting:
+            held += self.drifting_area
         return SparesMetrics(
             plane_stock=self.plane_area / years / chain.planes,
             parking_stock=self.parking_area / years / count if count else 0.0,
+            drifting_stock=self.drifting_area / years,
             plane_fill_rate=plane_fill,
             parking_fill_rate=parking_fill,
             total_fill_rate=plane_fill**chain.planes * parking_fill**count,
             lead_time=float(np.mean(self.lead_times)) if self.lead_times else math.nan,
             manufacturing=costs.satellite * self.launches * policy.launch_size / years,
-            holding=costs.holding * (self.plane_area + self.parking_area) / years,
+            holding=costs.holding * held / years,
             launch=self.launch_price * self.launches / years,
             maneuvering=costs.maneuvering * propellant * self.transferred / years,
         )
@@ -676,15 +704,17 @@ def simulate_spares(
     over their inventory positions, with no orders outstanding.
 
     The metrics are those of each run after a warm-up: the mean spares on
-    hand, the share of failures with a spare in their plane, the share of
-    the orders of the planes whose first parking orbit to drift to them had
-    spares, the mean lead time of the orders of the planes that arrived, and
-    the costs of the satellites and launches ordered from the ground, the
-    spares held, and the propellant of the transfers. As in
-    `evaluate_spares`, the spares sent to a plane leave their parking
-    orbit's stock when they are ordered, so that the spares held omit those
-    that drift to their planes. The total fill rate is the study's bound
-    (see `SparesMetrics.total_fill_rate`), of the fill rates of the run.
+    hand and drifting to their planes (from when they leave their parking
+    orbit to their arrival), the share of failures with a spare in their
+    plane, the share of the orders of the planes whose first parking orbit
+    to drift to them had spares, the mean lead time of the orders of the
+    planes that arrived, and the costs of the satellites and launches
+    ordered from the ground, the spares held, and the propellant of the
+    transfers. As in `evaluate_spares`, the spares sent to a plane leave
+    their parking orbit's stock when they are ordered, and those that drift
+    to their planes are held only if `SparesCost.hold_drifting`. The total
+    fill rate is the study's bound (see `SparesMetrics.total_fill_rate`), of
+    the fill rates of the run.
 
     Args:
         chain (SupplyChain): The constellation and its launches.

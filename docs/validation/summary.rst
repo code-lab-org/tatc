@@ -505,8 +505,8 @@ Trade Studies
      - Both published costs reproduced (503.2 and 319.2 vs. 319.1 million USD a year; 319.15 with altitudes above the
        equatorial radius, the rest from the paper's 365-day year), a saving of 36.6%; the parking altitude (792.3 km)
        within 3 to 5 km of the highest that meets the required fill rate, where the optimum of the paper's other
-       variables lies; the model, as the paper's, does not hold the spares drifting to their planes (8.8 a year at
-       792.3 km, which would reduce the saving to 34.8%); analytic model within 0.4% of simulations on average (paper:
+       variables lies; the model, as the paper's, does not hold the spares drifting to their planes by default (8.8 a
+       year at 792.3 km, holding which reduces the saving to 34.8%); analytic model within 0.4% of simulations on average (paper:
        4.1%); cheaper policies than both published optima (484.2 in-plane, Q = 21 and s = 3; 309.0 with three parking
        orbits at 723 km, 310.3 simulated), found by genetic searches that end at 309.0 to 330.3 by seed; Fig. 6's peak
        saving at 0.01 failures a year and single parking orbit at 0.001 reproduced, savings within 6.4 points
