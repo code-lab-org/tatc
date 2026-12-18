@@ -13,6 +13,7 @@ from typing import Any, Literal, NamedTuple
 
 import geopandas as gpd
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from ...schemas import Satellite
@@ -20,6 +21,7 @@ from ..._core.time import check_time_window, to_time_from_offsets
 from .._frames import get_empty_crosslinks_frame
 from .._inputs import check_satellites
 from ..space_sampling import _collect_pair_observations
+from .broadband import _check_links
 
 
 def _get_orbit_normals(satellites: list[Satellite], time: datetime) -> np.ndarray:
@@ -44,6 +46,7 @@ def collect_crosslinks(
     end: datetime,
     *,
     links: Literal["all", "intra-plane", "inter-plane"] = "all",
+    pairs: npt.ArrayLike | None = None,
     min_grazing_altitude: float | None = 0,
     max_range: float | None = None,
     min_duration: timedelta = timedelta(seconds=60),
@@ -61,7 +64,15 @@ def collect_crosslinks(
     (`"intra-plane"`, as of the neighbors in a ring of a plane) or in
     different planes (`"inter-plane"`): two satellites share a plane if
     their orbit normals (the directions of their angular momentum in an
-    inertial frame) at `start` differ by at most `plane_tolerance`.
+    inertial frame) at `start` differ by at most `plane_tolerance`. They
+    may also be limited to given `pairs` of satellites, such as the links of
+    a Walker constellation's grid, each satellite to its neighbors in its
+    plane and in the next one (see `tatc.analysis.get_grid_links`)::
+
+        members = constellation.generate_members()
+        crosslinks = collect_crosslinks(
+            members, start, end, pairs=get_grid_links(constellation)
+        )
 
     Args:
         satellites (Satellite | list[Satellite]): The satellites, with
@@ -70,6 +81,9 @@ def collect_crosslinks(
         end (datetime.datetime): End of analysis period.
         links (str): The pairs of satellites linked: `"all"` (default),
             `"intra-plane"`, or `"inter-plane"`.
+        pairs (numpy.typing.ArrayLike | None): The pairs of satellites that
+            may link (indices of the satellites, each pair once in either
+            order, of shape (pairs, 2)), or `None` for every pair.
         min_grazing_altitude (float | None): The minimum altitude (meters)
             of a line of sight above the WGS 84 ellipsoid, or None to ignore
             Earth occlusion.
@@ -88,7 +102,8 @@ def collect_crosslinks(
 
     Raises:
         ValueError: if `links` is not one of the above, the tolerance is
-            negative, or satellites share a name.
+            negative, satellites share a name, or the pairs are not distinct
+            pairs of distinct satellites.
     """
     satellites = check_satellites(satellites)
     check_time_window(start, end)
@@ -102,7 +117,14 @@ def collect_crosslinks(
     if len(set(names)) < len(names):
         raise ValueError("the satellites must have distinct names")
     # each pair once (of the planes linked), from the satellite given first
-    pairs = list(itertools.combinations(range(len(satellites)), 2))
+    pairs = (
+        list(itertools.combinations(range(len(satellites)), 2))
+        if pairs is None
+        else sorted(
+            (int(u), int(v))
+            for u, v in np.sort(_check_links(pairs, len(satellites)), axis=1)
+        )
+    )
     if links != "all" and pairs:
         normals = _get_orbit_normals(satellites, start)
         same = np.array([normals[u] @ normals[v] for u, v in pairs]) >= np.cos(

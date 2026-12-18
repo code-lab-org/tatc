@@ -17,6 +17,7 @@ from tatc.analysis import (
     collect_downlinks,
     collect_observations,
     compute_latencies,
+    get_grid_links,
     grid_latencies,
     reduce_latencies,
     summarize_contacts,
@@ -912,7 +913,7 @@ class TestCrosslinkLatencies(unittest.TestCase):
         # ready at 19, and downlinks it at 30 (when its contact starts)
         self.assertEqual(
             self._latency(
-                crosslinks, processing_time=2, crosslink_time=3, buffer_time=1
+                crosslinks, onboard_processing=2, crosslink_time=3, buffer_time=1
             ),
             (30, "C", 2),
         )
@@ -954,7 +955,49 @@ class TestCrosslinkLatencies(unittest.TestCase):
             self._latency(crosslinks[crosslinks.satellite == "B"]), (100, "A", 0)
         )
 
-    def test_processing_time(self):
+    def test_options_of_satellites(self):
+        """
+        Test that each satellite's option downlinks the data that reaches it,
+        that a mapping need not name a satellite without downlinks (which only
+        forwards the data), and that it must name those with downlinks.
+        """
+        late = self._crosslinks([("A", "B", 0, 10), ("B", "C", 32, 35)])
+        for options, expected in [
+            ({"A": "end", "C": "immediate"}, 33),
+            ({"A": "immediate", "C": "end"}, 40),
+        ]:
+            self.assertEqual(
+                self._latency(late, options, crosslink_time=1), (expected, "C", 2)
+            )
+        with self.assertRaisesRegex(ValueError, "'C'"):
+            self._latency(late, {"A": "end"}, crosslink_time=1)
+
+    def test_shared_routes(self):
+        """
+        Test that observations of a satellite at the same time (such as of
+        several targets) share their route, and others take their own.
+        """
+        self.observations = gpd.GeoDataFrame(
+            [
+                self._observation("A", 0),
+                self._observation("A", 0),
+                self._observation("A", 20),
+            ],
+            crs="EPSG:4326",
+        )
+        latencies = compute_latencies(
+            self.observations,
+            self.downlinks,
+            "immediate",
+            crosslinks=self._crosslinks([("A", "B", 0, 10), ("B", "C", 15, 25)]),
+        )
+        self.assertListEqual(
+            list(latencies.latency.dt.total_seconds() / 60), [30, 30, 80]
+        )
+        self.assertListEqual(list(latencies.downlink_satellite), ["C", "C", "A"])
+        self.assertListEqual(list(latencies.hops), [2, 2, 0])
+
+    def test_onboard_processing(self):
         """
         Test that the processing time delays the downlink of data, without
         crosslinks, and that the latencies have no columns of routes.
@@ -963,7 +1006,7 @@ class TestCrosslinkLatencies(unittest.TestCase):
             self.observations,
             self.downlinks,
             "immediate",
-            processing_time=timedelta(minutes=105),
+            onboard_processing=timedelta(minutes=105),
         )
         self.assertEqual(latencies.latency.iloc[0], pd.Timedelta(minutes=105))
         self.assertNotIn("hops", latencies.columns)
@@ -1031,7 +1074,7 @@ class TestCrosslinkLatencies(unittest.TestCase):
             compute_latencies(
                 self.observations,
                 self.downlinks,
-                processing_time=timedelta(minutes=-1),
+                onboard_processing=timedelta(minutes=-1),
             )
         with self.assertRaises(ValueError):
             compute_latencies(
@@ -1050,14 +1093,15 @@ class TestCollectCrosslinks(unittest.TestCase):
     def setUpClass(cls):
         cls.start = datetime(2023, 1, 1, tzinfo=timezone.utc)
         cls.end = cls.start + timedelta(hours=2)
-        cls.satellites = WalkerConstellation(
+        cls.constellation = WalkerConstellation(
             name="W",
             orbit=CircularOrbit(altitude=700e3, inclination=98, epoch=cls.start),
             number_satellites=24,
             number_planes=3,
             relative_spacing=1,
             configuration=WalkerConfiguration.DELTA,
-        ).generate_members()
+        )
+        cls.satellites = cls.constellation.generate_members()
 
     def test_planes(self):
         """
@@ -1101,6 +1145,45 @@ class TestCollectCrosslinks(unittest.TestCase):
             ),
             0,
         )
+
+    def test_pairs(self):
+        """
+        Test that crosslinks are limited to given pairs (in either order), such
+        as those of a Walker constellation's grid, of which those within
+        planes are the ring of each plane's neighbors.
+        """
+        kwargs = {"min_grazing_altitude": 50e3}
+        grid = get_grid_links(self.constellation)
+        names = [satellite.name for satellite in self.satellites]
+        linked = collect_crosslinks(
+            self.satellites, self.start, self.end, pairs=grid[:, ::-1], **kwargs
+        )
+        found = {
+            tuple(sorted((names.index(u), names.index(v))))
+            for u, v in zip(linked.satellite, linked.crosslink_satellite)
+        }
+        self.assertTrue(found <= {tuple(pair) for pair in grid})
+        # (the rings of the planes, and links between them)
+        self.assertGreater(len(found), 24)
+        within = collect_crosslinks(
+            self.satellites,
+            self.start,
+            self.end,
+            links="intra-plane",
+            pairs=get_grid_links(self.constellation, cross_plane=False),
+            **kwargs,
+        )
+        ring = collect_crosslinks(
+            self.satellites, self.start, self.end, links="intra-plane", **kwargs
+        )
+        pd.testing.assert_frame_equal(within, ring)
+        self.assertEqual(
+            len(collect_crosslinks(self.satellites, self.start, self.end, pairs=[])),
+            0,
+        )
+        for pairs in ([[0, 0]], [[0, 24]], [[0, 1], [1, 0]]):
+            with self.assertRaises(ValueError):
+                collect_crosslinks(self.satellites, self.start, self.end, pairs=pairs)
 
     def test_invalid(self):
         """

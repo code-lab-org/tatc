@@ -575,7 +575,7 @@ Trade Studies
        arrays, or a lower minimum range-corrected gain, bracket the paper's results
        (:doc:`limb_and_space/ValidateReflectionsCYGNSS`)
    * - Latency through inter-satellite links and the cost of ground networks (`collect_crosslinks`,
-       `compute_latencies` with `crosslinks` and `processing_time`, `price_ground_services`)
+       `compute_latencies` with `crosslinks`, `onboard_processing`, and `processing`, `price_ground_services`)
      - Kling, Moser, Hiebl, and Ziegler (2023): Walker constellations at 600 and 700 km, 11 ground stations, six areas
        of interest, and every network's latency (PM2AOS) and OPEX (Figs. 7 to 13, Table 4)
      - Mean latencies of Fig. 7's networks 74.1, 53.0, and 20.7 vs. ~77, ~53, and 20 min (waiting for the next

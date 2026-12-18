@@ -30,9 +30,9 @@ from .communications.data_flow import (
     analyze_data_flow,
     find_data_flow_downlinks,
 )
+from .communications._during_contact import _check_option
 from .communications.latency_sampling import (
     DuringContact,
-    _check_option,
     _find_downlinks,
     _get_during_contact,
     collect_downlinks,
