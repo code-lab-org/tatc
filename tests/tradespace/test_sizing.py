@@ -17,6 +17,7 @@ from tatc.schemas import (
     KeplerianOrbit,
     Satellite,
     SpacecraftResources,
+    WalkerConstellation,
 )
 from tatc.sizing import DebrisFlux, PowerSystem, SpacecraftSizing, size_spacecraft
 from tatc.tradespace import (
@@ -226,8 +227,8 @@ class TestSizing(unittest.TestCase):
     def test_collision_columns(self):
         """
         Tests that a plan sized with a flux of debris records the
-        probability of a collision of any satellite and the sum of their
-        emission potentials.
+        probability of a collision of any satellite and its emission
+        potential, as that of the constellation of the satellites.
         """
         flux = DebrisFlux(
             altitudes=[400e3, 600e3], inclinations=[0, 180], flux=[[1e-4]]
@@ -243,7 +244,21 @@ class TestSizing(unittest.TestCase):
         )
         self.assertAlmostEqual(
             mission.sizing["emission potential"],
-            sum(s.emission_potential for s in sized),
+            mission.sizing["collision probability"] * sized[0].fragment_count,
+        )
+        walker = WalkerConstellation(
+            **satellites[0].model_dump(exclude={"type", "name"}),
+            name="walker",
+            number_satellites=4,
+            number_planes=2,
+        )
+        constellation = size_spacecraft(walker, sizing)
+        self.assertAlmostEqual(
+            mission.sizing["collision probability"],
+            constellation.collision_probability,
+        )
+        self.assertAlmostEqual(
+            mission.sizing["emission potential"], constellation.emission_potential
         )
         unsized, _ = _plan(_design(), MissionPlan(DeploymentSchedule(), sizing=SIZING))
         self.assertTrue(math.isnan(unsized.sizing["collision probability"]))

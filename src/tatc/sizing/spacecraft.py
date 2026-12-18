@@ -199,7 +199,8 @@ class SpacecraftSizing(BaseModel):
         description="The mean area (square meters) that the spacecraft exposes "
         + "to debris, or `None` for its drag area (or its drag over a drag "
         + "coefficient of 2.2, with a ballistic coefficient) and half the "
-        + "area of its solar arrays (the mean projection of a flat plate).",
+        + "area of its solar arrays (the mean projection of a flat plate); "
+        + "only with a flux of debris.",
     )
 
     @field_validator("activity")
@@ -225,6 +226,8 @@ class SpacecraftSizing(BaseModel):
             raise ValueError(
                 "a ballistic coefficient includes the drag coefficient; give one"
             )
+        if self.collision_area is not None and self.debris_flux is None:
+            raise ValueError("an area of collision needs a flux of debris")
         return self
 
 

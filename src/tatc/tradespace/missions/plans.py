@@ -105,8 +105,10 @@ satellites, the shortest lifetime (years) of their orbits without
 propulsion and smallest margin of their power, and the largest power
 (watts) of their electric thrusters and area (square meters) of their solar
 arrays, if sized, and, with a flux of debris, the probability of a collision
-of any of them over their lives and the sum of their emission potentials
-(see `tatc.sizing.SizedSpacecraft`)."""
+of any of them over their lives and their emission potential: that
+probability times the fragments of a collision, a mean of theirs weighted
+by their probabilities, as for a constellation (see
+`tatc.sizing.SizedSpacecraft`)."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -146,6 +148,18 @@ def _size_columns(sized: Sequence[SizedSpacecraft]) -> dict[str, float]:
     powers = [s.propulsion_power for s in sized if s.propulsion_power is not None]
     areas = [s.power_system.array_area for s in sized if s.power_system is not None]
     risks = [s for s in sized if s.collision_probability is not None]
+    probability = potential = math.nan
+    if risks:
+        # the fragments of the satellite that collides, by their probabilities
+        probability = 1 - math.prod(1 - s.collision_probability for s in risks)
+        weight = sum(s.collision_probability for s in risks)
+        potential = (
+            probability
+            * sum(s.collision_probability * s.fragment_count for s in risks)
+            / weight
+            if weight > 0
+            else 0.0
+        )
     return {
         "dry mass": max(s.resources.dry_mass for s in sized),
         "propellant mass": max(s.propellant_mass for s in sized),
@@ -155,14 +169,8 @@ def _size_columns(sized: Sequence[SizedSpacecraft]) -> dict[str, float]:
         "power margin": min(margins) if margins else math.nan,
         "propulsion power": max(powers) if powers else math.nan,
         "array area": max(areas) if areas else math.nan,
-        "collision probability": (
-            1 - math.prod(1 - s.collision_probability for s in risks)
-            if risks
-            else math.nan
-        ),
-        "emission potential": (
-            sum(s.emission_potential for s in risks) if risks else math.nan
-        ),
+        "collision probability": probability,
+        "emission potential": potential,
     }
 
 

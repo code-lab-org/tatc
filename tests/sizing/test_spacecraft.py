@@ -579,6 +579,13 @@ class TestCollisionRisk(unittest.TestCase):
             area.collision_probability, compute_collision_probability(2e-5, 3, 2)
         )
 
+    def test_area_without_flux(self):
+        """
+        Tests that an area of collision needs a flux of debris.
+        """
+        with self.assertRaisesRegex(ValueError, "flux of debris"):
+            SpacecraftSizing(payload_mass_fraction=0.25, collision_area=3.0)
+
     def test_ballistic_coefficient(self):
         """
         Tests that with a ballistic coefficient, the area is the drag over a
