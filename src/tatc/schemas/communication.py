@@ -615,9 +615,10 @@ class DataGeneration(BaseModel):
 
 class SpacecraftCommunications(BaseModel):
     """
-    The communications of a spacecraft: its transmitters, and how it
-    generates the data they send. Its storage is its resources' `storage`
-    (see `SpacecraftResources`), unlimited if not given.
+    The communications of a spacecraft: its transmitters, how it generates
+    the data they send, and when it downlinks the data it observes during a
+    contact. Its storage is its resources' `storage` (see
+    `SpacecraftResources`), unlimited if not given.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -627,6 +628,16 @@ class SpacecraftCommunications(BaseModel):
     )
     generation: DataGeneration = Field(
         DataGeneration(), description="How the spacecraft generates data."
+    )
+    during_contact: Literal["next", "end", "immediate"] = Field(
+        "end",
+        description="When the spacecraft downlinks the data it observes "
+        + "during a contact, in latencies by timing alone (see "
+        + "`tatc.analysis.compute_latencies` and "
+        + "`tatc.analysis.evaluate_architecture`): at the end of the contact, "
+        + "after the data recorded before it (`end`); at the start of its next "
+        + "contact, as a recorder played back once per contact (`next`); or "
+        + "as it observes it, streamed (`immediate`).",
     )
 
 

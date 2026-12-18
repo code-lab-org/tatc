@@ -26,6 +26,51 @@ configurations:
         source: An assumption of the elevation above which a station contacts a satellite, not a published mask of the station; give the angle of a study when building stations (build(min_elevation_angle=...))
     limitations:
       - TrollSat backs up McMurdo for the southern downlinks (as during McMurdo's maintenance), so building every station counts both, as when both are scheduled.
+      - Every contact with every station is more than the satellites use, so latencies computed with them (see `compute_latencies`) are too short (by 18% for NOAA-20 and NOAA-21 and 55% for Suomi NPP on 10 October 2026, in ValidateLatencyStagesJPSS); the configurations `jpss_playback` and `suomi_npp_playback` give the contacts they use.
+  jpss_playback:
+    grade: siting
+    description: The stations at which NOAA-20 and NOAA-21 play back their recorded data, in every contact, for their latency (see `compute_latencies`, with `during_contact="end"`).
+    members: [SvalSat, McMurdo]
+    min_elevation_angle: 5
+    provenance:
+      members:
+        kind: measured
+        source: "ValidateLatencyStagesJPSS: the creation of ATMS's raw data records (NOAA's open data), which start 1.8 to 2.0 minutes after the start of a contact with SvalSat or McMurdo in 55 of their 57 contacts on 10 October 2026, and after one contact with FCDAS, never with TrollSat"
+        platforms: [noaa-20, noaa-21]
+        period: "2026-10-10"
+      min_elevation_angle:
+        kind: measured
+        source: "ValidateLatencyStagesJPSS: NOAA's data visibility of NOAA-20 from SvalSat in its mission schedule (Mission-Schedule-AUX), whose periods start and end within 0.25 minutes of the contacts above 5 degrees on 10 October 2026"
+        platforms: [noaa-20]
+        period: "2026-10-10"
+    limitations:
+      - The stations are those of one day; FCDAS or TrollSat may replace one occasionally (as during McMurdo's maintenance).
+      - In some passes, the data observed during a contact is streamed with the playback (as with `during_contact="immediate"`) rather than downlinked at the contact's end.
+      - The latency is that of the raw data's arrival on the ground; processed products are created minutes later (about 4 minutes for ATMS's BUFR messages and 17 for NUCAPS soundings in ValidateLatencyStagesJPSS).
+  suomi_npp_playback:
+    grade: siting
+    description: The stations at which Suomi NPP played back its recorded data, in one contact per orbit, until it retired, for its latency (see `compute_latencies`, with `during_contact="next"`) and that of satellites that play back once per orbit; its contacts are those of `collect_contacts`.
+    members: [FCDAS, SvalSat]
+    min_elevation_angle: 5
+    turnaround: 3600
+    provenance:
+      members:
+        kind: measured
+        source: "ValidateLatencyStagesJPSS: the creation of ATMS's raw data records (NOAA's open data), which start about 1.8 minutes after the start of a contact with FCDAS (9 of 10 contacts) or SvalSat (6 of 14) once per orbit on 10 October 2026, never with McMurdo or TrollSat"
+        platforms: [suomi-npp]
+        period: "2026-10-10"
+      min_elevation_angle:
+        kind: measured
+        source: "ValidateLatencyStagesJPSS: NOAA's data visibility of NOAA-20 (in a similar orbit) from SvalSat in its mission schedule (Mission-Schedule-AUX), whose periods start and end within 0.25 minutes of the contacts above 5 degrees on 10 October 2026"
+        platforms: [noaa-20]
+        period: "2026-10-10"
+      turnaround:
+        kind: derived
+        source: "One contact per orbit (of about 101 minutes): the contacts with FCDAS and SvalSat in an orbit overlap or follow within about 20 minutes, so a turnaround of an hour schedules one of them per orbit (for the most minutes of contact, see `schedule_contacts`); in ValidateLatencyStagesJPSS, it chooses 13 of the 15 contacts Suomi NPP used on 10 October 2026"
+    limitations:
+      - Suomi NPP retired on 2 November 2026; its playbacks are those of one day of normal operations (10 October 2026), on other days of which it occasionally missed or delayed one.
+      - The contact scheduled in an orbit (for the most minutes of contact) is not always the one Suomi NPP used.
+      - The latency is that of the raw data's arrival on the ground; processed products are created minutes later (about 4 minutes for ATMS's BUFR messages in ValidateLatencyStagesJPSS).
   poes:
     grade: siting
     description: The Command and Data Acquisition Stations that receive the data of NOAA's Polar Operational Environmental Satellites (NOAA-15, NOAA-18, and NOAA-19).

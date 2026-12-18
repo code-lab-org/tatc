@@ -49,7 +49,7 @@ from .communications.data_flow import (
 )
 from .dop_sampling import DopMethod, compute_dop
 from .feature_sampling import collect_feature_observations
-from .field_sampling import sample_field, sample_profiles
+from .field_sampling import sample_climatology, sample_field, sample_profiles
 from .footprints import (
     collect_footprint_observations,
     collect_footprints,
@@ -81,6 +81,8 @@ from .limb_sampling import (
 )
 from .observation_quality import (
     compute_observation_quality,
+    estimate_correlation_time,
+    simulate_clear_sky,
     simulate_observation_errors,
 )
 from .orbit_track import OrbitCoordinate, OrbitOutput, collect_orbit_track
@@ -102,7 +104,12 @@ from .sounding_targets import collect_sounding_observations
 from .space_sampling import collect_space_observations
 from .communications.commanding import compute_command_times
 from .communications.contact_scheduling import schedule_contacts
-from .response import compute_event_responses, compute_response_statistics
+from .response import (
+    compute_event_responses,
+    compute_response_statistics,
+    estimate_onset_density,
+    select_captures,
+)
 from .tasking import TaskingPlan, collect_imaging_opportunities, schedule_tasks
 from .sufficiency import (
     compare_sampled_means,
@@ -189,6 +196,8 @@ __all__ = [
     "compute_command_times",
     "compute_event_responses",
     "compute_response_statistics",
+    "estimate_onset_density",
+    "select_captures",
     "collect_imaging_opportunities",
     "schedule_tasks",
     "TaskingPlan",
@@ -196,6 +205,7 @@ __all__ = [
     "compute_surface_track",
     "count_observations",
     "dissolve_footprints",
+    "estimate_correlation_time",
     "estimate_sampling_error",
     "evaluate_architecture",
     "find_coincident_ground_track",
@@ -207,9 +217,11 @@ __all__ = [
     "schedule_contacts",
     "collect_contact_gaps",
     "reduce_observations",
+    "sample_climatology",
     "sample_field",
     "sample_profiles",
     "sampling_error_variance",
+    "simulate_clear_sky",
     "simulate_observation_errors",
 ]
 

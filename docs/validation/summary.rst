@@ -40,6 +40,19 @@ Orbits and Propagation
      - SWOT, OCO-2, ICESat-2
      - SWOT's 20.86-day cycle within 3.1 s (:doc:`instruments/ValidateSwathSWOT`); OCO-2's 16 days (:doc:`instruments/ValidatePointingOCO2`);
        ICESat-2's 91 days not detected, but refined to within 25 s when declared (:doc:`instruments/ValidateLidarICESat2`)
+   * - Orbit decay and lifetimes (`compute_orbit_decay`, `compute_orbit_lifetime`, `SolarActivityHistory`,
+       `compute_activity_index`, `SolarCycle`)
+     - Element set histories of eight drag spheres (Starshine, ANDE, SpinSat), ROSAT, UARS, Tiangong-1, Phobos-Grunt,
+       and GOCE to their reentries;
+       NRLMSIS 2.1 at measured solar and geomagnetic indices, 1999 to 2024
+     - One index gives NRLMSIS's seasonal-mean density within 1.3% (200 km) to 7.4% (500 km) rms (Jacchia's
+       temperature: biased by up to -9.6%); with published masses and diameters, a drag coefficient of 2.2, and measured
+       activity, the spheres' lifetimes are predicted within 13% in the median (1.2% to 37%; fitted drag coefficients
+       2.18 ± 0.32, low in the deep minimum of 2007 to 2010), and those of four large satellites (21 days to 12.7 years,
+       Phobos-Grunt's eccentric) within 3.5% to 9.4% from ballistic coefficients fitted to the start of their records,
+       but Tiangong-1's within -28% as its coefficient doubled; median errors 5% to 23% from 7 days to a year before
+       reentry, and 7% to 30% fully predictive under a mean solar cycle, whose default maximum overstates cycles 23 and 24 (errors to
+       -75%, to -65% with the last cycle's strength, `SolarCycle.strength`) (:doc:`orbits/ValidateLifetimeDecay`)
    * - Drifting orbits
      - Terra, since its inclination adjustments ended
      - A single TLE reproduces the local time drift (39.5 vs. 37.3 minutes per year) within 0.3 minutes over three
@@ -317,6 +330,14 @@ Ground Systems and Navigation
      - NOAA-20 product granules
      - Mean latency 21 vs. 23 minutes, within 9 minutes per granule (95th percentile), the difference being processing
        time (:doc:`ground_systems/ValidateLatencyNOAA20`)
+   * - Latency definitions (`compute_latencies`, `schedule_contacts`)
+     - ATMS raw, calibrated, BUFR, and NUCAPS granules of Suomi NPP, NOAA-20, and NOAA-21
+     - Contact midpoint within 0.1 minutes of the mean ground receipt of NOAA-20 and NOAA-21 (4.6 minutes per granule,
+       95th percentile), better than the contact start; Suomi NPP needs `during_contact="next"` and one contact per
+       orbit; every contact of the catalog's JPSS stations makes latency 18 to 55% too short; processing to BUFR adds
+       about 4 minutes, its median (`processing`) within about a minute for NOAA-20 and NOAA-21; ASPEN's 1.5 h for
+       ATMS is four times the ground receipt of NOAA-20
+       (:doc:`ground_systems/ValidateLatencyStagesJPSS`)
    * - Dilution of precision (`compute_dop`)
      - GPS, Galileo, BeiDou, and GLONASS broadcast ephemerides at six IGS stations
      - Within 0.01% (median) of an independent computation for the same satellites, including a clock per system
@@ -499,6 +520,51 @@ Trade Studies
        are not identified for VHR-2 (0.93) or SAR-1 (1.37), which other inputs fit as well, and VHR-1's (3.64, 3.9
        times VHR-2's) fits its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
+   * - Visits of nanosatellite constellations (`collect_observations`, `swath_width_to_field_of_regard`,
+       `WalkerConstellation`)
+     - Cheng and Lucia (2025): Planet's Dove constellation and synthetic constellations of 160 satellites
+       (Figs. 5 to 8, digitized from the paper's vector paths)
+     - The 152 Doves imaging on 1 July 2024 give Fig. 5's visits a day within 6% from the equator to 69 deg, and
+       Fig. 6's median and 95th-percentile intervals between visits within 0.2 and 0.6 h (with Flock 1C, drifted 4 to
+       7 h in local time from the other Doves, the medians move by 3 to 5 h); toward the Doves' highest latitude,
+       TAT-C's visits follow the swath geometry within 2%, twice Fig. 5's at 81 deg; evenly spaced planes reproduce
+       Fig. 7's intervals within 0.13 h, and Fig. 8's visits a day by inclination, swath, and footprint within 7%
+       (:doc:`trade_studies/ValidateCaptureLatencyNanosatellites`)
+   * - Capture latency within a budget (`select_captures`, `compute_response_statistics` with `onset_density`)
+     - Cheng and Lucia (2025): the Geoduck scheduler and its baselines for fires (NASA FIRMS) and landslides (NASA's
+       Global Landslide Catalog) (Figs. 11 to 14 and 16)
+     - Latencies by number of planes within 0.2 h of Fig. 16's medians from two captures a day; Fig. 14's plateaus are
+       those of synthetic constellations of several planes, not of the Doves (7.2 vs. 4.0 h at the equator); with
+       smoothed seasonal densities, Geoduck reduces the median latency by 1.38 to 2.58 times against Random (Fig. 11:
+       1.43 to 2.53) and the tail by 1.66 to 3.40 times (1.78 to 3.08), with medians within 2.7 h of Fig. 11's;
+       the reductions fall to 1 by three captures a day (Fig. 12), and Geoduck needs 2.2 to 2.5 times fewer captures
+       than Random for median latencies of 8 to 30 h (Fig. 13: 1.8 to 2.2); Random's medians follow a Poisson process (16.6 h), 6 to 29% above
+       Fig. 11's; the exact statistics fall within the spread of the paper's 1000 sampled onsets (about ±6%)
+       (:doc:`trade_studies/ValidateCaptureLatencyNanosatellites`)
+   * - Passes of Sentinel-2 (`collect_observations`, `GeneralPerturbationsOrbit.from_tle` with `repeat_cycle`)
+     - McGrath et al. (2023): Sentinel-2A and 2B over four sites, 2018 to 2022 (Tables 2 to 4), and the archive's
+       Level 2A acquisitions (Microsoft Planetary Computer)
+     - Passes predicted from element sets of 2026 include all 2,126 acquisitions of the sites, of which the archive
+       holds 96 to 99% of the passes, with no drift over the five years; 146 and 73 passes a year match Table 3
+       (151 and 73) within 4%; the paper's analytical images a year (reproduced within 3%) overstate Madrid's passes
+       by 36%, as a site sees a fixed set of relative orbits
+       (:doc:`trade_studies/ValidateCloudFreeRevisitSentinel2`)
+   * - Chances of a clear site (`build_climatology`, `sample_climatology`, `sample_field`)
+     - McGrath et al. (2023): the archive's scene classification of each acquisition (1 km square), with MODIS
+       Terra and Aqua (monthly and daily) and ERA5 cloud fraction
+     - Climatologies' mean chances within 0.06 of the archive's clear shares (ERA5 within 0.01) at three sites and
+       0.09 low at Bobo-Dioulasso (Terra on the day as well); Terra's cloud fraction on the day lowers Brier scores
+       by 25 to 56% at every site, and ERA5 at the pass by 23 to 42% at three sites; tiles under X%
+       cloud within 4 points of Table 4 at Madrid and Bobo-Dioulasso, while ERA5's cell shares under X% are 10 to
+       40% low
+       (:doc:`trade_studies/ValidateCloudFreeRevisitSentinel2`)
+   * - Time to a clear image (`compute_response_statistics` with `probability_column`, `simulate_clear_sky`)
+     - McGrath et al. (2023): days needed for a 60 to 90% chance of a cloud-free image (Table 2) and mean days
+       between images under X% cloud (Tables 5 to 8)
+     - Exact days for a 90% chance with ERA5's climatology within 15% of the archive's (22.8, 19.5, 26.1, 24.1 vs.
+       19.9, 22.6, 30.1, 22.8 days), against Table 2's 15 to 60% short (17, 9, 17, 14); persistent weather (0.9 to
+       1.7 day correlation) adds up to 3.1 days; mean days between clear acquisitions within 4% at three sites
+       (:doc:`trade_studies/ValidateCloudFreeRevisitSentinel2`)
    * - Sampling of GNSS reflectometry constellations (`collect_reflections`, `ReflectometryReceiver`)
      - Winkelried, Ruf, and Gleason (2023): four designs of 24 receivers at 800 km with GPS, Galileo, and SBAS
        (Table 1)
@@ -631,13 +697,59 @@ numerical error in TAT-C:
 * **Navigation constellations.** Model the operational satellites (those with
   healthy broadcast ephemerides); public TLE groups include others, which make
   DOP 4 to 16% optimistic.
-* **Drag compensation.** Size the propellant and power of drag compensation at
-  high solar activity (`SpacecraftSizing(activity="high")`), the conservative
-  density of conceptual design, which is 2.7 times TAT-C's default moderate
-  density at 330 km. Below about 300 km, the electric thrusters of the
+* **Solar activity in lifetimes and drag.** The default `SolarCycle` is a
+  mean cycle, not a forecast: its strength of 1 exceeds every cycle since
+  1964 (whose largest 81-day mean indices were 0.57 to 0.89), and its cosine
+  falls later than real cycles (0.83 in December 2026, when the measured
+  index was 0.33). Its lifetimes err short, which is safe for propellant and
+  for outlasting a life but not for disposal: for a mission from 2027, its
+  altitude window without propulsion lies 40 to 90 km above that of sampled
+  forecasts. State today's activity and the expected next minimum as a
+  `SolarActivityHistory` followed by a `SolarCycle`, sample the next cycle's
+  timing, length, and strength (`SolarCycle.strength`), and the drag
+  coefficient (2.2 ± 0.3 for spheres, more for a spacecraft in design), and
+  check each requirement at its own end: the shortest lifetimes for an orbit
+  that must outlast its life, the longest for the disposal rule, and the
+  most drag for propellant (:doc:`../examples/sizing/PlanForSolarActivity`).
+  Under measured activity, lifetimes are within about 15% in the median, and
+  up to about 40%, as for operations.
+* **Drag compensation.** Size the power of drag compensation at high solar
+  activity (`SpacecraftSizing(activity="high")`), the conservative density
+  of conceptual design, which is 2.7 times TAT-C's default moderate density
+  at 330 km; held over a life, it overstates the propellant by 1.7 times
+  even for a life that spans a solar maximum, and by 7 times for one in a
+  declining phase (:doc:`../examples/sizing/PlanForSolarActivity`). Below about 300 km, the electric thrusters of the
   published optical design use more power than its 400 W payload, so size
   their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
   arrays' drag) rather than a power fraction of the payload's alone.
+* **Priors of capture schedules.** An optimal schedule trusts its density of
+  onsets: with the prior year's daily events as Geoduck's prior
+  (`select_captures` with `onset_density`), places of tens to hundreds of
+  events a year wait 43 to 157 h at the median (9 to 12 h with a smoothed
+  density), as days without events in the prior year get no captures. Smooth
+  a prior of past events (`estimate_onset_density`, a kernel density of their
+  days of the year) or mix it with a uniform density (its
+  `uniform_fraction`) before scheduling with it.
+* **Retired satellites of a fleet.** A catalog's group of a fleet includes
+  satellites no longer operating, whose orbits may have drifted from the
+  others': Planet's Flock 1C, 4 to 7 h from the other Doves in local time,
+  fills the gap between the modes of their intervals between visits and moves
+  their medians by 3 to 5 h. Model the operating satellites.
+* **Clouds at a point and over an area.** A mean cloud fraction is the chance
+  that a point (such as a site's 1 km square) is cloudy: sample a
+  climatology's mean (`sample_climatology`) at the month and local time of
+  each pass. The chance that an area (such as a 110 km tile) is nearly clear
+  is far smaller; the share of times a reanalysis's cell is nearly clear
+  (`at_most` of `build_climatology`) underestimates it by 10 to 40%.
+* **Time to a clear image.** Take the quantiles of the waits with each pass's
+  chance (`compute_response_statistics` with `probability_column`) rather than
+  ln(1 - p) / ln f images at an analytical rate, which with an annual
+  cloud fraction and a longitude-averaged count of images needed 15 to 60%
+  fewer days than Sentinel-2's archive. Add persistent weather
+  (`simulate_clear_sky`, correlation times of 1 to 2 days from
+  `estimate_correlation_time` of a reanalysis) where clear images in a row
+  matter: the longest waits grow by up to 12%. A single year of
+  archive varies by tens of percent about the five-year value.
 * **Reflectometry antennas.** The number of reflections a receiver tracks,
   and so its temporal coverage, depends on its antennas' field of view and
   its least range-corrected gain more than on its orbit: beams narrowed for

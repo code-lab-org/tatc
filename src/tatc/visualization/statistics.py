@@ -21,6 +21,7 @@ import pandas as pd
 import shapely
 
 from .._core.results import get_observation_times
+from .._core.time import get_local_solar_hours
 from ._common import (
     COLORS,
     _add_legend,
@@ -391,10 +392,7 @@ def _local_hours(observations: pd.DataFrame, time_column: str | None) -> np.ndar
     """
     times = get_observation_times(observations, time_column)
     longitudes, _ = _positions(observations)
-    hours = (times.dt.hour + times.dt.minute / 60 + times.dt.second / 3600).to_numpy(
-        dtype=float
-    )
-    return np.mod(hours + longitudes / 15, 24)
+    return get_local_solar_hours(times, longitudes)
 
 
 def plot_local_times(

@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 from .._core.results import get_observation_times
+from .._core.time import get_local_solar_hours
 from .coverage_metrics import _get_naive_utc, _get_targets, _group_overlapping
 from .field_sampling import (
     _field_times,
@@ -573,11 +574,8 @@ def compute_local_time_coverage(
     samples = _get_samples(
         observations, time_column, merge_overlapping, sample_interval=sample_interval
     )
-    times = pd.to_datetime(samples["time"], utc=True)
-    hours = (
-        times.dt.hour + times.dt.minute / 60 + times.dt.second / 3600
-    ).to_numpy() + samples["longitude"].to_numpy() / 15
-    index = np.floor((hours % 24) / (24 / bins)).astype(int) % bins
+    hours = get_local_solar_hours(samples["time"], samples["longitude"])
+    index = np.floor(hours / (24 / bins)).astype(int) % bins
     counts = (
         pd.crosstab(samples["target_hash"].to_numpy(), index)
         .reindex(columns=range(bins), fill_value=0)
