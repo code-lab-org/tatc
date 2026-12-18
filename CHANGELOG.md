@@ -59,6 +59,7 @@ Fixed:
  - `compute_event_responses` rejects an unknown `during_contact` option, which it took as `"immediate"`.
  - `utils.compute_specular_point` finds the sun glint point at low Sun elevations, near grazing incidence, where its steps overshot the point and it returned `NaN`; it is now the reflection point of the Sun (`compute_reflection_point`).
  - `utils.compute_drag_delta_v` and `utils.compute_drag_acceleration` reject durations that are not finite, which under a solar cycle looped without end.
+ - `grid_observations` and `grid_latencies` grid the points on the edges and corners between cells (and on the antimeridian) in one of the cells (the first that contains each), rather than in none.
 
 ## 3.10.0
 

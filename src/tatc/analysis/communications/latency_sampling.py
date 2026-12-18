@@ -692,9 +692,10 @@ def grid_latencies(
     """
     Grid reduced latencies to cells: for every cell, sums the number of
     samples across every point it contains, and combines those points'
-    latency into a single sample-weighted arithmetic mean per cell. Every
-    cell is gridded: a cell that contains no observed point has no samples
-    (zero) and an undefined (NaT) latency.
+    latency into a single sample-weighted arithmetic mean per cell. A point
+    on the boundary of several cells (on an edge or a corner between them)
+    is in one of them. Every cell is gridded: a cell that contains no
+    observed point has no samples (zero) and an undefined (NaT) latency.
 
     Args:
         reduced_latencies (geopandas.GeoDataFrame): The reduced latencies.

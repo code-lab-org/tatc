@@ -29,7 +29,7 @@ import shapely
 
 from .. import constants
 from .._core.results import get_observation_times
-from ..utils._polygons import project_equal_area
+from ..utils._polygons import find_cells, project_equal_area
 from .field_sampling import _field_times, _get_dimension, _get_grid, _get_points
 
 
@@ -45,38 +45,6 @@ def _get_cell_areas(cells: gpd.GeoDataFrame) -> np.ndarray:
         shapely.area(project_equal_area(cells.geometry.to_numpy()))
         * constants.EARTH_MEAN_RADIUS**2
     )
-
-
-def _find_cells(
-    cells: gpd.GeoDataFrame, longitude: np.ndarray, latitude: np.ndarray
-) -> np.ndarray:
-    """
-    Finds the cell (by position) that contains each place (on its boundary,
-    the first that does), or `-1` for none.
-    """
-    longitude = (np.asarray(longitude, dtype=float) + 180) % 360 - 180
-    index = np.full(len(longitude), -1, dtype=np.intp)
-    known = np.flatnonzero(np.isfinite(longitude) & np.isfinite(latitude))
-    if len(known) == 0 or len(cells) == 0:
-        return index
-    tree = shapely.STRtree(cells.geometry.to_numpy())
-
-    def assign(rows: np.ndarray, places_longitude: np.ndarray) -> None:
-        places, found = tree.query(
-            shapely.points(places_longitude, latitude[rows]), predicate="intersects"
-        )
-        # the first cell of each place
-        order = np.lexsort((found, places))
-        places, first = np.unique(places[order], return_index=True)
-        index[rows[places]] = found[order][first]
-
-    assign(known, longitude[known])
-    # places on the antimeridian, of cells that end at 180 degrees
-    west = known[index[known] < 0]
-    west = west[longitude[west] == -180]
-    if len(west):
-        assign(west, np.full(len(west), 180.0))
-    return index
 
 
 def _get_true_means(
@@ -101,7 +69,7 @@ def _get_true_means(
     values = np.ravel(mean.transpose(*grid.dims).to_numpy()).astype(float)
     areas = grid.cell_areas(field)
     cell_latitude, cell_longitude = grid.cells()
-    index = _find_cells(cells, cell_longitude, cell_latitude)
+    index = find_cells(cells.geometry.to_numpy(), cell_longitude, cell_latitude)
     valid = (index >= 0) & np.isfinite(values) & np.isfinite(areas)
     total = np.bincount(
         index[valid], weights=values[valid] * areas[valid], minlength=len(cells)
@@ -185,7 +153,7 @@ def compare_binned_means(
         ((times >= first) & (times < last)).to_numpy() & np.isfinite(values)
     )
     longitude, latitude = _get_points(sampled.geometry.iloc[keep])
-    index = _find_cells(cells, longitude, latitude)
+    index = find_cells(cells.geometry.to_numpy(), longitude, latitude)
     inside = index >= 0
     counts = np.bincount(index[inside], minlength=len(cells))
     total = np.bincount(
