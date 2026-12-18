@@ -43,16 +43,19 @@ from .._core.time import (
 )
 from .communications.commanding import compute_command_times
 from .point_sampling import collect_observations
-from ._tasking_inputs import _check_opportunities, _get_dwells
-from ._pointing import (
-    NADIR,
-    NADIR_VIEW,
-    _get_angle,
-    _get_direction,
-    _get_slew_angle,
-    _Pointing,
-    _View,
+from ._frames import (
+    DURATION,
+    FLOAT,
+    OBJECT,
+    PLATFORM_ANGLES,
+    STRING,
+    TARGET,
+    TIME,
+    build_empty_frame,
+    get_empty_observation_frame,
 )
+from ._tasking_inputs import _check_opportunities, _get_dwells
+from ._pointing import NADIR_VIEW, _get_slew_angle, _Pointing, _View
 
 _ENVELOPE_FIELDS = (
     "field_of_regard",
@@ -68,16 +71,30 @@ _ENVELOPE_FIELDS = (
 a target: its field of regard (the cone about nadir within which the body may
 point it) and the conditions of its observations."""
 
-OPPORTUNITY_COLUMNS = (
-    "request",
-    "target_hash",
-    "geometry",
-    "satellite",
-    "start",
-    "end",
-)
+_OPPORTUNITY_TYPES = {
+    "request": OBJECT,
+    **TARGET,
+    "satellite": STRING,
+    "start": TIME,
+    "end": TIME,
+}
+"""The type of each column of imaging opportunities."""
+
+OPPORTUNITY_COLUMNS = tuple(_OPPORTUNITY_TYPES)
 """tuple[str, ...]: The columns of imaging opportunities (see
 `collect_imaging_opportunities`)."""
+
+_IMAGE_TYPES = {
+    **PLATFORM_ANGLES,
+    "request": OBJECT,
+    "roll": FLOAT,
+    "pitch": FLOAT,
+    "off_nadir": FLOAT,
+    "slew_angle": FLOAT,
+    "slew_time": DURATION,
+}
+"""The type of each column of the images of a tasking plan after those of
+observations (see `TaskingPlan.observations`)."""
 
 
 def _get_members(satellites) -> list[Satellite]:
@@ -235,18 +252,7 @@ def collect_imaging_opportunities(
             matched["start"] = np.maximum(matched["start"].array, commanded.array)
         frames.append(matched[matched["start"] < matched["end"]])
     if not frames:
-        return gpd.GeoDataFrame(
-            {
-                column: (
-                    pd.Series(dtype="datetime64[ns, UTC]")
-                    if column in ("start", "end")
-                    else pd.Series(dtype=object)
-                )
-                for column in OPPORTUNITY_COLUMNS
-                if column != "geometry"
-            },
-            geometry=gpd.GeoSeries([], crs="EPSG:4326"),
-        )[list(OPPORTUNITY_COLUMNS)]
+        return build_empty_frame(_OPPORTUNITY_TYPES)
     found = pd.concat(frames, ignore_index=True)
     found["geometry"] = requests.geometry.loc[found["request"]].to_numpy()
     found = found.sort_values(["start", "satellite"], kind="stable").reset_index(
@@ -353,12 +359,15 @@ def _get_order(
     requests: gpd.GeoDataFrame,
     order: str | Sequence = "priority",
     opportunities: pd.DataFrame | None = None,
+    bounds: tuple[pd.Series, pd.Series] | None = None,
 ) -> list:
     """
     Gets the labels of requests in the order in which to schedule them (see
     `schedule_tasks`): by priority (highest first, 1 if missing), by profit
     (highest first, 1 if missing), or by flexibility (fewest opportunities
-    first, then least time of opportunity, then by priority), then by expiry
+    first, then least time of opportunity, then by priority, of the
+    opportunities within the bounds of their requests, the times from and by
+    which each may be imaged, if given), then by expiry
     (earliest first, then those that do not expire), then by onset (earliest
     first, from those without one, which may be imaged from the start of the
     period); or the order of a sequence of all their labels.
@@ -377,8 +386,14 @@ def _get_order(
     count = np.zeros(len(requests))
     span = np.zeros(len(requests))
     if order == "flexibility" and opportunities is not None and len(opportunities):
-        seconds = (opportunities["end"] - opportunities["start"]).dt.total_seconds()
-        grouped = seconds.groupby(opportunities["request"].to_numpy())
+        labels = opportunities["request"].to_numpy()
+        opens, closes = opportunities["start"].array, opportunities["end"].array
+        if bounds is not None:
+            opens = np.maximum(opens, bounds[0].loc[labels].array)
+            closes = np.minimum(closes, bounds[1].loc[labels].array)
+        seconds = pd.Series((closes - opens) / pd.Timedelta(seconds=1))
+        open_ = seconds.to_numpy() > 0
+        grouped = seconds[open_].groupby(labels[open_])
         count = grouped.size().reindex(requests.index, fill_value=0).to_numpy()
         span = grouped.sum().reindex(requests.index, fill_value=0).to_numpy()
     keys = pd.DataFrame(
@@ -514,8 +529,7 @@ def _fit_between(
         if finish > closes:
             return None
         if reach is not None and any(
-            np.degrees(np.arccos(np.clip(pointing.view(t).direction[2], -1, 1)))
-            > reach + _ANGLE_TOLERANCE
+            pointing.view(t).off_nadir > reach + _ANGLE_TOLERANCE
             for t in (time, finish)
         ):
             return None
@@ -747,7 +761,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
 
     by_request = opportunities.groupby("request", sort=False).groups
     scheduled = []
-    for request in _get_order(requests, order, opportunities):
+    for request in _get_order(requests, order, opportunities, (first, last)):
         # the earliest time at which the request's image fits any satellite's
         # timeline, of its opportunities (in order of start, none of which
         # can image it before it starts)
@@ -824,7 +838,7 @@ def _get_observations(
         for image in timeline:
             opportunity = opportunities.loc[image.opportunity]
             epoch = (image.start + (image.end - image.start) / 2).floor("us")
-            roll, pitch = pointings[image.opportunity].at(epoch)
+            view = pointings[image.opportunity].view(epoch)
             angle = _get_slew_angle(measure, origin, image.first)
             target = opportunity["geometry"]
             track = satellite.get_track(to_time(epoch.to_pydatetime()))
@@ -842,53 +856,20 @@ def _get_observations(
                     "platform_alt": float(altitude.degrees),
                     "platform_az": float(azimuth.degrees),
                     "request": image.request,
-                    "roll": roll,
-                    "pitch": pitch,
-                    "off_nadir": _get_angle(NADIR, _get_direction(roll, pitch)),
+                    "roll": float(view.angles[0]),
+                    "pitch": float(view.angles[1]),
+                    "off_nadir": view.off_nadir,
                     "slew_angle": angle,
                     "slew_time": pd.Timedelta(seconds=measure.get_slew_time(angle)),
                 }
             )
             origin = image.last
-    columns = [
-        "target_hash",
-        "geometry",
-        "satellite",
-        "instrument",
-        "start",
-        "epoch",
-        "end",
-        "platform_alt",
-        "platform_az",
-        "request",
-        "roll",
-        "pitch",
-        "off_nadir",
-        "slew_angle",
-        "slew_time",
-    ]
+    empty = get_empty_observation_frame(extra=_IMAGE_TYPES)
     if not rows:
-        frame = pd.DataFrame(
-            {
-                column: pd.Series(
-                    [],
-                    dtype=(
-                        object
-                        if column
-                        in ("target_hash", "satellite", "instrument", "request")
-                        else float
-                    ),
-                )
-                for column in columns
-            }
-        )
-        for column in ("start", "epoch", "end"):
-            frame[column] = pd.Series(dtype="datetime64[ns, UTC]")
-        frame["slew_time"] = pd.Series(dtype="timedelta64[ns]")
-        frame["geometry"] = gpd.GeoSeries([])
-    else:
-        frame = pd.DataFrame(rows, columns=columns)
-        frame = frame.sort_values(["start", "satellite"], kind="stable")
+        return empty
+    frame = pd.DataFrame(rows, columns=list(empty.columns)).sort_values(
+        ["start", "satellite"], kind="stable"
+    )
     return gpd.GeoDataFrame(
         frame.reset_index(drop=True), geometry="geometry", crs="EPSG:4326"
     )
@@ -932,10 +913,12 @@ TASKING_METRICS = ("images", "profit", "completion", "balance", "timeliness")
 
 
 def compute_tasking_metrics(
-    plan: TaskingPlan,
+    plan: TaskingPlan | gpd.GeoDataFrame,
     requests: gpd.GeoDataFrame,
     start: datetime,
     end: datetime,
+    *,
+    satellites: Sequence[str] | None = None,
 ) -> pd.Series:
     """
     Computes metrics of a schedule of images of requests (see
@@ -943,33 +926,60 @@ def compute_tasking_metrics(
     (such as EOS-Bench, Yin et al., 2026, arXiv:2604.25782): the number of
     `images`; the total `profit` of the requests imaged (by default, 1 each);
     the `completion` rate, the share of requests imaged; the `balance` of
-    images among satellites, one less the coefficient of variation of the
-    number of images by satellite (of those with images; 1 if even; `NaN`
-    without images); and the `timeliness`, the mean time of the images of
-    requests from the start of the period, as a share of the period, with 1
-    for each request without an image (lower is earlier).
+    images among the satellites, one less the coefficient of variation of the
+    number of images by satellite, counting those without images (1 if even;
+    `NaN` without images); and the `timeliness`, the mean time of the images
+    of requests from the start of the period, as a share of the period, with
+    1 for each request without an image (lower is earlier).
 
     Args:
-        plan (TaskingPlan): The schedule.
+        plan (TaskingPlan | geopandas.GeoDataFrame): The schedule, or its
+            images (with the `request`, `satellite`, and `start` of each,
+            such as of a schedule from another tool).
         requests (geopandas.GeoDataFrame): The requests it schedules,
             optionally with their `profit`.
         start (datetime.datetime): The start of the period.
         end (datetime.datetime): The end of the period.
+        satellites (Sequence[str] | None): The names of the satellites among
+            which to balance the images, or `None` for those of the plan that
+            image targets (those with an instrument that is not a sounder).
+            Images alone need them.
 
     Returns:
         pandas.Series: the metrics (see `TASKING_METRICS`)
 
     Raises:
-        ValueError: If the times of the period are not timezone-aware, or the
-            schedule images requests that are not among the requests.
+        ValueError: If the times of the period are not timezone-aware, the
+            schedule images requests that are not among the requests or by
+            satellites not among the satellites, or images are given without
+            their satellites.
     """
     check_time_window(start, end)
-    images = plan.observations
+    if isinstance(plan, TaskingPlan):
+        images = plan.observations
+        if satellites is None:
+            satellites = [
+                satellite.name
+                for satellite in plan.members
+                if _get_imager_index(satellite, None) is not None
+            ]
+    else:
+        images = plan
+        if satellites is None:
+            raise ValueError(
+                "give the satellites of a schedule's images, to balance them"
+            )
     imaged = images["request"].to_numpy()
     if not np.isin(imaged, requests.index).all():
         raise ValueError("the schedule images requests that are not among the requests")
+    satellites = list(dict.fromkeys(satellites))
+    unknown = set(images["satellite"]) - set(satellites)
+    if unknown:
+        raise ValueError(
+            f"images by satellites not among the satellites: {sorted(unknown)[:5]}"
+        )
     profits = pd.Series(_get_values(requests, "profit"), index=requests.index)
-    counts = images.groupby("satellite").size()
+    counts = images.groupby("satellite").size().reindex(satellites, fill_value=0)
     horizon = (pd.Timestamp(end) - pd.Timestamp(start)).total_seconds()
     delays = (images["start"] - pd.Timestamp(start)).dt.total_seconds() / horizon
     missed = len(requests) - len(images)
@@ -979,7 +989,7 @@ def compute_tasking_metrics(
             "profit": float(profits.loc[imaged].sum()),
             "completion": len(images) / len(requests) if len(requests) else np.nan,
             "balance": (
-                1 - counts.std(ddof=0) / counts.mean() if len(counts) else np.nan
+                1 - counts.std(ddof=0) / counts.mean() if len(images) else np.nan
             ),
             "timeliness": (
                 (float(delays.clip(lower=0).sum()) + missed) / len(requests)

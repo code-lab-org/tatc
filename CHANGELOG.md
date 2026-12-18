@@ -43,7 +43,7 @@ Added:
  - Task orders in `schedule_tasks`: `order` inserts requests by priority (the default), by profit (a `profit` column), by flexibility (fewest opportunities first), or in a given sequence of labels (`tasking.ORDERS`).
  - Durations and per-orbit limits in `schedule_tasks`: `dwell` (or a `dwell` column of the requests) sets each request's imaging time, and `max_images_per_orbit` limits the images of each satellite in each orbit (an image whose earliest time falls in a full orbit is tried from the start of the next).
  - Given opportunities in `schedule_tasks`: `opportunities` schedules a table of opportunities collected elsewhere, optionally with sampled `roll`, `pitch`, and `yaw` angles of each, in place of collecting them; requests are imaged within them only from their onsets to their expiry times, within the period.
- - `compute_tasking_metrics`: the images, profit, completion, balance, and timeliness of a tasking plan (`tasking.TASKING_METRICS`).
+ - `compute_tasking_metrics`: the images, profit, completion, balance (among all the satellites, counting those without images), and timeliness of a tasking plan, or of the images of a schedule from another tool (`tasking.TASKING_METRICS`).
 
 Changed:
  - The `during_contact` of `evaluate_architecture` (and `Architecture.evaluate`) and `tradespace.Observations` defaults to `None`, each satellite's own (`"end"` without communications, as before).

@@ -55,6 +55,11 @@ class _View:
     direction: npt.NDArray
     angles: npt.NDArray
 
+    @property
+    def off_nadir(self) -> float:
+        """float: The angle (degrees) of the view's center from nadir."""
+        return _get_angle(NADIR, self.direction)
+
 
 NADIR_VIEW = _View(NADIR, np.zeros(3))
 """The view at nadir, without roll, pitch, or yaw."""
@@ -141,12 +146,6 @@ class _Pointing:
             float(np.interp(second, self.seconds, self.roll)),
             float(np.interp(second, self.seconds, self.pitch)),
         )
-
-    def direction(self, time: pd.Timestamp) -> npt.NDArray:
-        """
-        Gets the direction of the view's center in the nadir frame at a time.
-        """
-        return _get_direction(*self.at(time))
 
     def view(self, time: pd.Timestamp) -> _View:
         """

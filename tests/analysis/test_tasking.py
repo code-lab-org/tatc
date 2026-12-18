@@ -15,19 +15,13 @@ from shapely.geometry import Point
 from skyfield.api import wgs84
 
 from tatc.analysis import (
+    TaskingPlan,
     collect_imaging_opportunities,
     compute_tasking_metrics,
     schedule_tasks,
 )
-from tatc.analysis.tasking import (
-    _fit,
-    _get_direction,
-    _get_order,
-    _get_slew_angle,
-    _Image,
-    _Pointing,
-    _View,
-)
+from tatc.analysis._pointing import _get_direction, _get_slew_angle, _Pointing, _View
+from tatc.analysis.tasking import _fit, _get_order, _Image
 from tatc.constants import timescale
 from tatc.schemas import (
     Agility,
@@ -577,6 +571,25 @@ class TestSchedulingOptions(unittest.TestCase):
             ),
             [1, 2, 0],
         )
+        # opportunities count only within their requests' bounds
+        pair = _requests(count=3)
+        single = pd.DataFrame(
+            {
+                "request": [0, 1, 2],
+                "start": pd.to_datetime([START] * 3, utc=True),
+                "end": pd.to_datetime(
+                    [START + timedelta(minutes=m) for m in (10, 5, 1)], utc=True
+                ),
+            }
+        )
+        self.assertEqual(_get_order(pair, "flexibility", single), [2, 1, 0])
+        first = pd.Series(pd.Timestamp(START), index=pair.index)
+        last = first + pd.to_timedelta([2, 60, 60], unit="min")
+        # request 2 may only be imaged after its opportunity closes
+        first[2] = first[2] + timedelta(minutes=30)
+        self.assertEqual(
+            _get_order(pair, "flexibility", single, (first, last)), [0, 1, 2]
+        )
         self.assertEqual(_get_order(requests, [2, 0, 1]), [2, 0, 1])
         with self.assertRaisesRegex(ValueError, "once"):
             _get_order(requests, [2, 0])
@@ -970,22 +983,32 @@ class TestTaskingMetrics(unittest.TestCase):
             },
             geometry=requests.geometry.iloc[[0, 1, 3]].to_numpy(),
         )
-        plan = SimpleNamespace(observations=images)
-        metrics = compute_tasking_metrics(plan, requests, START, END)
+        metrics = compute_tasking_metrics(
+            images, requests, START, END, satellites=["a", "b"]
+        )
         self.assertEqual(metrics["images"], 3)
         self.assertEqual(metrics["profit"], 4)
         self.assertEqual(metrics["completion"], 0.75)
         # counts 2 and 1: mean 1.5, standard deviation 0.5
         self.assertAlmostEqual(metrics["balance"], 1 - 0.5 / 1.5)
         self.assertAlmostEqual(metrics["timeliness"], (0.25 + 0.5 + 0.75 + 1) / 4)
+        # a satellite without images counts: 2, 1, and 0
+        idle = compute_tasking_metrics(
+            images, requests, START, END, satellites=["a", "b", "c"]
+        )
+        self.assertAlmostEqual(idle["balance"], 1 - np.sqrt(2 / 3))
         empty = compute_tasking_metrics(
-            SimpleNamespace(observations=images[:0]), requests, START, END
+            images[:0], requests, START, END, satellites=["a", "b"]
         )
         self.assertEqual(empty["completion"], 0)
         self.assertTrue(np.isnan(empty["balance"]))
         self.assertEqual(empty["timeliness"], 1)
-        with self.assertRaisesRegex(ValueError, "not among"):
-            compute_tasking_metrics(plan, requests[:2], START, END)
+        with self.assertRaisesRegex(ValueError, "not among the requests"):
+            compute_tasking_metrics(images, requests[:2], START, END, satellites="ab")
+        with self.assertRaisesRegex(ValueError, "not among the satellites"):
+            compute_tasking_metrics(images, requests, START, END, satellites=["a"])
+        with self.assertRaisesRegex(ValueError, "give the satellites"):
+            compute_tasking_metrics(images, requests, START, END)
 
     def test_schedule(self):
         """
@@ -996,4 +1019,12 @@ class TestTaskingMetrics(unittest.TestCase):
         metrics = compute_tasking_metrics(plan, requests, START, END)
         self.assertEqual(metrics["images"], len(plan.observations))
         self.assertEqual(metrics["balance"], 1)
+        # an idle satellite of the plan counts against its balance
+        idle = SATELLITE.model_copy(update={"name": "idle"})
+        both = TaskingPlan(
+            plan.observations, plan.unscheduled, plan.attitudes, [SATELLITE, idle]
+        )
+        self.assertEqual(
+            compute_tasking_metrics(both, requests, START, END)["balance"], 0
+        )
         self.assertEqual(metrics["profit"], len(plan.observations))
