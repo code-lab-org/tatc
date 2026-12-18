@@ -143,6 +143,37 @@ Failures
 .. autoclass:: tatc.tradespace.RestorationPolicy
    :members: orbit_spares_of, ground_spares_of
 
+Spares
+======
+
+.. automodule:: tatc.tradespace.missions.spares
+   :no-members:
+
+.. autoclass:: tatc.tradespace.SupplyChain
+   :members: plane_failures, failures
+
+.. autoclass:: tatc.tradespace.SparesPolicy
+   :members: launch_size
+
+.. autoclass:: tatc.tradespace.SparesCost
+   :members: price_launch
+
+.. autoclass:: tatc.tradespace.ParkingTransfers
+   :members: drift, delta_v, flight, propellant, cycle
+
+.. autofunction:: tatc.tradespace.get_parking_transfers
+
+.. autofunction:: tatc.tradespace.evaluate_spares
+
+.. autofunction:: tatc.tradespace.simulate_spares
+
+.. autoclass:: tatc.tradespace.SparesMetrics
+   :members: plane_stock, parking_stock, drifting_stock, plane_fill_rate,
+      parking_fill_rate, total_fill_rate, lead_time, manufacturing, holding,
+      launch, maneuvering, cost, metrics
+
+.. autofunction:: tatc.tradespace.spares_space
+
 Missions
 ========
 
@@ -214,6 +245,7 @@ Costs
 .. autofunction:: tatc.tradespace.risk_space
 
 .. autoclass:: tatc.tradespace.LaunchCost
+   :members: price
 
 .. autoclass:: tatc.tradespace.OperationsCost
 

@@ -228,6 +228,39 @@ class TestComputeTangentPoint(unittest.TestCase):
         np.testing.assert_allclose(np.linalg.norm(residual, axis=0), 0, atol=1e-6)
 
 
+class TestGetSurfaceNormal(unittest.TestCase):
+    """
+    Tests `get_surface_normal`.
+    """
+
+    def test_normal_to_ellipsoid(self):
+        """The normals are unit vectors along the change of the surface
+        position with elevation."""
+        longitude, latitude = np.array([0.0, 45.0, -120.0]), np.array(
+            [0.0, 30.0, -75.0]
+        )
+        normals = get_surface_normal(longitude, latitude)
+        self.assertEqual(normals.shape, (3, 3))
+        np.testing.assert_allclose(np.linalg.norm(normals, axis=0), 1)
+        rise = geodetic_to_rectangular(
+            longitude, latitude, 1.0
+        ) - geodetic_to_rectangular(longitude, latitude, 0.0)
+        np.testing.assert_allclose(normals, rise, atol=1e-9)
+
+    def test_grid(self):
+        """A grid of positions has the normals of its shape."""
+        longitude, latitude = np.meshgrid([0.0, 10.0, 20.0], [5.0, 15.0])
+        normals = get_surface_normal(longitude, latitude)
+        self.assertEqual(normals.shape, (3, 2, 3))
+        np.testing.assert_allclose(
+            normals[:, 1, 2], get_surface_normal(20.0, 15.0), atol=1e-15
+        )
+
+    def test_scalar(self):
+        """A scalar position has one normal."""
+        np.testing.assert_allclose(get_surface_normal(90, 0), [0, 1, 0], atol=1e-15)
+
+
 class TestComputeReflectionPoint(unittest.TestCase):
     """
     Unit tests for `compute_reflection_point`.

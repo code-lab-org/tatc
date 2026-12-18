@@ -40,6 +40,11 @@ from .budget import (
     _split_budget,
     compute_delta_v_budget,
 )
+from .collision import (
+    DebrisFlux,
+    compute_collision_probability,
+    compute_fragment_count,
+)
 from .power import (
     PowerSystem,
     SizedPowerSystem,
@@ -84,6 +89,7 @@ class SpacecraftSizing(BaseModel):
     With a thruster efficiency, its thrusters are electric, and use power to
     hold its orbit against drag. With a power system, its solar arrays and
     battery are sized for its power, and the arrays' drag adds to its own.
+    With a flux of debris, its risk of collision over its life is assessed.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -182,6 +188,20 @@ class SpacecraftSizing(BaseModel):
     margin: float = Field(
         0.0, ge=0, description="The margin of the velocity budget, as a fraction."
     )
+    debris_flux: DebrisFlux | None = Field(
+        None,
+        description="The flux of debris (see `DebrisFlux`) by which to assess "
+        + "the risk of collision over the life, or `None` not to.",
+    )
+    collision_area: float | None = Field(
+        None,
+        gt=0,
+        description="The mean area (square meters) that the spacecraft exposes "
+        + "to debris, or `None` for its drag area (or its drag over a drag "
+        + "coefficient of 2.2, with a ballistic coefficient) and half the "
+        + "area of its solar arrays (the mean projection of a flat plate); "
+        + "only with a flux of debris.",
+    )
 
     @field_validator("activity")
     @classmethod
@@ -206,6 +226,8 @@ class SpacecraftSizing(BaseModel):
             raise ValueError(
                 "a ballistic coefficient includes the drag coefficient; give one"
             )
+        if self.collision_area is not None and self.debris_flux is None:
+            raise ValueError("an area of collision needs a flux of debris")
         return self
 
 
@@ -253,6 +275,18 @@ class SizedSpacecraft(BaseModel):
         description="Its sized arrays and battery, or `None` without a power "
         + "system.",
     )
+    collision_probability: float | None = Field(
+        None,
+        description="The probability of at least one collision with debris "
+        + "over its life (of any member, for a constellation), or `None` "
+        + "without a flux of debris.",
+    )
+    fragment_count: float | None = Field(
+        None,
+        description="The number of fragments larger than 10 cm of a "
+        + "catastrophic collision at its launch mass (see "
+        + "`compute_fragment_count`), or `None` without a flux of debris.",
+    )
     violations: dict[str, float] = Field(
         default_factory=dict,
         description="The amount by which it violates each constraint that it "
@@ -271,6 +305,16 @@ class SizedSpacecraft(BaseModel):
     def feasible(self) -> bool:
         """bool: Whether it violates no constraint."""
         return not self.violations
+
+    @property
+    def emission_potential(self) -> float | None:
+        """float | None: The fragments its collisions are expected to emit,
+        its probability of collision times the fragments of one (the
+        emission potential of Mackintosh et al., 2026, eq. 13), or `None`
+        without a flux of debris."""
+        if self.collision_probability is None or self.fragment_count is None:
+            return None
+        return self.collision_probability * self.fragment_count
 
     @property
     def power_margin(self) -> float:
@@ -343,6 +387,12 @@ def size_spacecraft(
     by no more than its disposal rule's limit (a controlled reentry is not
     possible).
 
+    With a flux of debris (`SpacecraftSizing.debris_flux`), the probability
+    of a collision over its life (see `compute_collision_probability`) is
+    that of its collision area in the flux of its orbit (summed over the
+    members of a constellation), and the fragments of a collision are those
+    of its launch mass (see `compute_fragment_count`).
+
     With a thruster efficiency `eta`, its electric thrusters use the power
     `F g0 Isp / (2 eta)` to give the largest drag force `F` over its life
     (eq. 11 of Crisp et al., "System modelling of very low Earth orbit
@@ -387,8 +437,9 @@ def size_spacecraft(
             velocity of raising, disposal, or other maneuvers that no finite
             mass of propellant gives, arrays that collect no power at a beta
             angle of the life or whose drag needs more power of the
-            thrusters than the arrays give, or tanks whose mass grows
-            without bound with their propellant.
+            thrusters than the arrays give, tanks whose mass grows
+            without bound with their propellant, or, with a flux of debris,
+            altitudes or an inclination outside its table.
     """
     sizing = SpacecraftSizing() if sizing is None else sizing
     given = (
@@ -420,6 +471,9 @@ def size_spacecraft(
                 violations["propellant"] = 1 - (launch_mass - dry_mass) / propellant
     if power.power is not None and power.use > power.power:
         violations["power"] = power.use / power.power - 1
+    probability, fragments = _get_collision_risk(
+        spacecraft, sizing, values, power, launch_mass
+    )
     return SizedSpacecraft(
         resources=SpacecraftResources(
             **{
@@ -440,6 +494,8 @@ def size_spacecraft(
         payload_power=values.payload_power,
         propulsion_power=power.propulsion,
         power_system=power.system,
+        collision_probability=probability,
+        fragment_count=fragments,
         violations=violations,
     )
 
@@ -818,3 +874,42 @@ def _size_power_system(
             + "than the arrays give"
         )
     return size_power_system(power_system, load / (1 - gain), orbit, life, start)
+
+
+def _get_collision_risk(
+    spacecraft: Satellite | BaseConstellation,
+    sizing: SpacecraftSizing,
+    values: _Values,
+    power: _Power,
+    launch_mass: float,
+) -> tuple[float | None, float | None]:
+    """
+    Gets the probability of a collision of a spacecraft (of any member of a
+    constellation) with debris over its life, and the fragments of a
+    collision at its launch mass, or `None` without a flux of debris.
+    """
+    flux = sizing.debris_flux
+    if flux is None:
+        return None, None
+    area = sizing.collision_area
+    if area is None:
+        area = (
+            values.drag / DEFAULT_DRAG_COEFFICIENT
+            if values.drag_area is None
+            else values.drag_area
+        )
+        if power.system is not None:
+            area += power.system.array_area / 2
+    members = (
+        spacecraft.generate_members()
+        if isinstance(spacecraft, BaseConstellation)
+        else [spacecraft]
+    )
+    try:
+        total = sum(flux.get_orbit_flux(member.orbit) for member in members)
+    except ValueError as error:
+        raise OrbitError(
+            f"the flux of debris does not model the orbit: {error}"
+        ) from error
+    probability = compute_collision_probability(total, area, values.life)
+    return probability, compute_fragment_count(launch_mass)

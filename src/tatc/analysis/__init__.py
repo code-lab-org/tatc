@@ -32,6 +32,12 @@ from .communications.capacity import (
     compute_coverage_solid_angle,
     compute_satellite_capacity,
 )
+from .constellation_patterns import (
+    ConstellationPattern,
+    compute_access_profiles,
+    compute_coverage_timeline,
+    design_constellation_pattern,
+)
 from .coincidence import find_coincident_ground_track, find_coincident_observations
 from .coverage_metrics import (
     aggregate_observations,
@@ -111,10 +117,17 @@ from .response import (
     estimate_onset_density,
     select_captures,
 )
-from .tasking import TaskingPlan, collect_imaging_opportunities, schedule_tasks
+from .tasking import (
+    TaskingPlan,
+    collect_imaging_opportunities,
+    compute_tasking_metrics,
+    schedule_tasks,
+)
+from .binned_means import compare_binned_means, summarize_binned_means
 from .sufficiency import (
     compare_sampled_means,
     compute_local_time_coverage,
+    compute_local_time_trajectories,
     compute_revisit_statistics,
     estimate_sampling_error,
     sampling_error_variance,
@@ -128,6 +141,7 @@ from .surface_track import (
 
 __all__ = [
     "AttenuationTable",
+    "ConstellationPattern",
     "CoverageSelection",
     "compute_earth_fixed_positions",
     "compute_network_throughput",
@@ -183,13 +197,17 @@ __all__ = [
     "collect_sounding_observations",
     "collect_space_observations",
     "collect_surface_track",
+    "compare_binned_means",
     "compare_sampled_means",
     "compute_access_periods",
+    "compute_access_profiles",
+    "compute_coverage_timeline",
     "compute_airborne_ground_track",
     "compute_dop",
     "compute_ground_track",
     "compute_latencies",
     "compute_local_time_coverage",
+    "compute_local_time_trajectories",
     "compute_observation_quality",
     "compute_platform_track",
     "compute_radar_track",
@@ -202,10 +220,12 @@ __all__ = [
     "select_captures",
     "collect_imaging_opportunities",
     "schedule_tasks",
+    "compute_tasking_metrics",
     "TaskingPlan",
     "compute_sample_sizes",
     "compute_surface_track",
     "count_observations",
+    "design_constellation_pattern",
     "dissolve_footprints",
     "estimate_correlation_time",
     "estimate_sampling_error",
@@ -215,6 +235,7 @@ __all__ = [
     "grid_latencies",
     "grid_observations",
     "reduce_latencies",
+    "summarize_binned_means",
     "summarize_contacts",
     "schedule_contacts",
     "collect_contact_gaps",

@@ -19,6 +19,7 @@ from shapely import geometry as geo
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import LimbSounder, OccultationReceiver, ReflectometryReceiver, Satellite
 from ..utils.geometry import hash_geometry
+from .._core.ellipsoid import get_surface_normal
 from .._core.geometry import get_point_coordinates
 from .architecture import _split_targets
 from ._inputs import check_instrument_index, check_satellites
@@ -89,14 +90,6 @@ def _collect_soundings(
     if not frames:
         return pd.DataFrame(columns=columns)
     return pd.concat(frames, ignore_index=True)
-
-
-def _get_unit_vectors(longitude: np.ndarray, latitude: np.ndarray) -> np.ndarray:
-    """Gets the unit vectors of positions (longitudes and latitudes, degrees)."""
-    lon, lat = np.radians(longitude), np.radians(latitude)
-    return np.stack(
-        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1
-    )
 
 
 def collect_sounding_observations(
@@ -174,13 +167,15 @@ def collect_sounding_observations(
     from scipy.spatial import cKDTree  # pylint: disable=import-outside-toplevel
 
     # the soundings within the great-circle radius of a point: within its chord
-    tree = cKDTree(_get_unit_vectors(longitude, latitude))
+    tree = cKDTree(get_surface_normal(longitude, latitude).T)
     chord = 2 * np.sin(min(radius / EARTH_MEAN_RADIUS, np.pi) / 2)
     rows = []
     for point in points:
         target = geo.Point(*get_point_coordinates(point))
         near = np.zeros(len(positions), dtype=bool)
-        near[tree.query_ball_point(_get_unit_vectors(target.x, target.y), chord)] = True
+        near[tree.query_ball_point(get_surface_normal(target.x, target.y), chord)] = (
+            True
+        )
         rows.append((hash_geometry(target), [target] * int(near.sum()), near))
     for region in regions:
         inside = shapely.contains_xy(region, longitude, latitude)

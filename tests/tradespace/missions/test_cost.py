@@ -134,6 +134,14 @@ class TestPlaneSizes(unittest.TestCase):
         self.assertEqual(plane_sizes([walker, sso]), [3, 3, 2])
 
 
+class TestLaunchCost(unittest.TestCase):
+    def test_price(self):
+        launch = LaunchCost(per_launch=30, per_satellite=2, per_kg=0.1)
+        self.assertEqual(launch.price(3, 100), 30 + 3 * 12)
+        self.assertEqual(launch.price(3, 100, shared=True), 3 * 12)
+        self.assertEqual(launch.price(3), 36)
+
+
 class TestCostModel(unittest.TestCase):
     """
     Unit tests for life-cycle costs of deployments.

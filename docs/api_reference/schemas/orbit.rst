@@ -22,6 +22,13 @@ Sun-synchronous Orbit
   :members:
   :inherited-members: BaseModel
 
+Precessing Orbit
+----------------
+
+.. autopydantic_model:: tatc.schemas.PrecessingOrbit
+  :members:
+  :inherited-members: BaseModel
+
 Repeat Ground Track Orbit
 -------------------------
 

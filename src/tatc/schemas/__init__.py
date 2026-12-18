@@ -51,6 +51,7 @@ from .orbit import (
     GeosynchronousOrbit,
     KeplerianOrbit,
     MolniyaOrbit,
+    PrecessingOrbit,
     RepeatGroundTrackOrbit,
     SunSynchronousOrbit,
     TundraOrbit,
@@ -59,6 +60,7 @@ from .orbit import (
 from .resources import InstrumentPerformance, InstrumentResources, SpacecraftResources
 from .space import (
     AllSpaceObjects,
+    CommonGroundTrackConstellation,
     MOGConstellation,
     Satellite,
     SOCConstellation,
@@ -110,6 +112,7 @@ __all__ = [
     "AttitudeSegment",
     "Agility",
     "CircularOrbit",
+    "CommonGroundTrackConstellation",
     "ConicalInstrument",
     "GainPattern",
     "GeneralPerturbationsOrbit",
@@ -128,6 +131,7 @@ __all__ = [
     "PixelShape",
     "Point",
     "PointedInstrument",
+    "PrecessingOrbit",
     "RadarBand",
     "ReceiverAntenna",
     "RecordingYield",

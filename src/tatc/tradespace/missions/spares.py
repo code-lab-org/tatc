@@ -1,0 +1,853 @@
+"""
+Spares for the failed satellites of a constellation, by the multi-echelon
+inventory policies of Jakob, Shimizu, Yoshikawa, and Ho (2019, "Optimal
+Satellite Constellation Spare Strategy Using Multi-Echelon Inventory
+Control"): spares in each plane, resupplied from spares in parking orbits
+below the planes, which drift in right ascension relative to the planes (by
+J2 nodal regression) until they share a plane, resupplied in turn by
+launches from the ground. Each stock is replenished by an (s, Q) policy: an
+order of Q when its inventory position falls to its reorder point s.
+
+`evaluate_spares` evaluates a policy by the study's analytic model (of the
+fill rates, stocks, and cost of each year in steady state), and
+`simulate_spares` by a simulation of the failures, orders, and drifts of
+each plane and parking orbit.
+
+@author: Paul T. Grogan <paul.grogan@asu.edu>
+"""
+
+from __future__ import annotations
+
+import heapq
+import math
+from collections import deque
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, fields
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from ...constants import EARTH_MEAN_RADIUS, JULIAN_YEAR_S
+from ...sizing import compute_propellant_mass, compute_transfer_delta_v
+from ...utils.orbital import compute_j2_raan_rate, semimajor_axis_to_orbit_period
+from ..nodes import Infeasible, Integer, Real
+from ..space import DesignSpace
+from ..values import Scope
+from .cost import LaunchCost
+
+_QUADRATURE = 48
+"""int: The nodes of the quadratures over lead times."""
+
+
+def _set_counts(instance: Any, *names: str) -> None:
+    """
+    Sets the fields of counts of a frozen dataclass to integers, as of the
+    values of a design (which may be floats).
+
+    Raises:
+        ValueError: if a count is not an integer.
+    """
+    for name in names:
+        value = getattr(instance, name)
+        if value != int(value):
+            raise ValueError(f"{name} must be an integer, not {value}")
+        object.__setattr__(instance, name, int(value))
+
+
+@dataclass(frozen=True)
+class SupplyChain:  # pylint: disable=too-many-instance-attributes
+    """
+    A constellation of circular orbits in planes equally spaced in right
+    ascension, the failures of its satellites, and the launches of its
+    spares: each launch waits for a launch opportunity (exponentially
+    distributed) after a procurement time (constant).
+
+    Args:
+        planes (int): The planes.
+        satellites_per_plane (int): The satellites of each plane.
+        altitude (float): The altitude of the planes (meters, above the
+            mean radius of the Earth).
+        inclination (float): The inclination of the planes (degrees).
+        failure_rate (float): The failures of each satellite each year.
+        procurement_years (float): The time to procure the spares of a
+            launch (years).
+        launch_wait_years (float): The mean time to wait for a launch
+            after its procurement (years).
+        launch_capacity (int): The most satellites of a launch.
+        dry_mass (float): The dry mass of a satellite (kg).
+        specific_impulse (float): The specific impulse of the propulsion
+            that transfers a spare from a parking orbit (seconds).
+    """
+
+    planes: int
+    satellites_per_plane: int
+    altitude: float
+    inclination: float
+    failure_rate: float
+    procurement_years: float
+    launch_wait_years: float
+    launch_capacity: int
+    dry_mass: float = 0.0
+    specific_impulse: float = 300.0
+
+    def __post_init__(self):
+        _set_counts(self, "planes", "satellites_per_plane", "launch_capacity")
+        if self.planes < 1 or self.satellites_per_plane < 1:
+            raise ValueError("a constellation needs planes and satellites")
+        if self.failure_rate <= 0:
+            raise ValueError("the failure rate must be positive")
+        if self.procurement_years < 0 or self.launch_wait_years < 0:
+            raise ValueError("the lead times must not be negative")
+        if self.launch_capacity < 1:
+            raise ValueError("the launch capacity must be at least 1")
+        if self.altitude < 0:
+            raise ValueError("the altitude must not be negative")
+        if not 0 <= self.inclination <= 180:
+            raise ValueError("the inclination must be from 0 to 180 degrees")
+        if self.dry_mass < 0:
+            raise ValueError("the dry mass must not be negative")
+        if self.specific_impulse <= 0:
+            raise ValueError("the specific impulse must be positive")
+
+    @property
+    def plane_failures(self) -> float:
+        """float: The failures of each plane each year."""
+        return self.satellites_per_plane * self.failure_rate
+
+    @property
+    def failures(self) -> float:
+        """float: The failures of the constellation each year."""
+        return self.planes * self.plane_failures
+
+
+@dataclass(frozen=True)
+class SparesPolicy:
+    """
+    The (s, Q) policies of the spares of a constellation: in each plane, an
+    order of `order` spares when its inventory position (spares on hand,
+    less failures waiting for them, plus spares ordered) falls to
+    `reorder`; and, with parking orbits, in each parking orbit an order of
+    `parking_order` orders of the planes when its inventory position (in
+    orders of the planes) falls to `parking_reorder`. Without parking orbits
+    the planes order from the ground; with them, each order of a plane is
+    filled by the parking orbit with spares that first drifts to the plane,
+    and the parking orbits order from the ground.
+
+    Args:
+        order (int): The order quantity of each plane (satellites).
+        reorder (int): The reorder point of each plane (satellites).
+        parking_orbits (int): The parking orbits, equally spaced in right
+            ascension, or 0 for none.
+        parking_altitude (float | None): The altitude of the parking orbits
+            (meters), at the inclination of the planes.
+        parking_order (int): The order quantity of each parking orbit (in
+            orders of the planes).
+        parking_reorder (int): The reorder point of each parking orbit (in
+            orders of the planes).
+    """
+
+    order: int = 1
+    reorder: int = 0
+    parking_orbits: int = 0
+    parking_altitude: float | None = None
+    parking_order: int = 1
+    parking_reorder: int = 0
+
+    def __post_init__(self):
+        _set_counts(
+            self,
+            "order",
+            "reorder",
+            "parking_orbits",
+            "parking_order",
+            "parking_reorder",
+        )
+        if self.order < 1 or self.parking_order < 1:
+            raise ValueError("the order quantities must be at least 1")
+        if self.reorder < 0 or self.parking_reorder < 0:
+            raise ValueError("the reorder points must not be negative")
+        if self.parking_orbits < 0:
+            raise ValueError("the parking orbits must not be negative")
+        if self.parking_orbits and self.parking_altitude is None:
+            raise ValueError("parking orbits need an altitude")
+        if self.parking_altitude is not None and self.parking_altitude < 0:
+            raise ValueError("the parking altitude must not be negative")
+
+    @property
+    def launch_size(self) -> int:
+        """int: The satellites of each launch from the ground."""
+        return self.order * (self.parking_order if self.parking_orbits else 1)
+
+
+@dataclass(frozen=True)
+class SparesCost:
+    """
+    The costs of spares: of manufacturing each satellite, of holding each
+    spare each year, of each launch (the cheapest of `launches`, such as a
+    dedicated launch and a price per satellite), and of each kg of
+    propellant to transfer a spare from a parking orbit. As in Jakob et al.
+    (2019), holding charges the spares of the planes and the parking orbits,
+    but not the spares that drift from the parking orbits to their planes
+    (`SparesMetrics.drifting_stock`), unless `hold_drifting`.
+
+    Args:
+        satellite (float): The cost of each satellite.
+        holding (float): The cost of holding each spare each year.
+        launches (Sequence[LaunchCost]): The prices of a launch, of which
+            each launch pays the cheapest (of its satellites, and their
+            mass with the propellant of their transfers).
+        maneuvering (float): The cost of each kg of propellant.
+        hold_drifting (bool): Whether holding also charges the spares that
+            drift from the parking orbits to their planes.
+    """
+
+    satellite: float
+    holding: float
+    launches: Sequence[LaunchCost] = field(default_factory=lambda: (LaunchCost(),))
+    maneuvering: float = 0.0
+    hold_drifting: bool = False
+
+    def __post_init__(self):
+        object.__setattr__(self, "launches", tuple(self.launches))
+        if not self.launches:
+            raise ValueError("give at least one price of a launch")
+        if min(self.satellite, self.holding, self.maneuvering) < 0:
+            raise ValueError("the costs must not be negative")
+
+    def price_launch(self, satellites: int, mass: float) -> float:
+        """
+        Prices a launch: the cheapest of the prices of a launch.
+
+        Args:
+            satellites (int): The satellites of the launch.
+            mass (float): The mass of each satellite (kg).
+
+        Returns:
+            float: the cost of the launch
+        """
+        return min(launch.price(satellites, mass) for launch in self.launches)
+
+
+@dataclass(frozen=True)
+class SparesMetrics:  # pylint: disable=too-many-instance-attributes
+    """
+    The metrics of a spares policy: its mean stocks, fill rates, and lead
+    time, and its costs of each year.
+    """
+
+    plane_stock: float
+    """float: The mean spares of each plane."""
+    parking_stock: float
+    """float: The mean spares of each parking orbit (satellites)."""
+    drifting_stock: float
+    """float: The mean spares sent from the parking orbits that have not
+    arrived at their planes, as they drift to the planes and transfer to
+    them (in all, 0 without parking orbits), which the stocks of neither
+    the planes nor the parking orbits hold."""
+    plane_fill_rate: float
+    """float: The share of the failures of the planes that find a spare in
+    their plane."""
+    parking_fill_rate: float
+    """float: The share of the orders of the planes that find spares in the
+    first parking orbit to drift to their plane (1 without parking
+    orbits)."""
+    total_fill_rate: float
+    """float: The fill rates of the planes and the parking orbits, each to
+    the power of their number, as the study's bound of the constellation's
+    fill rate."""
+    lead_time: float
+    """float: The mean time from an order of a plane to its arrival
+    (years)."""
+    manufacturing: float
+    """float: The cost of the satellites manufactured each year."""
+    holding: float
+    """float: The cost of holding the spares each year (with those that
+    drift to their planes if `SparesCost.hold_drifting`)."""
+    launch: float
+    """float: The cost of the launches each year."""
+    maneuvering: float
+    """float: The cost of the propellant of the transfers each year."""
+
+    @property
+    def cost(self) -> float:
+        """float: The total cost each year."""
+        return self.manufacturing + self.holding + self.launch + self.maneuvering
+
+    def metrics(self) -> dict[str, float]:
+        """
+        Gets the metrics, with the total cost (`cost`), as metrics of an
+        evaluation (see `Study`).
+
+        Returns:
+            dict[str, float]: the metrics
+        """
+        values = {f.name: getattr(self, f.name) for f in fields(self)}
+        return {**values, "cost": self.cost}
+
+
+@dataclass(frozen=True)
+class ParkingTransfers:
+    """
+    The transfers of spares from parking orbits to the planes of a
+    constellation (see `get_parking_transfers`).
+    """
+
+    drift: float
+    """float: The rate of the right ascension of the parking orbits relative
+    to the planes (radians per year)."""
+    delta_v: float
+    """float: The velocity of a Hohmann transfer from a parking orbit to a
+    plane (meters per second)."""
+    flight: float
+    """float: The time of flight of a transfer (years), half the period of
+    its ellipse."""
+    propellant: float
+    """float: The propellant of each transfer (kg)."""
+
+    @property
+    def cycle(self) -> float:
+        """float: The time for a parking orbit to drift once around the
+        planes, back to the same plane (years)."""
+        return 2 * math.pi / abs(self.drift)
+
+
+def get_parking_transfers(chain: SupplyChain, policy: SparesPolicy) -> ParkingTransfers:
+    """
+    Gets the transfers of spares from a policy's parking orbits to the planes
+    of a constellation: the drift of the parking orbits relative to the
+    planes, by J2 nodal regression (see `compute_j2_raan_rate`), and the
+    velocity (see `compute_transfer_delta_v`), time of flight, and propellant
+    (see `compute_propellant_mass`, of the satellites' dry mass and specific
+    impulse) of a Hohmann transfer (Eqs. 2 to 4 of Jakob et al., 2019).
+
+    Args:
+        chain (SupplyChain): The constellation and its launches.
+        policy (SparesPolicy): The policy, with parking orbits.
+
+    Returns:
+        ParkingTransfers: the transfers
+
+    Raises:
+        ValueError: if the policy has no parking orbits.
+        Infeasible: if the parking orbits do not drift relative to the planes.
+    """
+    if not policy.parking_orbits:
+        raise ValueError("the policy has no parking orbits")
+    radius = EARTH_MEAN_RADIUS + chain.altitude
+    parking = EARTH_MEAN_RADIUS + policy.parking_altitude
+    drift = math.radians(
+        compute_j2_raan_rate(parking, chain.inclination, 0.0)
+        - compute_j2_raan_rate(radius, chain.inclination, 0.0)
+    )
+    if abs(drift) * JULIAN_YEAR_S < 1e-9:
+        raise Infeasible("the parking orbits do not drift relative to the planes")
+    delta_v = compute_transfer_delta_v(policy.parking_altitude, chain.altitude)
+    # half the period of the transfer ellipse (Eq. 4)
+    flight = semimajor_axis_to_orbit_period((radius + parking) / 2) / 2
+    return ParkingTransfers(
+        drift=drift * JULIAN_YEAR_S,
+        delta_v=delta_v,
+        flight=flight / JULIAN_YEAR_S,
+        propellant=compute_propellant_mass(
+            chain.dry_mass, delta_v, chain.specific_impulse
+        ),
+    )
+
+
+def _get_shortage(reorder: int, mean: np.ndarray) -> np.ndarray:
+    """
+    Gets the expected shortage of Poisson demands of means over a reorder
+    point: the expectation of the demand beyond it (Eq. 5 of the study).
+    """
+    k = np.arange(reorder + 1)[:, None]
+    factorials = np.concatenate([[0.0], np.cumsum(np.log(np.arange(1, reorder + 1)))])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        powers = np.where(k == 0, 0.0, k * np.log(mean[None, :]))
+    below = np.exp(powers - mean[None, :] - factorials[:, None])  # Poisson
+    return mean - reorder + ((reorder - k) * below).sum(axis=0)
+
+
+def _get_ground_times(chain: SupplyChain) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the nodes and weights of a quadrature over the lead times of a
+    launch from the ground: a procurement time and an exponential wait.
+    """
+    nodes, weights = np.polynomial.laguerre.laggauss(_QUADRATURE)
+    return chain.procurement_years + chain.launch_wait_years * nodes, weights
+
+
+def _get_echelon(
+    order: int, reorder: int, rate: float, times: np.ndarray, weights: np.ndarray
+) -> tuple[float, float]:
+    """
+    Gets the fill rate (Eq. 6) and mean stock (Eq. 7) of an (s, Q) policy
+    with Poisson demands of a rate (each year) over lead times (the nodes
+    and weights of a quadrature), each kept at least 0.
+    """
+    shortage = float(weights @ _get_shortage(reorder, rate * times))
+    lead = float(weights @ times)
+    return (
+        max(0.0, 1 - shortage / order),
+        max(0.0, order / 2 + reorder - rate * lead + 0.5),
+    )
+
+
+def _get_parking_times(
+    transfers: ParkingTransfers, count: int, available: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the nodes and weights of a quadrature over the lead times of the
+    orders of a plane from parking orbits: the i-th parking orbit to drift
+    to the plane is the first with spares with a probability proportional
+    to `available * (1 - available) ** (i - 1)` (the sum of Eq. 11), and a
+    time uniformly distributed between the drifts of i - 1 and i spacings
+    (Eq. 12).
+    """
+    i = np.arange(1, count + 1)
+    shares = available * (1 - available) ** (i - 1)
+    shares = shares / shares.sum() if shares.sum() > 0 else np.full(count, 1 / count)
+    spacing = transfers.cycle / count
+    nodes, weights = np.polynomial.legendre.leggauss(_QUADRATURE)
+    times = transfers.flight + spacing * (i[:, None] - 1 + (nodes + 1) / 2)
+    return times.ravel(), (shares[:, None] * weights / 2).ravel()
+
+
+def _check_launch(chain: SupplyChain, policy: SparesPolicy) -> None:
+    """
+    Checks the launches of a policy against the launch capacity.
+
+    Raises:
+        Infeasible: if a launch exceeds the launch capacity.
+    """
+    if policy.launch_size > chain.launch_capacity:
+        raise Infeasible(
+            f"launches of {policy.launch_size} spares exceed the capacity "
+            f"of {chain.launch_capacity}",
+            violation=policy.launch_size - chain.launch_capacity,
+        )
+
+
+def evaluate_spares(
+    chain: SupplyChain, policy: SparesPolicy, costs: SparesCost
+) -> SparesMetrics:
+    """
+    Evaluates a spares policy by the analytic model of Jakob et al. (2019):
+    the expected shortages of Poisson failures over the lead times of the
+    orders (Eq. 5), from which the fill rates (Eq. 6) and mean stocks
+    (Eq. 7) of the planes and the parking orbits, and the costs of each
+    year of manufacturing, holding, launches, and transfers (Eqs. 21 to
+    26). The lead time of an order of a plane is that of a launch (the
+    procurement time and an exponential wait) without parking orbits, or
+    with them the drift of the first parking orbit with spares to the plane
+    and the flight of a Hohmann transfer to the plane (see
+    `get_parking_transfers`). The parking orbits share the orders of the
+    planes equally. The model assumes that few failures wait for spares, as
+    in policies of high fill rates: the lead times of the planes' orders
+    leave out the waits of those that find no parking orbit with spares, and
+    for policies of many shortages its fill rates and stocks are poor, and
+    kept at least 0. As in the study, the spares sent to a plane leave the
+    stock of their parking orbit when they are ordered; those that drift to
+    their planes (the failures of a year times the mean lead time of the
+    planes' orders, by Little's law, with parking orbits) are held only if
+    `SparesCost.hold_drifting`.
+
+    Args:
+        chain (SupplyChain): The constellation and its launches.
+        policy (SparesPolicy): The policy.
+        costs (SparesCost): The costs.
+
+    Returns:
+        SparesMetrics: the metrics of the policy
+
+    Raises:
+        Infeasible: if a launch exceeds the launch capacity, or parking
+            orbits do not drift relative to the planes.
+    """
+    _check_launch(chain, policy)
+    failures = chain.failures
+    times, weights = _get_ground_times(chain)
+    if policy.parking_orbits:
+        transfers = get_parking_transfers(chain, policy)
+        propellant = transfers.propellant
+        rate = failures / policy.order / policy.parking_orbits  # of each
+        parking_fill, parking_stock = _get_echelon(
+            policy.parking_order, policy.parking_reorder, rate, times, weights
+        )
+        parking_stock *= policy.order  # satellites
+        times, weights = _get_parking_times(
+            transfers, policy.parking_orbits, parking_fill
+        )
+    else:
+        propellant, parking_fill, parking_stock = 0.0, 1.0, 0.0
+    lead = float(weights @ times)
+    drifting = failures * lead if policy.parking_orbits else 0.0
+    plane_fill, plane_stock = _get_echelon(
+        policy.order, policy.reorder, chain.plane_failures, times, weights
+    )
+    mass = chain.dry_mass + propellant
+    return SparesMetrics(
+        plane_stock=plane_stock,
+        parking_stock=parking_stock,
+        drifting_stock=drifting,
+        plane_fill_rate=plane_fill,
+        parking_fill_rate=parking_fill,
+        total_fill_rate=plane_fill**chain.planes * parking_fill**policy.parking_orbits,
+        lead_time=lead,
+        manufacturing=costs.satellite * failures,
+        holding=costs.holding
+        * (
+            plane_stock * chain.planes
+            + parking_stock * policy.parking_orbits
+            + (drifting if costs.hold_drifting else 0.0)
+        ),
+        launch=costs.price_launch(policy.launch_size, mass)
+        * failures
+        / policy.launch_size,
+        maneuvering=costs.maneuvering * propellant * failures,
+    )
+
+
+class _Simulation:  # pylint: disable=too-many-instance-attributes
+    """A simulation of the spares of a constellation (see `simulate_spares`)."""
+
+    def __init__(
+        self,
+        chain: SupplyChain,
+        policy: SparesPolicy,
+        costs: SparesCost,
+        rng: np.random.Generator,
+        start: float,
+    ):
+        self.chain, self.policy, self.costs, self.rng = chain, policy, costs, rng
+        self.start = start
+        self.events: list[tuple[float, int, str, int, float]] = []
+        self.sequence = 0
+        self.time = 0.0
+        # the planes: spares on hand, failures waiting, orders outstanding
+        size = chain.planes
+        self.on_hand = policy.reorder + rng.integers(1, policy.order + 1, size)
+        self.waiting = np.zeros(size, dtype=int)
+        self.ordered = np.zeros(size, dtype=int)
+        self.plane_angles = 2 * math.pi * np.arange(size) / size
+        # the parking orbits: orders of the planes on hand, waiting, ordered
+        count = policy.parking_orbits
+        self.transfers = get_parking_transfers(chain, policy) if count else None
+        self.units = policy.parking_reorder + rng.integers(
+            1, policy.parking_order + 1, count
+        )
+        self.parking_waiting: list[deque[tuple[int, float]]] = [
+            deque() for _ in range(count)
+        ]
+        self.parking_ordered = np.zeros(count, dtype=int)
+        self.drifting = 0  # orders of the planes sent from parking orbits
+        self.parking_angles = 2 * math.pi * np.arange(count) / count + rng.uniform(
+            0, 2 * math.pi
+        )
+        mass = chain.dry_mass + (self.transfers.propellant if count else 0.0)
+        self.launch_price = costs.price_launch(policy.launch_size, mass)
+        # the tallies (from the start)
+        self.plane_area = self.parking_area = self.drifting_area = 0.0
+        self.failures = self.filled = 0
+        self.requests = self.parking_filled = 0
+        self.lead_times: list[float] = []
+        self.launches = self.transferred = 0
+
+    def schedule(self, time: float, kind: str, index: int, ordered: float = 0.0):
+        """Schedules an event."""
+        self.sequence += 1
+        heapq.heappush(self.events, (time, self.sequence, kind, index, ordered))
+
+    def advance(self, time: float) -> None:
+        """Advances the time, accumulating the stocks from the start."""
+        elapsed = time - max(self.time, self.start)
+        if elapsed > 0:
+            self.plane_area += self.on_hand.sum() * elapsed
+            self.parking_area += self.units.sum() * self.policy.order * elapsed
+            self.drifting_area += self.drifting * self.policy.order * elapsed
+        self.time = time
+
+    @property
+    def counting(self) -> bool:
+        """bool: Whether the tallies count."""
+        return self.time >= self.start
+
+    def launch(self) -> float:
+        """Launches spares from the ground: gets their arrival."""
+        chain = self.chain
+        if self.counting:
+            self.launches += 1
+        wait = self.rng.exponential(chain.launch_wait_years)
+        return self.time + chain.procurement_years + wait
+
+    def get_drifts(self, plane: int) -> np.ndarray:
+        """Gets the times for the parking orbits to drift to a plane."""
+        drift = self.transfers.drift
+        relative = self.parking_angles - self.plane_angles[plane] + drift * self.time
+        return np.mod(-np.sign(drift) * relative, 2 * math.pi) / abs(drift)
+
+    def transfer(
+        self, plane: int, parking: int, ordered: float, drift: float | None = None
+    ) -> None:
+        """Transfers an order of a plane from a parking orbit, after its drift."""
+        self.units[parking] -= 1
+        self.drifting += 1
+        if self.counting:
+            self.transferred += self.policy.order
+        if drift is None:
+            drift = self.get_drifts(plane)[parking]
+        self.schedule(
+            self.time + drift + self.transfers.flight, "plane", plane, ordered
+        )
+
+    def order_plane(self, plane: int) -> None:
+        """Orders spares for a plane while its position is at its reorder point."""
+        policy = self.policy
+        while (
+            self.on_hand[plane]
+            - self.waiting[plane]
+            + policy.order * self.ordered[plane]
+            <= policy.reorder
+        ):
+            self.ordered[plane] += 1
+            if not policy.parking_orbits:
+                self.schedule(self.launch(), "plane", plane, self.time)
+                continue
+            drifts = self.get_drifts(plane)
+            first = int(np.argmin(drifts))
+            stocked = np.flatnonzero(self.units > 0)
+            if self.counting:
+                self.requests += 1
+                self.parking_filled += bool(self.units[first] > 0)
+            if stocked.size:
+                parking = int(stocked[np.argmin(drifts[stocked])])
+                self.transfer(plane, parking, self.time, drifts[parking])
+            else:
+                parking = first
+                self.parking_waiting[parking].append((plane, self.time))
+            self.order_parking(parking)
+
+    def order_parking(self, parking: int) -> None:
+        """Orders spares for a parking orbit while its position is at its reorder point."""
+        policy = self.policy
+        while (
+            self.units[parking]
+            - len(self.parking_waiting[parking])
+            + policy.parking_order * self.parking_ordered[parking]
+            <= policy.parking_reorder
+        ):
+            self.parking_ordered[parking] += 1
+            self.schedule(self.launch(), "parking", parking)
+
+    def fail(self) -> None:
+        """Fails a satellite of a random plane."""
+        plane = int(self.rng.integers(self.chain.planes))
+        if self.counting:
+            self.failures += 1
+            self.filled += bool(self.on_hand[plane] > 0)
+        if self.on_hand[plane] > 0:
+            self.on_hand[plane] -= 1
+        else:
+            self.waiting[plane] += 1
+        self.order_plane(plane)
+
+    def arrive_plane(self, plane: int, ordered: float) -> None:
+        """Receives an order of a plane, which replaces its failures waiting."""
+        if self.counting:
+            self.lead_times.append(self.time - ordered)
+        self.ordered[plane] -= 1
+        if self.policy.parking_orbits:
+            self.drifting -= 1
+        replaced = min(self.waiting[plane], self.policy.order)
+        self.waiting[plane] -= replaced
+        self.on_hand[plane] += self.policy.order - replaced
+
+    def arrive_parking(self, parking: int) -> None:
+        """Receives an order of a parking orbit, which fills the orders waiting."""
+        self.parking_ordered[parking] -= 1
+        self.units[parking] += self.policy.parking_order
+        waiting = self.parking_waiting[parking]
+        while waiting and self.units[parking] > 0:
+            plane, ordered = waiting.popleft()
+            self.transfer(plane, parking, ordered)
+
+    def run(self, end: float) -> SparesMetrics:
+        """Runs the simulation to an end, and gets the metrics from the start."""
+        rate = self.chain.failures
+        self.schedule(self.rng.exponential(1 / rate), "failure", 0)
+        while self.events[0][0] < end:
+            time, _, kind, index, ordered = heapq.heappop(self.events)
+            self.advance(time)
+            if kind == "failure":
+                self.fail()
+                self.schedule(time + self.rng.exponential(1 / rate), "failure", 0)
+            elif kind == "plane":
+                self.arrive_plane(index, ordered)
+            else:
+                self.arrive_parking(index)
+        self.advance(end)
+        return self.measure(end - self.start)
+
+    def measure(self, years: float) -> SparesMetrics:
+        """Gets the metrics of the tallies over a duration (years)."""
+        chain, policy, costs = self.chain, self.policy, self.costs
+        count = policy.parking_orbits
+        plane_fill = self.filled / self.failures if self.failures else math.nan
+        if not count:
+            parking_fill = 1.0
+        elif self.requests:
+            parking_fill = self.parking_filled / self.requests
+        else:
+            parking_fill = math.nan
+        propellant = self.transfers.propellant if count else 0.0
+        held = self.plane_area + self.parking_area
+        if costs.hold_drifting:
+            held += self.drifting_area
+        return SparesMetrics(
+            plane_stock=self.plane_area / years / chain.planes,
+            parking_stock=self.parking_area / years / count if count else 0.0,
+            drifting_stock=self.drifting_area / years,
+            plane_fill_rate=plane_fill,
+            parking_fill_rate=parking_fill,
+            total_fill_rate=plane_fill**chain.planes * parking_fill**count,
+            lead_time=float(np.mean(self.lead_times)) if self.lead_times else math.nan,
+            manufacturing=costs.satellite * self.launches * policy.launch_size / years,
+            holding=costs.holding * held / years,
+            launch=self.launch_price * self.launches / years,
+            maneuvering=costs.maneuvering * propellant * self.transferred / years,
+        )
+
+
+def _get_warmup(chain: SupplyChain, policy: SparesPolicy, years: float) -> float:
+    """
+    Gets the default warm-up of a simulation: twice the time for its stocks
+    to settle from their start, with no orders outstanding (the mean lead
+    time of a launch, and with parking orbits a full drift cycle and a
+    transfer), at most the years of each run.
+    """
+    lead = chain.procurement_years + chain.launch_wait_years
+    if policy.parking_orbits:
+        transfers = get_parking_transfers(chain, policy)
+        lead += transfers.cycle + transfers.flight
+    return min(2 * lead, years)
+
+
+def simulate_spares(
+    chain: SupplyChain,
+    policy: SparesPolicy,
+    costs: SparesCost,
+    *,
+    years: float = 15.0,
+    warmup_years: float | None = None,
+    runs: int = 100,
+    seed: int | np.random.Generator | None = 0,
+) -> pd.DataFrame:
+    """
+    Simulates a spares policy, as Jakob et al. (2019) check their analytic
+    model (see `evaluate_spares`): satellites of random planes fail as a
+    Poisson process, and each failure takes a spare of its plane, or waits
+    for one. Each plane orders spares when its inventory position falls to
+    its reorder point: from the ground (a launch, after the procurement
+    time and an exponential wait), or from the parking orbit with spares
+    that first drifts to the plane (by their nodal regression, from a random
+    offset of their right ascensions), whose spares arrive after the drift
+    and the flight of a Hohmann transfer. An order of a plane that finds no
+    parking orbit with spares waits for the next launch to the first that
+    drifts to it. The parking orbits order launches by their policy. The
+    stocks of each plane and parking orbit start uniformly distributed
+    over their inventory positions, with no orders outstanding, so they
+    start higher than in steady state until the first orders arrive: by
+    default, each run warms up for twice the mean lead time of a launch (and
+    with parking orbits a full drift cycle and a transfer, see
+    `ParkingTransfers.cycle`), at most `years`.
+
+    The metrics are those of each run after its warm-up: the mean spares on
+    hand and drifting to their planes (from when they leave their parking
+    orbit to their arrival), the share of failures with a spare in their
+    plane, the share of the orders of the planes whose first parking orbit
+    to drift to them had spares, the mean lead time of the orders of the
+    planes that arrived, and the costs of the satellites and launches
+    ordered from the ground, the spares held, and the propellant of the
+    transfers. As in `evaluate_spares`, the spares sent to a plane leave
+    their parking orbit's stock when they are ordered, and those that drift
+    to their planes are held only if `SparesCost.hold_drifting`. The total
+    fill rate is the study's bound (see `SparesMetrics.total_fill_rate`), of
+    the fill rates of the run.
+
+    Args:
+        chain (SupplyChain): The constellation and its launches.
+        policy (SparesPolicy): The policy.
+        costs (SparesCost): The costs.
+        years (float): The years of each run, after the warm-up.
+        warmup_years (float | None): The years of each run before its
+            metrics, or `None` for the default.
+        runs (int): The runs.
+        seed (int | numpy.random.Generator | None): The seed of the random
+            numbers, or a generator.
+
+    Returns:
+        pandas.DataFrame: the metrics of each run (see `SparesMetrics`),
+            with the total cost, indexed by run
+
+    Raises:
+        Infeasible: if a launch exceeds the launch capacity, or parking
+            orbits do not drift relative to the planes.
+    """
+    if years <= 0 or runs < 1 or (warmup_years is not None and warmup_years < 0):
+        raise ValueError("give a positive duration, a warm-up, and runs")
+    _check_launch(chain, policy)
+    if warmup_years is None:
+        warmup_years = _get_warmup(chain, policy, years)
+    rng = np.random.default_rng(seed)
+    records = [
+        _Simulation(chain, policy, costs, rng, warmup_years)
+        .run(warmup_years + years)
+        .metrics()
+        for _ in range(runs)
+    ]
+    return pd.DataFrame.from_records(records).rename_axis("run")
+
+
+def spares_space(
+    *,
+    order: Any = Integer(1, 10),
+    reorder: Any = Integer(1, 10),
+    parking_orbits: Any = Integer(1, 20),
+    parking_altitude: Any = Real(700e3, 1000e3),
+    parking_order: Any = Integer(1, 10),
+    parking_reorder: Any = Integer(1, 10),
+    constraints: Sequence[Callable[[Scope], Any]] = (),
+) -> DesignSpace:
+    """
+    Gets a fragment of a design space of spares policies (see
+    `SparesPolicy`), by default with the bounds of the optimization of Jakob
+    et al. (2019): 1 to 10 of each order quantity and reorder point, 1 to
+    20 parking orbits, and parking altitudes of 700 to 1,000 km. Each
+    field is a node of a design space (such as a design variable) or a
+    value (`None` for no parking altitude). A design's policy is configured
+    from the values of the fragment (see `configure`)::
+
+        space = DesignSpace(spares=spares_space(reorder=Integer(0, 10)))
+        policy = configure(SparesPolicy(), design.spares)
+
+    Args:
+        order (Any): The order quantity of each plane.
+        reorder (Any): The reorder point of each plane.
+        parking_orbits (Any): The parking orbits.
+        parking_altitude (Any): The altitude of the parking orbits (meters).
+        parking_order (Any): The order quantity of each parking orbit.
+        parking_reorder (Any): The reorder point of each parking orbit.
+        constraints (Sequence[Callable]): Other constraints of the fragment.
+
+    Returns:
+        DesignSpace: the fragment
+    """
+    return DesignSpace(
+        constraints=list(constraints),
+        order=order,
+        reorder=reorder,
+        parking_orbits=parking_orbits,
+        parking_altitude=parking_altitude,
+        parking_order=parking_order,
+        parking_reorder=parking_reorder,
+    )
