@@ -163,7 +163,11 @@ class Crosslinks(BaseModel):
     `tatc.analysis.compute_latencies`). Two satellites link while both are
     active and they have a line of sight that grazes the Earth no lower
     than `min_grazing_altitude` (and within `max_range`, if given), if they
-    are in the planes of `links` and, with `pairs`, are a pair named.
+    are in the planes of `links` and, with `pairs`, are a pair named. A
+    satellite added to an architecture with `pairs` (see
+    `Architecture.with_members`) links with no other until a pair names it,
+    so its value (see `ArchitectureEvaluation.add_one`) is without
+    crosslinks.
     """
 
     links: Literal["all", "intra-plane", "inter-plane"] = Field(
@@ -442,7 +446,9 @@ class Architecture(BaseModel):
     ) -> Architecture:
         """
         Gets a copy of the architecture with other members (each in the field
-        of its kind), such as to measure the value of a platform it lacks.
+        of its kind), such as to measure the value of a platform it lacks,
+        and the same crosslinks (with `Crosslinks.pairs`, the satellites
+        added link with no other).
 
         Args:
             *members (Member | Iterable[Member]): The members (or lists of

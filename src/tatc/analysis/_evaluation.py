@@ -40,7 +40,7 @@ from .communications.data_flow import (
 )
 from .communications._downlinks import _downlink_data
 from .communications._during_contact import DuringContact, _check_option
-from .communications.crosslinks import collect_crosslinks
+from .communications.crosslinks import _as_nanoseconds, collect_crosslinks
 from .communications.latency_sampling import collect_downlinks, collect_relay_contacts
 from ._frames import (
     get_empty_crosslinks_frame,
@@ -352,19 +352,37 @@ class ArchitectureParts:
                 self.crosslinks[keys[a.name, b.name]] = groups.get(
                     frozenset((a.name, b.name)), found.iloc[:0]
                 )
-        frames = []
+        # the crosslinks of the pairs of satellites active together, clipped
+        # to when both are (only those of pairs active for part of the period)
+        frames, firsts, lasts = [], [], []
         for a, b in pairs:
             first = max(periods[a.name][0], periods[b.name][0])
             last = min(periods[a.name][1], periods[b.name][1])
-            if last > first:
-                frames.append(
-                    _clip_contacts(
-                        self.crosslinks[keys[a.name, b.name]],
-                        ActiveWindow(start=first, end=last),
-                        timedelta(0),
-                    )
-                )
-        crosslinks = concat_frames(frames, get_empty_crosslinks_frame)
+            rows = self.crosslinks[keys[a.name, b.name]]
+            if last > first and len(rows) > 0:
+                frames.append(rows)
+                firsts.append(pd.Timestamp(first).value)
+                lasts.append(pd.Timestamp(last).value)
+        if not frames:
+            return get_empty_crosslinks_frame()
+        crosslinks = pd.concat(frames, ignore_index=True)
+        counts = [len(rows) for rows in frames]
+        first, last = np.repeat(firsts, counts), np.repeat(lasts, counts)
+        clipped = (first > pd.Timestamp(self.start).value) | (
+            last < pd.Timestamp(self.end).value
+        )
+        if clipped.any():
+            start = np.maximum(_as_nanoseconds(crosslinks["start"]), first)
+            end = np.minimum(_as_nanoseconds(crosslinks["end"]), last)
+            kept = ~clipped | (end > start)
+            crosslinks = crosslinks.assign(
+                start=pd.to_datetime(start, utc=True), end=pd.to_datetime(end, utc=True)
+            )
+            crosslinks["epoch"] = crosslinks["epoch"].where(
+                ~clipped,
+                crosslinks["start"] + (crosslinks["end"] - crosslinks["start"]) / 2,
+            )
+            crosslinks = crosslinks[kept]
         return crosslinks.sort_values("start", kind="stable").reset_index(drop=True)
 
 

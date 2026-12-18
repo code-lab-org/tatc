@@ -191,6 +191,20 @@ def _as_nanoseconds(values: pd.Series) -> np.ndarray:
     return pd.DatetimeIndex(pd.to_datetime(values, utc=True)).as_unit("ns").asi8
 
 
+def _merge_intervals(
+    starts: np.ndarray, ends: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Merges overlapping intervals (in order of start) into intervals that do
+    not overlap, whose ends are then in order too.
+    """
+    if len(starts) == 0:
+        return starts, ends
+    reached = np.maximum.accumulate(ends)
+    new = np.concatenate([[True], starts[1:] > reached[:-1]])
+    return starts[new], np.maximum.reduceat(ends, np.flatnonzero(new))
+
+
 def _get_crosslink_windows(crosslinks: pd.DataFrame, duration: timedelta) -> _Windows:
     """
     Gets the windows of crosslinks (see `collect_crosslinks`) long enough
@@ -233,12 +247,8 @@ def _get_crosslink_windows(crosslinks: pd.DataFrame, duration: timedelta) -> _Wi
     ):
         if first == last:
             continue
-        left, right = starts[first:last], ends[first:last]
-        # overlapping windows of a link merged (so that their ends are in
-        # order), then those too short dropped
-        reached = np.maximum.accumulate(right)
-        new = np.concatenate([[True], left[1:] > reached[:-1]])
-        left, right = left[new], np.maximum.reduceat(right, np.flatnonzero(new))
+        # overlapping windows of a link merged, then those too short dropped
+        left, right = _merge_intervals(starts[first:last], ends[first:last])
         long = right - left >= minimum
         if long.any():
             links.append(

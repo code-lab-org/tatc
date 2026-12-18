@@ -270,6 +270,23 @@ class _Pair(BaseModel):
     crosslinks: Crosslinks
 
 
+def _get_pair_key(first: str, second: str, crosslinks: str) -> str:
+    """
+    Gets the key of a pair of satellites (see `_Pair`) from the keys of its
+    satellites (see `get_satellite_key`) and the content of its crosslinks.
+    """
+    return digest(
+        canonical(
+            {
+                "type": "_Pair",
+                "first": first,
+                "second": second,
+                "crosslinks": crosslinks,
+            }
+        )
+    )
+
+
 def _index_pairs(pairs: list[_Pair]) -> tuple[list[Satellite], list[tuple[int, int]]]:
     """
     Gets the satellites of pairs, each once by its content (twice for a pair
@@ -411,32 +428,38 @@ class _Cached:
             for s in satellites
         ]
         keys = [get_satellite_key(s) for s in plain]
-        # (each pair in the order of its satellites' keys)
+        # (each pair in the order of its satellites' keys, keyed by them)
         ordered = [(u, v) if keys[u] <= keys[v] else (v, u) for u, v in pairs]
+        content = canonical(geometry.model_dump(mode="json"))
         # pylint: disable-next=protected-access
         results = self.observations._crosslinks(start, end).get_many(
             [
-                _Pair(first=plain[u], second=plain[v], crosslinks=geometry)
+                _Pair.model_construct(
+                    first=plain[u], second=plain[v], crosslinks=geometry
+                )
                 for u, v in ordered
             ],
             partial(_crosslink_pairs, start, end),
+            keys=[_get_pair_key(keys[u], keys[v], content) for u, v in ordered],
         )
-        frames = []
-        for (u, v), rows in zip(ordered, results):
-            if len(rows) == 0:
-                continue
-            reverse = rows["reversed"].to_numpy(dtype=bool)
-            first, second = satellites[u].name, satellites[v].name
-            frames.append(
-                rows.drop(columns="reversed").assign(
-                    satellite=np.where(reverse, second, first),
-                    crosslink_satellite=np.where(reverse, first, second),
-                )
-            )
-        columns = list(get_empty_crosslinks_frame().columns)
-        if not frames:
+        # each pair's crosslinks named by its satellites, all together
+        named = [
+            (u, v, rows) for (u, v), rows in zip(ordered, results) if len(rows) > 0
+        ]
+        if not named:
             return get_empty_crosslinks_frame()
-        found = pd.concat(frames, ignore_index=True)[columns]
+        found = pd.concat([rows for _, _, rows in named], ignore_index=True)
+        counts = [len(rows) for _, _, rows in named]
+        first = np.repeat(
+            np.array([satellites[u].name for u, _, _ in named], dtype=object), counts
+        )
+        second = np.repeat(
+            np.array([satellites[v].name for _, v, _ in named], dtype=object), counts
+        )
+        reverse = found["reversed"].to_numpy(dtype=bool)
+        found["satellite"] = np.where(reverse, second, first)
+        found["crosslink_satellite"] = np.where(reverse, first, second)
+        found = found[list(get_empty_crosslinks_frame().columns)]
         return found.sort_values("start", kind="stable").reset_index(drop=True)
 
 

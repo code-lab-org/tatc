@@ -15,7 +15,13 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 
-from .crosslinks import _Windows, _as_nanoseconds, _get_crosslink_windows, _route_data
+from .crosslinks import (
+    _Windows,
+    _as_nanoseconds,
+    _get_crosslink_windows,
+    _merge_intervals,
+    _route_data,
+)
 from ._during_contact import (
     DuringContact,
     DuringContactOptions,
@@ -308,21 +314,17 @@ def _get_contact_bounds(
     of `during_contact` downlinks data sooner.
     """
     never = np.iinfo(np.int64).max
-    intervals = []
-    satellites = downlinks["satellite"].to_numpy(dtype=object)
-    starts = _as_nanoseconds(downlinks["start"]) if len(downlinks) else np.zeros(0)
-    ends = _as_nanoseconds(downlinks["end"]) if len(downlinks) else np.zeros(0)
-    for name in names:
-        mine = satellites == name
-        order = np.argsort(starts[mine], kind="stable")
-        left, right = starts[mine][order], ends[mine][order]
-        # (overlapping contacts merged, so that their ends are in order)
-        reached = np.maximum.accumulate(right) if len(right) else right
-        new = np.concatenate([[True], left[1:] > reached[:-1]])[: len(left)]
-        if len(left):
-            right = np.maximum.reduceat(right, np.flatnonzero(new))
-            left = left[new]
-        intervals.append((left.astype(np.int64), np.asarray(right, dtype=np.int64)))
+    # the contacts of each satellite, in order of start
+    codes = pd.Index(names).get_indexer(downlinks["satellite"].to_numpy(dtype=object))
+    starts = _as_nanoseconds(downlinks["start"])
+    ends = _as_nanoseconds(downlinks["end"])
+    order = np.lexsort((starts, codes))
+    order = order[codes[order] >= 0]
+    bounds = np.searchsorted(codes[order], np.arange(len(names) + 1))
+    intervals = [
+        _merge_intervals(starts[order[a:b]], ends[order[a:b]])
+        for a, b in zip(bounds[:-1], bounds[1:])
+    ]
 
     def soonest(holders: np.ndarray, times: np.ndarray) -> np.ndarray:
         bound = np.full(len(times), never, dtype=np.int64)

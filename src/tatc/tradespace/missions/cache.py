@@ -368,7 +368,10 @@ class SatelliteCache(Forgetful):
         return results
 
     def get_many(
-        self, items: Iterable[Any], compute: Callable[[list[Any]], list[Any]]
+        self,
+        items: Iterable[Any],
+        compute: Callable[[list[Any]], list[Any]],
+        keys: Iterable[str] | None = None,
     ) -> list[Any]:
         """
         Gets the results of items (satellites, or other models keyed by their
@@ -381,12 +384,17 @@ class SatelliteCache(Forgetful):
             items (Iterable[Any]): The items.
             compute (Callable): A function of a list of items that gives
                 the list of their results.
+            keys (Iterable[str] | None): The key of each item, if computed
+                already (which must identify its content, as
+                `get_satellite_key` does), or `None` to compute them.
 
         Returns:
             list: the result of each item
         """
         items = list(items)
-        keys = [get_satellite_key(item) for item in items]
+        keys = (
+            [get_satellite_key(item) for item in items] if keys is None else list(keys)
+        )
         results: dict[str, Any] = {}
         missing: dict[str, Any] = {}
         for key, item in zip(keys, items):
