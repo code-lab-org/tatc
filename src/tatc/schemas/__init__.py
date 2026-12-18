@@ -3,7 +3,7 @@ Defines object schemas.
 """
 
 from .air import Aircraft, Trajectory
-from .architecture import ActiveWindow, Architecture, Relay
+from .architecture import ActiveWindow, Architecture, Crosslinks, Relay
 from .agility import Agility
 from .attitude import (
     Attitude,
@@ -31,13 +31,16 @@ from .communication import (
 from .instrument import (
     AllInstruments,
     ConicalInstrument,
+    GainPattern,
     InSituInstrument,
     Instrument,
     LimbSounder,
     OccultationReceiver,
     PixelShape,
     PointedInstrument,
+    ReceiverAntenna,
     RecordingYield,
+    ReflectometryReceiver,
     ScanDirection,
     ScanStart,
 )
@@ -109,6 +112,7 @@ __all__ = [
     "Agility",
     "CircularOrbit",
     "ConicalInstrument",
+    "GainPattern",
     "GeneralPerturbationsOrbit",
     "GeosynchronousOrbit",
     "GroundStation",
@@ -127,9 +131,12 @@ __all__ = [
     "PointedInstrument",
     "PrecessingOrbit",
     "RadarBand",
+    "ReceiverAntenna",
     "RecordingYield",
+    "ReflectometryReceiver",
     "RadarStation",
     "Relay",
+    "Crosslinks",
     "SOCConstellation",
     "Satellite",
     "ScanDirection",

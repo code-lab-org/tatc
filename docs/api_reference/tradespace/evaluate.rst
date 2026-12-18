@@ -22,6 +22,9 @@ Observation Studies
 
 .. autoclass:: tatc.tradespace.Targets
 
+.. autoclass:: tatc.tradespace.ResponseMetrics
+   :members: __call__
+
 The parts of observation studies read the values of designs by references
 (see :doc:`define` for :py:data:`tatc.tradespace.references.Reference` and
 :py:func:`tatc.tradespace.value_of`).

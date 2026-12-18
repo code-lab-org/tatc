@@ -18,7 +18,11 @@ from skyfield.api import wgs84
 from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
-from .._core.ellipsoid import compute_ellipsoid_intersection, rectangular_to_geodetic
+from .._core.ellipsoid import (
+    compute_ellipsoid_intersection,
+    get_surface_normal,
+    rectangular_to_geodetic,
+)
 from ..utils.glint import compute_specular_point
 from ..utils.orbital import compute_argument_of_latitude
 from ..utils._profiles import check_angle_profile, interpolate_angle_profile
@@ -583,13 +587,7 @@ class GlintAttitude(_PointingAttitude, BaseModel):
                 np.arccos(np.clip(np.sum(los * nadir, axis=0), -1, 1))
             )
             # the elevation of the satellite (and of the Sun) seen from the point
-            up = np.array(
-                [
-                    np.cos(np.radians(latitude)) * np.cos(np.radians(longitude)),
-                    np.cos(np.radians(latitude)) * np.sin(np.radians(longitude)),
-                    np.sin(np.radians(latitude)),
-                ]
-            )
+            up = get_surface_normal(longitude, latitude)
             elevation = np.degrees(np.arcsin(np.sum(-los * up, axis=0)))
             # the direction offset toward nadir in the plane of nadir and the line of sight
             angle = np.maximum(off_nadir - self.get_offset_angle(off_nadir), 0)

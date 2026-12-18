@@ -1,15 +1,12 @@
 """
 Conventions of the results of analyses: the columns that give the times of
-observations, and their local (mean solar) times of day.
+observations.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
 from __future__ import annotations
 
-from typing import Any
-
-import numpy as np
 import pandas as pd
 
 TIME_COLUMNS = ("epoch", "time", "closest_time")
@@ -65,21 +62,3 @@ def get_observation_times(
         + ", ".join(repr(column) for column in TIME_COLUMNS)
         + ", or 'start' and 'end' column"
     )
-
-
-def get_local_hours(times: Any, longitude: Any) -> np.ndarray:
-    """
-    Gets the local (mean solar) times of day (hours, from 0 to 24) of times
-    at longitudes: the universal time of day plus the longitude (15 degrees
-    per hour).
-
-    Args:
-        times (Any): The times (naive times are taken as UTC).
-        longitude (Any): The longitudes (degrees).
-
-    Returns:
-        numpy.ndarray: the local times of day (hours)
-    """
-    times = pd.DatetimeIndex(pd.to_datetime(times, utc=True))
-    hours = (times - times.normalize()).total_seconds().to_numpy() / 3600
-    return np.mod(hours + np.asarray(longitude, dtype=float) / 15, 24)

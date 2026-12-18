@@ -27,7 +27,8 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from .._core.results import get_local_hours, get_observation_times
+from .._core.results import get_observation_times
+from .._core.time import get_local_solar_hours
 from .coverage_metrics import _get_naive_utc, _get_targets, _group_overlapping
 from .field_sampling import (
     _field_times,
@@ -573,7 +574,7 @@ def compute_local_time_coverage(
     samples = _get_samples(
         observations, time_column, merge_overlapping, sample_interval=sample_interval
     )
-    hours = get_local_hours(samples["time"], samples["longitude"])
+    hours = get_local_solar_hours(samples["time"], samples["longitude"])
     index = np.floor(hours / (24 / bins)).astype(int) % bins
     counts = (
         pd.crosstab(samples["target_hash"].to_numpy(), index)
@@ -642,7 +643,7 @@ def compute_local_time_trajectories(
             "satellite": track["satellite"].to_numpy(),
             "time": times,
             "latitude": latitude,
-            "hours": get_local_hours(times, longitude),
+            "hours": get_local_solar_hours(times, longitude),
         }
     ).sort_values(["satellite", "time"], kind="stable")
     if len(samples) == 0:

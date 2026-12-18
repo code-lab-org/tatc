@@ -22,8 +22,6 @@ from ..constants import de421
 from ..schemas import (
     AllInstruments,
     ConicalInstrument,
-    LimbSounder,
-    OccultationReceiver,
     Satellite,
 )
 from ..utils.observation import field_of_regard_to_swath_width
@@ -41,7 +39,7 @@ from ._frames import (
     build_empty_frame,
     combine_results,
 )
-from ._inputs import check_satellites, get_instrument_indices, is_single
+from ._inputs import check_satellites, get_instrument_indices, is_single, is_sounder
 
 
 def _swath_width(
@@ -60,7 +58,7 @@ def _swath_width(
     Returns:
         numpy.ndarray: The swath widths (meters).
     """
-    if isinstance(instrument, (LimbSounder, OccultationReceiver)):
+    if is_sounder(instrument):
         return np.full(len(altitude), np.nan)
     if isinstance(instrument, ConicalInstrument):
         return np.array([instrument.get_swath_width(h - elevation) for h in altitude])
@@ -254,7 +252,7 @@ def _collect_orbit_track(
     # does not use the attitude, is always valid)
     valid_obs = (
         np.ones(len(altitude), dtype=bool)
-        if isinstance(instrument, (LimbSounder, OccultationReceiver))
+        if is_sounder(instrument)
         else instrument.is_valid_observation(orbit_track)
     )
     columns = {

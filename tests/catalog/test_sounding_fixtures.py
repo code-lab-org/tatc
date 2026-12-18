@@ -3,10 +3,12 @@ Regression tests that recompute the results of the sounder entries from reduced
 fixtures: the limb sounders MLS and SABER (scans and reference tangent points, written
 by `validation/catalog/validate_catalog_mls.py` and
 `validation/catalog/validate_catalog_saber.py`, see `validation/catalog/sounding.py`),
-and the radio occultation receivers TGRS of COSMIC-2 and GRAS of Metop (occultations
+the radio occultation receivers TGRS of COSMIC-2 and GRAS of Metop (occultations
 and the tangent points of the straight lines between recorded positions, written by
 `validation/catalog/validate_catalog_tgrs.py` and
-`validation/catalog/validate_catalog_gras.py`, see `validation/catalog/occultation.py`).
+`validation/catalog/validate_catalog_gras.py`, see `validation/catalog/occultation.py`),
+and the reflectometry receivers DDMI of CYGNSS (recorded specular points, written by
+`validation/catalog/validate_catalog_ddmi.py`).
 
 These detect changes in TAT-C's results without network access. They do not themselves
 establish agreement with the reference data, which the scripts do.
@@ -16,21 +18,20 @@ establish agreement with the reference data, which the scripts do.
 
 import pathlib
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
-from pyproj import Geod
 
 from tatc.analysis import collect_limb_observations
 from tatc.analysis.limb_sampling import ScanDirection
 from tatc.catalog import get_entry
 from tatc.schemas import GeneralPerturbationsOrbit, Satellite
+from tatc.utils import geodesic_distance
 
 from .common import use_fixture_earth_orientation
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
-GEOD = Geod(ellps="WGS84")
 # the window either side of an occultation in which it is predicted, as the script
 # predicts the fixture's occultations
 OCCULTATION_WINDOW = timedelta(minutes=10)
@@ -97,9 +98,9 @@ class _LimbFixture:
                 latitude[i] = row.position.y
                 longitude[i] = row.position.x
         distance = (
-            GEOD.inv(
+            geodesic_distance(
                 longitude, latitude, self._get("longitude"), self._get("latitude")
-            )[2]
+            )
             / 1e3
         )
         error = elapsed - self._get("elapsed")
@@ -213,7 +214,7 @@ class _OccultationFixture:
             errors.append((found.time.iloc[k].to_pydatetime() - time).total_seconds())
             position = found.position.iloc[k]
             distances.append(
-                GEOD.inv(position.x, position.y, longitude, latitude)[2] / 1e3
+                geodesic_distance(position.x, position.y, longitude, latitude) / 1e3
             )
         self.assertAlmostEqual(
             float(np.median(distances)),
@@ -241,6 +242,106 @@ class TestGRASFixture(_OccultationFixture, unittest.TestCase):
     """
 
     entry_id = "gras"
+
+
+class TestDDMIFixture(unittest.TestCase):
+    """
+    Regression tests of CYGNSS's reflections: each sampled reflection is seen at its
+    time, at the recorded distances from the recorded specular points, and the
+    recorded reflections at sampled times are tracked (of every GPS transmitter) in
+    the recorded share.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        with np.load(FIXTURES / "ddmi.npz", allow_pickle=False) as data:
+            use_fixture_earth_orientation(cls, data)
+            cls.data = {key: data[key] for key in data.files}
+        cls.entry = get_entry("ddmi")
+        cls.sounding = cls.entry.configurations["reflections"].sounding
+        cls.satellites = {
+            name: Satellite(
+                name=name,
+                orbit=GeneralPerturbationsOrbit.from_tle(lines.split("\n")),
+            )
+            for name, lines in zip(cls.data["satellites"], cls.data["element_sets"])
+        }
+        cls.recorded = cls.entry.record.configurations["reflections"].fixture_metrics
+
+    def test_reflections(self):
+        """
+        Test that every sampled reflection is seen, at the recorded distances from
+        the recorded specular points.
+        """
+        distances = []
+        for receiver, transmitter, day, seconds, longitude, latitude in zip(
+            self.data["receiver"],
+            self.data["transmitter"],
+            self.data["row_day"],
+            self.data["true_seconds"],
+            self.data["true_longitude"],
+            self.data["true_latitude"],
+        ):
+            time = datetime.fromisoformat(str(day)).replace(
+                tzinfo=timezone.utc
+            ) + timedelta(seconds=float(seconds))
+            found = self.sounding.collect_observations(
+                self.satellites[str(receiver)],
+                self.satellites[str(transmitter)],
+                time,
+                time + timedelta(seconds=1),
+                time_step=timedelta(seconds=1),
+                tracked=False,
+            )
+            self.assertEqual(len(found), 1)
+            point = found.geometry.iloc[0]
+            distances.append(
+                geodesic_distance(point.x, point.y, longitude, latitude) / 1e3
+            )
+        self.assertAlmostEqual(
+            float(np.median(distances)),
+            self.recorded["specular_position_median"],
+            places=4,
+        )
+
+    def test_tracked(self):
+        """
+        Test the share of the recorded reflections at the sampled times that the
+        receiver's channels track, of the reflections of every GPS transmitter.
+        """
+        gps = [
+            satellite
+            for name, satellite in self.satellites.items()
+            if name.startswith("PRN ")
+        ]
+        keys = zip(
+            self.data["tracked_receiver"],
+            self.data["tracked_day"],
+            self.data["tracked_seconds"],
+        )
+        tracked = []
+        found = {}
+        for key, transmitter in zip(keys, self.data["tracked_transmitter"]):
+            if key not in found:
+                receiver, day, seconds = key
+                time = datetime.fromisoformat(str(day)).replace(
+                    tzinfo=timezone.utc
+                ) + timedelta(seconds=float(seconds))
+                found[key] = set(
+                    self.sounding.collect_observations(
+                        self.satellites[str(receiver)],
+                        gps,
+                        time,
+                        time + timedelta(seconds=1),
+                        time_step=timedelta(seconds=1),
+                    ).transmitter
+                )
+            tracked.append(str(transmitter) in found[key])
+        self.assertAlmostEqual(
+            100 * float(np.mean(tracked)),
+            self.recorded["reflection_tracked"],
+            places=4,
+        )
 
 
 if __name__ == "__main__":
