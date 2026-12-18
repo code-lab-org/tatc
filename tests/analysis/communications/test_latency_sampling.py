@@ -9,6 +9,7 @@ import unittest.mock
 from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 from shapely.geometry import Point as ShapelyPoint
 from shapely.geometry import box
@@ -24,6 +25,7 @@ from tatc.analysis import (
     summarize_contacts,
     collect_contact_gaps,
 )
+from tatc.analysis.communications import _downlinks as downlinks_module
 from tatc.analysis.communications import crosslinks as crosslinks_module
 from tatc.analysis.communications.crosslinks import _get_crosslink_windows
 from tatc.schemas import (
@@ -1013,6 +1015,41 @@ class TestCrosslinkLatencies(unittest.TestCase):
                 self.observations, self.downlinks, "immediate", crosslinks=crosslinks
             )
         pd.testing.assert_frame_equal(chunked, whole)
+
+    def test_pruned_routes(self):
+        """
+        Test that routes skipped (as they could not deliver data sooner than
+        a downlink found) do not change the latencies, by any option.
+        """
+        self.observations = gpd.GeoDataFrame(
+            [self._observation(name, t) for name in "AB" for t in (0, 5, 20, 31, 95)],
+            crs="EPSG:4326",
+        )
+        crosslinks = self._crosslinks(
+            [("A", "B", 0, 10), ("B", "C", 15, 25), ("A", "C", 32, 36)]
+        )
+        never = np.iinfo(np.int64).min
+        route = downlinks_module._route_data
+        for option in ["end", "next", "immediate", {"A": "next", "C": "end"}]:
+            pruned = compute_latencies(
+                self.observations, self.downlinks, option, crosslinks=crosslinks
+            )
+            with (
+                unittest.mock.patch.object(
+                    downlinks_module,
+                    "_get_contact_bounds",
+                    lambda names, downlinks: lambda h, t: np.full(len(t), never),
+                ),
+                unittest.mock.patch.object(
+                    downlinks_module,
+                    "_route_data",
+                    lambda *a, deadline=None, **k: route(*a, **k),
+                ),
+            ):
+                full = compute_latencies(
+                    self.observations, self.downlinks, option, crosslinks=crosslinks
+                )
+            pd.testing.assert_frame_equal(pruned, full)
 
     def test_shared_routes(self):
         """

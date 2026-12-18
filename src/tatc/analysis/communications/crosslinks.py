@@ -254,6 +254,7 @@ def _route_data(
     *,
     duration: int,
     buffer: int,
+    deadline: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Routes data through crosslinks from the satellites where it is ready
@@ -265,7 +266,10 @@ def _route_data(
     arrival at each satellite by at most each number of crosslinks is found
     in rounds of one more crosslink (on a time-dependent network whose links
     are first in, first out), for the data together (in chunks, to bound
-    the memory of large constellations).
+    the memory of large constellations). With a `deadline` of each data
+    (nanoseconds), such as when its own satellite downlinks it, routes that
+    reach a satellite no sooner are dropped (and not followed further), as
+    they could not deliver the data sooner.
 
     Returns:
         tuple: the routes of the data over crosslinks (not those of no
@@ -278,6 +282,12 @@ def _route_data(
     """
     sources = np.asarray(sources, dtype=np.int64)
     ready = np.asarray(ready, dtype=np.int64)
+    never = np.iinfo(np.int64).max
+    deadline = (
+        np.full(len(sources), never, dtype=np.int64)
+        if deadline is None
+        else np.asarray(deadline, dtype=np.int64)
+    )
     data = np.flatnonzero(sources >= 0)
     # the data routed in chunks, each of at most _ROUTED_CELLS arrival times
     # (of the data and satellites), as the data is routed independently
@@ -288,6 +298,7 @@ def _route_data(
             chunk,
             sources[chunk],
             ready[chunk],
+            deadline[chunk],
             duration=duration,
             buffer=buffer,
         )
@@ -304,13 +315,14 @@ def _route_chunk(
     data: np.ndarray,
     sources: np.ndarray,
     ready: np.ndarray,
+    deadline: np.ndarray,
     *,
     duration: int,
     buffer: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
-    Routes data (its positions, the satellites where it is ready, and the
-    times) through crosslinks (see `_route_data`).
+    Routes data (its positions, the satellites where it is ready, the
+    times, and the deadlines) through crosslinks (see `_route_data`).
     """
     never = np.iinfo(np.int64).max
     best = np.full((len(data), len(windows.index)), never, dtype=np.int64)
@@ -337,6 +349,8 @@ def _route_chunk(
             arrival[rows, v] = np.minimum(
                 arrival[rows, v], np.maximum(time, starts[k]) + duration + buffer
             )
+        # (no sooner than the deadline: dropped)
+        arrival[arrival >= deadline[:, np.newaxis]] = never
         improved = arrival < best
         best = np.where(improved, arrival, best)
         row, satellite = np.nonzero(improved)

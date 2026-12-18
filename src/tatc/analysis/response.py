@@ -33,11 +33,10 @@ from .._core.results import get_observation_times
 from .communications.commanding import compute_command_times
 from ._inputs import get_chances
 from .coverage_metrics import _get_targets
-from .communications.latency_sampling import (
+from .communications._downlinks import _check_durations, _downlink_data
+from .communications._during_contact import (
     DuringContactOptions,
     _check_during_contact,
-    _check_durations,
-    _downlink_data,
 )
 
 RESPONSE_COLUMNS = (

@@ -367,6 +367,43 @@ class SatelliteCache(Forgetful):
             return pd.concat(non_empty, ignore_index=True)
         return results
 
+    def get_many(
+        self, items: Iterable[Any], compute: Callable[[list[Any]], list[Any]]
+    ) -> list[Any]:
+        """
+        Gets the results of items (satellites, or other models keyed by their
+        content, see `get_satellite_key`), computing those not cached
+        together with `compute` (which gives the result of each, as the
+        function would), such as when computing several at once is faster
+        than one at a time. The results are not relabeled.
+
+        Args:
+            items (Iterable[Any]): The items.
+            compute (Callable): A function of a list of items that gives
+                the list of their results.
+
+        Returns:
+            list: the result of each item
+        """
+        items = list(items)
+        keys = [get_satellite_key(item) for item in items]
+        results: dict[str, Any] = {}
+        missing: dict[str, Any] = {}
+        for key, item in zip(keys, items):
+            if key in results or key in missing:
+                continue
+            try:
+                results[key] = self._load(key)
+                self.hits += 1
+            except KeyError:
+                missing[key] = item
+        if missing:
+            for key, result in zip(missing, compute(list(missing.values()))):
+                self.misses += 1
+                self._store(key, result)
+                results[key] = result
+        return [results[key] for key in keys]
+
     def clear_memory(self) -> None:
         """
         Clears the cache in memory and its statistics (not the results on

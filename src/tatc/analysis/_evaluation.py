@@ -23,7 +23,14 @@ import pandas as pd
 from .._core.results import get_observation_times
 from .._core.warnings import warn
 from ..schemas import AllPlatforms, GroundStation, Satellite
-from ..schemas.architecture import ActiveWindow, Architecture, Member, Relay, _field_of
+from ..schemas.architecture import (
+    ActiveWindow,
+    Architecture,
+    Crosslinks,
+    Member,
+    Relay,
+    _field_of,
+)
 from ..schemas.communication import DataFlow
 from ._platforms import PLATFORM_KINDS, get_platform_kind
 from .communications.data_flow import (
@@ -31,14 +38,10 @@ from .communications.data_flow import (
     analyze_data_flow,
     find_data_flow_downlinks,
 )
-from .communications._during_contact import _check_option
+from .communications._downlinks import _downlink_data
+from .communications._during_contact import DuringContact, _check_option
 from .communications.crosslinks import collect_crosslinks
-from .communications.latency_sampling import (
-    DuringContact,
-    _downlink_data,
-    collect_downlinks,
-    collect_relay_contacts,
-)
+from .communications.latency_sampling import collect_downlinks, collect_relay_contacts
 from ._frames import (
     get_empty_crosslinks_frame,
     get_empty_footprint_observations,
@@ -106,6 +109,45 @@ class _Analyses(Protocol):
     ) -> pd.DataFrame:
         """Gets the contacts of a satellite with ground stations and relays."""
         raise NotImplementedError
+
+    def crosslink(
+        self,
+        satellites: list[Satellite],
+        pairs: list[tuple[int, int]],
+        crosslinks: Crosslinks,
+        start: datetime,
+        end: datetime,
+    ) -> pd.DataFrame:
+        """
+        Gets the crosslinks of pairs of satellites (indices) over a period
+        (see `tatc.analysis.collect_crosslinks`), by the geometry of
+        `crosslinks` (not its pairs or times).
+        """
+        raise NotImplementedError
+
+
+def collect_pair_crosslinks(
+    satellites: list[Satellite],
+    pairs: list[tuple[int, int]],
+    crosslinks: Crosslinks,
+    start: datetime,
+    end: datetime,
+) -> gpd.GeoDataFrame:
+    """
+    Collects the crosslinks of pairs of satellites (indices) over a period
+    (see `collect_crosslinks`), by the geometry of `crosslinks` (not its
+    pairs or times).
+    """
+    return collect_crosslinks(
+        satellites,
+        start,
+        end,
+        links=crosslinks.links,
+        pairs=pairs,
+        min_grazing_altitude=crosslinks.min_grazing_altitude,
+        max_range=crosslinks.max_range,
+        plane_tolerance=crosslinks.plane_tolerance,
+    )
 
 
 def collect_contacts(
@@ -293,15 +335,12 @@ class ArchitectureParts:
         if missing:
             involved = list({s.name: s for pair in missing for s in pair}.values())
             index = {s.name: i for i, s in enumerate(involved)}
-            found = collect_crosslinks(
+            found = self.analyses.crosslink(
                 involved,
+                [(index[a.name], index[b.name]) for a, b in missing],
+                settings,
                 self.start,
                 self.end,
-                links=settings.links,
-                pairs=[(index[a.name], index[b.name]) for a, b in missing],
-                min_grazing_altitude=settings.min_grazing_altitude,
-                max_range=settings.max_range,
-                plane_tolerance=settings.plane_tolerance,
             )
             groups = {
                 frozenset(pair): rows

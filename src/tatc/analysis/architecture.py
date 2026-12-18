@@ -28,17 +28,18 @@ from ..schemas import (
     RadarStation,
     Satellite,
 )
-from ..schemas.architecture import Architecture, Relay
+from ..schemas.architecture import Architecture, Crosslinks, Relay
 from ..schemas.communication import DataFlow
 from ._evaluation import (
     ArchitectureEvaluation,
     ArchitectureParts,
     collect_contacts,
+    collect_pair_crosslinks,
     concat_frames,
     evaluate_parts,
 )
 from ._platforms import PLATFORM_KINDS, get_platform_kind
-from .communications.latency_sampling import DuringContact
+from .communications._during_contact import DuringContact
 from .._core.time import check_time_window
 from .footprints import (
     collect_footprint_observations,
@@ -239,6 +240,17 @@ class _Direct:
     ) -> pd.DataFrame:
         """Gets the contacts of a satellite with ground stations and relays."""
         return collect_contacts(satellite, ground_stations, relays, start, end)
+
+    def crosslink(
+        self,
+        satellites: list[Satellite],
+        pairs: list[tuple[int, int]],
+        crosslinks: Crosslinks,
+        start: datetime,
+        end: datetime,
+    ) -> pd.DataFrame:
+        """Gets the crosslinks of pairs of satellites (indices) over a period."""
+        return collect_pair_crosslinks(satellites, pairs, crosslinks, start, end)
 
 
 def _content(model: Any) -> str:
