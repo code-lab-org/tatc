@@ -37,7 +37,7 @@ from ...schemas.communication import Receiver, Transmitter
 from ...schemas.space import Satellite, WalkerConstellation
 from ...utils.link_budget import compute_link_rate
 from ...utils.observation import compute_earth_central_angle
-from ..._core.ellipsoid import get_surface_normals
+from ..._core.ellipsoid import get_surface_normal
 from ..._core.time import to_time
 
 
@@ -122,7 +122,9 @@ def count_satellites_in_view(
     from scipy.spatial import cKDTree  # pylint: disable=import-outside-toplevel
 
     positions = _check_positions(positions)
-    points = get_surface_normals(longitudes, latitudes).reshape(-1, 3)
+    points = np.moveaxis(get_surface_normal(longitudes, latitudes), 0, -1).reshape(
+        -1, 3
+    )
     units, angles = _coverage_angles(positions, min_elevation_angle)
     counts = np.zeros((positions.shape[0], len(points)), dtype=np.int64)
     if len(points) == 0 or positions.shape[1] == 0:
@@ -161,7 +163,7 @@ def compute_station_geometry(
             satellites, stations).
     """
     positions = _check_positions(positions)
-    up = get_surface_normals(longitudes, latitudes).reshape(-1, 3)
+    up = np.moveaxis(get_surface_normal(longitudes, latitudes), 0, -1).reshape(-1, 3)
     shape = positions.shape[:2] + (len(up),)
     elevation, distance = np.empty(shape), np.empty(shape)
     for t, position in enumerate(positions):  # the offsets of one time at a time
@@ -333,7 +335,7 @@ def compute_satellite_demand(
 
     positions = _check_positions(positions)
     population = np.asarray(population, dtype=float).ravel()
-    cells = get_surface_normals(longitudes, latitudes).reshape(-1, 3)
+    cells = np.moveaxis(get_surface_normal(longitudes, latitudes), 0, -1).reshape(-1, 3)
     if len(cells) != len(population):
         raise ValueError("give a population for each cell")
     if beams < 1:
@@ -682,7 +684,7 @@ def sample_exceedances(
         raise ValueError("The times must be in increasing order.")
     if rate <= 0:
         raise ValueError("The rate must be positive.")
-    units = get_surface_normals(np.ravel(longitudes), np.ravel(latitudes))
+    units = get_surface_normal(np.ravel(longitudes), np.ravel(latitudes)).T
     if correlation is None:
         root = np.eye(len(units))
     else:

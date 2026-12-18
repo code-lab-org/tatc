@@ -34,7 +34,7 @@ import numpy.typing as npt
 from skyfield.framelib import itrs
 
 from ..schemas.orbit import AllOrbits
-from .._core.ellipsoid import geodetic_to_rectangular, get_surface_normals
+from .._core.ellipsoid import geodetic_to_rectangular, get_surface_normal
 from .._core.geometry import get_point_coordinates
 from .._core.time import to_time_from_offsets
 
@@ -122,7 +122,7 @@ def compute_access_profiles(
             first : first + _POINTS_PER_CHUNK
         ].T
         sites = geodetic_to_rectangular(longitude, latitude, elevation).T
-        up = get_surface_normals(longitude, latitude)
+        up = get_surface_normal(longitude, latitude).T
         offsets = positions.T[None, :, :] - sites[:, None, :]
         sine = np.einsum("psk,pk->ps", offsets, up) / np.linalg.norm(offsets, axis=-1)
         bound = np.sin(np.radians(minimum[first : first + _POINTS_PER_CHUNK]))
@@ -412,14 +412,16 @@ def design_constellation_pattern(
         method (Literal["minimum", "symmetric"]): The fewest satellites of
             any pattern (the default) or of any quasi-symmetric pattern.
         time_limit (float | None): The time (seconds) after which to stop the
-            solver (for `method="minimum"`), or None (the default) for no
-            limit.
+            solver (only with `method="minimum"`), or None (the default) for
+            no limit.
 
     Returns:
         ConstellationPattern: the pattern
     """
     if method not in ("minimum", "symmetric"):
         raise ValueError(f"unknown method {method!r}")
+    if method == "symmetric" and time_limit is not None:
+        raise ValueError('a time limit is only for method="minimum"')
     arrays = _as_profiles(profiles)
     if method == "symmetric" and len(arrays) != 1:
         raise ValueError("a symmetric pattern has one sub-constellation")

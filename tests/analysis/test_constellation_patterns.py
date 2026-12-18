@@ -262,6 +262,11 @@ class TestDesignConstellationPattern(unittest.TestCase):
                 [self.profile, self.profile], method="symmetric"
             )
 
+    def test_symmetric_time_limit(self):
+        """A time limit is only for the fewest satellites of any pattern."""
+        with self.assertRaisesRegex(ValueError, "time limit"):
+            design_constellation_pattern(self.profile, method="symmetric", time_limit=5)
+
     def test_infeasible(self):
         """A requirement that no pattern meets raises an error."""
         profile = np.zeros((1, 5), dtype=bool)

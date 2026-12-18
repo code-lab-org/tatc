@@ -316,11 +316,13 @@ def get_surface_normal(
     longitude: npt.ArrayLike, latitude: npt.ArrayLike
 ) -> npt.NDArray:
     """
-    Gets the unit normals (shape (3, N)) of the WGS 84 ellipsoid at geodetic
-    longitudes and latitudes (degrees).
+    Gets the unit normals (Earth-fixed, shape (3, ...) of the longitudes and
+    latitudes) of the WGS 84 ellipsoid at geodetic longitudes and latitudes
+    (degrees): the local vertical (up) of each position. Of geocentric
+    latitudes, they are the unit vectors of positions on a sphere.
     """
-    lon = np.radians(longitude)
-    lat = np.radians(latitude)
+    lon = np.radians(np.asarray(longitude, dtype=float))
+    lat = np.radians(np.asarray(latitude, dtype=float))
     return np.array([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
 
 
@@ -477,29 +479,6 @@ def get_surface_directions(
     """
     position = geodetic_to_rectangular(longitude, latitude, elevation)
     return position / np.linalg.norm(position, axis=0)
-
-
-def get_surface_normals(
-    longitude: npt.ArrayLike, latitude: npt.ArrayLike
-) -> npt.NDArray[np.float64]:
-    """
-    Gets the unit normals (Earth-fixed, shape (..., 3)) of the WGS 84
-    ellipsoid at geodetic longitudes and latitudes: the local vertical (up)
-    of each position. Of geocentric latitudes, they are the unit vectors of
-    positions on a sphere.
-
-    Args:
-        longitude (numpy.typing.ArrayLike): The longitudes (degrees).
-        latitude (numpy.typing.ArrayLike): The latitudes (degrees).
-
-    Returns:
-        numpy.typing.NDArray[numpy.float64]: the unit normals
-    """
-    lon = np.radians(np.asarray(longitude, dtype=float))
-    lat = np.radians(np.asarray(latitude, dtype=float))
-    return np.stack(
-        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1
-    )
 
 
 def get_surface_positions(
