@@ -8,7 +8,7 @@ from 0 at the least useful value an application requires to 1 at the most
 useful, and the scores are weighted by the application's priorities into
 its benefit. Portfolios of systems are judged by their benefits against
 their costs (`evaluate_portfolios`, whose efficient frontier
-`efficient_frontier` finds, with or without extended dominance), and
+`efficient_frontier` finds, with extended dominance), and
 benefits translate to outcomes (such as lives saved, see `PowerLawTransfer`)
 whose cost effectiveness compares portfolios with a reference
 (`compare_cost_effectiveness`, as by Hoffman et al., 2025).
@@ -27,9 +27,15 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .utility import _normalized
+
 Table = pd.DataFrame | Mapping[Any, Mapping[Any, Any]]
 """A table of variables (rows) by attributes (columns): a data frame, or a
 mapping of each variable to its values by attribute."""
+
+_COLLINEAR = 1e-9
+"""The relative difference of slopes within which alternatives of the
+efficient frontier are on one line (see `efficient_frontier`)."""
 
 
 @dataclass(frozen=True)
@@ -42,8 +48,9 @@ class UsefulRange:
     attributes better when larger (`least < most`, such as the fraction of
     a region covered) or smaller (`least > most`, such as latency). An
     intermediate value (`middle`) may be given, as ASPEN collects it, but
-    the score is linear between the ends (for a score that bends, give an
-    application a function of its own, such as a `PiecewiseUtility`).
+    the score is linear between the ends, as of a `LinearUtility` (for a
+    score that bends, give an application a function of its own, such as a
+    `PiecewiseUtility`).
 
     Args:
         least (float): The least useful value (score 0).
@@ -64,10 +71,7 @@ class UsefulRange:
             raise ValueError("the middle value must be between the least and most")
 
     def __call__(self, values: Any) -> np.ndarray:
-        share = (np.asarray(values, dtype=float) - self.least) / (
-            self.most - self.least
-        )
-        return np.clip(share, 0.0, 1.0)
+        return _normalized(values, self.least, self.most)
 
 
 def _as_table(table: Table, name: str) -> pd.DataFrame:
@@ -590,9 +594,17 @@ def compare_cost_effectiveness(
     Returns:
         pandas.DataFrame: the comparison of each row (with the frame's
             index), `NaN` ratios where the effect does not change
+
+    Raises:
+        ValueError: if the reference is not the label of exactly one row,
+            or the threshold is not positive.
     """
     if reference not in frame.index:
         raise ValueError(f"no reference row {reference!r}")
+    if np.count_nonzero(frame.index == reference) > 1:
+        raise ValueError(f"several rows are labeled {reference!r}")
+    if not threshold > 0:
+        raise ValueError("the threshold must be positive")
     delta_effect = frame[effect] - frame.at[reference, effect]
     delta_cost = frame[cost] - frame.at[reference, cost]
     valued = threshold * delta_effect
@@ -612,27 +624,26 @@ def efficient_frontier(
     *,
     effect: str = "benefit",
     cost: str = "cost",
-    extended: bool = True,
 ) -> pd.Series:
     """
     Finds the alternatives (rows, such as portfolios of systems) on the
     efficient frontier of effect (such as benefit, or lives saved) against
-    cost: those that no other alternative dominates (as cheap and as
-    effective, and better in one, see `pareto_front`), and, if `extended`,
-    that no mix of two others dominates either (extended dominance, as in
-    cost-effectiveness analysis): those on the upper boundary of the convex
-    hull of effect against cost, along which no step costs less for each
-    unit of effect gained than the step before (incremental cost-effectiveness
-    ratios that do not decrease). Alternatives on a line between two others
-    (of the same ratio) are efficient, as a mix does not dominate them. Of
-    alternatives with the same effect and cost, the first is efficient.
+    cost, as in cost-effectiveness analysis: those that no other alternative
+    dominates (as cheap and as effective, and better in one, which
+    `pareto_front` finds with `{effect: "max", cost: "min"}` and `ties`
+    `"first"`), and that no mix of two others dominates either (extended
+    dominance). They are on the upper boundary of the convex hull of effect
+    against cost, along which no step costs less for each unit of effect
+    gained than the step before (incremental cost-effectiveness ratios that
+    do not decrease). Alternatives on a line between two others (of the
+    same ratio, within rounding) are efficient, as a mix does not dominate
+    them. Of alternatives with the same effect and cost, the first is
+    efficient.
 
     Args:
         frame (pandas.DataFrame): The alternatives.
         effect (str): The column of the effect (larger is better).
         cost (str): The column of the cost.
-        extended (bool): Whether to exclude alternatives that a mix of two
-            others dominates.
 
     Returns:
         pandas.Series: whether each row is efficient (boolean, with the
@@ -648,18 +659,16 @@ def efficient_frontier(
     for row in order:
         if front and effects[row] <= effects[front[-1]]:
             continue
-        if extended:
-            # drop the last of the frontier while it lies below the line
-            # from the one before it to this one
-            while len(front) >= 2:
-                a, b = front[-2], front[-1]
-                cross = (costs[b] - costs[a]) * (effects[row] - effects[a]) - (
-                    effects[b] - effects[a]
-                ) * (costs[row] - costs[a])
-                if cross > 0:
-                    front.pop()
-                else:
-                    break
+        # drop the last of the frontier while it lies below the line from
+        # the one before it to this one (beyond the rounding of the products)
+        while len(front) >= 2:
+            a, b = front[-2], front[-1]
+            rise = (costs[b] - costs[a]) * (effects[row] - effects[a])
+            run = (effects[b] - effects[a]) * (costs[row] - costs[a])
+            if rise - run > _COLLINEAR * (abs(rise) + abs(run)):
+                front.pop()
+            else:
+                break
         front.append(row)
     efficient = np.zeros(len(frame), dtype=bool)
     efficient[front] = True

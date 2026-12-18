@@ -306,6 +306,12 @@ class TestTransfer(unittest.TestCase):
         np.testing.assert_allclose(result["net_benefit"], [0, -1, -3, -2])
         with self.assertRaises(ValueError):
             compare_cost_effectiveness(frame, "future")
+        with self.assertRaises(ValueError):
+            compare_cost_effectiveness(frame, "current", threshold=0)
+        with self.assertRaisesRegex(ValueError, "several rows"):
+            compare_cost_effectiveness(
+                frame.rename(index={"same": "current"}), "current"
+            )
 
     def test_frontier(self):
         """
@@ -329,7 +335,8 @@ class TestTransfer(unittest.TestCase):
                 "copy",
             ],
         )
-        pareto = efficient_frontier(frame, extended=False)
+        # BL-MC is not dominated, but a mix of BL and GEO dominates it
+        pareto = pareto_front(frame, {"benefit": "max", "cost": "min"}, ties="first")
         self.assertEqual(
             list(frame.index[pareto]), ["BL", "GEO", "BL-MC", "ALL", "ALL-MC"]
         )
@@ -340,8 +347,8 @@ class TestTransfer(unittest.TestCase):
         self.assertEqual(efficient_frontier(line).tolist(), [True, True, True, True])
         line.loc[1, "benefit"] = 0.9
         self.assertEqual(efficient_frontier(line).tolist(), [True, False, True, True])
-        # the same front as pareto_front, apart from ties
-        np.testing.assert_array_equal(
-            pareto.to_numpy()[:-1],
-            pareto_front(frame.iloc[:-1], {"benefit": "max", "cost": "min"}),
-        )
+        # also where rounding puts the middle of a line just below it
+        rounded = pd.DataFrame({"benefit": [0.09, 0.15, 0.21], "cost": [0.3, 0.5, 0.7]})
+        self.assertEqual(efficient_frontier(rounded).tolist(), [True, True, True])
+        rounded.loc[1, "benefit"] = 0.149999
+        self.assertEqual(efficient_frontier(rounded).tolist(), [True, False, True])

@@ -9,7 +9,7 @@ Added:
    - An application scores a performance table (`scores`, `contributions`, `variable_benefits`, `benefit`). A requirement that is not performed scores 0, and a `fundamental` attribute (such as geographic coverage) that scores 0 makes its whole variable score 0.
    - `Application.best_by_variable` combines systems by the maximum benefit by variable.
    - `evaluate_portfolios` gives the cost, benefit and cost effectiveness of combinations of systems.
-   - `efficient_frontier` finds the alternatives on the frontier of effect against cost, optionally also excluding those that a mix of two others beats (extended dominance).
+   - `efficient_frontier` finds the alternatives on the frontier of effect against cost, excluding those that a mix of two others beats (extended dominance), and keeping those on a line between two others.
    - `PowerLawTransfer` maps a benefit to an outcome (as of Hoffman et al., 2025).
    - `compare_cost_effectiveness` compares alternatives with a reference by their incremental cost-effectiveness ratio and net benefit.
  - Validation notebook `ValidateLatencyStagesJPSS`: TAT-C's latency against the chain of ATMS products of Suomi NPP, NOAA-20, and NOAA-21 (raw data records, sensor data records, BUFR messages, and NUCAPS soundings, with their archiving), from NOAA's open data. It tests which contacts each satellite plays back its data in, the time within a contact at which its raw data reaches the ground, the `during_contact` options, the choice of contacts (every station, the stations used, or `schedule_contacts`), the processing time of each product, and ASPEN's latency of ATMS. Its inputs, which NOAA keeps for about 90 days, are stored with it.

@@ -31,6 +31,14 @@ from typing import Any
 from .._core.moved import MOVED as _MOVED
 from .._core.moved import get_moved_module as _get_moved_module
 from .attribution import Attribution, attribute_variance
+from .benefits import (
+    Application,
+    PowerLawTransfer,
+    UsefulRange,
+    compare_cost_effectiveness,
+    efficient_frontier,
+    evaluate_portfolios,
+)
 from .missions.cache import SatelliteCache
 from .missions.cashflows import (
     CashFlows,
@@ -154,14 +162,6 @@ from .store import ResultStore
 from .study import Study
 from .summary import pareto_probability, summarize
 from .utility import ExponentialUtility, LinearUtility, PiecewiseUtility, Utility
-from .benefits import (
-    Application,
-    PowerLawTransfer,
-    UsefulRange,
-    compare_cost_effectiveness,
-    efficient_frontier,
-    evaluate_portfolios,
-)
 
 __all__ = [
     # design spaces
@@ -253,18 +253,18 @@ __all__ = [
     "Minimum",
     "Payoffs",
     "PiecewiseUtility",
+    "PowerLawTransfer",
     "Probability",
     "Quantile",
     "Requirement",
     "StandardDeviation",
     "Statistic",
-    "Utility",
     "UsefulRange",
-    "PowerLawTransfer",
+    "Utility",
     "compare_cost_effectiveness",
+    "deviation_loss",
     "efficient_frontier",
     "evaluate_portfolios",
-    "deviation_loss",
     "exceedance",
     "hypervolume",
     "hypervolume_progress",
