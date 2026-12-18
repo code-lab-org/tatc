@@ -214,6 +214,13 @@ EXPECTED_STATUS = {
         },
         [],
     ),
+    "ddmi": (
+        "validated",
+        {
+            "reflections": ("validated", 31, []),
+        },
+        [],
+    ),
     "dpr": (
         "validated",
         {
@@ -1541,6 +1548,35 @@ class TestBuildPayload(unittest.TestCase):
         self.assertEqual(payload.attitude, attitude)
         with self.assertRaisesRegex(ValueError, "velocity frame"):
             build_payload("viirs", orbit=self.orbit, time_step=10, attitude=Attitude())
+
+    def test_reflectometry_attitude(self):
+        """
+        Test that a reflectometry receiver's antennas turn with a given
+        attitude (such as a roll), alone or with other sounders, in the
+        sounding's inertial velocity frame, and with the attitude of
+        instruments that view targets, while other sounders take none.
+        """
+        roll = Attitude(velocity_frame=VelocityFrame.INERTIAL, roll_angle=16)
+        entry = get_entry("ddmi")
+        self.assertIsNone(entry.to_satellite(self.orbit).attitude)
+        self.assertEqual(entry.to_satellite(self.orbit, attitude=roll).attitude, roll)
+        with self.assertRaisesRegex(ValueError, "velocity frame"):
+            entry.build(attitude=Attitude(roll_angle=16))
+        self.assertEqual(
+            build_payload("ddmi", orbit=self.orbit, attitude=roll).attitude, roll
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            payload = build_payload(["ddmi", "gras"], orbit=self.orbit, attitude=roll)
+            self.assertEqual(payload.attitude, roll)
+            with self.assertRaisesRegex(ValueError, "without an attitude"):
+                get_entry("gras").build(attitude=roll)
+            viewing = build_payload("viirs", orbit=self.orbit, time_step=10)
+            payload = build_payload(["ddmi", "viirs"], orbit=self.orbit, time_step=10)
+        self.assertEqual(payload.attitude, viewing.attitude)
+        self.assertEqual(
+            [i.type for i in payload.instruments], ["pointed", "reflectometry"]
+        )
 
     def test_tilt_schedule_needs_period(self):
         """

@@ -22,5 +22,6 @@ Analysis functions simulate mission operation to compute key performance metrics
   broadband
   dop
   ro_coverage
+  reflectometry_coverage
   limb_coverage
   space_coverage

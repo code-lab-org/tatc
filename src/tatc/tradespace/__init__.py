@@ -107,6 +107,7 @@ from .nodes import (
     Uncertain,
 )
 from .missions.observations import ObservationStudy, Observations, Targets
+from .missions.responses import ResponseMetrics
 from .optimization import Search, optimize_optuna, optimize_pymoo
 from .operators import make_pymoo_operators
 from .processes import (
@@ -214,6 +215,7 @@ __all__ = [
     "Periods",
     "PiecewiseLifetime",
     "PoissonProcess",
+    "ResponseMetrics",
     "RestorationPolicy",
     "ResultStore",
     "Revenue",

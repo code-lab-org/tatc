@@ -1,12 +1,15 @@
 """
 Checks of the inputs of analyses: the platforms (and their kinds), the
-satellites (warning of low perigees), and the instruments that an analysis
-uses.
+satellites (warning of low perigees), the instruments that an analysis
+uses, and the chances of success of observations.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
 from __future__ import annotations
+
+import numpy as np
+import pandas as pd
 
 from .. import constants
 from .._core.warnings import warn
@@ -14,6 +17,7 @@ from ..schemas import (
     Aircraft,
     LimbSounder,
     OccultationReceiver,
+    ReflectometryReceiver,
     Satellite,
     SurfacePlatform,
 )
@@ -279,6 +283,7 @@ def is_single(*values: object, instrument_index: int | None = 0) -> bool:
 _SOUNDER_ANALYSES = {
     LimbSounder: "collect_limb_soundings",
     OccultationReceiver: "collect_occultations",
+    ReflectometryReceiver: "collect_reflections",
 }
 """The analysis of the observations of each kind of sounder."""
 
@@ -295,6 +300,14 @@ def _get_sounder_analysis(instrument: object) -> str | None:
     return None
 
 
+def is_sounder(instrument: object) -> bool:
+    """
+    Determines whether an instrument is a sounder (see `_SOUNDER_ANALYSES`),
+    which views no targets.
+    """
+    return _get_sounder_analysis(instrument) is not None
+
+
 def get_instrument_indices(
     platform: Satellite | Aircraft | SurfacePlatform,
     instrument_index: int | None,
@@ -303,8 +316,9 @@ def get_instrument_indices(
     """
     Gets the indices of a platform's instruments that view targets: the given
     index (see `check_instrument_index`), or, if None, every instrument's
-    except those of sounders (see `tatc.schemas.LimbSounder` and
-    `tatc.schemas.OccultationReceiver`), whose observations are collected
+    except those of sounders (see `tatc.schemas.LimbSounder`,
+    `tatc.schemas.OccultationReceiver`, and
+    `tatc.schemas.ReflectometryReceiver`), whose observations are collected
     with their own analyses. Raises a `ValueError` if the given index is a
     sounder's, unless `sounders` (for an analysis of the platform's own
     track, such as `collect_orbit_track`), which also includes them for None.
@@ -322,7 +336,7 @@ def get_instrument_indices(
         return [
             index
             for index, instrument in enumerate(platform.instruments)
-            if sounders or _get_sounder_analysis(instrument) is None
+            if sounders or not is_sounder(instrument)
         ]
     instrument = platform.instruments[
         check_instrument_index(platform, instrument_index)
@@ -341,7 +355,7 @@ def get_instrument_indices(
 def get_sounder_indices(
     satellite: Satellite,
     instrument_index: int | None,
-    kind: type[LimbSounder] | type[OccultationReceiver],
+    kind: type[LimbSounder] | type[OccultationReceiver] | type[ReflectometryReceiver],
 ) -> list[int]:
     """
     Gets the indices of a satellite's sounders of a kind: the given index (see
@@ -352,8 +366,8 @@ def get_sounder_indices(
         satellite (Satellite): The satellite.
         instrument_index (int | None): The instrument index (None for every
             sounder of the kind).
-        kind (type[LimbSounder] | type[OccultationReceiver]): The kind of
-            sounder.
+        kind (type[LimbSounder] | type[OccultationReceiver] | type[ReflectometryReceiver]):
+            The kind of sounder.
 
     Returns:
         list[int]: the instrument indices
@@ -374,3 +388,24 @@ def get_sounder_indices(
             f"{'an' if kind.__name__[0] in 'AEIOU' else 'a'} {kind.__name__}"
         )
     return [instrument_index]
+
+
+def get_chances(
+    observations: pd.DataFrame, column: str, kept: np.ndarray | None = None
+) -> np.ndarray:
+    """
+    Gets the chances that observations succeed (such as that their places
+    are clear of clouds), of those `kept` (a mask, or all), checking that
+    they are from 0 to 1.
+
+    Raises:
+        ValueError: If a chance is not from 0 to 1.
+    """
+    chances = np.asarray(observations[column], dtype=float)
+    if kept is not None:
+        chances = chances[kept]
+    if not np.all((chances >= 0) & (chances <= 1)):
+        raise ValueError(
+            f"the chances of the observations ({column}) must be from 0 to 1"
+        )
+    return chances

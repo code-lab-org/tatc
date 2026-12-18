@@ -1,0 +1,112 @@
+id: cygnss
+name: Cyclone Global Navigation Satellite System
+aliases: [CYGNSS]
+system_class: inclined
+selection: A constellation of GNSS reflectometry receivers in low-inclination orbits, which measure ocean surface winds from GPS signals reflected by the sea, with open data products.
+operator: NASA and the University of Michigan
+spacecraft:
+  - id: cygnss-fm01
+    name: CYGNSS FM01
+    norad_id: 41887
+    status: operational
+    as_of: 2026-12-14
+  - id: cygnss-fm02
+    name: CYGNSS FM02
+    norad_id: 41886
+    status: operational
+    as_of: 2026-12-14
+  - id: cygnss-fm03
+    name: CYGNSS FM03
+    norad_id: 41891
+    status: operational
+    as_of: 2026-12-14
+  - id: cygnss-fm04
+    name: CYGNSS FM04
+    norad_id: 41885
+    status: operational
+    as_of: 2026-12-13
+  - id: cygnss-fm05
+    name: CYGNSS FM05
+    norad_id: 41884
+    status: operational
+    as_of: 2026-12-12
+  - id: cygnss-fm07
+    name: CYGNSS FM07
+    norad_id: 41890
+    status: operational
+    as_of: 2026-12-13
+  - id: cygnss-fm08
+    name: CYGNSS FM08
+    norad_id: 41888
+    status: operational
+    as_of: 2026-12-14
+default_configuration: plane
+configurations:
+  plane:
+    grade: plane
+    description: The plane of each satellite's orbit, by its mean altitude and inclination, from its element set.
+    orbits:
+      cygnss-fm01: {type: circular, mean_altitude: 374480, inclination: 34.9364}
+      cygnss-fm02: {type: circular, mean_altitude: 315460, inclination: 34.9362}
+      cygnss-fm03: {type: circular, mean_altitude: 360100, inclination: 34.9374}
+      cygnss-fm04: {type: circular, mean_altitude: 351440, inclination: 34.9293}
+      cygnss-fm05: {type: circular, mean_altitude: 377790, inclination: 34.9535}
+      cygnss-fm07: {type: circular, mean_altitude: 359990, inclination: 34.9418}
+      cygnss-fm08: {type: circular, mean_altitude: 358960, inclination: 34.9401}
+    provenance:
+      cygnss-fm01:
+        mean_altitude: &cygnss_fm01
+          kind: measured
+          source: validate_system_orbits.py --fit, from the element set nearest the middle of the day
+          platforms: [cygnss-fm01]
+          period: "2026-12-15"
+        inclination: *cygnss_fm01
+      cygnss-fm02:
+        mean_altitude: &cygnss_fm02
+          kind: measured
+          source: validate_system_orbits.py --fit, from the element set nearest the middle of the day
+          platforms: [cygnss-fm02]
+          period: "2026-12-15"
+        inclination: *cygnss_fm02
+      cygnss-fm03:
+        mean_altitude: &cygnss_fm03
+          kind: measured
+          source: validate_system_orbits.py --fit, from the element set nearest the middle of the day
+          platforms: [cygnss-fm03]
+          period: "2026-12-15"
+        inclination: *cygnss_fm03
+      cygnss-fm04:
+        mean_altitude: &cygnss_fm04
+          kind: measured
+          source: validate_system_orbits.py --fit, from the element set nearest the middle of the day
+          platforms: [cygnss-fm04]
+          period: "2026-12-15"
+        inclination: *cygnss_fm04
+      cygnss-fm05:
+        mean_altitude: &cygnss_fm05
+          kind: measured
+          source: validate_system_orbits.py --fit, from the element set nearest the middle of the day
+          platforms: [cygnss-fm05]
+          period: "2026-12-15"
+        inclination: *cygnss_fm05
+      cygnss-fm07:
+        mean_altitude: &cygnss_fm07
+          kind: measured
+          source: validate_system_orbits.py --fit, from the element set nearest the middle of the day
+          platforms: [cygnss-fm07]
+          period: "2026-12-15"
+        inclination: *cygnss_fm07
+      cygnss-fm08:
+        mean_altitude: &cygnss_fm08
+          kind: measured
+          source: validate_system_orbits.py --fit, from the element set nearest the middle of the day
+          platforms: [cygnss-fm08]
+          period: "2026-12-15"
+        inclination: *cygnss_fm08
+    limitations:
+      - The satellites' phases in their planes and the right ascensions of their ascending nodes are arbitrary (each spaced evenly among the satellites built, from zero at the epoch), so the orbits represent the statistics of revisits and coverage, not the times or tracks of passes.
+      - Altitudes are TAT-C's mean altitudes (from the mean motion, above the mean radius), not the operators' nominal altitudes. The satellites' orbits decay by drag (their mean altitudes ranged from 315 to 378 km on 2026-12-15), so their planes age within weeks.
+limitations:
+  - FM06 (NORAD 41889) is not cataloged, as it had no current element sets (CelesTrak, 2026-12-15).
+  - The spacecraft's resources and communications are not cataloged, as WMO OSCAR/Space and eoPortal give no values of them.
+  - The status of each spacecraft is that of its Level 1 data (CYGNSS Level 1 Science Data Record, version 3.2), on the last day with its data by 2026-12-14.

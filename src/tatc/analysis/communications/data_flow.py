@@ -29,7 +29,7 @@ from ..._core.time import to_time_from_offsets
 from .._frames import get_platform_columns
 from ..._core.results import get_observation_times
 from .._frames import get_empty_latency_frame
-from .latency_sampling import _find_downlinks
+from ._downlinks import _find_downlinks
 from .link_sampling import (
     _get_terminals,
     _to_utc,

@@ -101,6 +101,8 @@ The schemas of the files of entries.
 
 .. autopydantic_model:: tatc.catalog.schemas.Occultation
 
+.. autopydantic_model:: tatc.catalog.schemas.Reflection
+
 The schemas of the files of systems.
 
 .. autopydantic_model:: tatc.catalog.system_schemas.OrbitConfiguration

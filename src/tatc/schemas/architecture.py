@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
@@ -154,6 +154,91 @@ class Relay(BaseModel):
     _expand = field_validator("satellites", mode="before")(_expand_constellations)
 
 
+class Crosslinks(BaseModel):
+    """
+    The crosslinks (inter-satellite links) of the satellites of an
+    architecture, through which the data of each observation is routed
+    (stored and forwarded) to the earliest downlink of any satellite it
+    reaches (see `tatc.analysis.collect_crosslinks` and
+    `tatc.analysis.compute_latencies`). Two satellites link while both are
+    active and they have a line of sight that grazes the Earth no lower
+    than `min_grazing_altitude` (and within `max_range`, if given), if they
+    are in the planes of `links` and, with `pairs`, are a pair named. A
+    satellite added to an architecture with `pairs` (see
+    `Architecture.with_members`) links with no other until a pair names it,
+    so its value (see `ArchitectureEvaluation.add_one`) is without
+    crosslinks.
+    """
+
+    links: Literal["all", "intra-plane", "inter-plane"] = Field(
+        "all",
+        description="The pairs of satellites linked: `all`, those in the same "
+        + "orbit plane (`intra-plane`), or those in different planes "
+        + "(`inter-plane`).",
+    )
+    pairs: list[tuple[str, str]] | None = Field(
+        None,
+        description="The pairs of satellites (by name, each pair once in either "
+        + "order) that may link, or `None` for every pair.",
+    )
+    min_grazing_altitude: float = Field(
+        0,
+        description="The minimum altitude (meters) above the WGS 84 ellipsoid of "
+        + "the line of sight between two satellites.",
+    )
+    max_range: float | None = Field(
+        None,
+        gt=0,
+        description="The maximum range (meters) of a crosslink, or `None` for none.",
+    )
+    plane_tolerance: float = Field(
+        1.0,
+        ge=0,
+        description="The largest angle (degrees) between the orbit normals of "
+        + "satellites of one plane.",
+    )
+    crosslink_time: timedelta = Field(
+        timedelta(0),
+        description="The time to establish a crosslink and transfer data over it.",
+    )
+    buffer_time: timedelta = Field(
+        timedelta(0),
+        description="The time a satellite buffers data it receives over a "
+        + "crosslink before it can send it on.",
+    )
+
+    @model_validator(mode="after")
+    def _check(self) -> Crosslinks:
+        for name in ("crosslink_time", "buffer_time"):
+            if getattr(self, name) < timedelta(0):
+                raise ValueError(f"{name} ({getattr(self, name)}) must not be negative")
+        if self.pairs is not None:
+            if any(u == v for u, v in self.pairs):
+                raise ValueError("a crosslink joins two different satellites")
+            keys = [frozenset(pair) for pair in self.pairs]
+            if len(set(keys)) < len(keys):
+                raise ValueError(
+                    "each pair of satellites is given once (in either order)"
+                )
+        return self
+
+    def without_satellites(self, names: set[str]) -> Crosslinks:
+        """
+        Gets a copy of the crosslinks without the pairs of satellites named.
+
+        Args:
+            names (set[str]): The names of the satellites.
+
+        Returns:
+            Crosslinks: the copy
+        """
+        if self.pairs is None:
+            return self
+        return self.model_copy(
+            update={"pairs": [pair for pair in self.pairs if not set(pair) & names]}
+        )
+
+
 ObservingPlatform = Satellite | Aircraft | SurfacePlatform | RadarStation
 """An observing platform of an architecture."""
 
@@ -200,8 +285,9 @@ class Architecture(BaseModel):
     """
     Mission architecture: observing platforms of every kind (satellites,
     aircraft, fixed surface platforms, and radar stations), the ground
-    stations and relays that receive the data of its satellites, and the
-    windows in which its members are active.
+    stations and relays that receive the data of its satellites, the
+    windows in which its members are active, and the crosslinks through
+    which its satellites route their data to each other's downlinks.
 
     Every member has a distinct name, by which `windows` refers to it: a
     member without a window is always active. The analyses of an
@@ -233,6 +319,12 @@ class Architecture(BaseModel):
         description="The window in which each member (by name) is active, if "
         + "not always.",
     )
+    crosslinks: Crosslinks | None = Field(
+        None,
+        description="The crosslinks of the satellites, through which their data "
+        + "is routed to the earliest downlink of any satellite it reaches, or "
+        + "`None` for none.",
+    )
 
     _expand = field_validator("satellites", mode="before")(_expand_constellations)
 
@@ -262,6 +354,15 @@ class Architecture(BaseModel):
             raise ValueError(
                 f"windows of members that are not in the architecture: {unknown}"
             )
+        if self.crosslinks is not None and self.crosslinks.pairs is not None:
+            satellites = {satellite.name for satellite in self.satellites}
+            unknown = sorted(
+                {name for pair in self.crosslinks.pairs for name in pair} - satellites
+            )
+            if unknown:
+                raise ValueError(
+                    f"crosslinks of satellites that are not in the architecture: {unknown}"
+                )
         return self
 
     @property
@@ -345,7 +446,9 @@ class Architecture(BaseModel):
     ) -> Architecture:
         """
         Gets a copy of the architecture with other members (each in the field
-        of its kind), such as to measure the value of a platform it lacks.
+        of its kind), such as to measure the value of a platform it lacks,
+        and the same crosslinks (with `Crosslinks.pairs`, the satellites
+        added link with no other).
 
         Args:
             *members (Member | Iterable[Member]): The members (or lists of
@@ -364,14 +467,16 @@ class Architecture(BaseModel):
             name=self.name if name is None else name,
             **fields,
             windows={**self.windows, **(windows or {})},
+            crosslinks=self.crosslinks,
         )
 
     def without_members(
         self, *names: str | Iterable[str], name: str | None = None
     ) -> Architecture:
         """
-        Gets a copy of the architecture without members (and their windows),
-        such as to measure the value of a member it has.
+        Gets a copy of the architecture without members (and their windows,
+        and the crosslinks of their pairs), such as to measure the value of a
+        member it has.
 
         Args:
             *names (str | Iterable[str]): The names of the members (or lists
@@ -395,12 +500,18 @@ class Architecture(BaseModel):
                 for field in _FIELDS.values()
             },
             windows={k: v for k, v in self.windows.items() if k not in removed},
+            crosslinks=(
+                None
+                if self.crosslinks is None
+                else self.crosslinks.without_satellites(removed)
+            ),
         )
 
     def merge(self, other: Architecture, name: str | None = None) -> Architecture:
         """
         Gets an architecture of the members (and windows) of this one and
-        another, such as a design's and a baseline's.
+        another, such as a design's and a baseline's, with this one's
+        crosslinks (or else the other's).
 
         Args:
             other (Architecture): The other architecture.
@@ -409,7 +520,10 @@ class Architecture(BaseModel):
         Returns:
             Architecture: the merged architecture
         """
-        return self.with_members(other.members, windows=other.windows, name=name)
+        merged = self.with_members(other.members, windows=other.windows, name=name)
+        if self.crosslinks is None and other.crosslinks is not None:
+            return merged.model_copy(update={"crosslinks": other.crosslinks})
+        return merged
 
     def evaluate(
         self,
