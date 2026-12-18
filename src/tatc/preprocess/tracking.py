@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pyproj import Geod
 
 from .. import constants
+from .._core.geometry import unwrap_longitudes
 from .._core.warnings import warn
 from ..utils._grids import FieldGrid, unit_vectors
 from .features import _get_time_dimension
@@ -464,9 +465,10 @@ def link_features(
     and children's times and labels.
 
     Args:
-        features (geopandas.GeoDataFrame): The features, with the `frame`,
-            `label`, `time`, `start`, `end`, `lon`, and `lat` of each (as
-            `find_features` gives them).
+        features (geopandas.GeoDataFrame): The features, with the `label`,
+            `time`, `start`, `end`, `lon`, and `lat` of each (as
+            `find_features` gives them), matched to the labels by their times
+            and labels.
         labels (xarray.DataArray): The label of each cell at each time (zero
             outside features), as `find_features` returns with
             `return_labels=True`.
@@ -510,16 +512,25 @@ def link_features(
         return _finish_links(
             features, empty, empty, dict.fromkeys(_OVERLAP_VALUES, empty), kinds
         )
-    # the features of each link (by position), by their frames and labels
+    # the features of each link (by position), by their times and labels (not
+    # their frames, which are positions in the labels they were found with)
+    nanoseconds = times.as_unit("ns").asi8
+    feature_times = pd.DatetimeIndex(_get_feature_times(features)).as_unit("ns")
     position = pd.Series(
         np.arange(len(features)),
-        index=pd.MultiIndex.from_arrays([features["frame"], features["label"]]),
+        index=pd.MultiIndex.from_arrays(
+            [feature_times.asi8, features["label"].to_numpy()]
+        ),
     )
     parent = position.reindex(
-        pd.MultiIndex.from_arrays([links["parent_frame"], links["parent_label"]])
+        pd.MultiIndex.from_arrays(
+            [nanoseconds[links["parent_frame"].to_numpy()], links["parent_label"]]
+        )
     )
     child = position.reindex(
-        pd.MultiIndex.from_arrays([links["child_frame"], links["child_label"]])
+        pd.MultiIndex.from_arrays(
+            [nanoseconds[links["child_frame"].to_numpy()], links["child_label"]]
+        )
     )
     known = parent.notna().to_numpy() & child.notna().to_numpy()
     if not known.all():
@@ -772,32 +783,27 @@ def link_features_by_distance(
     )
 
 
-def _get_boundary_cells(grid: FieldGrid) -> np.ndarray:
+def _get_boundary_lines(grid: FieldGrid) -> tuple[list[int], list[int]]:
     """
-    Gets the cells (a mask, of the grid's shape) at the boundary of its
-    domain: its outer rows and columns, except the columns of a regular grid
-    that goes around the globe in longitude and the rows at the poles.
+    Gets the rows and columns of a grid at the boundary of its domain: its
+    outer rows and columns, except the columns of a regular grid that goes
+    around the globe in longitude (or else its westernmost and easternmost
+    columns, across the antimeridian) and the rows at the poles.
     """
-    edge = np.zeros(grid.shape, dtype=bool)
+    rows, columns = grid.shape
     if grid.kind != "regular":
-        edge[[0, -1], :] = True
-        edge[:, [0, -1]] = True
-        return edge
+        return sorted({0, rows - 1}), sorted({0, columns - 1})
     latitude = np.asarray(grid.latitude, dtype=float)
-    longitude = np.asarray(grid.longitude, dtype=float)
-    lat_step = np.median(np.abs(np.diff(np.sort(latitude)))) if len(latitude) > 1 else 0
-    for row in sorted({int(np.argmin(latitude)), int(np.argmax(latitude))}):
-        if abs(latitude[row]) + lat_step / 2 < 90 - 1e-6:
-            edge[row, :] = True
-    if not grid.goes_around:
-        # the columns on either side of the widest gap between longitudes
-        # (around the globe), so that a domain may cross the antimeridian
-        order = np.argsort(np.mod(longitude, 360), kind="stable")
-        ordered = np.mod(longitude[order], 360)
-        gaps = np.diff(ordered, append=ordered[0] + 360)
-        east = int(np.argmax(gaps))
-        edge[:, [int(order[east]), int(order[(east + 1) % len(order)])]] = True
-    return edge
+    lat_step = np.median(np.abs(np.diff(np.sort(latitude)))) if rows > 1 else 0
+    edge_rows = [
+        row
+        for row in sorted({int(np.argmin(latitude)), int(np.argmax(latitude))})
+        if abs(latitude[row]) + lat_step / 2 < 90 - 1e-6
+    ]
+    if grid.goes_around:
+        return edge_rows, []
+    longitude = unwrap_longitudes(grid.longitude)
+    return edge_rows, sorted({int(np.argmin(longitude)), int(np.argmax(longitude))})
 
 
 _CENSORING = ("no_previous_frame", "no_next_frame", "on_boundary")
@@ -861,8 +867,14 @@ def add_censoring(
         frames = frames.unique().sort_values()
     else:
         ordered, grid, frames = _prepare_labels(labels, dimensions)
-        # the labels of each frame (by time) with cells on the boundary
-        edge = np.asarray(ordered.to_numpy())[:, _get_boundary_cells(grid)]
+        # the labels of each frame (by time) with cells on the boundary, read
+        # from its rows and columns alone
+        strips = [
+            np.asarray(ordered.isel({dim: lines}).to_numpy()).reshape(len(frames), -1)
+            for dim, lines in zip(grid.dims, _get_boundary_lines(grid))
+            if lines
+        ]
+        edge = np.concatenate([np.zeros((len(frames), 0), dtype=int), *strips], axis=1)
         frame, cell = np.nonzero(edge > 0)
         touching = pd.MultiIndex.from_arrays(
             [frames[frame], edge[frame, cell].astype(int)]

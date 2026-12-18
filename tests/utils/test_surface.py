@@ -93,3 +93,18 @@ class TestSurface(unittest.TestCase):
         flipped = compute_cell_areas(latitude[::-1], longitude[::-1])
         np.testing.assert_allclose(flipped, areas[::-1, ::-1])
         self.assertTrue(np.all(np.diff(areas[:, 0]) < 0))
+
+    def test_compute_cell_areas_across_the_antimeridian(self):
+        """
+        Test that the cells of a regional grid across the antimeridian (of
+        longitudes from -180 to 180) have the areas of contiguous longitudes,
+        as do longitudes from 0 to 360 across the prime meridian.
+        """
+        latitude = np.arange(0.0, 3.0)
+        contiguous = compute_cell_areas(latitude, np.arange(178.0, 182.0))
+        np.testing.assert_allclose(
+            compute_cell_areas(latitude, [178.0, 179.0, -180.0, -179.0]), contiguous
+        )
+        np.testing.assert_allclose(
+            compute_cell_areas(latitude, [358.0, 359.0, 0.0, 1.0]), contiguous
+        )

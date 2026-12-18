@@ -307,6 +307,20 @@ class TestLinkFeatures(unittest.TestCase):
         with self.assertRaises(ValueError):
             link_features(features.iloc[:1], labels)
 
+    def test_labels_of_part_of_the_record(self):
+        """Labels of some of the features' times link the features of those
+        times (matched by time, not by position)."""
+        frames = [_block(range(1, 3), range(c, c + 4)) for c in range(1, 6)]
+        features, labels = find_features(
+            _mask(frames), connectivity=2, return_labels=True
+        )
+        links = link_features(features, labels.isel(time=slice(2, 5)))
+        self.assertEqual(list(links["parent"]), [2, 3])
+        self.assertEqual(list(links["child"]), [3, 4])
+        np.testing.assert_array_equal(
+            links["parent_time"], features["time"].iloc[[2, 3]]
+        )
+
 
 class TestLinkFeaturesByDistance(unittest.TestCase):
     """

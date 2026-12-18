@@ -250,10 +250,7 @@ class FieldGrid:
         """bool: Whether a regular grid goes around the globe in longitude:
         its longitudes, as many as there are, at their median spacing, span
         360 degrees (a single longitude does not)."""
-        if self.kind != "regular" or len(self.longitude) < 2:
-            return False
-        step = np.median(np.diff(np.sort(np.asarray(self.longitude, dtype=float))))
-        return bool(len(self.longitude) * step >= 360 - 1e-6)
+        return self.kind == "regular" and longitudes_go_around(self.longitude)
 
     def cells(self) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
         """Gets the latitudes and longitudes of every cell, flattened in the
@@ -524,7 +521,7 @@ class FieldGrid:
         row_count, column_count = len(rows_sorted), len(columns_sorted)
         row_step = median_step(rows_sorted)
         column_step = median_step(columns_sorted)
-        around = column_count * column_step >= 360 - 1e-6
+        around = longitudes_go_around(columns_sorted)
         row = np.searchsorted(rows_sorted, latitude)
         row = _nearer(rows_sorted, latitude, row)
         column = _nearer(
@@ -600,6 +597,14 @@ def median_step(values: npt.NDArray[np.float64]) -> float:
     return float(np.median(np.diff(values)))
 
 
+def longitudes_go_around(longitude: npt.ArrayLike) -> bool:
+    """Gets whether longitudes (of a regular grid, in any order) go around the
+    globe: as many as there are, at their median spacing, span 360 degrees
+    (a single longitude does not)."""
+    values = np.sort(np.asarray(longitude, dtype=float).ravel())
+    return len(values) > 1 and len(values) * median_step(values) >= 360 - 1e-6
+
+
 def _nearer(
     ordered: npt.NDArray[np.float64],
     values: npt.NDArray[np.float64],
@@ -642,8 +647,7 @@ def _nearest_coordinate(
     """
     order = np.argsort(coordinate, kind="stable")
     ordered = coordinate[order]
-    step = median_step(ordered)
-    around = longitude and len(ordered) * step >= 360 - 1e-6
+    around = longitude and longitudes_go_around(ordered)
     nearest = _nearer(ordered, values, np.searchsorted(ordered, values), around)
     if around or len(ordered) < 2:
         return order[nearest], np.zeros(len(values), dtype=bool)

@@ -31,7 +31,7 @@ from tatc.utils._polygons import (
     get_nearest_arc_points,
     project_equal_area,
 )
-from tatc._core.geometry import get_point_coordinates
+from tatc._core.geometry import get_point_coordinates, unwrap_longitudes
 
 
 class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-methods
@@ -891,3 +891,24 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         )
         self.assertAlmostEqual(cells[1].area, 4 * np.pi)
         self.assertAlmostEqual(project_equal_area(cell).area, cells[0].area)
+
+    def test_unwrap_longitudes(self):
+        """
+        Test that longitudes across the antimeridian or prime meridian are
+        made contiguous (in their order), and that others, and longitudes
+        around the globe (with or without both 0 and 360), are unchanged.
+        """
+        np.testing.assert_array_equal(
+            unwrap_longitudes([179.0, -180.0, 178.0, -179.0]),
+            [179.0, 180.0, 178.0, 181.0],
+        )
+        np.testing.assert_array_equal(
+            unwrap_longitudes([359.0, 0.0, 1.0]), [359.0, 360.0, 361.0]
+        )
+        for unchanged in (
+            [10.0, 12.0, 11.0],
+            np.arange(-180.0, 180.0, 30.0),
+            np.arange(0.0, 360.1, 30.0),
+            [5.0],
+        ):
+            np.testing.assert_array_equal(unwrap_longitudes(unchanged), unchanged)
