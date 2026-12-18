@@ -376,6 +376,23 @@ def get_empty_relay_contacts_frame() -> gpd.GeoDataFrame:
     )
 
 
+def get_empty_crosslinks_frame() -> gpd.GeoDataFrame:
+    """
+    Gets an empty data frame for crosslinks (see `collect_crosslinks`).
+
+    Returns:
+        geopandas.GeoDataFrame: Empty data frame.
+    """
+    return build_empty_frame(
+        {
+            "satellite": STRING,
+            "crosslink_satellite": STRING,
+            "geometry": OBJECT,
+            **WINDOW,
+        }
+    )
+
+
 def get_empty_latency_frame(
     platform_columns: list[str] | None = None, angles: bool = True
 ) -> gpd.GeoDataFrame:

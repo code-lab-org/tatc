@@ -1,0 +1,58 @@
+{
+  "entry_id": "ddmi",
+  "configurations": {
+    "reflections": {
+      "digest": "8ebe6b63b0eccf0ba6731a39429eb259be62043ee0c6011775e015c93bc93629",
+      "standard_version": 12,
+      "tatc_version": "3.10.0",
+      "source": "validation/catalog/validate_catalog_ddmi.py",
+      "reference": "CYGNSS Level 1 Science Data Record, version 3.2 (PO.DAAC, OPeNDAP subsets): reflections tracked, specular points, spacecraft positions and attitudes",
+      "period": "2026-12-13, 2026-12-14",
+      "platforms": [
+        "cygnss-fm01",
+        "cygnss-fm02",
+        "cygnss-fm03",
+        "cygnss-fm04",
+        "cygnss-fm05",
+        "cygnss-fm07",
+        "cygnss-fm08"
+      ],
+      "platform_periods": {},
+      "metrics": [
+        {
+          "name": "reflection_recall",
+          "value": 99.98766102949726
+        },
+        {
+          "name": "specular_position_median",
+          "value": 1.2936413389883563
+        },
+        {
+          "name": "specular_position_p95",
+          "value": 5.408765971350209
+        },
+        {
+          "name": "reflection_tracked",
+          "value": 82.67175925342342
+        },
+        {
+          "name": "reflection_tracked_merit",
+          "value": 86.88305673832208
+        },
+        {
+          "name": "recorded_reflections",
+          "value": 421429.0
+        },
+        {
+          "name": "tracked_compared",
+          "value": 237993.0
+        }
+      ],
+      "transfers": {},
+      "fixture_metrics": {
+        "specular_position_median": 1.8745389989700338,
+        "reflection_tracked": 86.25
+      }
+    }
+  }
+}

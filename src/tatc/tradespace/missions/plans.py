@@ -229,8 +229,9 @@ class MissionPlan:
     `Infeasible`); sized satellites of a type must agree in design life (or
     the schedule give one). The life of each satellite is sized from the
     epoch of its orbit, as the deployment's years have no date: under a
-    solar cycle (`SpacecraftSizing.activity`, see `tatc.utils.SolarCycle`),
-    whose phase changes drag several-fold, give the satellites the epoch of
+    solar cycle or a history of activity (`SpacecraftSizing.activity`, see
+    `tatc.utils.SolarCycle` and `tatc.utils.SolarActivityHistory`), whose
+    phase changes drag several-fold, give the satellites the epoch of
     their launch to size their lives from it (replacements are sized as the
     satellites they replace). The evaluations of sized designs record the columns of
     their sizing (see `SIZING_COLUMNS`), including, if the sizing gives a

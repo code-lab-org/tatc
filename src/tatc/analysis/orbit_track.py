@@ -22,8 +22,6 @@ from ..constants import de421
 from ..schemas import (
     AllInstruments,
     ConicalInstrument,
-    LimbSounder,
-    OccultationReceiver,
     Satellite,
 )
 from ..utils.observation import field_of_regard_to_swath_width
@@ -41,32 +39,33 @@ from ._frames import (
     build_empty_frame,
     combine_results,
 )
-from ._inputs import check_satellites, get_instrument_indices, is_single
+from ._inputs import check_satellites, get_instrument_indices, is_single, is_sounder
 
 
 def _swath_width(
-    instrument: AllInstruments, altitude: float, elevation: float
-) -> float:
+    instrument: AllInstruments, altitude: np.ndarray, elevation: float
+) -> np.ndarray:
     """
-    Gets an instrument's swath width: from its field of regard or, for a
+    Gets an instrument's swath widths: from its field of regard or, for a
     conical instrument, from its cone angle and scan sector (`NaN` for a
     sounder, which has none).
 
     Args:
         instrument (AllInstruments): The observing instrument.
-        altitude (float): The satellite altitude (meters).
+        altitude (numpy.ndarray): The satellite altitudes (meters).
         elevation (float): The elevation (meters) at which to project the swath.
 
     Returns:
-        float: The swath width (meters).
+        numpy.ndarray: The swath widths (meters).
     """
-    if isinstance(instrument, (LimbSounder, OccultationReceiver)):
-        return np.nan
+    if is_sounder(instrument):
+        return np.full(len(altitude), np.nan)
     if isinstance(instrument, ConicalInstrument):
-        return instrument.get_swath_width(altitude - elevation)
-    return field_of_regard_to_swath_width(
-        altitude, instrument.field_of_regard, elevation
-    )
+        return np.array([instrument.get_swath_width(h - elevation) for h in altitude])
+    return np.asarray(
+        field_of_regard_to_swath_width(altitude, instrument.field_of_regard, elevation),
+        dtype=float,
+    ).reshape(-1)
 
 
 def _get_empty_orbit_track() -> gpd.GeoDataFrame:
@@ -253,14 +252,14 @@ def _collect_orbit_track(
     # does not use the attitude, is always valid)
     valid_obs = (
         np.ones(len(altitude), dtype=bool)
-        if isinstance(instrument, (LimbSounder, OccultationReceiver))
+        if is_sounder(instrument)
         else instrument.is_valid_observation(orbit_track)
     )
     columns = {
         "time": list(np.atleast_1d(orbit_track.t.utc_datetime())),  # type: ignore
         "satellite": satellite.name,
         "instrument": instrument.name,
-        "swath_width": [_swath_width(instrument, h, elevation) for h in altitude],
+        "swath_width": _swath_width(instrument, altitude, elevation),
         "valid_obs": valid_obs,
         "geometry": points,
     }

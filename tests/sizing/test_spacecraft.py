@@ -6,7 +6,7 @@ Unit tests for the sizing of spacecraft of the tatc.sizing module.
 
 import math
 import unittest
-from datetime import datetime, time, timezone
+from datetime import datetime, time, timedelta, timezone
 
 from pydantic import ValidationError
 
@@ -36,7 +36,11 @@ from tatc.sizing import (
     size_power_system,
     size_spacecraft,
 )
-from tatc.utils import compute_drag_acceleration, compute_orbit_lifetime
+from tatc.utils import (
+    SolarActivityHistory,
+    compute_drag_acceleration,
+    compute_orbit_lifetime,
+)
 
 EPOCH = datetime(2027, 1, 1, tzinfo=timezone.utc)
 PAYLOAD = Instrument(
@@ -136,6 +140,10 @@ class TestSizeSpacecraft(unittest.TestCase):
         for activity in (1.5, -0.2):
             with self.assertRaises(ValidationError):
                 SpacecraftSizing(activity=activity)
+        # a history that ends without an activity after it
+        days = (EPOCH, EPOCH + timedelta(days=1))
+        with self.assertRaises(ValidationError):
+            SpacecraftSizing(activity=SolarActivityHistory(times=days, indices=(0, 0)))
 
     def test_ballistic_coefficient(self):
         """

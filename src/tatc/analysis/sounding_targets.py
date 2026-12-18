@@ -17,7 +17,7 @@ import shapely
 from shapely import geometry as geo
 
 from ..constants import EARTH_MEAN_RADIUS
-from ..schemas import LimbSounder, OccultationReceiver, Satellite
+from ..schemas import LimbSounder, OccultationReceiver, ReflectometryReceiver, Satellite
 from ..utils.geometry import hash_geometry
 from .._core.geometry import get_point_coordinates
 from .architecture import _split_targets
@@ -55,6 +55,12 @@ def _collect_soundings(
     }
     if instrument_index is not None and not kinds:
         instrument = instruments[0]
+        if isinstance(instrument, ReflectometryReceiver):
+            raise ValueError(
+                f"instrument_index {instrument_index} of {satellite.name!r} is the "
+                f"ReflectometryReceiver {instrument.name!r}, whose reflections "
+                "collect_reflections collects"
+            )
         raise ValueError(
             f"instrument_index {instrument_index} of {satellite.name!r} is the "
             f"{type(instrument).__name__} {instrument.name!r}, not a sounder"
@@ -126,7 +132,8 @@ def collect_sounding_observations(
     `partial(collect_sounding_observations, radius=250e3, transmitters=gnss)`),
     so that a study's metrics of revisits and coverage count soundings. A
     platform other than a satellite, or a satellite without sounders, has no
-    such observations. The observations of other instruments are collected by
+    such observations, nor have reflectometry receivers (see
+    `collect_reflections`). The observations of other instruments are collected by
     `collect_platform_observations` (whose `instrument_index` of `None` skips
     sounders), which an analysis may combine with these.
 

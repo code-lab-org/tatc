@@ -22,7 +22,12 @@ from ..schemas.orbit import AllOrbits
 from ..schemas.resources import InstrumentResources, SpacecraftResources
 from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
-from ..utils.atmosphere import MIN_DENSITY_ALTITUDE, SolarActivity, SolarCycle
+from ..utils.atmosphere import (
+    MIN_DENSITY_ALTITUDE,
+    SolarActivity,
+    SolarActivityHistory,
+    varies_over_time,
+)
 from ..utils.decay import (
     DEFAULT_DRAG_COEFFICIENT,
     compute_drag_acceleration,
@@ -162,7 +167,8 @@ class SpacecraftSizing(BaseModel):
     )
     activity: SolarActivity = Field(
         "moderate",
-        description="The solar activity (see `tatc.utils.SolarActivity`).",
+        description="The solar activity (see `tatc.utils.SolarActivity`); a "
+        + "history needs an activity after it.",
     )
     disposal: DisposalRule | None = Field(
         DisposalRule(),
@@ -202,6 +208,12 @@ class SpacecraftSizing(BaseModel):
         if isinstance(activity, float) and not 0 <= activity <= 1:
             raise ValueError(
                 f"the index of solar activity must be in [0, 1], not {activity}"
+            )
+        if isinstance(activity, SolarActivityHistory) and activity.then is None:
+            raise ValueError(
+                "a history of solar activity in sizing needs an activity after "
+                + "it (`then`), as lifetimes run for up to "
+                + f"{LIFETIME_HORIZON:g} years"
             )
         return activity
 
@@ -738,7 +750,7 @@ def _get_lifetime(
         float(orbit.get_inclination()),
         float(ballistic_coefficient),
         activity,
-        start if isinstance(activity, SolarCycle) else None,
+        start if varies_over_time(activity) else None,
         _get_horizon(life, sizing.disposal),
     )
 
