@@ -38,8 +38,9 @@ Orbits and Propagation
        99.4% of 8,241 observations; direct propagation diverges within months (:doc:`orbits/ValidateMaintainedOrbitLandsat9`)
    * - Repeat ground track orbits (`RepeatGroundTrackOrbit`, the catalog's `ground_track` configurations)
      - Landsat 8 scenes and Sentinel-2 products of 2016 and 2019 at 164 land sites
-     - Ascending nodes fitted to element sets of 2026 predict 99.6 to 99.7% of Landsat 8 scenes ten years earlier,
-       within 48 s, and every Sentinel-2 product within the swath (:doc:`coverage/ValidateRevisitLandsatSentinel2`)
+     - Ascending nodes fitted to element sets of 2026 predict 99.7% of Landsat 8 scenes of 2016, ten years earlier
+       (99.6% of those of 2019), within 48 s, and every Sentinel-2 product within the swath
+       (:doc:`coverage/ValidateRevisitLandsatSentinel2`)
    * - Repeat cycles (`get_repeat_cycle`)
      - SWOT, OCO-2, ICESat-2
      - SWOT's 20.86-day cycle within 3.1 s (:doc:`instruments/ValidateSwathSWOT`); OCO-2's 16 days (:doc:`instruments/ValidatePointingOCO2`);
@@ -250,7 +251,8 @@ Coverage Analyses
    * - Global revisit statistics (`compute_revisit_statistics`)
      - Li and Roy (2017): Landsat 8 and Sentinel-2 over 2016, Tables 1 to 4; acquisitions of 2019 at land sites
      - Mean counts within 0.2 observations and mean average revisit intervals within 0.04 days of the paper's, medians
-       equal or nearly, and most modes within 1 to 5 points, with local times (daylight saving); the paper's
+       equal or nearly, and the shares of points at all but 2 of the 36 modes of Landsat 8, Sentinel-2A, and the two
+       combined within 5.2 points, with local times (daylight saving); the paper's
        Sentinel-2B was near 44 deg behind Sentinel-2A, not 180 deg as stated; mean maximum revisit intervals 5 days
        longer (Antarctic polar night); 84 to 88% of sunlit passes acquired in 2019
        (:doc:`coverage/ValidateRevisitLandsatSentinel2`)
