@@ -17,6 +17,7 @@ import numpy as np
 import numpy.typing as npt
 
 from .. import constants
+from .surface import compute_cell_areas
 
 LATITUDE_NAMES = ("lat", "latitude", "XLAT", "latCell", "nav_lat")
 """The usual names of the latitudes of a field's grid."""
@@ -51,6 +52,43 @@ def unit_vectors(
     lat = np.radians(np.ravel(np.asarray(latitude, dtype=float)))
     return np.column_stack(
         [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]
+    )
+
+
+def great_circle_distances(
+    longitude0: npt.ArrayLike,
+    latitude0: npt.ArrayLike,
+    longitude1: npt.ArrayLike,
+    latitude1: npt.ArrayLike,
+) -> npt.NDArray[np.float64]:
+    """
+    Gets the great-circle distances (meters, on a sphere of the Earth's mean
+    radius, by the haversine formula) between places, broadcast together
+    (not a number where a place is not).
+
+    Args:
+        longitude0 (numpy.typing.ArrayLike): The longitudes of the first
+            places (degrees).
+        latitude0 (numpy.typing.ArrayLike): The latitudes of the first places
+            (degrees).
+        longitude1 (numpy.typing.ArrayLike): The longitudes of the second
+            places (degrees).
+        latitude1 (numpy.typing.ArrayLike): The latitudes of the second
+            places (degrees).
+
+    Returns:
+        numpy.typing.NDArray: the distances
+    """
+    lon0, lat0, lon1, lat1 = (
+        np.radians(np.asarray(value, dtype=float))
+        for value in (longitude0, latitude0, longitude1, latitude1)
+    )
+    haversine = (
+        np.sin((lat1 - lat0) / 2) ** 2
+        + np.cos(lat0) * np.cos(lat1) * np.sin((lon1 - lon0) / 2) ** 2
+    )
+    return (
+        2 * constants.EARTH_MEAN_RADIUS * np.arcsin(np.sqrt(np.clip(haversine, 0, 1)))
     )
 
 
@@ -206,6 +244,13 @@ class FieldGrid:
         if self.kind == "regular":
             return (len(self.latitude), len(self.longitude))
         return self.latitude.shape
+
+    @property
+    def goes_around(self) -> bool:
+        """bool: Whether a regular grid goes around the globe in longitude:
+        its longitudes, as many as there are, at their median spacing, span
+        360 degrees (a single longitude does not)."""
+        return self.kind == "regular" and longitudes_go_around(self.longitude)
 
     def cells(self) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
         """Gets the latitudes and longitudes of every cell, flattened in the
@@ -389,7 +434,8 @@ class FieldGrid:
         grid's dimensions named `cell_area`, `area`, or `areaCell` (as of an
         MPAS mesh), if given (see `_area_scale` for its units); or else, of a
         regular grid, the area between
-        the midpoints of neighboring latitudes and longitudes; of a
+        the midpoints of neighboring latitudes and longitudes (exactly, on
+        the mean sphere, see `tatc.utils.compute_cell_areas`); of a
         curvilinear grid, the area spanned by the steps to neighboring cells
         along each dimension; and of an unstructured grid, a square of the
         cell's diagonal (twice its reach squared).
@@ -412,15 +458,7 @@ class FieldGrid:
                     ).astype(float)
         radius = constants.EARTH_MEAN_RADIUS
         if self.kind == "regular":
-            row_step = _coordinate_steps(self.latitude)
-            column_step = _coordinate_steps(self.longitude)
-            areas = (
-                radius**2
-                * np.radians(row_step)[:, None]
-                * np.radians(column_step)[None, :]
-                * np.cos(np.radians(self.latitude))[:, None]
-            )
-            return np.abs(areas).ravel()
+            return compute_cell_areas(self.latitude, self.longitude).ravel()
         if self.kind == "curvilinear":
             vectors = unit_vectors(self.longitude, self.latitude).reshape(
                 self.shape + (3,)
@@ -483,7 +521,7 @@ class FieldGrid:
         row_count, column_count = len(rows_sorted), len(columns_sorted)
         row_step = median_step(rows_sorted)
         column_step = median_step(columns_sorted)
-        around = column_count * column_step >= 360 - 1e-6
+        around = longitudes_go_around(columns_sorted)
         row = np.searchsorted(rows_sorted, latitude)
         row = _nearer(rows_sorted, latitude, row)
         column = _nearer(
@@ -552,22 +590,19 @@ class FieldGrid:
         return np.where(found, self.valid[np.minimum(index, total - 1)], -1)
 
 
-def _coordinate_steps(values: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-    """Gets the spacing of a coordinate at each value: the distance between
-    the midpoints to its neighbors (in their sorted order)."""
-    if len(values) < 2:
-        return np.ones(len(values))
-    order = np.argsort(values, kind="stable")
-    steps = np.empty(len(values))
-    steps[order] = np.gradient(values[order])
-    return steps
-
-
 def median_step(values: npt.NDArray[np.float64]) -> float:
     """Gets the median spacing of sorted coordinate values."""
     if len(values) < 2:
         return np.inf
     return float(np.median(np.diff(values)))
+
+
+def longitudes_go_around(longitude: npt.ArrayLike) -> bool:
+    """Gets whether longitudes (of a regular grid, in any order) go around the
+    globe: as many as there are, at their median spacing, span 360 degrees
+    (a single longitude does not)."""
+    values = np.sort(np.asarray(longitude, dtype=float).ravel())
+    return len(values) > 1 and len(values) * median_step(values) >= 360 - 1e-6
 
 
 def _nearer(
@@ -612,8 +647,7 @@ def _nearest_coordinate(
     """
     order = np.argsort(coordinate, kind="stable")
     ordered = coordinate[order]
-    step = median_step(ordered)
-    around = longitude and len(ordered) * step >= 360 - 1e-6
+    around = longitude and longitudes_go_around(ordered)
     nearest = _nearer(ordered, values, np.searchsorted(ordered, values), around)
     if around or len(ordered) < 2:
         return order[nearest], np.zeros(len(values), dtype=bool)

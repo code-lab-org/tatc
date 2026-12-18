@@ -147,6 +147,13 @@ def as_aware(value: datetime, name: str = "time") -> datetime:
     return value.replace(tzinfo=timezone.utc)
 
 
+def to_utc_timestamp(time: datetime | str | np.datetime64) -> pd.Timestamp:
+    """Gets a time as a timestamp in UTC (a time without a time zone is in
+    UTC; see `as_aware` to warn of a naive datetime that a user gives)."""
+    stamp = pd.Timestamp(time)
+    return stamp.tz_localize("UTC") if stamp.tz is None else stamp.tz_convert("UTC")
+
+
 def to_time(times: datetime | list[datetime] | Time) -> Time:
     """
     Converts time(s) to a Skyfield `Time` (a `Time` is returned unchanged),

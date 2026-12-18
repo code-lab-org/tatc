@@ -25,14 +25,13 @@ from ..._core.warnings import warn
 from ...constants import de421
 from ...schemas import GroundStation, Relay, Satellite
 from ...schemas.communication import DataFlow
-from ..._core.time import to_time_from_offsets
+from ..._core.time import to_time_from_offsets, to_utc_timestamp
 from .._frames import get_platform_columns
 from ..._core.results import get_observation_times
 from .._frames import get_empty_latency_frame
 from ._downlinks import _find_downlinks
 from .link_sampling import (
     _get_terminals,
-    _to_utc,
     compute_link_rates,
     get_generation_rate,
     sample_link_geometry,
@@ -506,7 +505,10 @@ class DataFlowResult:
         if n and "satellite" in observations.columns and self._storages:
             step_s = self.step.total_seconds()
             ends = (
-                (pd.to_datetime(observations["end"], utc=True) - _to_utc(self.start))
+                (
+                    pd.to_datetime(observations["end"], utc=True)
+                    - to_utc_timestamp(self.start)
+                )
                 .dt.total_seconds()
                 .to_numpy(dtype=float)
             )
@@ -520,7 +522,7 @@ class DataFlowResult:
                     delivered = ~np.isnan(downlinked[rows])
                     ground_station[rows[delivered]] = endpoints[0][cell[delivered]]
                     relay[rows[delivered]] = endpoints[1][cell[delivered]]
-        times = _to_utc(self.start) + pd.to_timedelta(downlinked, unit="s")
+        times = to_utc_timestamp(self.start) + pd.to_timedelta(downlinked, unit="s")
         return pd.DataFrame(
             {
                 "ground_station": ground_station,
@@ -602,7 +604,7 @@ def _get_runs(schedule: pd.DataFrame, start: datetime, step: timedelta) -> pd.Da
         _capacity=("capacity", "sum"),
         _seconds=("_seconds", "sum"),
     )
-    reference = _to_utc(start)
+    reference = to_utc_timestamp(start)
     # times in nanoseconds, as of the other results
     runs["start"] = pd.DatetimeIndex(
         reference + runs["_first"].to_numpy() * step
@@ -837,7 +839,7 @@ def analyze_data_flow(
         if periods is not None and satellite.name in periods:
             # generated only while active (in cells whose middles are in its period)
             first, last = (
-                (_to_utc(time) - _to_utc(start)).total_seconds()
+                (to_utc_timestamp(time) - to_utc_timestamp(start)).total_seconds()
                 for time in periods[satellite.name]
             )
             middles = step.total_seconds() * np.arange(n_cells) + lengths / 2
@@ -848,7 +850,7 @@ def analyze_data_flow(
     endpoints = {}
     summaries = []
     series = []
-    edges = _to_utc(start) + pd.to_timedelta(np.cumsum(lengths), unit="s")
+    edges = to_utc_timestamp(start) + pd.to_timedelta(np.cumsum(lengths), unit="s")
     for satellite in modeled:
         storage = storages[satellite.name]
         endpoints[satellite.name] = _get_endpoint_by_cell(

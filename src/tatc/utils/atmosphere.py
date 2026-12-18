@@ -26,7 +26,7 @@ from pydantic import (
     model_validator,
 )
 
-from .._core.time import check_aware, check_times
+from .._core.time import check_aware, check_times, to_utc_timestamp
 from ..constants import JULIAN_YEAR_S, STANDARD_GRAVITY, resources_dir
 from ._arrays import broadcast_floats
 
@@ -403,14 +403,6 @@ def read_space_weather(
     return weather.dropna(subset=["f107", "f107_previous", "f107_mean", "ap"])
 
 
-def _to_timestamp(time: datetime) -> pd.Timestamp:
-    """
-    Gets the UTC timestamp of a time (UTC if without time zone).
-    """
-    stamp = pd.Timestamp(time)
-    return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
-
-
 _ActivityAfter = Union[Literal["low", "moderate", "high"], float, SolarCycle, None]
 
 
@@ -549,9 +541,9 @@ class SolarActivityHistory(BaseModel):
         days = weather
         noon = pd.Timedelta(hours=12)
         if start is not None:
-            days = days[days.index >= (_to_timestamp(start) - noon).floor("D")]
+            days = days[days.index >= (to_utc_timestamp(start) - noon).floor("D")]
         if end is not None:
-            days = days[days.index <= (_to_timestamp(end) + noon).floor("D")]
+            days = days[days.index <= (to_utc_timestamp(end) + noon).floor("D")]
         if len(days) < 2:
             raise ValueError(
                 f"the space weather ({weather.index[0]:%Y-%m-%d} to "
@@ -654,7 +646,7 @@ class SolarActivityHistory(BaseModel):
                 self.get_activity_after(finish)  # raises
             after = max(begin, last)
             if isinstance(self.then, SolarCycle):
-                then_start = _to_timestamp(self.times[0]) + pd.Timedelta(
+                then_start = to_utc_timestamp(self.times[0]) + pd.Timedelta(
                     seconds=after * YEAR_S
                 )
                 then_peak = self.then.get_peak_activity(
@@ -707,7 +699,7 @@ def get_years_between(
     Returns:
         float | numpy.typing.NDArray: The years (negative before the start).
     """
-    origin = _to_timestamp(start)
+    origin = to_utc_timestamp(start)
     times = pd.to_datetime(time, utc=True)
     years = np.asarray((times - origin) / pd.Timedelta(seconds=1)) / YEAR_S
     return float(years) if np.ndim(years) == 0 else years

@@ -19,7 +19,7 @@ import pandas as pd
 import shapely
 
 from .. import constants
-from ..utils._grids import FieldGrid, median_step, unit_vectors
+from ..utils._grids import FieldGrid, longitudes_go_around, unit_vectors
 from .._core.results import get_observation_times
 from .._core.time import get_local_solar_hours
 
@@ -106,9 +106,9 @@ def _around_globe(field: Any, dimension: str) -> tuple[int, int] | None:
     their median spacing), or `None` if they do not.
     """
     values = np.asarray(field[dimension].to_numpy(), dtype=float)
-    order = np.argsort(values, kind="stable")
-    if len(values) < 2 or len(values) * median_step(values[order]) < 360 - 1e-6:
+    if not longitudes_go_around(values):
         return None
+    order = np.argsort(values, kind="stable")
     return int(order[0]), int(order[-1])
 
 
