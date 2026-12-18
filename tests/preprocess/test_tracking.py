@@ -461,6 +461,13 @@ class TestClassifyLinks(unittest.TestCase):
             assign_lineages(features, links), assign_lineages(features, typed)
         )
 
+    def test_repeated_links_raise(self):
+        """A parent and child linked twice raise, rather than counting as a
+        split and a merge."""
+        links = pd.DataFrame([("a", "b"), ("a", "b")], columns=["parent", "child"])
+        with self.assertRaises(ValueError):
+            classify_links(links)
+
 
 class TestAddCensoring(unittest.TestCase):
     """
@@ -699,6 +706,22 @@ class TestAssignLineages(unittest.TestCase):
         features, links = _graph([("a", 0, 1, 0.0, 0.0)], [("a", "b", "continued")])
         with self.assertRaises(ValueError):
             assign_lineages(features, links)
+
+    def test_links_backward_in_time_or_repeated_raise(self):
+        """Links from a feature to an earlier one or one of the same time, or
+        repeated (even with types), raise rather than being skipped."""
+        features, _ = _graph(
+            [("a", 0, 1, 0.0, 0.0), ("b", 1, 1, 0.1, 0.0), ("c", 1, 2, 0.2, 0.0)],
+            [],
+        )
+        for pairs in ([("b", "a")], [("b", "c")], [("a", "b"), ("a", "b")]):
+            links = pd.DataFrame(pairs, columns=["parent", "child"])
+            with self.subTest(pairs=pairs), self.assertRaises(ValueError):
+                assign_lineages(features, links.assign(type="continued"))
+        with self.assertRaises(ValueError):
+            FeatureGraph.from_links(
+                features, pd.DataFrame([("b", "a")], columns=["parent", "child"])
+            )
 
 
 class TestFeatureGraph(unittest.TestCase):

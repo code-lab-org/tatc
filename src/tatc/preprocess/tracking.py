@@ -271,7 +271,7 @@ def _select_links(pairs: pd.DataFrame, criteria: TrackingCriteria) -> pd.DataFra
     )
     # continues it if the parent covers it (as it does with an IoU above one
     # half, of an overlap criterion of at most one half)
-    rows = pairs.index.get_indexer(best)
+    rows = best.to_numpy()
     linked[rows] |= covers[rows] & (
         pairs.loc[best, "iou"].to_numpy() > criteria.continuation_iou + tolerance
     )
@@ -315,8 +315,22 @@ def classify_links(links: pd.DataFrame) -> pd.DataFrame:
 
     Returns:
         pandas.DataFrame: the links, with their types
+
+    Raises:
+        ValueError: if a parent and child are linked more than once.
     """
+    _check_duplicates(links)
     return links.assign(type=_get_types(links["parent"], links["child"]))
+
+
+def _check_duplicates(links: pd.DataFrame) -> None:
+    """Raises a `ValueError` if a parent and child are linked more than once
+    (which would count as several links of each)."""
+    duplicated = links.duplicated(["parent", "child"])
+    if duplicated.any():
+        raise ValueError(
+            f"{int(duplicated.sum())} links repeat a link of the same parent and child"
+        )
 
 
 def _get_changes(

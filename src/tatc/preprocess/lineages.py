@@ -31,12 +31,13 @@ import pandas as pd
 import shapely
 
 from ..utils._grids import great_circle_distances
-from .._core.time import check_aware
+from .._core.time import check_aware, to_utc_timestamp
 from .tracking import (
     _CENSORING,
     ChangeKind,
     TrackingCriteria,
     TransitionType,
+    _check_duplicates,
     _get_feature_times,
     _get_order,
     add_censoring,
@@ -187,6 +188,10 @@ def assign_lineages(
     Returns:
         geopandas.GeoDataFrame: the features, with their lineages, branches,
             and ages (and their censoring)
+
+    Raises:
+        ValueError: if a link is of an unknown feature, repeats another, or
+            is not from a feature to a later one.
     """
     # pylint: disable=too-many-locals
     if max_branch_length is not None and max_branch_length < 50:
@@ -199,6 +204,15 @@ def assign_lineages(
     )
     if unknown.any():
         raise ValueError(f"{int(unknown.sum())} links are between unknown features")
+    _check_duplicates(links)
+    backward = (
+        times.loc[links["parent"]].to_numpy() >= times.loc[links["child"]].to_numpy()
+    )
+    if backward.any():
+        raise ValueError(
+            f"{int(backward.sum())} links are not from a feature to a later one "
+            + "(each parent must be earlier than its child)"
+        )
     if "type" not in links:
         links = classify_links(links)
     # by time, then label (or position)
@@ -247,7 +261,7 @@ def _to_aware_timestamp(name: str, time: Any) -> pd.Timestamp:
     without a time zone (`name` names it)."""
     stamp = pd.Timestamp(time)
     check_aware(name, stamp)
-    return stamp.tz_convert("UTC")
+    return to_utc_timestamp(stamp)
 
 
 @dataclass(frozen=True)
