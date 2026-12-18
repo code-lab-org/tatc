@@ -960,9 +960,10 @@ class SatelliteSystem(SystemEntry):
     def get_payload_references(self, spacecraft: str) -> list[str]:
         """
         Gets the instrument catalog's entries that list a spacecraft of this
-        system, including those of limb sounders and radio occultation
-        receivers (see `tatc.schemas.LimbSounder` and
-        `tatc.schemas.OccultationReceiver`).
+        system, including those of limb sounders, radio occultation
+        receivers, and GNSS reflectometry receivers (see
+        `tatc.schemas.LimbSounder`, `tatc.schemas.OccultationReceiver`, and
+        `tatc.schemas.ReflectometryReceiver`).
 
         Args:
             spacecraft (str): The identifier or name of the spacecraft.

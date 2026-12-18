@@ -40,6 +40,18 @@ Radio Occultation Receiver
 .. autopydantic_model:: tatc.schemas.RecordingYield
   :members:
 
+GNSS Reflectometry Receiver
+---------------------------
+
+.. autopydantic_model:: tatc.schemas.ReflectometryReceiver
+  :members:
+
+.. autopydantic_model:: tatc.schemas.ReceiverAntenna
+  :members:
+
+.. autopydantic_model:: tatc.schemas.GainPattern
+  :members:
+
 Performance and Resources
 -------------------------
 
@@ -91,6 +103,15 @@ Satellite
 .. autopydantic_model:: tatc.schemas.Satellite
   :members:
   :inherited-members: BaseModel
+
+Common Ground Track Constellation
+---------------------------------
+
+.. autopydantic_model:: tatc.schemas.CommonGroundTrackConstellation
+  :members:
+  :inherited-members: BaseModel
+
+.. autofunction:: tatc.schemas.space.train.get_trailing_offsets
 
 Train Constellation
 -------------------

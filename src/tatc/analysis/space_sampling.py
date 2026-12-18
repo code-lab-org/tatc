@@ -244,6 +244,10 @@ def _find_closest_approaches(
     return seconds, slant_range(seconds, index)
 
 
+_CLOSEST = ["closest_time", "closest_range"]
+"""The columns of the closest approach of satellites."""
+
+
 def _get_empty_space_frame() -> gpd.GeoDataFrame:
     """
     Gets an empty data frame for space-based coverage analysis results.
@@ -337,12 +341,6 @@ def collect_space_observations(
         else check_satellites(to_satellites, "to_satellites")
     )
     check_time_window(start, end)
-    if min_range is not None and max_range is not None and min_range > max_range:
-        raise ValueError(
-            f"min_range ({min_range}) is greater than max_range ({max_range})"
-        )
-    if min_duration <= timedelta(0):
-        raise ValueError(f"min_duration ({min_duration}) must be positive")
     # each satellite is propagated once, whether observing, observed, or both
     satellites: list[Satellite] = []
     unique: dict[int, int] = {}
@@ -359,8 +357,45 @@ def collect_space_observations(
     if not directed:
         # each pair once, from the satellite given first
         pairs = list(dict.fromkeys(tuple(sorted(pair)) for pair in pairs))
+    return _collect_pair_observations(
+        satellites,
+        pairs,
+        start,
+        end,
+        min_range=min_range,
+        max_range=max_range,
+        min_grazing_altitude=min_grazing_altitude,
+        min_duration=min_duration,
+    )
+
+
+def _collect_pair_observations(
+    satellites: list[Satellite],
+    pairs: list[tuple[int, int]],
+    start: datetime,
+    end: datetime,
+    *,
+    min_range: float | None,
+    max_range: float | None,
+    min_grazing_altitude: float | None,
+    min_duration: timedelta,
+    closest: bool = True,
+) -> gpd.GeoDataFrame:
+    """
+    Collects the periods when each pair of satellites (indices of the
+    observing and observed satellites) can observe each other (see
+    `collect_space_observations`), with their closest approaches, or
+    without them (and without their columns) if not `closest`.
+    """
+    if min_range is not None and max_range is not None and min_range > max_range:
+        raise ValueError(
+            f"min_range ({min_range}) is greater than max_range ({max_range})"
+        )
+    if min_duration <= timedelta(0):
+        raise ValueError(f"min_duration ({min_duration}) must be positive")
     if len(pairs) == 0 or end == start:
-        return _get_empty_space_frame()
+        frame = _get_empty_space_frame()
+        return frame if closest else frame.drop(columns=_CLOSEST)
     pair_from = np.array([u for u, _ in pairs])
     pair_to = np.array([v for _, v in pairs])
 
@@ -430,7 +465,8 @@ def collect_space_observations(
         if right > left
     ]
     if len(periods) == 0:
-        return _get_empty_space_frame()
+        frame = _get_empty_space_frame()
+        return frame if closest else frame.drop(columns=_CLOSEST)
     # positions of each pair at the start and end of each period, computed together
     period_pair = np.array([p for p, _, _ in periods])
     seconds = np.array([[left, right] for _, left, right in periods]).flatten()
@@ -442,29 +478,36 @@ def collect_space_observations(
     )
     from_geo = np.array(rectangular_to_geodetic(from_p)).T
     to_geo = np.array(rectangular_to_geodetic(to_p)).T
-    # closest approach within each period: between its samples, or at its
-    # start or end if closer
     left, right = seconds[0::2], seconds[1::2]
-    closest, closest_range = _find_closest_approaches(
-        satellites,
-        pair_from[period_pair],
-        pair_to[period_pair],
-        left,
-        right,
-        samples,
-        positions,
-        start,
-    )
-    end_range = np.linalg.norm(to_p - from_p, axis=0).reshape(-1, 2)
-    nearer = np.argmin(np.column_stack([closest_range, end_range]), axis=1)
-    closest = np.choose(nearer, [closest, left, right])
-    closest_range = np.choose(nearer, [closest_range, end_range[:, 0], end_range[:, 1]])
+    reference = pd.Timestamp(start).tz_convert("UTC")
+    columns = {}
+    if closest:
+        # closest approach within each period: between its samples, or at its
+        # start or end if closer
+        times, ranges = _find_closest_approaches(
+            satellites,
+            pair_from[period_pair],
+            pair_to[period_pair],
+            left,
+            right,
+            samples,
+            positions,
+            start,
+        )
+        end_range = np.linalg.norm(to_p - from_p, axis=0).reshape(-1, 2)
+        nearer = np.argmin(np.column_stack([ranges, end_range]), axis=1)
+        columns = {
+            "closest_time": reference
+            + pd.to_timedelta(np.choose(nearer, [times, left, right]), unit="s"),
+            "closest_range": np.choose(
+                nearer, [ranges, end_range[:, 0], end_range[:, 1]]
+            ),
+        }
     # lines of sight at the start and end of each period
     geometry = shapely.multilinestrings(
         shapely.linestrings(np.stack((from_geo, to_geo), axis=1)),
         indices=np.repeat(np.arange(len(periods)), 2),
     )
-    reference = pd.Timestamp(start).tz_convert("UTC")
     return (
         gpd.GeoDataFrame(
             {
@@ -474,8 +517,7 @@ def collect_space_observations(
                 "to_satellite": [satellites[pair_to[p]].name for p in period_pair],
                 "start": reference + pd.to_timedelta(seconds[0::2], unit="s"),
                 "end": reference + pd.to_timedelta(seconds[1::2], unit="s"),
-                "closest_time": reference + pd.to_timedelta(closest, unit="s"),
-                "closest_range": closest_range,
+                **columns,
             },
             crs="EPSG:4326",
         )
