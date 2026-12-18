@@ -18,7 +18,7 @@ import numpy.typing as npt
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..constants import STANDARD_GRAVITY, resources_dir
+from ..constants import JULIAN_YEAR_S, STANDARD_GRAVITY, resources_dir
 from ._arrays import broadcast_floats
 
 # U.S. Standard Atmosphere (1976) layer definitions, valid from 0 to 86 km
@@ -145,7 +145,7 @@ geomagnetic activity (see `compute_atmospheric_density`): the long-term
 values of ECSS-E-ST-10-04C, Table 6-3, low (F10.7 = 65, Ap = 0), moderate
 (F10.7 = 140, Ap = 15), and high (F10.7 = 250, Ap = 45)."""
 
-YEAR_S = 365.25 * 86400
+YEAR_S = JULIAN_YEAR_S
 """float: The seconds of a (Julian) year, the unit of the times of solar
 cycles and orbit lifetimes."""
 

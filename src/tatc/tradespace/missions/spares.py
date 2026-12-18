@@ -28,17 +28,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ...constants import EARTH_MEAN_RADIUS
+from ...constants import EARTH_MEAN_RADIUS, JULIAN_YEAR_S
 from ...sizing import compute_propellant_mass, compute_transfer_delta_v
 from ...utils.orbital import compute_j2_raan_rate, semimajor_axis_to_orbit_period
 from ..nodes import Infeasible, Integer, Real
 from ..space import DesignSpace
 from ..values import Scope
 from .cost import LaunchCost
-
-_SECONDS_PER_YEAR = 365.25 * 86400.0
-"""float: The seconds of a (Julian) year, as of the other modules of
-missions."""
 
 _QUADRATURE = 48
 """int: The nodes of the quadratures over lead times."""
@@ -218,11 +214,7 @@ class SparesCost:
         Returns:
             float: the cost of the launch
         """
-        return min(
-            launch.per_launch
-            + satellites * (launch.per_satellite + launch.per_kg * mass)
-            for launch in self.launches
-        )
+        return min(launch.price(satellites, mass) for launch in self.launches)
 
 
 @dataclass(frozen=True)
@@ -283,39 +275,68 @@ class SparesMetrics:  # pylint: disable=too-many-instance-attributes
 
 
 @dataclass(frozen=True)
-class _Transfers:
-    """The geometry of the transfers from parking orbits to the planes."""
+class ParkingTransfers:
+    """
+    The transfers of spares from parking orbits to the planes of a
+    constellation (see `get_parking_transfers`).
+    """
 
     drift: float
     """float: The rate of the right ascension of the parking orbits relative
     to the planes (radians per year)."""
+    delta_v: float
+    """float: The velocity of a Hohmann transfer from a parking orbit to a
+    plane (meters per second)."""
     flight: float
-    """float: The time of flight of a Hohmann transfer (years)."""
+    """float: The time of flight of a transfer (years), half the period of
+    its ellipse."""
     propellant: float
     """float: The propellant of each transfer (kg)."""
 
+    @property
+    def cycle(self) -> float:
+        """float: The time for a parking orbit to drift once around the
+        planes, back to the same plane (years)."""
+        return 2 * math.pi / abs(self.drift)
 
-def _get_transfers(chain: SupplyChain, policy: SparesPolicy) -> _Transfers:
+
+def get_parking_transfers(chain: SupplyChain, policy: SparesPolicy) -> ParkingTransfers:
     """
-    Gets the geometry of the transfers of a policy with parking orbits.
+    Gets the transfers of spares from a policy's parking orbits to the planes
+    of a constellation: the drift of the parking orbits relative to the
+    planes, by J2 nodal regression (see `compute_j2_raan_rate`), and the
+    velocity (see `compute_transfer_delta_v`), time of flight, and propellant
+    (see `compute_propellant_mass`, of the satellites' dry mass and specific
+    impulse) of a Hohmann transfer (Eqs. 2 to 4 of Jakob et al., 2019).
+
+    Args:
+        chain (SupplyChain): The constellation and its launches.
+        policy (SparesPolicy): The policy, with parking orbits.
+
+    Returns:
+        ParkingTransfers: the transfers
 
     Raises:
+        ValueError: if the policy has no parking orbits.
         Infeasible: if the parking orbits do not drift relative to the planes.
     """
+    if not policy.parking_orbits:
+        raise ValueError("the policy has no parking orbits")
     radius = EARTH_MEAN_RADIUS + chain.altitude
     parking = EARTH_MEAN_RADIUS + policy.parking_altitude
     drift = math.radians(
         compute_j2_raan_rate(parking, chain.inclination, 0.0)
         - compute_j2_raan_rate(radius, chain.inclination, 0.0)
     )
-    if abs(drift) * _SECONDS_PER_YEAR < 1e-9:
+    if abs(drift) * JULIAN_YEAR_S < 1e-9:
         raise Infeasible("the parking orbits do not drift relative to the planes")
     delta_v = compute_transfer_delta_v(policy.parking_altitude, chain.altitude)
     # half the period of the transfer ellipse (Eq. 4)
     flight = semimajor_axis_to_orbit_period((radius + parking) / 2) / 2
-    return _Transfers(
-        drift=drift * _SECONDS_PER_YEAR,
-        flight=flight / _SECONDS_PER_YEAR,
+    return ParkingTransfers(
+        drift=drift * JULIAN_YEAR_S,
+        delta_v=delta_v,
+        flight=flight / JULIAN_YEAR_S,
         propellant=compute_propellant_mass(
             chain.dry_mass, delta_v, chain.specific_impulse
         ),
@@ -344,8 +365,24 @@ def _get_ground_times(chain: SupplyChain) -> tuple[np.ndarray, np.ndarray]:
     return chain.procurement_years + chain.launch_wait_years * nodes, weights
 
 
+def _get_echelon(
+    order: int, reorder: int, rate: float, times: np.ndarray, weights: np.ndarray
+) -> tuple[float, float]:
+    """
+    Gets the fill rate (Eq. 6) and mean stock (Eq. 7) of an (s, Q) policy
+    with Poisson demands of a rate (each year) over lead times (the nodes
+    and weights of a quadrature), each kept at least 0.
+    """
+    shortage = float(weights @ _get_shortage(reorder, rate * times))
+    lead = float(weights @ times)
+    return (
+        max(0.0, 1 - shortage / order),
+        max(0.0, order / 2 + reorder - rate * lead + 0.5),
+    )
+
+
 def _get_parking_times(
-    policy: SparesPolicy, transfers: _Transfers, available: float
+    transfers: ParkingTransfers, count: int, available: float
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Gets the nodes and weights of a quadrature over the lead times of the
@@ -355,14 +392,13 @@ def _get_parking_times(
     time uniformly distributed between the drifts of i - 1 and i spacings
     (Eq. 12).
     """
-    count = policy.parking_orbits
     i = np.arange(1, count + 1)
     shares = available * (1 - available) ** (i - 1)
     shares = shares / shares.sum() if shares.sum() > 0 else np.full(count, 1 / count)
-    spacing = 2 * math.pi / count / abs(transfers.drift)
+    spacing = transfers.cycle / count
     nodes, weights = np.polynomial.legendre.leggauss(_QUADRATURE)
-    times = transfers.flight + spacing * (i[:, None] - 1 + (nodes[None, :] + 1) / 2)
-    return times.ravel(), (shares[:, None] * weights[None, :] / 2).ravel()
+    times = transfers.flight + spacing * (i[:, None] - 1 + (nodes + 1) / 2)
+    return times.ravel(), (shares[:, None] * weights / 2).ravel()
 
 
 def _check_launch(chain: SupplyChain, policy: SparesPolicy) -> None:
@@ -392,15 +428,16 @@ def evaluate_spares(
     26). The lead time of an order of a plane is that of a launch (the
     procurement time and an exponential wait) without parking orbits, or
     with them the drift of the first parking orbit with spares to the plane
-    (by J2 nodal regression, see `compute_j2_raan_rate`) and the flight of a
-    Hohmann transfer to the plane. The parking orbits share the orders of
-    the planes equally. The model assumes that few failures wait for
-    spares, as in policies of high fill rates; for policies of many
-    shortages its fill rates and stocks are poor, and kept at least 0. As in
-    the study, the spares sent to a plane leave the stock of their parking
-    orbit when they are ordered; those that drift to their planes (the
-    failures of a year times the mean lead time of the planes' orders, by
-    Little's law, with parking orbits) are held only if
+    and the flight of a Hohmann transfer to the plane (see
+    `get_parking_transfers`). The parking orbits share the orders of the
+    planes equally. The model assumes that few failures wait for spares, as
+    in policies of high fill rates: the lead times of the planes' orders
+    leave out the waits of those that find no parking orbit with spares, and
+    for policies of many shortages its fill rates and stocks are poor, and
+    kept at least 0. As in the study, the spares sent to a plane leave the
+    stock of their parking orbit when they are ordered; those that drift to
+    their planes (the failures of a year times the mean lead time of the
+    planes' orders, by Little's law, with parking orbits) are held only if
     `SparesCost.hold_drifting`.
 
     Args:
@@ -418,33 +455,23 @@ def evaluate_spares(
     _check_launch(chain, policy)
     failures = chain.failures
     times, weights = _get_ground_times(chain)
-    propellant = 0.0
     if policy.parking_orbits:
-        transfers = _get_transfers(chain, policy)
+        transfers = get_parking_transfers(chain, policy)
         propellant = transfers.propellant
-        parking_rate = chain.planes * chain.plane_failures / policy.order
-        parking_rate /= policy.parking_orbits  # orders of each parking orbit
-        shortage = _get_shortage(policy.parking_reorder, parking_rate * times)
-        parking_fill = max(0.0, 1 - float(weights @ shortage) / policy.parking_order)
-        parking_lead = chain.procurement_years + chain.launch_wait_years
-        parking_stock = policy.order * max(
-            0.0,
-            policy.parking_order / 2
-            + policy.parking_reorder
-            - parking_rate * parking_lead
-            + 0.5,
+        rate = failures / policy.order / policy.parking_orbits  # of each
+        parking_fill, parking_stock = _get_echelon(
+            policy.parking_order, policy.parking_reorder, rate, times, weights
         )
-        times, weights = _get_parking_times(policy, transfers, parking_fill)
+        parking_stock *= policy.order  # satellites
+        times, weights = _get_parking_times(
+            transfers, policy.parking_orbits, parking_fill
+        )
     else:
-        parking_fill, parking_stock = 1.0, 0.0
+        propellant, parking_fill, parking_stock = 0.0, 1.0, 0.0
     lead = float(weights @ times)
     drifting = failures * lead if policy.parking_orbits else 0.0
-    shortage = float(
-        weights @ _get_shortage(policy.reorder, chain.plane_failures * times)
-    )
-    plane_fill = max(0.0, 1 - shortage / policy.order)
-    plane_stock = max(
-        0.0, policy.order / 2 + policy.reorder - chain.plane_failures * lead + 0.5
+    plane_fill, plane_stock = _get_echelon(
+        policy.order, policy.reorder, chain.plane_failures, times, weights
     )
     mass = chain.dry_mass + propellant
     return SparesMetrics(
@@ -493,7 +520,7 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
         self.plane_angles = 2 * math.pi * np.arange(size) / size
         # the parking orbits: orders of the planes on hand, waiting, ordered
         count = policy.parking_orbits
-        self.transfers = _get_transfers(chain, policy) if count else None
+        self.transfers = get_parking_transfers(chain, policy) if count else None
         self.units = policy.parking_reorder + rng.integers(
             1, policy.parking_order + 1, count
         )
@@ -654,11 +681,12 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
         chain, policy, costs = self.chain, self.policy, self.costs
         count = policy.parking_orbits
         plane_fill = self.filled / self.failures if self.failures else math.nan
-        parking_fill = (
-            (self.parking_filled / self.requests if self.requests else math.nan)
-            if count
-            else 1.0
-        )
+        if not count:
+            parking_fill = 1.0
+        elif self.requests:
+            parking_fill = self.parking_filled / self.requests
+        else:
+            parking_fill = math.nan
         propellant = self.transfers.propellant if count else 0.0
         held = self.plane_area + self.parking_area
         if costs.hold_drifting:
@@ -678,13 +706,27 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
         )
 
 
+def _get_warmup(chain: SupplyChain, policy: SparesPolicy, years: float) -> float:
+    """
+    Gets the default warm-up of a simulation: twice the time for its stocks
+    to settle from their start, with no orders outstanding (the mean lead
+    time of a launch, and with parking orbits a full drift cycle and a
+    transfer), at most the years of each run.
+    """
+    lead = chain.procurement_years + chain.launch_wait_years
+    if policy.parking_orbits:
+        transfers = get_parking_transfers(chain, policy)
+        lead += transfers.cycle + transfers.flight
+    return min(2 * lead, years)
+
+
 def simulate_spares(
     chain: SupplyChain,
     policy: SparesPolicy,
     costs: SparesCost,
     *,
     years: float = 15.0,
-    warmup_years: float = 0.0,
+    warmup_years: float | None = None,
     runs: int = 100,
     seed: int | np.random.Generator | None = 0,
 ) -> pd.DataFrame:
@@ -701,9 +743,13 @@ def simulate_spares(
     parking orbit with spares waits for the next launch to the first that
     drifts to it. The parking orbits order launches by their policy. The
     stocks of each plane and parking orbit start uniformly distributed
-    over their inventory positions, with no orders outstanding.
+    over their inventory positions, with no orders outstanding, so they
+    start higher than in steady state until the first orders arrive: by
+    default, each run warms up for twice the mean lead time of a launch (and
+    with parking orbits a full drift cycle and a transfer, see
+    `ParkingTransfers.cycle`), at most `years`.
 
-    The metrics are those of each run after a warm-up: the mean spares on
+    The metrics are those of each run after its warm-up: the mean spares on
     hand and drifting to their planes (from when they leave their parking
     orbit to their arrival), the share of failures with a spare in their
     plane, the share of the orders of the planes whose first parking orbit
@@ -721,7 +767,8 @@ def simulate_spares(
         policy (SparesPolicy): The policy.
         costs (SparesCost): The costs.
         years (float): The years of each run, after the warm-up.
-        warmup_years (float): The years of each run before its metrics.
+        warmup_years (float | None): The years of each run before its
+            metrics, or `None` for the default.
         runs (int): The runs.
         seed (int | numpy.random.Generator | None): The seed of the random
             numbers, or a generator.
@@ -734,9 +781,11 @@ def simulate_spares(
         Infeasible: if a launch exceeds the launch capacity, or parking
             orbits do not drift relative to the planes.
     """
-    if years <= 0 or warmup_years < 0 or runs < 1:
+    if years <= 0 or runs < 1 or (warmup_years is not None and warmup_years < 0):
         raise ValueError("give a positive duration, a warm-up, and runs")
     _check_launch(chain, policy)
+    if warmup_years is None:
+        warmup_years = _get_warmup(chain, policy, years)
     rng = np.random.default_rng(seed)
     records = [
         _Simulation(chain, policy, costs, rng, warmup_years)

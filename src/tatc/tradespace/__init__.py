@@ -140,11 +140,13 @@ from .screening import Screening, screen
 from .sensitivity import main_effects, sensitivity
 from .space import Design, DesignSpace
 from .missions.spares import (
+    ParkingTransfers,
     SparesCost,
     SparesMetrics,
     SparesPolicy,
     SupplyChain,
     evaluate_spares,
+    get_parking_transfers,
     simulate_spares,
     spares_space,
 )
@@ -238,11 +240,13 @@ __all__ = [
     "price_ground_services",
     "StationSelection",
     "select_ground_stations",
+    "ParkingTransfers",
     "SparesCost",
     "SparesMetrics",
     "SparesPolicy",
     "SupplyChain",
     "evaluate_spares",
+    "get_parking_transfers",
     "simulate_spares",
     "escalate",
     "threshold_stages",

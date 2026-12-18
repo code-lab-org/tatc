@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from ...analysis.communications._contacts import get_cliques, get_contact_values
+from ...constants import JULIAN_YEAR_S
 from .cost import GroundServicePrices, _get_station_prices, price_ground_services
 
 
@@ -496,7 +497,7 @@ def _select_program(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                 if len(clique) > limit:
                     program.add(cs + clique, upper=limit)
     # the prices of the contacts in the period, and the costs of the program
-    period_years = candidates.duration / (365.25 * 86400)
+    period_years = candidates.duration / JULIAN_YEAR_S
     usage = np.zeros(contacts)
     cost = np.zeros(program.size)
     if table is not None:

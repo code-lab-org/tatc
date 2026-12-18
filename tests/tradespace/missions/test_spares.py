@@ -12,10 +12,12 @@ from tatc.tradespace import (
     SupplyChain,
     configure,
     evaluate_spares,
+    get_parking_transfers,
     simulate_spares,
     spares_space,
 )
-from tatc.tradespace.missions.spares import _get_shortage
+from tatc.sizing import compute_transfer_delta_v
+from tatc.tradespace.missions.spares import _get_shortage, _get_warmup
 
 # the case study of Jakob et al. (2019): 40 planes of 40 satellites at 1,200 km
 CHAIN = SupplyChain(
@@ -104,6 +106,19 @@ class TestEvaluateSpares(unittest.TestCase):
         ]
         self.assertTrue(np.all(np.diff(fills) > 0))
 
+    def test_parking_transfers(self):
+        transfers = get_parking_transfers(CHAIN, PARKING)
+        self.assertLess(transfers.drift, 0)  # the lower orbits regress faster
+        self.assertAlmostEqual(transfers.cycle, 2 * math.pi / abs(transfers.drift))
+        self.assertEqual(transfers.delta_v, compute_transfer_delta_v(792.3e3, 1200e3))
+        self.assertAlmostEqual(transfers.flight * 365.25 * 1440, 52, delta=1)
+        self.assertGreater(transfers.propellant, 0)
+        # the lead time of the parking orbits' orders: within a third of a cycle
+        lead = evaluate_spares(CHAIN, PARKING, COSTS).lead_time
+        self.assertTrue(transfers.flight < lead < transfers.cycle / 3)
+        with self.assertRaises(ValueError):
+            get_parking_transfers(CHAIN, IN_PLANE)
+
     def test_infeasible(self):
         with self.assertRaises(Infeasible):  # 40 satellites a launch
             evaluate_spares(CHAIN, configure(PARKING, parking_order=10), COSTS)
@@ -162,6 +177,34 @@ class TestSimulateSpares(unittest.TestCase):
         np.testing.assert_allclose(
             held.holding - runs.holding, 0.5 * runs.drifting_stock
         )
+
+    def test_warmup(self):
+        lead = CHAIN.procurement_years + CHAIN.launch_wait_years
+        self.assertAlmostEqual(_get_warmup(CHAIN, IN_PLANE, 15), 2 * lead)
+        transfers = get_parking_transfers(CHAIN, PARKING)
+        self.assertAlmostEqual(
+            _get_warmup(CHAIN, PARKING, 15),
+            2 * (lead + transfers.cycle + transfers.flight),
+        )
+        self.assertEqual(_get_warmup(CHAIN, PARKING, 0.5), 0.5)
+        # the default warm-up is that of a simulation given it
+        default = simulate_spares(CHAIN, PARKING, COSTS, years=2, runs=2, seed=3)
+        given = simulate_spares(
+            CHAIN,
+            PARKING,
+            COSTS,
+            years=2,
+            warmup_years=_get_warmup(CHAIN, PARKING, 2),
+            runs=2,
+            seed=3,
+        )
+        self.assertTrue(default.equals(given))
+        # without one, the stocks start higher than in steady state
+        cold = simulate_spares(
+            CHAIN, PARKING, COSTS, years=2, warmup_years=0, runs=20, seed=3
+        )
+        warm = simulate_spares(CHAIN, PARKING, COSTS, years=2, runs=20, seed=3)
+        self.assertGreater(cold.parking_stock.mean(), warm.parking_stock.mean())
 
     def test_seed(self):
         first = simulate_spares(CHAIN, PARKING, COSTS, runs=2, seed=3)

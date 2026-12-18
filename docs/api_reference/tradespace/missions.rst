@@ -158,6 +158,11 @@ Spares
 .. autoclass:: tatc.tradespace.SparesCost
    :members: price_launch
 
+.. autoclass:: tatc.tradespace.ParkingTransfers
+   :members: cycle
+
+.. autofunction:: tatc.tradespace.get_parking_transfers
+
 .. autofunction:: tatc.tradespace.evaluate_spares
 
 .. autofunction:: tatc.tradespace.simulate_spares
@@ -238,6 +243,7 @@ Costs
 .. autofunction:: tatc.tradespace.risk_space
 
 .. autoclass:: tatc.tradespace.LaunchCost
+   :members: price
 
 .. autoclass:: tatc.tradespace.OperationsCost
 
