@@ -92,16 +92,17 @@ def _get_routed_options(
     downlinks: pd.DataFrame,
 ) -> DuringContact | np.ndarray:
     """
-    Gets the `during_contact` option of each satellite that data reaches
-    over crosslinks (see `_get_during_contact`): of a mapping, which need not
-    name the satellites without downlinks (which only forward the data).
+    Gets the `during_contact` option of each satellite that holds data with
+    crosslinks, its own observations' or data that reaches it over them
+    (see `_get_during_contact`): of a mapping, which need not name the
+    satellites without downlinks (which only route the data).
     """
-    if not isinstance(during_contact, Mapping):
-        return during_contact
+    if not isinstance(during_contact, Mapping) or "satellite" not in rows.columns:
+        return _get_during_contact(rows, during_contact)
     downlinking = set(downlinks["satellite"])
-    forwarding = {
+    routing = {
         name: "end"
         for name in pd.unique(rows["satellite"])
-        if name not in during_contact and name not in downlinking
+        if not pd.isna(name) and name not in during_contact and name not in downlinking
     }
-    return _get_during_contact(rows, {**forwarding, **during_contact})
+    return _get_during_contact(rows, {**routing, **during_contact})

@@ -34,7 +34,7 @@ from ..._core.results import get_observation_times
 from ..coverage_metrics import _grid_means, _reduce_by_target
 from ..point_sampling import _compute_access_periods
 from ..space_sampling import collect_space_observations
-from .crosslinks import Windows, as_nanoseconds, get_crosslink_windows, route_data
+from .crosslinks import _Windows, _as_nanoseconds, _get_crosslink_windows, _route_data
 from ._during_contact import (
     DuringContact,
     DuringContactOptions,
@@ -293,8 +293,9 @@ def compute_latencies(
             that end during a downlink opportunity: `"end"` (default),
             `"next"`, or `"immediate"`, or a mapping of each satellite's name
             to its option, which must name every satellite of the
-            observations (and, with crosslinks, every satellite that their
-            data reaches that has downlinks, whose option downlinks it).
+            observations (with crosslinks, every satellite with downlinks
+            that the data reaches, its own included, whose option downlinks
+            it).
         keep (bool | Sequence[str]): Other columns of the observations to
             keep (after the columns below), or `True` for every one (such
             as the `start` and `end` of observations of regions, or columns
@@ -356,13 +357,11 @@ def compute_latencies(
         # (by default, those of satellites' observations of points)
         angles="platform_alt" in observations.columns or len(observations.columns) == 0,
     )
-    for name, value in [
-        ("onboard_processing", onboard_processing),
-        ("crosslink_time", crosslink_time),
-        ("buffer_time", buffer_time),
-    ]:
-        if value < timedelta(0):
-            raise ValueError(f"{name} ({value}) must not be negative")
+    _check_durations(
+        onboard_processing=onboard_processing,
+        crosslink_time=crosslink_time,
+        buffer_time=buffer_time,
+    )
     if crosslinks is not None:
         # the satellite that downlinks each observation, and the crosslinks
         # that carry its data there
@@ -385,19 +384,14 @@ def compute_latencies(
             epoch=ready["epoch"] + onboard_processing,
             end=ready["end"] + onboard_processing,
         )
-    if crosslinks is None:
-        found = _find_downlinks(
-            ready, downlinks, _get_during_contact(ready, during_contact)
-        )
-    else:
-        found = _find_routed_downlinks(
-            ready,
-            downlinks,
-            during_contact,
-            get_crosslink_windows(crosslinks, crosslink_time),
-            duration=pd.Timedelta(crosslink_time).value,
-            buffer=pd.Timedelta(buffer_time).value,
-        )
+    found = _downlink_data(
+        ready,
+        downlinks,
+        during_contact,
+        crosslinks,
+        crosslink_time=crosslink_time,
+        buffer_time=buffer_time,
+    )
     obs = obs.assign(**{column: found[column] for column in found.columns})
     obs = obs.sort_values(by="end").reset_index(drop=True)
 
@@ -818,11 +812,48 @@ def _find_downlinks(
     )
 
 
+def _check_durations(**durations: timedelta) -> None:
+    """Checks that durations (by their arguments' names) are not negative."""
+    for name, value in durations.items():
+        if value < timedelta(0):
+            raise ValueError(f"{name} ({value}) must not be negative")
+
+
+def _downlink_data(
+    observations: pd.DataFrame,
+    downlinks: pd.DataFrame,
+    during_contact: DuringContactOptions,
+    crosslinks: pd.DataFrame | None = None,
+    *,
+    crosslink_time: timedelta = timedelta(0),
+    buffer_time: timedelta = timedelta(0),
+) -> pd.DataFrame:
+    """
+    Finds the downlink of the data of each observation (see
+    `compute_latencies`), each with its time (`epoch`) and `end` when its
+    data is ready: by its own satellite (see `_find_downlinks`), or with
+    `crosslinks`, by any satellite they route the data to (see
+    `_find_routed_downlinks`).
+    """
+    if crosslinks is None:
+        return _find_downlinks(
+            observations, downlinks, _get_during_contact(observations, during_contact)
+        )
+    return _find_routed_downlinks(
+        observations,
+        downlinks,
+        during_contact,
+        _get_crosslink_windows(crosslinks, crosslink_time),
+        duration=pd.Timedelta(crosslink_time).value,
+        buffer=pd.Timedelta(buffer_time).value,
+    )
+
+
 def _find_routed_downlinks(
     observations: pd.DataFrame,
     downlinks: pd.DataFrame,
     during_contact: DuringContactOptions,
-    windows: Windows,
+    windows: _Windows,
     *,
     duration: int,
     buffer: int,
@@ -841,9 +872,12 @@ def _find_routed_downlinks(
         if "satellite" in observations.columns
         else np.full(len(observations), None, dtype=object)
     )
-    # each observation downlinked by its own satellite
+    # each observation downlinked by its own satellite (whose option a
+    # mapping need not give if it has no downlinks, and only routes its data)
     found = _find_downlinks(
-        observations, downlinks, _get_during_contact(observations, during_contact)
+        observations,
+        downlinks,
+        _get_routed_options(observations, during_contact, downlinks),
     ).reset_index(drop=True)
     found["downlink_satellite"] = pd.Series(satellites, dtype=object)
     found["hops"] = 0
@@ -853,11 +887,11 @@ def _find_routed_downlinks(
     sources[pd.isna(observations["end"]).to_numpy()] = -1
     position = np.flatnonzero(sources >= 0)
     if len(position) > 0:
-        ends = as_nanoseconds(observations["end"])[position]
+        ends = _as_nanoseconds(observations["end"])[position]
         keys, inverse = np.unique(
             np.column_stack([sources[position], ends]), axis=0, return_inverse=True
         )
-        origin, holder, times, hops = route_data(
+        origin, holder, times, hops = _route_data(
             windows, keys[:, 0], keys[:, 1], duration=duration, buffer=buffer
         )
         names = np.array(list(windows.index), dtype=object)

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from typing import Literal
 
 import geopandas as gpd
 import numpy as np
@@ -35,8 +36,8 @@ from .coverage_metrics import _get_targets
 from .communications.latency_sampling import (
     DuringContactOptions,
     _check_during_contact,
-    _find_downlinks,
-    _get_during_contact,
+    _check_durations,
+    _downlink_data,
 )
 
 RESPONSE_COLUMNS = (
@@ -69,6 +70,9 @@ def compute_event_responses(
     command_delay: timedelta = timedelta(0),
     downlinks: pd.DataFrame | None = None,
     during_contact: DuringContactOptions = "end",
+    crosslinks: pd.DataFrame | None = None,
+    crosslink_time: timedelta = timedelta(0),
+    buffer_time: timedelta = timedelta(0),
 ) -> gpd.GeoDataFrame:
     """
     Computes the response of observations to events: for each event (a place,
@@ -97,7 +101,9 @@ def compute_event_responses(
     radars) need no command. Commanded observations may be taken later than
     observed, so their deliveries follow from the `downlinks` (with
     `during_contact`, see `compute_latencies`) rather than their
-    `downlinked` times.
+    `downlinked` times. With `crosslinks` (see `collect_crosslinks`), the
+    data of each observation is also routed through other satellites to the
+    earliest downlink of any of them (see `compute_latencies`).
 
     Args:
         observations (pandas.DataFrame): The observations, with the
@@ -127,7 +133,15 @@ def compute_event_responses(
             during a downlink contact are downlinked (see
             `compute_latencies`), or a mapping of each satellite's name to
             its option, which must name every satellite of the
-            observations.
+            observations (with crosslinks, every satellite with downlinks
+            that the data reaches).
+        crosslinks (pandas.DataFrame | None): The crosslinks of the
+            satellites, through which the data of observations is routed
+            to the `downlinks` (see `compute_latencies`), or `None`.
+        crosslink_time (datetime.timedelta): The time to establish a
+            crosslink and transfer data over it.
+        buffer_time (datetime.timedelta): The time a satellite buffers data
+            it receives over a crosslink before it can send it on.
 
     Returns:
         geopandas.GeoDataFrame: the events, with the columns of their
@@ -136,12 +150,16 @@ def compute_event_responses(
 
     Raises:
         ValueError: If the events have no `onset` column, an onset is
-            missing, or commanded observations have `downlinked` times but
-            no downlinks are given.
+            missing, commanded observations have `downlinked` times but
+            no downlinks are given, crosslinks are given without downlinks,
+            or a time of crosslinks is negative.
     """
     if "onset" not in events.columns:
         raise ValueError("events require an onset column")
     _check_during_contact(during_contact)
+    _check_durations(crosslink_time=crosslink_time, buffer_time=buffer_time)
+    if crosslinks is not None and downlinks is None:
+        raise ValueError("crosslinks route data to downlinks: give the downlinks")
     onset = _get_times(events["onset"])
     if onset.isna().any():
         raise ValueError("every event requires an onset")
@@ -215,8 +233,13 @@ def compute_event_responses(
             }
         )
         matched = matched.assign(
-            downlinked=_find_downlinks(
-                taken, downlinks, _get_during_contact(taken, during_contact)
+            downlinked=_downlink_data(
+                taken,
+                downlinks,
+                during_contact,
+                crosslinks,
+                crosslink_time=crosslink_time,
+                buffer_time=buffer_time,
             )["downlinked"].to_numpy()
         )
     grouped = matched.groupby("event")

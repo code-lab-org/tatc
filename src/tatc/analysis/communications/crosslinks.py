@@ -169,9 +169,14 @@ def collect_crosslinks(
     return crosslinks.sort_values("start", kind="stable").reset_index(drop=True)
 
 
-class Windows(NamedTuple):
+_ROUTED_CELLS = 1 << 22
+"""The most arrival times of data at satellites routed at once (see
+`_route_data`), which bounds the memory of routing."""
+
+
+class _Windows(NamedTuple):
     """
-    The crosslink windows of satellites (see `get_crosslink_windows`): the
+    The crosslink windows of satellites (see `_get_crosslink_windows`): the
     index of each satellite (by name), and the windows of each link from a
     satellite to another (by index): their starts and ends (nanoseconds),
     in order.
@@ -181,12 +186,12 @@ class Windows(NamedTuple):
     links: list[tuple[int, int, np.ndarray, np.ndarray]]
 
 
-def as_nanoseconds(values: pd.Series) -> np.ndarray:
+def _as_nanoseconds(values: pd.Series) -> np.ndarray:
     """Gets times as nanoseconds since the Unix epoch (naive times as UTC)."""
     return pd.DatetimeIndex(pd.to_datetime(values, utc=True)).as_unit("ns").asi8
 
 
-def get_crosslink_windows(crosslinks: pd.DataFrame, duration: timedelta) -> Windows:
+def _get_crosslink_windows(crosslinks: pd.DataFrame, duration: timedelta) -> _Windows:
     """
     Gets the windows of crosslinks (see `collect_crosslinks`) long enough
     to establish a link and transfer data (`duration`), from each satellite
@@ -208,17 +213,16 @@ def get_crosslink_windows(crosslinks: pd.DataFrame, duration: timedelta) -> Wind
     codes, unique = pd.factorize(names)
     index = {name: i for i, name in enumerate(unique)}
     count = len(crosslinks)
-    starts = as_nanoseconds(crosslinks["start"])
-    ends = as_nanoseconds(crosslinks["end"])
-    keep = (ends - starts >= pd.Timedelta(duration).value) & (
-        codes[:count] != codes[count:]
-    )
-    keep &= (codes[:count] >= 0) & (codes[count:] >= 0)
+    starts = _as_nanoseconds(crosslinks["start"])
+    ends = _as_nanoseconds(crosslinks["end"])
+    keep = (codes[:count] != codes[count:]) & (codes[:count] >= 0)
+    keep &= codes[count:] >= 0
     # each window in both directions, in order of link and start
     from_code = np.concatenate([codes[:count][keep], codes[count:][keep]])
     to_code = np.concatenate([codes[count:][keep], codes[:count][keep]])
     starts = np.tile(starts[keep], 2)
     ends = np.tile(ends[keep], 2)
+    minimum = pd.Timedelta(duration).value
     order = np.lexsort((ends, starts, to_code, from_code))
     from_code, to_code = from_code[order], to_code[order]
     starts, ends = starts[order], ends[order]
@@ -230,22 +234,21 @@ def get_crosslink_windows(crosslinks: pd.DataFrame, duration: timedelta) -> Wind
         if first == last:
             continue
         left, right = starts[first:last], ends[first:last]
-        # (overlapping windows of a link merged, so that their ends are in order)
+        # overlapping windows of a link merged (so that their ends are in
+        # order), then those too short dropped
         reached = np.maximum.accumulate(right)
         new = np.concatenate([[True], left[1:] > reached[:-1]])
-        links.append(
-            (
-                int(from_code[first]),
-                int(to_code[first]),
-                left[new],
-                np.maximum.reduceat(right, np.flatnonzero(new)),
+        left, right = left[new], np.maximum.reduceat(right, np.flatnonzero(new))
+        long = right - left >= minimum
+        if long.any():
+            links.append(
+                (int(from_code[first]), int(to_code[first]), left[long], right[long])
             )
-        )
-    return Windows(index, links)
+    return _Windows(index, links)
 
 
-def route_data(
-    windows: Windows,
+def _route_data(
+    windows: _Windows,
     sources: np.ndarray,
     ready: np.ndarray,
     *,
@@ -261,7 +264,8 @@ def route_data(
     satellite may hold data until a crosslink is available, so the earliest
     arrival at each satellite by at most each number of crosslinks is found
     in rounds of one more crosslink (on a time-dependent network whose links
-    are first in, first out), for all the data together.
+    are first in, first out), for the data together (in chunks, to bound
+    the memory of large constellations).
 
     Returns:
         tuple: the routes of the data over crosslinks (not those of no
@@ -275,12 +279,47 @@ def route_data(
     sources = np.asarray(sources, dtype=np.int64)
     ready = np.asarray(ready, dtype=np.int64)
     data = np.flatnonzero(sources >= 0)
+    # the data routed in chunks, each of at most _ROUTED_CELLS arrival times
+    # (of the data and satellites), as the data is routed independently
+    size = max(1, _ROUTED_CELLS // max(1, len(windows.index)))
+    routes = [
+        _route_chunk(
+            windows,
+            chunk,
+            sources[chunk],
+            ready[chunk],
+            duration=duration,
+            buffer=buffer,
+        )
+        for chunk in np.array_split(data, -(-len(data) // size) or 1)
+        if len(chunk) > 0
+    ]
+    if not routes:
+        return tuple(np.zeros(0, dtype=np.int64) for _ in range(4))
+    return tuple(np.concatenate(parts) for parts in zip(*routes))
+
+
+def _route_chunk(
+    windows: _Windows,
+    data: np.ndarray,
+    sources: np.ndarray,
+    ready: np.ndarray,
+    *,
+    duration: int,
+    buffer: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Routes data (its positions, the satellites where it is ready, and the
+    times) through crosslinks (see `_route_data`).
+    """
     never = np.iinfo(np.int64).max
     best = np.full((len(data), len(windows.index)), never, dtype=np.int64)
-    best[np.arange(len(data)), sources[data]] = ready[data]
+    best[np.arange(len(data)), sources] = ready
     # the data whose earliest arrival at each satellite improved last round
     improved = best < never
-    routes: list[tuple[np.ndarray, ...]] = []
+    routes: list[tuple[np.ndarray, ...]] = [
+        tuple(np.zeros(0, dtype=np.int64) for _ in range(4))
+    ]
     hops = 0
     while improved.any():
         hops += 1
@@ -304,6 +343,4 @@ def route_data(
         routes.append(
             (data[row], satellite, best[row, satellite], np.full(len(row), hops))
         )
-    if not routes:
-        return tuple(np.zeros(0, dtype=np.int64) for _ in range(4))
     return tuple(np.concatenate(parts) for parts in zip(*routes))

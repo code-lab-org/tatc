@@ -5,6 +5,7 @@ Unit tests for latency analysis functions.
 """
 
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
@@ -23,7 +24,8 @@ from tatc.analysis import (
     summarize_contacts,
     collect_contact_gaps,
 )
-from tatc.analysis.communications.crosslinks import get_crosslink_windows
+from tatc.analysis.communications import crosslinks as crosslinks_module
+from tatc.analysis.communications.crosslinks import _get_crosslink_windows
 from tatc.schemas import (
     CircularOrbit,
     GroundStation,
@@ -972,6 +974,46 @@ class TestCrosslinkLatencies(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "'C'"):
             self._latency(late, {"A": "end"}, crosslink_time=1)
 
+    def test_options_of_sources(self):
+        """
+        Test that a mapping need not name an observing satellite without
+        downlinks, which only routes its data.
+        """
+        self.observations = gpd.GeoDataFrame(
+            [self._observation("B", 0)], crs="EPSG:4326"
+        )
+        latencies = compute_latencies(
+            self.observations,
+            self.downlinks,
+            {"A": "end", "C": "immediate"},
+            crosslinks=self._crosslinks([("B", "C", 0, 10)]),
+        )
+        self.assertEqual(
+            (latencies.latency.iloc[0], latencies.downlink_satellite.iloc[0]),
+            (pd.Timedelta(minutes=30), "C"),
+        )
+
+    def test_routing_in_chunks(self):
+        """
+        Test that data routed in chunks (to bound memory) is routed as at
+        once.
+        """
+        self.observations = gpd.GeoDataFrame(
+            [self._observation(name, t) for name in "AB" for t in (0, 5, 20, 31)],
+            crs="EPSG:4326",
+        )
+        crosslinks = self._crosslinks(
+            [("A", "B", 0, 10), ("B", "C", 15, 25), ("A", "C", 32, 36)]
+        )
+        whole = compute_latencies(
+            self.observations, self.downlinks, "immediate", crosslinks=crosslinks
+        )
+        with unittest.mock.patch.object(crosslinks_module, "_ROUTED_CELLS", 3):
+            chunked = compute_latencies(
+                self.observations, self.downlinks, "immediate", crosslinks=crosslinks
+            )
+        pd.testing.assert_frame_equal(chunked, whole)
+
     def test_shared_routes(self):
         """
         Test that observations of a satellite at the same time (such as of
@@ -1016,15 +1058,19 @@ class TestCrosslinkLatencies(unittest.TestCase):
     def test_windows(self):
         """
         Test that crosslink windows long enough for the crosslink time are
-        kept in both directions, with overlapping windows of a pair merged.
+        kept in both directions, with overlapping windows of a pair merged
+        before those too short are dropped.
         """
-        windows = get_crosslink_windows(
+        windows = _get_crosslink_windows(
             self._crosslinks(
                 [
                     ("A", "B", 20, 30),
                     ("B", "A", 0, 10),
                     ("A", "B", 5, 12),
                     ("A", "C", 0, 1),
+                    # (each shorter than the crosslink time, together not)
+                    ("A", "C", 40, 41),
+                    ("C", "A", 40.5, 42),
                 ]
             ),
             timedelta(minutes=2),
@@ -1037,8 +1083,12 @@ class TestCrosslinkLatencies(unittest.TestCase):
             tuple(pd.Timestamp(_minutes(m)).value for m in window)
             for window in [(0, 12), (20, 30)]
         ]
-        a, b = windows.index["A"], windows.index["B"]
-        self.assertEqual(links, {(a, b): expected, (b, a): expected})
+        a, b, c = windows.index["A"], windows.index["B"], windows.index["C"]
+        joined = [(_minutes(40).value, _minutes(42).value)]
+        self.assertEqual(
+            links,
+            {(a, b): expected, (b, a): expected, (a, c): joined, (c, a): joined},
+        )
 
     def test_without_downlink(self):
         """

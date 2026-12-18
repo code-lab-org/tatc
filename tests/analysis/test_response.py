@@ -1172,6 +1172,49 @@ class TestCommandedResponses(unittest.TestCase):
                 PASSES, events, downlinks=downlinks, during_contact="later"
             )
 
+    def test_crosslinks(self):
+        """Data routed through crosslinks is delivered by the earliest
+        downlink of any satellite it reaches, as with its latencies; a
+        mapping of options need not name a satellite without downlinks."""
+        events = self._events([(PLACE, 0.0), (PLACE, 4.0)])
+        satellites = PASSES[PASSES.satellite.notna()]
+        # b (without downlinks) links to c, which downlinks from 3 to 3.5 h
+        downlinks = pd.concat(
+            [DOWNLINKS, _contacts([("c", 3.0, 3.5)])], ignore_index=True
+        )
+        crosslinks = pd.DataFrame(
+            {
+                "satellite": ["b"],
+                "crosslink_satellite": ["c"],
+                "start": [_hours(1.2)],
+                "end": [_hours(1.5)],
+            }
+        )
+        routing = {"crosslinks": crosslinks, "crosslink_time": timedelta(minutes=5)}
+        plain = compute_event_responses(PASSES, events, downlinks=downlinks)
+        # without crosslinks, b's pass at 1 h is not delivered: a's at 2 h is
+        self.assertEqual(plain["delivered"].iloc[0], _hours(6.25))
+        options = {"a": "end", "c": "end"}
+        found = compute_event_responses(
+            PASSES, events, downlinks=downlinks, during_contact=options, **routing
+        )
+        # (at 1.28 h, before c's contact, delivered at its time)
+        self.assertEqual(found["delivered"].iloc[0], _hours(3.25))
+        self.assertEqual(found["delivered"].iloc[1], _hours(6.25))
+        latencies = compute_latencies(satellites, downlinks, options, **routing)
+        expected = compute_event_responses(latencies, events, time_column="observed")
+        pd.testing.assert_series_equal(found["delivered"], expected["delivered"])
+        with self.assertRaisesRegex(ValueError, "give the downlinks"):
+            compute_event_responses(PASSES, events, crosslinks=crosslinks)
+        with self.assertRaisesRegex(ValueError, "buffer_time"):
+            compute_event_responses(
+                PASSES,
+                events,
+                downlinks=downlinks,
+                buffer_time=timedelta(minutes=-1),
+                **routing,
+            )
+
     def test_downlinks_as_latencies(self):
         """Without commands, deliveries by the downlinks are those of the
         observations' latencies."""
