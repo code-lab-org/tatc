@@ -32,6 +32,12 @@ from .communications.capacity import (
     compute_coverage_solid_angle,
     compute_satellite_capacity,
 )
+from .constellation_patterns import (
+    ConstellationPattern,
+    compute_access_profiles,
+    compute_coverage_timeline,
+    design_constellation_pattern,
+)
 from .coincidence import find_coincident_ground_track, find_coincident_observations
 from .coverage_metrics import (
     aggregate_observations,
@@ -135,6 +141,7 @@ from .surface_track import (
 
 __all__ = [
     "AttenuationTable",
+    "ConstellationPattern",
     "CoverageSelection",
     "compute_earth_fixed_positions",
     "compute_network_throughput",
@@ -193,6 +200,8 @@ __all__ = [
     "compare_binned_means",
     "compare_sampled_means",
     "compute_access_periods",
+    "compute_access_profiles",
+    "compute_coverage_timeline",
     "compute_airborne_ground_track",
     "compute_dop",
     "compute_ground_track",
@@ -216,6 +225,7 @@ __all__ = [
     "compute_sample_sizes",
     "compute_surface_track",
     "count_observations",
+    "design_constellation_pattern",
     "dissolve_footprints",
     "estimate_correlation_time",
     "estimate_sampling_error",
