@@ -27,6 +27,7 @@ from ._frames import (
 )
 from .._core.time import check_time_window
 from ._platforms import PLATFORM_COLUMNS
+from ..utils._polygons import find_cells
 
 
 def _get_target_keys(gdf: gpd.GeoDataFrame) -> list[pd.Series]:
@@ -179,7 +180,10 @@ def _sum_by_cell(
 ) -> pd.DataFrame:
     """
     Sums columns of points over the cells that contain them, for every cell
-    (zero for a cell that contains none).
+    (zero for a cell that contains none). Each point is in one cell: a point
+    on the boundary of several (on an edge or a corner between them) is in
+    the first (see `tatc.utils._polygons.find_cells`), and a region is in
+    the cell that contains a point on its surface.
 
     Args:
         points (geopandas.GeoDataFrame): The points.
@@ -189,11 +193,22 @@ def _sum_by_cell(
     Returns:
         pandas.DataFrame: the sums of each cell, in the order of the cells
     """
-    joined = cells[["cell_id", cells.geometry.name]].sjoin(
-        points[[*columns, points.geometry.name]], how="inner", predicate="contains"
+    place = shapely.point_on_surface(points.geometry.to_numpy())
+    index = find_cells(
+        cells.geometry.to_numpy(), shapely.get_x(place), shapely.get_y(place)
     )
-    sums = joined.groupby("cell_id")[columns].sum()
-    return sums.reindex(cells["cell_id"].to_numpy()).fillna(0).astype(float)
+    inside = index >= 0
+    return pd.DataFrame(
+        {
+            column: np.bincount(
+                index[inside],
+                weights=points[column].to_numpy(dtype=float)[inside],
+                minlength=len(cells),
+            )
+            for column in columns
+        },
+        index=pd.Index(cells["cell_id"].to_numpy(), name="cell_id"),
+    )
 
 
 def aggregate_observations(observations: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -366,9 +381,10 @@ def _grid_means(
     Grids reduced results (see `_reduce_by_target`) to cells: for every cell,
     the sum of the samples of the points it contains and, of the durations,
     the sample-weighted arithmetic mean (for `arithmetic` columns) or
-    harmonic mean (for `harmonic` columns) over the points with one. A cell
-    that contains no point (or none with a duration) has no samples (zero)
-    and an undefined (NaT) mean.
+    harmonic mean (for `harmonic` columns) over the points with one (each
+    in one cell, see `_sum_by_cell`). A cell that contains no point (or
+    none with a duration) has no samples (zero) and an undefined (NaT)
+    mean.
 
     Args:
         reduced (geopandas.GeoDataFrame): The reduced results.
@@ -461,8 +477,9 @@ def grid_observations(
     mean -- arithmetic for access, harmonic for revisit, since revisit
     needs to be averaged as a rate to stay a representative statistic. The
     revisit is averaged over the points with a revisit (at least two
-    samples), and is undefined (NaT) for a cell with none. Every cell is
-    gridded: a cell that contains no observed point has no samples (zero)
+    samples), and is undefined (NaT) for a cell with none. A point on the
+    boundary of several cells (on an edge or a corner between them) is in
+    one of them. Every cell is gridded: a cell that contains no observed point has no samples (zero)
     and undefined (NaT) access and revisit.
 
     Args:

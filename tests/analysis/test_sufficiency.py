@@ -16,6 +16,7 @@ from shapely.geometry import Point
 from tatc.analysis import (
     compare_sampled_means,
     compute_local_time_coverage,
+    compute_local_time_trajectories,
     compute_revisit_statistics,
     estimate_sampling_error,
     sample_field,
@@ -277,6 +278,97 @@ class TestLocalTimeCoverage(unittest.TestCase):
         self.assertEqual(coverage["local 00:00"].sum(), 0)
         self.assertEqual(list(coverage.local_bins_sampled), [0, 0])
         self.assertEqual(list(coverage.local_time_coverage), [0, 0])
+
+
+def _track(satellite, minutes, local_hours, latitudes):
+    """A satellite's samples at minutes after the start, at local times (hours)."""
+    times = [START + timedelta(minutes=m) for m in minutes]
+    longitudes = [
+        ((hour - (t.hour + t.minute / 60)) * 15 + 180) % 360 - 180
+        for t, hour in zip(times, local_hours)
+    ]
+    return gpd.GeoDataFrame(
+        {"satellite": satellite, "time": times},
+        geometry=[Point(lon, lat) for lon, lat in zip(longitudes, latitudes)],
+        crs="EPSG:4326",
+    )
+
+
+class TestLocalTimeTrajectories(unittest.TestCase):
+    """
+    Unit tests for local time trajectories.
+    """
+
+    def test_sides(self):
+        """Samples are grouped by satellite, side of the orbit, and interval."""
+        minutes = [0, 10, 20, 30, 40, 50, 60 * 24 + 5, 60 * 24 + 15]
+        track = pd.concat(
+            [
+                _track(
+                    "a",
+                    minutes,
+                    [10, 10.5, 11, 22, 22.5, 23, 9, 9],
+                    [0, 10, 20, 30, 20, 10, 0, 10],
+                ),
+                _track("b", [0, 10], [3, 3], [5, 0]),
+            ],
+            ignore_index=True,
+        )
+        result = compute_local_time_trajectories(track)
+        a = result[result.satellite == "a"].set_index(["side", "start"])
+        first = START.replace(tzinfo=None)
+        ascending = a.loc[("ascending", pd.Timestamp(first, tz="UTC"))]
+        # the latitude rises to the fourth sample, then falls
+        self.assertEqual(ascending.samples, 3)
+        self.assertAlmostEqual(ascending.local_time, 10.5)
+        self.assertAlmostEqual(ascending.local_time_std, 0.5)
+        descending = a.loc[("descending", pd.Timestamp(first, tz="UTC"))]
+        self.assertEqual(descending.samples, 3)
+        self.assertAlmostEqual(descending.local_time, 22.5)
+        second = a.loc[
+            ("ascending", pd.Timestamp(first, tz="UTC") + pd.Timedelta(days=1))
+        ]
+        self.assertEqual(second.samples, 2)
+        self.assertAlmostEqual(second.local_time, 9)
+        b = result[result.satellite == "b"]
+        self.assertEqual(list(b.side), ["descending"])
+        self.assertEqual(
+            list(result.columns),
+            ["satellite", "side", "start", "samples", "local_time", "local_time_std"],
+        )
+
+    def test_instruments(self):
+        """A satellite's rows at the same time (of its instruments) are one
+        sample, whose side is that of the satellite's motion."""
+        track = _track("a", [0, 10, 20, 30], [10, 10.5, 22, 22.5], [0, 10, 20, 10])
+        both = pd.concat([track, track], ignore_index=True)
+        result = compute_local_time_trajectories(both)
+        expected = compute_local_time_trajectories(track)
+        pd.testing.assert_frame_equal(result, expected)
+        self.assertEqual(list(result.side), ["ascending", "descending"])
+        self.assertEqual(list(result.samples), [2, 2])
+
+    def test_midnight(self):
+        """The median and spread are continuous across midnight."""
+        track = _track("a", [0, 10, 20], [23.8, 0.0, 0.2], [0, 1, 2])
+        result = compute_local_time_trajectories(track, interval=timedelta(hours=6))
+        self.assertEqual(len(result), 1)
+        self.assertAlmostEqual(result.local_time.iloc[0], 0.0, places=9)
+        self.assertAlmostEqual(result.local_time_std.iloc[0], 0.2, places=9)
+        # intervals from a given start
+        result = compute_local_time_trajectories(
+            track, interval=timedelta(minutes=15), start=START - timedelta(minutes=5)
+        )
+        self.assertEqual(list(result.samples), [1, 2])
+
+    def test_errors(self):
+        """The track needs satellites, and intervals must be positive."""
+        track = _track("a", [0, 10], [1, 1], [0, 1])
+        with self.assertRaises(ValueError):
+            compute_local_time_trajectories(track.drop(columns="satellite"))
+        with self.assertRaises(ValueError):
+            compute_local_time_trajectories(track, interval=timedelta(0))
+        self.assertEqual(len(compute_local_time_trajectories(track.iloc[:0])), 0)
 
 
 class TestOverlappingSamples(unittest.TestCase):

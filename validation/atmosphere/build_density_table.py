@@ -18,7 +18,9 @@ clause 6.2.2 b of the standard says to use for periods longer than 27 days.
 
 It reports the errors of interpolating the table log-linearly in height (at
 the heights halfway between its rows), and the spread of the local density
-about the global mean (which an orbit averages over its revolutions).
+about the global mean (which an orbit averages over its revolutions). Its
+global mean (`compute_global_mean`) is also that of
+`fit_activity_index.py`.
 
 Usage:
 
@@ -35,10 +37,11 @@ from datetime import datetime, timezone
 import numpy as np
 import pymsis
 
-# WGS 84, as tatc.constants
-EQUATORIAL_RADIUS = 6378137.0  # m
-POLAR_RADIUS = 6356752.314245179  # m
-MEAN_RADIUS = (2 * EQUATORIAL_RADIUS + POLAR_RADIUS) / 3  # m
+from tatc.constants import (
+    EARTH_EQUATORIAL_RADIUS,
+    EARTH_MEAN_RADIUS,
+    EARTH_POLAR_RADIUS,
+)
 
 VERSION = 2.1
 LEVELS = {  # ECSS-E-ST-10-04C, Table 6-3, long-term values
@@ -48,6 +51,7 @@ LEVELS = {  # ECSS-E-ST-10-04C, Table 6-3, long-term values
 }
 HEIGHTS = np.arange(100, 1500 + 1, 2.5) * 1e3  # m, every 2.5 km (5 km written)
 LATITUDES = np.arange(-87.5, 90, 5.0)  # deg
+LATITUDE_WEIGHTS = np.cos(np.radians(LATITUDES)) / np.cos(np.radians(LATITUDES)).sum()
 LONGITUDES = np.arange(0, 360, 15.0)  # deg
 DATES = np.array(
     [
@@ -75,31 +79,34 @@ def get_surface_radius(latitude):
     degrees, which changes the radius by less than 25 m).
     """
     phi = np.radians(latitude)
-    a, b = EQUATORIAL_RADIUS, POLAR_RADIUS
+    a, b = EARTH_EQUATORIAL_RADIUS, EARTH_POLAR_RADIUS
     return np.sqrt(
         ((a**2 * np.cos(phi)) ** 2 + (b**2 * np.sin(phi)) ** 2)
         / ((a * np.cos(phi)) ** 2 + (b * np.sin(phi)) ** 2)
     )
 
 
-def compute_local_densities(f107, ap):
+def compute_local_densities(f107, ap, f107_mean=None, heights=HEIGHTS):
     """
     Computes the densities (kg/m^3) at every date, longitude, latitude, and
-    height above the mean radius: an array (date, longitude, latitude, height).
+    height above the mean radius, at constant indices (the 81-day mean of
+    F10.7 equal to the daily value by default): an array (date, longitude,
+    latitude, height).
     """
+    f107_mean = f107 if f107_mean is None else f107_mean
     n_dates = len(DATES)
-    densities = np.empty((n_dates, len(LONGITUDES), len(LATITUDES), len(HEIGHTS)))
+    densities = np.empty((n_dates, len(LONGITUDES), len(LATITUDES), len(heights)))
     for k, latitude in enumerate(LATITUDES):
         # heights above the ellipsoid of the points at heights above the
         # mean radius
-        altitudes = (MEAN_RADIUS + HEIGHTS - get_surface_radius(latitude)) / 1e3
+        altitudes = (EARTH_MEAN_RADIUS + heights - get_surface_radius(latitude)) / 1e3
         output = pymsis.calculate(
             DATES,
             LONGITUDES,
             [latitude],
             altitudes,
             f107s=np.full(n_dates, f107),
-            f107as=np.full(n_dates, f107),
+            f107as=np.full(n_dates, f107_mean),
             aps=np.full((n_dates, 7), ap),
             version=VERSION,
         )
@@ -107,20 +114,33 @@ def compute_local_densities(f107, ap):
     return densities
 
 
+def average_globally(local):
+    """
+    Averages local densities (see `compute_local_densities`) over dates and
+    longitudes, then over latitudes by area: the global mean at each height.
+    """
+    return np.einsum("dolh,l->h", local, LATITUDE_WEIGHTS) / (
+        local.shape[0] * local.shape[1]
+    )
+
+
+def compute_global_mean(f107, ap, f107_mean=None, heights=HEIGHTS):
+    """
+    Computes the global-mean density (kg/m^3) at each height above the mean
+    radius, at constant indices (see `compute_local_densities`).
+    """
+    return average_globally(compute_local_densities(f107, ap, f107_mean, heights))
+
+
 def main():
     """
     Builds the table and reports its errors.
     """
-    weights = np.cos(np.radians(LATITUDES))
-    weights = weights / weights.sum()
     means = {}
     lines = []
     for level, (f107, ap) in LEVELS.items():
         local = compute_local_densities(f107, ap)
-        # mean over dates and longitudes, then over latitudes by area
-        mean = np.einsum("dolh,l->h", local, weights) / (
-            local.shape[0] * local.shape[1]
-        )
+        mean = average_globally(local)
         means[level] = mean
         # errors of log-linear interpolation of the 5 km rows at 2.5 km
         rows, middles = mean[::2], mean[1::2]
@@ -134,7 +154,7 @@ def main():
             j = int(np.argmin(np.abs(HEIGHTS - height)))
             ratio = (local[..., j] / mean[j]).ravel()
             ratio_weights = np.broadcast_to(
-                weights[None, None, :], local.shape[:3]
+                LATITUDE_WEIGHTS[None, None, :], local.shape[:3]
             ).ravel()
             order = np.argsort(ratio)
             cumulative = np.cumsum(ratio_weights[order]) / ratio_weights.sum()

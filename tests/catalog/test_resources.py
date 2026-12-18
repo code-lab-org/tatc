@@ -54,7 +54,8 @@ class TestCatalogValues(unittest.TestCase):
                     provenances += list(sourced.provenance.values())
         for system in list_systems():
             for spacecraft in getattr(system, "spacecraft", ()):
-                provenances += list(spacecraft.resources.provenance.values())
+                if spacecraft.resources is not None:
+                    provenances += list(spacecraft.resources.provenance.values())
         self.assertTrue(provenances)
         for provenance in provenances:
             if provenance.kind == "nominal":

@@ -26,6 +26,7 @@ from tatc.generation import generate_points_fibonacci_lattice
 from tatc.schemas import (
     ActiveWindow,
     Architecture,
+    Crosslinks,
     DataFlow,
     DataGeneration,
     GroundStation,
@@ -1365,6 +1366,66 @@ class TestArchitectureStudy(unittest.TestCase):
             again = Observations(TARGETS, START, HOURS, directory=directory)
             again.evaluate(study.architecture_of(design), study.realize(design, 0))
             self.assertEqual(again._contacts(START, START + HOURS).misses, 0)
+            self.assertEqual(observations.prune(), 0)
+
+
+class TestCrosslinksCached(unittest.TestCase):
+    """
+    Unit tests for the crosslinks of architectures, cached by observations.
+    """
+
+    def setUp(self):
+        self.architecture = BASELINE.with_members(
+            [
+                Satellite(
+                    name=f"s{i}",
+                    orbit=SunSynchronousOrbit(
+                        altitude=700e3, equator_crossing_time=crossing
+                    ),
+                    instruments=[Instrument(name="imager", field_of_regard=60)],
+                )
+                for i, crossing in enumerate(["10:30", "16:30"])
+            ]
+        ).model_copy(
+            update={
+                "crosslinks": Crosslinks(
+                    min_grazing_altitude=100e3, crosslink_time=timedelta(minutes=1)
+                )
+            }
+        )
+        self.design = SPACE.sample(1, seed=3)[0].realize(0)
+
+    def test_matches_evaluation(self):
+        """The cached crosslinks give the evaluation of the architecture, and
+        each pair's are computed once (in either order)."""
+        observations = Observations(TARGETS, START, HOURS)
+        evaluation = observations.evaluate(self.architecture, self.design)
+        expected = evaluate_architecture(
+            self.architecture, TARGETS._of(self.design), START, START + HOURS
+        )
+        pd.testing.assert_frame_equal(evaluation.observations, expected.observations)
+        self.assertGreater((evaluation.observations["hops"] > 0).sum(), 0)
+        cache = observations._crosslinks(START, START + HOURS)
+        self.assertEqual((cache.misses, cache.hits), (3, 0))
+        # (the satellites in another order, and without one)
+        reordered = self.architecture.model_copy(
+            update={"satellites": self.architecture.satellites[::-1]}
+        )
+        observations.evaluate(reordered, self.design)
+        observations.evaluate(self.architecture.without_members("s0"), self.design)
+        self.assertEqual((cache.misses, cache.hits), (3, 4))
+
+    def test_on_disk(self):
+        """Crosslinks are cached on disk, read in a fresh session, and pruned."""
+        with tempfile.TemporaryDirectory() as directory:
+            observations = Observations(TARGETS, START, HOURS, directory=directory)
+            first = observations.evaluate(self.architecture, self.design)
+            contexts = SatelliteCache._contexts(directory)
+            self.assertIn(("crosslinks", START, START + HOURS), contexts.values())
+            again = Observations(TARGETS, START, HOURS, directory=directory)
+            second = again.evaluate(self.architecture, self.design)
+            self.assertEqual(again._crosslinks(START, START + HOURS).misses, 0)
+            pd.testing.assert_frame_equal(first.observations, second.observations)
             self.assertEqual(observations.prune(), 0)
 
 

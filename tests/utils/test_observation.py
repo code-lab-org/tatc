@@ -10,9 +10,15 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 from pyproj import Geod
 
-from tatc.analysis import collect_orbit_track
+from tatc.analysis import collect_observations, collect_orbit_track
 from tatc.constants import EARTH_MEAN_RADIUS
-from tatc.schemas import Satellite, SunSynchronousOrbit
+from tatc.schemas import (
+    CircularOrbit,
+    Instrument,
+    Point,
+    Satellite,
+    SunSynchronousOrbit,
+)
 from tatc.utils import (
     compute_along_track_field_of_view,
     compute_ground_inertial_velocity,
@@ -23,6 +29,7 @@ from tatc.utils import (
     compute_max_transit_time,
     compute_min_along_track_distance,
     compute_min_elevation_angle,
+    estimate_visits_per_day,
     field_of_regard_to_swath_width,
     geodetic_to_rectangular,
     swath_width_to_field_of_regard,
@@ -481,3 +488,78 @@ class TestCoverageGeometry(unittest.TestCase):
         self.assertAlmostEqual(altitude / 1e3, 222.3, places=1)
         with self.assertRaises(ValueError):
             compute_min_altitude(60, 40)
+
+
+class TestEstimateVisitsPerDay(unittest.TestCase):
+    """
+    Unit tests for the estimate of visits a day.
+    """
+
+    def test_equator_of_polar_orbit(self):
+        """
+        Tests that a polar orbit visits the equator twice a revolution over
+        the circumference covered by the swath.
+        """
+        from tatc.utils import (  # pylint: disable=import-outside-toplevel
+            semimajor_axis_to_mean_motion,
+        )
+
+        revolutions = semimajor_axis_to_mean_motion(EARTH_MEAN_RADIUS + 500e3) / 360
+        self.assertAlmostEqual(
+            estimate_visits_per_day(0, 500e3, 90, 30e3),
+            86400 * revolutions * 2 * 30e3 / (2 * np.pi * EARTH_MEAN_RADIUS),
+        )
+
+    def test_latitudes(self):
+        """
+        Tests that the visits rise toward the highest latitude, are
+        symmetric about the equator, at most two a revolution, and zero
+        beyond the highest latitude.
+        """
+        latitudes = np.array([-60, -30, 0, 30, 60, 75, 82, 83, 90])
+        visits = estimate_visits_per_day(latitudes, 500e3, 97.4, 25e3)
+        self.assertEqual(visits.shape, latitudes.shape)
+        self.assertTrue(np.all(np.diff(visits[2:7]) > 0))
+        self.assertTrue(np.allclose(visits[:2], visits[3:5][::-1]))
+        self.assertTrue(np.all(visits[7:] == 0))
+        # one visit a revolution at the highest latitude, as at the equator of
+        # an equatorial orbit
+        for latitude, inclination in [(30, 30), (0, 0), (-45, 135)]:
+            self.assertAlmostEqual(
+                estimate_visits_per_day(latitude, 500e3, inclination, 25e3),
+                estimate_visits_per_day(0, 500e3, 90, 2 * np.pi * EARTH_MEAN_RADIUS)
+                / 2,
+            )
+        self.assertLess(estimate_visits_per_day(82.59, 500e3, 97.4, 3e6), 31)
+
+    def test_observations(self):
+        """
+        Tests the estimate against the observations of points along a
+        parallel.
+        """
+        start = datetime(2024, 7, 1, tzinfo=timezone.utc)
+        altitude, swath = 500e3, 300e3
+        satellite = Satellite(
+            name="sat",
+            orbit=CircularOrbit(altitude=altitude, inclination=60, epoch=start),
+            instruments=[
+                Instrument(
+                    name="camera",
+                    field_of_regard=swath_width_to_field_of_regard(altitude, swath),
+                )
+            ],
+        )
+        days = 10
+        for latitude in (0, 40):
+            points = [
+                Point(id=i, latitude=latitude, longitude=longitude)
+                for i, longitude in enumerate(np.arange(-180, 180, 5.0))
+            ]
+            observations = collect_observations(
+                points, satellite, start, start + timedelta(days=days)
+            )
+            self.assertAlmostEqual(
+                len(observations) / len(points) / days,
+                estimate_visits_per_day(latitude, altitude, 60, swath),
+                delta=0.1 * estimate_visits_per_day(latitude, altitude, 60, swath),
+            )

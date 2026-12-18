@@ -12,13 +12,15 @@ import pandas as pd
 
 from tatc.constants import EARTH_MEAN_RADIUS
 from tatc.schemas import (
+    CircularOrbit,
     Instrument,
     InstrumentResources,
     KeplerianOrbit,
     Satellite,
     SpacecraftResources,
+    WalkerConstellation,
 )
-from tatc.sizing import PowerSystem, SpacecraftSizing, size_spacecraft
+from tatc.sizing import DebrisFlux, PowerSystem, SpacecraftSizing, size_spacecraft
 from tatc.tradespace import (
     Categorical,
     DeploymentSchedule,
@@ -29,7 +31,7 @@ from tatc.tradespace import (
     walker_space,
 )
 from tatc.tradespace.missions.mission import Capability
-from tatc.tradespace.missions.plans import SIZING_COLUMNS
+from tatc.tradespace.missions.plans import SIZING_COLUMNS, _size_columns
 
 EPOCH = datetime(2027, 1, 1, tzinfo=timezone.utc)
 PAYLOAD = Instrument(
@@ -222,6 +224,87 @@ class TestSizing(unittest.TestCase):
         self.assertAlmostEqual(
             mission.sizing["array area"], sized.power_system.array_area
         )
+
+    def test_collision_columns(self):
+        """
+        Tests that a plan sized with a flux of debris records the
+        probability of a collision of any satellite and its emission
+        potential, as that of the constellation of the satellites.
+        """
+        flux = DebrisFlux(
+            altitudes=[400e3, 600e3], inclinations=[0, 180], flux=[[1e-4]]
+        )
+        sizing = SIZING.model_copy(update={"debris_flux": flux})
+        mission, satellites = _plan(
+            _design(), MissionPlan(DeploymentSchedule(), sizing=sizing)
+        )
+        sized = [size_spacecraft(satellite, sizing) for satellite in satellites]
+        self.assertAlmostEqual(
+            mission.sizing["collision probability"],
+            1 - math.prod(1 - s.collision_probability for s in sized),
+        )
+        self.assertAlmostEqual(
+            mission.sizing["emission potential"],
+            mission.sizing["collision probability"] * sized[0].fragment_count,
+        )
+        walker = WalkerConstellation(
+            **satellites[0].model_dump(exclude={"type", "name"}),
+            name="walker",
+            number_satellites=4,
+            number_planes=2,
+        )
+        constellation = size_spacecraft(walker, sizing)
+        self.assertAlmostEqual(
+            mission.sizing["collision probability"],
+            constellation.collision_probability,
+        )
+        self.assertAlmostEqual(
+            mission.sizing["emission potential"], constellation.emission_potential
+        )
+        unsized, _ = _plan(_design(), MissionPlan(DeploymentSchedule(), sizing=SIZING))
+        self.assertTrue(math.isnan(unsized.sizing["collision probability"]))
+        self.assertTrue(math.isnan(unsized.sizing["emission potential"]))
+
+    def test_collision_columns_differ(self):
+        """
+        Tests that satellites of different fragments weight theirs by their
+        probabilities in the emission potential, and that satellites in no
+        flux have none.
+        """
+        flux = DebrisFlux(
+            altitudes=[400e3, 600e3, 800e3],
+            inclinations=[0, 180],
+            flux=[[1e-4, 4e-4]],
+        )
+
+        def size(altitude, debris_flux):
+            satellite = Satellite(
+                name="sat",
+                orbit=CircularOrbit(altitude=altitude, inclination=97, epoch=EPOCH),
+                instruments=[PAYLOAD],
+            )
+            return size_spacecraft(
+                satellite, SIZING.model_copy(update={"debris_flux": debris_flux})
+            )
+
+        sized = [size(500e3, flux), size(700e3, flux)]
+        p = [s.collision_probability for s in sized]
+        f = [s.fragment_count for s in sized]
+        self.assertNotAlmostEqual(f[0], f[1])
+        columns = _size_columns(sized)
+        self.assertAlmostEqual(
+            columns["collision probability"], 1 - (1 - p[0]) * (1 - p[1])
+        )
+        self.assertAlmostEqual(
+            columns["emission potential"],
+            columns["collision probability"]
+            * (p[0] * f[0] + p[1] * f[1])
+            / (p[0] + p[1]),
+        )
+        empty = flux.model_copy(update={"flux": ((0.0, 0.0),)})
+        columns = _size_columns([size(500e3, empty), size(700e3, empty)])
+        self.assertEqual(columns["collision probability"], 0)
+        self.assertEqual(columns["emission potential"], 0)
 
     def test_schedule_design_life(self):
         """

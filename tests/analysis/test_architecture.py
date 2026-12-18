@@ -23,6 +23,7 @@ from tatc.analysis import (
     collect_observations,
     collect_platform_observations,
     collect_region_observations,
+    collect_crosslinks,
     collect_relay_contacts,
     collect_space_observations,
     compute_latencies,
@@ -34,6 +35,7 @@ from tatc.schemas import (
     ActiveWindow,
     Aircraft,
     Architecture,
+    Crosslinks,
     DataFlow,
     DataGeneration,
     GeosynchronousOrbit,
@@ -658,6 +660,150 @@ def _flow_metrics(observations):
         "latency": observations["latency"].mean(),
         "lost": int(observations["lost"].sum()) if "lost" in observations else 0,
     }
+
+
+class TestCrosslinkArchitecture(unittest.TestCase):
+    """Tests the evaluation of architectures with crosslinks."""
+
+    def setUp(self):
+        self.points = generate_points_fibonacci_lattice(count=100)
+        self.satellites = [
+            _satellite("s1"),
+            _satellite("s2", "13:30"),
+            _satellite("s3", "16:30"),
+        ]
+        self.crosslinks = Crosslinks(
+            min_grazing_altitude=100e3, crosslink_time=timedelta(minutes=1)
+        )
+        self.architecture = Architecture(
+            satellites=self.satellites,
+            ground_stations=[
+                GroundStation(name="svalbard", latitude=78.2, longitude=15.4)
+            ],
+            crosslinks=self.crosslinks,
+        )
+
+    def _check_latencies(self, evaluation, satellites, start=START):
+        """
+        Checks that an evaluation's downlinks are the latencies of its
+        observations routed through the crosslinks of satellites.
+        """
+        observations = evaluation.observations
+        latencies = compute_latencies(
+            observations.drop(
+                columns=[
+                    "ground_station",
+                    "relay",
+                    "downlink_satellite",
+                    "hops",
+                    "downlinked",
+                    "latency",
+                ]
+            ),
+            evaluation.downlinks,
+            crosslinks=collect_crosslinks(
+                satellites, start, END, min_grazing_altitude=100e3
+            ),
+            crosslink_time=timedelta(minutes=1),
+        )
+        keys = ["observed", "target_hash", "satellite"]
+        expected = latencies.sort_values(keys).reset_index(drop=True)
+        actual = (
+            observations.rename(columns={"epoch": "observed"})
+            .sort_values(keys)
+            .reset_index(drop=True)
+        )
+        for column in ["latency", "downlink_satellite", "hops"]:
+            pd.testing.assert_series_equal(
+                actual[column].astype(object),
+                expected[column].astype(object),
+                check_names=False,
+            )
+
+    def test_latencies(self):
+        evaluation = self.architecture.evaluate(self.points, START, END, _metrics)
+        observations = evaluation.observations
+        columns = list(observations.columns)
+        self.assertEqual(
+            columns[columns.index("relay") :],
+            ["relay", "downlink_satellite", "hops", "downlinked", "latency"],
+        )
+        self._check_latencies(evaluation, self.satellites)
+        self.assertGreater((observations["hops"] > 0).sum(), 0)
+        plain = evaluate_architecture(
+            self.architecture.model_copy(update={"crosslinks": None}),
+            self.points,
+            START,
+            END,
+            _metrics,
+        )
+        self.assertNotIn("hops", plain.observations.columns)
+        self.assertLess(evaluation.metrics["latency"], plain.metrics["latency"])
+        # without pairs, the data of each satellite is downlinked by it
+        alone = evaluate_architecture(
+            self.architecture.model_copy(
+                update={"crosslinks": self.crosslinks.model_copy(update={"pairs": []})}
+            ),
+            self.points,
+            START,
+            END,
+            _metrics,
+        )
+        self.assertEqual(alone.metrics["latency"], plain.metrics["latency"])
+        self.assertTrue((alone.observations["hops"].dropna() == 0).all())
+
+    def test_windows(self):
+        """Tests that crosslinks are clipped to when both satellites are active."""
+        architecture = self.architecture.model_copy(
+            update={"windows": {"s2": ActiveWindow(start=START + 4 * HOUR)}}
+        )
+        evaluation = architecture.evaluate(self.points, START, END)
+        parts = evaluation._parts  # pylint: disable=protected-access
+        crosslinks = parts.crosslinks_of(architecture)
+        of_s2 = crosslinks[
+            (crosslinks["satellite"] == "s2")
+            | (crosslinks["crosslink_satellite"] == "s2")
+        ]
+        self.assertGreater(len(of_s2), 0)
+        self.assertTrue((of_s2["start"] >= pd.Timestamp(START + 4 * HOUR)).all())
+        self.assertGreater(len(crosslinks), len(of_s2))
+
+    def test_leave_one_out(self):
+        evaluation = self.architecture.evaluate(self.points, START, END, _metrics)
+        values = evaluation.leave_one_out(["s1", "s2", "s3"])
+        for name in values.index:
+            alone = evaluate_architecture(
+                self.architecture.without_members(name),
+                self.points,
+                START,
+                END,
+                _metrics,
+            )
+            self.assertEqual(values.loc[name, "latency"], alone.metrics["latency"])
+        # a satellite added links with the others
+        added = evaluation.add_one([_satellite("s4", "07:30")])
+        alone = evaluate_architecture(
+            self.architecture.with_members(_satellite("s4", "07:30")),
+            self.points,
+            START,
+            END,
+            _metrics,
+        )
+        self.assertEqual(added.loc["s4", "latency"], alone.metrics["latency"])
+        # (each pair's crosslinks analyzed once)
+        parts = evaluation._parts  # pylint: disable=protected-access
+        self.assertEqual(len(parts.crosslinks), 6)
+
+    def test_data_flow_warning(self):
+        with self.assertWarnsRegex(UserWarning, "crosslinks are ignored"):
+            evaluation = evaluate_architecture(
+                self.architecture,
+                self.points,
+                START,
+                START + HOUR,
+                data_flow=DataFlow(),
+            )
+        self.assertNotIn("hops", evaluation.observations.columns)
 
 
 class TestDataFlowArchitecture(unittest.TestCase):

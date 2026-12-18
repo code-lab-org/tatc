@@ -21,6 +21,7 @@ import shapely
 from .. import constants
 from ..utils._grids import FieldGrid, median_step, unit_vectors
 from .._core.results import get_observation_times
+from .._core.time import get_local_solar_hours
 
 
 def _get_points(geometries: gpd.GeoSeries) -> tuple[np.ndarray, np.ndarray]:
@@ -359,7 +360,7 @@ def _sample_values(
     return values
 
 
-_METHODS = ("nearest", "linear", "footprint", "area")
+_METHODS = ("nearest", "linear", "footprint", "area", "radiometer")
 """The methods of sampling a field."""
 
 _FOOTPRINTS = ("gaussian", "uniform")
@@ -1042,14 +1043,16 @@ def sample_field(
     min_valid_fraction: float = 0.5,
     level: float | None = None,
     weights: Any = None,
+    field_of_view: float | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Samples a field (such as a variable of a nature run) at the time and place
     of each observation: at its point (or the representative point of its
     region), by the nearest value or by linear interpolation in time and
-    space; or over the footprint of its sample or inside its region, by the
+    space; over the footprint of its sample or inside its region, by the
     mean of the field's cells weighted by the footprint or the region and by
-    their areas. Observations outside the period of the field (by more than
+    their areas; or as a wide-field radiometer measures it from a
+    satellite's position. Observations outside the period of the field (by more than
     half a time step before its first time or after its last), or outside its
     extent, have no value (`NaN`). Requires xarray.
 
@@ -1097,6 +1100,25 @@ def sample_field(
     are found in the plane tangent to the Earth at their centers, which suits
     footprints much smaller than the Earth.
 
+    With `method="radiometer"`, each observation is a satellite's position
+    (a point with its altitude above the WGS 84 ellipsoid as its z, in
+    meters, as of `collect_orbit_track`), and its value is the flux that a
+    wide-field radiometer with a cosine response measures from a field of
+    Lambertian fluxes (such as the top-of-atmosphere fluxes of the Earth's
+    radiation budget), scaled to the surface: the mean of the cells that it
+    sees, weighted by the cosine of each cell's emission angle (between its
+    normal and the line to the satellite) and of its viewing angle (between
+    nadir and the line to the cell), over the square of their distance, and
+    by its area. A uniform field gives its value. The cells lie on the WGS 84
+    ellipsoid at their latitudes and longitudes, and are seen if the
+    satellite is above their horizons and within half its `field_of_view`
+    of nadir (`None` for the whole of the Earth it sees, a central angle of
+    25.7 degrees at an altitude of 700 km). The share of a view within the
+    extent of a field that does not cover the globe is the sum of the
+    weights of its cells relative to the integral of the weights over the
+    view (a factor of pi times the square of the sine of the half angle that
+    the view subtends).
+
     A field with a vertical dimension (such as the levels of a nature run,
     besides time and those of its grid) is sampled at a `level` (a value of
     its vertical coordinate, such as a pressure, interpolated linearly between
@@ -1137,7 +1159,7 @@ def sample_field(
         name (str | None): The column of the sampled values, or `None` for the
             field's name (or `"value"`).
         method (str): `"nearest"`, `"linear"` (of a regular grid),
-            `"footprint"`, or `"area"`.
+            `"footprint"`, `"area"`, or `"radiometer"`.
         time_column (str | None): The column of the times of the samples,
             or `None` (default) for the first of `epoch`, `time`, or
             `closest_time`, or else the midpoint of `start` and `end`.
@@ -1157,11 +1179,14 @@ def sample_field(
         weights (xarray.DataArray | None): The weights of the field's levels
             (over its vertical dimension, and optionally `observation`), by
             which to sum them, if it has a vertical dimension.
+        field_of_view (float | None): The full angle (degrees) of a
+            radiometer's view about nadir (`method="radiometer"`), or `None`
+            for the whole of the Earth that it sees.
 
     Returns:
         geopandas.GeoDataFrame: the observations, with the sampled values
-            (and, of footprints and regions, the share of their weight on
-            cells with values)
+            (and, of footprints, regions, and radiometers, the share of their
+            weight on cells with values)
     """
     if method not in _METHODS:
         raise ValueError(f"method must be one of {list(_METHODS)}, not {method!r}")
@@ -1173,9 +1198,13 @@ def sample_field(
         raise ValueError(
             f"time_method must be 'nearest' or 'linear', not {time_method!r}"
         )
+    if field_of_view is not None and method != "radiometer":
+        raise ValueError("a field_of_view needs method 'radiometer'")
+    if field_of_view is not None and not 0 < field_of_view <= 180:
+        raise ValueError(f"field_of_view must be in (0, 180], not {field_of_view}")
     name = name or field.name or "value"
     result = observations.copy()
-    weighted = method in ("footprint", "area")
+    weighted = method in ("footprint", "area", "radiometer")
     if len(observations) == 0:
         result[name] = pd.Series(dtype=float)
         if weighted:
@@ -1211,6 +1240,20 @@ def sample_field(
             "weights that vary by observation need method 'nearest' or 'linear'"
         )
     times = get_observation_times(observations, time_column)
+    if method == "radiometer":
+        # pylint: disable-next=import-outside-toplevel,cyclic-import
+        from ._radiometer import _sample_radiometer
+
+        result[name], result[f"{name}_valid_fraction"] = _sample_radiometer(
+            observations,
+            field,
+            times,
+            time_method,
+            min_valid_fraction,
+            dimensions,
+            field_of_view,
+        )
+        return result
     if weighted:
         result[name], result[f"{name}_valid_fraction"] = _sample_weighted(
             observations,
@@ -1451,3 +1494,179 @@ def _sample_heights(
         heights, times, positions[:, 0], positions[:, 1], method, dimensions
     )
     return np.reshape(sampled, (count, -1))
+
+
+_CLIMATOLOGY_TIME = "_climatology_time"
+"""str: The column of the times of the slices of a climatology at which
+`sample_climatology` samples it."""
+
+_CLIMATOLOGY_ORIGIN = pd.Timestamp("2000-01-01")
+"""pandas.Timestamp: The time of the first slice of a climatology, whose
+slices are a day apart, as `sample_climatology` samples them."""
+
+
+def sample_climatology(
+    observations: gpd.GeoDataFrame,
+    climatology: Any,
+    name: str | None = None,
+    method: str = "nearest",
+    time_column: str | None = None,
+    dimensions: Mapping[str, str] | None = None,
+    footprint: str = "gaussian",
+    min_valid_fraction: float = 0.5,
+    local_time_method: str = "linear",
+    variable: str = "mean",
+) -> gpd.GeoDataFrame:
+    """
+    Samples a climatology (such as the mean cloud fraction of each month,
+    whose value at a point is the chance that its sky is cloudy, see
+    `tatc.preprocess.build_climatology`) at the time of year and place of
+    each observation: at the month of its time (universal), and, if the
+    climatology has local solar times of day, at the local solar time of its
+    place (the universal time plus its longitude, 15 degrees per hour),
+    interpolated linearly between the times of the climatology around the
+    day (`local_time_method="linear"`) or at the nearest
+    (`"nearest"`). Its places are sampled as `sample_field` samples a field
+    at a time: by the nearest value, by linear interpolation, over the
+    footprint of each sample, or inside each region.
+
+    The chance that an observation is clear of clouds (as for
+    `compute_response_statistics` with a `probability_column`) is one less
+    the sampled mean cloud fraction.
+
+    Args:
+        observations (geopandas.GeoDataFrame): The observations, with the time
+            (`time_column`) of each sample (and, for footprints, the sizes and
+            azimuth of each sample, see `compute_sample_sizes`).
+        climatology (xarray.DataArray | xarray.Dataset): The climatology,
+            with a dimension `month` (1 to 12), optionally `local_hour`
+            (hours from 0 to 24, in order), and the latitudes and longitudes
+            of its grid (see `sample_field`), or a dataset of climatologies
+            (such as `build_climatology` gives) of which to sample one
+            (`variable`).
+        name (str | None): The column of the sampled values, or `None` for the
+            climatology's name (or `"value"`).
+        method (str): `"nearest"`, `"linear"` (of a regular grid),
+            `"footprint"`, or `"area"` (see `sample_field`).
+        time_column (str | None): The column of the times of the samples,
+            or `None` (default) for the first of `epoch`, `time`, or
+            `closest_time`, or else the midpoint of `start` and `end`.
+        dimensions (Mapping[str, str] | None): The names of the
+            climatology's `month` and `local_hour` dimensions and of its
+            latitudes (`lat`) and longitudes (`lon`), if not the defaults.
+        footprint (str): The shape of footprints (`method="footprint"`):
+            `"gaussian"` or `"uniform"`.
+        min_valid_fraction (float): The least share of a footprint's or
+            region's weight on cells with values for it to have a value.
+        local_time_method (str): The local solar times of day, if the
+            climatology has them: `"linear"` or `"nearest"`.
+        variable (str): The climatology to sample of a dataset: `"mean"`
+            (default), `"count"`, or a fraction of values at most a
+            threshold (such as `"at_most_0.1"`).
+
+    Returns:
+        geopandas.GeoDataFrame: the observations, with the sampled values
+            (and, of footprints and regions, the share of their weight on
+            cells with values)
+
+    Raises:
+        ValueError: If the climatology has no dimension of months, or its
+            months are not 1 to 12, or its local solar times are not in
+            order from 0 to 24 hours, or a dataset has no such `variable`.
+    """
+    # pylint: disable=too-many-locals
+    if local_time_method not in ("nearest", "linear"):
+        raise ValueError(
+            "local_time_method must be 'nearest' or 'linear', not "
+            + f"{local_time_method!r}"
+        )
+    # pylint: disable-next=import-outside-toplevel
+    import xarray as xr
+
+    if isinstance(climatology, xr.Dataset):
+        if variable not in climatology.data_vars:
+            raise ValueError(
+                f"the climatology has no variable {variable!r}, only "
+                + f"{list(climatology.data_vars)}"
+            )
+        climatology = climatology[variable]
+    dimensions = dict(dimensions or {})
+    month_dim = dimensions.pop("month", "month")
+    hour_dim = dimensions.pop("local_hour", "local_hour")
+    if month_dim not in climatology.dims:
+        raise ValueError(f"the climatology has no dimension of months {month_dim!r}")
+    months = np.asarray(climatology[month_dim].values)
+    if sorted(months.tolist()) != list(range(1, 13)):
+        raise ValueError(f"the months must be 1 to 12, not {months.tolist()}")
+    name = name or climatology.name or "value"
+    has_hours = hour_dim in climatology.dims
+    if has_hours:
+        centers = np.asarray(climatology[hour_dim].values, dtype=float)
+        if np.any(np.diff(centers) <= 0) or centers[0] < 0 or centers[-1] >= 24:
+            raise ValueError(
+                "the local solar times must be in order from 0 to 24 hours, not "
+                + f"{centers.tolist()}"
+            )
+        field = climatology.stack(_slot=(month_dim, hour_dim))
+        slots = len(months) * len(centers)
+    else:
+        centers = np.empty(0)
+        field = climatology.rename({month_dim: "_slot"})
+        slots = len(months)
+    field = (
+        field.drop_vars(
+            [v for v in (month_dim, hour_dim, "_slot") if v in field.coords]
+        )
+        .rename({"_slot": "time"})
+        .assign_coords(
+            time=_CLIMATOLOGY_ORIGIN + pd.to_timedelta(np.arange(slots), "D")
+        )
+        .transpose("time", ...)
+    )
+    field.name = name
+    times = get_observation_times(observations, time_column)
+    month_index = pd.Index(months).get_indexer(
+        pd.to_datetime(times, utc=True).dt.month.to_numpy()
+    )
+    sample_dimensions = {**dimensions, "time": "time"}
+
+    def at(slot: np.ndarray) -> gpd.GeoDataFrame:
+        synthetic = _CLIMATOLOGY_ORIGIN + pd.to_timedelta(slot, "D")
+        return sample_field(
+            observations.assign(**{_CLIMATOLOGY_TIME: synthetic}),
+            field,
+            name,
+            method=method,
+            time_column=_CLIMATOLOGY_TIME,
+            dimensions=sample_dimensions,
+            footprint=footprint,
+            min_valid_fraction=min_valid_fraction,
+        ).drop(columns=_CLIMATOLOGY_TIME)
+
+    if len(observations) == 0 or not has_hours:
+        return at(month_index)
+    count = len(centers)
+    longitude, _ = _get_points(observations.geometry)
+    hours = get_local_solar_hours(times, longitude)
+    # the time of the climatology at or before each hour, around the day
+    before = (np.searchsorted(centers, hours, side="right") - 1) % count
+    after = (before + 1) % count
+    span = (centers[after] - centers[before]) % 24
+    span = np.where(span == 0, 24.0, span)
+    weight = ((hours - centers[before]) % 24) / span
+    if local_time_method == "nearest":
+        nearest = np.where(weight <= 0.5, before, after)
+        return at(month_index * count + nearest)
+    first, second = at(month_index * count + before), at(month_index * count + after)
+    result = first
+    columns = [name] + (
+        [f"{name}_valid_fraction"] if f"{name}_valid_fraction" in first else []
+    )
+    for column in columns:
+        low, high = first[column].to_numpy(), second[column].to_numpy()
+        result[column] = np.where(
+            weight == 0,
+            low,
+            np.where(weight == 1, high, (1 - weight) * low + weight * high),
+        )
+    return result
