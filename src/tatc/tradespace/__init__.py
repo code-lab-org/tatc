@@ -31,6 +31,14 @@ from typing import Any
 from .._core.moved import MOVED as _MOVED
 from .._core.moved import get_moved_module as _get_moved_module
 from .attribution import Attribution, attribute_variance
+from .benefits import (
+    Application,
+    PowerLawTransfer,
+    UsefulRange,
+    compare_cost_effectiveness,
+    efficient_frontier,
+    evaluate_portfolios,
+)
 from .missions.cache import SatelliteCache
 from .missions.cashflows import (
     CashFlows,
@@ -254,6 +262,7 @@ __all__ = [
     "threshold_stages",
     # criteria and summaries
     "Across",
+    "Application",
     "Criteria",
     "ExponentialUtility",
     "Game",
@@ -264,13 +273,18 @@ __all__ = [
     "Minimum",
     "Payoffs",
     "PiecewiseUtility",
+    "PowerLawTransfer",
     "Probability",
     "Quantile",
     "Requirement",
     "StandardDeviation",
     "Statistic",
+    "UsefulRange",
     "Utility",
+    "compare_cost_effectiveness",
     "deviation_loss",
+    "efficient_frontier",
+    "evaluate_portfolios",
     "exceedance",
     "hypervolume",
     "hypervolume_progress",

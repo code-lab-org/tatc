@@ -664,6 +664,21 @@ Trade Studies
        simulated); Fig. 6's peak saving at 0.01 failures a year and single parking orbit at 0.001 reproduced, savings
        within 6.4 points, and larger at every failure rate within the wider bounds (13.2% to 52.0%)
        (:doc:`trade_studies/ValidateSparesMultiEchelon`)
+   * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
+       `compare_cost_effectiveness`, `efficient_frontier`)
+     - Boukabara and Hoffman (2022): ATMS's benefit to global NWP (Figs. 2 and 3); Hoffman et al. (2025, WCAS): eight
+       constellations' lives saved from CAT events and cost effectiveness (Figs. 4, 8, and 12); Hoffman et al. (2025,
+       JTECH): sensor costs, design ensembles, and the refresh of copies of a sensor
+     - Fig. 3b's scores reproduced except the refresh of the temperature and humidity profiles (0 in Fig. 3b, 0.67
+       from Fig. 2's tables): benefit 0.454 from the tables, 0.429 from Fig. 3b's scores (paper 0.43); lives saved
+       within 4 a year for an event and 2 in total in six cases (1279 vs. 1278 in the standard case); INB within
+       $0.01B; the paper's efficient frontier (BL-EC, GEO-EC, ALL-EC, ALL-MC) with extended dominance (BL-MC
+       is not dominated); in the MC Costs case, GEO-MC joins it and BL-MC lies $0.014B below it (the paper adds
+       both); JTECH's design ensembles (1023 and 1,151,999 constellations, $56M to $6.84B and $14.96B). TAT-C's
+       simulation of one ATMS refreshes every 11.5 h (ASPEN 12 h), with latencies of 0.33 to 0.81 h by network (1.5 h)
+       and a benefit of 0.452 to 0.455 (0.454); constellations of two to four refresh 4 to 15% faster than ASPEN's rule
+       of 12 h over the number of satellites, depending on their planes, and agree with it that two satisfy the refresh
+       of global NWP (:doc:`trade_studies/ValidateBenefitASPEN`)
 
 Modeling Guidance
 =================
@@ -888,6 +903,16 @@ numerical error in TAT-C:
   orbits whose periods are 225 minutes or more stray from the seed's ground
   track by kilometers (the Moon's and Sun's perturbations depend on the
   time), so check their own access near the edges of passes.
+* **Benefits of constellations.** ASPEN's refresh of *n* copies of a LEO
+  sensor (its refresh divided by *n*) is 4 to 15% slower than simulated, and
+  does not depend on their planes. The maximum benefit by variable combines
+  sensors of different types without combining their sampling: it suits
+  applications that view each variable from its best source, but is a lower
+  bound for those that assimilate every observation, such as global NWP. Score
+  the performance of the constellation as a whole (its simulated refresh and
+  coverage) for those. Judge alternatives by the efficient frontier with
+  extended dominance, as cost-effectiveness analysis does; without it,
+  alternatives that a mix of two others beats stay on the frontier.
 
 Not Modeled
 ===========
@@ -910,6 +935,11 @@ Not Modeled
 * The Sun's interference with optical crosslinks: `collect_crosslinks` takes
   lines of sight regardless of the Sun's direction (Kling et al. find its
   interference negligible).
+* Synergies of observing systems in benefits: an `Application` scores one
+  performance table, so combining systems needs a table of their joint
+  performance, or the maximum benefit by variable; the benefit of
+  redundancy, and of performance past an application's most useful values,
+  is not valued.
 * Reconfiguration of satellites between shells and launches shared by planes,
   which `ValidateStagedDeploymentMLSD` writes in the notebook. The failures and
   capability phases of a mission are not summarized over the scenarios of an
