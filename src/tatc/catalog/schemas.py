@@ -942,15 +942,12 @@ class LimbScan(_CatalogModel):
         )
 
 
-class Occultation(_CatalogModel):
+class _NavigationSounding(_CatalogModel):
     """
-    The radio occultations of a receiver of signals of navigation satellites, from
-    which its `tatc.schemas.OccultationReceiver` is constructed.
+    The soundings of a receiver of signals of navigation satellites (its
+    radio occultations or reflections), with the constellations it tracks.
     """
 
-    type: Literal["occultation"] = Field(
-        "occultation", description="The kind of sounding."
-    )
     constellations: tuple[str, ...] = Field(
         ...,
         min_length=1,
@@ -958,6 +955,36 @@ class Occultation(_CatalogModel):
         + "identifiers of the catalog's navigation systems (`gps`, `glonass`, "
         + "`galileo`, or `beidou`), whose satellites are the transmitters of an "
         + "analysis (see `get_transmitters`).",
+    )
+
+    def get_transmitters(self, epoch: datetime) -> list[Satellite]:
+        """
+        Builds the satellites of the constellations tracked, from the catalog's
+        navigation systems (see `tatc.catalog.get_transmitters`): their
+        planes, with each satellite's node and phase relative to the others,
+        at an epoch (such as the start of an analysis).
+
+        Args:
+            epoch (datetime.datetime): The epoch of the orbits.
+
+        Returns:
+            list[Satellite]: The transmitters.
+        """
+        # deferred import, as the loader imports this module
+        # pylint: disable-next=import-outside-toplevel,cyclic-import
+        from . import loader
+
+        return loader.get_transmitters(list(self.constellations), epoch)
+
+
+class Occultation(_NavigationSounding):
+    """
+    The radio occultations of a receiver of signals of navigation satellites, from
+    which its `tatc.schemas.OccultationReceiver` is constructed.
+    """
+
+    type: Literal["occultation"] = Field(
+        "occultation", description="The kind of sounding."
     )
     max_yaw: float = Field(
         ...,
@@ -1044,25 +1071,6 @@ class Occultation(_CatalogModel):
             resources=copy.deepcopy(resources),
         )
 
-    def get_transmitters(self, epoch: datetime) -> list[Satellite]:
-        """
-        Builds the satellites of the constellations tracked, from the catalog's
-        navigation systems (see `tatc.catalog.get_transmitters`): their
-        planes, with each satellite's node and phase relative to the others,
-        at an epoch (such as the start of an analysis).
-
-        Args:
-            epoch (datetime.datetime): The epoch of the orbits.
-
-        Returns:
-            list[Satellite]: The transmitters.
-        """
-        # deferred import, as the loader imports this module
-        # pylint: disable-next=import-outside-toplevel,cyclic-import
-        from . import loader
-
-        return loader.get_transmitters(list(self.constellations), epoch)
-
     def collect_observations(
         self,
         receivers: Satellite | list[Satellite],
@@ -1104,7 +1112,7 @@ class Occultation(_CatalogModel):
         ).drop(columns="instrument")
 
 
-class Reflection(_CatalogModel):
+class Reflection(_NavigationSounding):
     """
     The reflections of navigation satellites' signals tracked by a GNSS
     reflectometry receiver, from which its `tatc.schemas.ReflectometryReceiver`
@@ -1113,14 +1121,6 @@ class Reflection(_CatalogModel):
 
     type: Literal["reflectometry"] = Field(
         "reflectometry", description="The kind of sounding."
-    )
-    constellations: tuple[str, ...] = Field(
-        ...,
-        min_length=1,
-        description="The constellations of transmitters whose reflections are "
-        + "tracked, by the identifiers of the catalog's navigation systems "
-        + "(`gps`, `glonass`, `galileo`, or `beidou`), whose satellites are the "
-        + "transmitters of an analysis (see `get_transmitters`).",
     )
     antennas: tuple[ReceiverAntenna, ...] = Field(
         ...,
@@ -1156,9 +1156,8 @@ class Reflection(_CatalogModel):
         _check_provenance(
             set(type(self).model_fields) - {"type", "provenance"}, self.provenance
         )
-        names = [antenna.name for antenna in self.antennas]
-        if len(set(names)) != len(names):
-            raise ValueError(f"antenna names must be unique: {names}")
+        # the reflectometry receiver checks its antennas (their names)
+        self.construct_instrument(_SOUNDING_NAME)
         return self
 
     def construct_instrument(
@@ -1195,24 +1194,6 @@ class Reflection(_CatalogModel):
             performance=copy.deepcopy(performance),
             resources=copy.deepcopy(resources),
         )
-
-    def get_transmitters(self, epoch: datetime) -> list[Satellite]:
-        """
-        Builds the satellites of the constellations tracked, from the catalog's
-        navigation systems (see `tatc.catalog.get_transmitters`), at an epoch
-        (such as the start of an analysis).
-
-        Args:
-            epoch (datetime.datetime): The epoch of the orbits.
-
-        Returns:
-            list[Satellite]: The transmitters.
-        """
-        # deferred import, as the loader imports this module
-        # pylint: disable-next=import-outside-toplevel,cyclic-import
-        from . import loader
-
-        return loader.get_transmitters(list(self.constellations), epoch)
 
     def collect_observations(
         self,

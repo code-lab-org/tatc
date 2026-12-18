@@ -300,6 +300,14 @@ def _get_sounder_analysis(instrument: object) -> str | None:
     return None
 
 
+def is_sounder(instrument: object) -> bool:
+    """
+    Determines whether an instrument is a sounder (see `_SOUNDER_ANALYSES`),
+    which views no targets.
+    """
+    return _get_sounder_analysis(instrument) is not None
+
+
 def get_instrument_indices(
     platform: Satellite | Aircraft | SurfacePlatform,
     instrument_index: int | None,
@@ -328,7 +336,7 @@ def get_instrument_indices(
         return [
             index
             for index, instrument in enumerate(platform.instruments)
-            if sounders or _get_sounder_analysis(instrument) is None
+            if sounders or not is_sounder(instrument)
         ]
     instrument = platform.instruments[
         check_instrument_index(platform, instrument_index)

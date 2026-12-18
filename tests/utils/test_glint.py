@@ -93,6 +93,45 @@ class TestGlint(unittest.TestCase):
         azimuth_difference = (sat_az.degrees[low] - sun_az.degrees[low]) % 360
         np.testing.assert_allclose(azimuth_difference, 180, atol=0.05)
 
+    def test_near_grazing(self):
+        """
+        Test that the specular point is found wherever the subsatellite point
+        is sunlit, also near grazing incidence (low Sun elevations at the
+        specular point), from which the steps toward the Sun could overshoot to
+        the far side of the Earth.
+        """
+        start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        times = [start + timedelta(seconds=s) for s in range(0, 86400, 20)]
+        track = (
+            CircularOrbit(altitude=700e3, inclination=98)
+            .to_gp_orbit()
+            .get_orbit_track(times)
+        )
+        point = compute_specular_point(track)
+        found = np.isfinite(point.latitude.degrees)
+        target = wgs84.latlon(
+            point.latitude.degrees[found], point.longitude.degrees[found]
+        )
+        sun_alt, _, _ = (
+            (de421["earth"] + target)
+            .at(track.t[found])
+            .observe(de421["sun"])
+            .apparent()
+            .altaz()
+        )
+        # down to within a few degrees of the horizon
+        self.assertLess(sun_alt.degrees.min(), 3)
+        self.assertTrue((sun_alt.degrees > -0.1).all())
+        nadir = wgs84.subpoint_of(track)
+        sun_nadir, _, _ = (
+            (de421["earth"] + nadir)
+            .at(track.t)
+            .observe(de421["sun"])
+            .apparent()
+            .altaz()
+        )
+        self.assertTrue(found[sun_nadir.degrees > 0].all())
+
     def test_scalar_inputs(self):
         """
         Test that a single time and target give scalar results.

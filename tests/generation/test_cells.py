@@ -14,6 +14,7 @@ from tatc.generation import (
     generate_cells_equal_area,
     generate_cells_uniform_angular_spacing,
     generate_cells_uniform_spacing,
+    index_cells_equal_area,
 )
 from tatc.utils import hash_geometry
 
@@ -54,6 +55,40 @@ class TestEqualAreaCells(unittest.TestCase):
             list(cells.cell_id), [hash_geometry(g) for g in cells.geometry]
         )
         self.assertTrue(cells.cell_id.is_unique)
+
+    def test_index(self):
+        """
+        Test that the index of a point is the position of the cell that
+        contains it, of both kinds of grid, with points at the poles in the
+        first and last cells and the antimeridian in the first cell of its
+        band, and that bad arguments raise.
+        """
+        rng = np.random.default_rng(0)
+        latitude = np.degrees(np.arcsin(rng.uniform(-1, 1, 500)))
+        longitude = rng.uniform(-180, 540, 500)
+        for standard_parallel in (None, 30):
+            cells = generate_cells_equal_area(
+                500e3, standard_parallel=standard_parallel
+            )
+            index = index_cells_equal_area(
+                latitude, longitude, 500e3, standard_parallel
+            )
+            self.assertTrue(
+                shapely.contains_xy(
+                    cells.geometry.values[index],
+                    (longitude + 180) % 360 - 180,
+                    latitude,
+                ).all()
+            )
+        cells = generate_cells_equal_area(500e3)
+        np.testing.assert_array_equal(
+            index_cells_equal_area([-90, 90, 0], [-180, 179.9, 180], 500e3),
+            [0, len(cells) - 1, index_cells_equal_area(0, -180, 500e3)],
+        )
+        with self.assertRaises(ValueError):
+            index_cells_equal_area(0, 0, 0)
+        with self.assertRaises(ValueError):
+            index_cells_equal_area(0, 0, 500e3, standard_parallel=86)
 
     def test_mask_clips_cells(self):
         """

@@ -226,8 +226,10 @@ class ReflectometryReceiver(_Sounder):
     antennas are fixed in its satellite's body, whose axes are those of the
     satellite's attitude (`tatc.schemas.Attitude`, such as a roll, or an
     `tatc.schemas.AttitudeSchedule` of them) or, without one, of the inertial
-    velocity (forward), the nadir, and the starboard side. Only a satellite
-    carries it.
+    velocity (forward), the nadir, and the starboard side; give an attitude's
+    `velocity_frame` as `inertial` for a roll from that frame, as an
+    `tatc.schemas.Attitude` is by default in the Earth-fixed velocity frame.
+    Only a satellite carries it.
     """
 
     _analysis: ClassVar[str] = "collect_reflections"
@@ -246,8 +248,8 @@ class ReflectometryReceiver(_Sounder):
     antennas: list[ReceiverAntenna] = Field(
         default_factory=lambda: [ReceiverAntenna()],
         min_length=1,
-        description="The receiving antennas. A reflection is received by the "
-        + "antenna of the greatest gain toward its specular point.",
+        description="The receiving antennas, of distinct names. A reflection is "
+        + "received by the antenna of the greatest gain toward its specular point.",
     )
     max_reflections: int | None = Field(
         default=4,
@@ -270,6 +272,19 @@ class ReflectometryReceiver(_Sounder):
         description="The largest incidence angle (degrees, from the surface "
         + "normal) of a reflection tracked.",
     )
+
+    @field_validator("antennas")
+    @classmethod
+    def _check_antenna_names(
+        cls, antennas: list[ReceiverAntenna]
+    ) -> list[ReceiverAntenna]:
+        """
+        Checks that the antennas' names are distinct.
+        """
+        names = [antenna.name for antenna in antennas]
+        if len(set(names)) != len(names):
+            raise ValueError(f"antenna names must be unique: {names}")
+        return antennas
 
     def get_gain(
         self, off_nadir: npt.ArrayLike, azimuth: npt.ArrayLike

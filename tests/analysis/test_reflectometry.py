@@ -221,6 +221,50 @@ class TestCollectReflections(unittest.TestCase):
             rolled[rolled.time >= middle].off_nadir_angle,
         )
 
+    def test_observing(self):
+        """
+        Test that a receiver records no reflections in its satellite's blind
+        intervals or non-observing attitude segments, and the same reflections
+        otherwise.
+        """
+        inertial = Attitude(velocity_frame="inertial")
+        blind = collect_reflections(
+            _receiver(
+                inertial.model_copy(update={"blind_intervals": [(150, 200)]}),
+                max_reflections=None,
+            ),
+            GPS,
+            START,
+            END,
+            time_step=STEP,
+        )
+        self.assertGreater(len(blind), 0)
+        self.assertLess(len(blind), len(self.all))
+        kept = self.all.time.isin(blind.time)
+        np.testing.assert_allclose(
+            blind.off_nadir_angle, self.all[kept].off_nadir_angle
+        )
+        middle = START + (END - START) / 2
+        scheduled = collect_reflections(
+            _receiver(
+                AttitudeSchedule(
+                    segments=[
+                        AttitudeSegment(start=START, attitude=inertial),
+                        AttitudeSegment(
+                            start=middle, attitude=inertial, observing=False
+                        ),
+                    ]
+                ),
+                max_reflections=None,
+            ),
+            GPS,
+            START,
+            END,
+            time_step=STEP,
+        )
+        self.assertTrue((scheduled.time < middle).all())
+        self.assertEqual(len(scheduled), np.sum(self.all.time < middle))
+
     def test_specular_point_geometry(self):
         """
         Test a reflection's specular point against `compute_reflection_point`

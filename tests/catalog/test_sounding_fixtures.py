@@ -22,17 +22,16 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
-from pyproj import Geod
 
 from tatc.analysis import collect_limb_observations
 from tatc.analysis.limb_sampling import ScanDirection
 from tatc.catalog import get_entry
 from tatc.schemas import GeneralPerturbationsOrbit, Satellite
+from tatc.utils import geodesic_distance
 
 from .common import use_fixture_earth_orientation
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
-GEOD = Geod(ellps="WGS84")
 # the window either side of an occultation in which it is predicted, as the script
 # predicts the fixture's occultations
 OCCULTATION_WINDOW = timedelta(minutes=10)
@@ -99,9 +98,9 @@ class _LimbFixture:
                 latitude[i] = row.position.y
                 longitude[i] = row.position.x
         distance = (
-            GEOD.inv(
+            geodesic_distance(
                 longitude, latitude, self._get("longitude"), self._get("latitude")
-            )[2]
+            )
             / 1e3
         )
         error = elapsed - self._get("elapsed")
@@ -215,7 +214,7 @@ class _OccultationFixture:
             errors.append((found.time.iloc[k].to_pydatetime() - time).total_seconds())
             position = found.position.iloc[k]
             distances.append(
-                GEOD.inv(position.x, position.y, longitude, latitude)[2] / 1e3
+                geodesic_distance(position.x, position.y, longitude, latitude) / 1e3
             )
         self.assertAlmostEqual(
             float(np.median(distances)),
@@ -296,7 +295,9 @@ class TestDDMIFixture(unittest.TestCase):
             )
             self.assertEqual(len(found), 1)
             point = found.geometry.iloc[0]
-            distances.append(GEOD.inv(point.x, point.y, longitude, latitude)[2] / 1e3)
+            distances.append(
+                geodesic_distance(point.x, point.y, longitude, latitude) / 1e3
+            )
         self.assertAlmostEqual(
             float(np.median(distances)),
             self.recorded["specular_position_median"],

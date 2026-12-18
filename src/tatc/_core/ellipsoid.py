@@ -167,6 +167,10 @@ def compute_tangent_point(
     return position + find_tangent_distance(position, direction, iterations) * direction
 
 
+_MAX_REFLECTION_STEP = 500e3
+"""The longest step (meters) of `compute_reflection_point`."""
+
+
 def compute_reflection_point(
     receiver: npt.ArrayLike,
     transmitter: npt.ArrayLike,
@@ -193,7 +197,9 @@ def compute_reflection_point(
     incidence by the tangential part of the sum of the unit vectors to the
     receiver and the transmitter, over the curvature of the total path in
     each direction (that of the ellipsoid, approximated by a sphere of the
-    point's geocentric radius).
+    point's geocentric radius). Each step is at most 500 km, so that the
+    steps toward a distant transmitter (such as the Sun) near grazing
+    incidence do not overshoot to the far side of the Earth.
 
     Args:
         receiver (numpy.typing.ArrayLike): The receivers' positions (meters,
@@ -211,8 +217,8 @@ def compute_reflection_point(
             transmitter is below the horizon
 
     Warns:
-        RuntimeWarning: if some points have not converged within the tolerance
-            in `max_iterations` steps.
+        RuntimeWarning: if some points (that the receiver and transmitter see)
+            have not converged within the tolerance in `max_iterations` steps.
     """
     shape = np.shape(receiver)
     if np.shape(transmitter) != shape or not shape or shape[0] != 3:
@@ -273,25 +279,28 @@ def compute_reflection_point(
         step = along * (
             np.einsum("ij,ij->j", total, along) / (cosine**2 * inverse + curvature)
         ) + across * (np.einsum("ij,ij->j", total, across) / (inverse + curvature))
+        length = np.linalg.norm(step, axis=0)
+        step *= np.minimum(1, _MAX_REFLECTION_STEP / np.maximum(length, 1e-300))
         longitude, latitude, _ = rectangular_to_geodetic(point + step)
         updated = geodetic_to_rectangular(longitude, latitude, elevation)
         moved = np.linalg.norm(updated - point, axis=0)
         point = updated
         if not np.any(moved > tolerance):
             break
-    else:
-        warnings.warn(
-            f"{np.count_nonzero(moved > tolerance)} reflection points have not "
-            f"converged within {tolerance} m in {max_iterations} iterations",
-            RuntimeWarning,
-            stacklevel=2,
-        )
     # without points that the receiver or transmitter does not see (where the
-    # steps converge on the far side of the Earth)
+    # steps end on the far side of the Earth)
     normal = get_surface_normal(*rectangular_to_geodetic(point)[:2])
     seen = (np.einsum("ij,ij->j", receiver - point, normal) > 0) & (
         np.einsum("ij,ij->j", transmitter - point, normal) > 0
     )
+    unconverged = np.count_nonzero(seen & (moved > tolerance))
+    if unconverged:
+        warnings.warn(
+            f"{unconverged} reflection points have not converged within "
+            f"{tolerance} m in {max_iterations} iterations",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return np.where(seen, point, np.nan).reshape(shape)
 
 

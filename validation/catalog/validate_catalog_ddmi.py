@@ -50,12 +50,11 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
-from pyproj import Geod
 from scipy.optimize import least_squares
 
 from tatc.catalog import get_system
 from tatc.schemas import GeneralPerturbationsOrbit, ReceiverAntenna, Satellite
-from tatc.utils import read_element_sets
+from tatc.utils import geodesic_distance, read_element_sets
 from tatc._core.ellipsoid import itrs_rotation
 from tatc._core.time import to_time_from_offsets
 from validation_io import REPOSITORY, parse_run
@@ -92,7 +91,6 @@ FIXTURE_SAMPLES = 60
 # fixture holds, with every GPS transmitter, to test the reflections tracked
 FIXTURE_TIMES = 40
 N_JOBS = 8
-GEOD = Geod(ellps="WGS84")
 
 
 def download(day: datetime, directory) -> list:
@@ -252,12 +250,12 @@ def compare(sounding, receiver, transmitters, day, recorded, tracked) -> pd.Data
     matched["distance"] = np.nan
     found = matched.seen.to_numpy()
     matched.loc[found, "distance"] = (
-        GEOD.inv(
+        geodesic_distance(
             matched.longitude[found],
             matched.latitude[found],
             matched.true_longitude[found],
             matched.true_latitude[found],
-        )[2]
+        )
         / 1e3
     )
     if tracked:
@@ -473,7 +471,8 @@ def main() -> None:
         )
         point = found.geometry.iloc[0]
         distances.append(
-            GEOD.inv(point.x, point.y, row.true_longitude, row.true_latitude)[2] / 1e3
+            geodesic_distance(point.x, point.y, row.true_longitude, row.true_latitude)
+            / 1e3
         )
     gps = [satellites[name] for name in used if name.startswith("PRN ")]
     tracked_flags = []

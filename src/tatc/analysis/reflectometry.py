@@ -208,14 +208,18 @@ def collect_reflections(
     that both the receiver and the transmitter see above the horizon there,
     within the receiver's largest incidence angle and least range-corrected
     gain, of which each receiver tracks the `max_reflections` (if any) of the
-    greatest range-corrected gain. The receivers' antennas are fixed in the bodies of
-    their satellites, whose axes are those of a satellite's attitude (such as
-    a roll held for days, in an `tatc.schemas.AttitudeSchedule`) or, without
-    one, its nadir frame of the inertial velocity (with a geocentric nadir).
-    The transmitters are given: for example, the
-    satellites of the catalog's navigation systems of a receiver's
-    `constellations` (see `tatc.catalog.get_transmitters`), or those of
-    current element sets.
+    greatest range-corrected gain. The receivers' antennas are fixed in the
+    bodies of their satellites, whose axes are those of a satellite's attitude
+    (such as a roll held for days, in an `tatc.schemas.AttitudeSchedule`) or,
+    without one, its nadir frame of the inertial velocity (with a geocentric
+    nadir); give an attitude's `velocity_frame` as `inertial` for a roll from
+    that frame, as an `tatc.schemas.Attitude` is by default in the Earth-fixed
+    velocity frame. The receivers record no reflections in the blind intervals
+    or in the non-observing segments of their satellites' attitudes (see
+    `tatc.schemas.Instrument.is_observing`). The transmitters are given: for
+    example, the satellites of the catalog's navigation systems of a receiver's
+    `constellations` (see `tatc.catalog.get_transmitters`), or those of current
+    element sets.
 
     Args:
         receivers (Satellite | list[Satellite]): The satellites that carry the
@@ -246,7 +250,7 @@ def collect_reflections(
         raise ValueError("the time step is positive")
     # each receiver by its index in the list (names need not be distinct)
     members = [
-        (number, satellite, satellite.instruments[index])
+        (number, satellite, index, satellite.instruments[index])
         for number, satellite in enumerate(receivers)
         for index in get_sounder_indices(
             satellite, instrument_index, ReflectometryReceiver
@@ -269,16 +273,21 @@ def collect_reflections(
             )
             for transmitter in transmitters
         ]
-        bodies = {}
-        for number, satellite, receiver in members:
+        tracks, bodies = {}, {}
+        for number, satellite, index, receiver in members:
             if number not in bodies:
-                bodies[number] = _get_body_axes(
-                    satellite,
-                    satellite.orbit.to_gp_orbit().get_orbit_track_at_time(t),
+                tracks[number] = satellite.orbit.to_gp_orbit().get_orbit_track_at_time(
+                    t
                 )
+                bodies[number] = _get_body_axes(satellite, tracks[number])
             candidates = _get_candidates(receiver, bodies[number], transmitters_itrs)
             if not candidates:
                 continue
+            # none in the blind intervals and non-observing segments of the
+            # satellite's attitude
+            observing = satellite.get_instrument(index).is_observing(tracks[number])
+            seen = observing[candidates["time"]]
+            candidates = {key: value[seen] for key, value in candidates.items()}
             kept = _select_tracked(candidates, receiver.max_reflections)
             frames.append(
                 pd.DataFrame(

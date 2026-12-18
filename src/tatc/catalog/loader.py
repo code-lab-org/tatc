@@ -43,6 +43,9 @@ _RECORDS = _RESOURCES / "validation"
 _SYSTEMS = _RESOURCES / "systems"
 _SYSTEM_RECORDS = _RECORDS / "systems"
 
+_RECEIVERS = (OccultationReceiver, ReflectometryReceiver)
+"""The receivers of signals of navigation satellites (of constellations)."""
+
 
 def get_entry_ids() -> list[str]:
     """
@@ -382,13 +385,13 @@ def get_transmitters(
         raise ValueError("give an epoch or element sets (not both)")
     if isinstance(receiver, str):
         constellations = [receiver]
-    elif isinstance(receiver, (OccultationReceiver, ReflectometryReceiver)):
+    elif isinstance(receiver, _RECEIVERS):
         constellations = list(receiver.constellations)
     elif isinstance(receiver, Satellite):
         constellations = [
             constellation
             for instrument in receiver.instruments
-            if isinstance(instrument, (OccultationReceiver, ReflectometryReceiver))
+            if isinstance(instrument, _RECEIVERS)
             for constellation in instrument.constellations
         ]
     else:

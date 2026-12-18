@@ -168,6 +168,8 @@ class TestReflectometryReceiver(unittest.TestCase):
             ReflectometryReceiver(max_reflections=0)
         with self.assertRaises(ValidationError):
             ReflectometryReceiver(antennas=[])
+        with self.assertRaisesRegex(ValidationError, "unique"):
+            ReflectometryReceiver(antennas=[ReceiverAntenna(), ReceiverAntenna()])
         with self.assertRaises(ValidationError):
             ReflectometryReceiver(max_incidence_angle=0)
         with self.assertRaises(ValidationError):

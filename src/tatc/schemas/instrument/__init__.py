@@ -21,6 +21,7 @@ from .sounder import (
     RecordingYield,
     ScanDirection,
     ScanStart,
+    _Sounder,
 )
 from .reflectometry import GainPattern, ReceiverAntenna, ReflectometryReceiver
 
@@ -110,9 +111,7 @@ def _check_platform_instruments(
         allow_in_situ (bool): `True` to accept an `InSituInstrument`.
     """
     for instrument in instruments:
-        if isinstance(
-            instrument, (LimbSounder, OccultationReceiver, ReflectometryReceiver)
-        ):
+        if isinstance(instrument, _Sounder):
             raise ValueError(
                 f"instrument {instrument.name!r}: a {type(instrument).__name__} is "
                 f"only supported on a satellite, not on {platform}"
