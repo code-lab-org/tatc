@@ -3,7 +3,7 @@ Defines object schemas.
 """
 
 from .air import Aircraft, Trajectory
-from .architecture import ActiveWindow, Architecture, Relay
+from .architecture import ActiveWindow, Architecture, Crosslinks, Relay
 from .agility import Agility
 from .attitude import (
     Attitude,
@@ -134,6 +134,7 @@ __all__ = [
     "ReflectometryReceiver",
     "RadarStation",
     "Relay",
+    "Crosslinks",
     "SOCConstellation",
     "Satellite",
     "ScanDirection",

@@ -18,6 +18,12 @@ Relay
 
 .. autopydantic_model:: tatc.schemas.Relay
 
+Crosslinks
+----------
+
+.. autopydantic_model:: tatc.schemas.Crosslinks
+  :members: without_satellites
+
 Communications
 --------------
 
