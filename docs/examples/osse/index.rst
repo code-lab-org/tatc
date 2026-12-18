@@ -33,6 +33,13 @@ footprints from nadir to the edge of the swath, a day of their swaths, and
 animations of the swaths of NOAA-20 and NOAA-21 on a map and on globes of the
 day and night sides of the Earth.
 
+The notebook :doc:`TrackStormLineages` tracks the storms of the nature run from
+hour to hour by the rules of the Graph Feature Tracking framework (GFT): it
+finds the cold cloud tops of each frame, links those of consecutive frames
+that overlap, assigns them to lineages through their splits and merges, and
+samples the lineages with a satellite to find when in its life each storm
+system is first observed, for each local time of the satellite's orbit.
+
 Each OSSE downloads the part of its nature run that it needs once, to a
 ``data`` directory beside it. The notebooks require::
 
@@ -46,3 +53,4 @@ Each OSSE downloads the part of its nature run that it needs once, to a
   RunOSSEColdPools.ipynb
   SimulateObservations.ipynb
   VisualizeSensingGeometry.ipynb
+  TrackStormLineages.ipynb
