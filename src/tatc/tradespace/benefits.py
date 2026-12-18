@@ -137,8 +137,13 @@ class Application:
         name (str | None): The name of the application.
 
     Raises:
-        ValueError: if the requirements and priorities do not match, a
-            priority is negative, or all are 0.
+        TypeError: if the requirements or priorities are not a data frame
+            or a mapping of variables.
+        ValueError: if a requirement is not a function or a range of 2 or
+            3 values (with distinct least and most useful values, and the
+            middle between them), the requirements and priorities do not
+            match, a priority is negative, or all are 0, or a fundamental
+            attribute is not required.
     """
 
     def __init__(
@@ -184,7 +189,8 @@ class Application:
         if (weights.to_numpy()[given] < 0).any():
             raise ValueError("priorities must not be negative")
         total = np.nansum(weights.to_numpy())
-        if not total > 0:
+        # not positive, or NaN (which "total <= 0" would let through)
+        if not total > 0:  # pylint: disable=unnecessary-negation
             raise ValueError("the priorities must not all be 0")
         unknown = [a for a in fundamental if a not in attributes]
         if unknown:
@@ -456,10 +462,10 @@ def evaluate_portfolios(
     Raises:
         ValueError: if a system has no cost, a portfolio names an unknown
             system, a portfolio or `include` is a string, `include` or
-            `sizes` is given with `portfolios`, a
-            weight is not positive, an application is named as a
-            column of the result (other than a single one named `benefit`),
-            or the combinations are too many (more than 2^22).
+            `sizes` is given with `portfolios`, a weight is not positive,
+            an application is named as a column of the result (other than
+            a single one named `benefit`), or the combinations are too
+            many (more than 2^22).
     """
     applications = _as_applications(applications)
     reserved = {"systems", "size", "cost", "benefit", "benefit_per_cost"}
@@ -632,7 +638,8 @@ def compare_cost_effectiveness(
         raise ValueError(f"no reference row {reference!r}")
     if np.count_nonzero(frame.index == reference) > 1:
         raise ValueError(f"several rows are labeled {reference!r}")
-    if not threshold > 0:
+    # not positive, or NaN (which "threshold <= 0" would let through)
+    if not threshold > 0:  # pylint: disable=unnecessary-negation
         raise ValueError("the threshold must be positive")
     delta_effect = frame[effect] - frame.at[reference, effect]
     delta_cost = frame[cost] - frame.at[reference, cost]
