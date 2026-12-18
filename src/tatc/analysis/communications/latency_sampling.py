@@ -8,8 +8,8 @@ Methods to perform latency analysis.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from collections.abc import Mapping, Sequence
-from typing import Any, Literal
+from collections.abc import Sequence
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
@@ -34,10 +34,12 @@ from ..._core.results import get_observation_times
 from ..coverage_metrics import _grid_means, _reduce_by_target
 from ..point_sampling import _compute_access_periods
 from ..space_sampling import collect_space_observations
-
-DuringContact = Literal["next", "end", "immediate"]
-DuringContactOptions = DuringContact | Mapping[str, DuringContact]
-_DURING_CONTACT = ("next", "end", "immediate")
+from ._downlinks import _check_durations, _downlink_data
+from ._during_contact import (  # pylint: disable=unused-import
+    DuringContact,  # (kept importable from here)
+    DuringContactOptions,
+    _check_during_contact,
+)
 
 
 def _get_empty_downlinks_frame() -> gpd.GeoDataFrame:
@@ -226,6 +228,10 @@ def compute_latencies(
     *,
     keep: bool | Sequence[str] = False,
     processing: timedelta = timedelta(0),
+    onboard_processing: timedelta = timedelta(0),
+    crosslinks: pd.DataFrame | None = None,
+    crosslink_time: timedelta = timedelta(0),
+    buffer_time: timedelta = timedelta(0),
 ) -> gpd.GeoDataFrame:
     """
     Collect latencies between an observation and the first downlink opportunity.
@@ -263,6 +269,21 @@ def compute_latencies(
     column of their kind) are kept without a downlink, as an observation
     without a matching downlink is (`NaT` latency).
 
+    With an `onboard_processing` time, the data of an observation is ready
+    to send that long after the observation (its time and end), as when it
+    is processed onboard (unlike `processing` on the ground, after the
+    downlink). With `crosslinks` (see `collect_crosslinks`), the
+    data is also routed through other satellites (store and forward, as by
+    Kling et al., 2023): once ready, a satellite sends it to another while
+    they have a crosslink for a whole `crosslink_time` (to establish the
+    link and transfer the data), which can send it on after a further
+    `buffer_time`, whenever their crosslinks allow. Each observation is
+    downlinked at the earliest time that any satellite holding its data
+    could downlink it (with the rule of `during_contact`, as of an
+    observation of that satellite at the time its data is ready), which
+    the latencies name (`downlink_satellite`) with the number of crosslinks
+    (`hops`) that carried the data to it.
+
     Args:
         observations (geopandas.GeoDataFrame): The data frame of observations to downlink.
         downlinks (geopandas.GeoDataFrame): The data frame of downlink opportunities.
@@ -270,15 +291,30 @@ def compute_latencies(
             that end during a downlink opportunity: `"end"` (default),
             `"next"`, or `"immediate"`, or a mapping of each satellite's name
             to its option, which must name every satellite of the
-            observations.
+            observations (with crosslinks, every satellite with downlinks
+            that the data reaches, its own included, whose option downlinks
+            it).
         keep (bool | Sequence[str]): Other columns of the observations to
             keep (after the columns below), or `True` for every one (such
             as the `start` and `end` of observations of regions, or columns
             of a study's own); the observations' time (`epoch`, or `time`)
             is the `observed` column.
         processing (datetime.timedelta): The time after each downlink until
-            the data is available (such as to process it into a product),
-            added to every latency (`downlinked` is the downlink's time).
+            the data is available (such as to process it into a product on
+            the ground), added to every latency (`downlinked` is the
+            downlink's time).
+        onboard_processing (datetime.timedelta): The time after an
+            observation that its data is ready to send (such as to process
+            it onboard), which delays its downlink.
+        crosslinks (pandas.DataFrame | None): The crosslinks of the
+            satellites, each naming its two satellites (`satellite` and
+            `crosslink_satellite`), with its `start` and `end` (see
+            `collect_crosslinks`), or `None` to downlink each observation
+            from its own satellite.
+        crosslink_time (datetime.timedelta): The time to establish a
+            crosslink and transfer data over it.
+        buffer_time (datetime.timedelta): The time a satellite buffers data
+            it receives over a crosslink before it can send it on.
 
     Returns:
         geopandas.GeoDataFrame: The data frame of collected latency results, sorted by the 'observed'
@@ -296,6 +332,9 @@ def compute_latencies(
         - 'platform_alt' (float64): Altitude of the satellite at the time of observation.
         - 'platform_az' (float64): Azimuth of the satellite at the time of observation.
         - 'ground_station' (object): Name or identifier of the ground station for downlink.
+        - 'downlink_satellite' (object) and 'hops' (Int64): With
+          crosslinks, the satellite that downlinks the data and the number
+          of crosslinks that carry it there (missing without a downlink).
         - 'downlinked' (datetime64[ns, UTC]): Timestamp when the observation data was downlinked.
         - 'latency' (timedelta64[ns]): Latency between observation and
           downlink, plus the processing time.
@@ -316,6 +355,17 @@ def compute_latencies(
         # (by default, those of satellites' observations of points)
         angles="platform_alt" in observations.columns or len(observations.columns) == 0,
     )
+    _check_durations(
+        onboard_processing=onboard_processing,
+        crosslink_time=crosslink_time,
+        buffer_time=buffer_time,
+    )
+    if crosslinks is not None:
+        # the satellite that downlinks each observation, and the crosslinks
+        # that carry its data there
+        position = empty.columns.get_loc("downlinked")
+        empty.insert(position, "hops", pd.Series(dtype="Int64"))
+        empty.insert(position, "downlink_satellite", pd.Series(dtype=STRING))
     extra = _get_kept_columns(observations, keep, empty.columns)
     if observations.empty:
         kept = observations[extra].iloc[:0].reset_index(drop=True)
@@ -325,8 +375,20 @@ def compute_latencies(
     obs["epoch"] = get_observation_times(observations).dt.as_unit("ns").to_numpy()
     if "end" not in obs.columns:
         obs["end"] = obs["epoch"]
-    found = _find_downlinks(
-        obs, downlinks, _get_during_contact(observations, during_contact)
+    # the times its data is ready to send
+    ready = obs[[c for c in ["satellite", "epoch", "end"] if c in obs.columns]]
+    if onboard_processing > timedelta(0):
+        ready = ready.assign(
+            epoch=ready["epoch"] + onboard_processing,
+            end=ready["end"] + onboard_processing,
+        )
+    found = _downlink_data(
+        ready,
+        downlinks,
+        during_contact,
+        crosslinks,
+        crosslink_time=crosslink_time,
+        buffer_time=buffer_time,
     )
     obs = obs.assign(**{column: found[column] for column in found.columns})
     obs = obs.sort_values(by="end").reset_index(drop=True)
@@ -570,74 +632,6 @@ def collect_contact_gaps(
     return pd.concat(parts, ignore_index=True)[columns]
 
 
-def _check_option(option: Any, satellite: Any = None) -> None:
-    """
-    Checks a `during_contact` option (see `compute_latencies`), of a
-    satellite, if named.
-    """
-    if not isinstance(option, str) or option not in _DURING_CONTACT:
-        of = "" if satellite is None else f" of {satellite!r}"
-        raise ValueError(
-            f"during_contact{of} must be 'next', 'end', or 'immediate', "
-            + f"not {option!r}"
-        )
-
-
-def _check_during_contact(during_contact: DuringContactOptions) -> None:
-    """
-    Checks a `during_contact` option (see `compute_latencies`), or each
-    satellite's of a mapping of satellites' names to options.
-    """
-    if isinstance(during_contact, Mapping):
-        for satellite, option in during_contact.items():
-            _check_option(option, satellite)
-    else:
-        _check_option(during_contact)
-
-
-def _get_satellite_options(
-    during_contact: DuringContactOptions, satellites: Any
-) -> dict[Any, DuringContact]:
-    """
-    Gets the `during_contact` option of each of the satellites named
-    (missing names, of platforms other than satellites, are skipped): the
-    option given, or that of a mapping (which must name each).
-    """
-    names = list(dict.fromkeys(s for s in satellites if not pd.isna(s)))
-    if isinstance(during_contact, Mapping):
-        missing = sorted(set(names) - set(during_contact), key=str)
-        if missing:
-            raise ValueError(
-                f"during_contact gives no option for the satellites {missing}"
-            )
-        return {name: during_contact[name] for name in names}
-    return {name: during_contact for name in names}
-
-
-def _get_during_contact(
-    observations: pd.DataFrame,
-    during_contact: DuringContactOptions,
-) -> DuringContact | np.ndarray:
-    """
-    Gets the `during_contact` option of each observation (see
-    `compute_latencies`): the option given, or that of each observation's
-    satellite, of a mapping of satellites' names (`"end"` for the
-    observations of other platforms, which are not downlinked).
-    """
-    _check_during_contact(during_contact)
-    if not isinstance(during_contact, Mapping):
-        return during_contact
-    if "satellite" not in observations.columns:
-        return np.full(len(observations), "end", dtype=object)
-    satellites = pd.Series(observations["satellite"].to_numpy(), dtype=object)
-    named = satellites.notna().to_numpy()
-    options = _get_satellite_options(during_contact, satellites[named])
-    return np.array(
-        [options[s] if n else "end" for s, n in zip(satellites, named)],
-        dtype=object,
-    )
-
-
 def _get_kept_columns(
     observations: pd.DataFrame, keep: bool | Sequence[str], columns: Sequence[str]
 ) -> list[str]:
@@ -662,158 +656,6 @@ def _get_kept_columns(
     if clash:
         raise ValueError(f"the columns {clash} are those of the latencies")
     return list(dict.fromkeys(keep))
-
-
-def _find_endpoint_downlinks(
-    obs: pd.DataFrame,
-    contacts: pd.DataFrame,
-    named: list[str],
-) -> pd.DataFrame:
-    """
-    Finds the downlink of each observation (sorted by end) through the
-    contacts of one endpoint (a ground station, or a relay satellite and its
-    ground station), which do not overlap each other: at the epoch of the
-    first contact that starts after the observation ends, or by a contact in
-    progress (see `compute_latencies`), if earlier, by the observation's
-    `during_contact` option (`_during`).
-    """
-    # pair each observation with the first contact that starts after it ends
-    found = pd.merge_asof(
-        obs[["_satellite", "epoch", "end"]],
-        contacts.sort_values(by="downlink_start"),
-        by="_satellite",
-        left_on="end",
-        right_on="downlink_start",
-        direction="forward",
-    )
-    during = obs["_during"].to_numpy()
-    if (during != "next").any():
-        # the first contact that ends after the observation ends, which is in
-        # progress if it started before the observation ends (as the contacts
-        # of an endpoint do not overlap, no other one is)
-        current = pd.merge_asof(
-            obs[["_satellite", "end"]],
-            contacts.sort_values(by="downlink_end"),
-            by="_satellite",
-            left_on="end",
-            right_on="downlink_end",
-            direction="forward",
-        )
-        in_progress = (current["downlink_start"] <= current["end"]) & (during != "next")
-        immediate = current["downlink_start"].where(
-            current["downlink_start"] > found["epoch"], found["epoch"]
-        )
-        downlinked = current["downlink_end"].where(during == "end", immediate)
-        earlier = in_progress & (
-            found["downlinked"].isna() | (downlinked < found["downlinked"])
-        )
-        for column in named:
-            found.loc[earlier, column] = current.loc[earlier, column]
-        found.loc[earlier, "downlinked"] = downlinked[earlier]
-    return found[[*named, "downlinked"]]
-
-
-def _find_downlinks(
-    observations: pd.DataFrame,
-    downlinks: pd.DataFrame,
-    during_contact: DuringContact | np.ndarray = "end",
-) -> pd.DataFrame:
-    """
-    Finds the downlink of each observation of satellites (see
-    `compute_latencies`): its `ground_station` (and `relay`, if the downlinks
-    name relays, see `collect_relay_contacts`) and the time it is
-    `downlinked` (missing without one, as for the observations of other
-    platforms): the earliest through any endpoint (a ground station, or a
-    relay satellite and its ground station), whose contacts may overlap
-    those of others.
-
-    Args:
-        observations (pandas.DataFrame): The observations, each with its
-            time (`epoch`) and `end`.
-        downlinks (pandas.DataFrame): The downlink opportunities.
-        during_contact (str | numpy.ndarray): Downlink of observations that
-            end during a downlink opportunity (see `compute_latencies`), or
-            that of each observation.
-
-    Returns:
-        pandas.DataFrame: the downlink of each observation, with the
-            observations' index
-    """
-    named = ["ground_station"] + (["relay"] if "relay" in downlinks.columns else [])
-    endpoint = named + (
-        ["relay_satellite"] if "relay_satellite" in downlinks.columns else []
-    )
-    obs = pd.DataFrame(
-        {
-            # the satellite of each observation (missing for other platforms),
-            # as objects, so that it is compared with the downlinks' whatever
-            # the dtypes
-            "_satellite": pd.Series(
-                (
-                    observations["satellite"].to_numpy()
-                    if "satellite" in observations.columns
-                    else None
-                ),
-                index=range(len(observations)),
-                dtype=object,
-            ),
-            "epoch": observations["epoch"].array,
-            # merge keys must share a unit (frames may come from other
-            # sources, such as files)
-            "end": observations["end"].dt.as_unit("ns").array,
-            "_during": (
-                np.full(len(observations), during_contact, dtype=object)
-                if isinstance(during_contact, str)
-                else np.asarray(during_contact, dtype=object)
-            ),
-            "_row": np.arange(len(observations)),
-        }
-    )
-    obs = obs.sort_values(by="end").reset_index(drop=True)
-    found = pd.DataFrame(
-        {
-            **{
-                column: pd.Series(None, index=obs.index, dtype=object)
-                for column in named
-            },
-            "downlinked": pd.Series(
-                pd.NaT, index=obs.index, dtype="datetime64[ns, UTC]"
-            ),
-        }
-    )
-    contacts = downlinks[["satellite", *endpoint, "start", "epoch", "end"]].rename(
-        columns={
-            "satellite": "_satellite",
-            "start": "downlink_start",
-            "epoch": "downlinked",
-            "end": "downlink_end",
-        }
-    )
-    for column in ["_satellite", *endpoint]:
-        contacts[column] = contacts[column].astype(object)
-    for column in ["downlink_start", "downlinked", "downlink_end"]:
-        contacts[column] = contacts[column].dt.as_unit("ns")
-    # the contacts of each endpoint, which do not overlap each other
-    keys = np.array(
-        [
-            "\x00".join(map(str, row))
-            for row in contacts[endpoint].itertuples(index=False)
-        ],
-        dtype=object,
-    )
-    for _, group in contacts.groupby(keys, sort=False):
-        candidate = _find_endpoint_downlinks(obs, group, named)
-        earlier = candidate["downlinked"].notna() & (
-            found["downlinked"].isna() | (candidate["downlinked"] < found["downlinked"])
-        )
-        for column in named:
-            found.loc[earlier, column] = candidate.loc[earlier, column]
-        found.loc[earlier, "downlinked"] = candidate.loc[earlier, "downlinked"]
-    found = found.iloc[np.argsort(obs["_row"].to_numpy(), kind="stable")]
-    return pd.DataFrame(
-        {column: found[column].array for column in [*named, "downlinked"]},
-        index=observations.index,
-    )
 
 
 def reduce_latencies(

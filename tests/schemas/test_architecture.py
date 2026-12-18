@@ -14,6 +14,7 @@ from tatc.schemas import (
     ActiveWindow,
     Architecture,
     CircularOrbit,
+    Crosslinks,
     GeosynchronousOrbit,
     GroundStation,
     Instrument,
@@ -169,6 +170,56 @@ class TestArchitecture(unittest.TestCase):
         self.assertEqual(merged.name, "a")
         self.assertEqual([s.name for s in merged.satellites], ["s1", "s2", "b"])
         self.assertEqual(set(merged.windows), {"s2", "b"})
+
+    def test_serialization(self):
+        restored = Architecture.model_validate_json(self.architecture.model_dump_json())
+        self.assertEqual(restored, self.architecture)
+
+
+class TestCrosslinks(unittest.TestCase):
+    """Tests the crosslinks of architectures."""
+
+    def setUp(self):
+        self.architecture = Architecture(
+            satellites=[_satellite("s1"), _satellite("s2"), _satellite("s3")],
+            crosslinks=Crosslinks(pairs=[("s1", "s2"), ("s3", "s2")]),
+        )
+
+    def test_invalid(self):
+        for options in [
+            {"pairs": [("s1", "s1")]},
+            {"pairs": [("s1", "s2"), ("s2", "s1")]},
+            {"crosslink_time": -timedelta(seconds=1)},
+            {"buffer_time": -timedelta(seconds=1)},
+            {"max_range": 0},
+            {"plane_tolerance": -1},
+            {"links": "polar"},
+        ]:
+            with self.assertRaises(ValidationError, msg=options):
+                Crosslinks(**options)
+        with self.assertRaisesRegex(ValidationError, "'x'"):
+            Architecture(
+                satellites=[_satellite("s1")],
+                crosslinks=Crosslinks(pairs=[("s1", "x")]),
+            )
+
+    def test_with_and_without(self):
+        removed = self.architecture.without_members("s3")
+        self.assertEqual(removed.crosslinks.pairs, [("s1", "s2")])
+        added = removed.with_members(_satellite("s4"))
+        self.assertEqual(added.crosslinks, removed.crosslinks)
+        # (every pair, without pairs named)
+        every = Crosslinks()
+        self.assertIs(every.without_satellites({"s1"}), every)
+
+    def test_merge(self):
+        baseline = Architecture(satellites=[_satellite("b")])
+        self.assertEqual(
+            self.architecture.merge(baseline).crosslinks, self.architecture.crosslinks
+        )
+        self.assertEqual(
+            baseline.merge(self.architecture).crosslinks, self.architecture.crosslinks
+        )
 
     def test_serialization(self):
         restored = Architecture.model_validate_json(self.architecture.model_dump_json())
