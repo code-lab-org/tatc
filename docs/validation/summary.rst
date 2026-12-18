@@ -609,6 +609,19 @@ Trade Studies
        TAT-C's greedy insertion compares like for like with the published solvers (TP 2838 within the
        benchmark's count of images by orbit, vs. SA's 2833)
        (:doc:`trade_studies/ValidateGeometryEOSBench`)
+   * - Collision risk of sized satellites and constellations (`DebrisFlux`, `compute_collision_probability`,
+       `compute_fragment_count`, `size_spacecraft` with `debris_flux`)
+     - Mackintosh et al. (2026): optical satellites sized for 0.5 m from 300 to 1000 km, and constellations of them
+       for coverage above 40 deg within an hour, in the flux of MASTER-2009 (2019) and MASTER-8.0.5 (2024)
+       (Tables 1, 4, and 5, Figs. 4 to 11)
+     - Table 4's probabilities, fragments, and emission potentials to its precision, in the cells below each altitude
+       its probabilities identify; one solar activity of TAT-C's thermosphere (an index of 0.75) gives its nine wet
+       masses within 1.5%, but its propellant (eq. 6, and the velocity of drag of the wet mass) understates its 300 km
+       design (107 vs. 356 kg by `size_spacecraft`, with 1.9 to 2.2 times the probability); the probability peaks
+       50 km above the flux, as published; eqs. 14 to 23 give Table 5's counts, but TAT-C's coverage of the counted
+       Walker constellations observes 49 to 54% of 40 deg N in the worst hour, as eq. 21 doubles the swath (88 to 93%
+       with half of it, and nearly twice the probability); two values of its tables and eqs. 17 and 19 misprinted
+       (the counts unchanged) (:doc:`trade_studies/ValidateCollisionRiskMASTER`)
 
 Modeling Guidance
 =================
@@ -812,6 +825,12 @@ numerical error in TAT-C:
   published EOS-Bench instance follows neither its stated epoch nor its
   stated envelope, and its published schedules do not follow its transition
   times, so it cross-checks geometry but not the quality of schedules.
+* **Counts of satellites for coverage.** Check an analytic count of the
+  satellites that cover a region in a time against TAT-C's coverage of the
+  constellation it counts: the published count of `ValidateCollisionRiskMASTER`
+  covers about half the latitude band it intends, as it doubles the swath of
+  each pass, and with the swath corrected remains a lower bound (88 to 93% of
+  the band in the worst hour), as passes overlap.
 
 Not Modeled
 ===========
@@ -852,6 +871,10 @@ Not Modeled
   coefficients (flat-plate coefficients of free-molecular flow reproduce
   published designs of novel materials without a drag factor, but not an
   optical design of current materials, which needs 3.6).
+* Evolution of debris: a flux of debris (`DebrisFlux`) is that of one
+  reference year, given by a study (TAT-C bundles none), over a satellite's
+  whole life, without the debris that its own constellation and later
+  launches add, and without its time in orbit before and after its life.
 * Daily cycles of sampled fields: sampling errors model a stationary field, so
   sun-synchronous sampling of a field with a strong daily cycle has errors up
   to 25% larger than predicted, and a small bias (2 to 3% for IMERG
@@ -915,4 +938,9 @@ or added before the results above, including:
 * orbits whose planes drift through local time (`PrecessingOrbit`), a
   wide-field radiometer in `sample_field`, global means of samples binned by
   cell (`compare_binned_means`, `summarize_binned_means`), and the local-time
-  trajectories of satellites, which `ValidateGlobalMeanSamplingCERES` needed.
+  trajectories of satellites, which `ValidateGlobalMeanSamplingCERES` needed;
+* the risk of collision with orbital debris of sized satellites and
+  constellations (a table of the flux of debris, the probability of a
+  collision over the life, the fragments of a catastrophic collision, and
+  their emission potential), with columns of the evaluations of sized
+  designs, which `ValidateCollisionRiskMASTER` replicates.

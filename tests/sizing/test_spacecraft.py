@@ -22,13 +22,16 @@ from tatc.schemas import (
     WalkerConstellation,
 )
 from tatc.sizing import (
+    DebrisFlux,
     DisposalRule,
     OrbitError,
     PowerSystem,
     SpacecraftSizing,
     compute_budget_propellant_mass,
+    compute_collision_probability,
     compute_delta_v_budget,
     compute_eclipse_fraction,
+    compute_fragment_count,
     compute_longest_eclipse_fraction,
     size_power_system,
     size_spacecraft,
@@ -526,3 +529,118 @@ class TestElectricPropulsion(unittest.TestCase):
                 get_satellite(400e3),
                 sizing.model_copy(update={"tank_fraction": 1e3, "other_delta_v": 1e3}),
             )
+
+
+DEBRIS_FLUX = DebrisFlux(
+    altitudes=[200e3, 400e3, 600e3, 800e3],
+    inclinations=[0, 90, 180],
+    flux=[[1e-6, 1e-5, 1e-4], [2e-6, 2e-5, 2e-4]],
+)
+
+
+class TestCollisionRisk(unittest.TestCase):
+    """
+    Tests the risk of collision with debris of sized spacecraft.
+    """
+
+    def test_without_flux(self):
+        """
+        Tests that a sizing without a flux of debris assesses no risk.
+        """
+        sized = size_spacecraft(get_satellite(500e3), SIZING)
+        self.assertIsNone(sized.collision_probability)
+        self.assertIsNone(sized.fragment_count)
+        self.assertIsNone(sized.emission_potential)
+
+    def test_satellite(self):
+        """
+        Tests that the probability is that of the drag area in the flux of
+        the orbit over the life, and the fragments those of the launch mass.
+        """
+        sizing = SIZING.model_copy(update={"debris_flux": DEBRIS_FLUX})
+        sized = size_spacecraft(get_satellite(500e3), sizing)  # 97 degrees
+        self.assertAlmostEqual(
+            sized.collision_probability, compute_collision_probability(2e-5, 1, 5)
+        )
+        self.assertAlmostEqual(
+            sized.fragment_count,
+            compute_fragment_count(sized.resources.launch_mass),
+        )
+        self.assertAlmostEqual(
+            sized.emission_potential,
+            sized.collision_probability * sized.fragment_count,
+        )
+        area = size_spacecraft(
+            get_satellite(500e3),
+            sizing.model_copy(update={"collision_area": 3.0}),
+            design_life=2,
+        )
+        self.assertAlmostEqual(
+            area.collision_probability, compute_collision_probability(2e-5, 3, 2)
+        )
+
+    def test_area_without_flux(self):
+        """
+        Tests that an area of collision needs a flux of debris.
+        """
+        with self.assertRaisesRegex(ValueError, "flux of debris"):
+            SpacecraftSizing(payload_mass_fraction=0.25, collision_area=3.0)
+
+    def test_ballistic_coefficient(self):
+        """
+        Tests that with a ballistic coefficient, the area is the drag over a
+        drag coefficient of 2.2.
+        """
+        sizing = SIZING.model_copy(
+            update={
+                "drag_area": None,
+                "ballistic_coefficient": 50.0,
+                "debris_flux": DEBRIS_FLUX,
+            }
+        )
+        sized = size_spacecraft(get_satellite(500e3), sizing)
+        area = sized.resources.dry_mass / 50 / 2.2
+        self.assertAlmostEqual(
+            sized.collision_probability, compute_collision_probability(2e-5, area, 5)
+        )
+
+    def test_power_system(self):
+        """
+        Tests that half the area of the solar arrays adds to the drag area.
+        """
+        sizing = ELECTRIC.model_copy(
+            update={"power_system": POWER_SYSTEM, "debris_flux": DEBRIS_FLUX}
+        )
+        sized = size_spacecraft(get_satellite(300e3), sizing)
+        area = 1 + sized.power_system.array_area / 2
+        self.assertAlmostEqual(
+            sized.collision_probability, compute_collision_probability(2e-6, area, 5)
+        )
+
+    def test_constellation(self):
+        """
+        Tests that the probability of a constellation is that of any member.
+        """
+        constellation = WalkerConstellation(
+            name="walker",
+            orbit=CircularOrbit(altitude=500e3, inclination=60, epoch=EPOCH),
+            number_satellites=4,
+            number_planes=2,
+            instruments=[PAYLOAD],
+        )
+        sizing = SIZING.model_copy(update={"debris_flux": DEBRIS_FLUX})
+        sized = size_spacecraft(constellation, sizing)
+        self.assertAlmostEqual(
+            sized.collision_probability,
+            compute_collision_probability(1e-5, 1, 5, count=4),
+        )
+        member = size_spacecraft(constellation.generate_members()[0], sizing)
+        self.assertEqual(sized.fragment_count, member.fragment_count)
+
+    def test_outside_table(self):
+        """
+        Tests that an orbit outside the table of the flux raises.
+        """
+        sizing = SIZING.model_copy(update={"debris_flux": DEBRIS_FLUX})
+        with self.assertRaisesRegex(OrbitError, "flux of debris"):
+            size_spacecraft(get_satellite(900e3), sizing)

@@ -2,7 +2,8 @@
 Sizing of spacecraft for pre-Phase A studies: the velocity budgets of their
 orbits (raising, holding against drag, and disposal), the propellant of those
 budgets, the mass and power of spacecraft sized from their payloads, the
-power of electric thrusters, and solar arrays and batteries.
+power of electric thrusters, solar arrays and batteries, and the risk of
+collision with orbital debris.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -15,6 +16,12 @@ from .budget import (
     compute_disposal_delta_v,
     compute_propellant_mass,
     compute_transfer_delta_v,
+)
+from .collision import (
+    FRAGMENT_LENGTH,
+    DebrisFlux,
+    compute_collision_probability,
+    compute_fragment_count,
 )
 from .power import (
     SOLAR_IRRADIANCE,
@@ -43,6 +50,10 @@ __all__ = [
     "compute_disposal_delta_v",
     "compute_propellant_mass",
     "compute_transfer_delta_v",
+    "FRAGMENT_LENGTH",
+    "DebrisFlux",
+    "compute_collision_probability",
+    "compute_fragment_count",
     "SOLAR_IRRADIANCE",
     "ArrayOrientation",
     "PowerSystem",
