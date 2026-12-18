@@ -14,7 +14,6 @@ import json
 import pathlib
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Any
 
 import yaml
 
@@ -26,7 +25,7 @@ from ..schemas import (
 )
 from ..schemas.orbit import AllOrbits
 from ..schemas.space.base import AllAttitudes
-from .schemas import InstrumentEntry, InstrumentPayload
+from .schemas import InstrumentEntry, InstrumentPayload, Reflection
 from .standard import Grade, InstrumentClass, Tier
 from .system_schemas import (
     SatelliteSystem,
@@ -152,26 +151,18 @@ def list_entries(
     return selected
 
 
-def _build_reference(
-    reference: str,
-    attitude: AllAttitudes | AttitudeSchedule | None,
-    **kwargs: Any,
-) -> InstrumentPayload:
+def _select_reference(
+    reference: str, grade: Grade | str | None, platform: str | None
+) -> tuple[InstrumentEntry, str]:
     """
-    Builds the instruments of a reference of a payload (see `build_payload`),
-    with an attitude unless it is a sounder's.
+    Gets the entry and the key of the configuration of a reference of a payload
+    (see `build_payload`).
     """
     entry_id, _, configuration = reference.partition(":")
     entry = get_entry(entry_id)
-    key = entry.select_configuration(
-        configuration or None,
-        grade=kwargs.get("grade"),
-        platform=kwargs.get("platform"),
+    return entry, entry.select_configuration(
+        configuration or None, grade=grade, platform=platform
     )
-    # a sounder does not share the attitude of the body
-    if entry.configurations[key].sounding is not None:
-        attitude = None
-    return entry.build(configuration=key, attitude=attitude, **kwargs)
 
 
 def build_payload(
@@ -193,16 +184,20 @@ def build_payload(
     `"atms:swath_noaa_20"`, or `"atms:swath"` for the variant tested on the
     platform), whose configuration is otherwise selected by grade and platform
     (see `InstrumentEntry.select_configuration`). A configuration of
-    `alternatives` gives only the instrument it analyzes by default. A limb
-    sounder or radio occultation receiver (of a configuration with a sounding)
-    may be carried with other instruments: it follows them, and does not share
-    their attitude (an `attitude` is not given to it), as its view is measured
-    from the inertial velocity. Analyze a satellite of the payload
+    `alternatives` gives only the instrument it analyzes by default. A sounder
+    (of a configuration with a sounding) may be carried with other
+    instruments: it follows them. A limb sounder or radio occultation receiver
+    does not share their attitude (an `attitude` is not given to it), as its
+    view is measured from the inertial velocity, but a reflectometry
+    receiver's antennas are fixed in the body: they turn with the attitude of
+    the instruments that view targets, if any, or else with `attitude`.
+    Analyze a satellite of the payload
     (`InstrumentPayload.to_satellite`) with its `instrument_index`: an index of
     `None` analyzes the views of the instruments that view targets together
     (see `tatc.analysis.collect_observations`) and each sounder of a kind (see
-    `tatc.analysis.collect_limb_soundings` and
-    `tatc.analysis.collect_occultations`).
+    `tatc.analysis.collect_limb_soundings`,
+    `tatc.analysis.collect_occultations`, and
+    `tatc.analysis.collect_reflections`).
 
     Args:
         references (str | Sequence[str]): The references.
@@ -213,7 +208,8 @@ def build_payload(
             configurations that tailor a field of view to it.
         attitude (AllAttitudes | AttitudeSchedule | None): An attitude to use
             instead of the validated one, in the velocity frame of every
-            configuration except those of sounders.
+            configuration except those of sounders (or, without instruments
+            that view targets, of the reflectometry receivers).
         platform (str | None): The identifier of the platform modeled, if any.
         start (datetime.datetime | None): The start of the analysis, for
             configurations that schedule their tilt by day.
@@ -233,10 +229,22 @@ def build_payload(
     references = [references] if isinstance(references, str) else list(references)
     if not references:
         raise ValueError("a payload needs at least one catalog reference")
+    selected = [
+        _select_reference(reference, grade, platform) for reference in references
+    ]
+    soundings = [entry.configurations[key].sounding for entry, key in selected]
+    # the attitude orients the instruments that view targets, if any, and
+    # otherwise the antennas of reflectometry receivers; other sounders are
+    # analyzed without one
+    viewed = any(sounding is None for sounding in soundings)
     payloads = [
-        _build_reference(
-            reference,
-            attitude,
+        entry.build(
+            configuration=key,
+            attitude=(
+                attitude
+                if sounding is None or (isinstance(sounding, Reflection) and not viewed)
+                else None
+            ),
             grade=grade,
             orbit=orbit,
             time_step=time_step,
@@ -244,14 +252,18 @@ def build_payload(
             start=start,
             end=end,
         )
-        for reference in references
+        for (entry, key), sounding in zip(selected, soundings)
     ]
     if len(payloads) == 1 and payloads[0].sounding is not None:
         return payloads[0]
     # the instruments that view targets, then the sounders
     payloads.sort(key=lambda payload: payload.sounding is not None)
     viewing = [payload for payload in payloads if payload.sounding is None]
-    attitude = viewing[0].attitude if viewing else None
+    attitude = (
+        viewing[0].attitude
+        if viewing
+        else next((p.attitude for p in payloads if p.attitude is not None), None)
+    )
     for payload in viewing[1:]:
         if payload.attitude != attitude:
             raise ValueError(

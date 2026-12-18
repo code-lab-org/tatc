@@ -5,6 +5,7 @@ Unit tests for the WGS 84 ellipsoid geometry functions in tatc.utils.
 """
 
 import unittest
+import warnings
 from datetime import datetime, timezone
 
 import numpy as np
@@ -358,6 +359,16 @@ class TestComputeReflectionPoint(unittest.TestCase):
             compute_reflection_point(receiver, transmitter[:, :2])
         with self.assertWarnsRegex(RuntimeWarning, "not converged"):
             compute_reflection_point(receiver, transmitter, max_iterations=1)
+        # nor of a point at grazing incidence (a receiver at 800 km and a
+        # Galileo satellite on each other's horizons there), which converges
+        # slowly to within centimeters
+        receiver = [-801497.4173587759, 6159687.157889175, 3571112.6935766316]
+        transmitter = [-15570067.93854428, -14644017.04539905, 11546100.815831713]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            point = compute_reflection_point(receiver, transmitter)
+        converged = compute_reflection_point(receiver, transmitter, max_iterations=80)
+        np.testing.assert_allclose(point, converged, atol=0.05)
 
 
 if __name__ == "__main__":

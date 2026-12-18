@@ -444,7 +444,11 @@ observations ``tatc.analysis.collect_limb_soundings``,
 ``tatc.analysis.collect_occultations``, and ``tatc.analysis.collect_reflections``
 collect. ``to_satellite`` builds a
 satellite that carries one, and ``build_payload`` carries them with other
-instruments, after them and without their attitude.
+instruments, after them. Limb sounders and radio occultation receivers are
+analyzed without an attitude, but a reflectometry receiver's antennas are fixed
+in the body: they turn with the attitude of the instruments carried with it, or
+with one given (such as a roll,
+``tatc.schemas.Attitude(velocity_frame="inertial", roll_angle=16)``).
 
 """
     body = "\n".join(render_entry(entry) for entry in entries)

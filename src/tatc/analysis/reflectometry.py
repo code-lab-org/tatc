@@ -83,10 +83,12 @@ def _get_candidates(
     receiver: ReflectometryReceiver,
     body: tuple[np.ndarray, ...],
     transmitters_itrs: list[np.ndarray],
+    observing: np.ndarray,
 ) -> dict[str, np.ndarray]:
     """
     Gets the reflections of a receiver from each transmitter at each time
-    of a chunk that its thresholds allow (before choosing those it tracks).
+    of a chunk at which it observes that its thresholds allow (before choosing
+    those it tracks).
 
     Args:
         receiver (ReflectometryReceiver): The receiver.
@@ -95,6 +97,8 @@ def _get_candidates(
             (see `_get_body_axes`).
         transmitters_itrs (list[numpy.ndarray]): Each transmitter's
             Earth-fixed positions.
+        observing (numpy.ndarray): Whether the receiver observes at each time
+            (see `tatc.schemas.Instrument.is_observing`).
 
     Returns:
         dict[str, numpy.ndarray]: The time and transmitter indices of each
@@ -117,9 +121,12 @@ def _get_candidates(
             )
         )
         times = np.flatnonzero(
-            separation
-            < receiver_horizon
-            + np.arccos(np.minimum(EARTH_POLAR_RADIUS / transmitter_radius, 1))
+            observing
+            & (
+                separation
+                < receiver_horizon
+                + np.arccos(np.minimum(EARTH_POLAR_RADIUS / transmitter_radius, 1))
+            )
         )
         if len(times) == 0:
             continue
@@ -280,14 +287,16 @@ def collect_reflections(
                     t
                 )
                 bodies[number] = _get_body_axes(satellite, tracks[number])
-            candidates = _get_candidates(receiver, bodies[number], transmitters_itrs)
-            if not candidates:
-                continue
             # none in the blind intervals and non-observing segments of the
             # satellite's attitude
-            observing = satellite.get_instrument(index).is_observing(tracks[number])
-            seen = observing[candidates["time"]]
-            candidates = {key: value[seen] for key, value in candidates.items()}
+            candidates = _get_candidates(
+                receiver,
+                bodies[number],
+                transmitters_itrs,
+                satellite.get_instrument(index).is_observing(tracks[number]),
+            )
+            if not candidates:
+                continue
             kept = _select_tracked(candidates, receiver.max_reflections)
             frames.append(
                 pd.DataFrame(

@@ -170,6 +170,11 @@ def compute_tangent_point(
 _MAX_REFLECTION_STEP = 500e3
 """The longest step (meters) of `compute_reflection_point`."""
 
+_GRAZING_COSINE = np.cos(np.radians(89.95))
+"""The cosine of the incidence angle beyond which `compute_reflection_point`
+does not warn of points that have not converged (near grazing incidence, where
+the steps are ill-conditioned)."""
+
 
 def compute_reflection_point(
     receiver: npt.ArrayLike,
@@ -217,8 +222,9 @@ def compute_reflection_point(
             transmitter is below the horizon
 
     Warns:
-        RuntimeWarning: if some points (that the receiver and transmitter see)
-            have not converged within the tolerance in `max_iterations` steps.
+        RuntimeWarning: if some points (that the receiver and transmitter see,
+            within 0.05 degrees of incidence of grazing) have not converged
+            within the tolerance in `max_iterations` steps.
     """
     shape = np.shape(receiver)
     if np.shape(transmitter) != shape or not shape or shape[0] != 3:
@@ -290,10 +296,12 @@ def compute_reflection_point(
     # without points that the receiver or transmitter does not see (where the
     # steps end on the far side of the Earth)
     normal = get_surface_normal(*rectangular_to_geodetic(point)[:2])
-    seen = (np.einsum("ij,ij->j", receiver - point, normal) > 0) & (
-        np.einsum("ij,ij->j", transmitter - point, normal) > 0
-    )
-    unconverged = np.count_nonzero(seen & (moved > tolerance))
+    height = np.einsum("ij,ij->j", receiver - point, normal)
+    seen = (height > 0) & (np.einsum("ij,ij->j", transmitter - point, normal) > 0)
+    # (at grazing incidence, the steps are ill-conditioned, and points converge
+    # slowly to within centimeters)
+    steep = height > _GRAZING_COSINE * np.linalg.norm(receiver - point, axis=0)
+    unconverged = np.count_nonzero(seen & steep & (moved > tolerance))
     if unconverged:
         warnings.warn(
             f"{unconverged} reflection points have not converged within "

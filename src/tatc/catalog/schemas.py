@@ -1893,7 +1893,10 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
                 configuration tailors a field of view to it.
             attitude (AllAttitudes | AttitudeSchedule | None): An attitude to use
                 instead of the validated one (for example, a schedule of yaw
-                flips), in the same velocity frame.
+                flips), in the same velocity frame. A sounding is analyzed
+                without one, except a reflectometry receiver's, whose antennas
+                are fixed in the body (for example,
+                `Attitude(velocity_frame="inertial", roll_angle=16)`, a roll).
             platform (str | None): The identifier of the platform modeled, if
                 any, which selects the configuration tested on it. Using a
                 configuration on a platform on which it was not tested gives a
@@ -1912,7 +1915,8 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
             ValueError: If the configuration is unknown or does not serve the
                 grade, tailoring lacks an orbit or time step, a schedule lacks
                 an orbit or the period of the analysis, or an attitude has
-                another velocity frame.
+                another velocity frame or is given to a sounding other than a
+                reflectometry receiver's.
         """
         key = self.select_configuration(configuration, grade=grade, platform=platform)
         selected = self.configurations[key]
@@ -1944,7 +1948,10 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
             attitude = selected.tilt_schedule.build_schedule(
                 orbit, start, end, selected.velocity_frame, selected.attitude
             )
-        if selected.sounding is not None and attitude is not None:
+        # a reflectometry receiver's antennas are fixed in the body, which an
+        # attitude orients; other soundings are analyzed without one
+        turning = isinstance(selected.sounding, Reflection)
+        if selected.sounding is not None and not turning and attitude is not None:
             raise ValueError(
                 f"configuration {key!r} of {self.id!r} is a sounding, analyzed "
                 "without an attitude"
@@ -1959,7 +1966,7 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
             ),
             attitude=(
                 None
-                if selected.sounding is not None
+                if selected.sounding is not None and (not turning or attitude is None)
                 else self._build_attitude(selected, attitude)
             ),
             instrument_index=(

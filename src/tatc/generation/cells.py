@@ -128,17 +128,23 @@ def index_cells_equal_area(
             points.
 
     Raises:
-        ValueError: if `distance` is not positive or `standard_parallel` is
-            beyond 85 degrees north or south.
+        ValueError: if `distance` is not positive, `standard_parallel` is
+            beyond 85 degrees north or south, or a latitude is beyond 90
+            degrees north or south or a coordinate is not finite.
     """
     edges, counts = _get_equal_area_bands(distance, standard_parallel)
+    latitude = np.asarray(latitude, dtype=float)
+    longitude = np.asarray(longitude, dtype=float)
+    if not (np.all(np.abs(latitude) <= 90) and np.all(np.isfinite(longitude))):
+        raise ValueError(
+            "Latitudes must be within 90 degrees north or south, and longitudes "
+            "finite."
+        )
     offsets = np.concatenate([[0], np.cumsum(counts)])
     band = np.clip(
         np.searchsorted(edges, latitude, side="right") - 1, 0, len(counts) - 1
     )
-    column = np.floor(
-        np.mod(np.asarray(longitude, dtype=float) + 180, 360) / 360 * counts[band]
-    ).astype(int)
+    column = np.floor(np.mod(longitude + 180, 360) / 360 * counts[band]).astype(int)
     return offsets[band] + np.minimum(column, counts[band] - 1)
 
 

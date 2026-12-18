@@ -89,6 +89,9 @@ class TestEqualAreaCells(unittest.TestCase):
             index_cells_equal_area(0, 0, 0)
         with self.assertRaises(ValueError):
             index_cells_equal_area(0, 0, 500e3, standard_parallel=86)
+        for latitude, longitude in ((np.nan, 0), (91, 0), (0, np.nan), (0, np.inf)):
+            with self.assertRaisesRegex(ValueError, "Latitudes"):
+                index_cells_equal_area(latitude, longitude, 500e3)
 
     def test_mask_clips_cells(self):
         """
