@@ -3,6 +3,11 @@
 ## Unreleased
 
 Added:
+ - Validation notebook `ValidateGlobalMeanSamplingCERES`: the sampling of the global annual mean of the Earth's outgoing radiation by wide-field radiometers in polar, sun-synchronous, and precessing orbits of Hocking, Mauritsen, and Megner (2024), with hourly CERES SYN1deg fluxes (2001-2003). It tests the precessing orbits' inclinations and drift through local time, the radiometer's kernel, the shortwave correction of single polar satellites, and the errors of single satellites and constellations of each kind. It finds that the study's code samples the hourly fields half an hour late, which moves the biases of its single satellites by half an hour of local time but not the errors of its constellations, and that its figures' initial local time is the longitude of the ascending node at the epoch.
+ - `PrecessingOrbit`: a circular orbit whose plane drifts through local solar time once every `local_time_period` (earlier or later), with its inclination solved from SGP4's precession of the node and its node from an equator crossing time, as a `SunSynchronousOrbit`'s.
+ - A wide-field radiometer in `sample_field` (`method="radiometer"`, with an optional `field_of_view`): the mean of the field's cells that a satellite sees, weighted as a Lambertian surface seen by a cosine-response detector, and the share of that weight on cells with values (`{name}_valid_fraction`). It samples regular, curvilinear, and unstructured grids, and needs the satellites' positions with their altitudes (as `collect_orbit_track` gives).
+ - Binned global means: `compare_binned_means` bins samples in cells by their points (such as sub-satellite points), pooling satellites, and compares the mean of each cell with the field's over a period; `summarize_binned_means` weighs the cells sampled by area into a global (or regional) mean and its error.
+ - `compute_local_time_trajectories`: the daily median local solar time, and its spread, of the samples on each side of each satellite's orbit.
  - Validation notebook `ValidateLatencyStagesJPSS`: TAT-C's latency against the chain of ATMS products of Suomi NPP, NOAA-20, and NOAA-21 (raw data records, sensor data records, BUFR messages, and NUCAPS soundings, with their archiving), from NOAA's open data. It tests which contacts each satellite plays back its data in, the time within a contact at which its raw data reaches the ground, the `during_contact` options, the choice of contacts (every station, the stations used, or `schedule_contacts`), the processing time of each product, and ASPEN's latency of ATMS. Its inputs, which NOAA keeps for about 90 days, are stored with it.
  - Configurations of the catalog's NOAA ground stations for latency: `jpss_playback` (SvalSat and McMurdo, at which NOAA-20 and NOAA-21 play back their data) and `suomi_npp_playback` (FCDAS and SvalSat, one contact per orbit), from `ValidateLatencyStagesJPSS`. The `jpss` configuration's limitations note that every contact with its stations makes latency too short.
  - A ground station configuration may give a `turnaround`, the least time between the contacts a satellite uses (such as one contact per orbit), and `GroundNetwork.collect_contacts` collects a configuration's contacts as downlinks, scheduling them with `schedule_contacts` if it has a turnaround.
@@ -46,6 +51,7 @@ Added:
  - `compute_tasking_metrics`: the images, profit, completion, balance (among all the satellites, counting those without images), and timeliness of a tasking plan, or of the images of a schedule from another tool (`tasking.TASKING_METRICS`).
 
 Changed:
+ - `collect_orbit_track` computes the swath widths of a track's samples at once rather than one by one.
  - The `during_contact` of `evaluate_architecture` (and `Architecture.evaluate`) and `tradespace.Observations` defaults to `None`, each satellite's own (`"end"` without communications, as before).
  - `Agility.max_rate` is optional, required unless `slew_times` is given.
 
@@ -53,6 +59,7 @@ Fixed:
  - `compute_event_responses` rejects an unknown `during_contact` option, which it took as `"immediate"`.
  - `utils.compute_specular_point` finds the sun glint point at low Sun elevations, near grazing incidence, where its steps overshot the point and it returned `NaN`; it is now the reflection point of the Sun (`compute_reflection_point`).
  - `utils.compute_drag_delta_v` and `utils.compute_drag_acceleration` reject durations that are not finite, which under a solar cycle looped without end.
+ - `grid_observations` and `grid_latencies` grid the points on the edges and corners between cells (and on the antimeridian) in one of the cells (the first that contains each), rather than in none.
 
 ## 3.10.0
 

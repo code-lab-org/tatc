@@ -117,9 +117,11 @@ from .tasking import (
     compute_tasking_metrics,
     schedule_tasks,
 )
+from .binned_means import compare_binned_means, summarize_binned_means
 from .sufficiency import (
     compare_sampled_means,
     compute_local_time_coverage,
+    compute_local_time_trajectories,
     compute_revisit_statistics,
     estimate_sampling_error,
     sampling_error_variance,
@@ -188,6 +190,7 @@ __all__ = [
     "collect_sounding_observations",
     "collect_space_observations",
     "collect_surface_track",
+    "compare_binned_means",
     "compare_sampled_means",
     "compute_access_periods",
     "compute_airborne_ground_track",
@@ -195,6 +198,7 @@ __all__ = [
     "compute_ground_track",
     "compute_latencies",
     "compute_local_time_coverage",
+    "compute_local_time_trajectories",
     "compute_observation_quality",
     "compute_platform_track",
     "compute_radar_track",
@@ -221,6 +225,7 @@ __all__ = [
     "grid_latencies",
     "grid_observations",
     "reduce_latencies",
+    "summarize_binned_means",
     "summarize_contacts",
     "schedule_contacts",
     "collect_contact_gaps",

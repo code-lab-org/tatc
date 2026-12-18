@@ -26,7 +26,11 @@ from tatc._core.ellipsoid import (
     get_surface_directions,
     get_surface_positions,
 )
-from tatc.utils._polygons import get_boundary_arcs, get_nearest_arc_points
+from tatc.utils._polygons import (
+    get_boundary_arcs,
+    get_nearest_arc_points,
+    project_equal_area,
+)
 from tatc._core.geometry import get_point_coordinates
 
 
@@ -872,3 +876,18 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
             result.iloc[0].geometry,
             split_polygon(polygon),
         )
+
+    def test_project_equal_area_gives_areas_on_the_unit_sphere(self):
+        """
+        Test that cells of latitude and longitude, and the globe, project to
+        their areas on the unit sphere.
+        """
+        cell = Polygon([(10, 20), (15, 20), (15, 25), (10, 25), (10, 20)])
+        globe = Polygon([(-180, -90), (180, -90), (180, 90), (-180, 90)])
+        cells = project_equal_area(np.array([cell, globe]))
+        self.assertAlmostEqual(
+            cells[0].area,
+            np.radians(5) * (np.sin(np.radians(25)) - np.sin(np.radians(20))),
+        )
+        self.assertAlmostEqual(cells[1].area, 4 * np.pi)
+        self.assertAlmostEqual(project_equal_area(cell).area, cells[0].area)

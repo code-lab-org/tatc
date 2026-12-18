@@ -2,7 +2,7 @@
 Coverage Analyses
 =================
 
-These notebooks test revisit, regional and polar coverage, the observation of tropical cyclones, gridded statistics, sampling error, illumination, and coincident observations against the acquisitions and products of operational missions. Their headline results are collected in the :doc:`../summary`.
+These notebooks test revisit, regional and polar coverage, the observation of tropical cyclones, gridded statistics, sampling error, global means of wide-field radiometers, illumination, and coincident observations against the acquisitions and products of operational missions. Their headline results are collected in the :doc:`../summary`.
 
 .. toctree::
   :maxdepth: 1
@@ -13,5 +13,6 @@ These notebooks test revisit, regional and polar coverage, the observation of tr
   ValidateFeaturesTCPRIMED.ipynb
   ValidateGridSMAP.ipynb
   ValidateSamplingErrorIMERG.ipynb
+  ValidateGlobalMeanSamplingCERES.ipynb
   ValidateSolarLandsat.ipynb
   ValidateCoincidenceGMIAMSR2.ipynb

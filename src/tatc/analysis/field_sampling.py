@@ -360,7 +360,7 @@ def _sample_values(
     return values
 
 
-_METHODS = ("nearest", "linear", "footprint", "area")
+_METHODS = ("nearest", "linear", "footprint", "area", "radiometer")
 """The methods of sampling a field."""
 
 _FOOTPRINTS = ("gaussian", "uniform")
@@ -1043,14 +1043,16 @@ def sample_field(
     min_valid_fraction: float = 0.5,
     level: float | None = None,
     weights: Any = None,
+    field_of_view: float | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Samples a field (such as a variable of a nature run) at the time and place
     of each observation: at its point (or the representative point of its
     region), by the nearest value or by linear interpolation in time and
-    space; or over the footprint of its sample or inside its region, by the
+    space; over the footprint of its sample or inside its region, by the
     mean of the field's cells weighted by the footprint or the region and by
-    their areas. Observations outside the period of the field (by more than
+    their areas; or as a wide-field radiometer measures it from a
+    satellite's position. Observations outside the period of the field (by more than
     half a time step before its first time or after its last), or outside its
     extent, have no value (`NaN`). Requires xarray.
 
@@ -1098,6 +1100,25 @@ def sample_field(
     are found in the plane tangent to the Earth at their centers, which suits
     footprints much smaller than the Earth.
 
+    With `method="radiometer"`, each observation is a satellite's position
+    (a point with its altitude above the WGS 84 ellipsoid as its z, in
+    meters, as of `collect_orbit_track`), and its value is the flux that a
+    wide-field radiometer with a cosine response measures from a field of
+    Lambertian fluxes (such as the top-of-atmosphere fluxes of the Earth's
+    radiation budget), scaled to the surface: the mean of the cells that it
+    sees, weighted by the cosine of each cell's emission angle (between its
+    normal and the line to the satellite) and of its viewing angle (between
+    nadir and the line to the cell), over the square of their distance, and
+    by its area. A uniform field gives its value. The cells lie on the WGS 84
+    ellipsoid at their latitudes and longitudes, and are seen if the
+    satellite is above their horizons and within half its `field_of_view`
+    of nadir (`None` for the whole of the Earth it sees, a central angle of
+    25.7 degrees at an altitude of 700 km). The share of a view within the
+    extent of a field that does not cover the globe is the sum of the
+    weights of its cells relative to the integral of the weights over the
+    view (a factor of pi times the square of the sine of the half angle that
+    the view subtends).
+
     A field with a vertical dimension (such as the levels of a nature run,
     besides time and those of its grid) is sampled at a `level` (a value of
     its vertical coordinate, such as a pressure, interpolated linearly between
@@ -1138,7 +1159,7 @@ def sample_field(
         name (str | None): The column of the sampled values, or `None` for the
             field's name (or `"value"`).
         method (str): `"nearest"`, `"linear"` (of a regular grid),
-            `"footprint"`, or `"area"`.
+            `"footprint"`, `"area"`, or `"radiometer"`.
         time_column (str | None): The column of the times of the samples,
             or `None` (default) for the first of `epoch`, `time`, or
             `closest_time`, or else the midpoint of `start` and `end`.
@@ -1158,11 +1179,14 @@ def sample_field(
         weights (xarray.DataArray | None): The weights of the field's levels
             (over its vertical dimension, and optionally `observation`), by
             which to sum them, if it has a vertical dimension.
+        field_of_view (float | None): The full angle (degrees) of a
+            radiometer's view about nadir (`method="radiometer"`), or `None`
+            for the whole of the Earth that it sees.
 
     Returns:
         geopandas.GeoDataFrame: the observations, with the sampled values
-            (and, of footprints and regions, the share of their weight on
-            cells with values)
+            (and, of footprints, regions, and radiometers, the share of their
+            weight on cells with values)
     """
     if method not in _METHODS:
         raise ValueError(f"method must be one of {list(_METHODS)}, not {method!r}")
@@ -1174,9 +1198,13 @@ def sample_field(
         raise ValueError(
             f"time_method must be 'nearest' or 'linear', not {time_method!r}"
         )
+    if field_of_view is not None and method != "radiometer":
+        raise ValueError("a field_of_view needs method 'radiometer'")
+    if field_of_view is not None and not 0 < field_of_view <= 180:
+        raise ValueError(f"field_of_view must be in (0, 180], not {field_of_view}")
     name = name or field.name or "value"
     result = observations.copy()
-    weighted = method in ("footprint", "area")
+    weighted = method in ("footprint", "area", "radiometer")
     if len(observations) == 0:
         result[name] = pd.Series(dtype=float)
         if weighted:
@@ -1212,6 +1240,20 @@ def sample_field(
             "weights that vary by observation need method 'nearest' or 'linear'"
         )
     times = get_observation_times(observations, time_column)
+    if method == "radiometer":
+        # pylint: disable-next=import-outside-toplevel,cyclic-import
+        from ._radiometer import _sample_radiometer
+
+        result[name], result[f"{name}_valid_fraction"] = _sample_radiometer(
+            observations,
+            field,
+            times,
+            time_method,
+            min_valid_fraction,
+            dimensions,
+            field_of_view,
+        )
+        return result
     if weighted:
         result[name], result[f"{name}_valid_fraction"] = _sample_weighted(
             observations,

@@ -7,6 +7,8 @@ and over the poles, and the great circle arcs of their boundaries.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import numpy.typing as npt
 import shapely
@@ -20,6 +22,76 @@ from shapely.geometry import (
 from shapely.ops import split
 
 from .._core.ellipsoid import get_surface_directions
+
+
+def project_equal_area(geometry: Any, segment: float = 0.5) -> Any:
+    """
+    Projects geometries with edges straight in longitude and latitude (as
+    clipped, or as cells of latitude and longitude) to a cylindrical
+    equal-area projection (longitude and the sine of latitude, in radians),
+    with their edges divided into segments of at most `segment` degrees, so
+    that their areas there are their areas on the unit sphere.
+
+    Args:
+        geometry (Any): The geometry, or an array of geometries.
+        segment (float): The longest segment (degrees).
+
+    Returns:
+        Any: the projected geometry (or array)
+    """
+    return shapely.transform(
+        shapely.segmentize(geometry, segment),
+        lambda xy: np.column_stack(
+            [np.radians(xy[:, 0]), np.sin(np.radians(xy[:, 1]))]
+        ),
+    )
+
+
+def find_cells(
+    cells: npt.ArrayLike, longitude: npt.ArrayLike, latitude: npt.ArrayLike
+) -> npt.NDArray[np.intp]:
+    """
+    Finds the cell (by position) that contains each place: the first that
+    does, so that a place on the boundary of several (on an edge or a corner
+    between them) is in one of them. Longitudes are taken modulo 360
+    degrees, and a place on the antimeridian is also found in cells that end
+    at 180 degrees.
+
+    Args:
+        cells (numpy.typing.ArrayLike): The cells (polygons in longitude and
+            latitude, degrees, within -180 to 180 degrees of longitude).
+        longitude (numpy.typing.ArrayLike): The longitudes (degrees).
+        latitude (numpy.typing.ArrayLike): The latitudes (degrees).
+
+    Returns:
+        numpy.typing.NDArray: the index of each place's cell, or `-1` for
+            none (or an unknown place)
+    """
+    cells = np.asarray(cells)
+    longitude = (np.asarray(longitude, dtype=float) + 180) % 360 - 180
+    latitude = np.asarray(latitude, dtype=float)
+    index = np.full(len(longitude), -1, dtype=np.intp)
+    known = np.flatnonzero(np.isfinite(longitude) & np.isfinite(latitude))
+    if len(known) == 0 or len(cells) == 0:
+        return index
+    tree = shapely.STRtree(cells)
+
+    def assign(rows: npt.NDArray[np.intp], places_longitude: npt.NDArray) -> None:
+        places, found = tree.query(
+            shapely.points(places_longitude, latitude[rows]), predicate="intersects"
+        )
+        # the first cell of each place
+        order = np.lexsort((found, places))
+        places, first = np.unique(places[order], return_index=True)
+        index[rows[places]] = found[order][first]
+
+    assign(known, longitude[known])
+    # places on the antimeridian, of cells that end at 180 degrees
+    west = known[index[known] < 0]
+    west = west[longitude[west] == -180]
+    if len(west):
+        assign(west, np.full(len(west), 180.0))
+    return index
 
 
 def flatten_polygons(pgons: list[Polygon | MultiPolygon]) -> list[Polygon]:
