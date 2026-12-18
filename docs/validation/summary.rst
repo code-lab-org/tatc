@@ -648,6 +648,22 @@ Trade Studies
        other than the paper's, 7 (bound 5) against the baseline's 6; Example 4 is optimal at 32 against 29, a gap
        no change of points, epoch, inclination, or vertical explains, but within the access a degree of
        elevation adds (:doc:`trade_studies/ValidateConstellationPatternsAPC`)
+   * - Multi-echelon spares (`SupplyChain`, `SparesPolicy`, `SparesCost`, `evaluate_spares`, `simulate_spares`,
+       `spares_space`, `Study`, `optimize_pymoo`)
+     - Jakob et al. (2019): spares of 40 planes of 40 satellites at 1,200 km in each plane and in parking orbits that
+       drift under the planes (Table 6), 25 random problems (Tables 3 and 4), and savings by failure rate (Fig. 6)
+     - Both published costs reproduced (503.2 and 319.2 vs. 319.1 million USD a year; 319.15 with altitudes above the
+       equatorial radius, the rest from the paper's 365-day year), a saving of 36.6%; the parking altitude (792.3 km)
+       within 3 to 5 km of the highest that meets the required fill rate, where the optimum of the paper's other
+       variables lies; the model, as the paper's, does not hold the spares drifting to their planes by default (8.8 a
+       year at 792.3 km, holding which reduces the saving to 34.8%); analytic model within 0.3% of simulations on average (paper:
+       4.1%); cheaper policies than both published optima (484.2 in-plane, Q = 21 and s = 3; 309.0 with three parking
+       orbits at 723 km, 308.6 simulated), found by genetic searches that end at 309.0 to 330.3 by seed; the paper's
+       bound of 10 on the parking order limits these optima: within bounds widened to the launch capacity, one spare
+       at a time in the planes from parking orbits that receive full launches costs 287.7 (9.9% less than 319.1, 288.1
+       simulated); Fig. 6's peak saving at 0.01 failures a year and single parking orbit at 0.001 reproduced, savings
+       within 6.4 points, and larger at every failure rate within the wider bounds (13.2% to 52.0%)
+       (:doc:`trade_studies/ValidateSparesMultiEchelon`)
 
 Modeling Guidance
 =================
