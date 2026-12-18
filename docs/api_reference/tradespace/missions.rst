@@ -159,7 +159,7 @@ Spares
    :members: price_launch
 
 .. autoclass:: tatc.tradespace.ParkingTransfers
-   :members: cycle
+   :members: drift, delta_v, flight, propellant, cycle
 
 .. autofunction:: tatc.tradespace.get_parking_transfers
 
@@ -168,7 +168,9 @@ Spares
 .. autofunction:: tatc.tradespace.simulate_spares
 
 .. autoclass:: tatc.tradespace.SparesMetrics
-   :members: cost, metrics
+   :members: plane_stock, parking_stock, drifting_stock, plane_fill_rate,
+      parking_fill_rate, total_fill_rate, lead_time, manufacturing, holding,
+      launch, maneuvering, cost, metrics
 
 .. autofunction:: tatc.tradespace.spares_space
 

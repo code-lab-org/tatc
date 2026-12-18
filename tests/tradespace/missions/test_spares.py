@@ -126,6 +126,18 @@ class TestEvaluateSpares(unittest.TestCase):
             evaluate_spares(CHAIN, configure(PARKING, parking_altitude=1200e3), COSTS)
 
     def test_invalid(self):
+        for fields in [
+            {"altitude": -1},
+            {"inclination": 200},
+            {"dry_mass": -1},
+            {"specific_impulse": 0},
+        ]:
+            with self.assertRaises(ValueError, msg=fields):
+                configure(CHAIN, **fields)
+        with self.assertRaises(ValueError):
+            configure(PARKING, parking_altitude=-1)
+        with self.assertRaises(ValueError):
+            configure(COSTS, holding=-1)
         with self.assertRaises(ValueError):
             SparesPolicy(order=0)
         with self.assertRaises(ValueError):
@@ -168,6 +180,27 @@ class TestSimulateSpares(unittest.TestCase):
                 self.assertAlmostEqual(
                     means[name], getattr(expected, name), delta=0.005, msg=name
                 )
+
+    def test_drifting_east(self):
+        # parking orbits above the planes, and retrograde planes, drift east
+        # relative to the planes
+        for chain, policy in [
+            (
+                configure(CHAIN, altitude=800e3),
+                configure(PARKING, parking_altitude=1e6),
+            ),
+            (configure(CHAIN, inclination=130), PARKING),
+        ]:
+            self.assertGreater(get_parking_transfers(chain, policy).drift, 0)
+            expected = evaluate_spares(chain, policy, COSTS)
+            means = simulate_spares(chain, policy, COSTS, runs=20, seed=1).mean()
+            self.assertAlmostEqual(means.lead_time / expected.lead_time, 1, delta=0.03)
+            self.assertAlmostEqual(
+                means.drifting_stock / expected.drifting_stock, 1, delta=0.03
+            )
+            self.assertAlmostEqual(
+                means.plane_fill_rate, expected.plane_fill_rate, delta=0.005
+            )
 
     def test_hold_drifting(self):
         held = simulate_spares(

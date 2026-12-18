@@ -101,6 +101,14 @@ class SupplyChain:  # pylint: disable=too-many-instance-attributes
             raise ValueError("the lead times must not be negative")
         if self.launch_capacity < 1:
             raise ValueError("the launch capacity must be at least 1")
+        if self.altitude < 0:
+            raise ValueError("the altitude must not be negative")
+        if not 0 <= self.inclination <= 180:
+            raise ValueError("the inclination must be from 0 to 180 degrees")
+        if self.dry_mass < 0:
+            raise ValueError("the dry mass must not be negative")
+        if self.specific_impulse <= 0:
+            raise ValueError("the specific impulse must be positive")
 
     @property
     def plane_failures(self) -> float:
@@ -163,6 +171,8 @@ class SparesPolicy:
             raise ValueError("the parking orbits must not be negative")
         if self.parking_orbits and self.parking_altitude is None:
             raise ValueError("parking orbits need an altitude")
+        if self.parking_altitude is not None and self.parking_altitude < 0:
+            raise ValueError("the parking altitude must not be negative")
 
     @property
     def launch_size(self) -> int:
@@ -202,6 +212,8 @@ class SparesCost:
         object.__setattr__(self, "launches", tuple(self.launches))
         if not self.launches:
             raise ValueError("give at least one price of a launch")
+        if min(self.satellite, self.holding, self.maneuvering) < 0:
+            raise ValueError("the costs must not be negative")
 
     def price_launch(self, satellites: int, mass: float) -> float:
         """
