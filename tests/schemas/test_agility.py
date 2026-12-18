@@ -66,3 +66,54 @@ class TestAgility(unittest.TestCase):
             Agility(max_rate=1, settle_time=-1)
         with self.assertRaises(ValueError):
             Agility(max_rate=1).get_slew_time(-1)
+
+
+# the table of slew times of EOS-Bench (Yin et al., 2026), after Liu et al. (2017)
+TABLE = ((10, 11.66), (30, 25), (60, 40), (90, 52), (180, 82))
+
+
+class TestSlewTable(unittest.TestCase):
+    """
+    Tests the slew times of a table.
+    """
+
+    def test_interpolation(self):
+        """
+        Tests that slew times are constant below the first angle, linear
+        between angles, and extended beyond the last at the last slope, and
+        that a slew of no angle takes no time.
+        """
+        agility = Agility(slew_times=TABLE, slew_angle="axes")
+        np.testing.assert_allclose(
+            agility.get_slew_time([0, 5, 10, 45, 90, 120, 270]),
+            [0, 11.66, 11.66, 32.5, 52, 62, 112],
+        )
+        # the piecewise model of the literature: offsets plus angle / rate
+        for angle, offset, rate in ((20, 5, 1.5), (50, 10, 2), (75, 16, 2.5)):
+            self.assertAlmostEqual(
+                agility.get_slew_time(angle), offset + angle / rate, delta=0.01
+            )
+        settled = Agility(slew_times=TABLE, settle_time=2)
+        self.assertAlmostEqual(settled.get_slew_time(45), 34.5)
+
+    def test_validation(self):
+        """
+        Tests that a slew has a rate or a table, not both or neither, and
+        that tables are validated.
+        """
+        with self.assertRaises(ValidationError):
+            Agility()
+        with self.assertRaises(ValidationError):
+            Agility(max_rate=1, slew_times=TABLE)
+        with self.assertRaises(ValidationError):
+            Agility(slew_times=TABLE, max_acceleration=1)
+        with self.assertRaises(ValidationError):
+            Agility(slew_times=((10, 5),))
+        with self.assertRaises(ValidationError):
+            Agility(slew_times=((10, 5), (5, 10)))
+        with self.assertRaises(ValidationError):
+            Agility(slew_times=((10, 15), (20, 10)))
+        with self.assertRaises(ValidationError):
+            Agility(slew_times=((-1, 5), (10, 10)))
+        with self.assertRaises(ValidationError):
+            Agility(max_rate=1, slew_angle="other")

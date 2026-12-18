@@ -1,0 +1,10 @@
+application,region,south,north,west,east,latitude,longitude
+fire,US (Southern California),32.5,35.5,-121.0,-114.0,34.325,-117.925
+fire,Indonesia (Sumatra),-6.0,6.0,95.0,106.0,-1.475,104.075
+fire,Brazil (Amazon Forest),-12.0,0.0,-70.0,-48.0,-9.025,-60.575
+fire,Australia (Simpson Desert),-28.0,-22.0,133.0,140.0,-22.875,134.475
+fire,Russia (Siberia),50.0,70.0,90.0,140.0,60.425,96.525
+fire,Zambia (Kafue),-17.0,-13.5,25.0,27.0,-13.575,25.925
+landslide,California,,,,,34.125,-118.375
+landslide,Oregon,,,,,45.525,-122.725
+landslide,Washington,,,,,47.925,-122.325

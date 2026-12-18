@@ -117,6 +117,64 @@ class SpaceSystem(BaseModel):
             return instrument
         return instrument.bind_attitude(self.attitude)
 
+    def with_swath_width(
+        self,
+        swath_width: float,
+        *,
+        instrument_index: int = 0,
+        instrument: Instrument | None = None,
+        elevation: float = 0.0,
+    ) -> SpaceSystem:
+        """
+        Gets a copy of this space system whose instrument (at an index) has
+        the field of regard that spans a swath on the ground at the mean
+        altitude of its orbit (see `Instrument.with_swath_width`), so that
+        satellites at different altitudes, such as a fleet built from element
+        sets (see `tatc.preprocess.satellites_from_element_sets`), observe
+        swaths of the same width rather than fields of regard of the same
+        angle::
+
+            fleet = [s.with_swath_width(25e3) for s in satellites_from_element_sets("planet.txt")]
+
+        The altitude is that of the orbit's first element set (for an orbit
+        of several, see `GeneralPerturbationsOrbit.get_mean_altitude`) or of
+        a constellation's orbit (that of its members).
+
+        Args:
+            swath_width (float): The width (meters) of the swath on the ground.
+            instrument_index (int): The index of the instrument to size
+                (default 0, the first).
+            instrument (Instrument | None): An instrument to size in place of
+                the one at the index (such as a camera named for the study),
+                or `None` (default) to size the one at the index.
+            elevation (float): The elevation (meters) of the swath above the
+                mean Earth radius (default 0).
+
+        Returns:
+            SpaceSystem: The copy.
+
+        Raises:
+            TypeError: If the instrument is not an `Instrument` (whose field
+                of regard alone sets its swath).
+            ValueError: If there is no instrument at the index, or the swath
+                is not positive or reaches beyond the horizon of the altitude.
+        """
+        instruments = list(self.instruments)
+        if not 0 <= instrument_index < len(instruments):
+            raise ValueError(
+                f"{self.name!r} has no instrument at index {instrument_index} "
+                + f"(it has {len(instruments)})"
+            )
+        base = instrument if instrument is not None else instruments[instrument_index]
+        altitude = self.orbit.get_mean_altitude()  # pylint: disable=no-member
+        try:
+            instruments[instrument_index] = base.with_swath_width(
+                altitude, swath_width, elevation
+            )
+        except ValueError as error:
+            raise ValueError(f"{error} ({self.name!r})") from error
+        return self.model_copy(update={"instruments": instruments})
+
     def _member_fields(self) -> dict[str, Any]:
         """
         Gets copies of the fields that a constellation shares with each of its

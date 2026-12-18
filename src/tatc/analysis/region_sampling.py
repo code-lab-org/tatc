@@ -38,7 +38,7 @@ from ..schemas import (
 from .._core.ellipsoid import (
     get_geodetic_coordinates,
     get_surface_directions,
-    get_surface_normals,
+    get_surface_normal,
     get_surface_positions,
 )
 from ..utils.geometry import hash_geometry, project_polygon_to_elevation, split_polygon
@@ -371,7 +371,7 @@ def _get_region_view(
     )
     angle[inside] = 0
     # satellite elevation angle above the point's (geodetic) horizon
-    up = get_surface_normals(longitude, latitude).T
+    up = get_surface_normal(longitude, latitude)
     sat_elevation = np.degrees(
         np.arcsin(np.clip(-np.sum(los * up, axis=0) / distance, -1, 1))
     )

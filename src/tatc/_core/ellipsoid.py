@@ -1,13 +1,16 @@
 """
 Geometry of the WGS 84 reference ellipsoid: conversions between Earth-fixed
 (rectangular) and geodetic coordinates, intersections of rays with the
-ellipsoid and its limb, and tangent points (the points of minimum geodetic
-altitude) of lines.
+ellipsoid and its limb, tangent points (the points of minimum geodetic
+altitude) of lines, and reflection points (where a signal from a transmitter
+reflects toward a receiver).
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
 from __future__ import annotations
+
+import warnings
 
 import numpy as np
 import numpy.typing as npt
@@ -162,6 +165,163 @@ def compute_tangent_point(
     position = np.asarray(position, dtype=float)
     direction = np.asarray(direction, dtype=float)
     return position + find_tangent_distance(position, direction, iterations) * direction
+
+
+_MAX_REFLECTION_STEP = 500e3
+"""The longest step (meters) of `compute_reflection_point`."""
+
+_GRAZING_COSINE = np.cos(np.radians(89.95))
+"""The cosine of the incidence angle beyond which `compute_reflection_point`
+does not warn of points that have not converged (near grazing incidence, where
+the steps are ill-conditioned)."""
+
+
+def compute_reflection_point(
+    receiver: npt.ArrayLike,
+    transmitter: npt.ArrayLike,
+    elevation: npt.ArrayLike = 0,
+    tolerance: float = 1e-3,
+    max_iterations: int = 20,
+) -> npt.NDArray:
+    """
+    Computes the reflection point (the specular point) of each pair of a
+    receiver and a transmitter:
+    the point of the surface at an elevation above the WGS 84 ellipsoid (such
+    as the sea surface) where a signal from the transmitter reflects toward
+    the receiver, whose directions to the receiver and to the transmitter make
+    equal angles with the surface normal, in the plane of the normal (as for
+    GNSS reflectometry). It is the point of the surface of least total path
+    from the transmitter to the receiver. It is undefined (`NaN`) where the
+    receiver or the transmitter is below the horizon there, as when the
+    Earth blocks the reflection. (For the sun glint seen from a satellite, see
+    `tatc.utils.compute_specular_point`.)
+
+    Starts from the surface point below the receiver, nudged toward the
+    transmitter, and takes Newton steps on the surface, which converge in a
+    few iterations: each step moves the point along and across the plane of
+    incidence by the tangential part of the sum of the unit vectors to the
+    receiver and the transmitter, over the curvature of the total path in
+    each direction (that of the ellipsoid, approximated by a sphere of the
+    point's geocentric radius). Each step is at most 500 km, so that the
+    steps toward a distant transmitter (such as the Sun) near grazing
+    incidence do not overshoot to the far side of the Earth.
+
+    Args:
+        receiver (numpy.typing.ArrayLike): The receivers' positions (meters,
+            Earth-fixed, shape (3, N), or (3,) for one pair).
+        transmitter (numpy.typing.ArrayLike): The transmitters' positions
+            (meters, Earth-fixed, of the receivers' shape).
+        elevation (numpy.typing.ArrayLike): The elevation (meters) of the
+            surface above the WGS 84 ellipsoid, or one of each pair.
+        tolerance (float): The largest step (meters) of a converged point.
+        max_iterations (int): The most Newton steps.
+
+    Returns:
+        numpy.typing.NDArray: the reflection points (meters, Earth-fixed, of
+            the receivers' shape), or `NaN` where the receiver or the
+            transmitter is below the horizon
+
+    Warns:
+        RuntimeWarning: if some points (that the receiver and transmitter see,
+            within 0.05 degrees of incidence of grazing) have not converged
+            within the tolerance in `max_iterations` steps.
+    """
+    shape = np.shape(receiver)
+    if np.shape(transmitter) != shape or not shape or shape[0] != 3:
+        raise ValueError(
+            "the receivers and transmitters are positions of the same shape, "
+            f"(3,) or (3, N), not {shape} and {np.shape(transmitter)}"
+        )
+    receiver = np.asarray(receiver, dtype=float).reshape(3, -1)
+    transmitter = np.asarray(transmitter, dtype=float).reshape(3, -1)
+    elevation = np.broadcast_to(np.asarray(elevation, dtype=float), shape[1:]).reshape(
+        -1
+    )
+    receiver_radius = np.linalg.norm(receiver, axis=0)
+    transmitter_radius = np.linalg.norm(transmitter, axis=0)
+    # the surface point toward the receiver's direction, weighted toward the
+    # transmitter's by the ratio of their radii
+    guess = (
+        receiver / receiver_radius * transmitter_radius
+        + transmitter / transmitter_radius * receiver_radius
+    )
+    longitude, latitude, _ = rectangular_to_geodetic(guess)
+    point = geodetic_to_rectangular(longitude, latitude, elevation)
+    moved = np.full(point.shape[1], np.inf)
+    for _ in range(max_iterations):
+        normal = get_surface_normal(longitude, latitude)
+        to_receiver = receiver - point
+        to_transmitter = transmitter - point
+        receiver_range = np.linalg.norm(to_receiver, axis=0)
+        transmitter_range = np.linalg.norm(to_transmitter, axis=0)
+        to_receiver /= receiver_range
+        to_transmitter /= transmitter_range
+        total = to_receiver + to_transmitter
+        cosine = 0.5 * (
+            np.einsum("ij,ij->j", to_receiver, normal)
+            + np.einsum("ij,ij->j", to_transmitter, normal)
+        )
+        # the tangent directions along (toward the receiver) and across the
+        # plane of incidence (any tangent direction below the receiver)
+        along = to_receiver - normal * np.einsum("ij,ij->j", to_receiver, normal)
+        size = np.linalg.norm(along, axis=0)
+        fallback = np.cross(normal, [0.0, 0.0, 1.0], axis=0)
+        fallback_size = np.linalg.norm(fallback, axis=0)
+        fallback = np.where(
+            fallback_size > 1e-12,
+            fallback / np.where(fallback_size > 1e-12, fallback_size, 1.0),
+            np.array([[1.0], [0.0], [0.0]]),
+        )
+        # near normal incidence (within about 0.2 millidegrees), whose curvature
+        # is the same in every direction, the plane of incidence is ill-defined
+        # (rounding would tilt it out of the tangent plane), so any tangent
+        # direction serves
+        along = np.where(
+            size > 1e-6, along / np.where(size > 1e-6, size, 1.0), fallback
+        )
+        across = np.cross(normal, along, axis=0)
+        inverse = 1 / receiver_range + 1 / transmitter_range
+        curvature = 2 * cosine / np.linalg.norm(point, axis=0)
+        step = along * (
+            np.einsum("ij,ij->j", total, along) / (cosine**2 * inverse + curvature)
+        ) + across * (np.einsum("ij,ij->j", total, across) / (inverse + curvature))
+        length = np.linalg.norm(step, axis=0)
+        step *= np.minimum(1, _MAX_REFLECTION_STEP / np.maximum(length, 1e-300))
+        longitude, latitude, _ = rectangular_to_geodetic(point + step)
+        updated = geodetic_to_rectangular(longitude, latitude, elevation)
+        moved = np.linalg.norm(updated - point, axis=0)
+        point = updated
+        if not np.any(moved > tolerance):
+            break
+    # without points that the receiver or transmitter does not see (where the
+    # steps end on the far side of the Earth)
+    normal = get_surface_normal(*rectangular_to_geodetic(point)[:2])
+    height = np.einsum("ij,ij->j", receiver - point, normal)
+    seen = (height > 0) & (np.einsum("ij,ij->j", transmitter - point, normal) > 0)
+    # (at grazing incidence, the steps are ill-conditioned, and points converge
+    # slowly to within centimeters)
+    steep = height > _GRAZING_COSINE * np.linalg.norm(receiver - point, axis=0)
+    unconverged = np.count_nonzero(seen & steep & (moved > tolerance))
+    if unconverged:
+        warnings.warn(
+            f"{unconverged} reflection points have not converged within "
+            f"{tolerance} m in {max_iterations} iterations",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    return np.where(seen, point, np.nan).reshape(shape)
+
+
+def get_surface_normal(
+    longitude: npt.ArrayLike, latitude: npt.ArrayLike
+) -> npt.NDArray:
+    """
+    Gets the unit normals (shape (3, N)) of the WGS 84 ellipsoid at geodetic
+    longitudes and latitudes (degrees).
+    """
+    lon = np.radians(longitude)
+    lat = np.radians(latitude)
+    return np.array([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
 
 
 def itrs_rotation(t: Time) -> np.ndarray:

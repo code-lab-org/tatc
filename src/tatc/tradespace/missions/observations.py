@@ -22,6 +22,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
@@ -29,10 +30,25 @@ from ...analysis.architecture import (
     ArchitectureEvaluation,
     collect_platform_observations,
 )
-from ...analysis._evaluation import ArchitectureParts, collect_contacts, evaluate_parts
-from ...analysis._frames import get_empty_relay_contacts_frame
-from ...analysis.communications.latency_sampling import DuringContact
-from ...schemas import AllPlatforms, Architecture, GroundStation, Relay, Satellite
+from ...analysis._evaluation import (
+    ArchitectureParts,
+    collect_contacts,
+    collect_pair_crosslinks,
+    evaluate_parts,
+)
+from ...analysis._frames import (
+    get_empty_crosslinks_frame,
+    get_empty_relay_contacts_frame,
+)
+from ...analysis.communications._during_contact import DuringContact
+from ...schemas import (
+    AllPlatforms,
+    Architecture,
+    Crosslinks,
+    GroundStation,
+    Relay,
+    Satellite,
+)
 from ...schemas.communication import DataFlow
 from .cache import SatelliteCache, get_satellite_key
 from .constellations import count_planes
@@ -242,6 +258,99 @@ def _contact(start: datetime, end: datetime, link: _Link) -> pd.DataFrame:
     return collect_contacts(satellite, stations, relays, start, end)
 
 
+class _Pair(BaseModel):
+    """
+    A pair of satellites, whose crosslinks are cached (see `Observations`):
+    keyed by the satellites' contents, without their names, and by the
+    geometry of the crosslinks (without their pairs and times).
+    """
+
+    first: Satellite
+    second: Satellite
+    crosslinks: Crosslinks
+
+
+def _get_pair_key(first: str, second: str, crosslinks: str) -> str:
+    """
+    Gets the key of a pair of satellites (see `_Pair`) from the keys of its
+    satellites (see `get_satellite_key`) and the content of its crosslinks.
+    """
+    return digest(
+        canonical(
+            {
+                "type": "_Pair",
+                "first": first,
+                "second": second,
+                "crosslinks": crosslinks,
+            }
+        )
+    )
+
+
+def _index_pairs(pairs: list[_Pair]) -> tuple[list[Satellite], list[tuple[int, int]]]:
+    """
+    Gets the satellites of pairs, each once by its content (twice for a pair
+    of the same content), with distinct names, and the indices of each pair.
+    """
+    satellites: list[Satellite] = []
+    index: dict[str, int] = {}
+    indices = []
+    for pair in pairs:
+        first, second = get_satellite_key(pair.first), get_satellite_key(pair.second)
+        ends = []
+        for key, satellite in [(first, pair.first), (second, pair.second)]:
+            if key not in index or (key == first == second and ends):
+                satellites.append(
+                    satellite.model_copy(update={"name": f"s{len(satellites)}"})
+                )
+                index.setdefault(key, len(satellites) - 1)
+                ends.append(len(satellites) - 1)
+            else:
+                ends.append(index[key])
+        indices.append((ends[0], ends[1]))
+    return satellites, indices
+
+
+def _crosslink_pairs(
+    start: datetime, end: datetime, pairs: list[_Pair]
+) -> list[pd.DataFrame]:
+    """
+    The crosslinks of pairs of satellites over a period (see
+    `Observations`), computed together for the pairs of the same geometry:
+    each pair's, with whether each is from its second satellite
+    (`reversed`) rather than its satellites' names.
+    """
+    results: list[pd.DataFrame | None] = [None] * len(pairs)
+    groups: dict[str, list[int]] = {}
+    for position, pair in enumerate(pairs):
+        groups.setdefault(pair.crosslinks.model_dump_json(), []).append(position)
+    for positions in groups.values():
+        satellites, indices = _index_pairs([pairs[p] for p in positions])
+        found = collect_pair_crosslinks(
+            satellites, indices, pairs[positions[0]].crosslinks, start, end
+        )
+        names = {
+            frozenset(pair): rows
+            for pair, rows in found.groupby(
+                ["satellite", "crosslink_satellite"], sort=False
+            )
+        }
+        for position, (u, v) in zip(positions, indices):
+            first, second = satellites[u].name, satellites[v].name
+            rows = names.get(frozenset((first, second)), found.iloc[:0])
+            results[position] = (
+                rows.assign(reversed=(rows["satellite"] == second).to_numpy())
+                .drop(columns=["satellite", "crosslink_satellite"])
+                .reset_index(drop=True)
+            )
+    return results
+
+
+def _crosslink(start: datetime, end: datetime, pair: _Pair) -> pd.DataFrame:
+    """The crosslinks of a pair of satellites over a period (see `_crosslink_pairs`)."""
+    return _crosslink_pairs(start, end, [pair])[0]
+
+
 def _as_architecture(built: Architecture | Sequence[Satellite]) -> Architecture:
     """
     Gets the architecture that a study builds: as built, or of the
@@ -295,6 +404,64 @@ class _Cached:
             return get_empty_relay_contacts_frame()
         return contacts.sort_values("start", kind="stable").reset_index(drop=True)
 
+    def crosslink(
+        self,
+        satellites: list[Satellite],
+        pairs: list[tuple[int, int]],
+        crosslinks: Crosslinks,
+        start: datetime,
+        end: datetime,
+    ) -> pd.DataFrame:
+        """
+        Gets the crosslinks of pairs of satellites (indices) over a period,
+        each pair's cached (by the satellites' contents, in either order).
+        """
+        geometry = crosslinks.model_copy(
+            update={
+                "pairs": None,
+                "crosslink_time": timedelta(0),
+                "buffer_time": timedelta(0),
+            }
+        )
+        plain = [
+            _without_communications(s).model_copy(update={"name": ""})
+            for s in satellites
+        ]
+        keys = [get_satellite_key(s) for s in plain]
+        # (each pair in the order of its satellites' keys, keyed by them)
+        ordered = [(u, v) if keys[u] <= keys[v] else (v, u) for u, v in pairs]
+        content = canonical(geometry.model_dump(mode="json"))
+        # pylint: disable-next=protected-access
+        results = self.observations._crosslinks(start, end).get_many(
+            [
+                _Pair.model_construct(
+                    first=plain[u], second=plain[v], crosslinks=geometry
+                )
+                for u, v in ordered
+            ],
+            partial(_crosslink_pairs, start, end),
+            keys=[_get_pair_key(keys[u], keys[v], content) for u, v in ordered],
+        )
+        # each pair's crosslinks named by its satellites, all together
+        named = [
+            (u, v, rows) for (u, v), rows in zip(ordered, results) if len(rows) > 0
+        ]
+        if not named:
+            return get_empty_crosslinks_frame()
+        found = pd.concat([rows for _, _, rows in named], ignore_index=True)
+        counts = [len(rows) for _, _, rows in named]
+        first = np.repeat(
+            np.array([satellites[u].name for u, _, _ in named], dtype=object), counts
+        )
+        second = np.repeat(
+            np.array([satellites[v].name for _, v, _ in named], dtype=object), counts
+        )
+        reverse = found["reversed"].to_numpy(dtype=bool)
+        found["satellite"] = np.where(reverse, second, first)
+        found["crosslink_satellite"] = np.where(reverse, first, second)
+        found = found[list(get_empty_crosslinks_frame().columns)]
+        return found.sort_values("start", kind="stable").reset_index(drop=True)
+
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class Observations(Forgetful):
@@ -307,7 +474,9 @@ class Observations(Forgetful):
     targets (of a seed, see `Targets`), in memory, or on disk in a
     `directory` (shared by the parallel workers of a study, and between
     sessions), with the contacts of satellites with the architecture's
-    ground stations and relays, cached for each pair, and the downlink of
+    ground stations and relays, cached for each pair, the crosslinks of its
+    satellites (see `Architecture.crosslinks`), cached for each pair of
+    satellites, and the downlink of
     each observation (as `tatc.analysis.evaluate_architecture` gives them,
     see `evaluate`). The results on disk are keyed by the fingerprint of the
     analysis, which describes fixed targets by their content and generated
@@ -501,6 +670,27 @@ class Observations(Forgetful):
         context = f"contacts from {start.isoformat()} for {end - start}"
         return f"{self.namespace}: {context}" if self.namespace else context
 
+    def _crosslinks_namespace(self, start: datetime, end: datetime) -> str:
+        """Gets the namespace of the cache of the crosslinks over a period."""
+        context = f"crosslinks from {start.isoformat()} for {end - start}"
+        return f"{self.namespace}: {context}" if self.namespace else context
+
+    def _crosslinks(self, start: datetime, end: datetime) -> SatelliteCache:
+        """
+        Gets the cache of the crosslinks of pairs of satellites (see
+        `_Pair`) over a period, with the context `("crosslinks", start,
+        end)`, from which `prune` finds it.
+        """
+        return self._remember(
+            ("crosslinks", start, end),
+            lambda: SatelliteCache(
+                partial(_crosslink, start, end),
+                directory=self.directory,
+                namespace=self._crosslinks_namespace(start, end),
+                context=("crosslinks", start, end),
+            ),
+        )
+
     def _contacts(self, start: datetime, end: datetime) -> SatelliteCache:
         """
         Gets the cache of the contacts of links (of satellites with ground
@@ -522,7 +712,8 @@ class Observations(Forgetful):
         Removes the results on disk of the analysis with other code (see
         `SatelliteCache.prune`) from the caches of every set of targets (of
         each seed and period) of these observations in the directory, and of
-        the contacts over each period, such as after a study warns of them.
+        the contacts and crosslinks over each period, such as after a study
+        warns of them.
         The results of other observations that share the directory (such as
         of other targets) are kept.
 
@@ -536,13 +727,17 @@ class Observations(Forgetful):
         for namespace, context in contexts(self.directory).items():
             if not isinstance(context, (tuple, list)) or len(context) not in (2, 3):
                 continue  # of other caches
-            if len(context) == 3 and context[0] == "contacts":
-                _, start, end = context
+            if len(context) == 3 and context[0] in ("contacts", "crosslinks"):
+                kind, start, end = context
                 if not isinstance(start, datetime) or not isinstance(end, datetime):
                     continue
-                if namespace != self._contacts_namespace(start, end):
+                spaces = {
+                    "contacts": (self._contacts_namespace, self._contacts),
+                    "crosslinks": (self._crosslinks_namespace, self._crosslinks),
+                }
+                if namespace != spaces[kind][0](start, end):
                     continue  # of other observations
-                cache = self._contacts(start, end)
+                cache = spaces[kind][1](start, end)
             else:
                 seed, start, *rest = context
                 end = rest[0] if rest else None

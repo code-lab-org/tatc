@@ -40,6 +40,18 @@ Radio Occultation Receiver
 .. autopydantic_model:: tatc.schemas.RecordingYield
   :members:
 
+GNSS Reflectometry Receiver
+---------------------------
+
+.. autopydantic_model:: tatc.schemas.ReflectometryReceiver
+  :members:
+
+.. autopydantic_model:: tatc.schemas.ReceiverAntenna
+  :members:
+
+.. autopydantic_model:: tatc.schemas.GainPattern
+  :members:
+
 Performance and Resources
 -------------------------
 

@@ -95,6 +95,8 @@ SIZING_COLUMNS = (
     "power margin",
     "propulsion power",
     "array area",
+    "collision probability",
+    "emission potential",
 )
 """tuple[str, ...]: The columns of the evaluations of designs whose plans
 size their satellites (see `MissionPlan.sizing`): the largest dry mass,
@@ -102,7 +104,11 @@ propellant mass, and launch mass (kg) and velocity budget (m/s) of their
 satellites, the shortest lifetime (years) of their orbits without
 propulsion and smallest margin of their power, and the largest power
 (watts) of their electric thrusters and area (square meters) of their solar
-arrays, if sized (see `tatc.sizing.SizedSpacecraft`)."""
+arrays, if sized, and, with a flux of debris, the probability of a collision
+of any of them over their lives and their emission potential: that
+probability times the fragments of a collision, a mean of theirs weighted
+by their probabilities, as for a constellation (see
+`tatc.sizing.SizedSpacecraft`)."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -141,6 +147,19 @@ def _size_columns(sized: Sequence[SizedSpacecraft]) -> dict[str, float]:
     margins = [s.power_margin for s in sized if not math.isnan(s.power_margin)]
     powers = [s.propulsion_power for s in sized if s.propulsion_power is not None]
     areas = [s.power_system.array_area for s in sized if s.power_system is not None]
+    risks = [s for s in sized if s.collision_probability is not None]
+    probability = potential = math.nan
+    if risks:
+        # the fragments of the satellite that collides, by their probabilities
+        probability = 1 - math.prod(1 - s.collision_probability for s in risks)
+        weight = sum(s.collision_probability for s in risks)
+        potential = (
+            probability
+            * sum(s.collision_probability * s.fragment_count for s in risks)
+            / weight
+            if weight > 0
+            else 0.0
+        )
     return {
         "dry mass": max(s.resources.dry_mass for s in sized),
         "propellant mass": max(s.propellant_mass for s in sized),
@@ -150,6 +169,8 @@ def _size_columns(sized: Sequence[SizedSpacecraft]) -> dict[str, float]:
         "power margin": min(margins) if margins else math.nan,
         "propulsion power": max(powers) if powers else math.nan,
         "array area": max(areas) if areas else math.nan,
+        "collision probability": probability,
+        "emission potential": potential,
     }
 
 
@@ -216,11 +237,15 @@ class MissionPlan:
     `Infeasible`); sized satellites of a type must agree in design life (or
     the schedule give one). The life of each satellite is sized from the
     epoch of its orbit, as the deployment's years have no date: under a
-    solar cycle (`SpacecraftSizing.activity`, see `tatc.utils.SolarCycle`),
-    whose phase changes drag several-fold, give the satellites the epoch of
+    solar cycle or a history of activity (`SpacecraftSizing.activity`, see
+    `tatc.utils.SolarCycle` and `tatc.utils.SolarActivityHistory`), whose
+    phase changes drag several-fold, give the satellites the epoch of
     their launch to size their lives from it (replacements are sized as the
     satellites they replace). The evaluations of sized designs record the columns of
-    their sizing (see `SIZING_COLUMNS`)::
+    their sizing (see `SIZING_COLUMNS`), including, if the sizing gives a
+    flux of debris (`SpacecraftSizing.debris_flux`), their probability of
+    collision and emission potential, criteria of their risk to the orbital
+    environment::
 
         SIZING = SpacecraftSizing(payload_mass_fraction=0.3, drag_area=1.5, specific_impulse=220)
         PLAN = MissionPlan(SCHEDULE, COST_MODEL, sizing=SIZING)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import geopandas as gpd
 import numpy as np
+import numpy.typing as npt
 import shapely
 from shapely.geometry import MultiPolygon, Polygon
 
@@ -54,6 +55,97 @@ def generate_cells_uniform_spacing(
     return generate_cells_uniform_angular_spacing(
         theta_longitude, theta_latitude, elevation, mask, strips
     )
+
+
+def _get_equal_area_bands(
+    distance: float, standard_parallel: float | None
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the latitude edges (degrees, from the south pole) of the bands (or
+    rows) of the cells of `generate_cells_equal_area` and the number of
+    cells of each, after checking the arguments.
+    """
+    if not distance > 0:
+        raise ValueError(f"Distance must be positive, got {distance}.")
+    # (the rows multiply as the secant of the standard parallel, and the columns
+    # fall to one cell around the Earth, toward the poles)
+    if standard_parallel is not None and not -85 <= standard_parallel <= 85:
+        raise ValueError(
+            "Standard parallel must be between -85 and 85 degrees, "
+            + f"got {standard_parallel}."
+        )
+    if standard_parallel is None:
+        # bands of latitude about `distance` high
+        bands = max(1, int(np.round(np.pi * EARTH_MEAN_RADIUS / distance)))
+        edges = np.linspace(-90, 90, bands + 1)
+        # the number of cells of each band whose area is nearest distance squared
+        areas = 2 * np.pi * EARTH_MEAN_RADIUS**2 * np.diff(np.sin(np.radians(edges)))
+        return edges, np.maximum(1, np.round(areas / distance**2)).astype(int)
+    # rows of equal height in the projection (whose height is that of the sphere
+    # divided by the cosine of the standard parallel), the whole even number
+    # nearest `distance` high, and columns about `distance` wide at the standard
+    # parallel, so that every cell has the same area
+    scale = np.cos(np.radians(standard_parallel))
+    rows = max(2, 2 * int(np.round(EARTH_MEAN_RADIUS / (distance * scale))))
+    edges = np.degrees(np.arcsin(np.linspace(-1, 1, rows + 1)))
+    columns = max(1, int(np.round(2 * np.pi * EARTH_MEAN_RADIUS * scale / distance)))
+    return edges, np.full(rows, columns)
+
+
+def index_cells_equal_area(
+    latitude: npt.ArrayLike,
+    longitude: npt.ArrayLike,
+    distance: float,
+    standard_parallel: float | None = None,
+) -> npt.NDArray[np.int_]:
+    """
+    Gets the cells of `generate_cells_equal_area` (without a mask) that
+    contain points: their positions (row numbers) in its data frame, ordered
+    by band (or row) from the south and then by longitude from -180 degrees,
+    so that points can be binned into the cells without intersecting their
+    polygons::
+
+        cells = generate_cells_equal_area(25e3)
+        counts = np.bincount(
+            index_cells_equal_area(latitude, longitude, 25e3), minlength=len(cells)
+        )
+
+    A point on an edge is in the cell to its north or east (the poles in
+    the cells beside them).
+
+    Args:
+        latitude (numpy.typing.ArrayLike): The latitudes (degrees) of the points.
+        longitude (numpy.typing.ArrayLike): The longitudes (degrees) of the
+            points.
+        distance (float): The typical length (meters) of the sides of cells
+            (see `generate_cells_equal_area`).
+        standard_parallel (float | None): The standard parallel (degrees) of a
+            cylindrical equal-area grid, or None for bands of latitude (see
+            `generate_cells_equal_area`).
+
+    Returns:
+        numpy.typing.NDArray: The positions of the cells, with the shape of the
+            points.
+
+    Raises:
+        ValueError: if `distance` is not positive, `standard_parallel` is
+            beyond 85 degrees north or south, or a latitude is beyond 90
+            degrees north or south or a coordinate is not finite.
+    """
+    edges, counts = _get_equal_area_bands(distance, standard_parallel)
+    latitude = np.asarray(latitude, dtype=float)
+    longitude = np.asarray(longitude, dtype=float)
+    if not (np.all(np.abs(latitude) <= 90) and np.all(np.isfinite(longitude))):
+        raise ValueError(
+            "Latitudes must be within 90 degrees north or south, and longitudes "
+            "finite."
+        )
+    offsets = np.concatenate([[0], np.cumsum(counts)])
+    band = np.clip(
+        np.searchsorted(edges, latitude, side="right") - 1, 0, len(counts) - 1
+    )
+    column = np.floor(np.mod(longitude + 180, 360) / 360 * counts[band]).astype(int)
+    return offsets[band] + np.minimum(column, counts[band] - 1)
 
 
 def generate_cells_equal_area(
@@ -122,15 +214,7 @@ def generate_cells_equal_area(
         ValueError: if `distance` is not positive, `standard_parallel` is
             beyond 85 degrees north or south, or the mask is not valid.
     """
-    if not distance > 0:
-        raise ValueError(f"Distance must be positive, got {distance}.")
-    # (the rows multiply as the secant of the standard parallel, and the columns
-    # fall to one cell around the Earth, toward the poles)
-    if standard_parallel is not None and not -85 <= standard_parallel <= 85:
-        raise ValueError(
-            "Standard parallel must be between -85 and 85 degrees, "
-            + f"got {standard_parallel}."
-        )
+    edges, counts = _get_equal_area_bands(distance, standard_parallel)
     if (
         isinstance(mask, (Polygon, MultiPolygon))
         and mask.is_valid
@@ -140,25 +224,6 @@ def generate_cells_equal_area(
         # of the longitudes of cells
         mask = split_polygon(mask)
     min_longitude, min_latitude, max_longitude, max_latitude = get_planar_bounds(mask)
-    if standard_parallel is None:
-        # bands of latitude about `distance` high
-        bands = max(1, int(np.round(np.pi * EARTH_MEAN_RADIUS / distance)))
-        edges = np.linspace(-90, 90, bands + 1)
-        # the number of cells of each band whose area is nearest distance squared
-        areas = 2 * np.pi * EARTH_MEAN_RADIUS**2 * np.diff(np.sin(np.radians(edges)))
-        counts = np.maximum(1, np.round(areas / distance**2)).astype(int)
-    else:
-        # rows of equal height in the projection (whose height is that of the sphere
-        # divided by the cosine of the standard parallel), the whole even number
-        # nearest `distance` high, and columns about `distance` wide at the standard
-        # parallel, so that every cell has the same area
-        scale = np.cos(np.radians(standard_parallel))
-        rows = max(2, 2 * int(np.round(EARTH_MEAN_RADIUS / (distance * scale))))
-        edges = np.degrees(np.arcsin(np.linspace(-1, 1, rows + 1)))
-        columns = max(
-            1, int(np.round(2 * np.pi * EARTH_MEAN_RADIUS * scale / distance))
-        )
-        counts = np.full(rows, columns)
     west, south, east, north = [], [], [], []
     for band, count in enumerate(counts):
         if edges[band + 1] <= min_latitude or edges[band] >= max_latitude:

@@ -135,6 +135,23 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "cygnss": (
+        "nominal",
+        {
+            "plane": (
+                "nominal",
+                None,
+                [
+                    "altitude_error_p95",
+                    "inclination_error_p95",
+                    "test_sets",
+                    "test_span_days",
+                    "no comparison with reference data",
+                ],
+            ),
+        },
+        [],
+    ),
     "dmsp": (
         "nominal",
         {
