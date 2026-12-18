@@ -66,6 +66,14 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
     the period (`answer_at_end`, by default with captures); an observed
     target without captures in the period counts as one not observed.
 
+    Observations may succeed only by chance (`probability_column`, such as
+    that their places are clear of clouds, from
+    `tatc.analysis.sample_climatology` in the study's analysis of
+    observations), each independently of the others, so that the waits are
+    for the first successful observation (see
+    `tatc.analysis.compute_response_statistics`). Captures are selected
+    without regard to the chances, as by a schedule without forecasts.
+
     The metrics are the share of onsets answered (`responded`, from 0 to 1,
     the mean of the targets'), the mean, quantiles, and longest waits
     (`response`, `response p50`, ..., and `max_response`, hours), each a
@@ -97,6 +105,9 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
         delivered (bool): `True` for the waits for the delivery of data (of
             observations with `downlinked` times, as those of an
             architecture with ground stations or relays).
+        probability_column (str | None): The column of the chance (from 0 to
+            1) that each observation succeeds, or `None` (default) for
+            observations that all succeed.
         answer_at_end (bool | None): `True` to answer onsets after a
             target's last observation at the end of the period, as
             `select_captures` counts them, `False` to leave them unanswered,
@@ -123,6 +134,7 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
     quantiles: Sequence[float] = (0.5, 0.9)
     deadline: timedelta | None = None
     delivered: bool = False
+    probability_column: str | None = None
     answer_at_end: bool | None = None
     statistic: Literal["mean", "median", "max"] = "mean"
     prefix: str = ""
@@ -165,16 +177,15 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
         columns = ["responded", "response", *self._quantile_names(), "max_response"]
         return columns + ([] if self.deadline is None else ["within_deadline"])
 
-    @staticmethod
-    def _unobserved() -> gpd.GeoDataFrame:
+    def _unobserved(self) -> gpd.GeoDataFrame:
         """Observations of no targets."""
-        return gpd.GeoDataFrame(
-            {
-                "target_hash": pd.Series(dtype=str),
-                "epoch": pd.Series(dtype="datetime64[ns, UTC]"),
-            },
-            geometry=gpd.GeoSeries([], crs="EPSG:4326"),
-        )
+        columns = {
+            "target_hash": pd.Series(dtype=str),
+            "epoch": pd.Series(dtype="datetime64[ns, UTC]"),
+        }
+        if self.probability_column is not None:
+            columns[self.probability_column] = pd.Series(dtype=float)
+        return gpd.GeoDataFrame(columns, geometry=gpd.GeoSeries([], crs="EPSG:4326"))
 
     def _statistics(
         self, observations: pd.DataFrame, targets: gpd.GeoSeries | None = None
@@ -189,6 +200,7 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
             delivered=self.delivered,
             onset_density=self.onset_density,
             answer_at_end=self.answer_at_end,
+            probability_column=self.probability_column,
             targets=targets,
         )
         return _in_hours(statistics, self._columns())
@@ -207,7 +219,8 @@ class ResponseMetrics:  # pylint: disable=too-many-instance-attributes
         Args:
             observations (pandas.DataFrame): The observations, with the
                 `target_hash` and time of each (and their `downlinked`
-                times, if `delivered`).
+                times, if `delivered`, and their chances of success, with a
+                `probability_column`).
 
         Returns:
             dict[str, float]: the metrics

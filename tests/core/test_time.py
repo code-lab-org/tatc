@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
-from tatc._core.time import as_aware, check_times, to_time
+from tatc._core.time import as_aware, check_times, get_local_solar_hours, to_time
 from tatc.schemas import SunSynchronousOrbit
 from tatc.schemas.architecture import ActiveWindow
 from tatc.utils import compute_subsolar_latitude
@@ -58,6 +58,23 @@ class TestTime(unittest.TestCase):
         ):
             with self.subTest(times=times):
                 check_times(times)
+
+    def test_local_solar_hours(self):
+        """
+        Tests local solar times of series, of naive times broadcast against
+        longitudes, and of missing times.
+        """
+        times = pd.Series(
+            pd.to_datetime(["2025-01-01 06:30", "2025-01-01 23:00", None], utc=True)
+        )
+        np.testing.assert_allclose(
+            get_local_solar_hours(times, [-97.5, 45.0, 0.0]), [0.0, 2.0, np.nan]
+        )
+        eastern = pd.Series(pd.to_datetime(["2025-01-01 01:30"]).tz_localize("-05:00"))
+        np.testing.assert_allclose(get_local_solar_hours(eastern, 15.0), [7.5])
+        naive = np.array(["2025-01-01T00:00", "2025-01-01T12:00:36"], "datetime64[s]")
+        hours = get_local_solar_hours(naive[:, None], np.array([[0.0, -15.0]]))
+        np.testing.assert_allclose(hours, [[0.0, 23.0], [12.01, 11.01]])
 
     def test_to_time_rejects_naive(self):
         """Every conversion to Skyfield rejects naive datetimes."""

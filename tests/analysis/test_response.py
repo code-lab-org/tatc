@@ -395,6 +395,201 @@ def _mean_wait_to_end(hours, rates=None):
     return np.sum(weights * waits) / weights.sum() / 3600
 
 
+def _probable_brute_force(looks, chances, delivered, rates=None, at_end=False):
+    """
+    The waits (hours) of onsets every second of the period (as `_brute_force`)
+    for each combination of the looks that succeed, and the weight of each
+    (the chance of the combination times the density of the onset), with the
+    waits of onsets not answered `NaN` (or, `at_end`, until the end).
+    """
+    onsets = np.arange(0, (END - START).total_seconds()) + 0.5
+    density = np.ones(len(onsets))
+    if rates is not None:
+        hours = np.array(list(rates))
+        values = np.array(list(rates.values()))
+        index = np.searchsorted(hours * 3600, onsets, side="right") - 1
+        density = np.where(index >= 0, values[np.maximum(index, 0)], 0.0)
+    all_waits, all_weights = [], []
+    for succeeded in itertools.product((False, True), repeat=len(looks)):
+        chance = np.prod([c if s else 1 - c for c, s in zip(chances, succeeded)])
+        if chance == 0:
+            continue
+        kept = [look for look, s in zip(looks, succeeded) if s]
+        waits = _brute_force(kept, delivered) if kept else np.full(len(onsets), np.nan)
+        if at_end:
+            waits = np.where(np.isnan(waits), (onsets[-1] + 0.5 - onsets) / 3600, waits)
+        all_waits.append(waits)
+        all_weights.append(chance * density)
+    waits, weights = np.concatenate(all_waits), np.concatenate(all_weights)
+    return waits, weights / weights.sum()
+
+
+def _weighted_quantile(values, weights, q):
+    order = np.argsort(values)
+    cumulative = np.cumsum(weights[order])
+    return values[order][np.searchsorted(cumulative, q * cumulative[-1])]
+
+
+class TestProbableResponses(unittest.TestCase):
+    """
+    Tests the statistics of responses of observations that succeed by chance.
+    """
+
+    LOOKS = [(1.0, 3.0), (1.5, 2.0), (4.0, 7.0), (6.0, 6.5), (9.0, None)]
+    CHANCES = [0.5, 0.25, 0.8, 0.4, 0.6]
+
+    def _statistics(self, delivered, chances=None, **keywords):
+        observations = _observations({PLACE: self.LOOKS})
+        observations["clear"] = self.CHANCES if chances is None else chances
+        return compute_response_statistics(
+            observations,
+            START,
+            END,
+            quantiles=(0.25, 0.5, 0.9),
+            deadline=timedelta(hours=1),
+            delivered=delivered,
+            probability_column="clear",
+            **keywords,
+        ).iloc[0]
+
+    def _check(self, delivered, rates=None, at_end=False):
+        waits, weights = _probable_brute_force(
+            self.LOOKS, self.CHANCES, delivered, rates, at_end
+        )
+        statistics = self._statistics(
+            delivered,
+            onset_density=None if rates is None else _density(rates),
+            answer_at_end=at_end,
+        )
+        answered = ~np.isnan(waits)
+        hours = timedelta(hours=1)
+        responded = weights[answered].sum()
+        self.assertAlmostEqual(statistics.responded, responded, places=5)
+        self.assertAlmostEqual(
+            statistics.response / hours,
+            np.sum(weights[answered] * waits[answered]) / responded,
+            places=3,
+        )
+        for q in (0.25, 0.5, 0.9):
+            self.assertAlmostEqual(
+                statistics[f"response p{round(100 * q)}"] / hours,
+                _weighted_quantile(waits[answered], weights[answered], q),
+                delta=1e-3,
+            )
+        self.assertAlmostEqual(
+            statistics.max_response / hours,
+            np.max(waits[answered & (weights > 0)]),
+            delta=1e-3,
+        )
+        self.assertAlmostEqual(
+            statistics.within_deadline,
+            np.sum(weights[answered & (np.nan_to_num(waits, nan=np.inf) <= 1)]),
+            places=4,
+        )
+
+    def test_first_looks(self):
+        """
+        Tests the waits for the first successful look against brute force.
+        """
+        self._check(delivered=False)
+
+    def test_deliveries(self):
+        """
+        Tests the waits for the earliest delivery of a successful look, whose
+        deliveries are out of order, against brute force.
+        """
+        self._check(delivered=True)
+
+    def test_density_and_end(self):
+        """
+        Tests the waits with a density of onsets and onsets answered at the
+        end of the period against brute force.
+        """
+        for delivered in (False, True):
+            self._check(delivered, TestOnsetDensity.RATES, at_end=True)
+
+    def test_certain(self):
+        """
+        Tests that observations certain to succeed respond as without
+        chances, and those certain to fail as no observations.
+        """
+        expected = compute_response_statistics(
+            _observations({PLACE: self.LOOKS}),
+            START,
+            END,
+            quantiles=(0.25, 0.5, 0.9),
+            deadline=timedelta(hours=1),
+        ).iloc[0]
+        actual = self._statistics(False, chances=[1.0] * len(self.LOOKS))
+        for column in ("responded", "within_deadline"):
+            self.assertAlmostEqual(actual[column], expected[column])
+        for column in ("response", "response p50", "max_response"):
+            self.assertAlmostEqual(
+                actual[column] / timedelta(seconds=1),
+                expected[column] / timedelta(seconds=1),
+                places=3,
+            )
+        never = self._statistics(False, chances=[0.0] * len(self.LOOKS))
+        self.assertEqual(never.responded, 0)
+        self.assertTrue(pd.isna(never.response))
+
+    def test_regular_looks(self):
+        """
+        Tests that looks every hour that each succeed with a chance `q`
+        answer an onset within `n` hours with the chance `1 - (1 - q)^n`.
+        """
+        end = START + timedelta(days=20)
+        # looks after the end answer the onsets before it
+        times = pd.date_range(
+            START, end + timedelta(days=5), freq="1h", inclusive="right"
+        )
+        observations = gpd.GeoDataFrame(
+            {"target_hash": hash_geometry(PLACE), "epoch": times, "clear": 0.3},
+            geometry=[PLACE] * len(times),
+            crs="EPSG:4326",
+        )
+        statistics = compute_response_statistics(
+            observations,
+            START,
+            end,
+            deadline=timedelta(hours=5),
+            probability_column="clear",
+        ).iloc[0]
+        # an onset waits a uniform part of an hour plus a whole hour per failure
+        self.assertAlmostEqual(statistics.within_deadline, 1 - 0.7**5, places=6)
+        self.assertAlmostEqual(
+            statistics.response / timedelta(hours=1), 0.5 + 0.7 / 0.3, places=6
+        )
+
+    def test_invalid(self):
+        """
+        Tests that chances outside 0 to 1 (or missing) are rejected.
+        """
+        for chances in ([0.5, 1.5, 0.5, 0.5, 0.5], [0.5, np.nan, 0.5, 0.5, 0.5]):
+            with self.assertRaises(ValueError):
+                self._statistics(False, chances=chances)
+
+    def test_without_times(self):
+        """
+        Tests that the chances of observations without times, which answer
+        no onsets, are not checked.
+        """
+        observations = _observations({PLACE: self.LOOKS})
+        observations["clear"] = self.CHANCES
+        untimed = pd.concat(
+            [observations, observations.iloc[:1].assign(epoch=pd.NaT, clear=np.nan)],
+            ignore_index=True,
+        )
+        expected, statistics = (
+            compute_response_statistics(
+                frame, START, END, probability_column="clear"
+            ).iloc[0]
+            for frame in (observations, untimed)
+        )
+        self.assertAlmostEqual(statistics.responded, expected.responded)
+        self.assertEqual(statistics.response, expected.response)
+
+
 class TestSelectCaptures(unittest.TestCase):
     """
     Tests the selection of captures within a budget.
