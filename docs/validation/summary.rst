@@ -587,6 +587,21 @@ Trade Studies
        planes, 8.0 with shorter link times (~10), 25.0 within planes only, fronts ending at 67 min (~50); Table 4's
        points within 2 min of latency, the star at 6.7 vs. 5 M EUR and the triangle's network not found
        (:doc:`trade_studies/ValidateLatencyCrosslinks`)
+   * - Orbits and viewing geometry against Orekit, and an audit of a scheduling benchmark (`schedule_tasks` with
+       given opportunities, `Agility.slew_times`, `order`, `max_images_per_orbit`, `compute_tasking_metrics`)
+     - Yin et al. (2026), EOS-Bench: 20 agile satellites imaging 500 targets over 12 hours, with access windows
+       computed by Orekit and the schedules of 8 solvers
+     - Cross-check: with one two-body phase a satellite, at one epoch (27 April 2026 17:29:55 UTC, to 0.1 s for 12
+       of 14 satellites), the windows' edges are at Orekit's 5° horizon (within 0.05°), and their attitude angles
+       are TAT-C's inertial angles of the same views (correlation −0.98 to −1.0). Audit: the instance's orbits are
+       not at their stated epoch (its format falls back to the time of generation; 3% of windows above the horizon
+       from it), its envelope bounds inertial angles (median 60° off nadir), every published schedule slews faster
+       than the paper's transition times (its angles are never read, so slews take a constant 11.66 s, which
+       likely makes the paper's agility analysis compare identical problems), and the exact MIP's candidates reach
+       21% of the windows. The instance is not a reference for scheduling quality: on the same windows and rules,
+       TAT-C's greedy insertion compares like for like with the published solvers (TP 2838 within the
+       benchmark's count of images by orbit, vs. SA's 2833)
+       (:doc:`trade_studies/ValidateGeometryEOSBench`)
 
 Modeling Guidance
 =================
@@ -776,6 +791,14 @@ numerical error in TAT-C:
   (13.4 against 20.7 minutes for Kling et al.'s three polar and southern
   stations), and the advantage of inter-satellite links by 6 minutes. State
   the rule, and use the same one with and without crosslinks.
+* **Scheduling benchmarks.** Check a benchmark's access windows against its
+  stated orbits and attitude envelope, and its published schedules against
+  its stated rules, before comparing schedulers on them; then compare them on
+  the same windows and rules (`schedule_tasks(opportunities=...)` with the
+  benchmark's angles, durations, slew times, and per-orbit limits). The
+  published EOS-Bench instance follows neither its stated epoch nor its
+  stated envelope, and its published schedules do not follow its transition
+  times, so it cross-checks geometry but not the quality of schedules.
 
 Not Modeled
 ===========
@@ -868,4 +891,11 @@ or added before the results above, including:
   than at a beta angle of 0;
 * crosslinks between satellites, the routing of data through them to the
   earliest downlink, and the time to process data onboard before it is sent,
-  which `ValidateLatencyCrosslinks` needed.
+  which `ValidateLatencyCrosslinks` needed;
+* tables of slew times by angle, slew angles summed by axes, task orders by
+  profit and flexibility, durations by task, limits of images per orbit,
+  given opportunities with their attitude angles, and schedule metrics in
+  `schedule_tasks`, which `ValidateGeometryEOSBench` needed to compare it
+  with published schedulers on the same windows and rules, and an image's
+  move to the next orbit when its earliest orbit holds as many images as a
+  limit.

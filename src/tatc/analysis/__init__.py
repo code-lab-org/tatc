@@ -111,7 +111,12 @@ from .response import (
     estimate_onset_density,
     select_captures,
 )
-from .tasking import TaskingPlan, collect_imaging_opportunities, schedule_tasks
+from .tasking import (
+    TaskingPlan,
+    collect_imaging_opportunities,
+    compute_tasking_metrics,
+    schedule_tasks,
+)
 from .sufficiency import (
     compare_sampled_means,
     compute_local_time_coverage,
@@ -202,6 +207,7 @@ __all__ = [
     "select_captures",
     "collect_imaging_opportunities",
     "schedule_tasks",
+    "compute_tasking_metrics",
     "TaskingPlan",
     "compute_sample_sizes",
     "compute_surface_track",
