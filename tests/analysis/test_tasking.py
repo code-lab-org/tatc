@@ -1009,6 +1009,15 @@ class TestTaskingMetrics(unittest.TestCase):
             compute_tasking_metrics(images, requests, START, END, satellites=["a"])
         with self.assertRaisesRegex(ValueError, "give the satellites"):
             compute_tasking_metrics(images, requests, START, END)
+        # times without time zones (or as text) are UTC
+        for starts in (
+            images["start"].dt.tz_localize(None),
+            images["start"].dt.tz_localize(None).astype(str),
+        ):
+            naive = compute_tasking_metrics(
+                images.assign(start=starts), requests, START, END, satellites="ab"
+            )
+            pd.testing.assert_series_equal(naive, metrics)
 
     def test_schedule(self):
         """
@@ -1026,5 +1035,19 @@ class TestTaskingMetrics(unittest.TestCase):
         )
         self.assertEqual(
             compute_tasking_metrics(both, requests, START, END)["balance"], 0
+        )
+        # a satellite with only sounders, which images no targets, does not
+        sounder = LimbSounder(
+            name="limb",
+            scan_azimuth=0,
+            scan_elevations=[10e3, 50e3],
+            scan_duration=timedelta(seconds=20),
+        )
+        limb = SATELLITE.model_copy(update={"name": "limb", "instruments": [sounder]})
+        with_limb = TaskingPlan(
+            plan.observations, plan.unscheduled, plan.attitudes, [SATELLITE, limb]
+        )
+        self.assertEqual(
+            compute_tasking_metrics(with_limb, requests, START, END)["balance"], 1
         )
         self.assertEqual(metrics["profit"], len(plan.observations))

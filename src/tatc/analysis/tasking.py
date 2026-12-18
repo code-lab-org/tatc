@@ -935,7 +935,8 @@ def compute_tasking_metrics(
     Args:
         plan (TaskingPlan | geopandas.GeoDataFrame): The schedule, or its
             images (with the `request`, `satellite`, and `start` of each,
-            such as of a schedule from another tool).
+            such as of a schedule from another tool; times without time
+            zones are UTC).
         requests (geopandas.GeoDataFrame): The requests it schedules,
             optionally with their `profit`.
         start (datetime.datetime): The start of the period.
@@ -981,7 +982,8 @@ def compute_tasking_metrics(
     profits = pd.Series(_get_values(requests, "profit"), index=requests.index)
     counts = images.groupby("satellite").size().reindex(satellites, fill_value=0)
     horizon = (pd.Timestamp(end) - pd.Timestamp(start)).total_seconds()
-    delays = (images["start"] - pd.Timestamp(start)).dt.total_seconds() / horizon
+    starts = pd.to_datetime(images["start"], utc=True)
+    delays = (starts - pd.Timestamp(start)).dt.total_seconds() / horizon
     missed = len(requests) - len(images)
     return pd.Series(
         {
