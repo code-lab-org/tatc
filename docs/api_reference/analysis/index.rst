@@ -9,6 +9,7 @@ Analysis functions simulate mission operation to compute key performance metrics
 
   architecture
   coverage
+  constellation_patterns
   sufficiency
   field_sampling
   track
@@ -22,5 +23,6 @@ Analysis functions simulate mission operation to compute key performance metrics
   broadband
   dop
   ro_coverage
+  reflectometry_coverage
   limb_coverage
   space_coverage

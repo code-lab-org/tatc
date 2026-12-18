@@ -1159,6 +1159,38 @@ class TestCoverageAnalysis(IssConstellationTestCase):
             places=6,
         )
 
+    def test_grid_observations_points_on_cell_boundaries(self):
+        """
+        Test that points on the edges and corners between cells, and on the
+        antimeridian, are each gridded in one cell (the first that contains
+        them), rather than in none.
+        """
+        cells = gpd.GeoDataFrame(
+            [
+                self._make_cell(0, -1, -1, 0, 0),
+                self._make_cell(1, 0, -1, 1, 0),
+                self._make_cell(2, -1, 0, 0, 1),
+                self._make_cell(3, 0, 0, 1, 1),
+                self._make_cell(4, 179, 0, 180, 1),
+            ],
+            crs="EPSG:4326",
+        )
+        reduced = gpd.GeoDataFrame(
+            [
+                # a corner of four cells, an edge of two, an outer edge,
+                # the antimeridian (of a cell ending at 180), and a point
+                # outside every cell
+                self._make_reduced_observation(0, 0, 0, 5, 10, 1),
+                self._make_reduced_observation(1, 0.5, 0, 5, 10, 2),
+                self._make_reduced_observation(2, 1, 0.5, 5, 10, 4),
+                self._make_reduced_observation(3, -180, 0.5, 5, 10, 8),
+                self._make_reduced_observation(4, 50, 50, 5, 10, 16),
+            ],
+            crs="EPSG:4326",
+        )
+        result = grid_observations(reduced, cells)
+        self.assertEqual(list(result.samples), [1, 2, 0, 4, 8])
+
     def test_grid_observations_cell_without_points(self):
         """
         Test that a cell with no observed points inside it is gridded with no

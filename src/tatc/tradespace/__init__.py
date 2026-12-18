@@ -31,6 +31,14 @@ from typing import Any
 from .._core.moved import MOVED as _MOVED
 from .._core.moved import get_moved_module as _get_moved_module
 from .attribution import Attribution, attribute_variance
+from .benefits import (
+    Application,
+    PowerLawTransfer,
+    UsefulRange,
+    compare_cost_effectiveness,
+    efficient_frontier,
+    evaluate_portfolios,
+)
 from .missions.cache import SatelliteCache
 from .missions.cashflows import (
     CashFlows,
@@ -107,6 +115,7 @@ from .nodes import (
     Uncertain,
 )
 from .missions.observations import ObservationStudy, Observations, Targets
+from .missions.responses import ResponseMetrics
 from .optimization import Search, optimize_optuna, optimize_pymoo
 from .operators import make_pymoo_operators
 from .processes import (
@@ -139,6 +148,17 @@ from .scenarios import robustness
 from .screening import Screening, screen
 from .sensitivity import main_effects, sensitivity
 from .space import Design, DesignSpace
+from .missions.spares import (
+    ParkingTransfers,
+    SparesCost,
+    SparesMetrics,
+    SparesPolicy,
+    SupplyChain,
+    evaluate_spares,
+    get_parking_transfers,
+    simulate_spares,
+    spares_space,
+)
 from .missions.stations import StationSelection, select_ground_stations
 from .statistics import (
     Maximum,
@@ -177,6 +197,7 @@ __all__ = [
     "planes_space",
     "policy_space",
     "soc_space",
+    "spares_space",
     "sso_planes_space",
     "value_of",
     "walker_space",
@@ -206,6 +227,7 @@ __all__ = [
     "Periods",
     "PiecewiseLifetime",
     "PoissonProcess",
+    "ResponseMetrics",
     "RestorationPolicy",
     "ResultStore",
     "Revenue",
@@ -228,10 +250,19 @@ __all__ = [
     "price_ground_services",
     "StationSelection",
     "select_ground_stations",
+    "ParkingTransfers",
+    "SparesCost",
+    "SparesMetrics",
+    "SparesPolicy",
+    "SupplyChain",
+    "evaluate_spares",
+    "get_parking_transfers",
+    "simulate_spares",
     "escalate",
     "threshold_stages",
     # criteria and summaries
     "Across",
+    "Application",
     "Criteria",
     "ExponentialUtility",
     "Game",
@@ -242,13 +273,18 @@ __all__ = [
     "Minimum",
     "Payoffs",
     "PiecewiseUtility",
+    "PowerLawTransfer",
     "Probability",
     "Quantile",
     "Requirement",
     "StandardDeviation",
     "Statistic",
+    "UsefulRange",
     "Utility",
+    "compare_cost_effectiveness",
     "deviation_loss",
+    "efficient_frontier",
+    "evaluate_portfolios",
     "exceedance",
     "hypervolume",
     "hypervolume_progress",

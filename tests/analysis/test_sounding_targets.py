@@ -22,6 +22,7 @@ from tatc.analysis import (
     collect_sounding_observations,
 )
 from tatc.schemas import (
+    ReflectometryReceiver,
     CircularOrbit,
     Instrument,
     LimbSounder,
@@ -141,6 +142,15 @@ class TestLimbSoundingObservations(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not a sounder"):
             collect_sounding_observations(
                 point, self.satellite, START, self.end, radius=1e6, instrument_index=0
+            )
+        reflectometry = Satellite(
+            name="R",
+            orbit=self.satellite.orbit,
+            instruments=[ReflectometryReceiver(name="DDMI")],
+        )
+        with self.assertRaisesRegex(ValueError, "collect_reflections"):
+            collect_sounding_observations(
+                point, reflectometry, START, self.end, radius=1e6, instrument_index=0
             )
         with self.assertRaisesRegex(ValueError, "positive"):
             collect_sounding_observations(

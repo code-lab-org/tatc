@@ -38,6 +38,13 @@ Rotated Lattice
 Cells
 =====
 
+Equal Area
+----------
+
+.. autofunction:: tatc.generation.generate_cells_equal_area
+
+.. autofunction:: tatc.generation.index_cells_equal_area
+
 Equally Spaced
 --------------
 

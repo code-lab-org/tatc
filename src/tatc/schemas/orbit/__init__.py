@@ -9,6 +9,7 @@ from .geosynchronous import GeosynchronousOrbit
 from .gp import GeneralPerturbationsOrbit
 from .keplerian import KeplerianOrbit
 from .molniya import MolniyaOrbit
+from .precessing import PrecessingOrbit
 from .repeat_ground_track import AscendingNode, RepeatGroundTrackOrbit
 from .sun_synchronous import SunSynchronousOrbit
 from .tundra import TundraOrbit
@@ -20,6 +21,7 @@ AllOrbits = (
     | GeosynchronousOrbit
     | KeplerianOrbit
     | MolniyaOrbit
+    | PrecessingOrbit
     | RepeatGroundTrackOrbit
     | SunSynchronousOrbit
     | TundraOrbit
@@ -34,6 +36,7 @@ __all__ = [
     "GeosynchronousOrbit",
     "KeplerianOrbit",
     "MolniyaOrbit",
+    "PrecessingOrbit",
     "RepeatGroundTrackOrbit",
     "SunSynchronousOrbit",
     "TundraOrbit",

@@ -16,6 +16,8 @@ Utility Functions
 
 .. autofunction:: tatc.utils.field_of_regard_to_swath_width
 
+.. autofunction:: tatc.utils.estimate_visits_per_day
+
 .. autofunction:: tatc.utils.buffer_footprint
 
 .. autofunction:: tatc.utils.buffer_target
@@ -144,6 +146,13 @@ Utility Functions
 .. autopydantic_model:: tatc.utils.SolarCycle
    :members:
 
+.. autopydantic_model:: tatc.utils.SolarActivityHistory
+   :members:
+
+.. autofunction:: tatc.utils.read_space_weather
+
+.. autofunction:: tatc.utils.compute_activity_index
+
 .. autofunction:: tatc.utils.get_solar_activity
 
 .. autofunction:: tatc.utils.get_years_between
@@ -176,6 +185,8 @@ Utility Functions
 .. autofunction:: tatc.utils.compute_ellipsoid_intersection
 
 .. autofunction:: tatc.utils.compute_tangent_point
+
+.. autofunction:: tatc.utils.compute_reflection_point
 
 .. autofunction:: tatc.utils.compute_radar_beam_height
 

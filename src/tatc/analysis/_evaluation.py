@@ -10,10 +10,11 @@ satellites.
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import numbers
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
 import geopandas as gpd
 import numpy as np
@@ -22,7 +23,14 @@ import pandas as pd
 from .._core.results import get_observation_times
 from .._core.warnings import warn
 from ..schemas import AllPlatforms, GroundStation, Satellite
-from ..schemas.architecture import ActiveWindow, Architecture, Member, Relay, _field_of
+from ..schemas.architecture import (
+    ActiveWindow,
+    Architecture,
+    Crosslinks,
+    Member,
+    Relay,
+    _field_of,
+)
 from ..schemas.communication import DataFlow
 from ._platforms import PLATFORM_KINDS, get_platform_kind
 from .communications.data_flow import (
@@ -30,12 +38,15 @@ from .communications.data_flow import (
     analyze_data_flow,
     find_data_flow_downlinks,
 )
-from .communications.latency_sampling import (
-    _find_downlinks,
-    collect_downlinks,
-    collect_relay_contacts,
+from .communications._downlinks import _downlink_data
+from .communications._during_contact import DuringContact, _check_option
+from .communications.crosslinks import _as_nanoseconds, collect_crosslinks
+from .communications.latency_sampling import collect_downlinks, collect_relay_contacts
+from ._frames import (
+    get_empty_crosslinks_frame,
+    get_empty_footprint_observations,
+    get_empty_relay_contacts_frame,
 )
-from ._frames import get_empty_footprint_observations, get_empty_relay_contacts_frame
 
 _KINDS = {
     "satellites": "satellite",
@@ -98,6 +109,45 @@ class _Analyses(Protocol):
     ) -> pd.DataFrame:
         """Gets the contacts of a satellite with ground stations and relays."""
         raise NotImplementedError
+
+    def crosslink(
+        self,
+        satellites: list[Satellite],
+        pairs: list[tuple[int, int]],
+        crosslinks: Crosslinks,
+        start: datetime,
+        end: datetime,
+    ) -> pd.DataFrame:
+        """
+        Gets the crosslinks of pairs of satellites (indices) over a period
+        (see `tatc.analysis.collect_crosslinks`), by the geometry of
+        `crosslinks` (not its pairs or times).
+        """
+        raise NotImplementedError
+
+
+def collect_pair_crosslinks(
+    satellites: list[Satellite],
+    pairs: list[tuple[int, int]],
+    crosslinks: Crosslinks,
+    start: datetime,
+    end: datetime,
+) -> gpd.GeoDataFrame:
+    """
+    Collects the crosslinks of pairs of satellites (indices) over a period
+    (see `collect_crosslinks`), by the geometry of `crosslinks` (not its
+    pairs or times).
+    """
+    return collect_crosslinks(
+        satellites,
+        start,
+        end,
+        links=crosslinks.links,
+        pairs=pairs,
+        min_grazing_altitude=crosslinks.min_grazing_altitude,
+        max_range=crosslinks.max_range,
+        plane_tolerance=crosslinks.plane_tolerance,
+    )
 
 
 def collect_contacts(
@@ -164,6 +214,9 @@ class ArchitectureParts:
         contacts (dict): The contacts of each satellite (by name and content)
             with each ground station and relay (by name and content), over
             the part of the period in which the satellite is active.
+        crosslinks (dict): The crosslinks of each pair of satellites (by
+            their names and contents, and the geometry of the crosslinks),
+            over the period.
     """
 
     analyses: _Analyses
@@ -171,6 +224,7 @@ class ArchitectureParts:
     end: datetime
     observed: dict = dataclasses.field(default_factory=dict)
     contacts: dict = dataclasses.field(default_factory=dict)
+    crosslinks: dict = dataclasses.field(default_factory=dict)
 
     def observations_of(
         self, architecture: Architecture, platform: AllPlatforms
@@ -233,6 +287,104 @@ class ArchitectureParts:
             for endpoint in endpoints
         ]
 
+    def crosslinks_of(self, architecture: Architecture) -> pd.DataFrame:
+        """
+        Gets the crosslinks of the satellites of an architecture (see
+        `Crosslinks`), each pair's analyzed if needed (all those missing
+        together, over the period), clipped to the part of the period in
+        which both satellites are active.
+        """
+        settings = architecture.crosslinks
+        if settings is None:
+            return get_empty_crosslinks_frame()
+        periods = {
+            satellite.name: period
+            for satellite in architecture.satellites
+            if (
+                period := architecture.get_active_period(
+                    satellite.name, self.start, self.end
+                )
+            )
+            is not None
+        }
+        satellites = [s for s in architecture.satellites if s.name in periods]
+        named = (
+            None
+            if settings.pairs is None
+            else {frozenset(pair) for pair in settings.pairs}
+        )
+        pairs = [
+            (a, b)
+            for a, b in itertools.combinations(satellites, 2)
+            if named is None or frozenset((a.name, b.name)) in named
+        ]
+        geometry = settings.model_dump_json(
+            exclude={"pairs", "crosslink_time", "buffer_time"}
+        )
+        contents = {s.name: _geometric_content(s) for s in satellites}
+        keys = {
+            (a.name, b.name): (
+                geometry,
+                *sorted([(a.name, contents[a.name]), (b.name, contents[b.name])]),
+            )
+            for a, b in pairs
+        }
+        missing = [
+            (a, b) for a, b in pairs if keys[a.name, b.name] not in self.crosslinks
+        ]
+        if missing:
+            involved = list({s.name: s for pair in missing for s in pair}.values())
+            index = {s.name: i for i, s in enumerate(involved)}
+            found = self.analyses.crosslink(
+                involved,
+                [(index[a.name], index[b.name]) for a, b in missing],
+                settings,
+                self.start,
+                self.end,
+            )
+            groups = {
+                frozenset(pair): rows
+                for pair, rows in found.groupby(
+                    ["satellite", "crosslink_satellite"], sort=False
+                )
+            }
+            for a, b in missing:
+                self.crosslinks[keys[a.name, b.name]] = groups.get(
+                    frozenset((a.name, b.name)), found.iloc[:0]
+                )
+        # the crosslinks of the pairs of satellites active together, clipped
+        # to when both are (only those of pairs active for part of the period)
+        frames, firsts, lasts = [], [], []
+        for a, b in pairs:
+            first = max(periods[a.name][0], periods[b.name][0])
+            last = min(periods[a.name][1], periods[b.name][1])
+            rows = self.crosslinks[keys[a.name, b.name]]
+            if last > first and len(rows) > 0:
+                frames.append(rows)
+                firsts.append(pd.Timestamp(first).value)
+                lasts.append(pd.Timestamp(last).value)
+        if not frames:
+            return get_empty_crosslinks_frame()
+        crosslinks = pd.concat(frames, ignore_index=True)
+        counts = [len(rows) for rows in frames]
+        first, last = np.repeat(firsts, counts), np.repeat(lasts, counts)
+        clipped = (first > pd.Timestamp(self.start).value) | (
+            last < pd.Timestamp(self.end).value
+        )
+        if clipped.any():
+            start = np.maximum(_as_nanoseconds(crosslinks["start"]), first)
+            end = np.minimum(_as_nanoseconds(crosslinks["end"]), last)
+            kept = ~clipped | (end > start)
+            crosslinks = crosslinks.assign(
+                start=pd.to_datetime(start, utc=True), end=pd.to_datetime(end, utc=True)
+            )
+            crosslinks["epoch"] = crosslinks["epoch"].where(
+                ~clipped,
+                crosslinks["start"] + (crosslinks["end"] - crosslinks["start"]) / 2,
+            )
+            crosslinks = crosslinks[kept]
+        return crosslinks.sort_values("start", kind="stable").reset_index(drop=True)
+
 
 def _geometric_content(model: Any) -> str:
     """
@@ -251,10 +403,33 @@ def _geometric_content(model: Any) -> str:
     return model.model_dump_json(exclude=exclude)
 
 
+def _get_options(
+    architecture: Architecture, during_contact: DuringContact | None
+) -> dict[str, DuringContact]:
+    """
+    Gets the `during_contact` option of each satellite of an architecture:
+    the option given, or else that of the satellite's communications (see
+    `SpacecraftCommunications.during_contact`, `"end"` without
+    communications).
+    """
+    return {
+        satellite.name: (
+            during_contact
+            if during_contact is not None
+            else (
+                satellite.communications.during_contact
+                if satellite.communications is not None
+                else "end"
+            )
+        )
+        for satellite in architecture.satellites
+    }
+
+
 def _assemble(
     architecture: Architecture,
     parts: ArchitectureParts,
-    during_contact: Literal["next", "end", "immediate"],
+    during_contact: DuringContact | None,
     data_path: bool,
     data_flow: DataFlow | None = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, DataFlowResult | None]:
@@ -264,7 +439,9 @@ def _assemble(
     `ArchitectureParts`), with the downlink of each observation if it has a
     `data_path`: by timing alone, or through the flow of data of its
     satellites with a `data_flow` model (see `compute_data_flow`), whose
-    result is also given.
+    result is also given. By timing alone, each satellite's observations are
+    downlinked by the `during_contact` option given, or else its own (see
+    `_get_options`).
     """
     frames = []
     for platform in architecture.platforms:
@@ -294,8 +471,20 @@ def _assemble(
         )
         if "end" not in observed.columns:
             observed["end"] = observed["epoch"]
+        routed = data_flow is None and architecture.crosslinks is not None
         if data_flow is None:
-            found = _find_downlinks(observed, downlinks, during_contact)
+            found = _downlink_data(
+                observed,
+                downlinks,
+                _get_options(architecture, during_contact),
+                parts.crosslinks_of(architecture) if routed else None,
+                crosslink_time=(
+                    architecture.crosslinks.crosslink_time if routed else timedelta(0)
+                ),
+                buffer_time=(
+                    architecture.crosslinks.buffer_time if routed else timedelta(0)
+                ),
+            )
         else:
             periods = {
                 satellite.name: period
@@ -321,6 +510,14 @@ def _assemble(
         observations = observations.assign(
             ground_station=found["ground_station"],
             relay=found["relay"],
+            **(
+                {
+                    "downlink_satellite": found["downlink_satellite"],
+                    "hops": found["hops"],
+                }
+                if routed
+                else {}
+            ),
             downlinked=found["downlinked"],
             latency=found["downlinked"] - observed["epoch"],
         )
@@ -381,8 +578,10 @@ class ArchitectureEvaluation:  # pylint: disable=too-many-instance-attributes
             each (see `DATA_PATH_COLUMNS`): its `ground_station`, `relay`,
             the time it is `downlinked`, and its `latency` (missing without
             one, as for the observations of platforms other than satellites,
-            see `tatc.analysis.compute_latencies`), and with a data flow
-            model, whether each is `lost` (see `DATA_FLOW_COLUMNS`).
+            see `tatc.analysis.compute_latencies`), with crosslinks, the
+            satellite that downlinks it and the crosslinks that carry it
+            there (see `CROSSLINK_COLUMNS`), and with a data flow model,
+            whether each is `lost` (see `DATA_FLOW_COLUMNS`).
         downlinks (geopandas.GeoDataFrame): The contacts of the satellites
             with the ground stations (see `collect_downlinks`) and the relays
             (see `collect_relay_contacts`), with the columns of relay
@@ -404,7 +603,7 @@ class ArchitectureEvaluation:  # pylint: disable=too-many-instance-attributes
     metric: Callable[[pd.DataFrame], Mapping[str, Any]] | None = dataclasses.field(
         default=None, repr=False
     )
-    during_contact: Literal["next", "end", "immediate"] = "end"
+    during_contact: DuringContact | None = None
     data_path: bool = False
     data_flow: DataFlow | None = None
     flow: DataFlowResult | None = dataclasses.field(default=None, repr=False)
@@ -613,22 +812,27 @@ def evaluate_parts(
     architecture: Architecture,
     parts: ArchitectureParts,
     metrics: Callable[[pd.DataFrame], Mapping[str, Any]] | None,
-    during_contact: Literal["next", "end", "immediate"],
+    during_contact: DuringContact | None,
     data_flow: DataFlow | None = None,
 ) -> ArchitectureEvaluation:
     """
     Evaluates an architecture from the analyses of its members (see
     `ArchitectureParts`), such as cached analyses (see `tatc.tradespace.Observations`).
     """
-    if during_contact not in ("next", "end", "immediate"):
-        raise ValueError(
-            f"during_contact must be 'next', 'end', or 'immediate', not {during_contact!r}"
-        )
-    if data_flow is not None and during_contact != "end":
+    if during_contact is not None:
+        _check_option(during_contact)
+    if data_flow is not None and set(
+        _get_options(architecture, during_contact).values()
+    ) - {"end"}:
         warn(
             "during_contact is ignored with a data flow model, through which "
             + "data is delivered as links allow (see DataFlow.streaming for "
             + "data generated during a contact)"
+        )
+    if data_flow is not None and architecture.crosslinks is not None:
+        warn(
+            "crosslinks are ignored with a data flow model, which routes data "
+            + "only from each satellite to its downlinks and relays"
         )
     seed = ArchitectureEvaluation(
         architecture,

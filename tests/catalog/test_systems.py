@@ -6,6 +6,7 @@ standard that validates them.
 """
 
 import copy
+import os
 import unittest
 import warnings
 from datetime import datetime, timedelta, timezone
@@ -56,6 +57,7 @@ from tatc.schemas import (
     OccultationReceiver,
     Relay,
     RepeatGroundTrackOrbit,
+    Satellite,
     SunSynchronousOrbit,
 )
 from tatc.analysis import collect_relay_contacts
@@ -117,6 +119,23 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "cosmic_2": (
+        "nominal",
+        {
+            "plane": (
+                "nominal",
+                None,
+                [
+                    "altitude_error_p95",
+                    "inclination_error_p95",
+                    "test_sets",
+                    "test_span_days",
+                    "no comparison with reference data",
+                ],
+            ),
+        },
+        [],
+    ),
+    "cygnss": (
         "nominal",
         {
             "plane": (
@@ -314,9 +333,10 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "landsat": (
-        "partial",
+        "validated",
         {
-            "plane": ("partial", 34, ["test_sets"]),
+            "plane": ("validated", 34, []),
+            "ground_track": ("validated", 34, []),
         },
         [],
     ),
@@ -452,7 +472,13 @@ EXPECTED_SYSTEM_STATUS = {
                     "no comparison with reference data",
                 ],
             )
-            for key in ("jpss", "poes", "goes")
+            for key in (
+                "jpss",
+                "jpss_playback",
+                "suomi_npp_playback",
+                "poes",
+                "goes",
+            )
         },
         [],
     ),
@@ -671,10 +697,24 @@ def _summarize_gaps(validation) -> list[str]:
     ]
 
 
+def _ignore_unvalidated(test: unittest.TestCase) -> None:
+    """Ignores, for a test, the warnings of building configurations that are
+    not validated (see `TestBuild.test_unvalidated_configuration_warns`)."""
+    catcher = warnings.catch_warnings()
+    catcher.__enter__()  # pylint: disable=unnecessary-dunder-call
+    test.addCleanup(catcher.__exit__, None, None, None)
+    warnings.filterwarnings(
+        "ignore", r".* is (nominal|partial), not validated", UserWarning
+    )
+
+
 class TestLoading(unittest.TestCase):
     """
     Unit tests for loading systems.
     """
+
+    def setUp(self):
+        _ignore_unvalidated(self)
 
     def test_systems(self):
         """
@@ -1108,6 +1148,9 @@ class TestBuild(unittest.TestCase):
     """
     Unit tests for building the platforms of systems.
     """
+
+    def setUp(self):
+        _ignore_unvalidated(self)
 
     def test_sun_synchronous_planes(self):
         """
@@ -1547,6 +1590,46 @@ class TestBuild(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "unknown stations"):
             parse_system(data)
 
+    def test_ground_contacts(self):
+        """
+        Test that a configuration's contacts are every contact with its
+        stations, or, with a turnaround, those a satellite uses one at a time
+        (one per orbit), that a turnaround needs its provenance, and that it
+        is part of a configuration's content only if given.
+        """
+        network = get_system("noaa_ground_stations")
+        satellite = Satellite(
+            name="NOAA 20",
+            orbit=SunSynchronousOrbit(
+                altitude=834e3, equator_crossing_time="13:30", epoch=EPOCH
+            ),
+        )
+        start, end = EPOCH, EPOCH + timedelta(hours=12)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            every = network.collect_contacts(satellite, start, end, "jpss_playback")
+            used = network.collect_contacts(satellite, start, end, "suomi_npp_playback")
+            svalsat = network.collect_contacts(
+                satellite, start, end, "suomi_npp_playback", members="SvalSat"
+            )
+        self.assertEqual(set(every.ground_station), {"SvalSat", "McMurdo"})
+        self.assertTrue(set(used.ground_station) <= {"FCDAS", "SvalSat"})
+        # (one contact per orbit of about 101 minutes, at least an hour apart)
+        self.assertTrue((used.start.diff().dropna() >= timedelta(hours=1)).all())
+        self.assertIn(len(used), (7, 8))
+        self.assertEqual(set(svalsat.ground_station), {"SvalSat"})
+        self.assertTrue(used.start.is_monotonic_increasing)
+        configurations = network.configurations
+        self.assertEqual(configurations["suomi_npp_playback"].turnaround, 3600)
+        self.assertNotIn("turnaround", configurations["jpss"].get_content())
+        self.assertEqual(
+            configurations["suomi_npp_playback"].get_content()["turnaround"], 3600
+        )
+        data = _system_data("noaa_ground_stations")
+        del data["configurations"]["suomi_npp_playback"]["provenance"]["turnaround"]
+        with self.assertRaisesRegex(ValidationError, "turnaround"):
+            parse_system(data)
+
     def test_relay_ground_terminals(self):
         """
         Test that the Space Network's terminals build ground stations for a
@@ -1646,10 +1729,10 @@ class TestBuild(unittest.TestCase):
         # the warning names the caller's line, through either function
         with self.assertWarnsRegex(UserWarning, "no element sets") as caught:
             (transmitter,) = get_transmitters("gps", element_sets={40294: gps})
-        self.assertEqual(caught.filename, __file__)
+        self.assertEqual(os.path.normcase(caught.filename), os.path.normcase(__file__))
         with self.assertWarnsRegex(UserWarning, "no element sets") as caught:
             get_system("gps").build(element_sets={40294: gps})
-        self.assertEqual(caught.filename, __file__)
+        self.assertEqual(os.path.normcase(caught.filename), os.path.normcase(__file__))
         self.assertEqual(transmitter.name, "GPS BIIF-8")
         self.assertEqual(transmitter.orbit, GeneralPerturbationsOrbit.from_tle(gps))
         with self.assertRaisesRegex(ValueError, "not both"):

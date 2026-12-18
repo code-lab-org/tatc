@@ -10,12 +10,17 @@ from datetime import datetime, timedelta, timezone
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+from scipy.stats import norm
 from shapely.geometry import Point
+
+import itertools
 
 from tatc.analysis import (
     compute_event_responses,
     compute_latencies,
     compute_response_statistics,
+    estimate_onset_density,
+    select_captures,
 )
 from tatc.utils.geometry import hash_geometry
 
@@ -238,6 +243,746 @@ class TestResponseStatistics(unittest.TestCase):
             )
 
 
+def _density(rates):
+    """
+    A density of onsets of rates from hours from the start: {hour: rate}.
+    """
+    return pd.Series(
+        list(rates.values()),
+        index=pd.DatetimeIndex([START + timedelta(hours=h) for h in rates]),
+    )
+
+
+def _rates_per_second(rates):
+    """
+    The rate of onsets every second of the period (at the middle of each),
+    of a density of rates from hours from the start, none before the first.
+    """
+    onsets = np.arange(0, (END - START).total_seconds()) + 0.5
+    hours = np.array(list(rates))
+    values = np.array(list(rates.values()), dtype=float)
+    index = np.searchsorted(hours * 3600, onsets, side="right") - 1
+    return np.where(index >= 0, values[np.clip(index, 0, None)], 0.0)
+
+
+class TestOnsetDensity(unittest.TestCase):
+    """
+    Tests the statistics of responses to events whose onsets follow a
+    density.
+    """
+
+    LOOKS = TestResponseStatistics.LOOKS
+    RATES = {-2.0: 1.0, 2.5: 0.0, 3.25: 4.0, 6.0: 0.5}
+
+    def _check(self, delivered, rates):
+        waits = _brute_force(self.LOOKS, delivered)
+        weights = _rates_per_second(rates)
+        weights = weights / weights.sum()
+        answered = ~np.isnan(waits)
+        statistics = compute_response_statistics(
+            _observations({PLACE: self.LOOKS}),
+            START,
+            END,
+            quantiles=(0.25, 0.5, 0.9),
+            deadline=timedelta(hours=1),
+            delivered=delivered,
+            onset_density=_density(rates),
+        ).iloc[0]
+        hours = timedelta(hours=1)
+        kept = answered & (weights > 0)
+        responded = weights[answered].sum()
+        self.assertAlmostEqual(statistics.responded, responded, places=6)
+        self.assertAlmostEqual(
+            statistics.response / hours,
+            np.sum(weights[answered] * waits[answered]) / responded,
+            places=3,
+        )
+        order = np.argsort(waits[kept])
+        cumulative = np.cumsum(weights[kept][order]) / responded
+        for q in (0.25, 0.5, 0.9):
+            expected = waits[kept][order][np.searchsorted(cumulative, q)]
+            self.assertAlmostEqual(
+                statistics[f"response p{round(100 * q)}"] / hours, expected, delta=1e-3
+            )
+        self.assertAlmostEqual(
+            statistics.max_response / hours, waits[kept].max(), delta=1e-3
+        )
+        self.assertAlmostEqual(
+            statistics.within_deadline,
+            weights[answered & (np.nan_to_num(waits, nan=np.inf) <= 1)].sum(),
+            places=4,
+        )
+
+    def test_first_looks(self):
+        """
+        Tests the waits for the next look against brute force, with rates
+        that change within gaps, are zero, and begin before the period.
+        """
+        self._check(delivered=False, rates=self.RATES)
+
+    def test_deliveries(self):
+        """
+        Tests the waits for the earliest delivery against brute force.
+        """
+        self._check(delivered=True, rates=self.RATES)
+
+    def test_no_onsets_before_first_time(self):
+        """
+        Tests that a density whose first time is after the start has no
+        onsets before it.
+        """
+        self._check(delivered=False, rates={3.0: 2.0, 8.0: 1.0})
+
+    def test_uniform_density(self):
+        """
+        Tests that a constant density from the start gives the statistics of
+        onsets equally likely at any time.
+        """
+        observations = _observations({PLACE: self.LOOKS})
+        uniform = compute_response_statistics(
+            observations, START, END, deadline=timedelta(hours=1)
+        )
+        for hour in (0.0, -5.0):
+            density = compute_response_statistics(
+                observations,
+                START,
+                END,
+                deadline=timedelta(hours=1),
+                onset_density=_density({hour: 3.0}),
+            )
+            for column in ("responded", "within_deadline"):
+                self.assertAlmostEqual(density[column].iloc[0], uniform[column].iloc[0])
+            for column in ("response", "response p50", "response p90", "max_response"):
+                self.assertAlmostEqual(
+                    density[column].iloc[0] / timedelta(seconds=1),
+                    uniform[column].iloc[0] / timedelta(seconds=1),
+                    places=6,
+                )
+
+    def test_invalid(self):
+        """
+        Tests that densities without time zones, out of order, with negative
+        or infinite rates, or without onsets during the period raise errors.
+        """
+        observations = _observations({PLACE: self.LOOKS})
+        naive = pd.Series([1.0], index=pd.DatetimeIndex([START.replace(tzinfo=None)]))
+        densities = [
+            naive,
+            _density({2.0: 1.0, 1.0: 1.0}),
+            _density({0.0: -1.0}),
+            _density({0.0: np.inf}),
+            _density({0.0: 0.0}),
+            _density({11.0: 1.0}),
+            pd.Series([1.0, 2.0]),
+        ]
+        for density in densities:
+            with self.assertRaises(ValueError):
+                compute_response_statistics(
+                    observations, START, END, onset_density=density
+                )
+
+
+def _mean_wait_to_end(hours, rates=None):
+    """
+    The mean wait (hours) of onsets every second of the period (with rates
+    as in `_rates_per_second`, or equal), for the next look, or the end of
+    the period after the last.
+    """
+    onsets = np.arange(0, (END - START).total_seconds()) + 0.5
+    weights = np.ones(len(onsets)) if rates is None else _rates_per_second(rates)
+    looks = np.append(np.sort(hours) * 3600, (END - START).total_seconds())
+    waits = looks[np.searchsorted(looks, onsets)] - onsets
+    return np.sum(weights * waits) / weights.sum() / 3600
+
+
+def _probable_brute_force(looks, chances, delivered, rates=None, at_end=False):
+    """
+    The waits (hours) of onsets every second of the period (as `_brute_force`)
+    for each combination of the looks that succeed, and the weight of each
+    (the chance of the combination times the density of the onset), with the
+    waits of onsets not answered `NaN` (or, `at_end`, until the end).
+    """
+    onsets = np.arange(0, (END - START).total_seconds()) + 0.5
+    density = np.ones(len(onsets))
+    if rates is not None:
+        hours = np.array(list(rates))
+        values = np.array(list(rates.values()))
+        index = np.searchsorted(hours * 3600, onsets, side="right") - 1
+        density = np.where(index >= 0, values[np.maximum(index, 0)], 0.0)
+    all_waits, all_weights = [], []
+    for succeeded in itertools.product((False, True), repeat=len(looks)):
+        chance = np.prod([c if s else 1 - c for c, s in zip(chances, succeeded)])
+        if chance == 0:
+            continue
+        kept = [look for look, s in zip(looks, succeeded) if s]
+        waits = _brute_force(kept, delivered) if kept else np.full(len(onsets), np.nan)
+        if at_end:
+            waits = np.where(np.isnan(waits), (onsets[-1] + 0.5 - onsets) / 3600, waits)
+        all_waits.append(waits)
+        all_weights.append(chance * density)
+    waits, weights = np.concatenate(all_waits), np.concatenate(all_weights)
+    return waits, weights / weights.sum()
+
+
+def _weighted_quantile(values, weights, q):
+    order = np.argsort(values)
+    cumulative = np.cumsum(weights[order])
+    return values[order][np.searchsorted(cumulative, q * cumulative[-1])]
+
+
+class TestProbableResponses(unittest.TestCase):
+    """
+    Tests the statistics of responses of observations that succeed by chance.
+    """
+
+    LOOKS = [(1.0, 3.0), (1.5, 2.0), (4.0, 7.0), (6.0, 6.5), (9.0, None)]
+    CHANCES = [0.5, 0.25, 0.8, 0.4, 0.6]
+
+    def _statistics(self, delivered, chances=None, **keywords):
+        observations = _observations({PLACE: self.LOOKS})
+        observations["clear"] = self.CHANCES if chances is None else chances
+        return compute_response_statistics(
+            observations,
+            START,
+            END,
+            quantiles=(0.25, 0.5, 0.9),
+            deadline=timedelta(hours=1),
+            delivered=delivered,
+            probability_column="clear",
+            **keywords,
+        ).iloc[0]
+
+    def _check(self, delivered, rates=None, at_end=False):
+        waits, weights = _probable_brute_force(
+            self.LOOKS, self.CHANCES, delivered, rates, at_end
+        )
+        statistics = self._statistics(
+            delivered,
+            onset_density=None if rates is None else _density(rates),
+            answer_at_end=at_end,
+        )
+        answered = ~np.isnan(waits)
+        hours = timedelta(hours=1)
+        responded = weights[answered].sum()
+        self.assertAlmostEqual(statistics.responded, responded, places=5)
+        self.assertAlmostEqual(
+            statistics.response / hours,
+            np.sum(weights[answered] * waits[answered]) / responded,
+            places=3,
+        )
+        for q in (0.25, 0.5, 0.9):
+            self.assertAlmostEqual(
+                statistics[f"response p{round(100 * q)}"] / hours,
+                _weighted_quantile(waits[answered], weights[answered], q),
+                delta=1e-3,
+            )
+        self.assertAlmostEqual(
+            statistics.max_response / hours,
+            np.max(waits[answered & (weights > 0)]),
+            delta=1e-3,
+        )
+        self.assertAlmostEqual(
+            statistics.within_deadline,
+            np.sum(weights[answered & (np.nan_to_num(waits, nan=np.inf) <= 1)]),
+            places=4,
+        )
+
+    def test_first_looks(self):
+        """
+        Tests the waits for the first successful look against brute force.
+        """
+        self._check(delivered=False)
+
+    def test_deliveries(self):
+        """
+        Tests the waits for the earliest delivery of a successful look, whose
+        deliveries are out of order, against brute force.
+        """
+        self._check(delivered=True)
+
+    def test_density_and_end(self):
+        """
+        Tests the waits with a density of onsets and onsets answered at the
+        end of the period against brute force.
+        """
+        for delivered in (False, True):
+            self._check(delivered, TestOnsetDensity.RATES, at_end=True)
+
+    def test_certain(self):
+        """
+        Tests that observations certain to succeed respond as without
+        chances, and those certain to fail as no observations.
+        """
+        expected = compute_response_statistics(
+            _observations({PLACE: self.LOOKS}),
+            START,
+            END,
+            quantiles=(0.25, 0.5, 0.9),
+            deadline=timedelta(hours=1),
+        ).iloc[0]
+        actual = self._statistics(False, chances=[1.0] * len(self.LOOKS))
+        for column in ("responded", "within_deadline"):
+            self.assertAlmostEqual(actual[column], expected[column])
+        for column in ("response", "response p50", "max_response"):
+            self.assertAlmostEqual(
+                actual[column] / timedelta(seconds=1),
+                expected[column] / timedelta(seconds=1),
+                places=3,
+            )
+        never = self._statistics(False, chances=[0.0] * len(self.LOOKS))
+        self.assertEqual(never.responded, 0)
+        self.assertTrue(pd.isna(never.response))
+
+    def test_regular_looks(self):
+        """
+        Tests that looks every hour that each succeed with a chance `q`
+        answer an onset within `n` hours with the chance `1 - (1 - q)^n`.
+        """
+        end = START + timedelta(days=20)
+        # looks after the end answer the onsets before it
+        times = pd.date_range(
+            START, end + timedelta(days=5), freq="1h", inclusive="right"
+        )
+        observations = gpd.GeoDataFrame(
+            {"target_hash": hash_geometry(PLACE), "epoch": times, "clear": 0.3},
+            geometry=[PLACE] * len(times),
+            crs="EPSG:4326",
+        )
+        statistics = compute_response_statistics(
+            observations,
+            START,
+            end,
+            deadline=timedelta(hours=5),
+            probability_column="clear",
+        ).iloc[0]
+        # an onset waits a uniform part of an hour plus a whole hour per failure
+        self.assertAlmostEqual(statistics.within_deadline, 1 - 0.7**5, places=6)
+        self.assertAlmostEqual(
+            statistics.response / timedelta(hours=1), 0.5 + 0.7 / 0.3, places=6
+        )
+
+    def test_invalid(self):
+        """
+        Tests that chances outside 0 to 1 (or missing) are rejected.
+        """
+        for chances in ([0.5, 1.5, 0.5, 0.5, 0.5], [0.5, np.nan, 0.5, 0.5, 0.5]):
+            with self.assertRaises(ValueError):
+                self._statistics(False, chances=chances)
+
+    def test_without_times(self):
+        """
+        Tests that the chances of observations without times, which answer
+        no onsets, are not checked.
+        """
+        observations = _observations({PLACE: self.LOOKS})
+        observations["clear"] = self.CHANCES
+        untimed = pd.concat(
+            [observations, observations.iloc[:1].assign(epoch=pd.NaT, clear=np.nan)],
+            ignore_index=True,
+        )
+        expected, statistics = (
+            compute_response_statistics(
+                frame, START, END, probability_column="clear"
+            ).iloc[0]
+            for frame in (observations, untimed)
+        )
+        self.assertAlmostEqual(statistics.responded, expected.responded)
+        self.assertEqual(statistics.response, expected.response)
+
+
+class TestSelectCaptures(unittest.TestCase):
+    """
+    Tests the selection of captures within a budget.
+    """
+
+    HOURS = [0.4, 1.0, 1.1, 2.5, 3.0, 4.2, 5.0, 5.1, 6.6, 8.0, 8.3, 9.5]
+
+    def _selected_hours(self, captures, rates=None, hours=None):
+        observations = _observations(
+            {PLACE: [(hour, None) for hour in hours or self.HOURS]}
+        )
+        selected = select_captures(
+            observations,
+            START,
+            END,
+            captures,
+            onset_density=None if rates is None else _density(rates),
+        )
+        return [(t - START) / timedelta(hours=1) for t in selected.epoch]
+
+    def _check(self, rates=None):
+        for captures in range(len(self.HOURS) + 2):
+            hours = self._selected_hours(captures, rates)
+            self.assertEqual(len(hours), min(captures, len(self.HOURS)))
+            best = min(
+                _mean_wait_to_end(list(choice), rates)
+                for choice in itertools.combinations(
+                    self.HOURS, min(captures, len(self.HOURS))
+                )
+            )
+            self.assertAlmostEqual(_mean_wait_to_end(hours, rates), best, places=4)
+
+    def test_optimal(self):
+        """
+        Tests that the captures minimize the mean wait for onsets equally
+        likely at any time, against every choice.
+        """
+        self._check()
+
+    def test_optimal_with_density(self):
+        """
+        Tests that the captures minimize the mean wait for onsets of a
+        density, against every choice, and capture more where onsets are
+        more likely.
+        """
+        rates = {0.0: 0.1, 5.0: 5.0}
+        self._check(rates)
+        hours = self._selected_hours(4, rates)
+        self.assertGreaterEqual(sum(hour >= 5 for hour in hours), 3)
+
+    def test_periodic_looks(self):
+        """
+        Tests that captures of looks every hour are spread evenly.
+        """
+        hours = self._selected_hours(4, hours=[h + 0.5 for h in range(10)])
+        self.assertTrue(np.allclose(np.diff(hours), np.diff(hours)[0]))
+
+    def test_targets_and_duplicates(self):
+        """
+        Tests that each target has its own budget, that observations at the
+        same time capture once, and that observations outside the period are
+        not captured.
+        """
+        observations = _observations(
+            {
+                PLACE: [(1.0, None), (1.0, None), (5.0, None), (-1.0, None)],
+                OTHER: [(2.0, None), (12.0, None), (6.0, None), (9.0, None)],
+            }
+        )
+        selected = select_captures(observations, START, END, 2)
+        self.assertEqual(list(selected.index), [0, 2, 4, 6])
+        self.assertEqual(len(select_captures(observations, START, END, 0)), 0)
+
+    def test_invalid(self):
+        """
+        Tests that budgets that are not non-negative integers, empty periods,
+        and invalid densities raise errors.
+        """
+        observations = _observations({PLACE: [(1.0, None)]})
+        for captures in (-1, 1.5, True):
+            with self.assertRaises(ValueError):
+                select_captures(observations, START, END, captures)
+        with self.assertRaises(ValueError):
+            select_captures(observations, END, START, 1)
+        with self.assertRaises(ValueError):
+            select_captures(
+                observations, START, END, 1, onset_density=_density({0.0: -1.0})
+            )
+
+
+class TestAnswerAtEnd(unittest.TestCase):
+    """
+    Tests the responses of onsets after the last observation at the end of
+    the period.
+    """
+
+    LOOKS = TestResponseStatistics.LOOKS
+
+    def _statistics(self, looks, delivered, **keywords):
+        return compute_response_statistics(
+            _observations({PLACE: looks}),
+            START,
+            END,
+            quantiles=(0.25, 0.5, 0.9),
+            deadline=timedelta(hours=1),
+            delivered=delivered,
+            **keywords,
+        ).iloc[0]
+
+    def test_virtual_look_at_end(self):
+        """
+        Tests that answering at the end is a look (and delivery) at the end
+        of the period, with and without a density of onsets.
+        """
+        end = (END - START) / timedelta(hours=1)
+        for delivered in (False, True):
+            for density in (None, _density(TestOnsetDensity.RATES)):
+                actual = self._statistics(
+                    self.LOOKS, delivered, answer_at_end=True, onset_density=density
+                )
+                expected = self._statistics(
+                    self.LOOKS + [(end, end)], delivered, onset_density=density
+                )
+                self.assertAlmostEqual(actual.responded, 1)
+                for column in expected.index.drop("target_hash", errors="ignore"):
+                    if isinstance(expected[column], timedelta):
+                        self.assertAlmostEqual(
+                            actual[column] / timedelta(seconds=1),
+                            expected[column] / timedelta(seconds=1),
+                            places=3,
+                        )
+                    elif isinstance(expected[column], float):
+                        self.assertAlmostEqual(actual[column], expected[column])
+
+    def test_answers_after_end(self):
+        """
+        Tests that onsets answered by a delivery after the end of the period
+        keep their answer, and those that nothing answers wait for the end.
+        """
+        observations = _observations({PLACE: [(5.0, 12.0)]})
+        statistics = compute_response_statistics(
+            observations, START, END, delivered=True, answer_at_end=True
+        ).iloc[0]
+        hours = timedelta(hours=1)
+        self.assertAlmostEqual(statistics.responded, 1)
+        self.assertAlmostEqual(statistics.max_response / hours, 12)
+        # onsets to 5 h wait for 12 h, those after it for 10 h
+        mean = (5 * (12 - 2.5) + 5 * (10 - 7.5)) / 10
+        self.assertAlmostEqual(statistics.response / hours, mean)
+
+    def test_targets_without_observations(self):
+        """
+        Tests that the onsets of targets without observations wait for the
+        end of the period.
+        """
+        statistics = compute_response_statistics(
+            _observations({PLACE: self.LOOKS}),
+            START,
+            END,
+            targets=gpd.GeoSeries([PLACE, OTHER], crs="EPSG:4326"),
+            answer_at_end=True,
+        ).iloc[1]
+        self.assertEqual(statistics.responded, 1)
+        self.assertAlmostEqual(statistics.response / timedelta(hours=1), 5)
+        self.assertAlmostEqual(statistics.max_response / timedelta(hours=1), 10)
+
+    def test_selected_captures(self):
+        """
+        Tests that the mean response of selected captures answered at the
+        end is the mean wait that the selection minimizes.
+        """
+        hours = TestSelectCaptures.HOURS
+        observations = _observations({PLACE: [(hour, None) for hour in hours]})
+        selected = select_captures(observations, START, END, 3)
+        statistics = compute_response_statistics(
+            selected, START, END, answer_at_end=True
+        ).iloc[0]
+        self.assertAlmostEqual(
+            statistics.response / timedelta(hours=1),
+            _mean_wait_to_end(
+                [(t - START) / timedelta(hours=1) for t in selected.epoch]
+            ),
+            places=4,
+        )
+
+
+class TestEstimateOnsetDensity(unittest.TestCase):
+    """
+    Tests the estimates of densities of onsets from past events.
+    """
+
+    DAY = timedelta(days=1)
+
+    def test_counts_without_smoothing(self):
+        """
+        Tests that the density without smoothing is the counts of events in
+        each step, relative to their mean, and that weights count as events.
+        """
+        events = [START + timedelta(hours=h) for h in (2, 50, 51, 60)]
+        density = estimate_onset_density(
+            events, START, START + 4 * self.DAY, bandwidth=None
+        )
+        self.assertEqual(density.name, "onset_density")
+        self.assertEqual(list(density.index), [START + i * self.DAY for i in range(4)])
+        self.assertTrue(np.allclose(density, [1, 0, 3, 0]))
+        weighted = estimate_onset_density(
+            [START + timedelta(hours=2), START + timedelta(hours=50)],
+            START,
+            START + 4 * self.DAY,
+            weights=[1, 3],
+            bandwidth=None,
+        )
+        self.assertTrue(np.allclose(weighted, density))
+
+    def test_last_step_shorter(self):
+        """
+        Tests that a last step shorter than the others has the rate of its
+        events over its own duration.
+        """
+        events = [START + timedelta(hours=h) for h in (6, 54)]
+        density = estimate_onset_density(
+            events, START, START + 2.5 * self.DAY, bandwidth=None
+        )
+        self.assertEqual(len(density), 3)
+        # half the events in a day, half in half a day, over 2.5 days
+        self.assertTrue(np.allclose(density, [1.25, 0, 2.5]))
+
+    def test_kernel_mass(self):
+        """
+        Tests that each step has the mass of the kernel within it.
+        """
+        length = 20 * self.DAY
+        density = estimate_onset_density(
+            [START + 10 * self.DAY],
+            START,
+            START + length,
+            bandwidth=self.DAY,
+            step=timedelta(hours=6),
+        )
+        edges = np.arange(0, 20.01, 0.25) - 10
+        mass = np.diff(norm.cdf(edges)) / (norm.cdf(10) - norm.cdf(-10))
+        self.assertTrue(np.allclose(density, mass / 0.25 * 20))
+        self.assertAlmostEqual(density.mean(), 1)
+
+    def test_periodic(self):
+        """
+        Tests that events of past repetitions count at their phase in the
+        period, and that the kernel wraps around the period.
+        """
+        period = 10 * self.DAY
+        events = [START - 3 * period + timedelta(hours=12)]
+        density = estimate_onset_density(
+            events, START, START + period, period=period, bandwidth=None
+        )
+        self.assertTrue(np.allclose(density, [10] + [0] * 9))
+        wrapped = estimate_onset_density(
+            [START], START, START + period, period=period, bandwidth=self.DAY
+        )
+        self.assertTrue(np.allclose(wrapped.iloc[:5], wrapped.iloc[::-1].iloc[:5]))
+        self.assertAlmostEqual(wrapped.mean(), 1)
+        unwrapped = estimate_onset_density(
+            [START], START, START + period, bandwidth=self.DAY
+        )
+        self.assertGreater(wrapped.iloc[-1], 100 * unwrapped.iloc[-1])
+
+    def test_short_period(self):
+        """
+        Tests a period of repetition much shorter than the analysis: the
+        density repeats every period, of the events of any day.
+        """
+        events = [START + timedelta(hours=h) for h in (-30.5, 6.25, 6.5, 100.0)]
+        density = estimate_onset_density(
+            events,
+            START,
+            START + 60 * self.DAY,
+            period=self.DAY,
+            bandwidth=timedelta(hours=2),
+            step=timedelta(hours=1),
+        )
+        days = density.to_numpy().reshape(60, 24)
+        self.assertTrue(np.allclose(days, days[0]))
+        self.assertAlmostEqual(density.mean(), 1)
+        hours = np.arange(24) + 0.5
+        expected = sum(
+            norm.pdf((hours - center + 24 * k) / 2)
+            for center in (17.5, 6.25, 6.5, 4.0)
+            for k in (-1, 0, 1)
+        )
+        self.assertTrue(
+            np.allclose(days[0] / days[0].max(), expected / expected.max(), atol=0.01)
+        )
+
+    def test_scott(self):
+        """
+        Tests Scott's rule, with the circular spread of events over a
+        period, and without spread for events at one time.
+        """
+        days = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
+        events = [START + d * self.DAY for d in days + 10]
+        end = START + 20 * self.DAY
+        width = days.std() * len(days) ** -0.2
+        self.assertTrue(
+            np.allclose(
+                estimate_onset_density(events, START, end),
+                estimate_onset_density(events, START, end, bandwidth=width * self.DAY),
+            )
+        )
+        # events about the turn of a year are close over the year
+        year = timedelta(days=365)
+        turn = [START - 2 * self.DAY, START + 2 * self.DAY, START + year - self.DAY]
+        seasonal = estimate_onset_density(turn, START, START + year, period=year)
+        self.assertGreater(seasonal.iloc[0], 30)
+        self.assertGreater(seasonal.iloc[-1], 30)
+        self.assertLess(seasonal.iloc[180], 1e-6)
+        self.assertTrue(
+            np.allclose(
+                estimate_onset_density(events[:1] * 3, START, end),
+                estimate_onset_density(events[:1], START, end, bandwidth=None),
+            )
+        )
+        # one event of a past year, whose circular spread rounds to zero
+        past = [datetime(2020, 3, 4, 5, 17, tzinfo=timezone.utc)]
+        year = timedelta(days=365.2425)
+        start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        single = estimate_onset_density(past, start, start + year, period=year)
+        self.assertEqual(single.idxmax(), datetime(2024, 3, 4, tzinfo=timezone.utc))
+        self.assertEqual(int((single > 0).sum()), 1)
+
+    def test_uniform_fraction(self):
+        """
+        Tests the mixture of a density with a uniform density.
+        """
+        events = [START + timedelta(hours=h) for h in (2, 50, 51, 60)]
+        end = START + 4 * self.DAY
+        density = estimate_onset_density(events, START, end, bandwidth=None)
+        mixed = estimate_onset_density(
+            events, START, end, bandwidth=None, uniform_fraction=0.25
+        )
+        self.assertTrue(np.allclose(mixed, 0.75 * density + 0.25))
+        uniform = estimate_onset_density(
+            events, START, end, bandwidth=None, uniform_fraction=1
+        )
+        self.assertTrue(np.allclose(uniform, 1))
+
+    def test_onsets(self):
+        """
+        Tests that the estimate is a density of onsets of the response
+        statistics and the selection of captures.
+        """
+        density = estimate_onset_density(
+            [START + timedelta(hours=h) for h in (1, 7, 8)],
+            START,
+            END,
+            bandwidth=timedelta(hours=1),
+            step=timedelta(minutes=30),
+        )
+        observations = _observations({PLACE: TestResponseStatistics.LOOKS})
+        statistics = compute_response_statistics(
+            observations, START, END, onset_density=density
+        )
+        self.assertEqual(len(statistics), 1)
+        self.assertEqual(
+            len(select_captures(observations, START, END, 2, onset_density=density)),
+            2,
+        )
+
+    def test_invalid(self):
+        """
+        Tests that invalid events, weights, and options raise errors.
+        """
+        events = [START + timedelta(hours=2)]
+        naive = [datetime(2026, 1, 1, 2)]
+        cases = [
+            (naive, {}),
+            (events, {"weights": [1, 2]}),
+            (events, {"weights": [-1]}),
+            (events, {"weights": [np.nan]}),
+            (events, {"weights": [0]}),
+            (events, {"step": timedelta(0)}),
+            (events, {"period": timedelta(0)}),
+            (events, {"bandwidth": "silverman"}),
+            (events, {"bandwidth": timedelta(hours=-1)}),
+            (events, {"uniform_fraction": 1.5}),
+            ([START - timedelta(hours=2)], {"bandwidth": None}),
+        ]
+        for values, keywords in cases:
+            with self.subTest(keywords=keywords, naive=values is naive):
+                with self.assertRaises(ValueError):
+                    estimate_onset_density(values, START, END, **keywords)
+        with self.assertRaises(ValueError):
+            estimate_onset_density(events, END, START)
+
+
 class TestEventResponses(unittest.TestCase):
     """
     Tests the responses to given events.
@@ -392,6 +1137,82 @@ class TestCommandedResponses(unittest.TestCase):
         with self.assertRaises(ValueError):
             compute_event_responses(
                 PASSES.assign(downlinked=_hours(9)), events, uplinks=UPLINKS
+            )
+
+    def test_downlinks_by_satellite(self):
+        """Each satellite's observations are delivered by its own
+        during_contact option, as with its latencies; a satellite without an
+        option, or an unknown option, raises a ValueError."""
+        events = self._events([(PLACE, 0.0), (PLACE, 4.0)])
+        satellites = PASSES[PASSES.satellite.notna()]
+        # b's pass at 1 h ends during its contact from 1 to 1.5 h
+        downlinks = pd.concat(
+            [DOWNLINKS, _contacts([("b", 1.0, 1.5), ("b", 3.0, 3.5)])],
+            ignore_index=True,
+        )
+        for during, delivered in [("next", 3.25), ("end", 1.5), ("immediate", 1.0)]:
+            options = {"a": "end", "b": during}
+            found = compute_event_responses(
+                PASSES, events, downlinks=downlinks, during_contact=options
+            )
+            self.assertEqual(found["delivered"].iloc[0], _hours(delivered))
+            # (after b's pass, a's at 5 h is delivered at its contact at 6 h)
+            self.assertEqual(found["delivered"].iloc[1], _hours(6.25))
+            latencies = compute_latencies(satellites, downlinks, options)
+            expected = compute_event_responses(
+                latencies, events, time_column="observed"
+            )
+            pd.testing.assert_series_equal(found["delivered"], expected["delivered"])
+        with self.assertRaisesRegex(ValueError, "no option.*'b'"):
+            compute_event_responses(
+                PASSES, events, downlinks=downlinks, during_contact={"a": "end"}
+            )
+        with self.assertRaisesRegex(ValueError, "during_contact"):
+            compute_event_responses(
+                PASSES, events, downlinks=downlinks, during_contact="later"
+            )
+
+    def test_crosslinks(self):
+        """Data routed through crosslinks is delivered by the earliest
+        downlink of any satellite it reaches, as with its latencies; a
+        mapping of options need not name a satellite without downlinks."""
+        events = self._events([(PLACE, 0.0), (PLACE, 4.0)])
+        satellites = PASSES[PASSES.satellite.notna()]
+        # b (without downlinks) links to c, which downlinks from 3 to 3.5 h
+        downlinks = pd.concat(
+            [DOWNLINKS, _contacts([("c", 3.0, 3.5)])], ignore_index=True
+        )
+        crosslinks = pd.DataFrame(
+            {
+                "satellite": ["b"],
+                "crosslink_satellite": ["c"],
+                "start": [_hours(1.2)],
+                "end": [_hours(1.5)],
+            }
+        )
+        routing = {"crosslinks": crosslinks, "crosslink_time": timedelta(minutes=5)}
+        plain = compute_event_responses(PASSES, events, downlinks=downlinks)
+        # without crosslinks, b's pass at 1 h is not delivered: a's at 2 h is
+        self.assertEqual(plain["delivered"].iloc[0], _hours(6.25))
+        options = {"a": "end", "c": "end"}
+        found = compute_event_responses(
+            PASSES, events, downlinks=downlinks, during_contact=options, **routing
+        )
+        # (at 1.28 h, before c's contact, delivered at its time)
+        self.assertEqual(found["delivered"].iloc[0], _hours(3.25))
+        self.assertEqual(found["delivered"].iloc[1], _hours(6.25))
+        latencies = compute_latencies(satellites, downlinks, options, **routing)
+        expected = compute_event_responses(latencies, events, time_column="observed")
+        pd.testing.assert_series_equal(found["delivered"], expected["delivered"])
+        with self.assertRaisesRegex(ValueError, "give the downlinks"):
+            compute_event_responses(PASSES, events, crosslinks=crosslinks)
+        with self.assertRaisesRegex(ValueError, "buffer_time"):
+            compute_event_responses(
+                PASSES,
+                events,
+                downlinks=downlinks,
+                buffer_time=timedelta(minutes=-1),
+                **routing,
             )
 
     def test_downlinks_as_latencies(self):

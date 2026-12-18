@@ -36,10 +36,28 @@ Orbits and Propagation
      - Landsat 9 element set history, 19 months
      - Repeating the first 16-day cycle keeps the ground track within 3 km and the timing within 50 s, and predicts
        99.4% of 8,241 observations; direct propagation diverges within months (:doc:`orbits/ValidateMaintainedOrbitLandsat9`)
+   * - Repeat ground track orbits (`RepeatGroundTrackOrbit`, the catalog's `ground_track` configurations)
+     - Landsat 8 scenes and Sentinel-2 products of 2016 and 2019 at 164 land sites
+     - Ascending nodes fitted to element sets of 2026 predict 99.7% of Landsat 8 scenes of 2016, ten years earlier
+       (99.6% of those of 2019), within 48 s, and every Sentinel-2 product within the swath
+       (:doc:`coverage/ValidateRevisitLandsatSentinel2`)
    * - Repeat cycles (`get_repeat_cycle`)
      - SWOT, OCO-2, ICESat-2
      - SWOT's 20.86-day cycle within 3.1 s (:doc:`instruments/ValidateSwathSWOT`); OCO-2's 16 days (:doc:`instruments/ValidatePointingOCO2`);
        ICESat-2's 91 days not detected, but refined to within 25 s when declared (:doc:`instruments/ValidateLidarICESat2`)
+   * - Orbit decay and lifetimes (`compute_orbit_decay`, `compute_orbit_lifetime`, `SolarActivityHistory`,
+       `compute_activity_index`, `SolarCycle`)
+     - Element set histories of eight drag spheres (Starshine, ANDE, SpinSat), ROSAT, UARS, Tiangong-1, Phobos-Grunt,
+       and GOCE to their reentries;
+       NRLMSIS 2.1 at measured solar and geomagnetic indices, 1999 to 2024
+     - One index gives NRLMSIS's seasonal-mean density within 1.3% (200 km) to 7.4% (500 km) rms (Jacchia's
+       temperature: biased by up to -9.6%); with published masses and diameters, a drag coefficient of 2.2, and measured
+       activity, the spheres' lifetimes are predicted within 13% in the median (1.2% to 37%; fitted drag coefficients
+       2.18 ± 0.32, low in the deep minimum of 2007 to 2010), and those of four large satellites (21 days to 12.7 years,
+       Phobos-Grunt's eccentric) within 3.5% to 9.4% from ballistic coefficients fitted to the start of their records,
+       but Tiangong-1's within -28% as its coefficient doubled; median errors 5% to 23% from 7 days to a year before
+       reentry, and 7% to 30% fully predictive under a mean solar cycle, whose default maximum overstates cycles 23 and 24 (errors to
+       -75%, to -65% with the last cycle's strength, `SolarCycle.strength`) (:doc:`orbits/ValidateLifetimeDecay`)
    * - Drifting orbits
      - Terra, since its inclination adjustments ended
      - A single TLE reproduces the local time drift (39.5 vs. 37.3 minutes per year) within 0.3 minutes over three
@@ -230,6 +248,14 @@ Coverage Analyses
      - Sentinel-2A, 2B, and 2C acquisitions over 20 days
      - Every observed pass of 2B and 2C predicted; median 4 samples and 5.0-day mean revisit, observed and predicted;
        samples equal at 88% of points (:doc:`coverage/ValidateRevisitSentinel2`)
+   * - Global revisit statistics (`compute_revisit_statistics`)
+     - Li and Roy (2017): Landsat 8 and Sentinel-2 over 2016, Tables 1 to 4; acquisitions of 2019 at land sites
+     - Mean counts within 0.2 observations and mean average revisit intervals within 0.04 days of the paper's, medians
+       equal or nearly, and the shares of points at all but 2 of the 36 modes of Landsat 8, Sentinel-2A, and the two
+       combined within 5.2 points, with local times (daylight saving); the paper's
+       Sentinel-2B was near 44 deg behind Sentinel-2A, not 180 deg as stated; mean maximum revisit intervals 5 days
+       longer (Antarctic polar night); 84 to 88% of sunlit passes acquired in 2019
+       (:doc:`coverage/ValidateRevisitLandsatSentinel2`)
    * - Regions (`collect_region_observations`)
      - Sentinel-2 over six countries; Sentinel-1C over polar regions
      - All 114 and all 210 acquired passes predicted, including regions around both poles and across the
@@ -257,9 +283,16 @@ Coverage Analyses
        errors 1.02 to 1.05; 94 to 95% within 2 predicted standard deviations); designs ranked by an order of magnitude,
        as predicted; independent samples (`sigma / sqrt(n)`) overpredict dense sampling by up to 1.8 times
        (:doc:`coverage/ValidateSamplingErrorIMERG`)
+   * - Global means of wide-field radiometers (`sample_field` radiometer, `PrecessingOrbit`, `compare_binned_means`)
+     - Hocking et al. (2024): 48 radiometers in polar, sun-synchronous, and precessing orbits, hourly CERES SYN1deg,
+       2001-2003
+     - Precessing inclinations within 0.04 deg, drifting 6 and 4 times a year; kernel within 0.002 of the view factor;
+       errors of 12 constellations within 0.05 W/m² of the study's tables with the shortwave correction (0.09 without);
+       single satellites match its figures (correlations 0.996 to 1.000) once sampled with its half-hour lag of the
+       hourly fields (:doc:`coverage/ValidateGlobalMeanSamplingCERES`)
 
-Limb, Occultation, and Satellite-to-Satellite Analyses
-======================================================
+Limb, Occultation, Reflectometry, and Satellite-to-Satellite Analyses
+=====================================================================
 
 .. list-table::
    :header-rows: 1
@@ -288,6 +321,15 @@ Limb, Occultation, and Satellite-to-Satellite Analyses
      - Range between formation satellites within 21 m (standard deviation); closest approaches within 1 m and 0.3 ms
        (median) of SOCRATES; every window at least `min_duration` long found, down to 0.1 s
        (:doc:`limb_and_space/ValidateSpaceGRACEFO`, :doc:`limb_and_space/ValidateSpaceSOCRATES`)
+   * - GNSS reflectometry (`collect_reflections`, `ReflectometryReceiver`, `compute_reflection_point`)
+     - CYGNSS Level 1 (version 3.2), 13 December 2026, six spacecraft and GPS
+     - Specular points within 12 to 26 m (median) of CYGNSS's over the sea given the same positions (120 to 740 m
+       over land, where CYGNSS uses terrain); from element sets, 99.8% of the recorded reflections seen, incidence
+       within 0.01 deg and directions in the body within 0.08 to 0.38 deg (median); 86.5% of the recorded
+       reflections tracked with tabulated antenna patterns (83.0% with parabolic beams), 92.0% of those with a
+       figure of merit above zero among TAT-C's top four; specular points by latitude within 2.5% (6% more from 30
+       to 45 N); shares of 0.25 deg cells sampled in a day within 0.06 points and their 6-hour periods within 0.01
+       (:doc:`limb_and_space/ValidateReflectionsCYGNSS`)
 
 Ground Systems and Navigation
 =============================
@@ -308,6 +350,14 @@ Ground Systems and Navigation
      - NOAA-20 product granules
      - Mean latency 21 vs. 23 minutes, within 9 minutes per granule (95th percentile), the difference being processing
        time (:doc:`ground_systems/ValidateLatencyNOAA20`)
+   * - Latency definitions (`compute_latencies`, `schedule_contacts`)
+     - ATMS raw, calibrated, BUFR, and NUCAPS granules of Suomi NPP, NOAA-20, and NOAA-21
+     - Contact midpoint within 0.1 minutes of the mean ground receipt of NOAA-20 and NOAA-21 (4.6 minutes per granule,
+       95th percentile), better than the contact start; Suomi NPP needs `during_contact="next"` and one contact per
+       orbit; every contact of the catalog's JPSS stations makes latency 18 to 55% too short; processing to BUFR adds
+       about 4 minutes, its median (`processing`) within about a minute for NOAA-20 and NOAA-21; ASPEN's 1.5 h for
+       ATMS is four times the ground receipt of NOAA-20
+       (:doc:`ground_systems/ValidateLatencyStagesJPSS`)
    * - Dilution of precision (`compute_dop`)
      - GPS, Galileo, BeiDou, and GLONASS broadcast ephemerides at six IGS stations
      - Within 0.01% (median) of an independent computation for the same satellites, including a clock per system
@@ -453,6 +503,24 @@ Trade Studies
      - 0.86 to 0.87 times the paper's profiles at 520 km and 1.05 to 1.12 times at 800 km (1.9 to 2.5 times without
        yields); shares by latitude region within 2.4 points; the reduction at 800 km unchanged (7.0% and 6.3%)
        (:doc:`trade_studies/ValidateProfileCountsRO`)
+   * - Profile counts of a multi-mission radio occultation flyout (`collect_occultations`, `get_system`,
+       `build_payload`, `get_transmitters`, `RecordingYield`)
+     - NOAA NESDIS RO analysis of alternatives, Phase 1 (2025): daily profiles by latitude band of COSMIC-2 and
+       partner missions, 2024 to 2036 (Figure 1, digitized)
+     - COSMIC-2's catalog yields give its 2024 profiles (1,007 vs. 1,017 a satellite and day); Figure 1 implies
+       COSMIC-2 at about 8,700 profiles a day, 1.6 to 1.7 times delivered; with the missions' counts fitted to the
+       global counts, the bands TAT-C's geometry gives are within 3.6% (tropics) and 4.6% (mid-latitudes), and 4 to
+       15% low at polar latitudes; the criteria fail in 2035, as published
+       (:doc:`trade_studies/ValidateArchitectureRO`)
+   * - Six-hour refresh of an equal-area grid (`generate_cells_equal_area`, `collect_occultations`)
+     - Same study: refresh of 500 km cells with 4,000 commercial profiles a day (Figure 3), and with six satellites
+       at 30 deg and two sun-synchronous ones from 2029 (Figure 4)
+     - TAT-C's random draws at each satellite's count refresh as many cells as the partners' recorded profiles
+       of 7 July 2024 (within 2 points in every band); the baseline alone within 2.7 points globally (polar 7 to
+       16 points high, on a cylindrical equal-area grid as well, unexplained); with the eight satellites' count fitted in 2029 (2,173 a day), Figure 4 within 2.7 points
+       to 2036 except at polar latitudes, and global refresh above 90% from 2029, as published, if the six are in
+       different planes; the study's commercial profiles add refresh midway between an evenly spread fleet and
+       Spire's 2024 profiles (:doc:`trade_studies/ValidateArchitectureRO`)
    * - Altitude sizing of very low orbits (`compute_atmospheric_density`, `compute_drag_acceleration`,
        `size_spacecraft`, `compute_budget_propellant_mass`, `PowerSystem`, `compute_orientation_factor`,
        `compute_beta_angle_range`, `InstrumentPerformance`)
@@ -472,6 +540,145 @@ Trade Studies
        are not identified for VHR-2 (0.93) or SAR-1 (1.37), which other inputs fit as well, and VHR-1's (3.64, 3.9
        times VHR-2's) fits its masses alone but not its arrays, and exceeds what accommodation gives for one geometry
        (:doc:`trade_studies/ValidateAltitudeSizingVLEO`)
+   * - Visits of nanosatellite constellations (`collect_observations`, `swath_width_to_field_of_regard`,
+       `WalkerConstellation`)
+     - Cheng and Lucia (2025): Planet's Dove constellation and synthetic constellations of 160 satellites
+       (Figs. 5 to 8, digitized from the paper's vector paths)
+     - The 152 Doves imaging on 1 July 2024 give Fig. 5's visits a day within 6% from the equator to 69 deg, and
+       Fig. 6's median and 95th-percentile intervals between visits within 0.2 and 0.6 h (with Flock 1C, drifted 4 to
+       7 h in local time from the other Doves, the medians move by 3 to 5 h); toward the Doves' highest latitude,
+       TAT-C's visits follow the swath geometry within 2%, twice Fig. 5's at 81 deg; evenly spaced planes reproduce
+       Fig. 7's intervals within 0.13 h, and Fig. 8's visits a day by inclination, swath, and footprint within 7%
+       (:doc:`trade_studies/ValidateCaptureLatencyNanosatellites`)
+   * - Capture latency within a budget (`select_captures`, `compute_response_statistics` with `onset_density`)
+     - Cheng and Lucia (2025): the Geoduck scheduler and its baselines for fires (NASA FIRMS) and landslides (NASA's
+       Global Landslide Catalog) (Figs. 11 to 14 and 16)
+     - Latencies by number of planes within 0.2 h of Fig. 16's medians from two captures a day; Fig. 14's plateaus are
+       those of synthetic constellations of several planes, not of the Doves (7.2 vs. 4.0 h at the equator); with
+       smoothed seasonal densities, Geoduck reduces the median latency by 1.38 to 2.58 times against Random (Fig. 11:
+       1.43 to 2.53) and the tail by 1.66 to 3.40 times (1.78 to 3.08), with medians within 2.7 h of Fig. 11's;
+       the reductions fall to 1 by three captures a day (Fig. 12), and Geoduck needs 2.2 to 2.5 times fewer captures
+       than Random for median latencies of 8 to 30 h (Fig. 13: 1.8 to 2.2); Random's medians follow a Poisson process (16.6 h), 6 to 29% above
+       Fig. 11's; the exact statistics fall within the spread of the paper's 1000 sampled onsets (about ±6%)
+       (:doc:`trade_studies/ValidateCaptureLatencyNanosatellites`)
+   * - Passes of Sentinel-2 (`collect_observations`, `GeneralPerturbationsOrbit.from_tle` with `repeat_cycle`)
+     - McGrath et al. (2023): Sentinel-2A and 2B over four sites, 2018 to 2022 (Tables 2 to 4), and the archive's
+       Level 2A acquisitions (Microsoft Planetary Computer)
+     - Passes predicted from element sets of 2026 include all 2,126 acquisitions of the sites, of which the archive
+       holds 96 to 99% of the passes, with no drift over the five years; 146 and 73 passes a year match Table 3
+       (151 and 73) within 4%; the paper's analytical images a year (reproduced within 3%) overstate Madrid's passes
+       by 36%, as a site sees a fixed set of relative orbits
+       (:doc:`trade_studies/ValidateCloudFreeRevisitSentinel2`)
+   * - Chances of a clear site (`build_climatology`, `sample_climatology`, `sample_field`)
+     - McGrath et al. (2023): the archive's scene classification of each acquisition (1 km square), with MODIS
+       Terra and Aqua (monthly and daily) and ERA5 cloud fraction
+     - Climatologies' mean chances within 0.06 of the archive's clear shares (ERA5 within 0.01) at three sites and
+       0.09 low at Bobo-Dioulasso (Terra on the day as well); Terra's cloud fraction on the day lowers Brier scores
+       by 25 to 56% at every site, and ERA5 at the pass by 23 to 42% at three sites; tiles under X%
+       cloud within 4 points of Table 4 at Madrid and Bobo-Dioulasso, while ERA5's cell shares under X% are 10 to
+       40% low
+       (:doc:`trade_studies/ValidateCloudFreeRevisitSentinel2`)
+   * - Time to a clear image (`compute_response_statistics` with `probability_column`, `simulate_clear_sky`)
+     - McGrath et al. (2023): days needed for a 60 to 90% chance of a cloud-free image (Table 2) and mean days
+       between images under X% cloud (Tables 5 to 8)
+     - Exact days for a 90% chance with ERA5's climatology within 15% of the archive's (22.8, 19.5, 26.1, 24.1 vs.
+       19.9, 22.6, 30.1, 22.8 days), against Table 2's 15 to 60% short (17, 9, 17, 14); persistent weather (0.9 to
+       1.7 day correlation) adds up to 3.1 days; mean days between clear acquisitions within 4% at three sites
+       (:doc:`trade_studies/ValidateCloudFreeRevisitSentinel2`)
+   * - Sampling of GNSS reflectometry constellations (`collect_reflections`, `ReflectometryReceiver`)
+     - Winkelried, Ruf, and Gleason (2023): four designs of 24 receivers at 800 km with GPS, Galileo, and SBAS
+       (Table 1)
+     - With CYGNSS's fitted beams at the gain of the paper's larger arrays (the paper gives no patterns), spatial
+       coverage of a 25 km grid in a day within 1 point globally and in every zone except for 30-30-30 (57.5% vs.
+       63.0% globally, 20.5% vs. 35.5% at middle latitudes); temporal coverage lower in every zone, by 0.02 to 0.55
+       of the four 6-hour periods, with 10 to 11 reflections tracked a second of 16 channels; beams narrowed for the
+       arrays, or a lower minimum range-corrected gain, bracket the paper's results
+       (:doc:`limb_and_space/ValidateReflectionsCYGNSS`)
+   * - Latency through inter-satellite links and the cost of ground networks (`collect_crosslinks`,
+       `compute_latencies` with `crosslinks`, `onboard_processing`, and `processing`, `price_ground_services`)
+     - Kling, Moser, Hiebl, and Ziegler (2023): Walker constellations at 600 and 700 km, 11 ground stations, six areas
+       of interest, and every network's latency (PM2AOS) and OPEX (Figs. 7 to 13, Table 4)
+     - Mean latencies of Fig. 7's networks 74.1, 53.0, and 20.7 vs. ~77, ~53, and 20 min (waiting for the next
+       acquisition of signal; 13.4 for the last if downlinked during a contact), OPEX within 1.5 M EUR except one network
+       (12.2 vs. 9); fronts of the 90th percentile from 40.2 (contacts of 8 min or more; paper: above 40) and 30.6 (all
+       contacts) to 313 min (~320); lower OPEX at 600 km and higher with five planes at the same latency, but a gap at
+       600 km between 40 and 60 min, not 20 and 40; 60 min of processing 136.8 min onboard vs. 100.2 on the ground (~140,
+       ~100); with ISLs (downlinked once in view, as the paper's algorithm stops) least 20.3 min (~20), 19.3 with five
+       planes, 8.0 with shorter link times (~10), 25.0 within planes only, fronts ending at 67 min (~50); Table 4's
+       points within 2 min of latency, the star at 6.7 vs. 5 M EUR and the triangle's network not found
+       (:doc:`trade_studies/ValidateLatencyCrosslinks`)
+   * - Orbits and viewing geometry against Orekit, and an audit of a scheduling benchmark (`schedule_tasks` with
+       given opportunities, `Agility.slew_times`, `order`, `max_images_per_orbit`, `compute_tasking_metrics`)
+     - Yin et al. (2026), EOS-Bench: 20 agile satellites imaging 500 targets over 12 hours, with access windows
+       computed by Orekit and the schedules of 8 solvers
+     - Cross-check: with one two-body phase a satellite, at one epoch (27 April 2026 17:29:55 UTC, to 0.1 s for 12
+       of 14 satellites), the windows' edges are at Orekit's 5° horizon (within 0.05°), and their attitude angles
+       are TAT-C's inertial angles of the same views (correlation −0.98 to −1.0). Audit: the instance's orbits are
+       not at their stated epoch (its format falls back to the time of generation; 3% of windows above the horizon
+       from it), its envelope bounds inertial angles (median 60° off nadir), every published schedule slews faster
+       than the paper's transition times (its angles are never read, so slews take a constant 11.66 s, which
+       likely makes the paper's agility analysis compare identical problems), and the exact MIP's candidates reach
+       21% of the windows. The instance is not a reference for scheduling quality: on the same windows and rules,
+       TAT-C's greedy insertion compares like for like with the published solvers (TP 2838 within the
+       benchmark's count of images by orbit, vs. SA's 2833)
+       (:doc:`trade_studies/ValidateGeometryEOSBench`)
+   * - Collision risk of sized satellites and constellations (`DebrisFlux`, `compute_collision_probability`,
+       `compute_fragment_count`, `size_spacecraft` with `debris_flux`)
+     - Mackintosh et al. (2026): optical satellites sized for 0.5 m from 300 to 1000 km, and constellations of them
+       for coverage above 40 deg within an hour, in the flux of MASTER-2009 (2019) and MASTER-8.0.5 (2024)
+       (Tables 1, 4, and 5, Figs. 4 to 11)
+     - Table 4's probabilities, fragments, and emission potentials to its precision, in the cells below each altitude
+       its probabilities identify; one solar activity of TAT-C's thermosphere (an index of 0.75) gives its nine wet
+       masses within 1.5%, but its propellant (eq. 6, and the velocity of drag of the wet mass) understates its 300 km
+       design (107 vs. 356 kg by `size_spacecraft`, with 1.9 to 2.2 times the probability); the probability peaks
+       50 km above the flux, as published; eqs. 14 to 23 give Table 5's counts, but TAT-C's coverage of the counted
+       Walker constellations observes 49 to 54% of 40 deg N in the worst hour, as eq. 21 doubles the swath (88 to 93%
+       with half of it, and nearly twice the probability); two values of its tables and eqs. 17 and 19 misprinted
+       (the counts unchanged) (:doc:`trade_studies/ValidateCollisionRiskMASTER`)
+   * - Regional coverage patterns on a common ground track (`CommonGroundTrackConstellation`,
+       `compute_access_profiles`, `compute_coverage_timeline`, `design_constellation_pattern`)
+     - Lee et al. (2020): five examples of satellites trailing a seed on one repeat ground track (APC
+       decomposition, quasi-symmetric baseline, and BILP with Gurobi)
+     - With the J2000 epoch in TT (noon UTC leaves two printed patterns 13 steps short), every member of the
+       printed patterns of Examples 1 and 5, propagated on its own orbit, sees its points as the seed does shifted by
+       its steps (Example 3's, of a period above SGP4's deep-space 225 minutes, at all but 0.01% of points and steps); the
+       baseline's numbers of satellites (22, 33, 6, 96) and patterns reproduced; the printed BILP patterns keep
+       their requirements, and Example 5's coverage shares reproduced to 0.1%; with HiGHS in 20 minutes, the
+       paper's 18 and 10 satellites without proof of optimality, 25 against 24, and on a grid of Antarctica
+       other than the paper's, 7 (bound 5) against the baseline's 6; Example 4 is optimal at 32 against 29, a gap
+       no change of points, epoch, inclination, or vertical explains, but within the access a degree of
+       elevation adds (:doc:`trade_studies/ValidateConstellationPatternsAPC`)
+   * - Multi-echelon spares (`SupplyChain`, `SparesPolicy`, `SparesCost`, `evaluate_spares`, `simulate_spares`,
+       `spares_space`, `Study`, `optimize_pymoo`)
+     - Jakob et al. (2019): spares of 40 planes of 40 satellites at 1,200 km in each plane and in parking orbits that
+       drift under the planes (Table 6), 25 random problems (Tables 3 and 4), and savings by failure rate (Fig. 6)
+     - Both published costs reproduced (503.2 and 319.2 vs. 319.1 million USD a year; 319.15 with altitudes above the
+       equatorial radius, the rest from the paper's 365-day year), a saving of 36.6%; the parking altitude (792.3 km)
+       within 3 to 5 km of the highest that meets the required fill rate, where the optimum of the paper's other
+       variables lies; the model, as the paper's, does not hold the spares drifting to their planes by default (8.8 a
+       year at 792.3 km, holding which reduces the saving to 34.8%); analytic model within 0.3% of simulations on average (paper:
+       4.1%); cheaper policies than both published optima (484.2 in-plane, Q = 21 and s = 3; 309.0 with three parking
+       orbits at 723 km, 308.6 simulated), found by genetic searches that end at 309.0 to 330.3 by seed; the paper's
+       bound of 10 on the parking order limits these optima: within bounds widened to the launch capacity, one spare
+       at a time in the planes from parking orbits that receive full launches costs 287.7 (9.9% less than 319.1, 288.1
+       simulated); Fig. 6's peak saving at 0.01 failures a year and single parking orbit at 0.001 reproduced, savings
+       within 6.4 points, and larger at every failure rate within the wider bounds (13.2% to 52.0%)
+       (:doc:`trade_studies/ValidateSparesMultiEchelon`)
+   * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
+       `compare_cost_effectiveness`, `efficient_frontier`)
+     - Boukabara and Hoffman (2022): ATMS's benefit to global NWP (Figs. 2 and 3); Hoffman et al. (2025, WCAS): eight
+       constellations' lives saved from CAT events and cost effectiveness (Figs. 4, 8, and 12); Hoffman et al. (2025,
+       JTECH): sensor costs, design ensembles, and the refresh of copies of a sensor
+     - Fig. 3b's scores reproduced except the refresh of the temperature and humidity profiles (0 in Fig. 3b, 0.67
+       from Fig. 2's tables): benefit 0.454 from the tables, 0.429 from Fig. 3b's scores (paper 0.43); lives saved
+       within 4 a year for an event and 2 in total in six cases (1279 vs. 1278 in the standard case); INB within
+       $0.01B; the paper's efficient frontier (BL-EC, GEO-EC, ALL-EC, ALL-MC) with extended dominance (BL-MC
+       is not dominated); in the MC Costs case, GEO-MC joins it and BL-MC lies $0.014B below it (the paper adds
+       both); JTECH's design ensembles (1023 and 1,151,999 constellations, $56M to $6.84B and $14.96B). TAT-C's
+       simulation of one ATMS refreshes every 11.5 h (ASPEN 12 h), with latencies of 0.33 to 0.81 h by network (1.5 h)
+       and a benefit of 0.452 to 0.455 (0.454); constellations of two to four refresh 4 to 15% faster than ASPEN's rule
+       of 12 h over the number of satellites, depending on their planes, and agree with it that two satisfy the refresh
+       of global NWP (:doc:`trade_studies/ValidateBenefitASPEN`)
 
 Modeling Guidance
 =================
@@ -520,7 +727,11 @@ numerical error in TAT-C:
   observations a subset: Sentinel-2A's reduced plan, Landsat's low-Sun and
   night requests, 37 to 81% of predicted COSMIC-2 occultations recorded, and
   missing SSMIS data in TC PRIMED. A minimum target solar elevation of about
-  5 deg reproduces the acquisitions of sun-synchronous land imagers.
+  5 deg reproduces the acquisitions of sun-synchronous land imagers. Over a
+  year, Landsat 8 and Sentinel-2 acquired 84 to 88% of their sunlit passes over
+  land; the medians of counts and average revisit intervals hardly change, but
+  missed passes lengthen maximum revisit intervals (doubling the median of
+  Sentinel-2A and 2B together, from 5 to 10 days).
 * **Coincidences of samples.** Observation periods of scanning instruments last
   minutes; compare their epochs with `instantaneous=True`.
 * **Statistics of sampled fields.** A single month's standard deviation of
@@ -528,6 +739,12 @@ numerical error in TAT-C:
   0.16); smoothed or regional standard deviations, from climatology or another
   period, give calibrated sampling errors, and one regional decorrelation time
   suffices.
+* **Times of hourly fields.** Give `sample_field` the times of hourly means at
+  the middles of their hours, so that nearest values take the hour that
+  contains each sample. Taking the last time stamp at or before each sample
+  of means stamped at their middles (as Hocking et al.'s code does) lags the
+  fields by half an hour, which moves the biases of single satellites by half
+  an hour of local time, though not the errors of their ensembles.
 * **Correlation of cost growth.** `CostModel.correlation` correlates the normal
   scores from which the growths of components are drawn; the growths of skewed
   distributions are correlated slightly less (0.486 for 0.5, with the cost
@@ -595,18 +812,117 @@ numerical error in TAT-C:
 * **Navigation constellations.** Model the operational satellites (those with
   healthy broadcast ephemerides); public TLE groups include others, which make
   DOP 4 to 16% optimistic.
-* **Drag compensation.** Size the propellant and power of drag compensation at
-  high solar activity (`SpacecraftSizing(activity="high")`), the conservative
-  density of conceptual design, which is 2.7 times TAT-C's default moderate
-  density at 330 km. Below about 300 km, the electric thrusters of the
+* **Solar activity in lifetimes and drag.** The default `SolarCycle` is a
+  mean cycle, not a forecast: its strength of 1 exceeds every cycle since
+  1964 (whose largest 81-day mean indices were 0.57 to 0.89), and its cosine
+  falls later than real cycles (0.83 in December 2026, when the measured
+  index was 0.33). Its lifetimes err short, which is safe for propellant and
+  for outlasting a life but not for disposal: for a mission from 2027, its
+  altitude window without propulsion lies 40 to 90 km above that of sampled
+  forecasts. State today's activity and the expected next minimum as a
+  `SolarActivityHistory` followed by a `SolarCycle`, sample the next cycle's
+  timing, length, and strength (`SolarCycle.strength`), and the drag
+  coefficient (2.2 ± 0.3 for spheres, more for a spacecraft in design), and
+  check each requirement at its own end: the shortest lifetimes for an orbit
+  that must outlast its life, the longest for the disposal rule, and the
+  most drag for propellant (:doc:`../examples/sizing/PlanForSolarActivity`).
+  Under measured activity, lifetimes are within about 15% in the median, and
+  up to about 40%, as for operations.
+* **Drag compensation.** Size the power of drag compensation at high solar
+  activity (`SpacecraftSizing(activity="high")`), the conservative density
+  of conceptual design, which is 2.7 times TAT-C's default moderate density
+  at 330 km; held over a life, it overstates the propellant by 1.7 times
+  even for a life that spans a solar maximum, and by 7 times for one in a
+  declining phase (:doc:`../examples/sizing/PlanForSolarActivity`). Below about 300 km, the electric thrusters of the
   published optical design use more power than its 400 W payload, so size
   their power (`thruster_efficiency`) and the arrays that supply it (`PowerSystem`, whose `drag_coefficient` adds the
   arrays' drag) rather than a power fraction of the payload's alone.
+* **Priors of capture schedules.** An optimal schedule trusts its density of
+  onsets: with the prior year's daily events as Geoduck's prior
+  (`select_captures` with `onset_density`), places of tens to hundreds of
+  events a year wait 43 to 157 h at the median (9 to 12 h with a smoothed
+  density), as days without events in the prior year get no captures. Smooth
+  a prior of past events (`estimate_onset_density`, a kernel density of their
+  days of the year) or mix it with a uniform density (its
+  `uniform_fraction`) before scheduling with it.
+* **Retired satellites of a fleet.** A catalog's group of a fleet includes
+  satellites no longer operating, whose orbits may have drifted from the
+  others': Planet's Flock 1C, 4 to 7 h from the other Doves in local time,
+  fills the gap between the modes of their intervals between visits and moves
+  their medians by 3 to 5 h. Model the operating satellites.
+* **Clouds at a point and over an area.** A mean cloud fraction is the chance
+  that a point (such as a site's 1 km square) is cloudy: sample a
+  climatology's mean (`sample_climatology`) at the month and local time of
+  each pass. The chance that an area (such as a 110 km tile) is nearly clear
+  is far smaller; the share of times a reanalysis's cell is nearly clear
+  (`at_most` of `build_climatology`) underestimates it by 10 to 40%.
+* **Time to a clear image.** Take the quantiles of the waits with each pass's
+  chance (`compute_response_statistics` with `probability_column`) rather than
+  ln(1 - p) / ln f images at an analytical rate, which with an annual
+  cloud fraction and a longitude-averaged count of images needed 15 to 60%
+  fewer days than Sentinel-2's archive. Add persistent weather
+  (`simulate_clear_sky`, correlation times of 1 to 2 days from
+  `estimate_correlation_time` of a reanalysis) where clear images in a row
+  matter: the longest waits grow by up to 12%. A single year of
+  archive varies by tens of percent about the five-year value.
+* **Reflectometry antennas.** The number of reflections a receiver tracks,
+  and so its temporal coverage, depends on its antennas' field of view and
+  its least range-corrected gain more than on its orbit: beams narrowed for
+  larger arrays halve the reflections tracked and lower the revisits of 24
+  receivers by a third. State both, and check the mean number tracked against
+  the receiver's channels. A tabulated `GainPattern` reproduces CYGNSS's
+  choice of reflections better than a parabolic beam.
+* **Downlink during a contact.** Whether data observed while its satellite
+  is in contact is downlinked at once (`during_contact="immediate"`) or waits
+  for the next contact (`"next"`) changes a network's mean latency by a third
+  (13.4 against 20.7 minutes for Kling et al.'s three polar and southern
+  stations), and the advantage of inter-satellite links by 6 minutes. State
+  the rule, and use the same one with and without crosslinks.
+* **Scheduling benchmarks.** Check a benchmark's access windows against its
+  stated orbits and attitude envelope, and its published schedules against
+  its stated rules, before comparing schedulers on them; then compare them on
+  the same windows and rules (`schedule_tasks(opportunities=...)` with the
+  benchmark's angles, durations, slew times, and per-orbit limits). The
+  published EOS-Bench instance follows neither its stated epoch nor its
+  stated envelope, and its published schedules do not follow its transition
+  times, so it cross-checks geometry but not the quality of schedules.
+* **Counts of satellites for coverage.** Check an analytic count of the
+  satellites that cover a region in a time against TAT-C's coverage of the
+  constellation it counts: the published count of `ValidateCollisionRiskMASTER`
+  covers about half the latitude band it intends, as it doubles the swath of
+  each pass, and with the swath corrected remains a lower bound (88 to 93% of
+  the band in the worst hour), as passes overlap.
+* **Constellation patterns.** Give `design_constellation_pattern` a time
+  limit: SciPy's HiGHS finds published patterns of the fewest satellites but
+  may not prove them optimal in hours, and on large problems its
+  time-limited pattern can need more satellites than the quasi-symmetric
+  baseline (`method="symmetric"`), so compare the two, and report the lower
+  bound. A pattern found within a time limit depends on the machine and its
+  load. Elements "in J2000" are at noon TT, 64 s before noon UTC, which moves
+  a ground track enough to break a published pattern. In SGP4, members of
+  orbits whose periods are 225 minutes or more stray from the seed's ground
+  track by kilometers (the Moon's and Sun's perturbations depend on the
+  time), so check their own access near the edges of passes.
+* **Benefits of constellations.** ASPEN's refresh of *n* copies of a LEO
+  sensor (its refresh divided by *n*) is 4 to 15% slower than simulated, and
+  does not depend on their planes. The maximum benefit by variable combines
+  sensors of different types without combining their sampling: it suits
+  applications that view each variable from its best source, but is a lower
+  bound for those that assimilate every observation, such as global NWP. Score
+  the performance of the constellation as a whole (its simulated refresh and
+  coverage) for those. Judge alternatives by the efficient frontier with
+  extended dominance, as cost-effectiveness analysis does; without it,
+  alternatives that a mix of two others beats stay on the frontier.
 
 Not Modeled
 ===========
 
 * Refraction: occultations and limb views use straight lines of sight.
+* Terrain and surface type in reflectometry: specular points are on the
+  ellipsoid raised by one elevation (hundreds of meters to kilometers from
+  CYGNSS's over land), and a receiver ranks reflections by range-corrected
+  gain alone, without a receiver's own rules for weak reflections or its
+  preferences among transmitters.
 * Scan duration: every pixel of a view is observed at one instant, which moves
   the pixels at the edges of a sweep by 1.5 to 4.5 km along track (MODIS, ATMS).
 * Non-uniform scan rates: limb scans are at a constant angular rate, so MLS's
@@ -616,6 +932,14 @@ Not Modeled
   schedules (only `schedule_tasks` times slews, by an agility, between the
   images it plans).
 * Acquisition plans, downlink processing time, and data gaps.
+* The Sun's interference with optical crosslinks: `collect_crosslinks` takes
+  lines of sight regardless of the Sun's direction (Kling et al. find its
+  interference negligible).
+* Synergies of observing systems in benefits: an `Application` scores one
+  performance table, so combining systems needs a table of their joint
+  performance, or the maximum benefit by variable; the benefit of
+  redundancy, and of performance past an application's most useful values,
+  is not valued.
 * Reconfiguration of satellites between shells and launches shared by planes,
   which `ValidateStagedDeploymentMLSD` writes in the notebook. The failures and
   capability phases of a mission are not summarized over the scenarios of an
@@ -634,6 +958,10 @@ Not Modeled
   coefficients (flat-plate coefficients of free-molecular flow reproduce
   published designs of novel materials without a drag factor, but not an
   optical design of current materials, which needs 3.6).
+* Evolution of debris: a flux of debris (`DebrisFlux`) is that of one
+  reference year, given by a study (TAT-C bundles none), over a satellite's
+  whole life, without the debris that its own constellation and later
+  launches add, and without its time in orbit before and after its life.
 * Daily cycles of sampled fields: sampling errors model a stationary field, so
   sun-synchronous sampling of a field with a strong daily cycle has errors up
   to 25% larger than predicted, and a small bias (2 to 3% for IMERG
@@ -683,4 +1011,27 @@ or added before the results above, including:
   of arrays along the flow and the fixed mass of power systems, which it
   found eq. (4) and a payload's fraction of the dry mass to miss, and arrays
   sized at the worst beta angle of their orientation over the life rather
-  than at a beta angle of 0.
+  than at a beta angle of 0;
+* crosslinks between satellites, the routing of data through them to the
+  earliest downlink, and the time to process data onboard before it is sent,
+  which `ValidateLatencyCrosslinks` needed;
+* tables of slew times by angle, slew angles summed by axes, task orders by
+  profit and flexibility, durations by task, limits of images per orbit,
+  given opportunities with their attitude angles, and schedule metrics in
+  `schedule_tasks`, which `ValidateGeometryEOSBench` needed to compare it
+  with published schedulers on the same windows and rules, and an image's
+  move to the next orbit when its earliest orbit holds as many images as a
+  limit;
+* orbits whose planes drift through local time (`PrecessingOrbit`), a
+  wide-field radiometer in `sample_field`, global means of samples binned by
+  cell (`compare_binned_means`, `summarize_binned_means`), and the local-time
+  trajectories of satellites, which `ValidateGlobalMeanSamplingCERES` needed;
+* the risk of collision with orbital debris of sized satellites and
+  constellations (a table of the flux of debris, the probability of a
+  collision over the life, the fragments of a catastrophic collision, and
+  their emission potential), with columns of the evaluations of sized
+  designs, which `ValidateCollisionRiskMASTER` replicates;
+* constellations of satellites trailing a seed on a common ground track by
+  any delays, and the access profiles, coverage timelines, and patterns of
+  the fewest satellites of Lee et al. (2020), which
+  `ValidateConstellationPatternsAPC` found missing.

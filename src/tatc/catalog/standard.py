@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from .records import ConfigurationRecord
     from .schemas import InstrumentEntry
 
-STANDARD_VERSION = 11
+STANDARD_VERSION = 12
 """The version of the thresholds in `get_gates`."""
 
 _LAST_THRESHOLD_CHANGE = 1
@@ -54,6 +54,7 @@ class InstrumentClass(str, Enum):
     PROFILER = "profiler"
     LIMB = "limb"
     OCCULTATION = "occultation"
+    REFLECTOMETRY = "reflectometry"
 
 
 # the version of the standard that added each class's gates
@@ -70,6 +71,7 @@ _CLASS_VERSIONS: dict[InstrumentClass, int] = {
     InstrumentClass.PROFILER: 6,
     InstrumentClass.LIMB: 7,
     InstrumentClass.OCCULTATION: 7,
+    InstrumentClass.REFLECTOMETRY: 12,
 }
 
 
@@ -226,6 +228,18 @@ _OCCULTATION_RECALL = Gate("occultation_recall", 99, False, "%", "Occultation re
 _OCCULTATION_POSITION = Gate(
     "tangent_position_median", 2, True, "km", "Tangent point position, median"
 )
+# version 12: GNSS reflectometry receivers, whose recorded reflections are seen
+# (with every reflection their thresholds allow) with specular points compared
+# with the recorded specular points, and tracked (with their channels, as their
+# receivers rank reflections) at the same times; the times are those of the
+# records, so there is no epoch gate
+_REFLECTION_RECALL = Gate("reflection_recall", 99, False, "%", "Reflection recall")
+_SPECULAR_POSITION = Gate(
+    "specular_position_median", 5, True, "km", "Specular point position, median"
+)
+_REFLECTION_TRACKED = Gate(
+    "reflection_tracked", 80, False, "%", "Recorded reflections tracked"
+)
 
 # gates of the coverage and timing grades that do not depend on epoch accuracy
 _SWEEP_GATES: dict[InstrumentClass, tuple[Gate, ...]] = {
@@ -274,6 +288,12 @@ _GATES: dict[tuple[InstrumentClass, Grade], tuple[Gate, ...]] = {
     # geostationary instruments have only a coverage grade
     (InstrumentClass.GEOSTATIONARY, Grade.COVERAGE): (_PRODUCT_LIMIT,),
     (InstrumentClass.GEOSTATIONARY_REGIONAL, Grade.COVERAGE): (_FIELD_OF_REGARD_IOU,),
+    # version 12: reflectometry receivers have only a coverage grade
+    (InstrumentClass.REFLECTOMETRY, Grade.COVERAGE): (
+        _REFLECTION_RECALL,
+        _SPECULAR_POSITION,
+        _REFLECTION_TRACKED,
+    ),
     (InstrumentClass.CROSS_TRACK, Grade.SAMPLE_SIZE): (_SAMPLE_SIZE, _PIXEL_POSITION),
     (InstrumentClass.CONICAL, Grade.SAMPLE_SIZE): (_SAMPLE_SIZE,),
     # version 8: the sample sizes of pushbroom imagers, with the gates of
@@ -386,8 +406,8 @@ def is_compatible(
     class, 4 the scatterometer class, 5 the regional geostationary class, 6 the
     profiler class, 7 the limb and occultation classes, 8 the sample size grade
     of the pushbroom class, 9 that of the lidar, profiler, and altimeter
-    classes, 10 that of the geostationary class, and 11 that of the SAR and
-    scatterometer classes.
+    classes, 10 that of the geostationary class, 11 that of the SAR and
+    scatterometer classes, and 12 the reflectometry class.
 
     Args:
         instrument_class (InstrumentClass): The class of the instrument.

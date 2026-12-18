@@ -7,7 +7,8 @@ tools. The terrain and raster functions require the optional `preprocess`
 dependencies (``pip install tatc[preprocess]``); the airborne functions read
 the outputs of HyPlan, installed with the optional `airborne` dependencies
 (``pip install tatc[airborne]``); the feature functions require the optional
-`osse` dependencies (``pip install tatc[osse]``); the satellite functions
+`osse` dependencies (``pip install tatc[osse]``), as do climatologies; the
+satellite functions
 require no other dependencies.
 
 Terrain Masks
@@ -70,6 +71,18 @@ Satellites from Element Sets
 ----------------------------
 
 .. autofunction:: tatc.preprocess.satellites_from_element_sets
+
+Climatologies
+=============
+
+Climatologies of fields over time (such as the cloud fraction of a satellite
+record or a reanalysis) by month and local solar time, which
+:func:`tatc.analysis.sample_climatology` samples at observations.
+
+Build Climatology
+-----------------
+
+.. autofunction:: tatc.preprocess.build_climatology
 
 Rasters
 =======

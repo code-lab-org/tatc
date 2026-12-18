@@ -26,6 +26,7 @@ from tatc.generation import generate_points_fibonacci_lattice
 from tatc.schemas import (
     ActiveWindow,
     Architecture,
+    Crosslinks,
     DataFlow,
     DataGeneration,
     GroundStation,
@@ -110,6 +111,13 @@ def _metrics(observations):
     if len(observations) == 0:
         return {"observed": 0.0}
     return {"observed": 100 * observations.target_hash.nunique() / N_POINTS}
+
+
+def _build_playback(d):
+    """The satellites of a design, each of which plays back its recorder once
+    per contact."""
+    playback = SpacecraftCommunications(during_contact="next")
+    return [s.model_copy(update={"communications": playback}) for s in _build(d)]
 
 
 def _observations(directory=None):
@@ -1281,6 +1289,53 @@ class TestArchitectureStudy(unittest.TestCase):
         pd.testing.assert_frame_equal(values, expected.leave_one_out())
         self.assertIn("svalbard", values.index)
 
+    def test_during_contact_by_satellite(self):
+        """Each satellite's observations are downlinked by the during_contact
+        option of its communications (whatever the size of its
+        constellation), as an architecture's evaluation does, unless the
+        observations give one for every satellite; an unknown option raises a
+        ValueError."""
+        self.assertGreater(len({len(_build(d)) for d in self.designs}), 1)
+        # points within reach of the designs (inclined 60 deg) and of Svalbard,
+        # observed during its contacts
+        lattice = generate_points_fibonacci_lattice(count=2000)
+        x, y = lattice.geometry.x, lattice.geometry.y
+        near = Targets(
+            lattice[(y > 50) & (y < 65) & (x > -10) & (x < 40)].reset_index(drop=True)
+        )
+        study = ObservationStudy(
+            SPACE,
+            _build_playback,
+            Observations(near, START, HOURS),
+            _latency_metrics,
+            baseline=BASELINE,
+        )
+        given = ObservationStudy(
+            SPACE,
+            _build_playback,
+            Observations(near, START, HOURS, during_contact="end"),
+            _latency_metrics,
+            baseline=BASELINE,
+        )
+        self.assertNotEqual(study.fingerprint, given.fingerprint)
+        own, every = study.run(self.designs), given.run(self.designs)
+        for i, design in enumerate(self.designs):
+            built = study.architecture_of(design)
+            self.assertEqual(built.satellites[0].communications.during_contact, "next")
+            for results, option in [(own, None), (every, "end")]:
+                expected = evaluate_architecture(
+                    built,
+                    near._of(study.realize(design, 0)),
+                    START,
+                    START + HOURS,
+                    _latency_metrics,
+                    during_contact=option,
+                ).metrics
+                self.assertAlmostEqual(results["latency"].iloc[i], expected["latency"])
+        self.assertFalse((own["latency"] == every["latency"]).all())
+        with self.assertRaisesRegex(ValueError, "during_contact"):
+            Observations(TARGETS, START, HOURS, during_contact="later")
+
     def test_windows_and_contacts_cached(self):
         """Members are observed in their windows, and contacts are cached on
         disk, and pruned."""
@@ -1314,6 +1369,66 @@ class TestArchitectureStudy(unittest.TestCase):
             self.assertEqual(observations.prune(), 0)
 
 
+class TestCrosslinksCached(unittest.TestCase):
+    """
+    Unit tests for the crosslinks of architectures, cached by observations.
+    """
+
+    def setUp(self):
+        self.architecture = BASELINE.with_members(
+            [
+                Satellite(
+                    name=f"s{i}",
+                    orbit=SunSynchronousOrbit(
+                        altitude=700e3, equator_crossing_time=crossing
+                    ),
+                    instruments=[Instrument(name="imager", field_of_regard=60)],
+                )
+                for i, crossing in enumerate(["10:30", "16:30"])
+            ]
+        ).model_copy(
+            update={
+                "crosslinks": Crosslinks(
+                    min_grazing_altitude=100e3, crosslink_time=timedelta(minutes=1)
+                )
+            }
+        )
+        self.design = SPACE.sample(1, seed=3)[0].realize(0)
+
+    def test_matches_evaluation(self):
+        """The cached crosslinks give the evaluation of the architecture, and
+        each pair's are computed once (in either order)."""
+        observations = Observations(TARGETS, START, HOURS)
+        evaluation = observations.evaluate(self.architecture, self.design)
+        expected = evaluate_architecture(
+            self.architecture, TARGETS._of(self.design), START, START + HOURS
+        )
+        pd.testing.assert_frame_equal(evaluation.observations, expected.observations)
+        self.assertGreater((evaluation.observations["hops"] > 0).sum(), 0)
+        cache = observations._crosslinks(START, START + HOURS)
+        self.assertEqual((cache.misses, cache.hits), (3, 0))
+        # (the satellites in another order, and without one)
+        reordered = self.architecture.model_copy(
+            update={"satellites": self.architecture.satellites[::-1]}
+        )
+        observations.evaluate(reordered, self.design)
+        observations.evaluate(self.architecture.without_members("s0"), self.design)
+        self.assertEqual((cache.misses, cache.hits), (3, 4))
+
+    def test_on_disk(self):
+        """Crosslinks are cached on disk, read in a fresh session, and pruned."""
+        with tempfile.TemporaryDirectory() as directory:
+            observations = Observations(TARGETS, START, HOURS, directory=directory)
+            first = observations.evaluate(self.architecture, self.design)
+            contexts = SatelliteCache._contexts(directory)
+            self.assertIn(("crosslinks", START, START + HOURS), contexts.values())
+            again = Observations(TARGETS, START, HOURS, directory=directory)
+            second = again.evaluate(self.architecture, self.design)
+            self.assertEqual(again._crosslinks(START, START + HOURS).misses, 0)
+            pd.testing.assert_frame_equal(first.observations, second.observations)
+            self.assertEqual(observations.prune(), 0)
+
+
 def _communicating(satellites, rate=150e6):
     """Satellites with a downlink at a rate and data generated at 10 Mbps."""
     return [
@@ -1336,13 +1451,16 @@ class TestDataFlowStudy(unittest.TestCase):
 
     def setUp(self):
         self.design = SPACE.enumerate()[3]
+        # the baseline satellites communicate too, so that the data flow of
+        # every satellite is modeled
         self.baseline = BASELINE.model_copy(
             update={
+                "satellites": _communicating(BASELINE.satellites),
                 "ground_stations": [
                     BASELINE.ground_stations[0].model_copy(
                         update={"communications": StationCommunications(antennas=1)}
                     )
-                ]
+                ],
             }
         )
 

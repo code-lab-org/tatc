@@ -23,8 +23,15 @@ from tatc.catalog.standard import (
 # (metric, limit, at most) by class and grade. These thresholds are frozen: they
 # must test new instruments rather than follow their results. A change needs a
 # new STANDARD_VERSION, with its reason, in docs/validation/standard.rst.
-FROZEN_VERSION = 11
+FROZEN_VERSION = 12
 FROZEN_GATES = {
+    # version 12 added the reflectometry class, with a coverage grade only, and
+    # changed no other gate
+    ("reflectometry", "coverage"): [
+        ("reflection_recall", 99, False),
+        ("specular_position_median", 5, True),
+        ("reflection_tracked", 80, False),
+    ],
     # version 11 added the sample size grade of the SAR and scatterometer classes,
     # and changed no other gate
     ("sar", "sample_size"): [("sample_size_within_3pct", 90, False)],

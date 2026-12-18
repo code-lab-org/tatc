@@ -4,6 +4,7 @@ Unit tests for adaptive replication.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import os
 import unittest
 import warnings
 
@@ -57,6 +58,11 @@ class TestRefine(unittest.TestCase):
         self.study = _study()
         self.designs = self.study.space.enumerate()
         self.results = self.study.run(self.designs)
+        # designs that remain uncertain warn (see test_warns_without_tolerance)
+        catcher = warnings.catch_warnings()
+        catcher.__enter__()  # pylint: disable=unnecessary-dunder-call
+        self.addCleanup(catcher.__exit__, None, None, None)
+        warnings.filterwarnings("ignore", r"\d+ designs remain uncertain", UserWarning)
 
     def test_designs_of_results(self):
         """Without designs, every design of the results may be refined; designs
@@ -212,7 +218,7 @@ class TestRefine(unittest.TestCase):
         at the call of the refinement."""
         with self.assertWarns(UserWarning) as context:
             refine(self.study, OBJECTIVES, self.results, self.designs, max_rounds=1)
-        self.assertEqual(context.filename, __file__)
+        self.assertEqual(os.path.normcase(context.filename), os.path.normcase(__file__))
 
     def test_precision(self):
         """A design about a tolerance from the front stops once precise enough."""

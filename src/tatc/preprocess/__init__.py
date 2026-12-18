@@ -5,10 +5,11 @@ a digital elevation model), which require `pip install tatc[preprocess]`, and
 the trajectories and instruments of aircraft from flight plans, recordings,
 and sensor models (e.g. those of HyPlan, installed with
 `pip install tatc[airborne]`), the features of the fields of nature runs
-(such as storms) and their tracks over time, which require
-`pip install tatc[osse]`, and satellites from files of element sets, which
-require no other dependencies. Each module is imported when first used, so
-that it requires only its own dependencies.
+(such as storms) and their tracks over time and climatologies of fields over
+time (such as cloud fractions), which require `pip install tatc[osse]`, and
+satellites from files of element sets, which require no other dependencies.
+Each module is imported when first used, so that it requires only its own
+dependencies.
 """
 
 from typing import Any
@@ -17,6 +18,7 @@ _MODULES = {
     "add_censoring": "tracking",
     "aircraft_from_hyplan": "airborne",
     "assign_lineages": "lineages",
+    "build_climatology": "climatology",
     "ChangeKind": "tracking",
     "classify_links": "tracking",
     "estimate_attitude": "airborne",
@@ -50,6 +52,8 @@ def __getattr__(name: str) -> Any:
     module = _MODULES.get(name)
     if module == "airborne":
         from . import airborne as source
+    elif module == "climatology":
+        from . import climatology as source
     elif module == "element_sets":
         from . import element_sets as source
     elif module == "features":

@@ -7,7 +7,7 @@ entry must show before it is called validated, so that entries can be compared
 and the claim means the same for each. An entry's tier is computed from its
 results and these thresholds, and cannot be declared.
 
-This is version 11 of the standard. The thresholds of version 1 were drafted from
+This is version 12 of the standard. The thresholds of version 1 were drafted from
 the earlier results below, so they can show little about those instruments. They
 were frozen before validating instruments new to TAT-C, which are their first real
 test. Changing a threshold requires a new version and a stated reason here.
@@ -118,6 +118,20 @@ Versions
        threshold of earlier versions changed, so their results still apply;
        results of these grades apply from version 11. The gate was adopted before
        any resolutions were analyzed.
+   * - 12
+     - Adds the reflectometry class, for GNSS reflectometry receivers (CYGNSS's
+       DDMI), whose observations are the specular points of reflections of
+       navigation satellites' signals, at the times of the records (so with no
+       epoch gate), and with a coverage grade only: at least 99% of recorded
+       reflections seen (with every reflection the receiver's thresholds allow),
+       specular points within 5 km of the recorded ones (median), and at least
+       80% of recorded reflections tracked with the receiver's channels. No
+       threshold of earlier versions changed, so their results still apply. Unlike
+       those of earlier classes, these gates were adopted after an analysis of
+       CYGNSS's reflections in :doc:`limb_and_space/ValidateReflectionsCYGNSS`
+       (99.8% seen, specular points 0.9 to 2.6 km away with element sets of good
+       accuracy, and 83% tracked with parabolic beams), so CYGNSS is not their
+       first test; its entry's values are fitted to data held out from its test.
 
 Rules
 =====
@@ -328,6 +342,32 @@ observations are tangent points in the atmosphere:
    * - Epoch, 95th percentile (timing)
      - ≤ 1 s
      - ≤ 1 s
+
+Reflectometry receivers have gates of their own, as their observations are
+specular points of reflections, each tracked by the receiver's own ranking:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 75 25
+
+   * - Metric
+     - Reflectometry
+   * - Reflection recall: share of recorded reflections that were seen (with
+       every reflection the thresholds allow) at the same time and transmitter
+     - ≥ 99%
+   * - Specular point position, median: distance of the seen reflections'
+       specular points from the recorded ones
+     - ≤ 5 km
+   * - Recorded reflections tracked: share of recorded reflections among those
+       tracked (with the receiver's channels) at the same time, on spacecraft at
+       the cataloged attitude
+     - ≥ 80%
+
+A receiver tracks a few of the reflections it sees (CYGNSS's four of about ten), so
+the recall of reflections seen tests geometry, and the share tracked tests the
+antennas and ranking of the cataloged receiver. A reflection seen but not recorded
+is not an error, as the receiver chooses among them. The position gate is a fifth
+of the extent of a specular point's resolution cell (about 25 km for CYGNSS).
 
 Limb sounders view the atmosphere over hundreds of kilometers along their lines of
 sight, so their tangent point gate is looser than an occultation's, whose straight

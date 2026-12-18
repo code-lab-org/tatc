@@ -7,6 +7,7 @@ finds them all.
 """
 
 import ast
+import os
 import pathlib
 import unittest
 import warnings
@@ -83,7 +84,9 @@ class TestDeprecation(unittest.TestCase):
             str(caught[0].message),
             f"old is deprecated and will be removed in TAT-C {REMOVAL}: use new",
         )
-        self.assertEqual(caught[0].filename, __file__)
+        self.assertEqual(
+            os.path.normcase(caught[0].filename), os.path.normcase(__file__)
+        )
         with self.assertWarnsRegex(
             DeprecationWarning, f"will change in TAT-C {REMOVAL}$"
         ):

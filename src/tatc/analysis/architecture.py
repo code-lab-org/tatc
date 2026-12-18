@@ -13,7 +13,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
@@ -28,16 +28,18 @@ from ..schemas import (
     RadarStation,
     Satellite,
 )
-from ..schemas.architecture import Architecture, Relay
+from ..schemas.architecture import Architecture, Crosslinks, Relay
 from ..schemas.communication import DataFlow
 from ._evaluation import (
     ArchitectureEvaluation,
     ArchitectureParts,
     collect_contacts,
+    collect_pair_crosslinks,
     concat_frames,
     evaluate_parts,
 )
 from ._platforms import PLATFORM_KINDS, get_platform_kind
+from .communications._during_contact import DuringContact
 from .._core.time import check_time_window
 from .footprints import (
     collect_footprint_observations,
@@ -50,6 +52,11 @@ from ._frames import get_empty_coverage_frame, get_empty_footprint_observations
 DATA_PATH_COLUMNS = ("ground_station", "relay", "downlinked", "latency")
 """The columns of the downlink of each observation of an architecture with
 ground stations or relays (see `evaluate_architecture`)."""
+
+CROSSLINK_COLUMNS = ("downlink_satellite", "hops")
+"""The columns of the downlink of each observation of an architecture with
+crosslinks, besides its data path: the satellite that downlinks its data and
+the number of crosslinks that carry it there (see `evaluate_architecture`)."""
 
 DATA_FLOW_COLUMNS = ("lost",)
 """The columns of the data flow of each observation of an architecture
@@ -234,6 +241,17 @@ class _Direct:
         """Gets the contacts of a satellite with ground stations and relays."""
         return collect_contacts(satellite, ground_stations, relays, start, end)
 
+    def crosslink(
+        self,
+        satellites: list[Satellite],
+        pairs: list[tuple[int, int]],
+        crosslinks: Crosslinks,
+        start: datetime,
+        end: datetime,
+    ) -> pd.DataFrame:
+        """Gets the crosslinks of pairs of satellites (indices) over a period."""
+        return collect_pair_crosslinks(satellites, pairs, crosslinks, start, end)
+
 
 def _content(model: Any) -> str:
     """Gets a key of a model's content (its JSON)."""
@@ -250,7 +268,7 @@ def evaluate_architecture(
     time_step: timedelta | None = None,
     instrument_index: int | None = 0,
     elevation: float | Mapping[str, float | None] | None = None,
-    during_contact: Literal["next", "end", "immediate"] = "end",
+    during_contact: DuringContact | None = None,
     data_flow: DataFlow | None = None,
 ) -> ArchitectureEvaluation:
     """
@@ -259,9 +277,12 @@ def evaluate_architecture(
     (see `collect_platform_observations`), the contacts of its satellites
     with its ground stations and relays while both are active (see
     `collect_downlinks` and `collect_relay_contacts`), the downlink of each
-    observation (see `compute_latencies`), and the metrics of the
-    observations. The value of each member is then measured by leaving it
-    out, and of candidates by adding each (see
+    observation (see `compute_latencies`), routed through the crosslinks of
+    the satellites while both are active, if the architecture has them (see
+    `tatc.schemas.Crosslinks`, `collect_crosslinks`, and
+    `CROSSLINK_COLUMNS`), and the metrics of the observations. The value
+    of each member is then measured by leaving it out, and of candidates by
+    adding each (see
     `ArchitectureEvaluation.leave_one_out` and
     `ArchitectureEvaluation.add_one`), without analyzing the architecture's
     members again.
@@ -283,14 +304,18 @@ def evaluate_architecture(
             (meters) above the WGS 84 ellipsoid of the footprints of
             platforms other than satellites, or that of each kind (see
             `collect_footprints`): required for radar stations.
-        during_contact (str): Downlink of observations that end during a
-            contact: `"end"` (default), `"next"`, or `"immediate"` (see
-            `compute_latencies`), by timing alone.
+        during_contact (str | None): Downlink of observations that end
+            during a contact, by timing alone: `"end"`, `"next"`, or
+            `"immediate"` (see `compute_latencies`) for every satellite, or
+            `None` (default) for each satellite's own (its communications'
+            `during_contact`, see `tatc.schemas.SpacecraftCommunications`,
+            `"end"` without communications).
         data_flow (DataFlow | None): A model of the flow of data, through
             which to find the downlink of each observation of satellites
             (see `compute_data_flow`), or `None` to find it by timing alone.
             Satellites that generate data and ground stations and relays that
-            receive it share links through their communications.
+            receive it share links through their communications. Crosslinks
+            are ignored with a data flow model.
 
     Returns:
         ArchitectureEvaluation: the evaluation

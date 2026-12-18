@@ -66,6 +66,7 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
+from ...constants import JULIAN_YEAR_S
 from .deployment import Deployment
 from .events import _per_type, count_launches
 from .mission import MissionHistory
@@ -361,6 +362,25 @@ class LaunchCost:
     per_satellite: float = 0.0
     per_kg: float = 0.0
 
+    def price(
+        self, satellites: int, mass: float = 0.0, *, shared: bool = False
+    ) -> float:
+        """
+        Prices a launch: the cost of the launch, unless it shares a vehicle
+        whose cost is already paid (see `Launch.vehicle`), and of each of
+        its satellites and their mass.
+
+        Args:
+            satellites (int): The satellites of the launch.
+            mass (float): The mass of each satellite (kg).
+            shared (bool): Whether the launch shares a vehicle already paid.
+
+        Returns:
+            float: the cost of the launch
+        """
+        vehicle = 0.0 if shared else self.per_launch
+        return vehicle + satellites * (self.per_satellite + self.per_kg * mass)
+
 
 @dataclass(frozen=True)
 class OperationsCost:
@@ -526,7 +546,7 @@ def lease_rate(
     Raises:
         ValueError: if the period is empty, or there are no satellites.
     """
-    years = (pd.Timestamp(end) - pd.Timestamp(start)).total_seconds() / (365.25 * 86400)
+    years = (pd.Timestamp(end) - pd.Timestamp(start)).total_seconds() / JULIAN_YEAR_S
     if years <= 0:
         raise ValueError("the period of the contacts must have a duration")
     if satellites is None:
@@ -662,7 +682,7 @@ def price_ground_services(
         stamp.tz_localize("UTC") if stamp.tz is None else stamp
         for stamp in (pd.Timestamp(start), pd.Timestamp(end))
     )
-    years = (stop - begin).total_seconds() / (365.25 * 86400)
+    years = (stop - begin).total_seconds() / JULIAN_YEAR_S
     if years <= 0:
         raise ValueError("the period of the contacts must have a duration")
     if licenses not in ("contacted", "all"):
@@ -1271,13 +1291,10 @@ class CostModel:  # pylint: disable=too-many-instance-attributes
         priced: set[int] = set()
         for launch in history.launches:
             mass = masses.get(launch.kind) or 0.0
-            price = launch.satellites * (
-                self.launch.per_satellite + self.launch.per_kg * mass
-            )
-            if launch.vehicle is None or launch.vehicle not in priced:
-                price += self.launch.per_launch
-                if launch.vehicle is not None:
-                    priced.add(launch.vehicle)
+            shared = launch.vehicle in priced
+            if launch.vehicle is not None:
+                priced.add(launch.vehicle)
+            price = self.launch.price(launch.satellites, mass, shared=shared)
             add("launch", [(launch.time, price)], launch.kind)
         return count_launches(history.launches)
 
