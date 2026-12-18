@@ -699,7 +699,8 @@ numerical error in TAT-C:
   5 deg reproduces the acquisitions of sun-synchronous land imagers. Over a
   year, Landsat 8 and Sentinel-2 acquired 84 to 88% of their sunlit passes over
   land; the medians of counts and average revisit intervals hardly change, but
-  missed passes double maximum revisit intervals.
+  missed passes lengthen maximum revisit intervals (doubling the median of
+  Sentinel-2A and 2B together, from 5 to 10 days).
 * **Coincidences of samples.** Observation periods of scanning instruments last
   minutes; compare their epochs with `instantaneous=True`.
 * **Statistics of sampled fields.** A single month's standard deviation of
