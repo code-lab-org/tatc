@@ -157,7 +157,12 @@ class TestCollisionRisk(unittest.TestCase):
         self.assertAlmostEqual(compute_fragment_count(1361.8), 1149.7, delta=0.5)
         self.assertAlmostEqual(compute_fragment_count(100, length=1), 0.1 * 100**0.75)
         np.testing.assert_allclose(compute_fragment_count([0, 16], length=1), [0, 0.8])
+        np.testing.assert_allclose(
+            compute_fragment_count(16, [1, 10]), [0.8, 0.8 * 10**-1.71]
+        )
         with self.assertRaises(ValueError):
             compute_fragment_count(-1)
         with self.assertRaises(ValueError):
             compute_fragment_count(1, length=0)
+        with self.assertRaises(ValueError):
+            compute_fragment_count(1, length=[0.1, 0])

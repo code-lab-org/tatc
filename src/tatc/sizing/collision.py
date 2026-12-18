@@ -192,7 +192,7 @@ def compute_collision_probability(
 
 @broadcast_floats
 def compute_fragment_count(
-    mass: npt.ArrayLike, length: float = FRAGMENT_LENGTH
+    mass: npt.ArrayLike, length: npt.ArrayLike = FRAGMENT_LENGTH
 ) -> float | npt.NDArray:
     """
     Computes the number of fragments larger than a characteristic length of
@@ -204,18 +204,19 @@ def compute_fragment_count(
 
     Args:
         mass (numpy.typing.ArrayLike): The mass (kg) of the colliding objects.
-        length (float): The least characteristic length (meters) of the
-            fragments, by default 10 cm (see `FRAGMENT_LENGTH`).
+        length (numpy.typing.ArrayLike): The least characteristic length
+            (meters) of the fragments, by default 10 cm (see
+            `FRAGMENT_LENGTH`).
 
     Returns:
-        float | numpy.typing.NDArray: The number of fragments, of the shape
-            of the masses.
+        float | numpy.typing.NDArray: The number of fragments, of the
+            broadcast shape of the masses and lengths.
 
     Raises:
         ValueError: If a mass is negative or the length is not positive.
     """
     if np.any(np.asarray(mass) < 0):
         raise ValueError("the mass must not be negative")
-    if length <= 0:
+    if np.any(np.asarray(length) <= 0):
         raise ValueError("the characteristic length must be positive")
     return 0.1 * mass**0.75 * length**-1.71
