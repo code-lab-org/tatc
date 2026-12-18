@@ -57,6 +57,7 @@ from tatc.schemas import (
     OccultationReceiver,
     Relay,
     RepeatGroundTrackOrbit,
+    Satellite,
     SunSynchronousOrbit,
 )
 from tatc.analysis import collect_relay_contacts
@@ -118,6 +119,23 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "cosmic_2": (
+        "nominal",
+        {
+            "plane": (
+                "nominal",
+                None,
+                [
+                    "altitude_error_p95",
+                    "inclination_error_p95",
+                    "test_sets",
+                    "test_span_days",
+                    "no comparison with reference data",
+                ],
+            ),
+        },
+        [],
+    ),
+    "cygnss": (
         "nominal",
         {
             "plane": (
@@ -453,7 +471,13 @@ EXPECTED_SYSTEM_STATUS = {
                     "no comparison with reference data",
                 ],
             )
-            for key in ("jpss", "poes", "goes")
+            for key in (
+                "jpss",
+                "jpss_playback",
+                "suomi_npp_playback",
+                "poes",
+                "goes",
+            )
         },
         [],
     ),
@@ -1563,6 +1587,46 @@ class TestBuild(unittest.TestCase):
         data = _system_data("noaa_ground_stations")
         data["configurations"]["jpss"]["members"] = ["FCDAS", "Kiruna"]
         with self.assertRaisesRegex(ValidationError, "unknown stations"):
+            parse_system(data)
+
+    def test_ground_contacts(self):
+        """
+        Test that a configuration's contacts are every contact with its
+        stations, or, with a turnaround, those a satellite uses one at a time
+        (one per orbit), that a turnaround needs its provenance, and that it
+        is part of a configuration's content only if given.
+        """
+        network = get_system("noaa_ground_stations")
+        satellite = Satellite(
+            name="NOAA 20",
+            orbit=SunSynchronousOrbit(
+                altitude=834e3, equator_crossing_time="13:30", epoch=EPOCH
+            ),
+        )
+        start, end = EPOCH, EPOCH + timedelta(hours=12)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            every = network.collect_contacts(satellite, start, end, "jpss_playback")
+            used = network.collect_contacts(satellite, start, end, "suomi_npp_playback")
+            svalsat = network.collect_contacts(
+                satellite, start, end, "suomi_npp_playback", members="SvalSat"
+            )
+        self.assertEqual(set(every.ground_station), {"SvalSat", "McMurdo"})
+        self.assertTrue(set(used.ground_station) <= {"FCDAS", "SvalSat"})
+        # (one contact per orbit of about 101 minutes, at least an hour apart)
+        self.assertTrue((used.start.diff().dropna() >= timedelta(hours=1)).all())
+        self.assertIn(len(used), (7, 8))
+        self.assertEqual(set(svalsat.ground_station), {"SvalSat"})
+        self.assertTrue(used.start.is_monotonic_increasing)
+        configurations = network.configurations
+        self.assertEqual(configurations["suomi_npp_playback"].turnaround, 3600)
+        self.assertNotIn("turnaround", configurations["jpss"].get_content())
+        self.assertEqual(
+            configurations["suomi_npp_playback"].get_content()["turnaround"], 3600
+        )
+        data = _system_data("noaa_ground_stations")
+        del data["configurations"]["suomi_npp_playback"]["provenance"]["turnaround"]
+        with self.assertRaisesRegex(ValidationError, "turnaround"):
             parse_system(data)
 
     def test_relay_ground_terminals(self):

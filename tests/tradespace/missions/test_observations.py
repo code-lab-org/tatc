@@ -112,6 +112,13 @@ def _metrics(observations):
     return {"observed": 100 * observations.target_hash.nunique() / N_POINTS}
 
 
+def _build_playback(d):
+    """The satellites of a design, each of which plays back its recorder once
+    per contact."""
+    playback = SpacecraftCommunications(during_contact="next")
+    return [s.model_copy(update={"communications": playback}) for s in _build(d)]
+
+
 def _observations(directory=None):
     return Observations(TARGETS, START, HOURS, directory=directory)
 
@@ -1280,6 +1287,53 @@ class TestArchitectureStudy(unittest.TestCase):
         values = evaluation.leave_one_out()
         pd.testing.assert_frame_equal(values, expected.leave_one_out())
         self.assertIn("svalbard", values.index)
+
+    def test_during_contact_by_satellite(self):
+        """Each satellite's observations are downlinked by the during_contact
+        option of its communications (whatever the size of its
+        constellation), as an architecture's evaluation does, unless the
+        observations give one for every satellite; an unknown option raises a
+        ValueError."""
+        self.assertGreater(len({len(_build(d)) for d in self.designs}), 1)
+        # points within reach of the designs (inclined 60 deg) and of Svalbard,
+        # observed during its contacts
+        lattice = generate_points_fibonacci_lattice(count=2000)
+        x, y = lattice.geometry.x, lattice.geometry.y
+        near = Targets(
+            lattice[(y > 50) & (y < 65) & (x > -10) & (x < 40)].reset_index(drop=True)
+        )
+        study = ObservationStudy(
+            SPACE,
+            _build_playback,
+            Observations(near, START, HOURS),
+            _latency_metrics,
+            baseline=BASELINE,
+        )
+        given = ObservationStudy(
+            SPACE,
+            _build_playback,
+            Observations(near, START, HOURS, during_contact="end"),
+            _latency_metrics,
+            baseline=BASELINE,
+        )
+        self.assertNotEqual(study.fingerprint, given.fingerprint)
+        own, every = study.run(self.designs), given.run(self.designs)
+        for i, design in enumerate(self.designs):
+            built = study.architecture_of(design)
+            self.assertEqual(built.satellites[0].communications.during_contact, "next")
+            for results, option in [(own, None), (every, "end")]:
+                expected = evaluate_architecture(
+                    built,
+                    near._of(study.realize(design, 0)),
+                    START,
+                    START + HOURS,
+                    _latency_metrics,
+                    during_contact=option,
+                ).metrics
+                self.assertAlmostEqual(results["latency"].iloc[i], expected["latency"])
+        self.assertFalse((own["latency"] == every["latency"]).all())
+        with self.assertRaisesRegex(ValueError, "during_contact"):
+            Observations(TARGETS, START, HOURS, during_contact="later")
 
     def test_windows_and_contacts_cached(self):
         """Members are observed in their windows, and contacts are cached on

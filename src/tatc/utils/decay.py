@@ -15,16 +15,19 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from .._core.time import check_aware
 from ..constants import EARTH_MEAN_RADIUS, EARTH_MU, EARTH_ROTATION_RATE
 from .atmosphere import (
     MAX_DENSITY_ALTITUDE,
     MIN_DENSITY_ALTITUDE,
     YEAR_S,
     SolarActivity,
+    SolarActivityHistory,
     SolarCycle,
     get_solar_activity,
     get_years_between,
     interpolate_density,
+    varies_over_time,
 )
 
 DEFAULT_DRAG_COEFFICIENT = 2.2
@@ -52,6 +55,13 @@ eccentric orbits, whose apogees fall while their perigees barely do."""
 
 _STEPS_PER_CYCLE = 50
 """The fewest steps of `compute_orbit_decay` per period of a solar cycle."""
+
+_KNOT_TOLERANCE = 1 / YEAR_S
+"""The time (years) within which the next time of a history is passed over
+in choosing a step to it (see `_get_activity_function`)."""
+
+_SAMPLES_PER_STEP = 4
+"""The samples of activity per longest step in `compute_drag_delta_v`."""
 
 _SCALE_HEIGHT_DELTA = 5e3
 """The difference of altitudes (meters) by which to compute scale heights."""
@@ -174,18 +184,40 @@ def compute_decay_rates(
 def _get_activity_function(activity: SolarActivity, start: datetime | None):
     """
     Gets a function of the index of activity at a number of years from the
-    start, and the longest step (years) that resolves its changes.
+    start, and a function of the longest step (years) from a number of years
+    from the start that resolves its changes: a fiftieth of a solar cycle,
+    the time to a history's next time (by which steps end at its times,
+    between which its index is linear), and after its last time, that of
+    the activity after it; infinite for a constant level.
     """
+    if varies_over_time(activity) and start is None:
+        raise ValueError("the decay under a solar cycle or a history requires a start")
     if isinstance(activity, SolarCycle):
-        if start is None:
-            raise ValueError("the decay under a solar cycle requires a start")
         offset = get_years_between(activity.minimum, start)
+        cycle_step = activity.period / _STEPS_PER_CYCLE
         return (
             lambda years: activity.get_activity_after(offset + years),
-            activity.period / _STEPS_PER_CYCLE,
+            lambda years: cycle_step,
         )
+    if isinstance(activity, SolarActivityHistory):
+        check_aware("the start", start)
+        offset = get_years_between(activity.times[0], start)
+        knots = activity.years - offset  # years from the start
+        then_step = (
+            activity.then.period / _STEPS_PER_CYCLE
+            if isinstance(activity.then, SolarCycle)
+            else math.inf
+        )
+
+        def step_at(years: float) -> float:
+            following = np.searchsorted(knots, years + _KNOT_TOLERANCE, side="right")
+            if following == len(knots):
+                return then_step
+            return float(knots[following] - years)
+
+        return lambda years: activity.get_activity_after(offset + years), step_at
     index = get_solar_activity(activity)
-    return lambda years: index, math.inf
+    return lambda years: index, lambda years: math.inf
 
 
 def compute_orbit_decay(
@@ -205,10 +237,14 @@ def compute_orbit_decay(
     averaged over revolutions with steps (second-order Runge-Kutta) in which
     the perigee falls by at most a twentieth of the density's scale height
     there, the apogee by at most that and a hundredth of its height above
-    the perigee, and that resolve a solar cycle. Its accuracy is that of the
+    the perigee, and that resolve a solar cycle or a history. Its accuracy is that of the
     density: the global mean of the thermosphere at a level of activity, or
     under a mean solar cycle, about which real lifetimes vary by a factor of
-    about 2 with the timing and strength of solar cycles and storms.
+    about 2 with the timing and strength of solar cycles and storms, and by
+    up to 4 near the maxima of cycles weaker than the cycle's strength (see
+    `SolarCycle.strength`); under measured activity (see
+    `SolarActivityHistory`), lifetimes of spheres of known drag are within
+    about 15% in the median, and up to about 40%.
 
     Args:
         semimajor_axis (float): The semimajor axis (meters).
@@ -217,9 +253,9 @@ def compute_orbit_decay(
         ballistic_coefficient (float): The ballistic coefficient (kg/m^2):
             the mass over the drag coefficient times the drag area.
         activity (SolarActivity): The solar activity: a reference level, an
-            index from 0 (low) to 1 (high), or a solar cycle.
+            index from 0 (low) to 1 (high), a solar cycle, or a history.
         start (datetime.datetime | None): The start of the decay, required
-            for a solar cycle.
+            for a solar cycle or a history.
         horizon (float): The longest time (years) to compute.
 
     Returns:
@@ -230,15 +266,14 @@ def compute_orbit_decay(
 
     Raises:
         ValueError: If the perigee is below 100 km, the ballistic coefficient
-            is not positive, or a solar cycle has no start.
+            is not positive, or a solar cycle or a history has no start.
     """
     if ballistic_coefficient <= 0:
         raise ValueError("the ballistic coefficient must be positive")
     a, e = float(semimajor_axis), float(eccentricity)
     if a * (1 - e) - EARTH_MEAN_RADIUS < MIN_DENSITY_ALTITUDE:
         raise ValueError("the perigee must be at least 100 km above the mean radius")
-    activity_at, longest = _get_activity_function(activity, start)
-    longest = min(longest, horizon)
+    activity_at, step_at = _get_activity_function(activity, start)
 
     def rates(years: float, a: float, e: float) -> tuple[float, float]:
         rate_a, rate_e = compute_decay_rates(
@@ -258,7 +293,7 @@ def compute_orbit_decay(
         rate_a, rate_e = rates(time, a, e)
         falling = -(rate_a * (1 - e) - a * rate_e)  # meters per year
         height = _get_scale_height(perigee, activity_at(time))
-        step = min(longest, horizon - time)
+        step = min(step_at(time), horizon - time)
         if falling > 0:
             step = min(step, _STEP_SCALE_HEIGHTS * height / falling)
         lowering = -(rate_a * (1 + e) + a * rate_e)  # of the apogee, m/yr
@@ -320,9 +355,9 @@ def compute_orbit_lifetime(
         ballistic_coefficient (float): The ballistic coefficient (kg/m^2):
             the mass over the drag coefficient times the drag area.
         activity (SolarActivity): The solar activity: a reference level, an
-            index from 0 (low) to 1 (high), or a solar cycle.
+            index from 0 (low) to 1 (high), a solar cycle, or a history.
         start (datetime.datetime | None): The start of the decay, required
-            for a solar cycle.
+            for a solar cycle or a history.
         horizon (float): The longest lifetime (years) to compute.
 
     Returns:
@@ -367,9 +402,9 @@ def compute_drag_delta_v(
             the mass over the drag coefficient times the drag area.
         duration (float): The duration (years).
         activity (SolarActivity): The solar activity: a reference level, an
-            index from 0 (low) to 1 (high), or a solar cycle.
+            index from 0 (low) to 1 (high), a solar cycle, or a history.
         start (datetime.datetime | None): The start, required for a solar
-            cycle.
+            cycle or a history.
 
     Returns:
         float: The velocity (meters per second).
@@ -377,16 +412,24 @@ def compute_drag_delta_v(
     Raises:
         ValueError: If the altitude is below 100 km, the ballistic
             coefficient is not positive, the duration is negative, or a solar
-            cycle has no start.
+            cycle or a history has no start.
     """
     _check_drag_arguments(altitude, ballistic_coefficient, duration)
     if duration == 0 or altitude > MAX_DENSITY_ALTITUDE:
         return 0.0
-    activity_at, longest = _get_activity_function(activity, start)
-    count = 2 if math.isinf(longest) else max(2, math.ceil(duration / longest * 4) + 1)
-    years = np.linspace(0, duration, count)
+    activity_at, step_at = _get_activity_function(activity, start)
+    # the ends of longest steps over the duration, each sampled four times
+    ends = [0.0]
+    while ends[-1] < duration:
+        ends.append(min(ends[-1] + step_at(ends[-1]), duration))
+    ends = np.asarray(ends)
+    fractions = np.arange(_SAMPLES_PER_STEP) / _SAMPLES_PER_STEP
+    years = np.append(
+        (ends[:-1, np.newaxis] + np.diff(ends)[:, np.newaxis] * fractions).ravel(),
+        duration,
+    )
     density = interpolate_density(
-        altitude, np.array([activity_at(year) for year in years])
+        altitude, np.broadcast_to(activity_at(years), years.shape)
     )
     from scipy.integrate import trapezoid  # pylint: disable=import-outside-toplevel
 
@@ -408,8 +451,10 @@ def _check_drag_arguments(
     """
     if ballistic_coefficient <= 0:
         raise ValueError("the ballistic coefficient must be positive")
-    if duration < 0:
-        raise ValueError("the duration must not be negative")
+    if not 0 <= duration < math.inf:
+        raise ValueError(
+            f"the duration must be finite and not negative, not {duration}"
+        )
     if altitude < MIN_DENSITY_ALTITUDE:
         raise ValueError("the altitude must be at least 100 km above the mean radius")
 
@@ -435,19 +480,11 @@ def _get_peak_activity(
     """
     Gets the largest index of activity over a duration (years) from a start.
     """
-    if not isinstance(activity, SolarCycle):
+    if not varies_over_time(activity):
         return get_solar_activity(activity)
     if start is None:
-        raise ValueError("the drag under a solar cycle requires a start")
-    offset = get_years_between(activity.minimum, start)
-    # the first maximum (half a period after a minimum) at or after the start
-    peak = activity.period * (math.ceil(offset / activity.period - 0.5) + 0.5)
-    if peak - offset <= duration:
-        return 1.0
-    return max(
-        activity.get_activity_after(offset),
-        activity.get_activity_after(offset + duration),
-    )
+        raise ValueError("the drag under a solar cycle or a history requires a start")
+    return activity.get_peak_activity(start, duration)
 
 
 def compute_drag_acceleration(
@@ -474,9 +511,9 @@ def compute_drag_acceleration(
         duration (float): The duration (years), by default none: the drag at
             the start.
         activity (SolarActivity): The solar activity: a reference level, an
-            index from 0 (low) to 1 (high), or a solar cycle.
+            index from 0 (low) to 1 (high), a solar cycle, or a history.
         start (datetime.datetime | None): The start, required for a solar
-            cycle.
+            cycle or a history.
 
     Returns:
         float: The acceleration (meters per second squared).
@@ -484,7 +521,7 @@ def compute_drag_acceleration(
     Raises:
         ValueError: If the altitude is below 100 km, the ballistic
             coefficient is not positive, the duration is negative, or a solar
-            cycle has no start.
+            cycle or a history has no start.
     """
     _check_drag_arguments(altitude, ballistic_coefficient, duration)
     if altitude > MAX_DENSITY_ALTITUDE:

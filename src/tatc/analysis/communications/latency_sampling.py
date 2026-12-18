@@ -8,7 +8,7 @@ Methods to perform latency analysis.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 import geopandas as gpd
@@ -35,6 +35,10 @@ from ..coverage_metrics import _grid_means, _reduce_by_target
 from ..point_sampling import _compute_access_periods
 from ..space_sampling import collect_space_observations
 from .crosslinks import Windows, as_nanoseconds, get_crosslink_windows, route_data
+
+DuringContact = Literal["next", "end", "immediate"]
+DuringContactOptions = DuringContact | Mapping[str, DuringContact]
+_DURING_CONTACT = ("next", "end", "immediate")
 
 
 def _get_empty_downlinks_frame() -> gpd.GeoDataFrame:
@@ -219,9 +223,10 @@ def collect_relay_contacts(
 def compute_latencies(
     observations: gpd.GeoDataFrame,
     downlinks: gpd.GeoDataFrame,
-    during_contact: Literal["next", "end", "immediate"] = "end",
+    during_contact: DuringContactOptions = "end",
     *,
     keep: bool | Sequence[str] = False,
+    processing: timedelta = timedelta(0),
     processing_time: timedelta = timedelta(0),
     crosslinks: pd.DataFrame | None = None,
     crosslink_time: timedelta = timedelta(0),
@@ -239,7 +244,18 @@ def compute_latencies(
     played back from the start of a contact); `"immediate"` downlinks it as it is
     observed (real-time downlink), at the later of the observation epoch and
     the start of the downlink in progress. Each observation is assigned the
-    earliest of these downlink times.
+    earliest of these downlink times. Satellites that downlink differently
+    (such as one that plays back its recorder once per contact among others
+    that play back after they record) each take their own option, given by
+    name: such as the option of each satellite's communications (see
+    `tatc.schemas.SpacecraftCommunications.during_contact`, which
+    `evaluate_architecture` applies).
+
+    The latency ends when the data reaches the ground (as when a satellite's
+    raw data is received), unless a `processing` time is given, which is
+    added to every latency for the data to be available as a product (such
+    as the few minutes in which NOAA's JPSS satellites' raw data become
+    calibrated records and their BUFR messages).
 
     The observations are those of each satellite (not aggregated, see
     `aggregate_observations`, whose periods may merge several satellites'):
@@ -269,13 +285,20 @@ def compute_latencies(
     Args:
         observations (geopandas.GeoDataFrame): The data frame of observations to downlink.
         downlinks (geopandas.GeoDataFrame): The data frame of downlink opportunities.
-        during_contact (str): Downlink of observations that end during a
-            downlink opportunity: `"end"` (default), `"next"`, or `"immediate"`.
+        during_contact (str | Mapping[str, str]): Downlink of observations
+            that end during a downlink opportunity: `"end"` (default),
+            `"next"`, or `"immediate"`, or a mapping of each satellite's name
+            to its option, which must name every satellite of the
+            observations (and, with crosslinks, every satellite that their
+            data reaches, whose option downlinks it).
         keep (bool | Sequence[str]): Other columns of the observations to
             keep (after the columns below), or `True` for every one (such
             as the `start` and `end` of observations of regions, or columns
             of a study's own); the observations' time (`epoch`, or `time`)
             is the `observed` column.
+        processing (datetime.timedelta): The time after each downlink until
+            the data is available (such as to process it into a product),
+            added to every latency (`downlinked` is the downlink's time).
         processing_time (datetime.timedelta): The time after an observation
             that its data is ready to send.
         crosslinks (pandas.DataFrame | None): The crosslinks of the
@@ -308,13 +331,13 @@ def compute_latencies(
           crosslinks, the satellite that downlinks the data and the number
           of crosslinks that carry it there (missing without a downlink).
         - 'downlinked' (datetime64[ns, UTC]): Timestamp when the observation data was downlinked.
-        - 'latency' (timedelta64[ns]): Latency between observation and downlink.
+        - 'latency' (timedelta64[ns]): Latency between observation and
+          downlink, plus the processing time.
         - 'observed' (datetime64[ns, UTC]): Timestamp when the observation was made.
     """
-    if during_contact not in ("next", "end", "immediate"):
-        raise ValueError(
-            f"during_contact must be 'next', 'end', or 'immediate', not {during_contact!r}"
-        )
+    _check_during_contact(during_contact)
+    if pd.Timedelta(processing) < pd.Timedelta(0):
+        raise ValueError(f"the processing time must not be negative, not {processing}")
     if "revisit" in observations.columns:
         raise ValueError(
             "observations must be those of each satellite, not aggregated "
@@ -356,7 +379,9 @@ def compute_latencies(
             epoch=ready["epoch"] + processing_time, end=ready["end"] + processing_time
         )
     if crosslinks is None:
-        found = _find_downlinks(ready, downlinks, during_contact)
+        found = _find_downlinks(
+            ready, downlinks, _get_during_contact(ready, during_contact)
+        )
     else:
         found = _find_routed_downlinks(
             ready,
@@ -370,7 +395,7 @@ def compute_latencies(
     obs = obs.sort_values(by="end").reset_index(drop=True)
 
     # compute latency
-    obs["latency"] = obs["downlinked"] - obs["epoch"]
+    obs["latency"] = obs["downlinked"] - obs["epoch"] + pd.Timedelta(processing)
     obs = obs.rename(columns={"epoch": "observed"})
 
     # select relevant columns, of those the observations have (and the relay
@@ -608,6 +633,74 @@ def collect_contact_gaps(
     return pd.concat(parts, ignore_index=True)[columns]
 
 
+def _check_option(option: Any, satellite: Any = None) -> None:
+    """
+    Checks a `during_contact` option (see `compute_latencies`), of a
+    satellite, if named.
+    """
+    if not isinstance(option, str) or option not in _DURING_CONTACT:
+        of = "" if satellite is None else f" of {satellite!r}"
+        raise ValueError(
+            f"during_contact{of} must be 'next', 'end', or 'immediate', "
+            + f"not {option!r}"
+        )
+
+
+def _check_during_contact(during_contact: DuringContactOptions) -> None:
+    """
+    Checks a `during_contact` option (see `compute_latencies`), or each
+    satellite's of a mapping of satellites' names to options.
+    """
+    if isinstance(during_contact, Mapping):
+        for satellite, option in during_contact.items():
+            _check_option(option, satellite)
+    else:
+        _check_option(during_contact)
+
+
+def _get_satellite_options(
+    during_contact: DuringContactOptions, satellites: Any
+) -> dict[Any, DuringContact]:
+    """
+    Gets the `during_contact` option of each of the satellites named
+    (missing names, of platforms other than satellites, are skipped): the
+    option given, or that of a mapping (which must name each).
+    """
+    names = list(dict.fromkeys(s for s in satellites if not pd.isna(s)))
+    if isinstance(during_contact, Mapping):
+        missing = sorted(set(names) - set(during_contact), key=str)
+        if missing:
+            raise ValueError(
+                f"during_contact gives no option for the satellites {missing}"
+            )
+        return {name: during_contact[name] for name in names}
+    return {name: during_contact for name in names}
+
+
+def _get_during_contact(
+    observations: pd.DataFrame,
+    during_contact: DuringContactOptions,
+) -> DuringContact | np.ndarray:
+    """
+    Gets the `during_contact` option of each observation (see
+    `compute_latencies`): the option given, or that of each observation's
+    satellite, of a mapping of satellites' names (`"end"` for the
+    observations of other platforms, which are not downlinked).
+    """
+    _check_during_contact(during_contact)
+    if not isinstance(during_contact, Mapping):
+        return during_contact
+    if "satellite" not in observations.columns:
+        return np.full(len(observations), "end", dtype=object)
+    satellites = pd.Series(observations["satellite"].to_numpy(), dtype=object)
+    named = satellites.notna().to_numpy()
+    options = _get_satellite_options(during_contact, satellites[named])
+    return np.array(
+        [options[s] if n else "end" for s, n in zip(satellites, named)],
+        dtype=object,
+    )
+
+
 def _get_kept_columns(
     observations: pd.DataFrame, keep: bool | Sequence[str], columns: Sequence[str]
 ) -> list[str]:
@@ -638,14 +731,14 @@ def _find_endpoint_downlinks(
     obs: pd.DataFrame,
     contacts: pd.DataFrame,
     named: list[str],
-    during_contact: Literal["next", "end", "immediate"],
 ) -> pd.DataFrame:
     """
     Finds the downlink of each observation (sorted by end) through the
     contacts of one endpoint (a ground station, or a relay satellite and its
     ground station), which do not overlap each other: at the epoch of the
     first contact that starts after the observation ends, or by a contact in
-    progress (see `compute_latencies`), if earlier.
+    progress (see `compute_latencies`), if earlier, by the observation's
+    `during_contact` option (`_during`).
     """
     # pair each observation with the first contact that starts after it ends
     found = pd.merge_asof(
@@ -656,7 +749,8 @@ def _find_endpoint_downlinks(
         right_on="downlink_start",
         direction="forward",
     )
-    if during_contact != "next":
+    during = obs["_during"].to_numpy()
+    if (during != "next").any():
         # the first contact that ends after the observation ends, which is in
         # progress if it started before the observation ends (as the contacts
         # of an endpoint do not overlap, no other one is)
@@ -668,13 +762,11 @@ def _find_endpoint_downlinks(
             right_on="downlink_end",
             direction="forward",
         )
-        in_progress = current["downlink_start"] <= current["end"]
-        if during_contact == "end":
-            downlinked = current["downlink_end"]
-        else:
-            downlinked = current["downlink_start"].where(
-                current["downlink_start"] > found["epoch"], found["epoch"]
-            )
+        in_progress = (current["downlink_start"] <= current["end"]) & (during != "next")
+        immediate = current["downlink_start"].where(
+            current["downlink_start"] > found["epoch"], found["epoch"]
+        )
+        downlinked = current["downlink_end"].where(during == "end", immediate)
         earlier = in_progress & (
             found["downlinked"].isna() | (downlinked < found["downlinked"])
         )
@@ -687,7 +779,7 @@ def _find_endpoint_downlinks(
 def _find_downlinks(
     observations: pd.DataFrame,
     downlinks: pd.DataFrame,
-    during_contact: Literal["next", "end", "immediate"] = "end",
+    during_contact: DuringContact | np.ndarray = "end",
 ) -> pd.DataFrame:
     """
     Finds the downlink of each observation of satellites (see
@@ -702,8 +794,9 @@ def _find_downlinks(
         observations (pandas.DataFrame): The observations, each with its
             time (`epoch`) and `end`.
         downlinks (pandas.DataFrame): The downlink opportunities.
-        during_contact (str): Downlink of observations that end during a
-            downlink opportunity (see `compute_latencies`).
+        during_contact (str | numpy.ndarray): Downlink of observations that
+            end during a downlink opportunity (see `compute_latencies`), or
+            that of each observation.
 
     Returns:
         pandas.DataFrame: the downlink of each observation, with the
@@ -731,6 +824,11 @@ def _find_downlinks(
             # merge keys must share a unit (frames may come from other
             # sources, such as files)
             "end": observations["end"].dt.as_unit("ns").array,
+            "_during": (
+                np.full(len(observations), during_contact, dtype=object)
+                if isinstance(during_contact, str)
+                else np.asarray(during_contact, dtype=object)
+            ),
             "_row": np.arange(len(observations)),
         }
     )
@@ -767,7 +865,7 @@ def _find_downlinks(
         dtype=object,
     )
     for _, group in contacts.groupby(keys, sort=False):
-        candidate = _find_endpoint_downlinks(obs, group, named, during_contact)
+        candidate = _find_endpoint_downlinks(obs, group, named)
         earlier = candidate["downlinked"].notna() & (
             found["downlinked"].isna() | (candidate["downlinked"] < found["downlinked"])
         )
@@ -784,7 +882,7 @@ def _find_downlinks(
 def _find_routed_downlinks(
     observations: pd.DataFrame,
     downlinks: pd.DataFrame,
-    during_contact: Literal["next", "end", "immediate"],
+    during_contact: DuringContactOptions,
     windows: Windows,
     *,
     duration: int,
@@ -824,7 +922,8 @@ def _find_routed_downlinks(
             "end": pd.to_datetime(np.concatenate([ends, times]), utc=True),
         }
     )
-    found = _find_downlinks(rows, downlinks, during_contact)
+    # (each satellite's data downlinked with its own option)
+    found = _find_downlinks(rows, downlinks, _get_during_contact(rows, during_contact))
     found["downlink_satellite"] = rows["satellite"].to_numpy()
     found["hops"] = np.concatenate([np.zeros(len(observations), dtype=np.int64), hops])
     found["_origin"] = np.concatenate([np.arange(len(observations)), origin])

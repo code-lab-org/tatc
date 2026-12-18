@@ -19,7 +19,11 @@ import numpy as np
 from pydantic import ConfigDict, Field, model_validator
 
 from .._core.warnings import warn
-from ..analysis import collect_limb_soundings, collect_occultations
+from ..analysis import (
+    collect_limb_soundings,
+    collect_occultations,
+    collect_reflections,
+)
 from ..schemas import (
     Attitude,
     AttitudeSchedule,
@@ -31,6 +35,8 @@ from ..schemas import (
     OccultationReceiver,
     RecordingYield,
     PointedInstrument,
+    ReceiverAntenna,
+    ReflectometryReceiver,
     Satellite,
     ScanDirection,
     TargetAttitude,
@@ -99,9 +105,11 @@ _DEFAULT_PROVENANCE = {
 _SOUNDING_TYPES = {
     InstrumentClass.LIMB: "limb",
     InstrumentClass.OCCULTATION: "occultation",
+    InstrumentClass.REFLECTOMETRY: "reflectometry",
 }
 # the name of the sounder of a sounding analyzed on its own (see
-# `LimbScan.collect_observations` and `Occultation.collect_observations`)
+# `LimbScan.collect_observations`, `Occultation.collect_observations`, and
+# `Reflection.collect_observations`)
 _SOUNDING_NAME = "Sounding"
 # the attitudes that a configuration may give, by their `type`
 _ATTITUDE_TYPES = {
@@ -357,15 +365,35 @@ class ReceiverSpecification(Receiver):
 
 class SpacecraftCommunicationsSpecification(_CatalogModel):
     """
-    The transmitters of a spacecraft (see
-    `tatc.schemas.SpacecraftCommunications`), with the origin of each value.
-    The data it generates is that of the instruments it carries (see
+    The transmitters of a spacecraft and when it downlinks the data it
+    observes during a contact (see `tatc.schemas.SpacecraftCommunications`),
+    with the origin of each value: at least one of them. The data it
+    generates is that of the instruments it carries (see
     `tatc.analysis.get_generation_rate`).
     """
 
     transmitters: tuple[TransmitterSpecification, ...] = Field(
-        ..., min_length=1, description="The transmitters."
+        (), description="The transmitters, if known."
     )
+    during_contact: Literal["next", "end", "immediate"] | None = Field(
+        default=None,
+        description="When the spacecraft downlinks the data it observes "
+        + "during a contact (see "
+        + "`tatc.schemas.SpacecraftCommunications.during_contact`), if known.",
+    )
+    provenance: dict[str, Provenance] = Field(
+        {}, description="The origin of `during_contact`, if given."
+    )
+
+    @model_validator(mode="after")
+    def _check_values(self) -> "SpacecraftCommunicationsSpecification":
+        if not self.transmitters and self.during_contact is None:
+            raise ValueError("give the transmitters, during_contact, or both")
+        _check_provenance(
+            {"during_contact"} if self.during_contact is not None else set(),
+            self.provenance,
+        )
+        return self
 
     def to_communications(self) -> SpacecraftCommunications:
         """
@@ -375,7 +403,12 @@ class SpacecraftCommunicationsSpecification(_CatalogModel):
             SpacecraftCommunications: The communications.
         """
         return SpacecraftCommunications(
-            transmitters=[t.to_transmitter() for t in self.transmitters]
+            transmitters=[t.to_transmitter() for t in self.transmitters],
+            **(
+                {}
+                if self.during_contact is None
+                else {"during_contact": self.during_contact}
+            ),
         )
 
 
@@ -909,15 +942,12 @@ class LimbScan(_CatalogModel):
         )
 
 
-class Occultation(_CatalogModel):
+class _NavigationSounding(_CatalogModel):
     """
-    The radio occultations of a receiver of signals of navigation satellites, from
-    which its `tatc.schemas.OccultationReceiver` is constructed.
+    The soundings of a receiver of signals of navigation satellites (its
+    radio occultations or reflections), with the constellations it tracks.
     """
 
-    type: Literal["occultation"] = Field(
-        "occultation", description="The kind of sounding."
-    )
     constellations: tuple[str, ...] = Field(
         ...,
         min_length=1,
@@ -925,6 +955,36 @@ class Occultation(_CatalogModel):
         + "identifiers of the catalog's navigation systems (`gps`, `glonass`, "
         + "`galileo`, or `beidou`), whose satellites are the transmitters of an "
         + "analysis (see `get_transmitters`).",
+    )
+
+    def get_transmitters(self, epoch: datetime) -> list[Satellite]:
+        """
+        Builds the satellites of the constellations tracked, from the catalog's
+        navigation systems (see `tatc.catalog.get_transmitters`): their
+        planes, with each satellite's node and phase relative to the others,
+        at an epoch (such as the start of an analysis).
+
+        Args:
+            epoch (datetime.datetime): The epoch of the orbits.
+
+        Returns:
+            list[Satellite]: The transmitters.
+        """
+        # deferred import, as the loader imports this module
+        # pylint: disable-next=import-outside-toplevel,cyclic-import
+        from . import loader
+
+        return loader.get_transmitters(list(self.constellations), epoch)
+
+
+class Occultation(_NavigationSounding):
+    """
+    The radio occultations of a receiver of signals of navigation satellites, from
+    which its `tatc.schemas.OccultationReceiver` is constructed.
+    """
+
+    type: Literal["occultation"] = Field(
+        "occultation", description="The kind of sounding."
     )
     max_yaw: float = Field(
         ...,
@@ -1011,25 +1071,6 @@ class Occultation(_CatalogModel):
             resources=copy.deepcopy(resources),
         )
 
-    def get_transmitters(self, epoch: datetime) -> list[Satellite]:
-        """
-        Builds the satellites of the constellations tracked, from the catalog's
-        navigation systems (see `tatc.catalog.get_transmitters`): their
-        planes, with each satellite's node and phase relative to the others,
-        at an epoch (such as the start of an analysis).
-
-        Args:
-            epoch (datetime.datetime): The epoch of the orbits.
-
-        Returns:
-            list[Satellite]: The transmitters.
-        """
-        # deferred import, as the loader imports this module
-        # pylint: disable-next=import-outside-toplevel,cyclic-import
-        from . import loader
-
-        return loader.get_transmitters(list(self.constellations), epoch)
-
     def collect_observations(
         self,
         receivers: Satellite | list[Satellite],
@@ -1071,20 +1112,157 @@ class Occultation(_CatalogModel):
         ).drop(columns="instrument")
 
 
-AllSoundings = Annotated[LimbScan | Occultation, Field(discriminator="type")]
+class Reflection(_NavigationSounding):
+    """
+    The reflections of navigation satellites' signals tracked by a GNSS
+    reflectometry receiver, from which its `tatc.schemas.ReflectometryReceiver`
+    is constructed.
+    """
+
+    type: Literal["reflectometry"] = Field(
+        "reflectometry", description="The kind of sounding."
+    )
+    antennas: tuple[ReceiverAntenna, ...] = Field(
+        ...,
+        min_length=1,
+        description="The receiving antennas, fixed in the satellite's body "
+        + "(see `tatc.schemas.ReceiverAntenna`).",
+    )
+    max_reflections: int = Field(
+        ...,
+        ge=1,
+        description="The most reflections tracked at once, those of the "
+        + "greatest range-corrected gain.",
+    )
+    min_range_corrected_gain: float = Field(
+        ...,
+        ge=0,
+        description="The least range-corrected gain of a reflection tracked "
+        + "(see `tatc.schemas.ReflectometryReceiver`).",
+    )
+    max_incidence_angle: float = Field(
+        ...,
+        gt=0,
+        le=90,
+        description="The largest incidence angle (degrees) of a reflection "
+        + "tracked.",
+    )
+    provenance: dict[str, Provenance] = Field(
+        ..., description="The origin of each value."
+    )
+
+    @model_validator(mode="after")
+    def _check_values(self) -> "Reflection":
+        _check_provenance(
+            set(type(self).model_fields) - {"type", "provenance"}, self.provenance
+        )
+        # the reflectometry receiver checks its antennas (their names)
+        self.construct_instrument(_SOUNDING_NAME)
+        return self
+
+    def construct_instrument(
+        self,
+        name: str,
+        *,
+        performance: InstrumentPerformance | None = None,
+        resources: InstrumentResources | None = None,
+        tracked: bool = True,
+    ) -> ReflectometryReceiver:
+        """
+        Constructs the reflectometry receiver of these reflections.
+
+        Args:
+            name (str): The instrument's name.
+            performance (InstrumentPerformance | None): The instrument's
+                performance, if any.
+            resources (InstrumentResources | None): The instrument's resources,
+                if any.
+            tracked (bool): True, for a receiver that tracks its
+                `max_reflections`; False, for one that tracks every reflection
+                its thresholds allow (its geometry alone).
+
+        Returns:
+            ReflectometryReceiver: The reflectometry receiver.
+        """
+        return ReflectometryReceiver(
+            name=name,
+            constellations=list(self.constellations),
+            antennas=[antenna.model_copy(deep=True) for antenna in self.antennas],
+            max_reflections=self.max_reflections if tracked else None,
+            min_range_corrected_gain=self.min_range_corrected_gain,
+            max_incidence_angle=self.max_incidence_angle,
+            performance=copy.deepcopy(performance),
+            resources=copy.deepcopy(resources),
+        )
+
+    def collect_observations(
+        self,
+        receivers: Satellite | list[Satellite],
+        transmitters: Satellite | list[Satellite],
+        start: datetime,
+        end: datetime,
+        time_step: timedelta = timedelta(seconds=1),
+        *,
+        tracked: bool = True,
+    ) -> gpd.GeoDataFrame:
+        """
+        Collects the reflections tracked by satellites that carry this receiver,
+        in place of their instruments (see `tatc.analysis.collect_reflections`).
+        Their attitudes orient the receiver's antennas, such as a roll that an
+        operator holds for a time (not cataloged; for example,
+        `tatc.schemas.Attitude(velocity_frame="inertial", roll_angle=16)`).
+
+        Args:
+            receivers (Satellite | list[Satellite]): The satellites.
+            transmitters (Satellite | list[Satellite]): The satellites of the
+                constellations tracked (such as `get_transmitters(start)`, or
+                satellites of current element sets).
+            start (datetime.datetime): The start of the analysis.
+            end (datetime.datetime): The end of the analysis.
+            time_step (datetime.timedelta): The time step.
+            tracked (bool): True, for the reflections tracked (at most
+                `max_reflections` at once); False, for every reflection that the
+                thresholds allow.
+
+        Returns:
+            geopandas.GeoDataFrame: The reflections.
+        """
+        # pylint: disable=too-many-arguments
+        receiver = self.construct_instrument(_SOUNDING_NAME, tracked=tracked)
+        return collect_reflections(
+            _carrying(receivers, receiver, keep_attitude=True),
+            transmitters,
+            start,
+            end,
+            time_step=time_step,
+        ).drop(columns="instrument")
+
+
+AllSoundings = Annotated[
+    LimbScan | Occultation | Reflection, Field(discriminator="type")
+]
 
 
 def _carrying(
-    satellites: Satellite | list[Satellite], sounder: LimbSounder | OccultationReceiver
+    satellites: Satellite | list[Satellite],
+    sounder: LimbSounder | OccultationReceiver | ReflectometryReceiver,
+    keep_attitude: bool = False,
 ) -> list[Satellite]:
     """
     Gets copies of satellites that carry a sounder in place of their
-    instruments, without an attitude (which a sounder does not use).
+    instruments, without an attitude (which a limb sounder or occultation
+    receiver does not use) unless `keep_attitude` (for a reflectometry
+    receiver, whose antennas are fixed in the body).
     """
     if not isinstance(satellites, list):
         satellites = [satellites]
     return [
-        satellite.model_copy(update={"instruments": [sounder], "attitude": None})
+        satellite.model_copy(
+            update={
+                "instruments": [sounder],
+                **({} if keep_attitude else {"attitude": None}),
+            }
+        )
         for satellite in satellites
     ]
 
@@ -1092,8 +1270,9 @@ def _carrying(
 class Configuration(_CatalogModel):
     """
     A way of modeling an instrument for a use, as it was validated: instruments
-    whose views are analyzed, or a sounding (of a limb sounder or radio
-    occultation receiver), from which its sounder is constructed.
+    whose views are analyzed, or a sounding (of a limb sounder, radio
+    occultation receiver, or reflectometry receiver), from which its sounder is
+    constructed.
     """
 
     grade: Grade = Field(..., description="The use for which it is validated.")
@@ -1123,9 +1302,10 @@ class Configuration(_CatalogModel):
     )
     sounding: AllSoundings | None = Field(
         default=None,
-        description="The sounding of a limb sounder or radio occultation receiver, "
-        + "from which its sounder (`tatc.schemas.LimbSounder` or "
-        + "`tatc.schemas.OccultationReceiver`) is constructed, instead of "
+        description="The sounding of a limb sounder, radio occultation receiver, "
+        + "or reflectometry receiver, from which its sounder "
+        + "(`tatc.schemas.LimbSounder`, `tatc.schemas.OccultationReceiver`, or "
+        + "`tatc.schemas.ReflectometryReceiver`) is constructed, instead of "
         + "instruments whose views are analyzed.",
     )
     instrument_index: int = Field(
@@ -1375,10 +1555,11 @@ class InstrumentPayload:
     transferred: bool
     """Whether a configuration was not tested on the platform modeled."""
     limitations: tuple[str, ...]
-    sounding: LimbScan | Occultation | None = None
+    sounding: LimbScan | Occultation | Reflection | None = None
     """
-    The sounding of a configuration of a limb sounder or radio occultation
-    receiver, from which its instrument was constructed, if any.
+    The sounding of a configuration of a limb sounder, radio occultation
+    receiver, or reflectometry receiver, from which its instrument was
+    constructed, if any.
     """
 
     def to_satellite(
@@ -1393,7 +1574,8 @@ class InstrumentPayload:
         Builds a satellite that carries the instruments with their attitude.
         Analyze it with the `instrument_index` of this payload: a sounder's
         observations with `tatc.analysis.collect_limb_soundings` or
-        `tatc.analysis.collect_occultations`, and the views of other
+        `tatc.analysis.collect_occultations` (or `collect_reflections`), and
+        the views of other
         instruments with the other analyses, which skip sounders for an
         `instrument_index` of `None`.
 
@@ -1711,7 +1893,10 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
                 configuration tailors a field of view to it.
             attitude (AllAttitudes | AttitudeSchedule | None): An attitude to use
                 instead of the validated one (for example, a schedule of yaw
-                flips), in the same velocity frame.
+                flips), in the same velocity frame. A sounding is analyzed
+                without one, except a reflectometry receiver's, whose antennas
+                are fixed in the body (for example,
+                `Attitude(velocity_frame="inertial", roll_angle=16)`, a roll).
             platform (str | None): The identifier of the platform modeled, if
                 any, which selects the configuration tested on it. Using a
                 configuration on a platform on which it was not tested gives a
@@ -1730,7 +1915,8 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
             ValueError: If the configuration is unknown or does not serve the
                 grade, tailoring lacks an orbit or time step, a schedule lacks
                 an orbit or the period of the analysis, or an attitude has
-                another velocity frame.
+                another velocity frame or is given to a sounding other than a
+                reflectometry receiver's.
         """
         key = self.select_configuration(configuration, grade=grade, platform=platform)
         selected = self.configurations[key]
@@ -1762,7 +1948,10 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
             attitude = selected.tilt_schedule.build_schedule(
                 orbit, start, end, selected.velocity_frame, selected.attitude
             )
-        if selected.sounding is not None and attitude is not None:
+        # a reflectometry receiver's antennas are fixed in the body, which an
+        # attitude orients; other soundings are analyzed without one
+        turning = isinstance(selected.sounding, Reflection)
+        if selected.sounding is not None and not turning and attitude is not None:
             raise ValueError(
                 f"configuration {key!r} of {self.id!r} is a sounding, analyzed "
                 "without an attitude"
@@ -1777,7 +1966,7 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
             ),
             attitude=(
                 None
-                if selected.sounding is not None
+                if selected.sounding is not None and (not turning or attitude is None)
                 else self._build_attitude(selected, attitude)
             ),
             instrument_index=(
