@@ -1,8 +1,8 @@
 """
 Precession of circular orbits relative to the mean Sun, shared by
-`SunSynchronousOrbit` and `PrecessingOrbit`: the inclination for a rate of
-precession, and the right ascension of the ascending node for an equator
-crossing time.
+`SunSynchronousOrbit` and `PrecessingOrbit` (see `LocalTimeOrbitBase`): the
+inclination for a rate of precession, and the right ascension of the
+ascending node for an equator crossing time.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """

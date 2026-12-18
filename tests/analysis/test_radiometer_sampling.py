@@ -282,5 +282,8 @@ class TestRadiometer(unittest.TestCase):
                 sample_field(
                     _positions(0, 0), field, method="radiometer", field_of_view=view
                 )
+        # a field of view is only of a radiometer
+        with self.assertRaises(ValueError):
+            sample_field(_positions(0, 0), field, field_of_view=60)
         empty = sample_field(_positions(0, 0).iloc[:0], field, method="radiometer")
         self.assertEqual(list(empty.columns[-2:]), ["flux", "flux_valid_fraction"])

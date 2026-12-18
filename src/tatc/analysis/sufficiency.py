@@ -614,7 +614,8 @@ def compute_local_time_trajectories(
     satellite's motion, from the change in latitude to its next sample (or
     from its previous one, for the last), so the samples of each satellite
     must follow its track closely (as `collect_orbit_track` or
-    `collect_ground_track` at short steps).
+    `collect_ground_track` at short steps). A satellite's rows at the same
+    time (such as those of its instruments) are one sample.
 
     Args:
         track (geopandas.GeoDataFrame): The samples of the satellites, with
@@ -646,6 +647,8 @@ def compute_local_time_trajectories(
             "hours": get_local_solar_hours(times, longitude),
         }
     ).sort_values(["satellite", "time"], kind="stable")
+    # one sample per satellite and time (as of the rows of its instruments)
+    samples = samples.drop_duplicates(["satellite", "time"])
     if len(samples) == 0:
         return pd.DataFrame(
             columns=[

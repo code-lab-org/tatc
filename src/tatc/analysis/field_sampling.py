@@ -1198,6 +1198,8 @@ def sample_field(
         raise ValueError(
             f"time_method must be 'nearest' or 'linear', not {time_method!r}"
         )
+    if field_of_view is not None and method != "radiometer":
+        raise ValueError("a field_of_view needs method 'radiometer'")
     if field_of_view is not None and not 0 < field_of_view <= 180:
         raise ValueError(f"field_of_view must be in (0, 180], not {field_of_view}")
     name = name or field.name or "value"

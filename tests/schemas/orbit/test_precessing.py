@@ -12,6 +12,8 @@ from pydantic import ValidationError
 
 from tatc.constants import EARTH_MEAN_RADIUS, TROPICAL_YEAR_S
 from tatc.schemas import PrecessingOrbit, SunSynchronousOrbit
+from tatc.schemas.orbit._precession import _SUN_RATE
+from tatc.schemas.orbit.base_local_time import LocalTimeOrbitBase
 from tatc.schemas.orbit.gp_elements import _init_satrec
 
 EPOCH = datetime(2001, 1, 4, 8, 52, tzinfo=timezone.utc)
@@ -120,6 +122,19 @@ class TestPrecessingOrbit(unittest.TestCase):
         self.assertAlmostEqual(
             derived.get_mean_anomaly(), orbit.get_mean_anomaly() + 20, delta=0.001
         )
+
+    def test_shared_base(self):
+        """A sun-synchronous orbit is the base at the rate of the mean Sun,
+        as a precessing orbit with no drift would be."""
+        sso = SunSynchronousOrbit(
+            altitude=ALTITUDE, equator_crossing_time=time(10, 30), epoch=EPOCH
+        )
+        self.assertIsInstance(sso, LocalTimeOrbitBase)
+        self.assertIsInstance(_orbit(YEAR / 2), LocalTimeOrbitBase)
+        self.assertEqual(sso.get_rate(), _SUN_RATE)
+        derived = sso.get_derived_orbit(0, 15)
+        self.assertIsInstance(derived, SunSynchronousOrbit)
+        self.assertEqual(derived.equator_crossing_time, time(11, 30))
 
     def test_to_gp_orbit(self):
         """The orbit converts to general perturbations elements."""

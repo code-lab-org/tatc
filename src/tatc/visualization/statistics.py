@@ -390,10 +390,9 @@ def _local_hours(observations: pd.DataFrame, time_column: str | None) -> np.ndar
     Gets the local (mean solar) times of day (hours) of observations: the
     universal time plus the longitude (15 degrees per hour).
     """
+    times = get_observation_times(observations, time_column)
     longitudes, _ = _positions(observations)
-    return get_local_solar_hours(
-        get_observation_times(observations, time_column), longitudes
-    )
+    return get_local_solar_hours(times, longitudes)
 
 
 def plot_local_times(

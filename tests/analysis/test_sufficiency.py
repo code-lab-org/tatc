@@ -337,6 +337,17 @@ class TestLocalTimeTrajectories(unittest.TestCase):
             ["satellite", "side", "start", "samples", "local_time", "local_time_std"],
         )
 
+    def test_instruments(self):
+        """A satellite's rows at the same time (of its instruments) are one
+        sample, whose side is that of the satellite's motion."""
+        track = _track("a", [0, 10, 20, 30], [10, 10.5, 22, 22.5], [0, 10, 20, 10])
+        both = pd.concat([track, track], ignore_index=True)
+        result = compute_local_time_trajectories(both)
+        expected = compute_local_time_trajectories(track)
+        pd.testing.assert_frame_equal(result, expected)
+        self.assertEqual(list(result.side), ["ascending", "descending"])
+        self.assertEqual(list(result.samples), [2, 2])
+
     def test_midnight(self):
         """The median and spread are continuous across midnight."""
         track = _track("a", [0, 10, 20], [23.8, 0.0, 0.2], [0, 1, 2])
