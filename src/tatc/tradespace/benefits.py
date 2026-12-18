@@ -218,34 +218,39 @@ class Application:
         Returns:
             pandas.DataFrame: the score of each requirement (variables by
                 attributes)
+
+        Raises:
+            ValueError: if a requirement's function does not give one score
+                from 0 to 1.
         """
         values = _as_table(performance, "performance").reindex(
             index=self.variables, columns=self.attributes
         )
         scores = pd.DataFrame(np.nan, index=self.variables, columns=self.attributes)
-        for i, variable in enumerate(self.variables):
-            for j, attribute in enumerate(self.attributes):
-                function = self.functions.iat[i, j]
-                if function is None:
-                    continue
-                value = values.iat[i, j]
-                if value is None or (isinstance(value, float) and math.isnan(value)):
-                    scores.iat[i, j] = 0.0
-                else:
-                    score = np.asarray(function(value), dtype=float)
-                    if score.size != 1:
-                        raise ValueError(
-                            f"the score of {variable!r} {attribute!r}"
-                            f" must be one value, not {score.size}"
-                        )
-                    score = float(score.reshape(()))
-                    scores.iat[i, j] = 0.0 if math.isnan(score) else score
+        for i, j in zip(*np.nonzero(self.functions.notna().to_numpy())):
+            scores.iat[i, j] = self._score(i, j, values.iat[i, j])
         for attribute in self.fundamental:
             unusable = scores[attribute] == 0
             scores.loc[unusable] = scores.loc[unusable].where(
                 scores.loc[unusable].isna(), 0.0
             )
         return scores
+
+    def _score(self, row: int, column: int, value: Any) -> float:
+        """Scores a value of a requirement (by its row and column): 0 if the
+        value is missing, or its score is `NaN`."""
+        if value is None or (isinstance(value, float) and math.isnan(value)):
+            return 0.0
+        score = np.asarray(self.functions.iat[row, column](value), dtype=float)
+        name = f"{self.variables[row]!r} {self.attributes[column]!r}"
+        if score.size != 1:
+            raise ValueError(f"the score of {name} must be one value, not {score.size}")
+        score = float(score.reshape(()))
+        if math.isnan(score):
+            return 0.0
+        if not 0 <= score <= 1:
+            raise ValueError(f"the score of {name} must be from 0 to 1, not {score}")
+        return score
 
     def contributions(self, performance: Table) -> pd.DataFrame:
         """
@@ -309,12 +314,7 @@ class Application:
         """
         if not performances:
             raise ValueError("no systems to combine")
-        benefits = pd.DataFrame(
-            {
-                name: self.variable_benefits(performance)
-                for name, performance in performances.items()
-            }
-        )
+        benefits = _get_benefits(self, performances)
         best = benefits.to_numpy().argmax(axis=1)
         values = benefits.to_numpy()[np.arange(len(benefits)), best]
         names = np.array(list(performances), dtype=object)[best]
@@ -331,6 +331,20 @@ class Application:
         return f"Application({label}{required} requirements)"
 
 
+def _get_benefits(
+    application: Application, performances: Mapping[Any, Table]
+) -> pd.DataFrame:
+    """Gets the benefit to an application of each system (columns, by name)
+    from each variable (rows)."""
+    return pd.DataFrame(
+        {
+            name: application.variable_benefits(performance)
+            for name, performance in performances.items()
+        },
+        index=application.variables,
+    )
+
+
 def _as_applications(
     applications: Application | Mapping[Any, Application],
 ) -> dict[Any, Application]:
@@ -340,6 +354,59 @@ def _as_applications(
     if not applications:
         raise ValueError("no applications")
     return dict(applications)
+
+
+def _get_portfolios(
+    index: Mapping[Any, int],
+    portfolios: Iterable[Iterable[Any]] | None,
+    include: Iterable[Any],
+    sizes: Iterable[int] | None,
+) -> list[tuple[Any, ...]]:
+    """Gets the portfolios of systems (tuples of the names of `index`): those
+    given, or the combinations of `sizes` with those of `include` (see
+    `evaluate_portfolios`)."""
+    if isinstance(include, str):
+        raise ValueError("include must be a collection of names, not a string")
+    include = list(dict.fromkeys(include))
+    if portfolios is not None:
+        if include or sizes is not None:
+            raise ValueError(
+                "include and sizes are of combinations: not with portfolios"
+            )
+        portfolios = list(portfolios)
+        if any(isinstance(portfolio, str) for portfolio in portfolios):
+            raise ValueError("portfolios must be collections of names, not strings")
+        portfolios = [tuple(dict.fromkeys(portfolio)) for portfolio in portfolios]
+        unknown = sorted(
+            {str(name) for p in portfolios for name in p if name not in index}
+        )
+        if unknown:
+            raise ValueError(f"portfolios name unknown systems: {unknown}")
+        return portfolios
+    unknown = [name for name in include if name not in index]
+    if unknown:
+        raise ValueError(f"unknown systems to include: {unknown}")
+    others = [name for name in index if name not in include]
+    sizes = (
+        range(max(len(include), 1), len(index) + 1)
+        if sizes is None
+        else sorted(set(sizes))
+    )
+    count = sum(
+        math.comb(len(others), size - len(include))
+        for size in sizes
+        if size >= len(include)
+    )
+    if count > 2**22:
+        raise ValueError(
+            f"{count} combinations of systems: give portfolios or fewer sizes"
+        )
+    return [
+        tuple(include) + extra
+        for size in sizes
+        if size >= len(include) and size > 0
+        for extra in itertools.combinations(others, size - len(include))
+    ]
 
 
 def evaluate_portfolios(
@@ -388,7 +455,8 @@ def evaluate_portfolios(
 
     Raises:
         ValueError: if a system has no cost, a portfolio names an unknown
-            system, `include` or `sizes` is given with `portfolios`, a
+            system, a portfolio or `include` is a string, `include` or
+            `sizes` is given with `portfolios`, a
             weight is not positive, an application is named as a
             column of the result (other than a single one named `benefit`),
             or the combinations are too many (more than 2^22).
@@ -402,46 +470,12 @@ def evaluate_portfolios(
     missing = [name for name in names if name not in costs]
     if missing:
         raise ValueError(f"systems without costs: {missing}")
-    index = {name: i for i, name in enumerate(names)}
     if weights is None:
         weights = {app: 1.0 for app in applications}
     if set(weights) != set(applications) or any(not w > 0 for w in weights.values()):
         raise ValueError("weights must be positive and of each application")
-    include = list(dict.fromkeys(include))
-    if portfolios is not None and (include or sizes is not None):
-        raise ValueError("include and sizes are of combinations: not with portfolios")
-    if portfolios is None:
-        unknown = [name for name in include if name not in index]
-        if unknown:
-            raise ValueError(f"unknown systems to include: {unknown}")
-        others = [name for name in names if name not in include]
-        sizes = (
-            range(max(len(include), 1), len(names) + 1)
-            if sizes is None
-            else sorted(set(sizes))
-        )
-        count = sum(
-            math.comb(len(others), size - len(include))
-            for size in sizes
-            if size >= len(include)
-        )
-        if count > 2**22:
-            raise ValueError(
-                f"{count} combinations of systems: give portfolios or fewer sizes"
-            )
-        portfolios = [
-            tuple(include) + extra
-            for size in sizes
-            if size >= len(include) and size > 0
-            for extra in itertools.combinations(others, size - len(include))
-        ]
-    else:
-        portfolios = [tuple(dict.fromkeys(portfolio)) for portfolio in portfolios]
-        unknown = sorted(
-            {str(name) for p in portfolios for name in p if name not in index}
-        )
-        if unknown:
-            raise ValueError(f"portfolios name unknown systems: {unknown}")
+    index = {name: i for i, name in enumerate(names)}
+    portfolios = _get_portfolios(index, portfolios, include, sizes)
     members = np.zeros((len(portfolios), len(names)), dtype=bool)
     for row, portfolio in enumerate(portfolios):
         members[row, [index[name] for name in portfolio]] = True
@@ -457,12 +491,7 @@ def evaluate_portfolios(
     combined = np.zeros(len(portfolios))
     for app, application in applications.items():
         # the benefit of each system from each variable (systems by variables)
-        benefits = np.array(
-            [
-                application.variable_benefits(performances[name]).to_numpy()
-                for name in names
-            ]
-        )
+        benefits = _get_benefits(application, performances).to_numpy().T
         value = np.zeros(len(portfolios))
         for first in range(0, len(portfolios), 4096):
             chunk = members[first : first + 4096]

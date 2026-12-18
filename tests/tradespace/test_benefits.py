@@ -126,6 +126,12 @@ class TestApplication(unittest.TestCase):
             Application(
                 {"T": {"dx": lambda x: np.array([x, x])}}, {"T": {"dx": 1}}
             ).scores({"T": {"dx": 1}})
+        # scores must be from 0 to 1
+        identity = Application({"T": {"dx": lambda x: x}}, {"T": {"dx": 1}})
+        self.assertEqual(identity.benefit({"T": {"dx": 1}}), 1)
+        for value in (1.5, -0.1):
+            with self.assertRaisesRegex(ValueError, "'T' 'dx' must be from 0 to 1"):
+                identity.scores({"T": {"dx": value}})
 
     def test_best_by_variable(self):
         """Each variable is supplied by the system that gives the most benefit
@@ -187,6 +193,12 @@ class TestPortfolios(unittest.TestCase):
         self.assertEqual(row["cost"], 4)
         self.assertAlmostEqual(row["benefit"], 7.5 / 8)
         self.assertAlmostEqual(row["benefit_per_cost"], 7.5 / 32)
+        # the benefit of each portfolio is that of its systems by best_by_variable
+        for systems, benefit in zip(frame["systems"], frame["benefit"]):
+            best = _application().best_by_variable(
+                {name: self.performances[name] for name in systems}
+            )
+            self.assertAlmostEqual(benefit, best["benefit"].sum())
         # with a baseline, of some sizes
         frame = evaluate_portfolios(
             _application(),
@@ -233,6 +245,12 @@ class TestPortfolios(unittest.TestCase):
             evaluate_portfolios(
                 _application(), self.performances, self.costs, include=["radar"]
             )
+        # names of systems, not strings of them
+        for options in ({"portfolios": ["imager"]}, {"include": "imager"}):
+            with self.assertRaisesRegex(ValueError, "not a string|not strings"):
+                evaluate_portfolios(
+                    _application(), self.performances, self.costs, **options
+                )
         # include and sizes are only of combinations
         for options in ({"include": ["sounder"]}, {"sizes": [1]}):
             with self.assertRaisesRegex(ValueError, "not with portfolios"):
