@@ -271,8 +271,8 @@ Coverage Analyses
        as predicted; independent samples (`sigma / sqrt(n)`) overpredict dense sampling by up to 1.8 times
        (:doc:`coverage/ValidateSamplingErrorIMERG`)
 
-Limb, Occultation, and Satellite-to-Satellite Analyses
-======================================================
+Limb, Occultation, Reflectometry, and Satellite-to-Satellite Analyses
+=====================================================================
 
 .. list-table::
    :header-rows: 1
@@ -301,6 +301,15 @@ Limb, Occultation, and Satellite-to-Satellite Analyses
      - Range between formation satellites within 21 m (standard deviation); closest approaches within 1 m and 0.3 ms
        (median) of SOCRATES; every window at least `min_duration` long found, down to 0.1 s
        (:doc:`limb_and_space/ValidateSpaceGRACEFO`, :doc:`limb_and_space/ValidateSpaceSOCRATES`)
+   * - GNSS reflectometry (`collect_reflections`, `ReflectometryReceiver`, `compute_reflection_point`)
+     - CYGNSS Level 1 (version 3.2), 13 December 2026, six spacecraft and GPS
+     - Specular points within 12 to 26 m (median) of CYGNSS's over the sea given the same positions (120 to 740 m
+       over land, where CYGNSS uses terrain); from element sets, 99.8% of the recorded reflections seen, incidence
+       within 0.01 deg and directions in the body within 0.08 to 0.38 deg (median); 86.5% of the recorded
+       reflections tracked with tabulated antenna patterns (83.0% with parabolic beams), 92.0% of those with a
+       figure of merit above zero among TAT-C's top four; specular points by latitude within 2.5% (6% more from 30
+       to 45 N); shares of 0.25 deg cells sampled in a day within 0.06 points and their 6-hour periods within 0.01
+       (:doc:`limb_and_space/ValidateReflectionsCYGNSS`)
 
 Ground Systems and Navigation
 =============================
@@ -556,6 +565,15 @@ Trade Studies
        19.9, 22.6, 30.1, 22.8 days), against Table 2's 15 to 60% short (17, 9, 17, 14); persistent weather (0.9 to
        1.7 day correlation) adds up to 3.1 days; mean days between clear acquisitions within 4% at three sites
        (:doc:`trade_studies/ValidateCloudFreeRevisitSentinel2`)
+   * - Sampling of GNSS reflectometry constellations (`collect_reflections`, `ReflectometryReceiver`)
+     - Winkelried, Ruf, and Gleason (2023): four designs of 24 receivers at 800 km with GPS, Galileo, and SBAS
+       (Table 1)
+     - With CYGNSS's fitted beams at the gain of the paper's larger arrays (the paper gives no patterns), spatial
+       coverage of a 25 km grid in a day within 1 point globally and in every zone except for 30-30-30 (57.5% vs.
+       63.0% globally, 20.5% vs. 35.5% at middle latitudes); temporal coverage lower in every zone, by 0.02 to 0.55
+       of the four 6-hour periods, with 10 to 11 reflections tracked a second of 16 channels; beams narrowed for the
+       arrays, or a lower minimum range-corrected gain, bracket the paper's results
+       (:doc:`limb_and_space/ValidateReflectionsCYGNSS`)
 
 Modeling Guidance
 =================
@@ -732,11 +750,23 @@ numerical error in TAT-C:
   `estimate_correlation_time` of a reanalysis) where clear images in a row
   matter: the longest waits grow by up to 12%. A single year of
   archive varies by tens of percent about the five-year value.
+* **Reflectometry antennas.** The number of reflections a receiver tracks,
+  and so its temporal coverage, depends on its antennas' field of view and
+  its least range-corrected gain more than on its orbit: beams narrowed for
+  larger arrays halve the reflections tracked and lower the revisits of 24
+  receivers by a third. State both, and check the mean number tracked against
+  the receiver's channels. A tabulated `GainPattern` reproduces CYGNSS's
+  choice of reflections better than a parabolic beam.
 
 Not Modeled
 ===========
 
 * Refraction: occultations and limb views use straight lines of sight.
+* Terrain and surface type in reflectometry: specular points are on the
+  ellipsoid raised by one elevation (hundreds of meters to kilometers from
+  CYGNSS's over land), and a receiver ranks reflections by range-corrected
+  gain alone, without a receiver's own rules for weak reflections or its
+  preferences among transmitters.
 * Scan duration: every pixel of a view is observed at one instant, which moves
   the pixels at the edges of a sweep by 1.5 to 4.5 km along track (MODIS, ATMS).
 * Non-uniform scan rates: limb scans are at a constant angular rate, so MLS's
