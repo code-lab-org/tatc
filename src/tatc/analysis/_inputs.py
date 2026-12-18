@@ -358,8 +358,8 @@ def get_sounder_indices(
         satellite (Satellite): The satellite.
         instrument_index (int | None): The instrument index (None for every
             sounder of the kind).
-        kind (type[LimbSounder] | type[OccultationReceiver] | type[ReflectometryReceiver]): The kind of
-            sounder.
+        kind (type[LimbSounder] | type[OccultationReceiver] | type[ReflectometryReceiver]):
+            The kind of sounder.
 
     Returns:
         list[int]: the instrument indices

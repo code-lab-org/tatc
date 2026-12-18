@@ -119,6 +119,8 @@ class TestReflectometryReceiver(unittest.TestCase):
         self.assertEqual(receiver.type, "reflectometry")
         self.assertEqual(receiver.max_reflections, 4)
         self.assertEqual(len(receiver.antennas), 1)
+        # every reflection the thresholds allow
+        self.assertIsNone(ReflectometryReceiver(max_reflections=None).max_reflections)
         adapter = TypeAdapter(AllInstruments)
         data = receiver.model_dump(mode="json")
         self.assertEqual(adapter.validate_python(data), receiver)
@@ -170,8 +172,9 @@ class TestReflectometryReceiver(unittest.TestCase):
             ReflectometryReceiver(max_incidence_angle=0)
         with self.assertRaises(ValidationError):
             ReflectometryReceiver(min_range_corrected_gain=-1)
+        # the roll is the satellite's attitude's, not the receiver's
         with self.assertRaises(ValidationError):
-            ReflectometryReceiver(roll_angle=91)
+            ReflectometryReceiver(roll_angle=10)
         with self.assertRaisesRegex(ValidationError, "does not use"):
             ReflectometryReceiver(field_of_regard=90)
         with self.assertRaisesRegex(TypeError, "collect_reflections"):

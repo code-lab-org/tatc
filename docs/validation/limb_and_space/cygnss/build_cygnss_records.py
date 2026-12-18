@@ -26,6 +26,9 @@ writes, beside this script:
   45 N had a specular point of each spacecraft in each 6 hours of 13 December
   (bit k of the hours 6k to 6k + 6), and the counts of specular points by
   latitude (1 degree), every second.
+
+`validation/catalog/validate_catalog_ddmi.py` reads the same subsets with this
+script's `granules`, `read`, `seconds_of`, `every`, and `spacecraft_of`.
 """
 
 import concurrent.futures
@@ -65,11 +68,10 @@ VARIABLES = [
 ]
 
 
-def _granules(day):
+def granules(day):
     """The names of the granules of a day that start on it."""
-    # pylint: disable=import-outside-toplevel
+    # pylint: disable-next=import-outside-toplevel
     import earthaccess
-    import requests
 
     found = earthaccess.search_data(
         short_name=SHORT_NAME, temporal=(day, day + "T23:59:59")
@@ -112,7 +114,7 @@ def download():
             time.sleep(10 * (attempt + 1))
         raise RuntimeError(f"{name}: {error}")
 
-    names = [name for day in PATTERN_DAYS for name in _granules(day)]
+    names = [name for day in PATTERN_DAYS for name in granules(day)]
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for name, status in pool.map(fetch, names):
             print(name, status)
@@ -124,17 +126,18 @@ def _files(day=None):
     return sorted(CACHE.glob(f"cyg0*{stamp}*.nc4"))
 
 
-def _read(path, names):
+def read(path, names):
     """The variables of a subset, as arrays (fill values as NaN or 0)."""
     with xr.open_dataset(path, decode_times=False, mask_and_scale=True) as data:
         return {name: data[name].values for name in names}
 
 
-def _spacecraft(path):
+def spacecraft_of(path):
+    """The flight model of a subset (as 1 for cyg01)."""
     return int(path.name[3:5])
 
 
-def _seconds(path):
+def seconds_of(path):
     """The seconds of the day of each sample."""
     with xr.open_dataset(path, decode_times=False) as data:
         units = data["ddm_timestamp_utc"].attrs["units"]
@@ -143,7 +146,7 @@ def _seconds(path):
     return (start - start.normalize()).total_seconds() + seconds
 
 
-def _every(seconds, interval):
+def every(seconds, interval):
     """The indices of the samples nearest each whole multiple of an interval (seconds)."""
     nearest = np.round(seconds)
     return np.flatnonzero(
@@ -155,7 +158,7 @@ def pattern():
     """Tabulates the gain of each antenna by the body's directions, and the rolls."""
     frames, rolls = [], []
     for path in _files():
-        values = _read(
+        values = read(
             path,
             [
                 "sp_theta_body",
@@ -186,12 +189,12 @@ def pattern():
             )
         )
         day = path.name[12:20]
-        hour = (_seconds(path) // 3600).astype(int)
+        hour = (seconds_of(path) // 3600).astype(int)
         roll = pd.Series(np.degrees(values["sc_roll"])).groupby(hour).median()
         rolls.append(
             pd.DataFrame(
                 {
-                    "spacecraft": _spacecraft(path),
+                    "spacecraft": spacecraft_of(path),
                     "day": day,
                     "hour": roll.index,
                     "roll": roll.round(2).values,
@@ -241,13 +244,13 @@ def geometry():
         "ddm_ant",
     ]
     for path in _files(TEST_DAY):
-        seconds = _seconds(path)
-        values = _read(path, names)
-        index = _every(seconds, 120)
+        seconds = seconds_of(path)
+        values = read(path, names)
+        index = every(seconds, 120)
         for slot in range(4):
             frame = pd.DataFrame(
                 {
-                    "spacecraft": _spacecraft(path),
+                    "spacecraft": spacecraft_of(path),
                     "second": np.round(seconds[index], 3),
                     "slot": slot,
                 }
@@ -273,13 +276,13 @@ def tracked():
     """Records the reflections tracked every 10 seconds of the test day."""
     rows = []
     for path in _files(TEST_DAY):
-        seconds = _seconds(path)
-        values = _read(path, ["prn_code", "prn_fig_of_merit", "ddm_ant"])
-        index = _every(seconds, 10)
+        seconds = seconds_of(path)
+        values = read(path, ["prn_code", "prn_fig_of_merit", "ddm_ant"])
+        index = every(seconds, 10)
         for slot in range(4):
             frame = pd.DataFrame(
                 {
-                    "spacecraft": _spacecraft(path),
+                    "spacecraft": spacecraft_of(path),
                     "second": np.round(seconds[index]).astype(int),
                     "prn": values["prn_code"][index, slot],
                     "figure_of_merit": values["prn_fig_of_merit"][index, slot],
@@ -307,9 +310,9 @@ def coverage():
     # of each spacecraft, from all its granules of the day
     masks, counts, spans = {}, {}, {}
     for path in _files(TEST_DAY):
-        seconds = _seconds(path)
-        values = _read(path, ["sp_lat", "sp_lon", "prn_code"])
-        whole = _every(seconds, 1)
+        seconds = seconds_of(path)
+        values = read(path, ["sp_lat", "sp_lon", "prn_code"])
+        whole = every(seconds, 1)
         lat = values["sp_lat"][whole].ravel()
         lon = (values["sp_lon"][whole].ravel() + 180) % 360 - 180
         hours = np.repeat(seconds[whole] // 3600, 4)
@@ -328,7 +331,7 @@ def coverage():
         for k in range(4):
             in_bin = (hours[inside] // 6) == k
             np.bitwise_or.at(mask, (row[in_bin], column[in_bin]), np.uint8(1 << k))
-        key = _spacecraft(path)
+        key = spacecraft_of(path)
         count = np.histogram(lat, bins=np.arange(-90, 91, 1))[0]
         span = (seconds[whole].min(), seconds[whole].max())
         if key in masks:

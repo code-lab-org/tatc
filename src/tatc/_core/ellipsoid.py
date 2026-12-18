@@ -182,8 +182,10 @@ def compute_reflection_point(
     the receiver, whose directions to the receiver and to the transmitter make
     equal angles with the surface normal, in the plane of the normal (as for
     GNSS reflectometry). It is the point of the surface of least total path
-    from the transmitter to the receiver. (For the sun glint seen from a
-    satellite, see `tatc.utils.compute_specular_point`.)
+    from the transmitter to the receiver. It is undefined (`NaN`) where the
+    receiver or the transmitter is below the horizon there, as when the
+    Earth blocks the reflection. (For the sun glint seen from a satellite, see
+    `tatc.utils.compute_specular_point`.)
 
     Starts from the surface point below the receiver, nudged toward the
     transmitter, and takes Newton steps on the surface, which converge in a
@@ -205,7 +207,8 @@ def compute_reflection_point(
 
     Returns:
         numpy.typing.NDArray: the reflection points (meters, Earth-fixed, of
-            the receivers' shape)
+            the receivers' shape), or `NaN` where the receiver or the
+            transmitter is below the horizon
 
     Warns:
         RuntimeWarning: if some points have not converged within the tolerance
@@ -283,7 +286,13 @@ def compute_reflection_point(
             RuntimeWarning,
             stacklevel=2,
         )
-    return point.reshape(shape)
+    # without points that the receiver or transmitter does not see (where the
+    # steps converge on the far side of the Earth)
+    normal = get_surface_normal(*rectangular_to_geodetic(point)[:2])
+    seen = (np.einsum("ij,ij->j", receiver - point, normal) > 0) & (
+        np.einsum("ij,ij->j", transmitter - point, normal) > 0
+    )
+    return np.where(seen, point, np.nan).reshape(shape)
 
 
 def get_surface_normal(

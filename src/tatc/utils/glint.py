@@ -19,7 +19,11 @@ from skyfield.timelib import Time
 from skyfield.toposlib import GeographicPosition
 
 from ..constants import de421
-from .._core.ellipsoid import geodetic_to_rectangular, rectangular_to_geodetic
+from .._core.ellipsoid import (
+    geodetic_to_rectangular,
+    get_surface_normal,
+    rectangular_to_geodetic,
+)
 from .._core.time import to_time
 
 
@@ -46,8 +50,8 @@ def _get_surface_axes(
     Gets the geodetic up (normal), east, and north unit vectors (Earth-fixed,
     shape (3, ...)) at geodetic coordinates (degrees).
     """
+    up = get_surface_normal(longitude, latitude)
     lon, lat = np.radians(longitude), np.radians(latitude)
-    up = np.array([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
     east = np.array([-np.sin(lon), np.cos(lon), np.zeros(np.shape(lon))])
     north = np.array(
         [-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)]

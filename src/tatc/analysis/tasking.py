@@ -156,7 +156,8 @@ def collect_imaging_opportunities(
         end (datetime.datetime): The end of the period.
         instrument_index (int | None): The index of the instrument of each
             satellite that images the targets, which is not a sounder (see
-            `tatc.schemas.LimbSounder` and `tatc.schemas.OccultationReceiver`),
+            `tatc.schemas.LimbSounder`, `tatc.schemas.OccultationReceiver`, and
+            `tatc.schemas.ReflectometryReceiver`),
             or None for each satellite's first instrument that is not a
             sounder (skipping satellites with only sounders).
         uplinks (pandas.DataFrame | None): The uplink contacts of the

@@ -248,7 +248,9 @@ class TestGRASFixture(_OccultationFixture, unittest.TestCase):
 class TestDDMIFixture(unittest.TestCase):
     """
     Regression tests of CYGNSS's reflections: each sampled reflection is seen at its
-    time, at the recorded distances from the recorded specular points.
+    time, at the recorded distances from the recorded specular points, and the
+    recorded reflections at sampled times are tracked (of every GPS transmitter) in
+    the recorded share.
     """
 
     @classmethod
@@ -298,6 +300,45 @@ class TestDDMIFixture(unittest.TestCase):
         self.assertAlmostEqual(
             float(np.median(distances)),
             self.recorded["specular_position_median"],
+            places=4,
+        )
+
+    def test_tracked(self):
+        """
+        Test the share of the recorded reflections at the sampled times that the
+        receiver's channels track, of the reflections of every GPS transmitter.
+        """
+        gps = [
+            satellite
+            for name, satellite in self.satellites.items()
+            if name.startswith("PRN ")
+        ]
+        keys = zip(
+            self.data["tracked_receiver"],
+            self.data["tracked_day"],
+            self.data["tracked_seconds"],
+        )
+        tracked = []
+        found = {}
+        for key, transmitter in zip(keys, self.data["tracked_transmitter"]):
+            if key not in found:
+                receiver, day, seconds = key
+                time = datetime.fromisoformat(str(day)).replace(
+                    tzinfo=timezone.utc
+                ) + timedelta(seconds=float(seconds))
+                found[key] = set(
+                    self.sounding.collect_observations(
+                        self.satellites[str(receiver)],
+                        gps,
+                        time,
+                        time + timedelta(seconds=1),
+                        time_step=timedelta(seconds=1),
+                    ).transmitter
+                )
+            tracked.append(str(transmitter) in found[key])
+        self.assertAlmostEqual(
+            100 * float(np.mean(tracked)),
+            self.recorded["reflection_tracked"],
             places=4,
         )
 

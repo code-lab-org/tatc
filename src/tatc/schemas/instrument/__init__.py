@@ -34,14 +34,9 @@ _LIMB_FIELDS = set(LimbSounder.model_fields) - set(OccultationReceiver.model_fie
 _OCCULTATION_FIELDS = set(OccultationReceiver.model_fields) - set(
     LimbSounder.model_fields
 )
-# without the fields other kinds share (an occultation receiver's constellations
-# and a pointed instrument's roll_angle)
+# without an occultation receiver's constellations, which both kinds have
 _REFLECTOMETRY_FIELDS = (
-    set(ReflectometryReceiver.model_fields)
-    - _BASE_FIELDS
-    - _POINTED_FIELDS
-    - _CONICAL_FIELDS
-    - _OCCULTATION_FIELDS
+    set(ReflectometryReceiver.model_fields) - _BASE_FIELDS - _OCCULTATION_FIELDS
 )
 
 
@@ -100,9 +95,10 @@ def _check_platform_instruments(
     a satellite (an aircraft or a surface platform), raising a `ValueError`
     otherwise: without roll or pitch angle profiles (which vary with an
     orbit's argument of latitude) or an inertial velocity frame (aligned with
-    an orbit plane), not a sounder (a `LimbSounder`, `OccultationReceiver`, or
-    `ReflectometryReceiver`, which only a satellite carries), unless `allow_conical`, not a
-    `ConicalInstrument`, and, unless `allow_in_situ`, not an `InSituInstrument`.
+    an orbit plane), not a sounder (a `LimbSounder`, `OccultationReceiver`,
+    or `ReflectometryReceiver`, which only a satellite carries), unless
+    `allow_conical`, not a `ConicalInstrument`, and, unless `allow_in_situ`,
+    not an `InSituInstrument`.
 
     Args:
         instruments (list[Instrument]): The instruments.

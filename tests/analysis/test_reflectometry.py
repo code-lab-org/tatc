@@ -9,12 +9,17 @@ import warnings
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
+from skyfield.framelib import itrs
 
 from tatc.analysis import collect_reflections
 from tatc.analysis._inputs import get_instrument_indices
-from tatc.analysis.reflectometry import _get_body_angles
+from tatc.analysis.reflectometry import _get_body_axes
 from tatc.catalog import get_transmitters
+from tatc.constants import timescale
 from tatc.schemas import (
+    Attitude,
+    AttitudeSchedule,
+    AttitudeSegment,
     CircularOrbit,
     Instrument,
     ReceiverAntenna,
@@ -48,7 +53,7 @@ ANTENNAS = [
 ]
 
 
-def _receiver(**kwargs) -> Satellite:
+def _receiver(attitude=None, **kwargs) -> Satellite:
     """
     A satellite at 520 km and 35 degrees with a reflectometry receiver.
     """
@@ -57,6 +62,7 @@ def _receiver(**kwargs) -> Satellite:
         name="R",
         orbit=CircularOrbit(altitude=520e3, inclination=35),
         instruments=[ReflectometryReceiver(**{**fields, **kwargs})],
+        attitude=attitude,
     )
 
 
@@ -67,27 +73,36 @@ class TestBodyAngles(unittest.TestCase):
 
     def test_axes_and_roll(self):
         """
-        Test the forward, starboard, and nadir axes, and that a positive roll
-        (starboard side down) moves the nadir toward the starboard side.
+        Test the forward (inertial velocity), starboard, and nadir axes, and
+        that an attitude's positive roll (starboard side down) moves the nadir
+        toward the port side.
         """
-        position = np.array([[7000e3], [0.0], [0.0]])
-        velocity = np.array([[0.0], [7500.0], [0.0]])
-        for direction, expected in (
-            ([-1, 0, 0], (0, None)),
-            ([0, 1, 0], (90, 0)),
-            ([0, 0, -1], (90, 90)),
-        ):
-            off_nadir, azimuth = _get_body_angles(
-                position, velocity, np.array(direction, dtype=float)[:, None], 0
-            )
-            self.assertAlmostEqual(off_nadir[0], expected[0])
-            if expected[1] is not None:
-                self.assertAlmostEqual(azimuth[0], expected[1])
-        off_nadir, azimuth = _get_body_angles(
-            position, velocity, np.array([[-1.0], [0], [0]]), 16
+        satellite = Satellite(
+            name="S", orbit=CircularOrbit(altitude=620e3, inclination=0)
         )
-        self.assertAlmostEqual(off_nadir[0], 16)
-        self.assertAlmostEqual(azimuth[0], 90)
+        t = timescale.from_datetime(START)
+        track = satellite.orbit.to_gp_orbit().get_orbit_track_at_time(t)
+        position, forward, starboard, nadir = _get_body_axes(satellite, track)
+        position = np.reshape(position, 3)
+        np.testing.assert_allclose(
+            np.reshape(nadir, 3), -position / np.linalg.norm(position), atol=1e-12
+        )
+        # an equatorial orbit's inertial velocity is eastward, its starboard
+        # side southward
+        self.assertLess(np.reshape(starboard, 3)[2], -0.999)
+        self.assertAlmostEqual(float(np.dot(np.reshape(forward, 3), position)), 0)
+        rolled = satellite.model_copy(
+            update={"attitude": Attitude(velocity_frame="inertial", roll_angle=16)}
+        )
+        _, _, _, rolled_nadir = _get_body_axes(rolled, track)
+        angle = np.degrees(
+            np.arccos(np.dot(np.reshape(nadir, 3), np.reshape(rolled_nadir, 3)))
+        )
+        self.assertAlmostEqual(angle, 16)
+        # toward port (away from starboard)
+        self.assertLess(
+            np.dot(np.reshape(rolled_nadir, 3), np.reshape(starboard, 3)), 0
+        )
 
 
 class TestCollectReflections(unittest.TestCase):
@@ -98,7 +113,7 @@ class TestCollectReflections(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.all = collect_reflections(
-            _receiver(max_reflections=32), GPS, START, END, time_step=STEP
+            _receiver(max_reflections=None), GPS, START, END, time_step=STEP
         )
         cls.tracked = collect_reflections(_receiver(), GPS, START, END, time_step=STEP)
 
@@ -145,7 +160,9 @@ class TestCollectReflections(unittest.TestCase):
         """
         frame = collect_reflections(
             _receiver(
-                max_reflections=32, max_incidence_angle=30, min_range_corrected_gain=20
+                max_reflections=None,
+                max_incidence_angle=30,
+                min_range_corrected_gain=20,
             ),
             GPS,
             START,
@@ -161,22 +178,48 @@ class TestCollectReflections(unittest.TestCase):
 
     def test_roll(self):
         """
-        Test that a roll toward the starboard side (its side down) tilts the
-        body's nadir, moving the starboard antenna's specular points nearer
-        to the receiver's nadir.
+        Test that an attitude's roll toward the starboard side (its side down)
+        tilts the body's nadir, moving the starboard antenna's specular points
+        nearer to the receiver's nadir, and that a schedule of attitudes rolls
+        the body only in its segment.
         """
+        roll = Attitude(velocity_frame="inertial", roll_angle=20)
         rolled = collect_reflections(
-            _receiver(max_reflections=32, roll_angle=20),
-            GPS,
-            START,
-            END,
-            time_step=STEP,
+            _receiver(roll, max_reflections=None), GPS, START, END, time_step=STEP
         )
         self.assertEqual(len(rolled), len(self.all))
         for antenna, sign in (("starboard", -1), ("port", 1)):
             before = self.all[self.all.antenna == antenna].incidence_angle.mean()
             after = rolled[rolled.antenna == antenna].incidence_angle.mean()
             self.assertGreater(sign * (after - before), 0)
+        middle = START + (END - START) / 2
+        scheduled = collect_reflections(
+            _receiver(
+                AttitudeSchedule(
+                    segments=[
+                        AttitudeSegment(
+                            start=START,
+                            attitude=Attitude(velocity_frame="inertial"),
+                        ),
+                        AttitudeSegment(start=middle, attitude=roll),
+                    ]
+                ),
+                max_reflections=None,
+            ),
+            GPS,
+            START,
+            END,
+            time_step=STEP,
+        )
+        before = scheduled.time < middle
+        np.testing.assert_allclose(
+            scheduled[before].off_nadir_angle,
+            self.all[self.all.time < middle].off_nadir_angle,
+        )
+        np.testing.assert_allclose(
+            scheduled[~before].off_nadir_angle,
+            rolled[rolled.time >= middle].off_nadir_angle,
+        )
 
     def test_specular_point_geometry(self):
         """
@@ -186,10 +229,6 @@ class TestCollectReflections(unittest.TestCase):
         row = self.tracked.iloc[0]
         satellite = _receiver()
         transmitter = next(t for t in GPS if t.name == row.transmitter)
-        from skyfield.framelib import itrs  # pylint: disable=import-outside-toplevel
-
-        from tatc.constants import timescale  # pylint: disable=import-outside-toplevel
-
         t = timescale.from_datetime(row.time.to_pydatetime())
         receiver = satellite.orbit.to_gp_orbit().get_orbit_track_at_time(t)
         source = transmitter.orbit.to_gp_orbit().get_orbit_track_at_time(t)

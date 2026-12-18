@@ -327,6 +327,23 @@ class TestComputeReflectionPoint(unittest.TestCase):
             self.assertGreater(longitude[0], 0)
             self.assertLess(longitude[0], angle)
 
+    def test_blocked(self):
+        """
+        Test that a reflection the Earth blocks (a transmitter below the
+        receiver's horizon) is undefined, while one in sight is not.
+        """
+        receiver = geodetic_to_rectangular([0.0, 0.0], [0.0, 0.0], 500e3)
+        transmitter = 26.56e6 * np.array(
+            [
+                [np.cos(np.radians(150.0)), np.cos(np.radians(40.0))],
+                [np.sin(np.radians(150.0)), np.sin(np.radians(40.0))],
+                [0.0, 0.0],
+            ]
+        )
+        point = compute_reflection_point(receiver, transmitter)
+        self.assertTrue(np.isnan(point[:, 0]).all())
+        self.assertTrue(np.isfinite(point[:, 1]).all())
+
     def test_one_pair_and_convergence(self):
         """
         Test a single pair of positions of shape (3,), positions of different

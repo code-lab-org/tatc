@@ -224,8 +224,10 @@ class ReflectometryReceiver(_Sounder):
     point over the squares of the ranges from the specular point to the
     transmitter and to the receiver), as CYGNSS's receivers rank them. Its
     antennas are fixed in its satellite's body, whose axes are those of the
-    inertial velocity (forward), the nadir, and the starboard side,
-    rolled by `roll_angle`. Only a satellite carries it.
+    satellite's attitude (`tatc.schemas.Attitude`, such as a roll, or an
+    `tatc.schemas.AttitudeSchedule` of them) or, without one, of the inertial
+    velocity (forward), the nadir, and the starboard side. Only a satellite
+    carries it.
     """
 
     _analysis: ClassVar[str] = "collect_reflections"
@@ -247,11 +249,11 @@ class ReflectometryReceiver(_Sounder):
         description="The receiving antennas. A reflection is received by the "
         + "antenna of the greatest gain toward its specular point.",
     )
-    max_reflections: int = Field(
+    max_reflections: int | None = Field(
         default=4,
         ge=1,
         description="The most reflections tracked at once (the receiver's "
-        + "channels).",
+        + "channels), or `None` for every reflection that the thresholds allow.",
     )
     min_range_corrected_gain: float = Field(
         default=0,
@@ -267,14 +269,6 @@ class ReflectometryReceiver(_Sounder):
         le=90,
         description="The largest incidence angle (degrees, from the surface "
         + "normal) of a reflection tracked.",
-    )
-    roll_angle: float = Field(
-        default=0,
-        ge=-90,
-        le=90,
-        description="The roll (degrees) of the satellite's body about its "
-        + "forward axis, positive with its starboard side down (its nadir axis "
-        + "toward port), as CYGNSS's roll.",
     )
 
     def get_gain(

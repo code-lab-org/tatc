@@ -21,6 +21,7 @@ from .._core.ellipsoid import (
     itrs_rotation,
     rectangular_to_geodetic,
 )
+from .._core.frames import NadirReference, VelocityFrame, compute_nadir_axes
 from .._core.time import check_time_window, to_time_from_offsets
 from ..schemas import ReflectometryReceiver, Satellite
 from ._frames import FLOAT, OBJECT, STRING, TIME, build_empty_frame
@@ -57,45 +58,30 @@ def _get_empty_reflections() -> gpd.GeoDataFrame:
     return build_empty_frame({**_COLUMNS, "geometry": OBJECT})
 
 
-def _get_body_angles(
-    position: np.ndarray, velocity: np.ndarray, direction: np.ndarray, roll: float
-) -> tuple[np.ndarray, np.ndarray]:
+def _get_body_axes(satellite: Satellite, track) -> tuple[np.ndarray, ...]:
     """
-    Gets the angles off nadir and azimuths (degrees) of directions in a
-    satellite's body: its forward axis along the inertial velocity (normal to
-    the nadir), its nadir axis toward the Earth's center, and its starboard
-    axis completing them, rolled about the forward axis by `roll` (degrees,
-    positive with the starboard side down).
+    Gets a satellite's Earth-fixed positions and the axes of its body (see
+    `tatc._core.frames.compute_nadir_axes`): those of its attitude, if any, or
+    otherwise its nadir axis toward the Earth's center, its forward axis along
+    the inertial velocity, and its starboard axis completing them.
 
     Args:
-        position (numpy.ndarray): The inertial positions (meters, shape (3, N)).
-        velocity (numpy.ndarray): The inertial velocities (shape (3, N)).
-        direction (numpy.ndarray): The inertial directions (shape (3, N)).
-        roll (float): The roll (degrees).
+        satellite (Satellite): The satellite.
+        track (skyfield.positionlib.Geocentric): Its orbit track.
 
     Returns:
-        tuple[numpy.ndarray, numpy.ndarray]: The angles off nadir and the
-            azimuths (from the forward axis toward the starboard axis).
+        tuple[numpy.ndarray, ...]: The positions (meters) and the forward,
+            starboard, and nadir unit vectors (each of shape (3, N)).
     """
-    nadir = -position / np.linalg.norm(position, axis=0)
-    forward = velocity - nadir * np.einsum("ij,ij->j", velocity, nadir)
-    forward /= np.linalg.norm(forward, axis=0)
-    starboard = np.cross(nadir, forward, axis=0)
-    direction = direction / np.linalg.norm(direction, axis=0)
-    x = np.einsum("ij,ij->j", direction, forward)
-    y = np.einsum("ij,ij->j", direction, starboard)
-    z = np.einsum("ij,ij->j", direction, nadir)
-    angle = np.radians(roll)
-    y, z = np.cos(angle) * y + np.sin(angle) * z, -np.sin(angle) * y + np.cos(angle) * z
-    return np.degrees(np.arccos(np.clip(z, -1, 1))), np.degrees(np.arctan2(y, x)) % 360
+    position, nadir, forward, left = compute_nadir_axes(
+        track, VelocityFrame.INERTIAL, NadirReference.GEOCENTRIC, satellite.attitude
+    )
+    return position, forward, -left, nadir
 
 
 def _get_candidates(
     receiver: ReflectometryReceiver,
-    position: np.ndarray,
-    velocity: np.ndarray,
-    rotation: np.ndarray,
-    receiver_itrs: np.ndarray,
+    body: tuple[np.ndarray, ...],
     transmitters_itrs: list[np.ndarray],
 ) -> dict[str, np.ndarray]:
     """
@@ -104,12 +90,9 @@ def _get_candidates(
 
     Args:
         receiver (ReflectometryReceiver): The receiver.
-        position (numpy.ndarray): The receiver's inertial positions (meters,
-            shape (3, N)).
-        velocity (numpy.ndarray): The receiver's inertial velocities.
-        rotation (numpy.ndarray): The rotations from inertial to Earth-fixed
-            coordinates (shape (3, 3, N)).
-        receiver_itrs (numpy.ndarray): The receiver's Earth-fixed positions.
+        body (tuple[numpy.ndarray, ...]): The Earth-fixed positions (meters,
+            shape (3, N)) of its satellite and the axes of the satellite's body
+            (see `_get_body_axes`).
         transmitters_itrs (list[numpy.ndarray]): Each transmitter's
             Earth-fixed positions.
 
@@ -117,7 +100,8 @@ def _get_candidates(
         dict[str, numpy.ndarray]: The time and transmitter indices of each
             reflection and its attributes.
     """
-    # pylint: disable=too-many-positional-arguments,too-many-locals
+    # pylint: disable=too-many-locals
+    receiver_itrs, *axes = body
     receiver_radius = np.linalg.norm(receiver_itrs, axis=0)
     receiver_horizon = np.arccos(np.minimum(EARTH_POLAR_RADIUS / receiver_radius, 1))
     parts: dict[str, list[np.ndarray]] = {}
@@ -142,28 +126,29 @@ def _get_candidates(
         rx = receiver_itrs[:, times]
         tx = transmitter[:, times]
         point = compute_reflection_point(rx, tx)
+        # without reflections that the Earth blocks
+        seen = np.isfinite(point[0])
+        times, rx, tx, point = times[seen], rx[:, seen], tx[:, seen], point[:, seen]
         longitude, latitude, _ = rectangular_to_geodetic(point)
         normal = get_surface_normal(longitude, latitude)
         to_receiver = rx - point
-        to_transmitter = tx - point
         receiver_range = np.linalg.norm(to_receiver, axis=0)
-        transmitter_range = np.linalg.norm(to_transmitter, axis=0)
+        transmitter_range = np.linalg.norm(tx - point, axis=0)
         cosine = np.einsum("ij,ij->j", to_receiver, normal) / receiver_range
-        visible = (cosine > 0) & (np.einsum("ij,ij->j", to_transmitter, normal) > 0)
         incidence = np.degrees(np.arccos(np.clip(cosine, -1, 1)))
-        # the direction toward the specular point in the inertial frame
-        direction = np.einsum("jin,jn->in", rotation[:, :, times], -to_receiver)
-        off_nadir, azimuth = _get_body_angles(
-            position[:, times], velocity[:, times], direction, receiver.roll_angle
+        # the direction toward the specular point in the body
+        forward, starboard, nadir = (
+            np.einsum("ij,ij->j", axis[:, times], -to_receiver) / receiver_range
+            for axis in axes
         )
+        off_nadir = np.degrees(np.arccos(np.clip(nadir, -1, 1)))
+        azimuth = np.degrees(np.arctan2(starboard, forward)) % 360
         gain, antenna = receiver.get_gain(off_nadir, azimuth)
         corrected = (
             10 ** (gain / 10) / (receiver_range**2 * transmitter_range**2) * 1e27
         )
-        kept = (
-            visible
-            & (incidence <= receiver.max_incidence_angle)
-            & (corrected >= receiver.min_range_corrected_gain)
+        kept = (incidence <= receiver.max_incidence_angle) & (
+            corrected >= receiver.min_range_corrected_gain
         )
         for key, value in {
             "time": times,
@@ -183,10 +168,11 @@ def _get_candidates(
     return {key: np.concatenate(value) for key, value in parts.items()}
 
 
-def _select_tracked(candidates: dict[str, np.ndarray], limit: int) -> np.ndarray:
+def _select_tracked(candidates: dict[str, np.ndarray], limit: int | None) -> np.ndarray:
     """
     Selects the reflections tracked at each time: the `limit` of the greatest
-    range-corrected gain (ties to the earlier transmitter).
+    range-corrected gain (ties to the earlier transmitter), or every one for a
+    `limit` of `None`.
 
     Returns:
         numpy.ndarray: The indices of the reflections tracked, by time.
@@ -198,6 +184,8 @@ def _select_tracked(candidates: dict[str, np.ndarray], limit: int) -> np.ndarray
             candidates["time"],
         )
     )
+    if limit is None:
+        return order
     times = candidates["time"][order]
     first = np.searchsorted(times, times, side="left")
     rank = np.arange(len(times)) - first
@@ -219,8 +207,12 @@ def collect_reflections(
     `tatc.utils.compute_reflection_point`) of the signals of the transmitters
     that both the receiver and the transmitter see above the horizon there,
     within the receiver's largest incidence angle and least range-corrected
-    gain, of which each receiver tracks the `max_reflections` of the greatest
-    range-corrected gain. The transmitters are given: for example, the
+    gain, of which each receiver tracks the `max_reflections` (if any) of the
+    greatest range-corrected gain. The receivers' antennas are fixed in the bodies of
+    their satellites, whose axes are those of a satellite's attitude (such as
+    a roll held for days, in an `tatc.schemas.AttitudeSchedule`) or, without
+    one, its nadir frame of the inertial velocity (with a geocentric nadir).
+    The transmitters are given: for example, the
     satellites of the catalog's navigation systems of a receiver's
     `constellations` (see `tatc.catalog.get_transmitters`), or those of
     current element sets.
@@ -277,20 +269,14 @@ def collect_reflections(
             )
             for transmitter in transmitters
         ]
-        tracks = {}
+        bodies = {}
         for number, satellite, receiver in members:
-            if number not in tracks:
-                track = satellite.orbit.to_gp_orbit().get_orbit_track_at_time(t)
-                position = np.asarray(track.position.m)
-                tracks[number] = (
-                    position,
-                    np.asarray(track.velocity.m_per_s),
-                    np.einsum("ijn,jn->in", rotation, position),
+            if number not in bodies:
+                bodies[number] = _get_body_axes(
+                    satellite,
+                    satellite.orbit.to_gp_orbit().get_orbit_track_at_time(t),
                 )
-            position, velocity, receiver_itrs = tracks[number]
-            candidates = _get_candidates(
-                receiver, position, velocity, rotation, receiver_itrs, transmitters_itrs
-            )
+            candidates = _get_candidates(receiver, bodies[number], transmitters_itrs)
             if not candidates:
                 continue
             kept = _select_tracked(candidates, receiver.max_reflections)

@@ -42,13 +42,13 @@ the reduced fixture from which unit tests recompute the results.
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import importlib.util
 import json
 import re
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 from joblib import Parallel, delayed
 from pyproj import Geod
 from scipy.optimize import least_squares
@@ -63,29 +63,14 @@ from validation_io.archives import get_with_retries, login_earthdata
 from validation_io.records import write_results
 
 CONFIGURATION = "reflections"
-COLLECTION = "C2832195379-POCLOUD"
-SHORT_NAME = "CYGNSS_L1_V3.2"
-VARIABLES = [
-    "ddm_timestamp_utc",
-    *(f"sc_pos_{c}" for c in "xyz"),
-    *(f"sc_vel_{c}" for c in "xyz"),
-    "sc_roll",
-    "sc_pitch",
-    "sc_yaw",
-    *(f"tx_pos_{c}" for c in "xyz"),
-    *(f"sp_pos_{c}" for c in "xyz"),
-    "sp_lat",
-    "sp_lon",
-    "sp_alt",
-    "prn_code",
-    "sp_rx_gain",
-    "sp_theta_body",
-    "sp_az_body",
-    "sp_inc_angle",
-    "ddm_ant",
-    "prn_fig_of_merit",
-]
 NOTEBOOK_ELEMENTS = REPOSITORY / "docs" / "validation" / "limb_and_space" / "elements"
+# the notebook's script of CYGNSS's subsets, whose variables and readers this shares
+_SPEC = importlib.util.spec_from_file_location(
+    "build_cygnss_records",
+    NOTEBOOK_ELEMENTS.parent / "cygnss" / "build_cygnss_records.py",
+)
+cygnss = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(cygnss)
 # the files of element sets of each day's receivers and transmitters
 ELEMENT_FILES = {
     day: [NOTEBOOK_ELEMENTS / f"{name}_2026-12-15.3le" for name in ("cygnss", "gps")]
@@ -103,33 +88,34 @@ MAX_ROLL = 1
 # the range (dB) below the peak of the bins to which a beam is fitted
 FIT_RANGE = 15
 FIXTURE_SAMPLES = 60
+# the times of spacecraft at the cataloged attitude whose recorded reflections the
+# fixture holds, with every GPS transmitter, to test the reflections tracked
+FIXTURE_TIMES = 40
 N_JOBS = 8
 GEOD = Geod(ellps="WGS84")
 
 
 def download(day: datetime, directory) -> list:
-    """Downloads the subsets of the granules of a day, and gets their paths."""
+    """
+    Downloads the subsets of the granules of a day that are not in the directory
+    (logging in to Earthdata only for those), and gets their paths.
+    """
     # pylint: disable-next=import-outside-toplevel
     import earthaccess
 
-    login_earthdata()
-    session = earthaccess.get_requests_https_session()
-    key = f"{day:%Y-%m-%d}"
-    stamp = f"s{day:%Y%m%d}"
-    found = earthaccess.search_data(
-        short_name=SHORT_NAME, temporal=(key, key + "T23:59:59")
-    )
-    names = sorted(
-        {g["umm"]["GranuleUR"] for g in found if stamp in g["umm"]["GranuleUR"]}
-    )
     directory.mkdir(parents=True, exist_ok=True)
     paths = []
-    for name in names:
+    session = None
+    for name in cygnss.granules(f"{day:%Y-%m-%d}"):
         path = directory / (name + ".nc4")
         if not path.exists():
+            if session is None:
+                login_earthdata()
+                session = earthaccess.get_requests_https_session()
             url = (
-                f"https://opendap.earthdata.nasa.gov/collections/{COLLECTION}/granules/"
-                f"{name}.dap.nc4?dap4.ce=" + ";".join("/" + v for v in VARIABLES)
+                "https://opendap.earthdata.nasa.gov/collections/"
+                f"{cygnss.COLLECTION}/granules/{name}.dap.nc4?dap4.ce="
+                + ";".join("/" + v for v in cygnss.VARIABLES)
             )
             path.write_bytes(get_with_retries(url, session=session).content)
             print(f"{name}: downloaded", flush=True)
@@ -139,26 +125,7 @@ def download(day: datetime, directory) -> list:
 
 def read(path, names) -> dict:
     """The variables of a subset, as arrays, with the seconds of the day of each sample."""
-    with xr.open_dataset(path, decode_times=False, mask_and_scale=True) as data:
-        values = {name: data[name].values for name in names}
-        units = data["ddm_timestamp_utc"].attrs["units"]
-        seconds = data["ddm_timestamp_utc"].values
-    start = pd.Timestamp(units.split("since ")[1][:26])
-    values["seconds"] = (start - start.normalize()).total_seconds() + seconds
-    return values
-
-
-def spacecraft_of(path) -> int:
-    """The flight model of a subset (as 1 for cyg01)."""
-    return int(re.match(r"cyg(\d\d)", path.name).group(1))
-
-
-def every(seconds, interval) -> np.ndarray:
-    """The indices of the samples nearest each whole multiple of an interval (seconds)."""
-    nearest = np.round(seconds)
-    return np.flatnonzero(
-        (np.abs(seconds - nearest) < 0.26) & (nearest % interval == 0)
-    )
+    return {**cygnss.read(path, names), "seconds": cygnss.seconds_of(path)}
 
 
 def fit_antennas(paths) -> list[ReceiverAntenna]:
@@ -333,7 +300,9 @@ def main() -> None:
                         )
                         for antenna in antennas
                     ],
-                    "spacecraft": sorted({spacecraft_of(path) for path in paths}),
+                    "spacecraft": sorted(
+                        {cygnss.spacecraft_of(path) for path in paths}
+                    ),
                 }
             )
         )
@@ -357,7 +326,7 @@ def main() -> None:
             for prn, tle in _gps_by_prn(ELEMENT_FILES[key][1], element_sets).items()
         ]
         for path in download(day, run.directory):
-            model = spacecraft_of(path)
+            model = cygnss.spacecraft_of(path)
             spacecraft = platforms[model]
             values = read(
                 path,
@@ -383,7 +352,7 @@ def main() -> None:
             }
             if error > MAX_ERROR:
                 continue
-            index = every(values["seconds"], INTERVAL)
+            index = cygnss.every(values["seconds"], INTERVAL)
             recorded = pd.DataFrame(
                 [
                     {
@@ -442,18 +411,27 @@ def main() -> None:
     if not run.write:
         return
 
-    # a sample of the seen reflections, whose specular points tests recompute
+    # a sample of the seen reflections, whose specular points tests recompute, and
+    # of the times of spacecraft at the cataloged attitude, whose recorded
+    # reflections tests compare with those tracked of every GPS transmitter
     rng = np.random.default_rng(int(run.day.strftime("%Y%m%d")))
     sample = seen.iloc[np.sort(rng.choice(len(seen), FIXTURE_SAMPLES, replace=False))]
+    times = at_attitude[["receiver", "day", "second"]].drop_duplicates()
+    times = times.iloc[np.sort(rng.choice(len(times), FIXTURE_TIMES, replace=False))]
+    recorded_at = at_attitude.merge(times, on=["receiver", "day", "second"])
     gps_lines = _gps_by_prn(
         ELEMENT_FILES[f"{run.day:%Y-%m-%d}"][1],
         read_element_sets(*ELEMENT_FILES[f"{run.day:%Y-%m-%d}"]),
     )
-    used = sorted(set(sample.receiver) | set(sample.transmitter))
     every_lines = {
         **lines,
         **{f"PRN {prn:02d}": tle for prn, tle in gps_lines.items()},
     }
+    used = sorted(
+        set(sample.receiver)
+        | set(times.receiver)
+        | {f"PRN {prn:02d}" for prn in gps_lines}
+    )
     fixture = {
         "satellites": np.array(used),
         "element_sets": np.array(["\n".join(every_lines[k]) for k in used]),
@@ -466,6 +444,12 @@ def main() -> None:
         "true_seconds": sample.second.to_numpy(float),
         "true_longitude": sample.true_longitude.to_numpy(float),
         "true_latitude": sample.true_latitude.to_numpy(float),
+        # the recorded reflections (receivers, days, seconds, and transmitters) at
+        # the times of spacecraft at the cataloged attitude
+        "tracked_receiver": recorded_at.receiver.to_numpy(str),
+        "tracked_day": recorded_at.day.to_numpy(str),
+        "tracked_seconds": recorded_at.second.to_numpy(float),
+        "tracked_transmitter": recorded_at.transmitter.to_numpy(str),
     }
     # the results on the fixture, computed as tests do
     satellites = {
@@ -491,6 +475,22 @@ def main() -> None:
         distances.append(
             GEOD.inv(point.x, point.y, row.true_longitude, row.true_latitude)[2] / 1e3
         )
+    gps = [satellites[name] for name in used if name.startswith("PRN ")]
+    tracked_flags = []
+    for (receiver, day, second), group in recorded_at.groupby(
+        ["receiver", "day", "second"]
+    ):
+        time = datetime.fromisoformat(day).replace(tzinfo=timezone.utc) + timedelta(
+            seconds=float(second)
+        )
+        found = sounding.collect_observations(
+            satellites[receiver],
+            gps,
+            time,
+            time + timedelta(seconds=1),
+            time_step=timedelta(seconds=1),
+        )
+        tracked_flags.extend(group.transmitter.isin(found.transmitter))
     write_results(
         run,
         CONFIGURATION,
@@ -499,7 +499,10 @@ def main() -> None:
         "attitudes",
         metrics=metrics,
         fixture=fixture,
-        fixture_metrics={"specular_position_median": float(np.median(distances))},
+        fixture_metrics={
+            "specular_position_median": float(np.median(distances)),
+            "reflection_tracked": float(100 * np.mean(tracked_flags)),
+        },
     )
 
 

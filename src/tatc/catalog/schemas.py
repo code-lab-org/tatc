@@ -111,9 +111,6 @@ _SOUNDING_TYPES = {
 # `LimbScan.collect_observations`, `Occultation.collect_observations`, and
 # `Reflection.collect_observations`)
 _SOUNDING_NAME = "Sounding"
-# the channels of a reflectometry receiver that tracks every reflection its
-# thresholds allow
-_EVERY_REFLECTION = 1000
 # the attitudes that a configuration may give, by their `type`
 _ATTITUDE_TYPES = {
     "attitude": Attitude,
@@ -1171,7 +1168,6 @@ class Reflection(_CatalogModel):
         performance: InstrumentPerformance | None = None,
         resources: InstrumentResources | None = None,
         tracked: bool = True,
-        roll_angle: float = 0,
     ) -> ReflectometryReceiver:
         """
         Constructs the reflectometry receiver of these reflections.
@@ -1185,9 +1181,6 @@ class Reflection(_CatalogModel):
             tracked (bool): True, for a receiver that tracks its
                 `max_reflections`; False, for one that tracks every reflection
                 its thresholds allow (its geometry alone).
-            roll_angle (float): The roll (degrees) of the satellite's body,
-                positive with its starboard side down, which an operator may set
-                for a time (not cataloged).
 
         Returns:
             ReflectometryReceiver: The reflectometry receiver.
@@ -1196,10 +1189,9 @@ class Reflection(_CatalogModel):
             name=name,
             constellations=list(self.constellations),
             antennas=[antenna.model_copy(deep=True) for antenna in self.antennas],
-            max_reflections=self.max_reflections if tracked else _EVERY_REFLECTION,
+            max_reflections=self.max_reflections if tracked else None,
             min_range_corrected_gain=self.min_range_corrected_gain,
             max_incidence_angle=self.max_incidence_angle,
-            roll_angle=roll_angle,
             performance=copy.deepcopy(performance),
             resources=copy.deepcopy(resources),
         )
@@ -1231,11 +1223,13 @@ class Reflection(_CatalogModel):
         time_step: timedelta = timedelta(seconds=1),
         *,
         tracked: bool = True,
-        roll_angle: float = 0,
     ) -> gpd.GeoDataFrame:
         """
         Collects the reflections tracked by satellites that carry this receiver,
         in place of their instruments (see `tatc.analysis.collect_reflections`).
+        Their attitudes orient the receiver's antennas, such as a roll that an
+        operator holds for a time (not cataloged; for example,
+        `tatc.schemas.Attitude(velocity_frame="inertial", roll_angle=16)`).
 
         Args:
             receivers (Satellite | list[Satellite]): The satellites.
@@ -1248,18 +1242,14 @@ class Reflection(_CatalogModel):
             tracked (bool): True, for the reflections tracked (at most
                 `max_reflections` at once); False, for every reflection that the
                 thresholds allow.
-            roll_angle (float): The roll (degrees) of the satellites' bodies,
-                positive with their starboard sides down.
 
         Returns:
             geopandas.GeoDataFrame: The reflections.
         """
         # pylint: disable=too-many-arguments
-        receiver = self.construct_instrument(
-            _SOUNDING_NAME, tracked=tracked, roll_angle=roll_angle
-        )
+        receiver = self.construct_instrument(_SOUNDING_NAME, tracked=tracked)
         return collect_reflections(
-            _carrying(receivers, receiver),
+            _carrying(receivers, receiver, keep_attitude=True),
             transmitters,
             start,
             end,
@@ -1275,15 +1265,23 @@ AllSoundings = Annotated[
 def _carrying(
     satellites: Satellite | list[Satellite],
     sounder: LimbSounder | OccultationReceiver | ReflectometryReceiver,
+    keep_attitude: bool = False,
 ) -> list[Satellite]:
     """
     Gets copies of satellites that carry a sounder in place of their
-    instruments, without an attitude (which a sounder does not use).
+    instruments, without an attitude (which a limb sounder or occultation
+    receiver does not use) unless `keep_attitude` (for a reflectometry
+    receiver, whose antennas are fixed in the body).
     """
     if not isinstance(satellites, list):
         satellites = [satellites]
     return [
-        satellite.model_copy(update={"instruments": [sounder], "attitude": None})
+        satellite.model_copy(
+            update={
+                "instruments": [sounder],
+                **({} if keep_attitude else {"attitude": None}),
+            }
+        )
         for satellite in satellites
     ]
 
