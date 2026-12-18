@@ -32,6 +32,13 @@ class CommonGroundTrackConstellation(BaseConstellation):
     member's access to any point repeats that of the seed orbit, shifted by
     its delay (Lee et al., 2020). The seed orbit itself need not hold a
     member: a member trails it by a delay of zero.
+
+    Members are derived from the seed orbit by the secular rates of SGP4.
+    For orbits whose periods are 225 minutes or more, SGP4 adds perturbations
+    of the Moon and Sun that depend on the time, not only on the elements,
+    so that members stray from the seed's ground track (by kilometers over
+    delays of hours), and their access only approximates the seed's
+    shifted.
     """
 
     type: Literal["common_ground_track"] = Field(

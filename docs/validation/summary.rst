@@ -627,7 +627,8 @@ Trade Studies
      - Lee et al. (2020): five examples of satellites trailing a seed on one repeat ground track (APC
        decomposition, quasi-symmetric baseline, and BILP with Gurobi)
      - With the J2000 epoch in TT (noon UTC leaves two printed patterns 13 steps short), every member of the
-       printed patterns, propagated on its own orbit, sees its points as the seed does shifted by its steps; the
+       printed patterns of Examples 1 and 5, propagated on its own orbit, sees its points as the seed does shifted by
+       its steps (Example 3's, of a period above SGP4's deep-space 225 minutes, at all but 0.01% of points and steps); the
        baseline's numbers of satellites (22, 33, 6, 96) and patterns reproduced; the printed BILP patterns keep
        their requirements, and Example 5's coverage shares reproduced to 0.1%; with HiGHS in 20 minutes, the
        paper's 18 and 10 satellites without proof of optimality, 25 against 24, and on a grid of Antarctica
@@ -850,7 +851,10 @@ numerical error in TAT-C:
   baseline (`method="symmetric"`), so compare the two, and report the lower
   bound. A pattern found within a time limit depends on the machine and its
   load. Elements "in J2000" are at noon TT, 64 s before noon UTC, which moves
-  a ground track enough to break a published pattern.
+  a ground track enough to break a published pattern. In SGP4, members of
+  orbits whose periods are 225 minutes or more stray from the seed's ground
+  track by kilometers (the Moon's and Sun's perturbations depend on the
+  time), so check their own access near the edges of passes.
 
 Not Modeled
 ===========

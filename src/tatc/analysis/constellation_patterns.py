@@ -82,7 +82,11 @@ def compute_access_profiles(
     Computes the access profiles of an orbit maintained on a repeat ground
     track: whether it is in view of each point (at or above a minimum
     elevation angle, from the WGS 84 ellipsoid) at each of `steps` equal
-    time steps of its repeat cycle, from `start`.
+    time steps of its repeat cycle, from `start`. A member of a common
+    ground track constellation trailing the orbit by whole steps sees the
+    points at those steps shifted, which approximates its own access for
+    orbits whose periods are 225 minutes or more (see
+    `tatc.schemas.CommonGroundTrackConstellation`).
 
     Args:
         orbit (AllOrbits): The orbit, with a repeat cycle (such as a
