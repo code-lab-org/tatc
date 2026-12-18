@@ -55,6 +55,8 @@ Added:
  - Durations and per-orbit limits in `schedule_tasks`: `dwell` (or a `dwell` column of the requests) sets each request's imaging time, and `max_images_per_orbit` limits the images of each satellite in each orbit (an image whose earliest time falls in a full orbit is tried from the start of the next).
  - Given opportunities in `schedule_tasks`: `opportunities` schedules a table of opportunities collected elsewhere, optionally with sampled `roll`, `pitch`, and `yaw` angles of each, in place of collecting them; requests are imaged within them only from their onsets to their expiry times, within the period.
  - `compute_tasking_metrics`: the images, profit, completion, balance (among all the satellites, counting those without images), and timeliness of a tasking plan, or of the images of a schedule from another tool (`tasking.TASKING_METRICS`).
+ - Validation notebook `ValidateRevisitLandsatSentinel2`: the global revisit statistics of Landsat 8 and Sentinel-2A and 2B over 2016 of Li and Roy (2017), from the catalog's repeat ground track orbits, with the acquisitions of 2016 and 2019 at land sites (Microsoft Planetary Computer).
+ - Configuration `ground_track` of the catalog's Landsat system: Landsat 8 and 9 maintained on the Worldwide Reference System 2 (233 orbits in 16 days), with ascending nodes fitted to their element sets.
 
 Changed:
  - `collect_orbit_track` computes the swath widths of a track's samples at once rather than one by one.

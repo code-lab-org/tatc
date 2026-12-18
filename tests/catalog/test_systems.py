@@ -333,9 +333,10 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "landsat": (
-        "partial",
+        "validated",
         {
-            "plane": ("partial", 34, ["test_sets"]),
+            "plane": ("validated", 34, []),
+            "ground_track": ("validated", 34, []),
         },
         [],
     ),

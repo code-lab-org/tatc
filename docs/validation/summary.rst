@@ -36,6 +36,11 @@ Orbits and Propagation
      - Landsat 9 element set history, 19 months
      - Repeating the first 16-day cycle keeps the ground track within 3 km and the timing within 50 s, and predicts
        99.4% of 8,241 observations; direct propagation diverges within months (:doc:`orbits/ValidateMaintainedOrbitLandsat9`)
+   * - Repeat ground track orbits (`RepeatGroundTrackOrbit`, the catalog's `ground_track` configurations)
+     - Landsat 8 scenes and Sentinel-2 products of 2016 and 2019 at 164 land sites
+     - Ascending nodes fitted to element sets of 2026 predict 99.7% of Landsat 8 scenes of 2016, ten years earlier
+       (99.6% of those of 2019), within 48 s, and every Sentinel-2 product within the swath
+       (:doc:`coverage/ValidateRevisitLandsatSentinel2`)
    * - Repeat cycles (`get_repeat_cycle`)
      - SWOT, OCO-2, ICESat-2
      - SWOT's 20.86-day cycle within 3.1 s (:doc:`instruments/ValidateSwathSWOT`); OCO-2's 16 days (:doc:`instruments/ValidatePointingOCO2`);
@@ -243,6 +248,14 @@ Coverage Analyses
      - Sentinel-2A, 2B, and 2C acquisitions over 20 days
      - Every observed pass of 2B and 2C predicted; median 4 samples and 5.0-day mean revisit, observed and predicted;
        samples equal at 88% of points (:doc:`coverage/ValidateRevisitSentinel2`)
+   * - Global revisit statistics (`compute_revisit_statistics`)
+     - Li and Roy (2017): Landsat 8 and Sentinel-2 over 2016, Tables 1 to 4; acquisitions of 2019 at land sites
+     - Mean counts within 0.2 observations and mean average revisit intervals within 0.04 days of the paper's, medians
+       equal or nearly, and the shares of points at all but 2 of the 36 modes of Landsat 8, Sentinel-2A, and the two
+       combined within 5.2 points, with local times (daylight saving); the paper's
+       Sentinel-2B was near 44 deg behind Sentinel-2A, not 180 deg as stated; mean maximum revisit intervals 5 days
+       longer (Antarctic polar night); 84 to 88% of sunlit passes acquired in 2019
+       (:doc:`coverage/ValidateRevisitLandsatSentinel2`)
    * - Regions (`collect_region_observations`)
      - Sentinel-2 over six countries; Sentinel-1C over polar regions
      - All 114 and all 210 acquired passes predicted, including regions around both poles and across the
@@ -683,7 +696,11 @@ numerical error in TAT-C:
   observations a subset: Sentinel-2A's reduced plan, Landsat's low-Sun and
   night requests, 37 to 81% of predicted COSMIC-2 occultations recorded, and
   missing SSMIS data in TC PRIMED. A minimum target solar elevation of about
-  5 deg reproduces the acquisitions of sun-synchronous land imagers.
+  5 deg reproduces the acquisitions of sun-synchronous land imagers. Over a
+  year, Landsat 8 and Sentinel-2 acquired 84 to 88% of their sunlit passes over
+  land; the medians of counts and average revisit intervals hardly change, but
+  missed passes lengthen maximum revisit intervals (doubling the median of
+  Sentinel-2A and 2B together, from 5 to 10 days).
 * **Coincidences of samples.** Observation periods of scanning instruments last
   minutes; compare their epochs with `instantaneous=True`.
 * **Statistics of sampled fields.** A single month's standard deviation of
