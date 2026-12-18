@@ -620,8 +620,8 @@ Trade Studies
        design (107 vs. 356 kg by `size_spacecraft`, with 1.9 to 2.2 times the probability); the probability peaks
        50 km above the flux, as published; eqs. 14 to 23 give Table 5's counts, but TAT-C's coverage of the counted
        Walker constellations observes 49 to 54% of 40 deg N in the worst hour, as eq. 21 doubles the swath (88 to 93%
-       with half of it, and nearly twice the probability); two values of its tables misprinted
-       (:doc:`trade_studies/ValidateCollisionRiskMASTER`)
+       with half of it, and nearly twice the probability); two values of its tables and eqs. 17 and 19 misprinted
+       (the counts unchanged) (:doc:`trade_studies/ValidateCollisionRiskMASTER`)
 
 Modeling Guidance
 =================
