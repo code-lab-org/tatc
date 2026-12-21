@@ -12,7 +12,7 @@ import numpy as np
 import numpy.typing as npt
 
 from .. import constants
-from ._arrays import broadcast_floats
+from ._arrays import broadcast_floats, to_float
 
 if TYPE_CHECKING:
     from skyfield.positionlib import Geocentric
@@ -103,7 +103,7 @@ def compute_ground_surface_velocity(
         2
         * np.pi
         / constants.EARTH_SIDEREAL_DAY_S
-        * constants.EARTH_MEAN_RADIUS
+        * (constants.EARTH_MEAN_RADIUS + elevation)
         * np.cos(np.deg2rad(latitude))
     )
     return np.sqrt((v_surface_east - v_earth_west) ** 2 + v_surface_north**2)
@@ -458,7 +458,7 @@ def compute_argument_of_latitude(
         np.degrees(np.arctan2(np.sum(r * ahead, axis=0), np.sum(r * node, axis=0))),
         360,
     )
-    return float(u) if np.ndim(u) == 0 else u
+    return to_float(u)
 
 
 def compute_ascending_argument_of_latitude(
@@ -511,17 +511,9 @@ def compute_vnb_frame(
         tuple[numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray]:
             the V, N, and B unit vectors (inertial, shape (3, ...))
     """
-    rx_pv = orbit_track
-    rx_p_m = np.array(rx_pv.position.m)
-    rx_v_m_per_s = np.array(rx_pv.velocity.m_per_s)
-    # unit vector tangent to receiver orbit plane (VNB x-axis)
-    rx_v_u = np.divide(rx_v_m_per_s, np.linalg.norm(rx_v_m_per_s, axis=0))
-    # unit vector normal to receiver orbit plane (VNB y-axis)
-    rx_n_u = np.cross(rx_p_m, rx_v_m_per_s, 0, 0, -1).T
-    rx_n_u = np.divide(rx_n_u, np.linalg.norm(rx_n_u, axis=0))
-    # unit vector completing the right-handed VNB frame (V x N),
-    # perpendicular to both V and N by construction. This is NOT the same
-    # as the position unit vector (r-hat): the two coincide only for a
-    # circular orbit.
-    rx_b_u = np.cross(rx_v_u, rx_n_u, 0, 0, -1).T
-    return rx_v_u, rx_n_u, rx_b_u
+    position = np.array(orbit_track.position.m)
+    velocity = np.array(orbit_track.velocity.m_per_s)
+    v = velocity / np.linalg.norm(velocity, axis=0)
+    n = np.cross(position, velocity, axis=0)
+    n = n / np.linalg.norm(n, axis=0)
+    return v, n, np.cross(v, n, axis=0)

@@ -1,5 +1,37 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Changed:
+ - Times that are sparse over many days (such as daily for a year) compute and cache the Earth's orientation only at the steps they use rather than for whole days: an orbit track at daily times for three years takes about 60 ms rather than 2.7 s when first computed, with a peak of about 30 MB of memory rather than 2.3 GB. Memory is also bounded for dense times over many days.
+ - Lists of datetimes convert to Skyfield times about four times faster, and the frames of views (as of pointed instruments and attitudes) are computed about twice as fast.
+ - `compute_ellipsoid_intersection` and `compute_tangent_point` (`tatc.utils`) also take one ray or line of shape (3,), or a common origin or direction of many, and `compute_ellipsoid_intersection` an elevation of each ray.
+ - The times of an orbit track or geographic position (`get_orbit_track` and `get_geographic_position` of a `GeneralPerturbationsOrbit`) may be an empty list, an iterator, or numpy `datetime64` values (as UTC).
+ - `compute_dop` takes numpy `datetime64` times (as UTC), and with a `dop_method` indexes its results by times in UTC, whatever the time zone of the times given.
+ - The hashes of geometries (`utils.hash_geometry`) are the same for negative zero coordinates as for positive ones.
+ - Radar footprints (`utils.compute_radar_footprint`) are bounded by the points at exact ground ranges on the ellipsoid, at 64 azimuths, as those of terrain masks are, rather than by a buffer in a projection: their areas change by about 1% at most below 85 degrees latitude.
+ - `utils.compute_limb` is computed for many times at once (about 35 times faster for 1,000 times), its `number_points` are distinct vertices, and it raises a `ValueError` from below the elevation.
+ - Views projected to many distinct elevations (such as by `utils.compute_footprint` and the sizes of ground samples) are computed at once rather than for each elevation (up to about 180 times faster for 1,000 elevations).
+ - The functions of `tatc.utils.observation` for nadir and central angles, slant ranges, and coverage areas and altitudes take arrays, as does `compute_local_incidence_angle`. Given pandas series, they return numpy arrays.
+ - `utils.normalize_geometry` converts geometries of other coordinate reference systems to longitudes and latitudes (EPSG:4326).
+ - `spiceypy` is no longer a dependency; only the tests use it (it is in the `dev` extra).
+
+Fixed:
+ - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
+ - `sample_link_geometry`, `compute_generation`, `analyze_data_flow`, and `compute_access_profiles` reject a naive `start` (or `end`), from which they computed satellites' positions as of local time.
+ - `collect_orbit_track`, `compute_dop`, `collect_feature_observations`, and `collect_limb_observations` reject an iterator of times (such as a generator) with a `TypeError` that asks for a list. Checking the times used up an iterator, after which they failed without explanation or analyzed no times.
+ - `compute_ellipsoid_intersection` gave a wrong point for one ray of shape (3,).
+ - The warning of reflection points that have not converged refers to the code that called TAT-C, as its other warnings do.
+ - Fields of regard wider than 180 degrees reach the horizon. They were taken as narrower the wider they were, so an instrument with a field of regard of 360 degrees observed little more than the points at nadir.
+ - `utils.swath_width_to_field_of_regard` (and `swath_width_to_field_of_view`) of a swath that reaches beyond the horizon gives the field of regard to the horizon, rather than a narrower one.
+ - `utils.compute_ground_surface_velocity` accounts for the elevation in the velocity of the Earth's rotation.
+ - `utils.to_datetime64_ns` rejects naive datetimes, which it took as local time.
+ - `utils.normalize_geometry` no longer changes the GeoDataFrame it is given, and takes empty ones and those whose geometry column has another name.
+ - Radar footprints near the poles, which were distorted (their areas by a third at 89.5 degrees latitude), and at the poles. A radar station's inner ground range may be a numpy integer (or, of `utils.compute_radar_footprint_profile`, a zero-dimensional array).
+ - The footprint of a view that reaches above the horizon all around (an annulus) is split across the antimeridian, rather than being an invalid polygon.
+ - Fields sampled at footprints or features on a regular grid: places at the antimeridian are inside a regional grid that ends there, every cell near a pole is considered, cells of rows at the poles have their areas (rather than almost none), and unknown (`NaN`) places are outside the grid.
+ - `sample_field` (and the other samplers of fields) samples a regional grid whose longitudes jump across the antimeridian (such as from 180 to -179 degrees) over the arc of its longitudes. Places far beyond the grid had the values of its cells, and the cells beside the jump were weighted as almost half the Earth wide.
+
 ## 3.11.0
 
 Added thirteen validation notebooks of published studies (benefits of observing systems after NOAA's ASPEN, multi-echelon spares, global mean sampling of outgoing radiation, collision risk with orbital debris, constellation patterns for regional coverage, latency of the JPSS product chain, orbit decay of tracked spacecraft, cloud-free revisit of Sentinel-2, capture latency of nanosatellites, GNSS reflectometry of CYGNSS, latency through crosslinks, an audit of the EOS-Bench agile scheduling benchmark, and Landsat and Sentinel-2 revisit), and the capabilities they use: benefits, cost effectiveness, and efficient frontiers of portfolios; spares policies of constellations; precessing orbits, wide-field radiometers, and binned global means; collision probability in sizing; constellations on a common repeat ground track; playback configurations, turnarounds, processing times, and when satellites downlink data observed during a contact; measured solar activity histories; cloud climatologies, clear-sky simulation, and exact response statistics with chances of success, densities of onsets, and capture budgets; GNSS reflectometry receivers and specular points; crosslinks that route data in latency and architectures; and slew time tables, task orders, and tasking metrics in scheduling.
@@ -77,20 +109,9 @@ Changed:
  - `collect_orbit_track` computes the swath widths of a track's samples at once rather than one by one.
  - The `during_contact` of `evaluate_architecture` (and `Architecture.evaluate`) and `tradespace.Observations` defaults to `None`, each satellite's own (`"end"` without communications, as before).
  - `Agility.max_rate` is optional, required unless `slew_times` is given.
- - Times that are sparse over many days (such as daily for a year) compute and cache the Earth's orientation only at the steps they use rather than for whole days: an orbit track at daily times for three years takes about 60 ms rather than 2.7 s when first computed, with a peak of about 30 MB of memory rather than 2.3 GB. Memory is also bounded for dense times over many days.
- - Lists of datetimes convert to Skyfield times about four times faster, and the frames of views (as of pointed instruments and attitudes) are computed about twice as fast.
- - `compute_ellipsoid_intersection` and `compute_tangent_point` (`tatc.utils`) also take one ray or line of shape (3,), or a common origin or direction of many.
- - The times of an orbit track or geographic position (`get_orbit_track` and `get_geographic_position` of a `GeneralPerturbationsOrbit`) may be an empty list, an iterator, or numpy `datetime64` values (as UTC).
- - `compute_dop` takes numpy `datetime64` times (as UTC), and with a `dop_method` indexes its results by times in UTC, whatever the time zone of the times given.
- - The hashes of geometries (`utils.hash_geometry`) are the same for negative zero coordinates as for positive ones.
 
 Fixed:
  - `compute_event_responses` rejects an unknown `during_contact` option, which it took as `"immediate"`.
- - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
- - `sample_link_geometry`, `compute_generation`, `analyze_data_flow`, and `compute_access_profiles` reject a naive `start` (or `end`), from which they computed satellites' positions as of local time.
- - `collect_orbit_track`, `compute_dop`, `collect_feature_observations`, and `collect_limb_observations` reject an iterator of times (such as a generator) with a `TypeError` that asks for a list. Checking the times used up an iterator, after which they failed without explanation or analyzed no times.
- - `compute_ellipsoid_intersection` gave a wrong point for one ray of shape (3,).
- - The warning of reflection points that have not converged refers to the code that called TAT-C, as its other warnings do.
  - `utils.compute_specular_point` finds the sun glint point at low Sun elevations, near grazing incidence, where its steps overshot the point and it returned `NaN`; it is now the reflection point of the Sun (`compute_reflection_point`).
  - `utils.compute_drag_delta_v` and `utils.compute_drag_acceleration` reject durations that are not finite, which under a solar cycle looped without end.
  - `grid_observations` and `grid_latencies` grid the points on the edges and corners between cells (and on the antimeridian) in one of the cells (the first that contains each), rather than in none.

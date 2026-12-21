@@ -28,7 +28,7 @@ from pydantic import (
 
 from .._core.time import check_aware, check_times
 from ..constants import JULIAN_YEAR_S, STANDARD_GRAVITY, resources_dir
-from ._arrays import broadcast_floats
+from ._arrays import broadcast_floats, to_float
 
 # U.S. Standard Atmosphere (1976) layer definitions, valid from 0 to 86 km
 # geopotential altitude: for each of the seven layers, the base altitude
@@ -225,7 +225,7 @@ class SolarCycle(BaseModel):
             * (1 - np.cos(2 * np.pi * np.asarray(years) / self.period))
             / 2
         )
-        return float(activity) if np.ndim(activity) == 0 else activity
+        return to_float(activity)
 
     def get_peak_activity(self, start: datetime, duration: float) -> float:
         """
@@ -360,7 +360,7 @@ def compute_activity_index(
         float | numpy.typing.NDArray: The index of activity.
     """
     index = _compute_activity_index(f107, f107_mean, ap)
-    return float(index) if np.ndim(index) == 0 else index
+    return to_float(index)
 
 
 def read_space_weather(
@@ -609,7 +609,7 @@ class SolarActivityHistory(BaseModel):
         activity = np.interp(years, knots, values)
         if np.any(after):
             activity = np.where(after, self._get_then(years), activity)
-        return float(activity) if np.ndim(activity) == 0 else activity
+        return to_float(activity)
 
     def _get_then(self, years: npt.NDArray) -> npt.NDArray:
         """
@@ -710,7 +710,7 @@ def get_years_between(
     origin = _to_timestamp(start)
     times = pd.to_datetime(time, utc=True)
     years = np.asarray((times - origin) / pd.Timedelta(seconds=1)) / YEAR_S
-    return float(years) if np.ndim(years) == 0 else years
+    return to_float(years)
 
 
 def get_solar_activity(
@@ -842,4 +842,4 @@ def compute_atmospheric_density(
     """
     index = get_solar_activity(activity, time)
     density = interpolate_density(altitude, index)
-    return float(density) if np.ndim(density) == 0 else density
+    return to_float(density)

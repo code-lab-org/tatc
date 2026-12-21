@@ -14,17 +14,26 @@ level).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 
 import numpy as np
 import numpy.typing as npt
-import shapely
 from shapely import make_valid
-from shapely.geometry import GeometryCollection, MultiPolygon, Point, Polygon
+from shapely.geometry import MultiPolygon, Polygon
 
 from .. import constants
 from ._arrays import broadcast_floats
-from .geometry import geodesic_destination, project_polygon_to_elevation, split_polygon
+from .._core.geometry import WGS84_GEOD
+from ._polygons import convert_collection_to_polygon, split_polygon
+from .geometry import project_polygon_to_elevation
+
+_EFFECTIVE_RADIUS = (
+    constants.EFFECTIVE_EARTH_RADIUS_FACTOR * constants.EARTH_MEAN_RADIUS
+)
+"""The effective radius (meters) of the Earth of the refraction approximation."""
+
+_CIRCLE_POINTS = 64
+"""The number of points around a circle of ground range."""
 
 
 @broadcast_floats
@@ -50,17 +59,14 @@ def compute_radar_beam_height(
         float | numpy.ndarray: The beam height (meters), in the same vertical reference
             as `station_height`.
     """
-    effective_radius = (
-        constants.EFFECTIVE_EARTH_RADIUS_FACTOR * constants.EARTH_MEAN_RADIUS
-    )
     theta = np.radians(elevation_angle)
     return (
         np.sqrt(
             slant_range**2
-            + effective_radius**2
-            + 2 * slant_range * effective_radius * np.sin(theta)
+            + _EFFECTIVE_RADIUS**2
+            + 2 * slant_range * _EFFECTIVE_RADIUS * np.sin(theta)
         )
-        - effective_radius
+        - _EFFECTIVE_RADIUS
         + station_height
     )
 
@@ -87,15 +93,14 @@ def compute_radar_ground_range(
         float | numpy.ndarray: The ground range (meters), measured along the Earth's
             surface from the station, to the point reached by `slant_range`.
     """
-    effective_radius = (
-        constants.EFFECTIVE_EARTH_RADIUS_FACTOR * constants.EARTH_MEAN_RADIUS
-    )
     theta = np.radians(elevation_angle)
     height = compute_radar_beam_height(slant_range, elevation_angle, station_height)
-    sin_arg = slant_range * np.cos(theta) / (effective_radius + height - station_height)
+    sin_arg = (
+        slant_range * np.cos(theta) / (_EFFECTIVE_RADIUS + height - station_height)
+    )
     # guard against floating-point overshoot past 1 (mathematically sin_arg <= 1)
     sin_arg = np.minimum(sin_arg, 1.0)
-    return effective_radius * np.arcsin(sin_arg)
+    return _EFFECTIVE_RADIUS * np.arcsin(sin_arg)
 
 
 @broadcast_floats
@@ -127,18 +132,15 @@ def compute_radar_slant_range(
             first descends and then climbs, so it can cross a height twice; this returns
             the farther (climbing) crossing.
     """
-    effective_radius = (
-        constants.EFFECTIVE_EARTH_RADIUS_FACTOR * constants.EARTH_MEAN_RADIUS
-    )
     theta = np.radians(elevation_angle)
     height = target_height - station_height
     # (R + h)^2 - (R cos(theta))^2, expanded so as not to cancel: a target at
     # the station's height has a slant range of exactly 0 or -2 R sin(theta)
     discriminant = (
-        height * (height + 2 * effective_radius)
-        + (effective_radius * np.sin(theta)) ** 2
+        height * (height + 2 * _EFFECTIVE_RADIUS)
+        + (_EFFECTIVE_RADIUS * np.sin(theta)) ** 2
     )
-    slant_range = -effective_radius * np.sin(theta) + np.sqrt(
+    slant_range = -_EFFECTIVE_RADIUS * np.sin(theta) + np.sqrt(
         np.maximum(discriminant, 0.0)
     )
     # no solution for a negative discriminant, nor for a mathematically real
@@ -207,11 +209,8 @@ def compute_radar_ground_range_bounds(
             return None
         # the descending and climbing crossings are symmetric about the
         # beam's lowest point, at a slant range of -R sin(theta)
-        effective_radius = (
-            constants.EFFECTIVE_EARTH_RADIUS_FACTOR * constants.EARTH_MEAN_RADIUS
-        )
         inner_slant_range = max(
-            -2 * effective_radius * np.sin(np.radians(min_elevation_angle))
+            -2 * _EFFECTIVE_RADIUS * np.sin(np.radians(min_elevation_angle))
             - outer_slant_range,
             0.0,
         )
@@ -298,44 +297,6 @@ def compute_terrain_elevation_angle(
     )
 
 
-def _get_distance_projection(
-    latitude: float,
-) -> tuple[Callable[[npt.NDArray], npt.NDArray], Callable[[npt.NDArray], npt.NDArray]]:
-    """
-    Gets the transforms of coordinates (shape (N, 2)) to and from a
-    distance-preserving projection near a latitude: the equidistant
-    cylindrical projection with true scale at that latitude, as PROJ's
-    `+proj=eqc +lat_ts={latitude} +datum=WGS84 +units=m` (a spherical
-    projection with the WGS 84 equatorial radius, whose inverse wraps
-    longitudes to [-180, 180] degrees), computed in closed form rather than
-    by constructing a pair of PROJ transformers for every latitude.
-
-    Args:
-        latitude (float): The latitude (degrees) of true scale.
-
-    Returns:
-        tuple[Callable[[numpy.typing.NDArray], numpy.typing.NDArray], Callable[[numpy.typing.NDArray], numpy.typing.NDArray]]:
-            the transforms from longitude and latitude (degrees) to
-            projected coordinates (meters), and back
-    """
-    radius = constants.EARTH_EQUATORIAL_RADIUS
-    scale = radius * np.cos(np.radians(latitude))
-
-    def to_distance(coords: npt.NDArray) -> npt.NDArray:
-        return np.column_stack(
-            [scale * np.radians(coords[:, 0]), radius * np.radians(coords[:, 1])]
-        )
-
-    def from_distance(coords: npt.NDArray) -> npt.NDArray:
-        longitude = np.degrees(coords[:, 0] / scale)
-        longitude = np.where(
-            np.abs(longitude) > 180, (longitude + 180) % 360 - 180, longitude
-        )
-        return np.column_stack([longitude, np.degrees(coords[:, 1] / radius)])
-
-    return to_distance, from_distance
-
-
 def compute_radar_footprint(
     longitude: float,
     latitude: float,
@@ -346,8 +307,8 @@ def compute_radar_footprint(
     """
     Builds a ground-based radar coverage footprint (a disk, or an annulus
     if `inner_ground_range` is positive) centered on the specified
-    longitude/latitude, by reprojecting to a distance-preserving CRS,
-    buffering by the ground ranges, and reprojecting back.
+    longitude/latitude, bounded by the points at the ground ranges from it
+    (geodesics on the WGS 84 ellipsoid) at evenly spaced azimuths.
 
     Args:
         longitude (float): Longitude (degrees) of the radar station.
@@ -361,81 +322,58 @@ def compute_radar_footprint(
     Returns:
         shapely.geometry.Polygon | shapely.geometry.MultiPolygon: The radar footprint.
     """
-    to_distance, from_distance = _get_distance_projection(latitude)
-    center = shapely.transform(Point(longitude, latitude), to_distance)
-    outer = center.buffer(outer_ground_range)
-    footprint = (
-        outer.difference(center.buffer(inner_ground_range))
-        if inner_ground_range > 0
-        else outer
-    )
-    return project_polygon_to_elevation(
-        split_polygon(shapely.transform(footprint, from_distance)),
+    azimuths = _get_circle_azimuths()
+    return compute_radar_footprint_profile(
+        longitude,
+        latitude,
+        azimuths,
+        np.full(len(azimuths), outer_ground_range),
+        inner_ground_range,
         elevation,
     )
 
 
-def _unwrap_longitudes(coords: npt.NDArray, longitude: float) -> npt.NDArray:
+def _get_circle_azimuths() -> npt.NDArray:
     """
-    Shifts the longitudes of a ring's coordinates (shape (N, 2)) by whole
-    turns to within 180 degrees of a longitude (e.g. of a station whose
-    footprint crosses the anti-meridian), so that the ring is continuous
-    for set operations (and can be split along the anti-meridian afterwards,
-    see `split_polygon`), unless the ring encircles a pole (its longitudes
-    then wind a full turn, which `split_polygon` handles as is).
-
-    Args:
-        coords (numpy.typing.NDArray): The ring's coordinates (longitude and
-            latitude, degrees).
-        longitude (float): The longitude (degrees) to unwrap about.
-
-    Returns:
-        numpy.typing.NDArray: the coordinates, unwrapped if possible
+    Gets the azimuths (degrees) of the points around a circle.
     """
-    shift = 360 * np.round((longitude - coords[:, 0]) / 360)
-    if not np.any(shift):
-        return coords
-    unwrapped = coords[:, 0] + shift
-    steps = np.diff(np.append(unwrapped, unwrapped[0]))
-    if np.abs(np.sum((steps + 180) % 360 - 180)) > 180:
-        # the ring encircles a pole
-        return coords
-    return np.column_stack([unwrapped, coords[:, 1]])
+    return np.linspace(0, 360, _CIRCLE_POINTS, endpoint=False)
 
 
 def _profile_polygon(
     longitude: float,
     latitude: float,
-    azimuths: list[float],
-    ground_ranges: Iterable[float],
+    azimuths: npt.ArrayLike,
+    ground_ranges: npt.ArrayLike,
 ) -> Polygon | MultiPolygon:
     """
-    Builds a polygon through the points at sampled ground ranges along
-    sampled azimuths from a center point, repairing any self-intersections
-    that can arise from zero-width (e.g. fully blocked) azimuth samples.
-    Its longitudes are unwrapped about the center point's (see
-    `_unwrap_longitudes`), so it may extend beyond 180 degrees.
+    Builds a polygon through the points at sampled ground ranges (or a uniform
+    one) along sampled azimuths from a center point, split along the
+    anti-meridian and poles (see `split_polygon`), and without the
+    self-intersections that can arise from zero-width (e.g. fully blocked)
+    azimuth samples.
     """
-    polygon = Polygon(
-        _unwrap_longitudes(
-            np.array(
-                [
-                    geodesic_destination(longitude, latitude, azimuth, ground_range)
-                    for azimuth, ground_range in zip(azimuths, ground_ranges)
-                ]
-            ),
-            longitude,
-        )
+    azimuths, ground_ranges = np.broadcast_arrays(
+        np.asarray(azimuths, dtype=float), np.asarray(ground_ranges, dtype=float)
     )
-    if polygon.is_valid:
-        return polygon
-    polygon = make_valid(polygon)
-    if isinstance(polygon, GeometryCollection):
-        polygons = [g for g in polygon.geoms if isinstance(g, Polygon)] + [
-            p for g in polygon.geoms if isinstance(g, MultiPolygon) for p in g.geoms
-        ]
-        polygon = polygons[0] if len(polygons) == 1 else MultiPolygon(polygons)
-    return polygon
+    longitudes, latitudes, _ = WGS84_GEOD.fwd(
+        np.full(azimuths.shape, longitude),
+        np.full(azimuths.shape, latitude),
+        azimuths,
+        ground_ranges,
+    )
+    # the longitudes within half a turn of the center's, so that the ring is
+    # continuous across the anti-meridian
+    unwrapped = longitudes + 360 * np.round((longitude - longitudes) / 360)
+    steps = np.diff(np.append(unwrapped, unwrapped[0]))
+    if np.abs(np.sum((steps + 180) % 360 - 180)) > 180:
+        # unless it encircles a pole, a full turn that split_polygon closes
+        # over the pole (before which it is not a valid polygon)
+        return split_polygon(Polygon(np.column_stack([longitudes, latitudes])))
+    polygon = Polygon(np.column_stack([unwrapped, latitudes]))
+    if not polygon.is_valid:
+        polygon = convert_collection_to_polygon(make_valid(polygon))
+    return split_polygon(polygon)
 
 
 def compute_radar_footprint_profile(
@@ -454,10 +392,8 @@ def compute_radar_footprint_profile(
     the antenna, governed by the antenna's maximum scan elevation angle
     rather than terrain) or a sampled inner-boundary profile (e.g. for a
     target below the antenna, where the inner bound depends on the lowest
-    usable elevation angle and therefore on terrain). The footprint is
-    built continuously about the station's longitude (see
-    `_unwrap_longitudes`), and then split along the anti-meridian and poles
-    (see `split_polygon`).
+    usable elevation angle and therefore on terrain). The footprint is split
+    along the anti-meridian and poles (see `split_polygon`).
 
     Args:
         longitude (float): Longitude (degrees) of the radar station.
@@ -474,17 +410,25 @@ def compute_radar_footprint_profile(
     Returns:
         shapely.geometry.Polygon | shapely.geometry.MultiPolygon: The radar footprint.
     """
-    azimuths = list(azimuths)
-    footprint = _profile_polygon(longitude, latitude, azimuths, outer_ground_ranges)
-    if not isinstance(inner_ground_range, (int, float)):
-        inner = _profile_polygon(longitude, latitude, azimuths, inner_ground_range)
-        footprint = footprint.difference(inner)
-    elif inner_ground_range > 0:
-        to_distance, from_distance = _get_distance_projection(latitude)
-        center = shapely.transform(Point(longitude, latitude), to_distance)
-        inner_circle = shapely.transform(
-            center.buffer(inner_ground_range),
-            lambda coords: _unwrap_longitudes(from_distance(coords), longitude),
+    azimuths = np.array(list(azimuths), dtype=float)
+    footprint = _profile_polygon(
+        longitude, latitude, azimuths, list(outer_ground_ranges)
+    )
+    if isinstance(inner_ground_range, Iterable) and not isinstance(
+        inner_ground_range, np.ndarray
+    ):
+        # (materializes an iterator, whose own dimensions are none)
+        inner_ground_range = list(inner_ground_range)
+    if np.ndim(inner_ground_range) == 0:
+        inner_ground_range = float(inner_ground_range)
+        if inner_ground_range > 0:
+            inner = _profile_polygon(
+                longitude, latitude, _get_circle_azimuths(), inner_ground_range
+            )
+            footprint = footprint.difference(inner)
+    else:
+        inner = _profile_polygon(
+            longitude, latitude, azimuths, list(inner_ground_range)
         )
-        footprint = footprint.difference(inner_circle)
+        footprint = footprint.difference(inner)
     return project_polygon_to_elevation(split_polygon(footprint), elevation)

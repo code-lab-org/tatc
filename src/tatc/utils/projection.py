@@ -22,7 +22,11 @@ from .._core.frames import (
     compute_nadir_axes,
     compute_view_frame,
 )
-from .._core.ellipsoid import compute_ellipsoid_intersection
+from .._core.ellipsoid import (
+    compute_ellipsoid_intersection,
+    get_local_axes,
+    get_surface_normal,
+)
 from .._core.deprecation import deprecate
 from ._rays import shift_along_track
 
@@ -74,15 +78,7 @@ def compute_incidence_angle(
     """
     p_m = np.asarray(orbit_track.frame_xyz(itrs).m)
     up = -compute_line_of_sight(target, p_m)
-    latitude = np.radians(target.latitude.degrees)
-    longitude = np.radians(target.longitude.degrees)
-    normal = np.stack(
-        [
-            np.cos(latitude) * np.cos(longitude),
-            np.cos(latitude) * np.sin(longitude),
-            np.sin(latitude) * np.ones_like(longitude),
-        ]
-    )
+    normal = get_surface_normal(target.longitude.degrees, target.latitude.degrees)
     if normal.ndim < up.ndim:
         normal = np.reshape(normal, (3,) + (1,) * (up.ndim - 1))
     cosine = np.sum(up * normal, axis=0) / np.linalg.norm(up, axis=0)
@@ -211,23 +207,13 @@ def compute_ground_sample_size(
         attitude,
         yaw_angle,
     )
-    elevation = np.broadcast_to(
-        np.atleast_1d(target.elevation.m).astype(float), los.shape[1:]
-    )
     sizes = []
     for normal, angle in ((along, along_track_angle), (cross, cross_track_angle)):
         half = np.radians(angle) / 2
         ends = []
         for sign in (-1, 1):
             direction = np.cos(half) * los + sign * np.sin(half) * normal
-            end = np.full(direction.shape, np.nan)
-            for value in np.unique(elevation):
-                selected = elevation == value
-                point, found = compute_ellipsoid_intersection(
-                    p_m[:, selected], direction[:, selected], value
-                )
-                end[:, selected] = np.where(found, point, np.nan)
-            ends.append(end)
+            ends.append(_intersect_target_surface(p_m, direction, target))
         sizes.append(np.linalg.norm(ends[1] - ends[0], axis=0))
     if _is_scalar(orbit_track, target):
         return sizes[0][0], sizes[1][0]
@@ -240,6 +226,21 @@ def _is_scalar(orbit_track: Geocentric, target: GeographicPosition) -> bool:
         np.ndim(np.asarray(orbit_track.t.tt)) == 0
         and np.ndim(target.latitude.degrees) == 0
     )
+
+
+def _intersect_target_surface(
+    position: npt.NDArray, direction: npt.NDArray, target: GeographicPosition
+) -> npt.NDArray:
+    """
+    Compute the points (meters, Earth-fixed, shape (3, N)) where rays from
+    positions meet the WGS 84 ellipsoid raised to the target's elevation, or
+    `NaN` for rays that miss it.
+    """
+    elevation = np.broadcast_to(
+        np.asarray(target.elevation.m, dtype=float), direction.shape[1:]
+    )
+    point, found = compute_ellipsoid_intersection(position, direction, elevation)
+    return np.where(found, point, np.nan)
 
 
 def _compute_ground_axes(
@@ -340,27 +341,9 @@ def compute_ground_sample_azimuth(
         attitude,
         yaw_angle,
     )
-    shape = los.shape[1:]
-    latitude = np.broadcast_to(
-        np.radians(np.atleast_1d(target.latitude.degrees)), shape
-    )
-    longitude = np.broadcast_to(
-        np.radians(np.atleast_1d(target.longitude.degrees)), shape
-    )
-    up = np.stack(
-        [
-            np.cos(latitude) * np.cos(longitude),
-            np.cos(latitude) * np.sin(longitude),
-            np.sin(latitude),
-        ]
-    )
-    east = np.stack([-np.sin(longitude), np.cos(longitude), np.zeros(shape)])
-    north = np.stack(
-        [
-            -np.sin(latitude) * np.cos(longitude),
-            -np.sin(latitude) * np.sin(longitude),
-            np.cos(latitude),
-        ]
+    east, north, up = (
+        np.reshape(axis, (3, -1))
+        for axis in get_local_axes(target.longitude.degrees, target.latitude.degrees)
     )
     with np.errstate(divide="ignore", invalid="ignore"):
         slant = np.sum(los * up, axis=0)
@@ -434,22 +417,9 @@ def compute_ground_advance(
         )
     )
     direction = components[0] * nadir + components[1] * along + components[2] * cross
-    q_m = np.broadcast_to(q_m, direction.shape)
-    elevation = np.broadcast_to(
-        np.atleast_1d(target.elevation.m).astype(float), direction.shape[1:]
-    )
-    end = np.full(direction.shape, np.nan)
-    for value in np.unique(elevation):
-        selected = elevation == value
-        point, found = compute_ellipsoid_intersection(
-            q_m[:, selected], direction[:, selected], value
-        )
-        end[:, selected] = np.where(found, point, np.nan)
+    end = _intersect_target_surface(q_m, direction, target)
     distance = np.linalg.norm(end - target_m, axis=0)
-    if (
-        np.ndim(np.asarray(orbit_track.t.tt)) == 0
-        and np.ndim(target.latitude.degrees) == 0
-    ):
+    if _is_scalar(orbit_track, target):
         return distance[0]
     return distance
 
@@ -501,41 +471,29 @@ def compute_view_angles(
         tuple[numpy.typing.NDArray, numpy.typing.NDArray]: the roll (positive
             left) and pitch (positive forward) angles (degrees).
     """
-    if along_first:
-        p_m, nadir, along, cross = compute_view_frame(
-            orbit_track,
-            0,
-            0,
-            velocity_frame,
-            nadir_reference,
-            0,
-            attitude,
-            yaw_angle,
-        )
-        los = compute_line_of_sight(target, p_m)
-        los = los / np.linalg.norm(los, axis=0)
-        pitch = np.degrees(
-            np.arctan2(np.sum(los * along, axis=0), np.sum(los * nadir, axis=0))
-        )
-        roll = np.degrees(np.arcsin(np.clip(np.sum(los * cross, axis=0), -1, 1)))
-        return roll, pitch - tilt_angle
+    # along track first, the tilt adds to the pitch angle, about the same axis
     p_m, nadir, along, cross = compute_view_frame(
         orbit_track,
         0,
         0,
         velocity_frame,
         nadir_reference,
-        tilt_angle,
+        0 if along_first else tilt_angle,
         attitude,
         yaw_angle,
     )
     los = compute_line_of_sight(target, p_m)
     los = los / np.linalg.norm(los, axis=0)
-    roll = np.degrees(
-        np.arctan2(np.sum(los * cross, axis=0), np.sum(los * nadir, axis=0))
+    down, forward, left = (np.sum(los * axis, axis=0) for axis in (nadir, along, cross))
+    if along_first:
+        return (
+            np.degrees(np.arcsin(np.clip(left, -1, 1))),
+            np.degrees(np.arctan2(forward, down)) - tilt_angle,
+        )
+    return (
+        np.degrees(np.arctan2(left, down)),
+        np.degrees(np.arcsin(np.clip(forward, -1, 1))),
     )
-    pitch = np.degrees(np.arcsin(np.clip(np.sum(los * along, axis=0), -1, 1)))
-    return roll, pitch
 
 
 def compute_cone_and_azimuth(
