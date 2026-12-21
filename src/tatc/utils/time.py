@@ -69,6 +69,12 @@ def to_datetime64_ns(
         return value.astype("datetime64[ns]")
     check_times(value)
     if isinstance(value, datetime):
-        return pd.Timestamp(value).tz_convert("UTC").tz_localize(None).to_datetime64()
+        return (
+            pd.Timestamp(value)
+            .tz_convert("UTC")
+            .tz_localize(None)
+            .as_unit("ns")
+            .to_datetime64()
+        )
     times = pd.to_datetime(np.asarray(value, dtype=object), utc=True)
     return times.tz_localize(None).to_numpy().astype("datetime64[ns]")

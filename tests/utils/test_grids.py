@@ -9,7 +9,12 @@ import unittest
 import numpy as np
 
 from tatc import constants
-from tatc.utils._grids import FieldGrid, unit_vectors, wrap_longitudes
+from tatc.utils._grids import (
+    FieldGrid,
+    continuous_longitudes,
+    unit_vectors,
+    wrap_longitudes,
+)
 
 
 def _get_regular(latitude, longitude):
@@ -40,6 +45,46 @@ class TestFieldGrid(unittest.TestCase):
             (np.arange(140, 181), [180, -179.8], [180, 180.2]),
         ):
             np.testing.assert_allclose(wrap_longitudes(given, coordinate), expected)
+
+    def test_continuous_longitudes(self):
+        """
+        Test that the longitudes of a regional grid across the ends of its
+        convention span one arc, and that others are unchanged.
+        """
+        crossing = np.concatenate([np.arange(170, 181), np.arange(-179, -169)])
+        np.testing.assert_array_equal(
+            continuous_longitudes(crossing), np.arange(170, 191)
+        )
+        np.testing.assert_array_equal(
+            continuous_longitudes(np.concatenate([np.arange(350, 360), np.arange(11)])),
+            np.arange(350, 371),
+        )
+        for unchanged in (
+            np.arange(-180, 180),
+            np.arange(0, 360),
+            np.arange(-10, 11),
+            np.arange(170, 191),
+            np.arange(0, 340, 10),
+        ):
+            np.testing.assert_array_equal(continuous_longitudes(unchanged), unchanged)
+        np.testing.assert_allclose(wrap_longitudes([-175, 0], crossing), [185, 0])
+
+    def test_grid_across_antimeridian(self):
+        """
+        Test that a regional grid whose longitudes jump across the
+        antimeridian finds the nearest cells of places, places beyond it
+        outside, and cells of equal areas.
+        """
+        crossing = np.concatenate([np.arange(170, 181), np.arange(-179, -169)])
+        grid = _get_regular(np.arange(-5, 6), crossing)
+        index, outside = grid.nearest(
+            [0, -175, 175, 180.2, -169.6, -169.4], np.zeros(6)
+        )
+        columns = len(crossing)
+        np.testing.assert_array_equal(outside, [True, False, False, False, False, True])
+        np.testing.assert_array_equal(index[1:5] - 5 * columns, [15, 5, 10, 20])
+        areas = grid.cell_areas().reshape(11, columns)
+        np.testing.assert_allclose(areas, areas[:, :1] * np.ones(columns))
 
     def test_nearest_of_grid_ending_at_antimeridian(self):
         """
@@ -93,6 +138,7 @@ class TestFieldGrid(unittest.TestCase):
         grid = _get_regular(np.linspace(-90, 90, 91), np.arange(0, 360, 3))
         latitude, longitude = grid.cells()
         cells = unit_vectors(longitude, latitude)
+        self.assertTrue(cells.flags["C_CONTIGUOUS"])
         reach = 400e3
         for place in ((10, 0), (359.9, 45), (0, 85), (50, 89), (100, -90), (0, 90)):
             with self.subTest(place=place):

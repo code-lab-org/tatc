@@ -5,7 +5,7 @@
 Changed:
  - Times that are sparse over many days (such as daily for a year) compute and cache the Earth's orientation only at the steps they use rather than for whole days: an orbit track at daily times for three years takes about 60 ms rather than 2.7 s when first computed, with a peak of about 30 MB of memory rather than 2.3 GB. Memory is also bounded for dense times over many days.
  - Lists of datetimes convert to Skyfield times about four times faster, and the frames of views (as of pointed instruments and attitudes) are computed about twice as fast.
- - `compute_ellipsoid_intersection` and `compute_tangent_point` (`tatc.utils`) also take one ray or line of shape (3,), or a common origin or direction of many.
+ - `compute_ellipsoid_intersection` and `compute_tangent_point` (`tatc.utils`) also take one ray or line of shape (3,), or a common origin or direction of many, and `compute_ellipsoid_intersection` an elevation of each ray.
  - The times of an orbit track or geographic position (`get_orbit_track` and `get_geographic_position` of a `GeneralPerturbationsOrbit`) may be an empty list, an iterator, or numpy `datetime64` values (as UTC).
  - `compute_dop` takes numpy `datetime64` times (as UTC), and with a `dop_method` indexes its results by times in UTC, whatever the time zone of the times given.
  - The hashes of geometries (`utils.hash_geometry`) are the same for negative zero coordinates as for positive ones.
@@ -27,9 +27,10 @@ Fixed:
  - `utils.compute_ground_surface_velocity` accounts for the elevation in the velocity of the Earth's rotation.
  - `utils.to_datetime64_ns` rejects naive datetimes, which it took as local time.
  - `utils.normalize_geometry` no longer changes the GeoDataFrame it is given, and takes empty ones and those whose geometry column has another name.
- - Radar footprints near the poles, which were distorted (their areas by a third at 89.5 degrees latitude), and at the poles. A radar station's inner ground range may be a numpy integer.
+ - Radar footprints near the poles, which were distorted (their areas by a third at 89.5 degrees latitude), and at the poles. A radar station's inner ground range may be a numpy integer (or, of `utils.compute_radar_footprint_profile`, a zero-dimensional array).
  - The footprint of a view that reaches above the horizon all around (an annulus) is split across the antimeridian, rather than being an invalid polygon.
  - Fields sampled at footprints or features on a regular grid: places at the antimeridian are inside a regional grid that ends there, every cell near a pole is considered, cells of rows at the poles have their areas (rather than almost none), and unknown (`NaN`) places are outside the grid.
+ - `sample_field` (and the other samplers of fields) samples a regional grid whose longitudes jump across the antimeridian (such as from 180 to -179 degrees) over the arc of its longitudes. Places far beyond the grid had the values of its cells, and the cells beside the jump were weighted as almost half the Earth wide.
 
 ## 3.11.0
 

@@ -49,7 +49,40 @@ def unit_vectors(
     Returns:
         numpy.typing.NDArray: the unit vectors, of shape (n, 3)
     """
-    return get_surface_normal(np.ravel(longitude), np.ravel(latitude)).T
+    return np.ascontiguousarray(
+        get_surface_normal(np.ravel(longitude), np.ravel(latitude)).T
+    )
+
+
+def continuous_longitudes(coordinate: npt.ArrayLike) -> npt.NDArray[np.float64]:
+    """
+    Shifts the longitudes of a regular grid by whole turns so that they span
+    one arc without a jump: of a regional grid across the ends of its
+    convention (as 170 to 180 degrees, then -179 to -170 degrees), those
+    after the jump (to 181 to 190 degrees). Longitudes that go around the
+    globe (as many as fit in 360 degrees at their median spacing) or that
+    already span one arc are unchanged.
+
+    Args:
+        coordinate (numpy.typing.ArrayLike): The longitudes (degrees) of the
+            grid, along its longitude dimension.
+
+    Returns:
+        numpy.typing.NDArray: the longitudes (degrees)
+    """
+    values = np.asarray(coordinate, dtype=float)
+    ordered = np.unique(values[np.isfinite(values)])
+    if values.ndim != 1 or len(ordered) < 2:
+        return values
+    gaps = np.diff(ordered)
+    widest = int(np.argmax(gaps))
+    # the gap across the ends of the longitudes, around the globe
+    end_gap = 360 - (ordered[-1] - ordered[0])
+    if len(ordered) * median_step(ordered) >= 360 - 1e-6 or (
+        gaps[widest] <= end_gap + 1e-6
+    ):
+        return values
+    return np.where(values <= ordered[widest], values + 360, values)
 
 
 def wrap_longitudes(
@@ -57,8 +90,9 @@ def wrap_longitudes(
 ) -> npt.NDArray[np.float64]:
     """
     Shifts longitudes by whole turns to those of a grid: to within half a turn
-    of the middle of its longitudes, whatever their convention (within -180
-    to 180 degrees, 0 to 360 degrees, or across either's ends).
+    of the middle of its longitudes (of the arc they span, see
+    `continuous_longitudes`), whatever their convention (within -180 to 180
+    degrees, 0 to 360 degrees, or across either's ends).
 
     Args:
         longitude (numpy.typing.ArrayLike): The longitudes (degrees).
@@ -69,6 +103,7 @@ def wrap_longitudes(
         numpy.typing.NDArray: the longitudes (degrees)
     """
     longitude = np.asarray(longitude, dtype=float)
+    coordinate = continuous_longitudes(coordinate)
     west = (np.nanmin(coordinate) + np.nanmax(coordinate)) / 2 - 180
     return longitude - 360 * np.floor((longitude - west) / 360)
 
@@ -133,7 +168,8 @@ class FieldGrid:
             cells: of the latitude dimension (regular), or of each cell
             (others).
         longitude (numpy.typing.NDArray): The longitudes (degrees) of the
-            cells, as the latitudes.
+            cells, as the latitudes; of a regular grid, those of one arc (see
+            `continuous_longitudes`).
     """
 
     def __init__(
@@ -146,7 +182,9 @@ class FieldGrid:
         self.kind = kind
         self.dims = dims
         self.latitude = latitude
-        self.longitude = longitude
+        self.longitude = (
+            continuous_longitudes(longitude) if kind == "regular" else longitude
+        )
 
     @classmethod
     def from_field(

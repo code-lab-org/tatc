@@ -160,6 +160,16 @@ def compute_ellipsoid_intersection(
             rays that miss) and whether each ray intersects the ellipsoid
     """
     position, direction = _to_vectors(position, direction)
+    elevation = np.asarray(elevation, dtype=float)
+    if elevation.ndim and position.ndim == 1:
+        # one ray (or common origin and direction) for each elevation
+        shape = (3,) + elevation.shape
+        position = np.broadcast_to(
+            position.reshape((3,) + (1,) * elevation.ndim), shape
+        )
+        direction = np.broadcast_to(
+            direction.reshape((3,) + (1,) * elevation.ndim), shape
+        )
     axes = get_axes(elevation, position.ndim)
     # in coordinates scaled by the semi-axes, the ellipsoid is the unit sphere
     p, d = position / axes, direction / axes
@@ -354,8 +364,10 @@ def get_surface_normal(
     (degrees): the local vertical (up) of each position. Of geocentric
     latitudes, they are the unit vectors of positions on a sphere.
     """
-    lon = np.radians(np.asarray(longitude, dtype=float))
-    lat = np.radians(np.asarray(latitude, dtype=float))
+    lon, lat = np.broadcast_arrays(
+        np.radians(np.asarray(longitude, dtype=float)),
+        np.radians(np.asarray(latitude, dtype=float)),
+    )
     return np.array([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
 
 
@@ -375,7 +387,8 @@ def get_local_axes(
     north = np.array(
         [-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)]
     )
-    return east, north, get_surface_normal(longitude, latitude)
+    up = np.array([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
+    return east, north, up
 
 
 def itrs_rotation(t: Time) -> np.ndarray:

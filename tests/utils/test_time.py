@@ -27,6 +27,7 @@ class TestTime(unittest.TestCase):
         value = datetime(2022, 6, 1, 7, tzinfo=offset_tz)
         result = to_datetime64_ns(value)
         self.assertEqual(result, np.datetime64("2022-06-01T12:00:00", "ns"))
+        self.assertEqual(result.dtype, np.dtype("datetime64[ns]"))
 
     def test_to_datetime64_ns_list(self):
         """

@@ -327,3 +327,25 @@ class TestRadarFootprint(unittest.TestCase):
         )
         blocked = compute_radar_footprint_profile(-97, 35, azimuths, 0 * ranges, 0)
         self.assertAlmostEqual(blocked.area, 0)
+
+    def test_profile_inner_range_kinds(self):
+        """
+        Test that a uniform inner range may be a number or a numpy scalar or
+        zero-dimensional array, and a profile of inner ranges an iterator.
+        """
+        azimuths = np.arange(0, 360, 10)
+        outer = np.full(len(azimuths), 100e3)
+        uniform = compute_radar_footprint_profile(0, 40, azimuths, outer, 20e3)
+        for inner in (np.float64(20e3), np.asarray(20e3)):
+            with self.subTest(inner=type(inner)):
+                footprint = compute_radar_footprint_profile(
+                    0, 40, azimuths, outer, inner
+                )
+                self.assertAlmostEqual(footprint.area, uniform.area)
+        profile = compute_radar_footprint_profile(
+            0, 40, azimuths, outer, np.full(len(azimuths), 20e3)
+        )
+        iterated = compute_radar_footprint_profile(
+            0, 40, azimuths, outer, (20e3 for _ in azimuths)
+        )
+        self.assertAlmostEqual(iterated.area, profile.area)
