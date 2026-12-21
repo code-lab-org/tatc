@@ -81,7 +81,7 @@ def compute_dop(
     Outputs:
     - geopandas.GeoDataFrame: the dop for the given user location and
       satellites: with a `dop_method`, its value at each time (`dop`, indexed
-      by time); without one, a row for each time with its `time`, the value
+      by time in UTC); without one, a row for each time with its `time`, the value
       of every method (`gdop`, `pdop`, `hdop`, `vdop`, and `tdop`), and the
       number of visible satellites (`visible`), computed together.
 
@@ -176,10 +176,11 @@ def compute_dop(
         dop_method = DopMethod(dop_method)
     dops = [_dops(i) for i in range(len(times))]
     geometry = gpd.points_from_xy([longitude] * len(dops), [latitude] * len(dops))
+    index = pd.to_datetime(list(times), utc=True)
     if dop_method is None:
         return gpd.GeoDataFrame(
             {
-                "time": pd.to_datetime(list(times), utc=True),
+                "time": index,
                 **{
                     method.value: np.array([dop[method] for dop in dops], dtype=float)
                     for method in DopMethod
@@ -192,8 +193,8 @@ def compute_dop(
     dop = np.array([dop[dop_method] for dop in dops], dtype=float)
 
     columns = {
-        "dop": pd.Series(dop, dtype="float", index=times),
-        "geometry": pd.Series(geometry, dtype="object", index=times),
+        "dop": pd.Series(dop, dtype="float", index=index),
+        "geometry": pd.Series(geometry, dtype="object", index=index),
     }
     dop_df = gpd.GeoDataFrame(columns, crs="EPSG:4326")
 

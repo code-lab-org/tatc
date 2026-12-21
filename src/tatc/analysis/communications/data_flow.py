@@ -25,7 +25,7 @@ from ..._core.warnings import warn
 from ...constants import de421
 from ...schemas import GroundStation, Relay, Satellite
 from ...schemas.communication import DataFlow
-from ..._core.time import to_time_from_offsets
+from ..._core.time import check_aware, to_time_from_offsets
 from .._frames import get_platform_columns
 from ..._core.results import get_observation_times
 from .._frames import get_empty_latency_frame
@@ -78,6 +78,8 @@ def compute_generation(
     Returns:
         numpy.ndarray: The volume (bits) of each cell (zeros without a rate).
     """
+    check_aware("start", start)
+    check_aware("end", end)
     lengths = _get_cell_lengths(start, end, step)
     rate = get_generation_rate(satellite)
     if rate is None or len(lengths) == 0:
@@ -805,8 +807,10 @@ def analyze_data_flow(
 
     Raises:
         ValueError: If the data flow of a satellite cannot be modeled and the
-            model is `strict`.
+            model is `strict`, or if `start` or `end` has no time zone.
     """
+    check_aware("start", start)
+    check_aware("end", end)
     modeled = [s for s in satellites if is_data_flow_modeled(s)]
     others = [s.name for s in satellites if not is_data_flow_modeled(s)]
     if others:

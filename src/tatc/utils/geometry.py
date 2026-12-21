@@ -6,7 +6,6 @@ Geometry utility functions.
 
 from __future__ import annotations
 
-import hashlib
 from typing import overload
 
 import geopandas as gpd
@@ -14,7 +13,7 @@ import shapely
 from shapely.geometry import MultiPolygon, Polygon
 from shapely.geometry.base import BaseGeometry
 
-from .._core.geometry import WGS84_GEOD
+from .._core.geometry import WGS84_GEOD, hash_geometries
 from ._polygons import split_polygon
 
 
@@ -186,7 +185,4 @@ def hash_geometry(geometry: BaseGeometry) -> str:
     Returns:
         str: The hash, as 16 hexadecimal digits.
     """
-    return hashlib.blake2b(
-        shapely.to_wkb(shapely.normalize(shapely.force_3d(geometry)), byte_order=1),
-        digest_size=8,
-    ).hexdigest()
+    return hash_geometries([geometry])[0]

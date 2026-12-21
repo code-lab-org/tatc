@@ -41,15 +41,15 @@ def run_together(computations: list[TimeRequest]) -> list[Any]:
     results: dict[int, Any] = {}
     pending: dict[int, Time | list[Time]] = {}
 
-    def advance(i: int, first: bool = False) -> None:
+    def advance(i: int) -> None:
         try:
-            pending[i] = next(computations[i]) if first else computations[i].send(None)
+            pending[i] = next(computations[i])
         except StopIteration as stop:
             results[i] = stop.value
             pending.pop(i, None)
 
     for i in range(len(computations)):
-        advance(i, first=True)
+        advance(i)
     while len(pending) > 0:
         share_earth_orientation(
             [

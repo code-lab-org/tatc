@@ -76,6 +76,21 @@ class TestLinkSampling(unittest.TestCase):
             step=timedelta(seconds=30),
         )
 
+    def test_naive_start(self):
+        """
+        Tests that a start without a time zone raises, rather than sampling the
+        satellite's positions at local times.
+        """
+        for contacts in (self.contacts, self.contacts.iloc[:0]):
+            with self.assertRaisesRegex(ValueError, "start must be a timezone-aware"):
+                sample_link_geometry(
+                    contacts,
+                    [self.satellite],
+                    [self.station],
+                    [self.relay],
+                    start=START.replace(tzinfo=None),
+                )
+
     def test_cells(self):
         """
         Tests that the cells of each contact cover its duration.

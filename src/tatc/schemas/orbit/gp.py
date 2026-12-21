@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import json
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, overload
 
@@ -425,33 +426,27 @@ class GeneralPerturbationsOrbit(BaseModel):
 
     def get_element_epochs(self) -> list[datetime]:
         """
-        Gets the epochs of all elements in this orbit. The epochs are cached
-        until the elements change (e.g. after appending or removing an
-        element), but not if an element's epoch is changed in place.
+        Gets the epochs of all elements in this orbit.
 
         Returns:
             list[datetime]: the epoch times
         """
-        return get_cached(
-            self,
-            "element_epochs",
-            tuple(id(el) for el in self.elements),
-            lambda: [el.epoch for el in self.elements],
-        )
+        return [el.epoch for el in self.elements]
 
     def _get_element_epochs_ns(self) -> npt.NDArray[np.datetime64]:
         """
-        Gets the epochs of all elements in this orbit as a cached array (see
-        `get_element_epochs`).
+        Gets the epochs of all elements in this orbit as an array (see
+        `get_element_epochs`), cached until they change.
 
         Returns:
             numpy.typing.NDArray[numpy.datetime64]: the epoch times
         """
+        epochs = self.get_element_epochs()
         return get_cached(
             self,
             "element_epochs_ns",
-            tuple(id(el) for el in self.elements),
-            lambda: utils.to_datetime64_ns(self.get_element_epochs()),
+            tuple(epochs),
+            lambda: utils.to_datetime64_ns(epochs),
         )
 
     def get_derived_orbit(
@@ -900,13 +895,18 @@ class GeneralPerturbationsOrbit(BaseModel):
             velocity_au_per_d[:, mask] = track.velocity.au_per_d
         return Geocentric(position_au, velocity_au_per_d, t)
 
-    def get_orbit_track(self, times: datetime | list[datetime]) -> Geocentric:
+    def get_orbit_track(
+        self, times: datetime | Iterable[datetime] | npt.NDArray
+    ) -> Geocentric:
         """
         Gets the orbit track of this orbit at given time(s), in the inertial
         (GCRS) frame (see `get_orbit_track_at_time`).
 
         Args:
-            times (datetime | list[datetime]): time(s) at which to compute position/velocity.
+            times (datetime | Iterable[datetime] | numpy.typing.NDArray): The
+                time(s): a datetime, any number of them (a list, an array, a
+                pandas series, or an iterator), or numpy `datetime64` values,
+                taken as UTC.
 
         Returns:
             skyfield.positionlib.Geocentric: the orbit track position/velocity
@@ -927,14 +927,17 @@ class GeneralPerturbationsOrbit(BaseModel):
         return wgs84.geographic_position_of(self.get_orbit_track_at_time(t))
 
     def get_geographic_position(
-        self, times: datetime | list[datetime]
+        self, times: datetime | Iterable[datetime] | npt.NDArray
     ) -> GeographicPosition:
         """
         Gets the geodetic (WGS84) position of this orbit at given time(s), in
         an Earth-fixed frame (see `get_orbit_track_at_time`).
 
         Args:
-            times (datetime | list[datetime]): time(s) at which to compute geodetic position.
+            times (datetime | Iterable[datetime] | numpy.typing.NDArray): The
+                time(s): a datetime, any number of them (a list, an array, a
+                pandas series, or an iterator), or numpy `datetime64` values,
+                taken as UTC.
 
         Returns:
             skyfield.toposlib.GeographicPosition: the geodetic position

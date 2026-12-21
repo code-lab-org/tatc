@@ -9,6 +9,7 @@ angles, sidereal time, and precession-nutation matrix.
 
 import unittest
 import warnings
+from unittest import mock
 
 import numpy as np
 from skyfield.api import wgs84
@@ -147,6 +148,83 @@ class TestEarthOrientationInterpolation(unittest.TestCase):
             self.assertTrue(any("nutation" in str(w.message) for w in caught), caught)
         finally:
             earth_orientation._verify_earth_orientation_interpolation = verify
+
+    def test_sparse_times(self):
+        """
+        Test that times sparse over many days compute and keep only the nodes
+        they use, in chunks, and once, with the values of the whole tables of
+        their days.
+        """
+        config.get_rc().nutation_interpolation_minutes = 15
+        jd = 2470000.3 + np.arange(1000)
+        with (
+            mock.patch.dict(earth_orientation._EARTH_ORIENTATION_TABLES, clear=True),
+            mock.patch.dict(earth_orientation._EARTH_ORIENTATION_NODES, clear=True),
+            mock.patch.object(
+                earth_orientation, "iau2000a_radians", wraps=iau2000a_radians
+            ) as compute,
+        ):
+            sparse = timescale.tt_jd(jd)
+            earth_orientation._set_interpolated_earth_orientation(sparse, 96)
+            sizes = [np.size(call.args[0].tt) for call in compute.call_args_list]
+            self.assertEqual(sum(sizes), 2 * len(jd))
+            self.assertLessEqual(max(sizes), earth_orientation._NODES_PER_CHUNK)
+            self.assertEqual(len(earth_orientation._EARTH_ORIENTATION_TABLES), 0)
+            values = earth_orientation._EARTH_ORIENTATION_NODES[96][1]
+            self.assertEqual(np.shape(values), (12, 2 * len(jd)))
+            # the same times again use the nodes computed
+            earth_orientation._set_interpolated_earth_orientation(
+                timescale.tt_jd(jd), 96
+            )
+            self.assertEqual(compute.call_count, len(sizes))
+            # as does one of them alone
+            earth_orientation._set_interpolated_earth_orientation(
+                timescale.tt_jd(jd[10]), 96
+            )
+            self.assertEqual(compute.call_count, len(sizes))
+            # dense times of one of the days complete its table
+            dense = timescale.tt_jd(jd[10] + np.arange(200) / 1000)
+            earth_orientation._set_interpolated_earth_orientation(dense, 96)
+            self.assertEqual(
+                sum(np.size(call.args[0].tt) for call in compute.call_args_list),
+                2 * len(jd) + 97 - 2,
+            )
+            # whose nodes are no longer kept apart
+            self.assertEqual(len(earth_orientation._EARTH_ORIENTATION_TABLES), 1)
+            values = earth_orientation._EARTH_ORIENTATION_NODES[96][1]
+            self.assertEqual(np.shape(values), (12, 2 * len(jd) - 2))
+        exact = timescale.tt_jd(jd)
+        np.testing.assert_allclose(sparse.gast, exact.gast, rtol=0, atol=1e-10)
+        np.testing.assert_allclose(sparse.M, exact.M, rtol=0, atol=1e-10)
+        np.testing.assert_allclose(dense.gast[0], sparse.gast[10], rtol=0, atol=1e-13)
+
+    def test_sparse_times_with_computed_days(self):
+        """
+        Test that times sparse over many days compute only the nodes they use,
+        even with many times on days whose tables are computed.
+        """
+        config.get_rc().nutation_interpolation_minutes = 15
+        dense = 2470000.5 + np.linspace(0, 0.999, 20000)
+        sparse = 2470100.3 + np.arange(500)
+        with (
+            mock.patch.dict(earth_orientation._EARTH_ORIENTATION_TABLES, clear=True),
+            mock.patch.dict(earth_orientation._EARTH_ORIENTATION_NODES, clear=True),
+            mock.patch.object(
+                earth_orientation, "iau2000a_radians", wraps=iau2000a_radians
+            ) as compute,
+        ):
+            earth_orientation._set_interpolated_earth_orientation(
+                timescale.tt_jd(dense), 96
+            )
+            compute.reset_mock()
+            t = timescale.tt_jd(np.concatenate([dense, sparse]))
+            earth_orientation._set_interpolated_earth_orientation(t, 96)
+            self.assertEqual(
+                sum(np.size(call.args[0].tt) for call in compute.call_args_list),
+                2 * len(sparse),
+            )
+        exact = timescale.tt_jd(sparse)
+        np.testing.assert_allclose(t.gast[len(dense) :], exact.gast, rtol=0, atol=1e-10)
 
 
 if __name__ == "__main__":

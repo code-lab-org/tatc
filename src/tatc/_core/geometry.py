@@ -20,8 +20,9 @@ WGS84_GEOD = Geod(ellps="WGS84")
 
 def hash_geometries(geometries: Any) -> list[str]:
     """
-    Computes the compact hash of each of many geometries, equal to
-    `hash_geometry` of each but with the geometry operations vectorized.
+    Computes the compact hash of each of many geometries (see
+    `tatc.utils.hash_geometry`), with the geometry operations vectorized.
+    Negative zero coordinates have the same hash as (equal) positive ones.
 
     Args:
         geometries (Any): The geometries (an array-like of shapely geometries,
@@ -30,9 +31,12 @@ def hash_geometries(geometries: Any) -> list[str]:
     Returns:
         list[str]: The hashes, each as 16 hexadecimal digits.
     """
-    wkb = shapely.to_wkb(
-        shapely.normalize(shapely.force_3d(np.asarray(geometries))), byte_order=1
-    )
+    values = shapely.force_3d(np.asarray(geometries))
+    coordinates = shapely.get_coordinates(values, include_z=True)
+    if np.any(np.signbit(coordinates) & (coordinates == 0)):
+        # adding zero makes negative zeros positive
+        values = shapely.set_coordinates(values, coordinates + 0.0)
+    wkb = shapely.to_wkb(shapely.normalize(values), byte_order=1)
     return [hashlib.blake2b(b, digest_size=8).hexdigest() for b in wkb]
 
 

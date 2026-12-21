@@ -501,6 +501,25 @@ class TestContention(unittest.TestCase):
 
 
 class TestGeneration(unittest.TestCase):
+    def test_naive_period(self):
+        """
+        Tests that a start or end without a time zone raises.
+        """
+        satellite = Satellite(
+            name="s",
+            orbit=SunSynchronousOrbit(altitude=600e3, equator_crossing_time="10:30"),
+        )
+        end = START + timedelta(hours=1)
+        for start, stop, name in (
+            (START.replace(tzinfo=None), end, "start"),
+            (START, end.replace(tzinfo=None), "end"),
+        ):
+            message = f"{name} must be a timezone-aware"
+            with self.assertRaisesRegex(ValueError, message):
+                compute_generation(satellite, start, stop)
+            with self.assertRaisesRegex(ValueError, message):
+                analyze_data_flow(pd.DataFrame(), [satellite], start=start, end=stop)
+
     def test_activity(self):
         """
         Tests generation while always active, sunlit, or over daylight.
