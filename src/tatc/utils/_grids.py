@@ -59,7 +59,8 @@ def continuous_longitudes(coordinate: npt.ArrayLike) -> npt.NDArray[np.float64]:
     Shifts the longitudes of a regular grid by whole turns so that they span
     one arc without a jump: of a regional grid across the ends of its
     convention (as 170 to 180 degrees, then -179 to -170 degrees), those
-    after the jump (to 181 to 190 degrees). Longitudes that go around the
+    after the jump (to 181 to 190 degrees; a meridian at both ends, as -180
+    and 180 degrees, is then repeated). Longitudes that go around the
     globe (as many as fit in 360 degrees at their median spacing) or that
     already span one arc are unchanged.
 

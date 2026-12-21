@@ -12,7 +12,7 @@ Changed:
  - Radar footprints (`utils.compute_radar_footprint`) are bounded by the points at exact ground ranges on the ellipsoid, at 64 azimuths, as those of terrain masks are, rather than by a buffer in a projection: their areas change by about 1% at most below 85 degrees latitude.
  - `utils.compute_limb` is computed for many times at once (about 35 times faster for 1,000 times), its `number_points` are distinct vertices, and it raises a `ValueError` from below the elevation.
  - Views projected to many distinct elevations (such as by `utils.compute_footprint` and the sizes of ground samples) are computed at once rather than for each elevation (up to about 180 times faster for 1,000 elevations).
- - The functions of `tatc.utils.observation` for nadir and central angles, slant ranges, and coverage areas and altitudes take arrays.
+ - The functions of `tatc.utils.observation` for nadir and central angles, slant ranges, and coverage areas and altitudes take arrays, as does `compute_local_incidence_angle`. Given pandas series, they return numpy arrays.
  - `utils.normalize_geometry` converts geometries of other coordinate reference systems to longitudes and latitudes (EPSG:4326).
  - `spiceypy` is no longer a dependency; only the tests use it (it is in the `dev` extra).
 

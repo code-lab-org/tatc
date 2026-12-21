@@ -768,6 +768,12 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         self.assertEqual(len(limbs), 3)
         for limb in limbs:
             self.assertTrue(limb.is_valid)
+        # a time of unknown position has an empty limb, and the others theirs
+        orbit_track.position.au[:, 1] = np.nan
+        unknown = compute_limb(orbit_track)
+        self.assertTrue(unknown[1].is_empty)
+        for i in (0, 2):
+            self.assertTrue(unknown[i].equals(limbs[i]))
 
     def test_compute_limb_matches_expected_horizon_angle(self):
         """

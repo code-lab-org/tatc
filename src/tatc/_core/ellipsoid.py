@@ -501,7 +501,8 @@ def get_limb_points(
         elevation (float): The elevation (meters) above the WGS 84 ellipsoid.
 
     Returns:
-        numpy.typing.NDArray: the limb points (meters, shape (3, K, N))
+        numpy.typing.NDArray: the limb points (meters, shape (3, K, N); `NaN`
+            of an unknown position)
 
     Raises:
         ValueError: if a position is not above the elevation, from which no
@@ -509,7 +510,8 @@ def get_limb_points(
     """
     axes = get_axes(elevation)
     p = position / axes
-    if not np.all(_dot(p, p) > 1):
+    # (an unknown position, NaN, has unknown limb points)
+    if np.any(_dot(p, p) <= 1):
         raise ValueError(
             f"the limb is not visible from below its elevation, {elevation} m"
         )

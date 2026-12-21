@@ -146,7 +146,10 @@ def _regular_indexers(
     values = field[lon_dim].to_numpy().astype(float)
     continuous = continuous_longitudes(values)
     if not np.array_equal(continuous, values, equal_nan=True):
-        field = field.assign_coords({lon_dim: continuous}).sortby(lon_dim)
+        # (in order, with a meridian at both ends of the convention, as -180
+        # and 180 degrees, once)
+        unique, first = np.unique(continuous, return_index=True)
+        field = field.isel({lon_dim: first}).assign_coords({lon_dim: unique})
     around = _around_globe(field, lon_dim)
     if around is not None:
         values = field[lon_dim].to_numpy().astype(float)

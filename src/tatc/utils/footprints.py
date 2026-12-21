@@ -623,17 +623,22 @@ def compute_limb(
         elevation (float): The elevation (meters) at which project the limb.
 
     Returns:
-        list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]: The limb(s).
+        list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]: The limb(s),
+            empty at a time of unknown (`NaN`) position.
 
     Raises:
         ValueError: if the satellite is below the elevation, from which no limb
             is visible.
     """
     position = np.reshape(np.array(orbit_track.frame_xyz(itrs).m), (3, -1))
-    longitude, latitude, _ = rectangular_to_geodetic(
-        get_limb_points(position, number_points, elevation)
-    )
-    limbs = build_split_polygons(longitude.T, latitude.T)
+    known = np.all(np.isfinite(position), axis=0)
+    limbs = np.empty(position.shape[1], dtype=object)
+    limbs[:] = Polygon()
+    if np.any(known):
+        longitude, latitude, _ = rectangular_to_geodetic(
+            get_limb_points(position[:, known], number_points, elevation)
+        )
+        limbs[known] = build_split_polygons(longitude.T, latitude.T)
     return list(shapely.force_3d(limbs, elevation))
 
 

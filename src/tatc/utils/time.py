@@ -7,6 +7,7 @@ times that TAT-C shares are in `tatc._core.time`).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
 from typing import overload
 
@@ -36,8 +37,8 @@ def to_datetime64_ns(
     value: datetime | list[datetime] | npt.NDArray[np.datetime64] | Time,
 ) -> np.datetime64 | npt.NDArray[np.datetime64]:
     """
-    Converts a datetime (or a list/array of datetimes, or a Skyfield time)
-    to numpy datetime64[ns], in UTC. Raises a `ValueError` for a datetime
+    Converts a datetime (or a list, an array of any shape, or an iterator of
+    datetimes, or a Skyfield time) to numpy datetime64[ns], in UTC. Raises a `ValueError` for a datetime
     without a time zone, which would otherwise be taken as local time.
 
     A Skyfield `Time` is converted from its UTC calendar fields in
@@ -67,6 +68,8 @@ def to_datetime64_ns(
         return result[()] if result.ndim == 0 else result
     if isinstance(value, np.ndarray) and np.issubdtype(value.dtype, np.datetime64):
         return value.astype("datetime64[ns]")
+    if isinstance(value, Iterator):
+        value = list(value)
     check_times(value)
     if isinstance(value, datetime):
         return (
@@ -76,5 +79,11 @@ def to_datetime64_ns(
             .as_unit("ns")
             .to_datetime64()
         )
-    times = pd.to_datetime(np.asarray(value, dtype=object), utc=True)
-    return times.tz_localize(None).to_numpy().astype("datetime64[ns]")
+    values = np.asarray(value, dtype=object)
+    times = pd.to_datetime(values.ravel(), utc=True)
+    return (
+        times.tz_localize(None)
+        .to_numpy()
+        .astype("datetime64[ns]")
+        .reshape(values.shape)
+    )

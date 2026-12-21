@@ -43,6 +43,10 @@ class TestTime(unittest.TestCase):
             ["2022-06-01T00:00:00", "2022-06-02T00:00:00"], dtype="datetime64[ns]"
         )
         np.testing.assert_array_equal(result, expected)
+        # an iterator, and an array of any shape
+        np.testing.assert_array_equal(to_datetime64_ns(iter(values)), expected)
+        result = to_datetime64_ns(np.array([values, values], dtype=object))
+        np.testing.assert_array_equal(result, [expected, expected])
 
     def test_to_datetime64_ns_ndarray_passthrough(self):
         """
