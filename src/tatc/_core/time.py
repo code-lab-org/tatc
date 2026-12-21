@@ -277,8 +277,8 @@ def index_orbit_track(orbit_track: Geocentric, index: npt.ArrayLike) -> Geocentr
 
     Args:
         orbit_track (skyfield.positionlib.Geocentric): The orbit track.
-        index (numpy.typing.ArrayLike): The index (an integer array or a
-            boolean mask).
+        index (numpy.typing.ArrayLike): The index (an integer, an integer
+            array, or a boolean mask).
 
     Returns:
         skyfield.positionlib.Geocentric: the indexed orbit track
@@ -292,9 +292,9 @@ def index_orbit_track(orbit_track: Geocentric, index: npt.ArrayLike) -> Geocentr
     )
     message = getattr(orbit_track, "message", None)
     if message is not None:
+        # (a list for many times, or one message or None for one time)
+        selected = np.asarray(message, dtype=object)[index]
         indexed.message = (
-            [None] * len(indexed.t)
-            if message.count(None) == len(message)
-            else np.asarray(message, dtype=object)[index].tolist()
+            selected.tolist() if isinstance(selected, np.ndarray) else selected
         )
     return indexed
