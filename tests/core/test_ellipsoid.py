@@ -17,6 +17,8 @@ from tatc._core.ellipsoid import (
     compute_ellipsoid_intersection,
     compute_reflection_point,
     compute_tangent_point,
+    get_axes,
+    get_local_axes,
     get_surface_normal,
     compute_inertial_tangent_point,
     geodetic_to_rectangular,
@@ -511,3 +513,51 @@ class TestComputeReflectionPoint(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLocalAxes(unittest.TestCase):
+    """
+    Unit tests for `get_axes` and `get_local_axes`.
+    """
+
+    def test_axes_of_elevations(self):
+        """
+        Test that the axes of an array of elevations are those of each.
+        """
+        elevations = np.array([0.0, 1000.0, -50.0])
+        axes = get_axes(elevations)
+        self.assertEqual(axes.shape, (3, 3))
+        for i, elevation in enumerate(elevations):
+            np.testing.assert_array_equal(axes[:, i], get_axes(elevation)[:, 0])
+        self.assertEqual(get_axes(0, 3).shape, (3, 1, 1))
+
+    def test_intersections_at_elevations(self):
+        """
+        Test that rays intersect the ellipsoid at an elevation of each.
+        """
+        rng = np.random.default_rng(1)
+        elevations = rng.uniform(-100, 9000, 20)
+        position = geodetic_to_rectangular(
+            rng.uniform(-180, 180, 20), rng.uniform(-90, 90, 20), 700e3
+        )
+        points, hits = compute_ellipsoid_intersection(position, -position, elevations)
+        for i, elevation in enumerate(elevations):
+            point, hit = compute_ellipsoid_intersection(
+                position[:, i], -position[:, i], elevation
+            )
+            np.testing.assert_allclose(points[:, i], point, atol=1e-6)
+            self.assertEqual(hits[i], hit)
+
+    def test_local_axes(self):
+        """
+        Test that the local axes are right-handed, and along changes of
+        longitude and latitude.
+        """
+        longitude, latitude = np.array([0.0, 100.0, -60.0]), np.array([0.0, 45, -80])
+        east, north, up = get_local_axes(longitude, latitude)
+        np.testing.assert_allclose(np.cross(east, north, axis=0), up, atol=1e-15)
+        origin = geodetic_to_rectangular(longitude, latitude, 0)
+        for axis, step in ((east, (1e-5, 0)), (north, (0, 1e-5))):
+            moved = geodetic_to_rectangular(longitude + step[0], latitude + step[1], 0)
+            direction = (moved - origin) / np.linalg.norm(moved - origin, axis=0)
+            np.testing.assert_allclose(direction, axis, atol=1e-6)

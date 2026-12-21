@@ -15,6 +15,14 @@ import numpy as np
 _P = ParamSpec("_P")
 
 
+def to_float(value: float | np.ndarray) -> float | np.ndarray:
+    """
+    Gets a scalar (such as an array without dimensions) as a float, or an
+    array unchanged: the result of a numerical function of floats or arrays.
+    """
+    return float(value) if np.ndim(value) == 0 else value
+
+
 def broadcast_floats(
     function: Callable[_P, float | np.ndarray],
 ) -> Callable[_P, float | np.ndarray]:
@@ -39,6 +47,6 @@ def broadcast_floats(
                 key: np.asarray(value, dtype=float) for key, value in kwargs.items()
             },  # type: ignore[arg-type]
         )
-        return float(result) if np.ndim(result) == 0 else result
+        return to_float(result)
 
     return wrapper

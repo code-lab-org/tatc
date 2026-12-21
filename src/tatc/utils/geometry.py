@@ -17,7 +17,6 @@ from .._core.geometry import WGS84_GEOD, hash_geometries
 from ._polygons import split_polygon
 
 
-# WGS 84 ellipsoid geodesic solver, shared across calls
 def geodesic_distance(
     longitude_1: float, latitude_1: float, longitude_2: float, latitude_2: float
 ) -> float:
@@ -97,14 +96,6 @@ def project_polygon_to_elevation(
     return shapely.force_3d(shapely.force_2d(polygon), elevation)
 
 
-@overload
-def wrap_polygon_over_antimeridian(polygon: Polygon) -> Polygon: ...
-
-
-@overload
-def wrap_polygon_over_antimeridian(polygon: MultiPolygon) -> MultiPolygon: ...
-
-
 def get_planar_bounds(
     mask: Polygon | MultiPolygon | None,
 ) -> tuple[float, float, float, float]:
@@ -143,14 +134,16 @@ def get_planar_bounds(
 
 
 def normalize_geometry(
-    geometry: Polygon | MultiPolygon | gpd.GeoDataFrame,
+    geometry: Polygon | MultiPolygon | gpd.GeoSeries | gpd.GeoDataFrame,
 ) -> gpd.GeoDataFrame:
     """
-    Normalize geometry to a GeoDataFrame with antimeridian wrapping.
+    Normalize geometry to a GeoDataFrame in WGS 84 coordinates (EPSG:4326,
+    to which geometries of another coordinate reference system are converted)
+    with antimeridian wrapping. The geometry given is not changed.
 
     Args:
         geometry (shapely.geometry.Polygon | shapely.geometry.MultiPolygon |
-            geopandas.GeoDataFrame): The geometry to normalize.
+            geopandas.GeoSeries | geopandas.GeoDataFrame): The geometry to normalize.
 
     Returns:
         geopandas.GeoDataFrame: The normalized geometry.
@@ -158,15 +151,20 @@ def normalize_geometry(
     if isinstance(geometry, (Polygon, MultiPolygon)):
         if not geometry.is_valid:
             raise ValueError("Geometry is not a valid Polygon or MultiPolygon.")
-        geometry = gpd.GeoDataFrame(geometry=gpd.GeoSeries([geometry]), crs="EPSG:4326")
-    elif isinstance(geometry, gpd.GeoSeries):
-        geometry = gpd.GeoDataFrame(geometry=geometry, crs="EPSG:4326")
-    if isinstance(geometry, gpd.GeoDataFrame):
-        geometry["geometry"] = geometry.apply(
-            lambda r: split_polygon(r.geometry),
-            axis=1,
+        geometry = gpd.GeoSeries([geometry], crs="EPSG:4326")
+    if isinstance(geometry, gpd.GeoSeries):
+        geometry = gpd.GeoDataFrame(geometry=geometry)
+    if geometry.crs is None:
+        geometry = geometry.set_crs("EPSG:4326")
+    geometry = geometry.to_crs("EPSG:4326")
+    return geometry.set_geometry(
+        gpd.GeoSeries(
+            [split_polygon(polygon) for polygon in geometry.geometry],
+            index=geometry.index,
+            name=geometry.geometry.name,
+            crs=geometry.crs,
         )
-    return geometry
+    )
 
 
 def hash_geometry(geometry: BaseGeometry) -> str:

@@ -19,21 +19,18 @@ from ..constants import EARTH_ECCENTRICITY, EARTH_EQUATORIAL_RADIUS, EARTH_POLAR
 from .warnings import warn
 
 
-def get_axes(elevation: float = 0, ndim: int = 2) -> npt.NDArray:
+def get_axes(elevation: npt.ArrayLike = 0, ndim: int = 2) -> npt.NDArray:
     """
     Gets the semi-axes (meters) of the WGS 84 ellipsoid extended by an
     elevation, which approximates the surface at that elevation above the
     ellipsoid, with trailing axes of length one to broadcast against vectors
-    of `ndim` dimensions: by default, of shape (3, 1) for those of shape (3, N).
+    of `ndim` dimensions: by default, of shape (3, 1) for those of shape (3, N)
+    (or of shape (3, N) for an elevation of each vector).
     """
-    return np.reshape(
-        [
-            EARTH_EQUATORIAL_RADIUS + elevation,
-            EARTH_EQUATORIAL_RADIUS + elevation,
-            EARTH_POLAR_RADIUS + elevation,
-        ],
-        (3,) + (1,) * (ndim - 1),
-    )
+    elevation = np.asarray(elevation, dtype=float)
+    equatorial = EARTH_EQUATORIAL_RADIUS + elevation
+    axes = np.stack([equatorial, equatorial, EARTH_POLAR_RADIUS + elevation])
+    return axes.reshape(axes.shape + (1,) * (ndim - axes.ndim))
 
 
 def _dot(a: npt.NDArray, b: npt.NDArray) -> npt.NDArray:
@@ -142,7 +139,7 @@ def _normalize(y: npt.NDArray, x: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray
 
 
 def compute_ellipsoid_intersection(
-    position: npt.ArrayLike, direction: npt.ArrayLike, elevation: float = 0
+    position: npt.ArrayLike, direction: npt.ArrayLike, elevation: npt.ArrayLike = 0
 ) -> tuple[npt.NDArray, npt.NDArray]:
     """
     Computes the first intersections of rays with the WGS 84 ellipsoid, with
@@ -154,7 +151,8 @@ def compute_ellipsoid_intersection(
             Earth-fixed, shape (3, N), or (3,) for one ray or a common origin).
         direction (numpy.typing.ArrayLike): The rays' directions (Earth-fixed,
             shape (3, N), or (3,) for one ray or a common direction).
-        elevation (float): The elevation (meters) above the WGS 84 ellipsoid.
+        elevation (numpy.typing.ArrayLike): The elevation (meters) above the
+            WGS 84 ellipsoid, or one for each ray (shape (N,)).
 
     Returns:
         tuple[numpy.typing.NDArray, numpy.typing.NDArray]: the intersection
@@ -361,6 +359,25 @@ def get_surface_normal(
     return np.array([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
 
 
+def get_local_axes(
+    longitude: npt.ArrayLike, latitude: npt.ArrayLike
+) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
+    """
+    Gets the unit vectors (Earth-fixed, each with shape (3, ...) of the
+    longitudes and latitudes) of the local axes at geodetic longitudes and
+    latitudes (degrees): east, north, and up (see `get_surface_normal`).
+    """
+    lon, lat = np.broadcast_arrays(
+        np.radians(np.asarray(longitude, dtype=float)),
+        np.radians(np.asarray(latitude, dtype=float)),
+    )
+    east = np.array([-np.sin(lon), np.cos(lon), np.zeros_like(lon)])
+    north = np.array(
+        [-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)]
+    )
+    return east, north, get_surface_normal(longitude, latitude)
+
+
 def itrs_rotation(t: Time) -> np.ndarray:
     """
     Gets the GCRS -> ITRS rotation matrices at Skyfield time(s), with a
@@ -437,6 +454,57 @@ def compute_inertial_tangent_point(
     return p + find_tangent_distance(p_itrs, d_itrs, iterations) * d
 
 
+def _get_limb_circle(
+    p: npt.NDArray,
+) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
+    """
+    Gets the limb of the unit sphere (the ellipsoid, in coordinates scaled by
+    its semi-axes) seen from (scaled) positions `p` (shape (3, N)): the circle
+    of points `x` on it with `x . p = 1`, centered at `p / |p|^2`, with radius
+    `sqrt(1 - 1 / |p|^2)`, in the plane normal to `p`.
+
+    Returns:
+        tuple[numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray]:
+            the centers, and two perpendicular vectors from each to its circle
+    """
+    q = _dot(p, p)
+    u = p / np.sqrt(q)
+    helper = np.where(np.abs(u[2]) < 0.9, [[0.0], [0.0], [1.0]], [[1.0], [0.0], [0.0]])
+    e_1 = np.cross(u, helper, axis=0)
+    e_1 *= np.sqrt(1 - 1 / q) / np.linalg.norm(e_1, axis=0)
+    return p / q, e_1, np.cross(u, e_1, axis=0)
+
+
+def get_limb_points(
+    position: npt.NDArray, number_points: int, elevation: float = 0
+) -> npt.NDArray:
+    """
+    Gets points around the limb (the outline seen from each position) of the
+    ellipsoid of the WGS 84 semi-axes extended by an elevation.
+
+    Args:
+        position (numpy.typing.NDArray): The positions (meters, Earth-fixed, shape (3, N)).
+        number_points (int): The number of points around each limb.
+        elevation (float): The elevation (meters) above the WGS 84 ellipsoid.
+
+    Returns:
+        numpy.typing.NDArray: the limb points (meters, shape (3, K, N))
+
+    Raises:
+        ValueError: if a position is not above the elevation, from which no
+            limb is visible.
+    """
+    axes = get_axes(elevation)
+    p = position / axes
+    if not np.all(_dot(p, p) > 1):
+        raise ValueError(
+            f"the limb is not visible from below its elevation, {elevation} m"
+        )
+    center, e_1, e_2 = (vectors[:, None] for vectors in _get_limb_circle(p))
+    theta = 2 * np.pi * np.arange(number_points)[:, None] / number_points
+    return (center + np.cos(theta) * e_1 + np.sin(theta) * e_2) * axes[..., None]
+
+
 def intersect_limb(
     position: npt.NDArray,
     direction: npt.NDArray,
@@ -452,11 +520,6 @@ def intersect_limb(
     ray's. Equivalent to SPICE's `edlimb`, `nvp2pl`, and `inelpl`, vectorized
     across rays.
 
-    In coordinates scaled by the semi-axes, the ellipsoid is the unit sphere
-    and the limb seen from a scaled position `p` is the circle of points `x`
-    on it with `x . p = 1`: centered at `p / |p|^2`, with radius
-    `sqrt(1 - 1 / |p|^2)`, in the plane normal to `p`.
-
     Args:
         position (numpy.typing.NDArray): The rays' origins (meters, Earth-fixed, shape (3, N)).
         direction (numpy.typing.NDArray): The rays' directions (Earth-fixed, shape (3, N)).
@@ -467,27 +530,16 @@ def intersect_limb(
         numpy.typing.NDArray: the limb points (meters, shape (3, N))
     """
     axes = get_axes(elevation)
-    p = position / axes
-    q = _dot(p, p)
-    center = p / q
-    radius = np.sqrt(1 - 1 / q)
-    # orthonormal basis of the plane of the limb circle
-    u = p / np.sqrt(q)
-    helper = np.where(np.abs(u[2]) < 0.9, [[0.0], [0.0], [1.0]], [[1.0], [0.0], [0.0]])
-    e_1 = np.cross(u, helper, axis=0)
-    e_1 /= np.linalg.norm(e_1, axis=0)
-    e_2 = np.cross(u, e_1, axis=0)
+    center, e_1, e_2 = _get_limb_circle(position / axes)
     # the plane through the position, in scaled coordinates: n . x = d
     n = normal * axes
     d = _dot(normal, position)
     # points of the circle on the plane, at angles phi +/- delta from e_1
     a_1, a_2 = _dot(n, e_1), _dot(n, e_2)
     phi = np.arctan2(a_2, a_1)
-    delta = np.arccos(
-        np.clip((d - _dot(n, center)) / (radius * np.hypot(a_1, a_2)), -1, 1)
-    )
+    delta = np.arccos(np.clip((d - _dot(n, center)) / np.hypot(a_1, a_2), -1, 1))
     points = [
-        (center + radius * (np.cos(theta) * e_1 + np.sin(theta) * e_2)) * axes
+        (center + np.cos(theta) * e_1 + np.sin(theta) * e_2) * axes
         for theta in (phi + delta, phi - delta)
     ]
     # the point whose direction from the Earth's center is closer to the ray's

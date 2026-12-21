@@ -19,7 +19,7 @@ import pandas as pd
 import shapely
 
 from .. import constants
-from ..utils._grids import FieldGrid, median_step, unit_vectors
+from ..utils._grids import FieldGrid, median_step, unit_vectors, wrap_longitudes
 from .._core.results import get_observation_times
 from .._core.time import get_local_solar_hours
 
@@ -56,12 +56,10 @@ def _field_times(field: Any, dimension: str, times: pd.Series) -> np.ndarray:
 
 def _field_longitudes(field: Any, dimension: str, longitude: np.ndarray) -> np.ndarray:
     """
-    Converts longitudes to the convention of a field: [0, 360) if its
-    longitudes exceed 180 degrees, else [-180, 180).
+    Converts longitudes to the convention of a field (see
+    `tatc.utils._grids.wrap_longitudes`).
     """
-    if float(field[dimension].max()) > 180:
-        return np.mod(longitude, 360)
-    return (longitude + 180) % 360 - 180
+    return wrap_longitudes(longitude, field[dimension].to_numpy())
 
 
 def _coordinate_extent(values: np.ndarray) -> tuple[float, float]:

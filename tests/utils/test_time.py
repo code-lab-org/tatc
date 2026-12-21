@@ -80,3 +80,15 @@ class TestTime(unittest.TestCase):
         t = timescale.from_datetimes(values)
         result = to_datetime64_ns(t)
         np.testing.assert_array_equal(result, to_datetime64_ns(values))
+
+    def test_to_datetime64_ns_rejects_naive_datetimes(self):
+        """
+        Test that naive datetimes are rejected rather than taken as local time.
+        """
+        for value in (
+            datetime(2022, 6, 1),
+            [datetime(2022, 6, 1, tzinfo=timezone.utc), datetime(2022, 6, 1)],
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    to_datetime64_ns(value)

@@ -8,7 +8,6 @@ static tracks, and the buffers of footprints and targets.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
@@ -22,10 +21,15 @@ from skyfield.framelib import itrs
 from skyfield.positionlib import Geocentric
 from skyfield.timelib import Time
 from skyfield.toposlib import GeographicPosition
-from spiceypy.spiceypy import edlimb, recgeo
 
 from .. import config, constants
-from .._core.ellipsoid import intersect_limb
+from .._core.ellipsoid import (
+    geodetic_to_rectangular,
+    get_limb_points,
+    get_local_axes,
+    intersect_limb,
+    rectangular_to_geodetic,
+)
 from .._core.frames import NadirReference, VelocityFrame, ViewGeometry
 from .._core.deprecation import deprecate
 from ._polygons import build_split_polygons
@@ -237,17 +241,39 @@ def _clip_to_horizon(
     for part in shapely.get_parts(visible):
         if not isinstance(part, Polygon) or part.is_empty:
             continue
-        shell = project(np.array(part.exterior.coords)[:-1])
-        if len(part.interiors) > 0:
-            # a view about nadir that reaches above the horizon: an annulus
-            holes = [project(np.array(ring.coords)[:-1]).T for ring in part.interiors]
-            parts.append(Polygon(shell.T, holes))
-        else:
-            footprint = build_split_polygons(shell[:1], shell[1:])[0]
-            parts.extend(shapely.get_parts(footprint))
+        # (with a hole, of a view about nadir that reaches above the horizon:
+        # an annulus)
+        shell, *holes = (
+            project(np.array(ring.coords)[:-1]).T
+            for ring in (part.exterior, *part.interiors)
+        )
+        parts.extend(shapely.get_parts(split_polygon(Polygon(shell, holes))))
     if len(parts) == 0:
         return Polygon()
     return parts[0] if len(parts) == 1 else MultiPolygon(parts)
+
+
+def _get_view_perimeter(
+    half_cross: float, half_along: float, number_points: int, is_rectangular: bool
+) -> npt.NDArray:
+    """
+    Gets points (cross-track and along-track offsets, shape (K, 2)) around the
+    perimeter of a rectangle (evenly spaced along each side, from its lower
+    corner on the left side of the track) or of an ellipse of half widths.
+    """
+    if not is_rectangular:
+        theta = np.radians(np.linspace(0, 360, number_points))
+        return np.stack(
+            [half_cross * np.cos(theta), half_along * np.sin(theta)], axis=1
+        )
+    s = np.linspace(-1, 1, number_points, endpoint=False)
+    one = np.ones_like(s)
+    return np.concatenate(
+        [
+            np.stack([cross * half_cross, along * half_along], axis=1)
+            for cross, along in ((one, s), (-s, one), (-one, -s), (s, -one))
+        ]
+    )
 
 
 def compute_footprint(
@@ -331,51 +357,18 @@ def compute_footprint(
             number_points = config.get_rc().footprint_points_rectangular_side
         else:
             number_points = config.get_rc().footprint_points_elliptical
-    if is_rectangular:
-        # space points evenly along each side of the rectangle (in the plane
-        # one unit from the instrument), starting from the lower right corner;
-        # evenly spaced clock angles would instead cluster points near the
-        # middle of the long sides of an elongated view
-        tan_a_2 = np.tan(np.radians(along_track_field_of_view / 2))
-        tan_c_2 = np.tan(np.radians(cross_track_field_of_view / 2))
-        s = np.linspace(-1, 1, number_points, endpoint=False)
-        theta = np.degrees(np.arctan2(tan_a_2, tan_c_2))
-        angles = np.degrees(
-            np.concatenate(
-                (
-                    np.arctan2(s * tan_a_2, tan_c_2),  # right side
-                    np.arctan2(tan_a_2, -s * tan_c_2),  # top side
-                    np.arctan2(-s * tan_a_2, -tan_c_2),  # left side
-                    np.arctan2(-tan_a_2, s * tan_c_2),  # bottom side
-                )
-            )
-        )
-        # wrap to the range [-theta, 360 - theta) expected for clock angles
-        angles = np.where(angles < -theta, angles + 360, angles)
-    else:
-        angles = np.linspace(0, 360, number_points)
     view_geometry = ViewGeometry(view_geometry)
     cross_offset, along_offset = (0, 0) if pixel_offset is None else pixel_offset
     # along track first, the along-track angles tilt with the pitch angle
     along_first = view_geometry == ViewGeometry.SCAN_ALONG_FIRST
     if view_geometry.is_scan:
-        # perimeter in (cross-track, along-track) angles, counterclockwise from
-        # the left side as for the clock angles above, with points evenly
-        # spaced in angle along each side
-        half_c, half_a = cross_track_field_of_view / 2, along_track_field_of_view / 2
-        if is_rectangular:
-            s = np.linspace(-1, 1, number_points, endpoint=False)
-            offsets = np.concatenate(
-                (
-                    np.stack([np.full_like(s, half_c), s * half_a], axis=1),
-                    np.stack([-s * half_c, np.full_like(s, half_a)], axis=1),
-                    np.stack([np.full_like(s, -half_c), -s * half_a], axis=1),
-                    np.stack([s * half_c, np.full_like(s, -half_a)], axis=1),
-                )
-            )
-        else:
-            theta = np.radians(np.linspace(0, 360, number_points))
-            offsets = np.stack([half_c * np.cos(theta), half_a * np.sin(theta)], axis=1)
+        # perimeter in (cross-track, along-track) angles
+        offsets = _get_view_perimeter(
+            cross_track_field_of_view / 2,
+            along_track_field_of_view / 2,
+            number_points,
+            is_rectangular,
+        )
         # rays at the angular offsets from the roll angle and the scan plane,
         # which the pitch angle tilts about the cross-track axis (or, along
         # track first, tilted by the pitch angle and the along-track offset)
@@ -395,6 +388,20 @@ def compute_footprint(
             yaw_angle,
         )
     else:
+        if is_rectangular:
+            # points evenly spaced along each side of the rectangle (in the
+            # plane one unit from the instrument); evenly spaced clock angles
+            # would instead cluster points near the middle of the long sides of
+            # an elongated view
+            cross, along = _get_view_perimeter(
+                np.tan(np.radians(cross_track_field_of_view / 2)),
+                np.tan(np.radians(along_track_field_of_view / 2)),
+                number_points,
+                is_rectangular,
+            ).T
+            angles = np.degrees(np.arctan2(along, cross))
+        else:
+            angles = np.linspace(0, 360, number_points)
         *rays, _ = compute_rays(
             orbit_track,
             cross_track_field_of_view,
@@ -599,57 +606,6 @@ def compute_swept_footprints(
     return list(shapely.force_3d(footprints, elevation))
 
 
-def _compute_limb_for_position(
-    position: Iterable[float],
-    number_points: int = 16,
-    elevation: float = 0,
-) -> Polygon | MultiPolygon:
-    """
-    Compute the visible Earth limb (the outline of the Earth's disk, at the
-    specified elevation, as seen from a single observer position) as a
-    polygon sampled at evenly spaced angles around the limb ellipse
-    returned by SPICE's `edlimb`.
-
-    Args:
-        position (Iterable[float]): The observer position (meters), in an
-            Earth-fixed frame, from which the limb is visible.
-        number_points (int): The required number of polygon points to generate.
-        elevation (float): The elevation (meters) at which to project the limb.
-
-    Returns:
-        shapely.geometry.Polygon | shapely.geometry.MultiPolygon: The limb.
-    """
-    limb = edlimb(
-        constants.EARTH_EQUATORIAL_RADIUS + elevation,
-        constants.EARTH_EQUATORIAL_RADIUS + elevation,
-        constants.EARTH_POLAR_RADIUS + elevation,
-        position,
-    )
-    return project_polygon_to_elevation(
-        split_polygon(
-            Polygon(
-                [
-                    Point(np.degrees(g[0]), np.degrees(g[1]))
-                    for p in [
-                        limb.center
-                        + np.cos(i) * limb.semi_major
-                        + np.sin(i) * limb.semi_minor
-                        for i in np.linspace(0, np.pi * 2, number_points)
-                    ]
-                    for g in [
-                        recgeo(
-                            p,
-                            constants.EARTH_EQUATORIAL_RADIUS,
-                            constants.EARTH_FLATTENING,
-                        )
-                    ]
-                ]
-            )
-        ),
-        elevation,
-    )
-
-
 def compute_limb(
     orbit_track: Geocentric,
     number_points: int = 16,
@@ -668,15 +624,17 @@ def compute_limb(
 
     Returns:
         list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]: The limb(s).
+
+    Raises:
+        ValueError: if the satellite is below the elevation, from which no limb
+            is visible.
     """
-    position, _ = orbit_track.frame_xyz_and_velocity(itrs)
-    p_m = np.array(position.m)
-    if len(np.shape(p_m)) > 1:
-        return [
-            _compute_limb_for_position(p_m[:, i].copy(), number_points, elevation)
-            for i in range(np.size(p_m, axis=1))
-        ]
-    return [_compute_limb_for_position(p_m, number_points, elevation)]
+    position = np.reshape(np.array(orbit_track.frame_xyz(itrs).m), (3, -1))
+    longitude, latitude, _ = rectangular_to_geodetic(
+        get_limb_points(position, number_points, elevation)
+    )
+    limbs = build_split_polygons(longitude.T, latitude.T)
+    return list(shapely.force_3d(limbs, elevation))
 
 
 def compute_static_track(
@@ -714,13 +672,10 @@ def compute_static_track(
     """
     if t is None:
         t = constants.timescale.utc(2020, 1, 1)
-    lat, lon, azimuth = np.radians([latitude, longitude, heading])
-    position = np.array(wgs84.latlon(latitude, longitude, elevation).itrs_xyz.m)
+    position = geodetic_to_rectangular(longitude, latitude, elevation)
     # unit vector toward the heading in the local (geodetic) horizontal plane
-    east = np.array([-np.sin(lon), np.cos(lon), 0])
-    north = np.array(
-        [-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)]
-    )
+    east, north, _ = get_local_axes(longitude, latitude)
+    azimuth = np.radians(heading)
     velocity = np.sin(azimuth) * east + np.cos(azimuth) * north
     if np.ndim(t.tt) > 0:
         position = np.repeat(position[:, np.newaxis], np.size(t.tt), axis=1)

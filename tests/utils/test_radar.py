@@ -7,7 +7,13 @@ Unit tests for the tatc.utils.radar module.
 import math
 import unittest
 
+import numpy as np
+import shapely
+from pyproj import Geod
+
 from tatc.utils import (
+    compute_radar_footprint,
+    compute_radar_footprint_profile,
     compute_radar_beam_height,
     compute_radar_ground_range,
     compute_radar_ground_range_bounds,
@@ -252,3 +258,72 @@ class TestRadar(unittest.TestCase):
             height = compute_radar_beam_height(slant_range, elevation_angle, 0)
             recovered = compute_terrain_elevation_angle(slant_range, height, 0)
             self.assertAlmostEqual(recovered, elevation_angle, delta=0.01)
+
+
+class TestRadarFootprint(unittest.TestCase):
+    """
+    Unit tests for `compute_radar_footprint` and
+    `compute_radar_footprint_profile`.
+    """
+
+    geod = Geod(ellps="WGS84")
+
+    def get_area(self, footprint):
+        """
+        Gets the geodesic area (square meters) of a footprint.
+        """
+        return sum(
+            abs(self.geod.geometry_area_perimeter(shapely.force_2d(part))[0])
+            for part in shapely.get_parts(shapely.segmentize(footprint, 0.1))
+        )
+
+    def test_ranges_of_boundary(self):
+        """
+        Test that the boundary is at the ground range from the station.
+        """
+        for latitude in (0, 45, 60, 85):
+            with self.subTest(latitude=latitude):
+                footprint = compute_radar_footprint(20, latitude, 0, 230e3)
+                points = shapely.get_coordinates(footprint)
+                distance = self.geod.inv(
+                    np.full(len(points), 20.0),
+                    np.full(len(points), float(latitude)),
+                    points[:, 0],
+                    points[:, 1],
+                )[2]
+                np.testing.assert_allclose(distance, 230e3, atol=1e-2)
+
+    def test_areas_at_any_latitude(self):
+        """
+        Test that disks and annuli have their areas near and at the poles, and
+        across the antimeridian.
+        """
+        for longitude in (20, 179.9, -180):
+            for latitude in (0, 60, 88.5, 89.5, 90, -89.5, -90):
+                for inner in (0, 20e3, np.int64(20000)):
+                    with self.subTest(
+                        longitude=longitude, latitude=latitude, inner=inner
+                    ):
+                        footprint = compute_radar_footprint(
+                            longitude, latitude, inner, 230e3
+                        )
+                        self.assertTrue(footprint.is_valid)
+                        area = np.pi * (230e3**2 - float(inner) ** 2)
+                        self.assertAlmostEqual(
+                            self.get_area(footprint) / area, 1, delta=0.02
+                        )
+
+    def test_blocked_profile(self):
+        """
+        Test that a profile with fully blocked azimuths has a valid polygon of
+        the others, without area if every one is blocked.
+        """
+        azimuths = np.arange(0, 360, 10)
+        ranges = np.where(azimuths < 180, 100e3, 0)
+        footprint = compute_radar_footprint_profile(0, 40, azimuths, ranges, 0)
+        self.assertTrue(footprint.is_valid)
+        self.assertAlmostEqual(
+            self.get_area(footprint) / (np.pi * 100e3**2 / 2), 1, delta=0.1
+        )
+        blocked = compute_radar_footprint_profile(-97, 35, azimuths, 0 * ranges, 0)
+        self.assertAlmostEqual(blocked.area, 0)

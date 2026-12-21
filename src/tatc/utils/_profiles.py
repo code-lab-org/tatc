@@ -15,6 +15,7 @@ import numpy.typing as npt
 if TYPE_CHECKING:
     from skyfield.positionlib import Geocentric
 
+from ._arrays import to_float
 from .orbital import compute_argument_of_latitude
 
 
@@ -63,4 +64,4 @@ def interpolate_angle_profile(
     )
     arguments, angles = zip(*profile)
     angle = np.interp(argument, arguments, angles, period=360)
-    return float(angle) if np.ndim(angle) == 0 else angle
+    return to_float(angle)

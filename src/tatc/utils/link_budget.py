@@ -27,6 +27,7 @@ import yaml
 
 from .._core.deprecation import deprecate
 from ..constants import resources_dir
+from ._arrays import to_float
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..schemas.communication import LinkMode, Receiver, ShannonModem, Transmitter
@@ -110,7 +111,7 @@ def compute_free_space_path_loss(
     loss = 20 * np.log10(
         4 * np.pi * np.asarray(distance, dtype=float) * frequency / SPEED_OF_LIGHT
     )
-    return float(loss) if np.ndim(loss) == 0 else loss
+    return to_float(loss)
 
 
 def compute_antenna_gain(
@@ -152,7 +153,7 @@ def compute_atmospheric_loss(
     """
     angle = np.maximum(np.asarray(elevation, dtype=float), min_elevation)
     loss = zenith_attenuation / np.sin(np.radians(angle))
-    return float(loss) if np.ndim(loss) == 0 else loss
+    return to_float(loss)
 
 
 def compute_sky_noise_temperature(
@@ -175,7 +176,7 @@ def compute_sky_noise_temperature(
     temperature = medium_temperature * (
         1 - 10 ** (-np.asarray(attenuation, dtype=float) / 10)
     )
-    return float(temperature) if np.ndim(temperature) == 0 else temperature
+    return to_float(temperature)
 
 
 def compute_carrier_to_noise_density(
@@ -204,7 +205,7 @@ def compute_carrier_to_noise_density(
         + g_over_t
         - BOLTZMANN_CONSTANT
     )
-    return float(cn0) if np.ndim(cn0) == 0 else cn0
+    return to_float(cn0)
 
 
 def combine_carrier_ratios(*ratios: npt.ArrayLike) -> float | npt.NDArray:
@@ -226,7 +227,7 @@ def combine_carrier_ratios(*ratios: npt.ArrayLike) -> float | npt.NDArray:
         raise ValueError("give at least one ratio")
     total = sum(10 ** (-np.asarray(ratio, dtype=float) / 10) for ratio in ratios)
     combined = -10 * np.log10(total)
-    return float(combined) if np.ndim(combined) == 0 else combined
+    return to_float(combined)
 
 
 def compute_carrier_to_noise_and_interference_density(
@@ -287,7 +288,7 @@ def compute_mode_rate(
     for mode in modes:
         closes = cn0 - 10 * np.log10(mode.data_rate) >= mode.required_ebn0 + margin
         rate = np.where(closes, np.maximum(rate, mode.data_rate), rate)
-    return float(rate) if np.ndim(rate) == 0 else rate
+    return to_float(rate)
 
 
 def compute_shannon_rate(
@@ -319,7 +320,7 @@ def compute_shannon_rate(
     rate = modem.bandwidth * np.log2(1 + 10 ** (snr / 10))
     if modem.max_spectral_efficiency is not None:
         rate = np.minimum(rate, modem.bandwidth * modem.max_spectral_efficiency)
-    return float(rate) if np.ndim(rate) == 0 else rate
+    return to_float(rate)
 
 
 def get_frequency(transmitter: Transmitter) -> float:
@@ -498,7 +499,7 @@ def compute_link_rate(
     if receiver is not None and receiver.max_data_rate is not None:
         rate = np.minimum(rate, receiver.max_data_rate)
     rate = np.asarray(rate, dtype=float)
-    return float(rate) if np.ndim(rate) == 0 else rate
+    return to_float(rate)
 
 
 def __getattr__(name: str) -> Any:
