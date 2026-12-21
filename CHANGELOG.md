@@ -81,6 +81,7 @@ Changed:
  - Lists of datetimes convert to Skyfield times about four times faster, and the frames of views (as of pointed instruments and attitudes) are computed about twice as fast.
  - `compute_ellipsoid_intersection` and `compute_tangent_point` (`tatc.utils`) also take one ray or line of shape (3,), or a common origin or direction of many.
  - The times of an orbit track (`get_orbit_track`) may be an empty list, an iterator, or numpy `datetime64` values (as UTC).
+ - `compute_dop` takes numpy `datetime64` times (as UTC), and with a `dop_method` indexes its results by times in UTC, whatever the time zone of the times given.
  - The hashes of geometries (`utils.hash_geometry`) are the same for negative zero coordinates as for positive ones.
 
 Fixed:
