@@ -6,9 +6,11 @@ Unit tests for the point generation functions in tatc.generation.
 
 import unittest
 
+import geopandas as gpd
 import numpy as np
 import pyproj
-from shapely.geometry import Polygon, box
+import shapely
+from shapely.geometry import MultiPolygon, Polygon, box
 
 from tatc import constants, utils
 from tatc.utils.footprints import _transform
@@ -171,22 +173,21 @@ class TestPointGenerators(unittest.TestCase):
 
     def test_generate_points_fibonacci_lattice_matches_published_formula(self):
         """
-        Test the first and last (by index) Fibonacci lattice point
-        latitudes against Gonzalez (2010)'s closed-form placement formula,
-        computed independently here rather than by importing the
-        implementation's private helper.
+        Test the latitudes of Fibonacci lattice points against Gonzalez
+        (2010)'s closed form for an odd number of points P = 2N + 1, in which
+        the sine of the latitude of point i, from -N to N, is 2i / P, and
+        that lattices of an even number are symmetric about the equator too.
         """
-        distance = 2000000
-        points = generate_points_fibonacci_lattice(distance)
-        n = len(points)
-        expected_first_latitude = np.degrees(np.arcsin(2 * 1 / (n + 2) - 1))
-        expected_last_latitude = np.degrees(np.arcsin(2 * n / (n + 2) - 1))
-        self.assertAlmostEqual(
-            points.geometry.iloc[0].y, expected_first_latitude, places=9
-        )
-        self.assertAlmostEqual(
-            points.geometry.iloc[-1].y, expected_last_latitude, places=9
-        )
+        for half in (1, 5, 50):
+            count = 2 * half + 1
+            points = generate_points_fibonacci_lattice(count=count)
+            np.testing.assert_allclose(
+                points.geometry.y,
+                np.degrees(np.arcsin(2 * np.arange(-half, half + 1) / count)),
+                atol=1e-9,
+            )
+        latitudes = generate_points_fibonacci_lattice(count=10).geometry.y.to_numpy()
+        np.testing.assert_allclose(latitudes, -latitudes[::-1], atol=1e-9)
 
     def test_generate_points_fibonacci_lattice_antimeridian_crossing_mask(self):
         """
@@ -207,6 +208,102 @@ class TestPointGenerators(unittest.TestCase):
         # confirms points originally at negative longitude were included
         # via the +360 shift, not dropped
         self.assertTrue((points.geometry.x > 180).any())
+
+    def test_masked_points_are_the_global_ones(self):
+        """
+        Test that the points in a mask are those of the global lattice or
+        grid that are in it, in order, wherever the mask is (including over
+        the antimeridian or a pole, and those that touch its boundary).
+        """
+        masks = (
+            box(-10, -20, 30, 40),
+            box(-180, -90, 180, 90),
+            box(-180, 70, 180, 90),
+            box(170, -10, 190, 10),
+            box(-190, -10, -170, 10),
+            box(-10, -10, 190, 10),
+            box(-190, -10, 10, 10),
+            box(5, 5, 25, 25),
+            Polygon([(-100, 20), (-80, 25), (-90, 45)]),
+            MultiPolygon([box(0, 0, 10, 10), box(100, 50, 120, 60)]),
+        )
+        for generate in (
+            lambda mask=None: generate_points_fibonacci_lattice(400e3, mask=mask),
+            lambda mask=None: generate_points_fibonacci_lattice(
+                400e3, mask=mask, rotate=True, seed=2
+            ),
+            lambda mask=None: generate_points_uniform_spacing(400e3, mask=mask),
+            lambda mask=None: generate_points_uniform_angular_distance(
+                10, 10, mask=mask
+            ),
+        ):
+            everywhere = generate()
+            x, y = everywhere.geometry.x.to_numpy(), everywhere.geometry.y.to_numpy()
+            for mask in masks:
+                inside = np.any(
+                    [shapely.intersects_xy(mask, x + k, y) for k in (-360, 0, 360)],
+                    axis=0,
+                )
+                points = generate(mask)
+                self.assertTrue(points.intersects(mask).all())
+                self.assertEqual(len(points), inside.sum())
+                expected = np.column_stack([x[inside] % 360, y[inside]])
+                actual = np.column_stack([points.geometry.x % 360, points.geometry.y])
+                order = np.lexsort(expected.round(6).T)
+                np.testing.assert_allclose(
+                    actual[np.lexsort(actual.round(6).T)], expected[order], atol=1e-9
+                )
+
+    def test_small_mask_of_a_fine_lattice(self):
+        """
+        Test that a number of points in a small mask, of a lattice of
+        hundreds of millions of points around the Earth, is generated.
+        """
+        mask = box(-112, 33, -111.9, 33.1)
+        for kwargs in ({}, {"rotate": True, "seed": 0}):
+            points = generate_points_fibonacci_lattice(count=100, mask=mask, **kwargs)
+            self.assertAlmostEqual(len(points), 100, delta=5)
+
+    def test_data_frame_masks(self):
+        """
+        Test that every generator takes a mask as a GeoSeries.
+        """
+        mask = box(-10, -20, 30, 40)
+        for generate in (
+            lambda mask: generate_points_fibonacci_lattice(500e3, mask=mask),
+            lambda mask: generate_points_uniform_spacing(500e3, mask=mask),
+            lambda mask: generate_points_random(10, mask=mask, seed=0),
+        ):
+            self.assertEqual(
+                list(generate(mask).point_id),
+                list(generate(gpd.GeoSeries([mask], crs="EPSG:4326")).point_id),
+            )
+
+    def test_empty_mask(self):
+        """
+        Test that an empty mask gives no points of a lattice or grid, and
+        that a number of points cannot be generated in it.
+        """
+        self.assertEqual(
+            len(generate_points_fibonacci_lattice(500e3, mask=Polygon())), 0
+        )
+        self.assertEqual(len(generate_points_uniform_spacing(500e3, mask=Polygon())), 0)
+        with self.assertRaises(ValueError):
+            generate_points_fibonacci_lattice(count=10, mask=Polygon())
+        with self.assertRaises(ValueError):
+            generate_points_random(10, mask=Polygon())
+
+    def test_invalid_distance(self):
+        """
+        Test that distances that are not positive raise a ValueError.
+        """
+        for distance in (0, -1e6, np.nan):
+            for generate in (
+                generate_points_uniform_spacing,
+                generate_points_fibonacci_lattice,
+            ):
+                with self.subTest(distance=distance), self.assertRaises(ValueError):
+                    generate(distance)
 
     def test_generated_point_ids_are_geometry_hashes(self):
         """
@@ -325,6 +422,53 @@ class TestGeneratePointsRandom(unittest.TestCase):
             points = generate_points_random(1000, mask=mask, weights=weights, seed=0)
             self.assertTrue(points.intersects(mask).all())
             self.assertProportion((points.geometry.x > 180).mean(), 0.5, 1000)
+
+    def test_mask_of_distant_islands(self):
+        """
+        Test that points in small polygons far apart are found without
+        searching the area between them, in proportion to their areas.
+        """
+        islands = [box(-150, 0, -149.9, 0.1), box(150, 60, 150.1, 60.3)]
+        points = generate_points_random(2000, mask=MultiPolygon(islands), seed=0)
+        self.assertTrue(points.intersects(MultiPolygon(islands)).all())
+        areas = [
+            np.sin(np.radians(north)) - np.sin(np.radians(south))
+            for south, north in ((0, 0.1), (60, 60.3))
+        ]
+        self.assertProportion(
+            (points.geometry.x > 0).mean(), areas[1] / sum(areas), 2000
+        )
+
+    def test_mask_of_polygons_with_overlapping_bounds(self):
+        """
+        Test that points are uniform by area in polygons whose bounding boxes
+        overlap.
+        """
+        corner = Polygon([(0, 0), (20, 0), (20, 2), (2, 2), (2, 20), (0, 20)])
+        mask = MultiPolygon([corner, box(5, 5, 20, 20)])
+        points = generate_points_random(10000, mask=mask, seed=0)
+        sines = np.sin(np.radians([0, 2, 5, 20]))
+        square = 15 * (sines[3] - sines[2])
+        total = square + 20 * (sines[1] - sines[0]) + 2 * (sines[3] - sines[1])
+        self.assertProportion(
+            points.within(box(5, 5, 20, 20)).mean(), square / total, 10000
+        )
+
+    def test_weights_across_antimeridian_with_mask(self):
+        """
+        Test that a cell across the antimeridian is sampled on both sides of
+        it within a mask, as within the Earth.
+        """
+        for mask in (None, box(-180, -90, 180, 90)):
+            points = generate_points_random(
+                20000,
+                mask=mask,
+                weights=np.ones((18, 36)),
+                weights_bounds=(5, -90, 365, 90),
+                seed=0,
+            )
+            for side in (points.geometry.x < -175, points.geometry.x > 175):
+                self.assertProportion(side.mean(), 5 / 360, 20000)
 
     def test_weights_single_cell(self):
         """

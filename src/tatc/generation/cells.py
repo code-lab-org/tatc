@@ -6,28 +6,31 @@ Methods to generate geospatial cells to aggregate data.
 
 from __future__ import annotations
 
+from typing import Literal
+
 import geopandas as gpd
 import numpy as np
 import numpy.typing as npt
 import shapely
-from shapely.geometry import MultiPolygon, Polygon
 
 from ..constants import EARTH_MEAN_RADIUS
-from ..utils._polygons import (
-    convert_collection_to_polygon,
-    is_within_planar_domain,
-    split_polygon,
+from ..utils._polygons import split_polygon
+from ._grid import (
+    GLOBAL_BOUNDS,
+    Mask,
+    build_cells,
+    find_columns,
+    get_angular_spacing,
+    get_uniform_edges,
+    resolve_mask,
 )
-from ..utils.geometry import get_planar_bounds
-from .._core.geometry import hash_geometries
-from ._grid import clip_to_mask, generate_indices_uniform_spacing
 
 
 def generate_cells_uniform_spacing(
     distance: float,
     elevation: float = 0,
-    mask: Polygon | MultiPolygon | None = None,
-    strips: str | None = None,
+    mask: Mask | None = None,
+    strips: Literal["lat", "lon"] | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Generates geodetic polygons over a regular equally spaced grid.
@@ -37,10 +40,13 @@ def generate_cells_uniform_spacing(
     doi: 10.1016/j.jcp.2007.07.022
 
     Args:
-        distance (float):  The typical surface distance (meters) between points.
+        distance (float): The typical surface distance (meters) between cells.
         elevation (float): The elevation (meters) above the WGS 84 ellipsoid.
-        mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | None):  An optional mask to constrain cells
-            using WGS84 (EPSG:4326) geodetic coordinates in a Polygon or MultiPolygon.
+        mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon |
+            geopandas.GeoSeries | geopandas.GeoDataFrame | None): An optional
+            mask to constrain cells, in WGS84 (EPSG:4326) geodetic
+            coordinates (or those of the series or data frame). See
+            `generate_cells_uniform_angular_spacing`.
         strips (str | None): Option to generate strip-cells along latitude (`"lat"`),
             longitude (`"lon"`), or none (`None`).
 
@@ -48,13 +54,13 @@ def generate_cells_uniform_spacing(
         geopandas.GeoDataFrame: the data frame of generated cells, each
             identified by the hash of its geometry (`cell_id`, see
             `tatc.utils.geometry.hash_geometry`)
+
+    Raises:
+        ValueError: if `distance` is not positive or spans more than the Earth
+            from pole to pole, `strips` is unknown, or the mask is not valid.
     """
-    # compute the angular disance of each sample (assuming sphere)
-    theta_longitude = np.degrees(distance / EARTH_MEAN_RADIUS)
-    theta_latitude = np.degrees(distance / EARTH_MEAN_RADIUS)
-    return generate_cells_uniform_angular_spacing(
-        theta_longitude, theta_latitude, elevation, mask, strips
-    )
+    theta = get_angular_spacing(distance)
+    return generate_cells_uniform_angular_spacing(theta, theta, elevation, mask, strips)
 
 
 def _get_equal_area_bands(
@@ -144,14 +150,25 @@ def index_cells_equal_area(
     band = np.clip(
         np.searchsorted(edges, latitude, side="right") - 1, 0, len(counts) - 1
     )
-    column = np.floor(np.mod(longitude + 180, 360) / 360 * counts[band]).astype(int)
-    return offsets[band] + np.minimum(column, counts[band] - 1)
+    # wrap longitudes to those of the cells, from -180 up to 180 degrees
+    longitude = np.where(
+        (longitude >= -180) & (longitude < 180),
+        longitude,
+        np.mod(longitude + 180, 360) - 180,
+    )
+    count = counts[band]
+    width = 360 / count
+    column = np.floor((longitude + 180) / width).astype(int)
+    # correct rounding beside the edges (as computed for the cells)
+    column += (column + 1) * width - 180 <= longitude
+    column -= column * width - 180 > longitude
+    return offsets[band] + np.clip(column, 0, count - 1)
 
 
 def generate_cells_equal_area(
     distance: float,
     elevation: float = 0,
-    mask: Polygon | MultiPolygon | None = None,
+    mask: Mask | None = None,
     standard_parallel: float | None = None,
 ) -> gpd.GeoDataFrame:
     """
@@ -190,16 +207,17 @@ def generate_cells_equal_area(
         distance (float): The typical length (meters) of the sides of cells,
             so that their area is about its square.
         elevation (float): The elevation (meters) above the WGS 84 ellipsoid.
-        mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | None):
-            An optional mask to constrain cells using WGS84 (EPSG:4326)
-            geodetic coordinates in a Polygon or MultiPolygon: cells are
+        mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon |
+            geopandas.GeoSeries | geopandas.GeoDataFrame | None): An optional
+            mask to constrain cells, in WGS84 (EPSG:4326) geodetic
+            coordinates (or those of the series or data frame). Cells are
             clipped to it, and those outside it are left out. A clipped
             cell keeps only its part within the mask, so it is smaller than
             the others, and a share of cells is then a share of area only
             if the cells are weighted by their areas. A mask across the
-            antimeridian (with longitudes beyond 180 degrees, or a jump
-            from 180 to -180 degrees) is split at it, so that its parts on
-            either side are clipped from the same cells.
+            antimeridian has longitudes beyond 180 degrees (such as from 170
+            to 190 degrees), and is split at it, so that its parts on either
+            side are clipped from the same cells.
         standard_parallel (float | None): The latitude (degrees) at which the
             cells of a cylindrical equal-area grid are `distance` wide, at
             most 85 degrees north or south, or None for bands of latitude.
@@ -215,15 +233,19 @@ def generate_cells_equal_area(
             beyond 85 degrees north or south, or the mask is not valid.
     """
     edges, counts = _get_equal_area_bands(distance, standard_parallel)
-    if (
-        isinstance(mask, (Polygon, MultiPolygon))
-        and mask.is_valid
-        and not is_within_planar_domain(mask)
+    mask = resolve_mask(mask)
+    if mask is not None and (
+        max(abs(mask.bounds[0]), abs(mask.bounds[2])) > 180
+        or max(abs(mask.bounds[1]), abs(mask.bounds[3])) > 90
     ):
         # split a mask across the antimeridian at it, so that its bounds are those
-        # of the longitudes of cells
-        mask = split_polygon(mask)
-    min_longitude, min_latitude, max_longitude, max_latitude = get_planar_bounds(mask)
+        # of the longitudes of cells (after dividing its long edges, which would
+        # be taken to cross the antimeridian)
+        mask = split_polygon(shapely.segmentize(mask, 90))
+        shapely.prepare(mask)
+    min_longitude, min_latitude, max_longitude, max_latitude = (
+        GLOBAL_BOUNDS if mask is None else mask.bounds
+    )
     west, south, east, north = [], [], [], []
     for band, count in enumerate(counts):
         if edges[band + 1] <= min_latitude or edges[band] >= max_latitude:
@@ -238,40 +260,21 @@ def generate_cells_equal_area(
         np.concatenate(bounds) if bounds else np.empty(0)
         for bounds in (west, south, east, north)
     )
-    # trace each cell clockwise from its south-east corner
-    longitudes = np.column_stack((east, east, west, west, east))
-    latitudes = np.column_stack((south, north, north, south, south))
-    elevations = np.full_like(longitudes, elevation)
-    gdf = gpd.GeoDataFrame(
-        geometry=shapely.polygons(
-            np.stack((longitudes, latitudes, elevations), axis=-1)
-        ),
-        crs="EPSG:4326",
-    )
-    # clip the cells to the supplied mask (keeping their areas within it)
-    if mask is not None:
-        gdf = clip_to_mask(gdf, mask)
-        # keep only the polygons of cells clipped to collections (with the lines
-        # or points where the cell touches the mask's edge)
-        collections = gdf.geometry.geom_type == "GeometryCollection"
-        gdf.loc[collections, "geometry"] = gdf.geometry[collections].apply(
-            convert_collection_to_polygon
-        )
-        gdf = gdf[shapely.area(gdf.geometry.values) > 0].reset_index(drop=True)
-    # identify each cell by the hash of its geometry
-    gdf.insert(0, "cell_id", hash_geometries(gdf.geometry))
-    return gdf
+    return build_cells(west, south, east, north, elevation, mask)
 
 
 def generate_cells_uniform_angular_spacing(
     theta_longitude: float,
     theta_latitude: float,
     elevation: float = 0,
-    mask: Polygon | MultiPolygon | None = None,
-    strips: str | None = None,
+    mask: Mask | None = None,
+    strips: Literal["lat", "lon"] | None = None,
 ) -> gpd.GeoDataFrame:
     """
-    Generates geodetic polygons over a regular equally spaced grid.
+    Generates geodetic polygons over a regular equally spaced grid, which
+    covers the Earth: if a spacing does not divide it evenly, the last column
+    (ending at 180 degrees longitude) or row (at 90 degrees latitude) is up to
+    half a spacing narrower or wider than the others.
 
     See: Putman and Lin (2007). "Finite-volume transport on various
     cubed-sphere grids", Journal of Computational Physics, 227(1).
@@ -283,8 +286,14 @@ def generate_cells_uniform_angular_spacing(
         theta_latitude (float): The angular difference in latitude (degrees)
             between cell centroids.
         elevation (float): The elevation (meters) above the WGS 84 ellipsoid.
-        mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | None):  An optional mask to constrain cells
-            using WGS84 (EPSG:4326) geodetic coordinates in a Polygon or MultiPolygon.
+        mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon |
+            geopandas.GeoSeries | geopandas.GeoDataFrame | None): An optional
+            mask to constrain cells, in WGS84 (EPSG:4326) geodetic
+            coordinates (or those of the series or data frame). The cells
+            cover the mask: each that overlaps it is clipped to the convex
+            hull of its part in the mask. A mask across the antimeridian has
+            longitudes beyond 180 degrees (such as from 170 to 190 degrees),
+            as do its cells.
         strips (str | None): Option to generate strip-cells along latitude (`"lat"`),
             longitude (`"lon"`), or none (`None`).
 
@@ -292,55 +301,36 @@ def generate_cells_uniform_angular_spacing(
         geopandas.GeoDataFrame: the data frame of generated cells, each
             identified by the hash of its geometry (`cell_id`, see
             `tatc.utils.geometry.hash_geometry`)
-    """
 
-    # generate indices of grid cells over the filtered region
-    indices = generate_indices_uniform_spacing(
-        theta_longitude,
-        theta_latitude,
+    Raises:
+        ValueError: if a spacing is not positive or spans more than the
+            Earth, `strips` is unknown, or the mask is not valid.
+    """
+    if strips not in (None, "lat", "lon"):
+        raise ValueError(f'Strips must be "lat", "lon", or None, got {strips!r}.')
+    mask = resolve_mask(mask)
+    bounds = GLOBAL_BOUNDS if mask is None else mask.bounds
+    longitudes, latitudes = get_uniform_edges(theta_longitude, theta_latitude)
+    if strips == "lat":
+        # one column that spans the mask
+        west, east = np.array([bounds[0]]), np.array([bounds[2]])
+    else:
+        column, turn = find_columns(longitudes[:-1], longitudes[1:], bounds)
+        west, east = longitudes[column] + turn, longitudes[column + 1] + turn
+    if strips == "lon":
+        # one row that spans the mask
+        south, north = np.array([bounds[1]]), np.array([bounds[3]])
+    else:
+        overlap = (latitudes[1:] > bounds[1]) & (latitudes[:-1] < bounds[3])
+        south, north = latitudes[:-1][overlap], latitudes[1:][overlap]
+    # combine the columns and rows, in order of latitude and then longitude
+    columns, rows = len(west), len(south)
+    return build_cells(
+        np.tile(west, rows),
+        np.repeat(south, columns),
+        np.tile(east, rows),
+        np.repeat(north, columns),
+        elevation,
         mask,
-        strips,
+        convex=True,
     )
-    i = indices[:, 0]
-    j = indices[:, 1]
-    # get the bounds of the mask
-    min_longitude, min_latitude, max_longitude, max_latitude = get_planar_bounds(mask)
-    # compute the bounds of each cell, spanning the mask for strips
-    west = (
-        np.full(len(i), min_longitude)
-        if strips == "lat"
-        else -180 + i * theta_longitude
-    )
-    east = (
-        np.full(len(i), max_longitude)
-        if strips == "lat"
-        else -180 + (i + 1) * theta_longitude
-    )
-    south = (
-        np.full(len(j), min_latitude) if strips == "lon" else -90 + j * theta_latitude
-    )
-    north = (
-        np.full(len(j), max_latitude)
-        if strips == "lon"
-        else -90 + (j + 1) * theta_latitude
-    )
-    # trace each cell clockwise from its south-east corner
-    longitudes = np.column_stack((east, east, west, west, east))
-    latitudes = np.column_stack((south, north, north, south, south))
-    elevations = np.full_like(longitudes, elevation)
-    # create a geodataframe in the WGS84 reference frame
-    gdf = gpd.GeoDataFrame(
-        geometry=shapely.polygons(
-            np.stack((longitudes, latitudes, elevations), axis=-1)
-        ),
-        crs="EPSG:4326",
-    )
-    # clip the geodataframe to the supplied mask, if required
-    if mask is not None:
-        gdf = clip_to_mask(gdf, mask)
-        # convert each cell to a convex hull to simplify presentation
-        gdf.geometry = gdf.geometry.convex_hull
-    # identify each cell by the hash of its geometry
-    gdf.insert(0, "cell_id", hash_geometries(gdf.geometry))
-    # return the final geodataframe
-    return gdf
