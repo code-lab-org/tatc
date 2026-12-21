@@ -19,7 +19,13 @@ import pandas as pd
 import shapely
 
 from .. import constants
-from ..utils._grids import FieldGrid, median_step, unit_vectors, wrap_longitudes
+from ..utils._grids import (
+    FieldGrid,
+    continuous_longitudes,
+    median_step,
+    unit_vectors,
+    wrap_longitudes,
+)
 from .._core.results import get_observation_times
 from .._core.time import get_local_solar_hours
 
@@ -87,11 +93,12 @@ def _outside_field(
     Finds the places outside the extent of a field (see `_coordinate_extent`),
     as of a regional nature run, in latitude and, unless the field's
     longitudes go around the globe, in longitude (in the field's convention,
-    see `_field_longitudes`).
+    see `_field_longitudes`, of the arc they span, see
+    `tatc.utils._grids.continuous_longitudes`).
     """
     low, high = _coordinate_extent(field[lat_dim].to_numpy())
     outside = (latitude < low) | (latitude > high)
-    low, high = _coordinate_extent(field[lon_dim].to_numpy())
+    low, high = _coordinate_extent(continuous_longitudes(field[lon_dim].to_numpy()))
     if high - low < 360 - 1e-9:
         outside |= (longitude < low) | (longitude > high)
     return outside
@@ -123,7 +130,9 @@ def _regular_indexers(
     Gets the indexers of places on a regular grid, along a dimension, by which
     to select a field (`sel` by the nearest values, or `interp` by linear
     interpolation), and the field to index: of the longitudes in the field's
-    convention (see `_field_longitudes`), and, of a grid whose longitudes go
+    convention (see `_field_longitudes`; of a regional grid across the ends
+    of its convention, the field with its longitudes on one arc, see
+    `tatc.utils._grids.continuous_longitudes`), and, of a grid whose longitudes go
     around the globe (see `_around_globe`), across the gap between its last
     and first longitudes (as `tatc.utils._grids.FieldGrid.nearest` finds the
     nearest cells): the longitudes in the gap shifted by 360 degrees toward
@@ -134,6 +143,13 @@ def _regular_indexers(
     import xarray as xr
 
     longitude = _field_longitudes(field, lon_dim, longitude)
+    values = field[lon_dim].to_numpy().astype(float)
+    continuous = continuous_longitudes(values)
+    if not np.array_equal(continuous, values, equal_nan=True):
+        # (in order, with a meridian at both ends of the convention, as -180
+        # and 180 degrees, once)
+        unique, first = np.unique(continuous, return_index=True)
+        field = field.isel({lon_dim: first}).assign_coords({lon_dim: unique})
     around = _around_globe(field, lon_dim)
     if around is not None:
         values = field[lon_dim].to_numpy().astype(float)

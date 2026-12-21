@@ -414,9 +414,13 @@ def compute_radar_footprint_profile(
     footprint = _profile_polygon(
         longitude, latitude, azimuths, list(outer_ground_ranges)
     )
-    if np.ndim(inner_ground_range) == 0 and not isinstance(
-        inner_ground_range, Iterable
+    if isinstance(inner_ground_range, Iterable) and not isinstance(
+        inner_ground_range, np.ndarray
     ):
+        # (materializes an iterator, whose own dimensions are none)
+        inner_ground_range = list(inner_ground_range)
+    if np.ndim(inner_ground_range) == 0:
+        inner_ground_range = float(inner_ground_range)
         if inner_ground_range > 0:
             inner = _profile_polygon(
                 longitude, latitude, _get_circle_azimuths(), inner_ground_range

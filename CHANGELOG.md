@@ -5,14 +5,14 @@
 Changed:
  - Times that are sparse over many days (such as daily for a year) compute and cache the Earth's orientation only at the steps they use rather than for whole days: an orbit track at daily times for three years takes about 60 ms rather than 2.7 s when first computed, with a peak of about 30 MB of memory rather than 2.3 GB. Memory is also bounded for dense times over many days.
  - Lists of datetimes convert to Skyfield times about four times faster, and the frames of views (as of pointed instruments and attitudes) are computed about twice as fast.
- - `compute_ellipsoid_intersection` and `compute_tangent_point` (`tatc.utils`) also take one ray or line of shape (3,), or a common origin or direction of many.
+ - `compute_ellipsoid_intersection` and `compute_tangent_point` (`tatc.utils`) also take one ray or line of shape (3,), or a common origin or direction of many, and `compute_ellipsoid_intersection` an elevation of each ray.
  - The times of an orbit track or geographic position (`get_orbit_track` and `get_geographic_position` of a `GeneralPerturbationsOrbit`) may be an empty list, an iterator, or numpy `datetime64` values (as UTC).
  - `compute_dop` takes numpy `datetime64` times (as UTC), and with a `dop_method` indexes its results by times in UTC, whatever the time zone of the times given.
  - The hashes of geometries (`utils.hash_geometry`) are the same for negative zero coordinates as for positive ones.
  - Radar footprints (`utils.compute_radar_footprint`) are bounded by the points at exact ground ranges on the ellipsoid, at 64 azimuths, as those of terrain masks are, rather than by a buffer in a projection: their areas change by about 1% at most below 85 degrees latitude.
  - `utils.compute_limb` is computed for many times at once (about 35 times faster for 1,000 times), its `number_points` are distinct vertices, and it raises a `ValueError` from below the elevation.
  - Views projected to many distinct elevations (such as by `utils.compute_footprint` and the sizes of ground samples) are computed at once rather than for each elevation (up to about 180 times faster for 1,000 elevations).
- - The functions of `tatc.utils.observation` for nadir and central angles, slant ranges, and coverage areas and altitudes take arrays.
+ - The functions of `tatc.utils.observation` for nadir and central angles, slant ranges, and coverage areas and altitudes take arrays, as does `compute_local_incidence_angle`. Given pandas series, they return numpy arrays.
  - `utils.normalize_geometry` converts geometries of other coordinate reference systems to longitudes and latitudes (EPSG:4326).
  - `spiceypy` is no longer a dependency; only the tests use it (it is in the `dev` extra).
  - Masks of the generators of points and cells (`tatc.generation`) may be a GeoSeries or GeoDataFrame of polygons, in any coordinate reference system, and any other type raises a `TypeError`.
@@ -31,9 +31,10 @@ Fixed:
  - `utils.compute_ground_surface_velocity` accounts for the elevation in the velocity of the Earth's rotation.
  - `utils.to_datetime64_ns` rejects naive datetimes, which it took as local time.
  - `utils.normalize_geometry` no longer changes the GeoDataFrame it is given, and takes empty ones and those whose geometry column has another name.
- - Radar footprints near the poles, which were distorted (their areas by a third at 89.5 degrees latitude), and at the poles. A radar station's inner ground range may be a numpy integer.
+ - Radar footprints near the poles, which were distorted (their areas by a third at 89.5 degrees latitude), and at the poles. A radar station's inner ground range may be a numpy integer (or, of `utils.compute_radar_footprint_profile`, a zero-dimensional array).
  - The footprint of a view that reaches above the horizon all around (an annulus) is split across the antimeridian, rather than being an invalid polygon.
  - Fields sampled at footprints or features on a regular grid: places at the antimeridian are inside a regional grid that ends there, every cell near a pole is considered, cells of rows at the poles have their areas (rather than almost none), and unknown (`NaN`) places are outside the grid.
+ - `sample_field` (and the other samplers of fields) samples a regional grid whose longitudes jump across the antimeridian (such as from 180 to -179 degrees) over the arc of its longitudes. Places far beyond the grid had the values of its cells, and the cells beside the jump were weighted as almost half the Earth wide.
  - `generate_cells_equal_area` with a mask that has an edge longer than 180 degrees of longitude (such as `box(-100, -10, 100, 10)`) gave the cells outside the mask rather than those in it. The edges of masks are straight in longitude and latitude, as for the other generators, so a mask across the antimeridian must have longitudes beyond 180 degrees (or be split at it) rather than jump from 170 to -170 degrees.
  - The points of Fibonacci lattices (`generate_points_fibonacci_lattice`) are symmetric about the equator, half a step from each pole in the sine of latitude, as in Gonzalez (2010). They were one step from the south pole and two from the north pole. Every point of a lattice moves (and so has another `point_id`), by less the more points there are.
  - Uniform cells cover the Earth whatever their spacing: the last column ends at 180 degrees longitude and the last row at 90 degrees latitude. At 3,000 km, cells left out 9 degrees of longitude and extended to 99 degrees latitude.

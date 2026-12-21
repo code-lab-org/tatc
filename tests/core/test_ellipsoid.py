@@ -547,6 +547,17 @@ class TestLocalAxes(unittest.TestCase):
             )
             np.testing.assert_allclose(points[:, i], point, atol=1e-6)
             self.assertEqual(hits[i], hit)
+        # one ray (or common origin and direction) at each elevation
+        for count in (2, 3):
+            points, hits = compute_ellipsoid_intersection(
+                position[:, 0], -position[:, 0], elevations[:count]
+            )
+            self.assertEqual(points.shape, (3, count))
+            for i in range(count):
+                point, _ = compute_ellipsoid_intersection(
+                    position[:, 0], -position[:, 0], elevations[i]
+                )
+                np.testing.assert_allclose(points[:, i], point, atol=1e-6)
 
     def test_local_axes(self):
         """
@@ -561,3 +572,18 @@ class TestLocalAxes(unittest.TestCase):
             moved = geodetic_to_rectangular(longitude + step[0], latitude + step[1], 0)
             direction = (moved - origin) / np.linalg.norm(moved - origin, axis=0)
             np.testing.assert_allclose(direction, axis, atol=1e-6)
+
+    def test_local_axes_broadcast(self):
+        """
+        Test that an array of longitudes and a latitude broadcast to the axes
+        of each place.
+        """
+        longitude = np.array([0.0, 10.0, 20.0])
+        for axis, expected in zip(
+            get_local_axes(longitude, 45.0),
+            get_local_axes(longitude, np.full(3, 45.0)),
+        ):
+            np.testing.assert_array_equal(axis, expected)
+        np.testing.assert_array_equal(
+            get_surface_normal(longitude, 45.0), get_local_axes(longitude, 45.0)[2]
+        )

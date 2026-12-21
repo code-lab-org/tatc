@@ -203,6 +203,53 @@ class TestGrids(unittest.TestCase):
             sampled = sample_field(observations, self.field, method=method)
             self.assertTrue(sampled.temperature.isna().all(), method)
 
+    def test_regional_longitudes_across_antimeridian(self):
+        """
+        A regional grid whose longitudes jump across the antimeridian is
+        sampled as the same grid on one arc of longitudes, also with a
+        meridian at both ends of the convention (-180 and 180 degrees).
+        """
+        lat = np.arange(30.0, 41.0, 0.5)
+        places = [(-175.3, 35.2), (175.2, 35.0), (179.6, 34.0), (0.0, 35.0)]
+        observations = _observations(places, [3] * 4).assign(
+            sample_along=50e3, sample_cross=50e3, sample_azimuth=0.0
+        )
+        for lon in (
+            np.concatenate(
+                [np.arange(170, 180.5, 0.5), np.arange(-179.5, -169.5, 0.5)]
+            ),
+            np.concatenate([np.arange(170, 180.5, 0.5), np.arange(-180, -169.5, 0.5)]),
+        ):
+            arc = np.where(lon < 0, lon + 360, lon)
+            crossing = xr.DataArray(
+                (10 * lat[:, None] + 0.1 * arc[None, :])[None],
+                dims=("time", "lat", "lon"),
+                coords={
+                    "time": [np.datetime64("2026-01-01T03:00")],
+                    "lat": lat,
+                    "lon": lon,
+                },
+                name="temperature",
+            )
+            unique, first = np.unique(arc, return_index=True)
+            on_arc = crossing.isel(lon=first).assign_coords(lon=unique)
+            for method in ("nearest", "linear", "footprint"):
+                with self.subTest(columns=len(lon), method=method):
+                    sampled = sample_field(observations, crossing, method=method)
+                    expected = sample_field(observations, on_arc, method=method)
+                    np.testing.assert_allclose(
+                        sampled.temperature, expected.temperature
+                    )
+                    self.assertTrue(np.isnan(sampled.temperature.iloc[-1]))
+            np.testing.assert_allclose(
+                sample_field(observations, crossing, method="linear").temperature[:3],
+                [
+                    10 * 35.2 + 0.1 * 184.7,
+                    10 * 35.0 + 0.1 * 175.2,
+                    10 * 34.0 + 0.1 * 179.6,
+                ],
+            )
+
     def test_radians(self):
         """Coordinates in radians (as of an MPAS mesh) are converted."""
         field = _unstructured(self.field)
