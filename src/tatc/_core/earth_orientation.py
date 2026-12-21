@@ -26,8 +26,16 @@ _EARTH_ORIENTATION_TABLES: dict[tuple[int, float], npt.NDArray] = {}
 The Earth orientation quantities at each step (node) of a TT day (with both
 ends): the IAU 2000A nutation angles (radians), the equation of the equinoxes
 (hours), and the nine elements of the precession-nutation matrix (shape
-(12, steps + 1), `NaN` for nodes not yet computed), by the number of steps per
-day and the day (a whole TT Julian date).
+(12, steps + 1)), by the number of steps per day and the day (a whole TT
+Julian date).
+"""
+
+_EARTH_ORIENTATION_NODES: dict[int, tuple[npt.NDArray, npt.NDArray]] = {}
+"""
+The Earth orientation quantities (see `_EARTH_ORIENTATION_TABLES`) of the
+nodes used by times sparse over many days, whose tables are not computed, by
+the number of steps per day: the numbers of the nodes (sorted; node `n` is at
+TT Julian date `n / steps`) and their quantities (shape (12, number of nodes)).
 """
 
 _MAX_SPARSE_DAYS = 8
@@ -35,10 +43,10 @@ _MAX_SPARSE_DAYS = 8
 
 _MAX_NODES_PER_TIME = 5
 """
-The most nodes to compute for each time that uses a missing node, for the tables
-of more than `_MAX_SPARSE_DAYS` days to be completed: for sparser times (fewer
-than about 20 a day, for steps of 15 minutes), only the nodes they use are
-computed. Times whose nodes are all computed are not counted.
+The most nodes to compute for each time that uses a node not yet computed, for
+the tables of more than `_MAX_SPARSE_DAYS` days to be computed: for sparser
+times (fewer than about 20 a day, for steps of 15 minutes), only the nodes they
+use are computed (see `_EARTH_ORIENTATION_NODES`).
 """
 
 _NODES_PER_CHUNK = 1024
@@ -110,14 +118,7 @@ def _set_interpolated_earth_orientation(t: Time, steps: int) -> None:
     day = np.floor(whole + fraction)
     # position within the day, in steps
     position = ((whole - day) + fraction) * steps
-    index = np.clip(np.floor(position).astype(int), 0, steps - 1)
-    weight = position - index
-    days, row = np.unique(day, return_inverse=True)
-    # the nodes before and after each time, of the nodes of the days
-    before = row * (steps + 1) + index
-    after = before + 1
-    table = _get_nodes(days, steps, before, after)
-    values = table[:, before] * (1 - weight) + table[:, after] * weight
+    values = _interpolate_nodes(day, position, steps)
     shape = np.shape(t.tt)
     t._nutation_angles_radians = tuple(  # pylint: disable=protected-access
         np.reshape(angle, shape)[()] for angle in values[:2]
@@ -126,87 +127,204 @@ def _set_interpolated_earth_orientation(t: Time, steps: int) -> None:
     t.M = np.reshape(values[3:], (3, 3) + shape)
 
 
-def _get_nodes(
-    days: npt.NDArray,
-    steps: int,
-    before: npt.NDArray,
-    after: npt.NDArray,
+def _interpolate_nodes(
+    day: npt.NDArray, position: npt.NDArray, steps: int
 ) -> npt.NDArray:
     """
-    Gets the Earth orientation quantities of the nodes of days from the cached
-    tables, computing (and caching) those of the times that are missing: the
-    whole tables of their days or, for times sparse over many days, whose
-    tables would cost far more than the nodes used, only those nodes.
+    Interpolates the Earth orientation quantities (see
+    `_EARTH_ORIENTATION_TABLES`) of times between the nodes of their days.
+
+    Args:
+        day (numpy.typing.NDArray): The day of each time (a whole TT Julian
+            date).
+        position (numpy.typing.NDArray): The position of each time within its
+            day, in steps.
+        steps (int): The number of steps per day.
+
+    Returns:
+        numpy.typing.NDArray: the quantities of each time (shape (12, N))
+    """
+    index = np.clip(np.floor(position).astype(int), 0, steps - 1)
+    weight = position - index
+    days, row = np.unique(day, return_inverse=True)
+    tables, (keys, values) = _get_nodes(days, row, index, steps)
+    size = steps + 1
+    is_tabled = np.array([table is not None for table in tables])
+    if np.all(is_tabled):
+        table = np.concatenate(tables, axis=1)
+        before = row * size + index
+        return table[:, before] * (1 - weight) + table[:, before + 1] * weight
+    lower = np.empty((12, len(day)))
+    upper = np.empty((12, len(day)))
+    on_table = is_tabled[row]
+    if np.any(on_table):
+        table = np.concatenate([tables[k] for k in np.flatnonzero(is_tabled)], axis=1)
+        # (the position of each day among those with tables)
+        before = (np.cumsum(is_tabled) - 1)[row[on_table]] * size + index[on_table]
+        lower[:, on_table] = table[:, before]
+        upper[:, on_table] = table[:, before + 1]
+    off_table = ~on_table
+    before = _number_nodes(days[row[off_table]], index[off_table], steps)
+    lower[:, off_table] = values[:, np.searchsorted(keys, before)]
+    upper[:, off_table] = values[:, np.searchsorted(keys, before + 1)]
+    return lower * (1 - weight) + upper * weight
+
+
+def _get_nodes(
+    days: npt.NDArray, row: npt.NDArray, index: npt.NDArray, steps: int
+) -> tuple[list[npt.NDArray | None], tuple[npt.NDArray, npt.NDArray]]:
+    """
+    Gets the tables of days and the nodes used by times on days without them
+    from the caches, computing (and caching) those missing: the whole tables of
+    their days or, for times sparse over many days, whose tables would cost far
+    more than the nodes used, only those nodes.
 
     Args:
         days (numpy.typing.NDArray): The days (whole TT Julian dates).
+        row (numpy.typing.NDArray): The day of each time, of the days.
+        index (numpy.typing.NDArray): The node before each time, of the nodes
+            of its day.
         steps (int): The number of steps per day.
-        before (numpy.typing.NDArray): The node before each time, of the nodes
-            of the days (`steps + 1` for each).
-        after (numpy.typing.NDArray): The node after each time.
 
     Returns:
-        numpy.typing.NDArray: the quantities of each node of the days (shape
-            (12, len(days) * (steps + 1)), `NaN` for nodes neither used nor
-            computed)
+        tuple[list[numpy.typing.NDArray | None], tuple[numpy.typing.NDArray,
+            numpy.typing.NDArray]]: the table of each day (None if not
+            computed), and the numbers and quantities of nodes (see
+            `_EARTH_ORIENTATION_NODES`), with those used by the times on days
+            without tables
     """
-    size = steps + 1
-    empty = np.full((12, size), np.nan)
-    table = np.concatenate(
-        [_EARTH_ORIENTATION_TABLES.get((steps, d), empty) for d in days], axis=1
+    tables = [_EARTH_ORIENTATION_TABLES.get((steps, d)) for d in days]
+    keys, values = _EARTH_ORIENTATION_NODES.get(
+        steps, (np.empty(0, dtype=np.int64), np.empty((12, 0)))
     )
-    is_missing = np.isnan(table[0])
-    if not np.any(is_missing):
-        return table
-    used = np.zeros(table.shape[1], dtype=bool)
-    used[before] = used[after] = True
-    nodes = np.flatnonzero(used & is_missing)
-    if len(nodes) == 0:
-        return table
-    rows = np.unique(nodes // size)
-    # the missing nodes of the days of the missing nodes used, and the times
-    # that use missing nodes (not those whose nodes are all computed)
-    is_incomplete = np.zeros(len(days), dtype=bool)
-    is_incomplete[rows] = True
-    completing = np.flatnonzero(np.repeat(is_incomplete, size) & is_missing)
-    times = np.count_nonzero(is_missing[before] | is_missing[after])
-    if len(rows) <= _MAX_SPARSE_DAYS or len(completing) <= _MAX_NODES_PER_TIME * times:
-        nodes = completing
-    table[:, nodes] = _compute_nodes(days[nodes // size], (nodes % size) / steps)
-    for k in rows:
-        # (a copy, which does not keep the nodes of the other days in memory)
-        _EARTH_ORIENTATION_TABLES[(steps, days[k])] = table[
-            :, k * size : (k + 1) * size
-        ].copy()
-    return table
+    untabled = np.flatnonzero([table is None for table in tables])
+    if len(untabled) == 0:
+        return tables, (keys, values)
+    if len(keys) > 0 or len(untabled) > _MAX_SPARSE_DAYS:
+        on_untabled = np.isin(row, untabled)
+        before = _number_nodes(days[row[on_untabled]], index[on_untabled], steps)
+        is_missing = ~(_contains(keys, before) & _contains(keys, before + 1))
+        times = np.count_nonzero(is_missing)
+        if times == 0:
+            return tables, (keys, values)
+        # the nodes of the tables to compute, less those computed
+        stored = np.count_nonzero(np.isin(keys // steps, days[untabled]))
+        if len(untabled) > _MAX_SPARSE_DAYS and (
+            len(untabled) * (steps + 1) - stored > _MAX_NODES_PER_TIME * times
+        ):
+            used = np.union1d(before[is_missing], before[is_missing] + 1)
+            new = used[~_contains(keys, used)]
+            keys, values = _merge_nodes(keys, values, new, _compute_nodes(new, steps))
+            _EARTH_ORIENTATION_NODES[steps] = (keys, values)
+            return tables, (keys, values)
+    nodes = _number_nodes(days[untabled], 0, steps)[:, np.newaxis] + np.arange(
+        steps + 1
+    )
+    new = np.unique(nodes[~_contains(keys, nodes)])
+    merged_keys, merged_values = _merge_nodes(
+        keys, values, new, _compute_nodes(new, steps)
+    )
+    for k, position in zip(untabled, np.searchsorted(merged_keys, nodes)):
+        tables[k] = _EARTH_ORIENTATION_TABLES[(steps, days[k])] = merged_values[
+            :, position
+        ]
+    # the nodes within the days, now in their tables, are no longer needed
+    is_within = np.isin(keys // steps, days[untabled]) & (keys % steps != 0)
+    if np.any(is_within):
+        keys, values = keys[~is_within], values[:, ~is_within]
+        _EARTH_ORIENTATION_NODES[steps] = (keys, values)
+    return tables, (keys, values)
 
 
-def _compute_nodes(day: npt.NDArray, fraction: npt.NDArray) -> npt.NDArray:
+def _number_nodes(
+    day: npt.NDArray, index: npt.NDArray | int, steps: int
+) -> npt.NDArray:
     """
-    Computes the Earth orientation quantities (see `_EARTH_ORIENTATION_TABLES`)
-    of the nodes of tables by Skyfield, in chunks that bound its memory.
+    Numbers nodes of days (see `_EARTH_ORIENTATION_NODES`).
 
     Args:
-        day (numpy.typing.NDArray): The day of each node (a whole TT Julian date).
-        fraction (numpy.typing.NDArray): The fraction of the day of each node.
+        day (numpy.typing.NDArray): The day of each node (a whole TT Julian
+            date).
+        index (numpy.typing.NDArray | int): The node of each day.
+        steps (int): The number of steps per day.
+
+    Returns:
+        numpy.typing.NDArray: the number of each node
+    """
+    return day.astype(np.int64) * steps + index
+
+
+def _contains(keys: npt.NDArray, nodes: npt.NDArray) -> npt.NDArray:
+    """
+    Checks whether sorted node numbers contain nodes.
+
+    Args:
+        keys (numpy.typing.NDArray): The sorted node numbers.
+        nodes (numpy.typing.NDArray): The node numbers to find.
+
+    Returns:
+        numpy.typing.NDArray: whether each node is contained
+    """
+    if len(keys) == 0:
+        return np.zeros(np.shape(nodes), dtype=bool)
+    position = np.minimum(np.searchsorted(keys, nodes), len(keys) - 1)
+    return keys[position] == nodes
+
+
+def _merge_nodes(
+    keys: npt.NDArray,
+    values: npt.NDArray,
+    new_keys: npt.NDArray,
+    new_values: npt.NDArray,
+) -> tuple[npt.NDArray, npt.NDArray]:
+    """
+    Merges new nodes into sorted nodes.
+
+    Args:
+        keys (numpy.typing.NDArray): The sorted node numbers.
+        values (numpy.typing.NDArray): Their quantities (shape (12, N)).
+        new_keys (numpy.typing.NDArray): The numbers of the new nodes, not in
+            `keys`.
+        new_values (numpy.typing.NDArray): Their quantities.
+
+    Returns:
+        tuple[numpy.typing.NDArray, numpy.typing.NDArray]: the sorted node
+            numbers and their quantities
+    """
+    merged = np.concatenate([keys, new_keys])
+    order = np.argsort(merged, kind="stable")
+    return merged[order], np.concatenate([values, new_values], axis=1)[:, order]
+
+
+def _compute_nodes(nodes: npt.NDArray, steps: int) -> npt.NDArray:
+    """
+    Computes the Earth orientation quantities (see `_EARTH_ORIENTATION_TABLES`)
+    of nodes by Skyfield, in chunks that bound its memory.
+
+    Args:
+        nodes (numpy.typing.NDArray): The node numbers (see
+            `_EARTH_ORIENTATION_NODES`).
+        steps (int): The number of steps per day.
 
     Returns:
         numpy.typing.NDArray: the quantities of each node (shape (12, N))
     """
-    chunks = []
-    for start in range(0, len(day), _NODES_PER_CHUNK):
-        chunk = slice(start, start + _NODES_PER_CHUNK)
-        nodes = constants.timescale.tt_jd(day[chunk], fraction[chunk])
-        d_psi, d_eps = iau2000a_radians(nodes)
-        nodes._nutation_angles_radians = (  # pylint: disable=protected-access
+    chunks = [np.empty((12, 0))]
+    for start in range(0, len(nodes), _NODES_PER_CHUNK):
+        chunk = nodes[start : start + _NODES_PER_CHUNK]
+        t = constants.timescale.tt_jd(
+            (chunk // steps).astype(float), (chunk % steps) / steps
+        )
+        d_psi, d_eps = iau2000a_radians(t)
+        t._nutation_angles_radians = (  # pylint: disable=protected-access
             d_psi,
             d_eps,
         )
         # the equation of the equinoxes (hours), within half a day
-        equinoxes = (nodes.gast - nodes.gmst + 12) % 24 - 12
+        equinoxes = (t.gast - t.gmst + 12) % 24 - 12
         chunks.append(
             np.concatenate(
-                [np.stack([d_psi, d_eps, equinoxes]), np.reshape(nodes.M, (9, -1))]
+                [np.stack([d_psi, d_eps, equinoxes]), np.reshape(t.M, (9, -1))]
             )
         )
     return np.concatenate(chunks, axis=1)
