@@ -76,9 +76,10 @@ Orbits and Propagation
        15 s) (:doc:`orbits/ValidateConstellationIridium`)
    * - Streets of coverage of broadband shells (`SOCConstellation`)
      - Anderson, Cardin, and Grogan (2022): shells at 97.6 deg, from altitude and minimum elevation angle (eqs. 18-28)
-     - The paper's planes and satellites reproduced in all 366 formations (`polar=False`), which cover continuously;
-       the polar pattern covers continuously at 90 deg with half the satellites, and is chosen by default at 97.6 deg
-       for the 214 formations whose footprints cover its seam (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
+     - The paper's planes and satellites reproduced in all 366 formations (`polar=False`); the traditional
+       shell covers continuously except poleward of about 86 deg, which its planes and footprints do not reach; the
+       polar pattern covers continuously at 90 deg with half the satellites, and is chosen by default at 97.6 deg for
+       the 214 formations whose footprints cover its seam (:doc:`trade_studies/ValidateStagedDeploymentMLSD`)
 
 Instruments and Pointing
 ========================
