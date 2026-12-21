@@ -77,7 +77,7 @@ Changed:
  - `collect_orbit_track` computes the swath widths of a track's samples at once rather than one by one.
  - The `during_contact` of `evaluate_architecture` (and `Architecture.evaluate`) and `tradespace.Observations` defaults to `None`, each satellite's own (`"end"` without communications, as before).
  - `Agility.max_rate` is optional, required unless `slew_times` is given.
- - Times that are sparse over many days (such as daily for a year) compute the Earth's orientation only at the steps they use rather than for whole days: an orbit track at daily times for three years takes about 60 ms rather than 2.7 s when first computed, with a peak of about 30 MB of memory rather than 2.3 GB. Memory is also bounded for dense times over many days.
+ - Times that are sparse over many days (such as daily for a year) compute and cache the Earth's orientation only at the steps they use rather than for whole days: an orbit track at daily times for three years takes about 60 ms rather than 2.7 s when first computed, with a peak of about 30 MB of memory rather than 2.3 GB. Memory is also bounded for dense times over many days.
  - Lists of datetimes convert to Skyfield times about four times faster, and the frames of views (as of pointed instruments and attitudes) are computed about twice as fast.
  - `compute_ellipsoid_intersection` and `compute_tangent_point` (`tatc.utils`) also take one ray or line of shape (3,), or a common origin or direction of many.
  - The times of an orbit track (`get_orbit_track`) may be an empty list, an iterator, or numpy `datetime64` values (as UTC).

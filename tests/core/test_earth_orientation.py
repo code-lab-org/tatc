@@ -151,13 +151,15 @@ class TestEarthOrientationInterpolation(unittest.TestCase):
 
     def test_sparse_times(self):
         """
-        Test that times sparse over many days compute only the nodes they use,
-        in chunks, and once, with the values of the whole tables of their days.
+        Test that times sparse over many days compute and keep only the nodes
+        they use, in chunks, and once, with the values of the whole tables of
+        their days.
         """
         config.get_rc().nutation_interpolation_minutes = 15
         jd = 2470000.3 + np.arange(1000)
         with (
             mock.patch.dict(earth_orientation._EARTH_ORIENTATION_TABLES, clear=True),
+            mock.patch.dict(earth_orientation._EARTH_ORIENTATION_NODES, clear=True),
             mock.patch.object(
                 earth_orientation, "iau2000a_radians", wraps=iau2000a_radians
             ) as compute,
@@ -167,9 +169,17 @@ class TestEarthOrientationInterpolation(unittest.TestCase):
             sizes = [np.size(call.args[0].tt) for call in compute.call_args_list]
             self.assertEqual(sum(sizes), 2 * len(jd))
             self.assertLessEqual(max(sizes), earth_orientation._NODES_PER_CHUNK)
+            self.assertEqual(len(earth_orientation._EARTH_ORIENTATION_TABLES), 0)
+            values = earth_orientation._EARTH_ORIENTATION_NODES[96][1]
+            self.assertEqual(np.shape(values), (12, 2 * len(jd)))
             # the same times again use the nodes computed
             earth_orientation._set_interpolated_earth_orientation(
                 timescale.tt_jd(jd), 96
+            )
+            self.assertEqual(compute.call_count, len(sizes))
+            # as does one of them alone
+            earth_orientation._set_interpolated_earth_orientation(
+                timescale.tt_jd(jd[10]), 96
             )
             self.assertEqual(compute.call_count, len(sizes))
             # dense times of one of the days complete its table
@@ -179,6 +189,10 @@ class TestEarthOrientationInterpolation(unittest.TestCase):
                 sum(np.size(call.args[0].tt) for call in compute.call_args_list),
                 2 * len(jd) + 97 - 2,
             )
+            # whose nodes are no longer kept apart
+            self.assertEqual(len(earth_orientation._EARTH_ORIENTATION_TABLES), 1)
+            values = earth_orientation._EARTH_ORIENTATION_NODES[96][1]
+            self.assertEqual(np.shape(values), (12, 2 * len(jd) - 2))
         exact = timescale.tt_jd(jd)
         np.testing.assert_allclose(sparse.gast, exact.gast, rtol=0, atol=1e-10)
         np.testing.assert_allclose(sparse.M, exact.M, rtol=0, atol=1e-10)
@@ -194,6 +208,7 @@ class TestEarthOrientationInterpolation(unittest.TestCase):
         sparse = 2470100.3 + np.arange(500)
         with (
             mock.patch.dict(earth_orientation._EARTH_ORIENTATION_TABLES, clear=True),
+            mock.patch.dict(earth_orientation._EARTH_ORIENTATION_NODES, clear=True),
             mock.patch.object(
                 earth_orientation, "iau2000a_radians", wraps=iau2000a_radians
             ) as compute,
