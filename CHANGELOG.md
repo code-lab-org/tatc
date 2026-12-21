@@ -1,5 +1,10 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Changed:
+ - Validation notebook `ValidateGeometryEOSBench` notes the EOS-Bench maintainers' fixes of the epoch, the attitude envelope, and the slew angles, and their note on the MIP's candidates; the published instance and schedules that it audits are not regenerated. It reproduces the windows' attitude angles with Orekit's target-pointing attitude, and finds the envelope that the fixed code bounds.
+
 ## 3.11.0
 
 Added thirteen validation notebooks of published studies (benefits of observing systems after NOAA's ASPEN, multi-echelon spares, global mean sampling of outgoing radiation, collision risk with orbital debris, constellation patterns for regional coverage, latency of the JPSS product chain, orbit decay of tracked spacecraft, cloud-free revisit of Sentinel-2, capture latency of nanosatellites, GNSS reflectometry of CYGNSS, latency through crosslinks, an audit of the EOS-Bench agile scheduling benchmark, and Landsat and Sentinel-2 revisit), and the capabilities they use: benefits, cost effectiveness, and efficient frontiers of portfolios; spares policies of constellations; precessing orbits, wide-field radiometers, and binned global means; collision probability in sizing; constellations on a common repeat ground track; playback configurations, turnarounds, processing times, and when satellites downlink data observed during a contact; measured solar activity histories; cloud climatologies, clear-sky simulation, and exact response statistics with chances of success, densities of onsets, and capture budgets; GNSS reflectometry receivers and specular points; crosslinks that route data in latency and architectures; and slew time tables, task orders, and tasking metrics in scheduling.
