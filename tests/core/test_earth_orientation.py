@@ -184,6 +184,33 @@ class TestEarthOrientationInterpolation(unittest.TestCase):
         np.testing.assert_allclose(sparse.M, exact.M, rtol=0, atol=1e-10)
         np.testing.assert_allclose(dense.gast[0], sparse.gast[10], rtol=0, atol=1e-13)
 
+    def test_sparse_times_with_computed_days(self):
+        """
+        Test that times sparse over many days compute only the nodes they use,
+        even with many times on days whose tables are computed.
+        """
+        config.get_rc().nutation_interpolation_minutes = 15
+        dense = 2470000.5 + np.linspace(0, 0.999, 20000)
+        sparse = 2470100.3 + np.arange(500)
+        with (
+            mock.patch.dict(earth_orientation._EARTH_ORIENTATION_TABLES, clear=True),
+            mock.patch.object(
+                earth_orientation, "iau2000a_radians", wraps=iau2000a_radians
+            ) as compute,
+        ):
+            earth_orientation._set_interpolated_earth_orientation(
+                timescale.tt_jd(dense), 96
+            )
+            compute.reset_mock()
+            t = timescale.tt_jd(np.concatenate([dense, sparse]))
+            earth_orientation._set_interpolated_earth_orientation(t, 96)
+            self.assertEqual(
+                sum(np.size(call.args[0].tt) for call in compute.call_args_list),
+                2 * len(sparse),
+            )
+        exact = timescale.tt_jd(sparse)
+        np.testing.assert_allclose(t.gast[len(dense) :], exact.gast, rtol=0, atol=1e-10)
+
 
 if __name__ == "__main__":
     unittest.main()

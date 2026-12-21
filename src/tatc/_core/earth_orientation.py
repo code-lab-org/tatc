@@ -35,9 +35,10 @@ _MAX_SPARSE_DAYS = 8
 
 _MAX_NODES_PER_TIME = 5
 """
-The most nodes to compute for each time interpolated, for the tables of more
-than `_MAX_SPARSE_DAYS` days to be computed whole: for sparser times (fewer than
-about 20 a day, for steps of 15 minutes), only the nodes they use are computed.
+The most nodes to compute for each time that uses a missing node, for the tables
+of more than `_MAX_SPARSE_DAYS` days to be completed: for sparser times (fewer
+than about 20 a day, for steps of 15 minutes), only the nodes they use are
+computed. Times whose nodes are all computed are not counted.
 """
 
 _NODES_PER_CHUNK = 1024
@@ -163,12 +164,14 @@ def _get_nodes(
     if len(nodes) == 0:
         return table
     rows = np.unique(nodes // size)
-    if len(rows) <= _MAX_SPARSE_DAYS or len(rows) * size <= _MAX_NODES_PER_TIME * len(
-        before
-    ):
-        whole = np.zeros(len(days), dtype=bool)
-        whole[rows] = True
-        nodes = np.flatnonzero(np.repeat(whole, size) & is_missing)
+    # the missing nodes of the days of the missing nodes used, and the times
+    # that use missing nodes (not those whose nodes are all computed)
+    is_incomplete = np.zeros(len(days), dtype=bool)
+    is_incomplete[rows] = True
+    completing = np.flatnonzero(np.repeat(is_incomplete, size) & is_missing)
+    times = np.count_nonzero(is_missing[before] | is_missing[after])
+    if len(rows) <= _MAX_SPARSE_DAYS or len(completing) <= _MAX_NODES_PER_TIME * times:
+        nodes = completing
     table[:, nodes] = _compute_nodes(days[nodes // size], (nodes % size) / steps)
     for k in rows:
         # (a copy, which does not keep the nodes of the other days in memory)
