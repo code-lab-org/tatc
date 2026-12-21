@@ -213,6 +213,14 @@ class TestTime(unittest.TestCase):
         self.assertEqual(index_orbit_track(track, index).message, ["d", "b"])
         mask = np.array([False, False, True, True])
         self.assertEqual(index_orbit_track(track, mask).message, [None, "d"])
+        self.assertEqual(index_orbit_track(track, 3).message, "d")
+        # one time, without error messages
+        track.message = [None] * 4
+        single = index_orbit_track(track, 2)
+        self.assertIsNone(single.message)
+        np.testing.assert_array_equal(
+            single.frame_xyz(itrs).m, track.frame_xyz(itrs).m[:, 2]
+        )
 
 
 if __name__ == "__main__":
