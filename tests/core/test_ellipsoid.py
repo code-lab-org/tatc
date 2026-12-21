@@ -4,9 +4,10 @@ Unit tests for the WGS 84 ellipsoid geometry functions in tatc.utils.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import os
 import unittest
 import warnings
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 from skyfield.api import wgs84
@@ -17,12 +18,14 @@ from tatc._core.ellipsoid import (
     compute_reflection_point,
     compute_tangent_point,
     get_surface_normal,
-    ellipsoidal_tangent_point,
+    compute_inertial_tangent_point,
     geodetic_to_rectangular,
     itrs_rotation,
     rectangular_to_geodetic,
 )
-from tatc.constants import timescale
+from tatc.constants import EARTH_EQUATORIAL_RADIUS, timescale
+from tatc.schemas import CircularOrbit
+from tatc.utils import compute_specular_point
 
 
 class TestGeodeticAltitude(unittest.TestCase):
@@ -59,6 +62,30 @@ class TestGeodeticAltitude(unittest.TestCase):
             atol=1e-6,
         )
 
+    def test_wide_range_of_altitudes(self):
+        """
+        Test conversions from deep in the Earth to beyond the Moon, at the
+        poles, and at the Earth's center (without warnings).
+        """
+        longitudes, latitudes = np.meshgrid(
+            np.linspace(-179, 179, 25), np.linspace(-90, 90, 181)
+        )
+        for elevation in (-3000e3, 0.0, 20000e3, 500000e3):
+            with self.subTest(elevation=elevation):
+                longitude, latitude, altitude = rectangular_to_geodetic(
+                    geodetic_to_rectangular(longitudes, latitudes, elevation)
+                )
+                np.testing.assert_allclose(altitude, elevation, rtol=0, atol=1e-6)
+                np.testing.assert_allclose(latitude, latitudes, rtol=0, atol=1e-11)
+                inside = np.abs(latitudes) < 90
+                np.testing.assert_allclose(
+                    longitude[inside], longitudes[inside], rtol=0, atol=1e-11
+                )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _, latitude, altitude = rectangular_to_geodetic([0.0, 0.0, 0.0])
+        self.assertEqual((latitude, altitude), (0.0, -EARTH_EQUATORIAL_RADIUS))
+
 
 class TestItrsRotation(unittest.TestCase):
     """
@@ -83,7 +110,7 @@ class TestItrsRotation(unittest.TestCase):
 
 class TestEllipsoidalTangentPoint(unittest.TestCase):
     """
-    Unit tests for `ellipsoidal_tangent_point`.
+    Unit tests for `compute_inertial_tangent_point`.
     """
 
     def test_matches_brute_force_minimum_geodetic_altitude(self):
@@ -102,7 +129,7 @@ class TestEllipsoidalTangentPoint(unittest.TestCase):
         side /= np.linalg.norm(side, axis=0)
         guess = up * (6371e3 + rng.uniform(-250e3, 100e3, 200))
         rx, tx = guess - side * 2800e3, guess + side * 25500e3
-        tp = ellipsoidal_tangent_point(rx, tx - rx, t)
+        tp = compute_inertial_tangent_point(rx, tx - rx, t)
 
         d = (tx - rx) / np.linalg.norm(tx - rx, axis=0)
         offsets = np.linspace(-30e3, 30e3, 6001)
@@ -194,6 +221,65 @@ class TestComputeEllipsoidIntersection(unittest.TestCase):
         points, found = compute_ellipsoid_intersection(origin, origin - target, 2000)
         self.assertFalse(np.any(found))
         np.testing.assert_allclose(points, origin)
+
+
+class TestSingleVectors(unittest.TestCase):
+    """
+    Unit tests for rays and lines of shape (3,).
+    """
+
+    def setUp(self):
+        self.position = geodetic_to_rectangular(
+            [10.0, 20.0, -40.0], [0.0, 50.0, -80.0], 700e3
+        )
+        self.direction = -self.position + np.array([[1e6], [2e6], [-5e5]])
+
+    def test_intersection(self):
+        """
+        Test that one ray gives the point and flag of the same ray of many, and
+        that one origin or direction broadcasts against many.
+        """
+        points, found = compute_ellipsoid_intersection(
+            self.position, self.direction, 100
+        )
+        self.assertTrue(found.all())
+        for i in range(3):
+            point, hit = compute_ellipsoid_intersection(
+                self.position[:, i], self.direction[:, i], 100
+            )
+            self.assertEqual((point.shape, np.shape(hit)), ((3,), ()))
+            self.assertTrue(hit)
+            np.testing.assert_allclose(point, points[:, i], rtol=1e-14)
+        common, _ = compute_ellipsoid_intersection(
+            self.position[:, 0], self.direction, 100
+        )
+        self.assertEqual(common.shape, (3, 3))
+        np.testing.assert_allclose(common[:, 0], points[:, 0], rtol=1e-14)
+        # a ray away from the Earth stays at its origin
+        point, hit = compute_ellipsoid_intersection(
+            self.position[:, 1], self.position[:, 1]
+        )
+        self.assertFalse(hit)
+        np.testing.assert_array_equal(point, self.position[:, 1])
+
+    def test_tangent_point(self):
+        """
+        Test that one line gives the tangent point of the same line of many.
+        """
+        points = compute_tangent_point(self.position, self.direction)
+        for i in range(3):
+            point = compute_tangent_point(self.position[:, i], self.direction[:, i])
+            self.assertEqual(point.shape, (3,))
+            np.testing.assert_allclose(point, points[:, i], rtol=0, atol=1e-6)
+
+    def test_invalid_shapes(self):
+        """
+        Test that vectors without three components raise a `ValueError`.
+        """
+        for function in (compute_ellipsoid_intersection, compute_tangent_point):
+            for position in (self.position.T[:2], 1.0):
+                with self.assertRaisesRegex(ValueError, "shape"):
+                    function(position, self.direction)
 
 
 class TestComputeTangentPoint(unittest.TestCase):
@@ -402,6 +488,25 @@ class TestComputeReflectionPoint(unittest.TestCase):
             point = compute_reflection_point(receiver, transmitter)
         converged = compute_reflection_point(receiver, transmitter, max_iterations=80)
         np.testing.assert_allclose(point, converged, atol=0.05)
+
+    def test_warning_refers_to_caller(self):
+        """
+        Test that the warning of points not converged refers to the code that
+        called TAT-C, however deeply it is issued.
+        """
+        track = (
+            CircularOrbit(altitude=700e3, inclination=60)
+            .to_gp_orbit()
+            .get_orbit_track(
+                [
+                    datetime(2025, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=5 * i)
+                    for i in range(20)
+                ]
+            )
+        )
+        with self.assertWarnsRegex(RuntimeWarning, "not converged") as caught:
+            compute_specular_point(track, max_iterations=1)
+        self.assertEqual(os.path.normcase(caught.filename), os.path.normcase(__file__))
 
 
 if __name__ == "__main__":

@@ -11,7 +11,17 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
-from tatc._core.time import as_aware, check_times, get_local_solar_hours, to_time
+from skyfield.framelib import itrs
+
+from tatc._core.time import (
+    as_aware,
+    check_times,
+    get_local_solar_hours,
+    index_orbit_track,
+    to_time,
+    to_time_from_offsets,
+)
+from tatc.constants import timescale
 from tatc.schemas import SunSynchronousOrbit
 from tatc.schemas.architecture import ActiveWindow
 from tatc.utils import compute_subsolar_latitude
@@ -109,6 +119,100 @@ class TestTime(unittest.TestCase):
                 window.overlap(NAIVE - timedelta(days=1), NAIVE + timedelta(days=1)),
                 (AWARE, AWARE + timedelta(days=1)),
             )
+
+    def test_to_time_matches_skyfield(self):
+        """
+        Datetimes convert to the times of Skyfield's conversion: of different
+        time zones (one with a daylight saving change), at a leap second,
+        before 1970, and as pandas times.
+        """
+        eastern = timezone(timedelta(hours=-5))
+        times = [
+            datetime(1965, 3, 1, 5, tzinfo=timezone.utc),
+            datetime(2016, 12, 31, 23, 59, 59, 999999, tzinfo=timezone.utc),
+            datetime(2017, 1, 1, tzinfo=timezone.utc),
+            datetime(2024, 2, 29, 23, 30, 15, 250000, tzinfo=eastern),
+        ]
+        zoned = pd.date_range("2024-11-03", periods=4, freq="h", tz="America/New_York")
+        for values in (
+            times,
+            tuple(times),
+            np.array(times, dtype=object),
+            zoned,
+            pd.Series(zoned),
+            list(zoned),
+        ):
+            with self.subTest(values=type(values).__name__):
+                expected = timescale.from_datetimes(values)
+                t = to_time(values)
+                difference = (t.whole - expected.whole) + (
+                    t.tt_fraction - expected.tt_fraction
+                )
+                np.testing.assert_allclose(difference * 86400, 0, atol=1e-9)
+                self.assertEqual(list(t.utc_datetime()), list(expected.utc_datetime()))
+
+    def test_to_time_of_iterators_and_datetime64(self):
+        """
+        Iterators, `datetime64` values (as UTC), and empty lists convert to
+        Skyfield times; missing times raise.
+        """
+        times = [AWARE + timedelta(hours=i) for i in range(3)]
+        expected = to_time(times).tt
+        np.testing.assert_array_equal(to_time(t for t in times).tt, expected)
+        values = np.array([t.replace(tzinfo=None) for t in times], "datetime64[ns]")
+        np.testing.assert_array_equal(to_time(values).tt, expected)
+        self.assertEqual(to_time(values[0]).shape, ())
+        self.assertEqual(to_time([]).shape, (0,))
+        with self.assertRaisesRegex(ValueError, "missing"):
+            to_time(np.array(["NaT"], "datetime64[us]"))
+        with self.assertRaises(TypeError):
+            to_time(["2025-01-01"])
+        orbit = SunSynchronousOrbit(altitude=500e3, equator_crossing_time="10:30")
+        track = orbit.to_gp_orbit().get_orbit_track([])
+        self.assertEqual(track.position.m.shape, (3, 0))
+
+    def test_check_times_rejects_iterators(self):
+        """An iterator, which checking would exhaust, raises a `TypeError`."""
+        times = iter([AWARE])
+        with self.assertRaisesRegex(TypeError, "read only once"):
+            check_times(times)
+        self.assertEqual(list(times), [AWARE])
+
+    def test_offsets_reject_naive_reference(self):
+        """
+        A naive reference time raises, rather than being taken as local time,
+        and offsets give the times of datetimes.
+        """
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            to_time_from_offsets(NAIVE, [0, 60])
+        np.testing.assert_allclose(
+            to_time_from_offsets(AWARE, [0, 90000]).tt,
+            to_time([AWARE, AWARE + timedelta(hours=25)]).tt,
+            rtol=0,
+            atol=1e-9,
+        )
+
+    def test_index_orbit_track(self):
+        """
+        An indexed orbit track keeps its center, target, and error messages,
+        and the positions of its times.
+        """
+        orbit = SunSynchronousOrbit(altitude=500e3, equator_crossing_time="10:30")
+        track = orbit.to_gp_orbit().get_orbit_track(
+            [AWARE + timedelta(minutes=i) for i in range(4)]
+        )
+        index = [3, 1]
+        indexed = index_orbit_track(track, index)
+        self.assertEqual(indexed.center, track.center)
+        self.assertEqual(indexed.target, track.target)
+        self.assertEqual(indexed.message, [None, None])
+        np.testing.assert_array_equal(
+            indexed.frame_xyz(itrs).m, track.frame_xyz(itrs).m[:, index]
+        )
+        track.message = ["a", "b", None, "d"]
+        self.assertEqual(index_orbit_track(track, index).message, ["d", "b"])
+        mask = np.array([False, False, True, True])
+        self.assertEqual(index_orbit_track(track, mask).message, [None, "d"])
 
 
 if __name__ == "__main__":

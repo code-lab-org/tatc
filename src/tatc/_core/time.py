@@ -8,7 +8,7 @@ and indexing that carries over the Earth's orientation cached on times (see
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
 from typing import Any
 
@@ -44,8 +44,9 @@ def check_times(times: datetime | Iterable[datetime] | None) -> None:
     Checks that the times of an analysis are timezone-aware datetimes,
     raising a `ValueError` naming the first that is not: datetimes, iterables
     of them (lists, object arrays, pandas series), and pandas times, which
-    must have a time zone; numpy `datetime64` values have none, and other
-    values are not checked.
+    must have a time zone; numpy `datetime64` values have none (they are taken
+    as UTC), and other values are not checked. An iterator (such as a
+    generator), which checking would exhaust, raises a `TypeError`.
 
     Args:
         times (datetime | Iterable[datetime] | None): the time(s), or `None`.
@@ -63,6 +64,11 @@ def check_times(times: datetime | Iterable[datetime] | None) -> None:
                 "e.g. pandas.to_datetime(times, utc=True)"
             )
         return
+    if isinstance(times, Iterator):
+        raise TypeError(
+            "the times must be a list (or an array or series) of datetimes, "
+            f"not a {type(times).__name__}, which can be read only once"
+        )
     if isinstance(times, datetime):
         times = [times]
     elif isinstance(times, np.ndarray):
@@ -70,7 +76,8 @@ def check_times(times: datetime | Iterable[datetime] | None) -> None:
     elif not isinstance(times, Iterable):
         return
     for value in times:
-        if isinstance(value, datetime):
+        # (the message is formatted only for a naive datetime)
+        if isinstance(value, datetime) and value.utcoffset() is None:
             check_aware(f"time {value.isoformat()}", value)
 
 
@@ -147,23 +154,53 @@ def as_aware(value: datetime, name: str = "time") -> datetime:
     return value.replace(tzinfo=timezone.utc)
 
 
-def to_time(times: datetime | list[datetime] | Time) -> Time:
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+"""The epoch of numpy `datetime64` values."""
+
+
+def to_time(times: datetime | Iterable[datetime] | npt.NDArray | Time) -> Time:
     """
     Converts time(s) to a Skyfield `Time` (a `Time` is returned unchanged),
     raising a `ValueError` for a naive datetime (see `check_times`).
 
     Args:
-        times (datetime | list[datetime] | skyfield.timelib.Time): The time(s).
+        times (datetime | Iterable[datetime] | numpy.typing.NDArray | skyfield.timelib.Time):
+            The time(s): a datetime, any number of them (a list, an array, a
+            pandas series, or an iterator), or numpy `datetime64` values, taken
+            as UTC.
 
     Returns:
         skyfield.timelib.Time: the Skyfield time(s)
     """
     if isinstance(times, Time):
         return times
+    if isinstance(times, Iterator):
+        times = list(times)
     check_times(times)
     if isinstance(times, datetime):
         return constants.timescale.from_datetime(times)
-    return constants.timescale.from_datetimes(times)
+    if isinstance(times, (np.ndarray, np.datetime64)) and times.dtype.kind == "M":
+        values = times.astype("datetime64[us]")
+        if np.any(np.isnat(values)):
+            raise ValueError("the times must not be missing (NaT)")
+        days, microseconds = np.divmod(values.astype(np.int64), 86400 * 10**6)
+        second = microseconds / 1e6
+    else:
+        # (much faster than Skyfield's calendar date of each datetime)
+        offsets = [value - _EPOCH for value in times]
+        days, seconds, microseconds = (
+            np.fromiter(values, np.int64, len(offsets))
+            for values in (
+                (offset.days for offset in offsets),
+                (offset.seconds for offset in offsets),
+                (offset.microseconds for offset in offsets),
+            )
+        )
+        second = seconds + microseconds / 1e6
+    # (Skyfield's UTC calendar dates allow days beyond the end of the month)
+    return constants.timescale.utc(
+        _EPOCH.year, _EPOCH.month, _EPOCH.day + days, 0, 0, second
+    )
 
 
 def to_time_from_offsets(reference: datetime, seconds: npt.ArrayLike) -> Time:
@@ -172,6 +209,8 @@ def to_time_from_offsets(reference: datetime, seconds: npt.ArrayLike) -> Time:
     building a `datetime` for each offset: equivalent to `to_time` of
     `reference + timedelta(seconds=x)` for each offset `x` (as UTC calendar
     arithmetic, so each time's leap second offset is that of its UTC day).
+    Raises a `ValueError` for a naive reference time, which would otherwise be
+    taken as local time.
 
     Args:
         reference (datetime): The (timezone-aware) reference time.
@@ -180,6 +219,7 @@ def to_time_from_offsets(reference: datetime, seconds: npt.ArrayLike) -> Time:
     Returns:
         skyfield.timelib.Time: the Skyfield time(s)
     """
+    check_aware("the reference time", reference)
     utc = reference.astimezone(timezone.utc)
     # split each time into whole days after the reference's UTC day and
     # seconds of its UTC day (Skyfield's UTC calendar dates allow days
@@ -232,7 +272,8 @@ def index_time(t: Time, index: npt.ArrayLike) -> Time:
 def index_orbit_track(orbit_track: Geocentric, index: npt.ArrayLike) -> Geocentric:
     """
     Indexes an orbit track, carrying over the per-instant quantities cached
-    on its times (see `index_time`).
+    on its times (see `index_time`), its center and target, and SGP4's error
+    messages.
 
     Args:
         orbit_track (skyfield.positionlib.Geocentric): The orbit track.
@@ -242,8 +283,18 @@ def index_orbit_track(orbit_track: Geocentric, index: npt.ArrayLike) -> Geocentr
     Returns:
         skyfield.positionlib.Geocentric: the indexed orbit track
     """
-    return Geocentric(
+    indexed = Geocentric(
         orbit_track.position.au[:, index],
         orbit_track.velocity.au_per_d[:, index],
         index_time(orbit_track.t, index),
+        center=orbit_track.center,
+        target=orbit_track.target,
     )
+    message = getattr(orbit_track, "message", None)
+    if message is not None:
+        indexed.message = (
+            [None] * len(indexed.t)
+            if message.count(None) == len(message)
+            else np.asarray(message, dtype=object)[index].tolist()
+        )
+    return indexed

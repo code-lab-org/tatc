@@ -87,6 +87,13 @@ class TestComputeAccessProfiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             compute_access_profiles(orbit, [Point(0, 0)], 10)
 
+    def test_naive_start(self):
+        """A start without a time zone raises, rather than being taken as local."""
+        with self.assertRaisesRegex(ValueError, "start must be a timezone-aware"):
+            compute_access_profiles(
+                self.orbit, [Point(0, 0)], 10, start=datetime(2025, 1, 1)
+            )
+
     def test_steps_positive(self):
         """The steps must be positive."""
         with self.assertRaises(ValueError):

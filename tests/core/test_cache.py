@@ -66,3 +66,16 @@ class TestGetCached(unittest.TestCase):
             self.assertEqual(other, model)
             self.assertIsNot(get_cached(other, "value", None, Unpicklable), cached)
         self.assertIs(get_cached(model, "value", None, Unpicklable), cached)
+
+    def test_cache_not_taken_by_reused_id(self):
+        """
+        Test that a copy made from a copy of a deleted object, which may have
+        the deleted object's `id`, does not take its cached values.
+        """
+        for _ in range(100):
+            original = Model(value=1)
+            get_cached(original, "value", None, lambda: 1)
+            copied = original.model_copy()
+            del original
+            other = copied.model_copy(update={"value": 2})
+            self.assertEqual(get_cached(other, "value", None, lambda: 2), 2)

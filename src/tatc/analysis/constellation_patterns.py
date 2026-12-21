@@ -36,7 +36,7 @@ from skyfield.framelib import itrs
 from ..schemas.orbit import AllOrbits
 from .._core.ellipsoid import geodetic_to_rectangular, get_surface_normal
 from .._core.geometry import get_point_coordinates
-from .._core.time import to_time_from_offsets
+from .._core.time import check_aware, to_time_from_offsets
 
 _POINTS_PER_CHUNK = 256
 """Points whose elevation angles are computed together (to bound memory)."""
@@ -105,6 +105,8 @@ def compute_access_profiles(
     """
     if steps < 1:
         raise ValueError("steps must be positive")
+    if start is not None:
+        check_aware("start", start)
     gp_orbit = orbit.to_gp_orbit()
     cycle = gp_orbit.get_repeat_cycle()
     if cycle is None:

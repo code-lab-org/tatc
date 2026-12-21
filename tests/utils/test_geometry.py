@@ -39,6 +39,18 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
     Unit tests for the tatc.utils.geometry module.
     """
 
+    def test_hash_geometry_negative_zero(self):
+        """
+        Test that negative zero coordinates have the hash of positive ones.
+        """
+        value = hash_geometry(Point(0.0, 0.0))
+        for point in (Point(-0.0, 0.0), Point(0.0, -0.0), Point(0.0, 0.0, -0.0)):
+            self.assertEqual(hash_geometry(point), value)
+        self.assertEqual(
+            hash_geometry(Polygon([(-0.0, 0), (1, 0), (1, 1), (0, 1)])),
+            hash_geometry(Polygon([(0, 0), (1, 0), (1, 1), (0, 1)])),
+        )
+
     def test_hash_geometry(self):
         """
         Test that a geometry's hash is 16 hexadecimal digits, the same for

@@ -77,9 +77,18 @@ Changed:
  - `collect_orbit_track` computes the swath widths of a track's samples at once rather than one by one.
  - The `during_contact` of `evaluate_architecture` (and `Architecture.evaluate`) and `tradespace.Observations` defaults to `None`, each satellite's own (`"end"` without communications, as before).
  - `Agility.max_rate` is optional, required unless `slew_times` is given.
+ - Times that are sparse over many days (such as daily for a year) compute the Earth's orientation only at the steps they use rather than for whole days: an orbit track at daily times for three years takes about 60 ms rather than 2.7 s when first computed, with a peak of about 30 MB of memory rather than 2.3 GB. Memory is also bounded for dense times over many days.
+ - Lists of datetimes convert to Skyfield times about four times faster, and the frames of views (as of pointed instruments and attitudes) are computed about twice as fast.
+ - `compute_ellipsoid_intersection` and `compute_tangent_point` (`tatc.utils`) also take one ray or line of shape (3,), or a common origin or direction of many.
+ - The times of an orbit track (`get_orbit_track`) may be an empty list, an iterator, or numpy `datetime64` values (as UTC).
+ - The hashes of geometries (`utils.hash_geometry`) are the same for negative zero coordinates as for positive ones.
 
 Fixed:
  - `compute_event_responses` rejects an unknown `during_contact` option, which it took as `"immediate"`.
+ - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
+ - `sample_link_geometry`, `compute_generation`, `analyze_data_flow`, and `compute_access_profiles` reject a naive `start` (or `end`), from which they computed satellites' positions as of local time.
+ - `compute_ellipsoid_intersection` gave a wrong point for one ray of shape (3,).
+ - The warning of reflection points that have not converged refers to the code that called TAT-C, as its other warnings do.
  - `utils.compute_specular_point` finds the sun glint point at low Sun elevations, near grazing incidence, where its steps overshot the point and it returned `NaN`; it is now the reflection point of the Sun (`compute_reflection_point`).
  - `utils.compute_drag_delta_v` and `utils.compute_drag_acceleration` reject durations that are not finite, which under a solar cycle looped without end.
  - `grid_observations` and `grid_latencies` grid the points on the edges and corners between cells (and on the antimeridian) in one of the cells (the first that contains each), rather than in none.

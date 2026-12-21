@@ -23,11 +23,27 @@ from .warnings import warn
 
 _EARTH_ORIENTATION_TABLES: dict[tuple[int, float], npt.NDArray] = {}
 """
-The Earth orientation quantities at each step of a TT day (with both ends):
-the IAU 2000A nutation angles (radians), the equation of the equinoxes
+The Earth orientation quantities at each step (node) of a TT day (with both
+ends): the IAU 2000A nutation angles (radians), the equation of the equinoxes
 (hours), and the nine elements of the precession-nutation matrix (shape
-(12, steps + 1)), by the number of steps per day and the day (a whole TT
-Julian date).
+(12, steps + 1), `NaN` for nodes not yet computed), by the number of steps per
+day and the day (a whole TT Julian date).
+"""
+
+_MAX_SPARSE_DAYS = 8
+"""The most days whose tables are always computed whole, for later times."""
+
+_MAX_NODES_PER_TIME = 5
+"""
+The most nodes to compute for each time interpolated, for the tables of more
+than `_MAX_SPARSE_DAYS` days to be computed whole: for sparser times (fewer than
+about 20 a day, for steps of 15 minutes), only the nodes they use are computed.
+"""
+
+_NODES_PER_CHUNK = 1024
+"""
+The number of nodes computed together, which bounds the memory that Skyfield
+uses (about 20 kB for each).
 """
 
 
@@ -96,12 +112,88 @@ def _set_interpolated_earth_orientation(t: Time, steps: int) -> None:
     index = np.clip(np.floor(position).astype(int), 0, steps - 1)
     weight = position - index
     days, row = np.unique(day, return_inverse=True)
-    missing = [d for d in days if (steps, d) not in _EARTH_ORIENTATION_TABLES]
-    if len(missing) > 0:
-        nodes = constants.timescale.tt_jd(
-            np.repeat(missing, steps + 1),
-            np.tile(np.arange(steps + 1) / steps, len(missing)),
-        )
+    # the nodes before and after each time, of the nodes of the days
+    before = row * (steps + 1) + index
+    after = before + 1
+    table = _get_nodes(days, steps, before, after)
+    values = table[:, before] * (1 - weight) + table[:, after] * weight
+    shape = np.shape(t.tt)
+    t._nutation_angles_radians = tuple(  # pylint: disable=protected-access
+        np.reshape(angle, shape)[()] for angle in values[:2]
+    )
+    t.gast = (t.gmst + np.reshape(values[2], shape)[()]) % 24.0
+    t.M = np.reshape(values[3:], (3, 3) + shape)
+
+
+def _get_nodes(
+    days: npt.NDArray,
+    steps: int,
+    before: npt.NDArray,
+    after: npt.NDArray,
+) -> npt.NDArray:
+    """
+    Gets the Earth orientation quantities of the nodes of days from the cached
+    tables, computing (and caching) those of the times that are missing: the
+    whole tables of their days or, for times sparse over many days, whose
+    tables would cost far more than the nodes used, only those nodes.
+
+    Args:
+        days (numpy.typing.NDArray): The days (whole TT Julian dates).
+        steps (int): The number of steps per day.
+        before (numpy.typing.NDArray): The node before each time, of the nodes
+            of the days (`steps + 1` for each).
+        after (numpy.typing.NDArray): The node after each time.
+
+    Returns:
+        numpy.typing.NDArray: the quantities of each node of the days (shape
+            (12, len(days) * (steps + 1)), `NaN` for nodes neither used nor
+            computed)
+    """
+    size = steps + 1
+    empty = np.full((12, size), np.nan)
+    table = np.concatenate(
+        [_EARTH_ORIENTATION_TABLES.get((steps, d), empty) for d in days], axis=1
+    )
+    is_missing = np.isnan(table[0])
+    if not np.any(is_missing):
+        return table
+    used = np.zeros(table.shape[1], dtype=bool)
+    used[before] = used[after] = True
+    nodes = np.flatnonzero(used & is_missing)
+    if len(nodes) == 0:
+        return table
+    rows = np.unique(nodes // size)
+    if len(rows) <= _MAX_SPARSE_DAYS or len(rows) * size <= _MAX_NODES_PER_TIME * len(
+        before
+    ):
+        whole = np.zeros(len(days), dtype=bool)
+        whole[rows] = True
+        nodes = np.flatnonzero(np.repeat(whole, size) & is_missing)
+    table[:, nodes] = _compute_nodes(days[nodes // size], (nodes % size) / steps)
+    for k in rows:
+        # (a copy, which does not keep the nodes of the other days in memory)
+        _EARTH_ORIENTATION_TABLES[(steps, days[k])] = table[
+            :, k * size : (k + 1) * size
+        ].copy()
+    return table
+
+
+def _compute_nodes(day: npt.NDArray, fraction: npt.NDArray) -> npt.NDArray:
+    """
+    Computes the Earth orientation quantities (see `_EARTH_ORIENTATION_TABLES`)
+    of the nodes of tables by Skyfield, in chunks that bound its memory.
+
+    Args:
+        day (numpy.typing.NDArray): The day of each node (a whole TT Julian date).
+        fraction (numpy.typing.NDArray): The fraction of the day of each node.
+
+    Returns:
+        numpy.typing.NDArray: the quantities of each node (shape (12, N))
+    """
+    chunks = []
+    for start in range(0, len(day), _NODES_PER_CHUNK):
+        chunk = slice(start, start + _NODES_PER_CHUNK)
+        nodes = constants.timescale.tt_jd(day[chunk], fraction[chunk])
         d_psi, d_eps = iau2000a_radians(nodes)
         nodes._nutation_angles_radians = (  # pylint: disable=protected-access
             d_psi,
@@ -109,24 +201,12 @@ def _set_interpolated_earth_orientation(t: Time, steps: int) -> None:
         )
         # the equation of the equinoxes (hours), within half a day
         equinoxes = (nodes.gast - nodes.gmst + 12) % 24 - 12
-        values = np.concatenate(
-            [np.stack([d_psi, d_eps, equinoxes]), np.reshape(nodes.M, (9, -1))]
+        chunks.append(
+            np.concatenate(
+                [np.stack([d_psi, d_eps, equinoxes]), np.reshape(nodes.M, (9, -1))]
+            )
         )
-        for k, d in enumerate(missing):
-            _EARTH_ORIENTATION_TABLES[(steps, d)] = values[
-                :, k * (steps + 1) : (k + 1) * (steps + 1)
-            ]
-    table = np.concatenate(
-        [_EARTH_ORIENTATION_TABLES[(steps, d)] for d in days], axis=1
-    )
-    node = row * (steps + 1) + index
-    values = table[:, node] * (1 - weight) + table[:, node + 1] * weight
-    shape = np.shape(t.tt)
-    t._nutation_angles_radians = tuple(  # pylint: disable=protected-access
-        np.reshape(angle, shape)[()] for angle in values[:2]
-    )
-    t.gast = (t.gmst + np.reshape(values[2], shape)[()]) % 24.0
-    t.M = np.reshape(values[3:], (3, 3) + shape)
+    return np.concatenate(chunks, axis=1)
 
 
 def _check_earth_orientation_interpolation() -> bool:

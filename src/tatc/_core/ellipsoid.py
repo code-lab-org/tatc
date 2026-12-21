@@ -10,29 +10,56 @@ reflects toward a receiver).
 
 from __future__ import annotations
 
-import warnings
-
 import numpy as np
 import numpy.typing as npt
 from skyfield.framelib import itrs
 from skyfield.timelib import Time
 
 from ..constants import EARTH_ECCENTRICITY, EARTH_EQUATORIAL_RADIUS, EARTH_POLAR_RADIUS
+from .warnings import warn
 
 
-def get_axes(elevation: float = 0) -> npt.NDArray:
+def get_axes(elevation: float = 0, ndim: int = 2) -> npt.NDArray:
     """
-    Gets the semi-axes (meters, shape (3, 1)) of the WGS 84 ellipsoid
-    extended by an elevation, which approximates the surface at that
-    elevation above the ellipsoid.
+    Gets the semi-axes (meters) of the WGS 84 ellipsoid extended by an
+    elevation, which approximates the surface at that elevation above the
+    ellipsoid, with trailing axes of length one to broadcast against vectors
+    of `ndim` dimensions: by default, of shape (3, 1) for those of shape (3, N).
     """
-    return np.array(
+    return np.reshape(
         [
             EARTH_EQUATORIAL_RADIUS + elevation,
             EARTH_EQUATORIAL_RADIUS + elevation,
             EARTH_POLAR_RADIUS + elevation,
-        ]
-    )[:, np.newaxis]
+        ],
+        (3,) + (1,) * (ndim - 1),
+    )
+
+
+def _dot(a: npt.NDArray, b: npt.NDArray) -> npt.NDArray:
+    """
+    Computes the dot products of vectors along their first axis (shape
+    (3, ...)).
+    """
+    return np.einsum("i...,i...->...", a, b)
+
+
+def _to_vectors(a: npt.ArrayLike, b: npt.ArrayLike) -> tuple[npt.NDArray, npt.NDArray]:
+    """
+    Gets two arrays of vectors (shape (3,) or (3, ...)) of the same number of
+    dimensions, so that one vector broadcasts against many.
+    """
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    ndim = max(a.ndim, b.ndim)
+    for vectors in (a, b):
+        if vectors.ndim == 0 or vectors.shape[0] != 3:
+            raise ValueError(
+                f"vectors have the shape (3,) or (3, N), not {vectors.shape}"
+            )
+    return (
+        a.reshape(a.shape + (1,) * (ndim - a.ndim)),
+        b.reshape(b.shape + (1,) * (ndim - b.ndim)),
+    )
 
 
 def geodetic_to_rectangular(
@@ -70,9 +97,9 @@ def rectangular_to_geodetic(
 ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
     """
     Converts Earth-fixed (ITRS) rectangular coordinates to WGS 84 geodetic
-    coordinates, vectorized across positions, by fixed-point iteration on
-    the geodetic latitude (stable at the poles, and converged to well below
-    a micrometer for positions near the Earth's surface).
+    coordinates, vectorized across positions, by two iterations of Bowring's
+    method on the parametric latitude (stable at the poles, and converged to
+    nanometers from 1000 km below the Earth's surface to beyond the Moon).
 
     Args:
         position (numpy.typing.ArrayLike): The positions (meters, shape (3, ...)).
@@ -84,19 +111,34 @@ def rectangular_to_geodetic(
     """
     x, y, z = np.asarray(position, dtype=float)
     p = np.hypot(x, y)
+    a, b = EARTH_EQUATORIAL_RADIUS, EARTH_POLAR_RADIUS
     e2 = EARTH_ECCENTRICITY**2
-    latitude = np.arctan2(z, p * (1 - e2))
-    for _ in range(6):
-        sin_latitude = np.sin(latitude)
-        n = EARTH_EQUATORIAL_RADIUS / np.sqrt(1 - e2 * sin_latitude**2)
-        latitude = np.arctan2(z + e2 * n * sin_latitude, p)
-    sin_latitude = np.sin(latitude)
-    altitude = (
-        p * np.cos(latitude)
-        + z * sin_latitude
-        - EARTH_EQUATORIAL_RADIUS * np.sqrt(1 - e2 * sin_latitude**2)
+    # vectors at the parametric latitude and then at the geodetic latitude,
+    # whose sines and cosines are their components over their length
+    # (avoiding trigonometric functions)
+    parametric_y, parametric_x = z * a, p * b
+    for _ in range(2):
+        sine, cosine = _normalize(parametric_y, parametric_x)
+        geodetic_y = z + e2 / (1 - e2) * b * sine**3
+        geodetic_x = p - e2 * a * cosine**3
+        parametric_y, parametric_x = b * geodetic_y, a * geodetic_x
+    sine, cosine = _normalize(geodetic_y, geodetic_x)
+    altitude = p * cosine + z * sine - a * np.sqrt(1 - e2 * sine**2)
+    return (
+        np.degrees(np.arctan2(y, x)),
+        np.degrees(np.arctan2(geodetic_y, geodetic_x)),
+        altitude,
     )
-    return np.degrees(np.arctan2(y, x)), np.degrees(latitude), altitude
+
+
+def _normalize(y: npt.NDArray, x: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray]:
+    """
+    Gets the sines and cosines of the angles of vectors `(x, y)` (zeros for
+    the zero vector).
+    """
+    length = np.hypot(x, y)
+    length = np.where(length == 0, 1.0, length)
+    return y / length, x / length
 
 
 def compute_ellipsoid_intersection(
@@ -109,24 +151,21 @@ def compute_ellipsoid_intersection(
 
     Args:
         position (numpy.typing.ArrayLike): The rays' origins (meters,
-            Earth-fixed, shape (3, N)).
+            Earth-fixed, shape (3, N), or (3,) for one ray or a common origin).
         direction (numpy.typing.ArrayLike): The rays' directions (Earth-fixed,
-            shape (3, N)).
+            shape (3, N), or (3,) for one ray or a common direction).
         elevation (float): The elevation (meters) above the WGS 84 ellipsoid.
 
     Returns:
         tuple[numpy.typing.NDArray, numpy.typing.NDArray]: the intersection
-            points (meters, shape (3, N); the origins for rays that miss) and
-            whether each ray intersects the ellipsoid
+            points (meters, shape (3, N), or (3,) for one ray; the origins for
+            rays that miss) and whether each ray intersects the ellipsoid
     """
-    position = np.asarray(position, dtype=float)
-    direction = np.asarray(direction, dtype=float)
-    axes = get_axes(elevation)
+    position, direction = _to_vectors(position, direction)
+    axes = get_axes(elevation, position.ndim)
     # in coordinates scaled by the semi-axes, the ellipsoid is the unit sphere
     p, d = position / axes, direction / axes
-    a = np.sum(d * d, axis=0)
-    b = np.sum(p * d, axis=0)
-    c = np.sum(p * p, axis=0) - 1
+    a, b, c = _dot(d, d), _dot(p, d), _dot(p, p) - 1
     discriminant = b**2 - a * c
     root = np.sqrt(np.maximum(discriminant, 0))
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -154,16 +193,16 @@ def compute_tangent_point(
 
     Args:
         position (numpy.typing.ArrayLike): Points on the lines (meters,
-            Earth-fixed, shape (3, N)).
+            Earth-fixed, shape (3, N), or (3,) for one line or a common point).
         direction (numpy.typing.ArrayLike): The lines' directions (Earth-fixed,
-            shape (3, N)).
+            shape (3, N), or (3,) for one line or a common direction).
         iterations (int): The number of refinements of the tangent altitude.
 
     Returns:
-        numpy.typing.NDArray: the tangent points (meters, Earth-fixed, shape (3, N))
+        numpy.typing.NDArray: the tangent points (meters, Earth-fixed, shape
+            (3, N), or (3,) for one line)
     """
-    position = np.asarray(position, dtype=float)
-    direction = np.asarray(direction, dtype=float)
+    position, direction = _to_vectors(position, direction)
     return position + find_tangent_distance(position, direction, iterations) * direction
 
 
@@ -257,13 +296,10 @@ def compute_reflection_point(
         to_receiver /= receiver_range
         to_transmitter /= transmitter_range
         total = to_receiver + to_transmitter
-        cosine = 0.5 * (
-            np.einsum("ij,ij->j", to_receiver, normal)
-            + np.einsum("ij,ij->j", to_transmitter, normal)
-        )
+        cosine = 0.5 * (_dot(to_receiver, normal) + _dot(to_transmitter, normal))
         # the tangent directions along (toward the receiver) and across the
         # plane of incidence (any tangent direction below the receiver)
-        along = to_receiver - normal * np.einsum("ij,ij->j", to_receiver, normal)
+        along = to_receiver - normal * _dot(to_receiver, normal)
         size = np.linalg.norm(along, axis=0)
         fallback = np.cross(normal, [0.0, 0.0, 1.0], axis=0)
         fallback_size = np.linalg.norm(fallback, axis=0)
@@ -283,8 +319,8 @@ def compute_reflection_point(
         inverse = 1 / receiver_range + 1 / transmitter_range
         curvature = 2 * cosine / np.linalg.norm(point, axis=0)
         step = along * (
-            np.einsum("ij,ij->j", total, along) / (cosine**2 * inverse + curvature)
-        ) + across * (np.einsum("ij,ij->j", total, across) / (inverse + curvature))
+            _dot(total, along) / (cosine**2 * inverse + curvature)
+        ) + across * (_dot(total, across) / (inverse + curvature))
         length = np.linalg.norm(step, axis=0)
         step *= np.minimum(1, _MAX_REFLECTION_STEP / np.maximum(length, 1e-300))
         longitude, latitude, _ = rectangular_to_geodetic(point + step)
@@ -296,18 +332,17 @@ def compute_reflection_point(
     # without points that the receiver or transmitter does not see (where the
     # steps end on the far side of the Earth)
     normal = get_surface_normal(*rectangular_to_geodetic(point)[:2])
-    height = np.einsum("ij,ij->j", receiver - point, normal)
-    seen = (height > 0) & (np.einsum("ij,ij->j", transmitter - point, normal) > 0)
+    height = _dot(receiver - point, normal)
+    seen = (height > 0) & (_dot(transmitter - point, normal) > 0)
     # (at grazing incidence, the steps are ill-conditioned, and points converge
     # slowly to within centimeters)
     steep = height > _GRAZING_COSINE * np.linalg.norm(receiver - point, axis=0)
     unconverged = np.count_nonzero(seen & steep & (moved > tolerance))
     if unconverged:
-        warnings.warn(
+        warn(
             f"{unconverged} reflection points have not converged within "
             f"{tolerance} m in {max_iterations} iterations",
             RuntimeWarning,
-            stacklevel=2,
         )
     return np.where(seen, point, np.nan).reshape(shape)
 
@@ -363,7 +398,7 @@ def ellipsoidal_tangent_distance(
     scale = np.stack([np.ones_like(k), np.ones_like(k), k])
     p_s = sat_p_itrs * scale
     d_s = d_itrs * scale
-    return -np.einsum("ij,ij->j", p_s, d_s) / np.einsum("ij,ij->j", d_s, d_s)
+    return -_dot(p_s, d_s) / _dot(d_s, d_s)
 
 
 def find_tangent_distance(
@@ -377,14 +412,14 @@ def find_tangent_distance(
     altitude-dependent scale factor of `ellipsoidal_tangent_distance`
     `iterations` times.
     """
-    s = -np.einsum("ij,ij->j", p_itrs, d_itrs) / np.einsum("ij,ij->j", d_itrs, d_itrs)
+    s = -_dot(p_itrs, d_itrs) / _dot(d_itrs, d_itrs)
     for _ in range(iterations):
         _, _, altitude = rectangular_to_geodetic(p_itrs + s * d_itrs)
         s = ellipsoidal_tangent_distance(p_itrs, d_itrs, altitude)
     return s
 
 
-def ellipsoidal_tangent_point(
+def compute_inertial_tangent_point(
     p: np.ndarray, d: np.ndarray, t: Time, iterations: int = 3
 ) -> np.ndarray:
     """
@@ -433,7 +468,7 @@ def intersect_limb(
     """
     axes = get_axes(elevation)
     p = position / axes
-    q = np.sum(p * p, axis=0)
+    q = _dot(p, p)
     center = p / q
     radius = np.sqrt(1 - 1 / q)
     # orthonormal basis of the plane of the limb circle
@@ -444,21 +479,19 @@ def intersect_limb(
     e_2 = np.cross(u, e_1, axis=0)
     # the plane through the position, in scaled coordinates: n . x = d
     n = normal * axes
-    d = np.sum(normal * position, axis=0)
+    d = _dot(normal, position)
     # points of the circle on the plane, at angles phi +/- delta from e_1
-    a_1, a_2 = np.sum(n * e_1, axis=0), np.sum(n * e_2, axis=0)
+    a_1, a_2 = _dot(n, e_1), _dot(n, e_2)
     phi = np.arctan2(a_2, a_1)
     delta = np.arccos(
-        np.clip((d - np.sum(n * center, axis=0)) / (radius * np.hypot(a_1, a_2)), -1, 1)
+        np.clip((d - _dot(n, center)) / (radius * np.hypot(a_1, a_2)), -1, 1)
     )
     points = [
         (center + radius * (np.cos(theta) * e_1 + np.sin(theta) * e_2)) * axes
         for theta in (phi + delta, phi - delta)
     ]
     # the point whose direction from the Earth's center is closer to the ray's
-    closeness = [
-        np.sum(direction * x, axis=0) / np.linalg.norm(x, axis=0) for x in points
-    ]
+    closeness = [_dot(direction, x) / np.linalg.norm(x, axis=0) for x in points]
     return np.where(closeness[0] >= closeness[1], points[0], points[1])
 
 
@@ -497,7 +530,8 @@ def get_surface_positions(
     Returns:
         numpy.typing.NDArray[numpy.float64]: the positions (meters)
     """
-    return directions / np.linalg.norm(directions / get_axes(elevation), axis=0)
+    axes = get_axes(elevation, np.ndim(directions))
+    return directions / np.linalg.norm(directions / axes, axis=0)
 
 
 def get_geodetic_coordinates(

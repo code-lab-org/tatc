@@ -21,7 +21,7 @@ from skyfield.timelib import Time
 from .._core.warnings import warn
 from ..constants import timescale
 from ..schemas import OccultationReceiver, Satellite
-from .._core.ellipsoid import ellipsoidal_tangent_point, itrs_rotation
+from .._core.ellipsoid import compute_inertial_tangent_point, itrs_rotation
 from ..utils.orbital import compute_vnb_frame
 from .._core.time import (
     check_time_window,
@@ -66,7 +66,7 @@ def _tangent_point_geometry(
     rx_p_m = np.array(rx_pv.position.m)
     tx_p_m = np.array(tx_pv.position.m)
     # tangent point position (m)
-    tp_p = ellipsoidal_tangent_point(rx_p_m, rx_tx_p_m, rx_pv.t)
+    tp_p = compute_inertial_tangent_point(rx_p_m, rx_tx_p_m, rx_pv.t)
     # intersecting (-1) or parallel (+1) view of tangent point
     tp_sign = np.sign(np.einsum("ij,ij->j", tp_p - tx_p_m, tp_p - rx_p_m))
     # relative transmitter position from receiver in plane normal to receiver orbit
