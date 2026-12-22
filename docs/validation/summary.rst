@@ -28,18 +28,18 @@ Orbits and Propagation
      - Result
    * - TLE propagation (`GeneralPerturbationsOrbit`)
      - Recorded or precise orbits of NOAA-20, Sentinel-1C, Sentinel-2, NISAR, Terra, GCOM-W, Aura, PACE, GRACE-FO
-     - 0.5 to 1.7 km along track (95th percentile) within days of the TLE epoch, under 0.5 km across track and radially
+     - 0.5 to 1.8 km along track (95th percentile) within days of the TLE epoch, under 0.5 km across track and radially
        (:doc:`instruments/ValidateImagerATMS`, :doc:`instruments/ValidatePushbroomMSI`, :doc:`limb_and_space/ValidateSpaceGRACEFO`); errors grow with drag:
        29 km after 20 days for Sentinel-2A (:doc:`coverage/ValidateRevisitSentinel2`), 300 km after 26 days for GPM
        (:doc:`instruments/ValidateYawFlipGPM`), and about 250 km per day before the ISS's last reboost (:doc:`orbits/ValidateOrbitISS`)
    * - Maintained orbits (`remove_drag`, `repeat_cycle`)
      - Landsat 9 element set history, 19 months
      - Repeating the first 16-day cycle keeps the ground track within 3 km and the timing within 50 s, and predicts
-       99.4% of 8,241 observations; direct propagation diverges within months (:doc:`orbits/ValidateMaintainedOrbitLandsat9`)
+       99.6% of 10,049 observations; direct propagation diverges within months (:doc:`orbits/ValidateMaintainedOrbitLandsat9`)
    * - Repeat ground track orbits (`RepeatGroundTrackOrbit`, the catalog's `ground_track` configurations)
-     - Landsat 8 scenes and Sentinel-2 products of 2016 and 2019 at 164 land sites
-     - Ascending nodes fitted to element sets of 2026 predict 99.7% of Landsat 8 scenes of 2016, ten years earlier
-       (99.6% of those of 2019), within 48 s, and every Sentinel-2 product within the swath
+     - Landsat 8 scenes and Sentinel-2 products of 2016 and 2019 at 168 land sites
+     - Ascending nodes fitted to element sets of 2026 predict 99.4% of Landsat 8 scenes of 2016, ten years earlier
+       (99.4% of those of 2019), within 48 s, and every Sentinel-2 product within the swath
        (:doc:`coverage/ValidateRevisitLandsatSentinel2`)
    * - Repeat cycles (`get_repeat_cycle`)
      - SWOT, OCO-2, ICESat-2
@@ -150,7 +150,7 @@ Instruments and Pointing
        set, swath IoU 0.963 to 0.978, but still 97.5 to 98.6% of passes predicted (:doc:`catalog`)
    * - Conical scanners (`ConicalInstrument`)
      - GCOM-W AMSR2, GPM GMI, SMAP radiometer, DMSP F18 SSMIS, TRMM TMI
-     - AMSR2: 99.95% of passes, epochs within 0.27 s (95th percentile) (:doc:`instruments/ValidateConicalAMSR2`); GMI: swath
+     - AMSR2: 99.98% of passes, epochs within 0.28 s (95th percentile) (:doc:`instruments/ValidateConicalAMSR2`); GMI: swath
        width within 0.4 km (95th percentile) (:doc:`instruments/ValidateConicalGMI`); SMAP's forward and aft looks within 0.2 s
        (median) (:doc:`coverage/ValidateGridSMAP`). On held-out AMSR2 data, 99.98% of passes predicted,
        epochs within 0.79 s (95th percentile), swath width within 2.8 km, and swath IoU 0.998; on held-out GMI data,
@@ -223,7 +223,7 @@ Instruments and Pointing
    * - Tilted scanners (`pitch_angle_profile`), sun glint (`compute_glint_angle`)
      - PACE OCI
      - Pixels within 0.8 km near nadir and 9 km at the edges (median); epochs within 0.15 s (median) with a daily tilt
-       profile; glint angles within 0.26 deg (:doc:`instruments/ValidateTiltPACE`)
+       profile; glint angles within 0.23 deg (:doc:`instruments/ValidateTiltPACE`)
    * - Attitudes (`Attitude`, `AttitudeSchedule`, `TargetAttitude`, `GlintAttitude`)
      - OCO-2 modes, GPM yaw flips, ISS attitude (EMIT)
      - OCO-2 views within 1.5 km (glint), 2.1 km (nadir), and 5.5 km (target) median under one schedule
@@ -247,15 +247,15 @@ Coverage Analyses
      - Result
    * - Revisit (`collect_observations`, `aggregate_observations`, `reduce_observations`)
      - Sentinel-2A, 2B, and 2C acquisitions over 20 days
-     - Every observed pass of 2B and 2C predicted; median 4 samples and 5.0-day mean revisit, observed and predicted;
-       samples equal at 88% of points (:doc:`coverage/ValidateRevisitSentinel2`)
+     - Every observed pass of 2A, 2B, and 2C predicted; median 4 samples and 5.0-day mean revisit, observed and predicted;
+       samples equal at 91% of points (:doc:`coverage/ValidateRevisitSentinel2`)
    * - Global revisit statistics (`compute_revisit_statistics`)
      - Li and Roy (2017): Landsat 8 and Sentinel-2 over 2016, Tables 1 to 4; acquisitions of 2019 at land sites
      - Mean counts within 0.2 observations and mean average revisit intervals within 0.04 days of the paper's, medians
        equal or nearly, and the shares of points at all but 2 of the 36 modes of Landsat 8, Sentinel-2A, and the two
        combined within 5.2 points, with local times (daylight saving); the paper's
        Sentinel-2B was near 44 deg behind Sentinel-2A, not 180 deg as stated; mean maximum revisit intervals 5 days
-       longer (Antarctic polar night); 84 to 88% of sunlit passes acquired in 2019
+       longer (Antarctic polar night); 82 to 86% of sunlit passes acquired in 2019
        (:doc:`coverage/ValidateRevisitLandsatSentinel2`)
    * - Regions (`collect_region_observations`)
      - Sentinel-2 over six countries; Sentinel-1C over polar regions
@@ -268,16 +268,16 @@ Coverage Analyses
        (:doc:`coverage/ValidateFeaturesTCPRIMED`)
    * - Gridded statistics (`grid_observations`)
      - SMAP radiometer, one day
-     - Same number of passes at 90% of points; gridded samples within 2.4% and revisit equal (median)
+     - Same number of passes at 89% of points; gridded samples within 2.1% and revisit equal (median)
        (:doc:`coverage/ValidateGridSMAP`)
    * - Illumination (`min_target_solar_elevation`, `omit_solar=False`)
      - Landsat 8 and 9 scenes
      - Solar elevation and azimuth within 0.025 and 0.06 deg, epochs within 0.7 s; a 5 deg minimum solar elevation
-       predicts 94 to 95% of acquisitions, 91 to 93% of predictions acquired (:doc:`coverage/ValidateSolarLandsat`)
+       predicts 94 to 95% of acquisitions, 92 to 93% of predictions acquired (:doc:`coverage/ValidateSolarLandsat`)
    * - Coincidences (`find_coincident_observations`, `find_coincident_ground_track`)
      - GMI and AMSR2 within 15 minutes
-     - With `instantaneous=True`, 97.7% of true coincidences found and 99.9% of those found true, within 2.4 s (95th
-       percentile); 98.2% of coincident points within coincident footprints (:doc:`coverage/ValidateCoincidenceGMIAMSR2`)
+     - With `instantaneous=True`, 97.9% of true coincidences found and 99.95% of those found true, within 2.4 s (95th
+       percentile); 98.4% of coincident points within coincident footprints (:doc:`coverage/ValidateCoincidenceGMIAMSR2`)
    * - Sampling error (`estimate_sampling_error`)
      - IMERG half-hourly precipitation, Maritime Continent, July 2025; four constellation designs
      - With the statistics of June, errors of July's monthly means at 1,600 points as predicted (RMS standardized
