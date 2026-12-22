@@ -21,6 +21,7 @@ from tatc.catalog import (
     get_entry,
     get_entry_ids,
     list_entries,
+    list_systems,
 )
 from tatc.catalog import loader
 from tatc.catalog.standard import is_compatible
@@ -644,6 +645,56 @@ class TestLoading(unittest.TestCase):
         self.assertEqual(get_entry("GPM Microwave Imager").id, "gmi")
         self.assertEqual(get_entry("GMI").id, "gmi")
 
+    def test_distinct_names(self):
+        """
+        Test that no two entries, or systems, share an identifier, name, or
+        alias, by which they are found.
+        """
+        for entries in (list_entries(), list_systems()):
+            names = [
+                name
+                for entry in entries
+                for name in {
+                    n.casefold() for n in (entry.id, entry.name, *entry.aliases)
+                }
+            ]
+            self.assertEqual(sorted(set(names)), sorted(names))
+
+    def test_summaries(self):
+        """
+        Test the summary of an entry, as a row of a table.
+        """
+        self.assertEqual(
+            get_entry("msi").summarize(),
+            {
+                "entry": "msi",
+                "instrument": "MSI",
+                "class": "pushbroom",
+                "tier": get_entry("msi").validation.tier.value,
+                "configurations": ", ".join(get_entry("msi").configurations),
+                "platforms": "Sentinel-2A, Sentinel-2B, Sentinel-2C",
+            },
+        )
+
+    def test_platform_by_name(self):
+        """
+        Test that a platform may be given by its name, as well as its
+        identifier, rather than being taken as untested.
+        """
+        self.assertEqual(
+            [e.id for e in list_entries(platform="Suomi NPP")],
+            [e.id for e in list_entries(platform="suomi-npp")],
+        )
+        self.assertEqual(list_entries(platform="proposed"), [])
+        atms = get_entry("atms")
+        self.assertEqual(atms.select_configuration(platform="NOAA-21"), "swath_noaa_21")
+        orbit = GeneralPerturbationsOrbit.from_tle(GPM_TLE)
+        payload = atms.build(orbit=orbit, time_step=10, platform="Suomi NPP")
+        self.assertEqual(payload.references, ("atms:swath_suomi_npp",))
+        self.assertFalse(payload.transferred)
+        with self.assertWarnsRegex(UserWarning, "not on 'proposed'"):
+            atms.build(orbit=orbit, time_step=10, platform="proposed")
+
     def test_unknown_entry(self):
         """
         Test that an unknown entry is an error that lists those available.
@@ -844,6 +895,20 @@ class TestStrictFiles(unittest.TestCase):
         configurations["swath_21"] = configurations.pop("swath_noaa_21")
         with self.assertRaisesRegex(ValidationError, "ends with"):
             InstrumentEntry(**data)
+
+    def test_unknown_attitude(self):
+        """
+        Test that a misspelled field or type of an attitude, or its velocity
+        frame, is rejected rather than ignored.
+        """
+        for attitude, message in (
+            ({"rol_angle": 1}, "rol_angle"),
+            ({"type": "glnt"}, "glnt"),
+            ({"velocity_frame": "inertial"}, "velocity_frame"),
+        ):
+            self.feeds["attitude"] = attitude
+            with self.assertRaisesRegex(ValidationError, message):
+                InstrumentEntry(**self.data)
 
     def test_unknown_platform(self):
         """
@@ -1474,6 +1539,13 @@ class TestBuildPayload(unittest.TestCase):
             build_payload(["viirs", "oco2:glint"], orbit=self.orbit, time_step=10)
         with self.assertRaises(ValueError):
             build_payload([], orbit=self.orbit)
+
+    def test_repeated_reference(self):
+        """
+        Test that an instrument is not carried twice, whatever its names.
+        """
+        with self.assertRaisesRegex(ValueError, "more than once"):
+            build_payload(["gmi", "GPM Microwave Imager"], orbit=self.orbit)
 
     def test_jpss_payloads(self):
         """

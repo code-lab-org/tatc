@@ -5,12 +5,12 @@ Unit tests for the validation standard, and how it determines validation tiers.
 """
 
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from pydantic import ValidationError
 
 from tatc.catalog import STANDARD_VERSION, Grade, InstrumentClass, InstrumentEntry, Tier
-from tatc.catalog.records import get_period_days
+from tatc.catalog.records import format_period, get_period_days
 from tatc.catalog.standard import (
     COMPATIBLE_VERSIONS,
     MIN_HOLDOUT_GAP_DAYS,
@@ -354,6 +354,23 @@ class TestPeriods(unittest.TestCase):
             get_period_days("2026-10-01, 2026-10-02"),
             ((day - timedelta(days=1),) * 2, (day, day)),
         )
+
+    def test_format(self):
+        """
+        Test that days are formatted as runs, of dates, times with a zone (in
+        UTC), or either as text, and that a time without a zone is rejected.
+        """
+        zone = timezone(timedelta(hours=-2))
+        days = [
+            date(2026, 10, 5),
+            datetime(2026, 10, 1, 23, 30, tzinfo=zone),
+            "2026-10-03",
+            "2026-10-03T12:00Z",
+        ]
+        self.assertEqual(format_period(days), "2026-10-02 to 2026-10-03, 2026-10-05")
+        for invalid in ([datetime(2026, 10, 1)], ["2026-10-01T12:00"], []):
+            with self.assertRaises(ValueError):
+                format_period(invalid)
 
     def test_invalid(self):
         """

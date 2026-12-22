@@ -2,12 +2,12 @@
   "entry_id": "asos",
   "configurations": {
     "stations": {
-      "digest": "0624b996f473a2b02fe00111a79405ab7768f0a6545cd532214697940c99213f",
+      "digest": "a9612ad3848f997599a0e6b7a5c55fabefe002d3583a68cbe9d3ff812089fdeb",
       "standard_version": 3,
-      "tatc_version": "3.6.0",
+      "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_surface.py",
       "reference": "NCEI's GHCN-Daily station inventory (positions and ground elevations) and the stations the Iowa Environmental Mesonet reports online",
-      "period": "2026-11-22",
+      "period": "2026-12-22",
       "platforms": [
         "asos"
       ],
@@ -22,15 +22,15 @@
         },
         {
           "name": "membership_recall",
-          "value": 100.0
+          "value": 99.7725
         },
         {
           "name": "membership_precision",
-          "value": 93.3972
+          "value": 93.7968
         },
         {
           "name": "reference_matched",
-          "value": 98.2961
+          "value": 98.7166
         }
       ]
     }

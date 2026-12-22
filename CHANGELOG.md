@@ -49,6 +49,13 @@ Changed:
  - The least beta angle of `sizing.compute_beta_angle_range` is exactly 0 for an orbit whose plane the sun passes through, rather than that of the nearest day sampled. The areas of solar arrays sized over a life change by about 0.001%.
  - The errors of an orbit that is not near-circular (`compute_delta_v_budget`) and of arrays that collect no power (`size_power_system`) are `sizing.OrbitError`, which is a `ValueError` as before. `sizing.MAX_ECCENTRICITY` is exported.
  - The sizing functions `size_spacecraft`, `compute_delta_v_budget`, and `compute_disposal_delta_v` take a naive `start` as UTC with a `DeprecationWarning`, as `compute_beta_angle_range` does, until TAT-C 4.0 rejects it.
+ - The first use of the catalog (`tatc.catalog`) is faster, as its files are read with LibYAML if PyYAML has it: 5 ms rather than 25 ms for `get_entry`, and 0.1 s rather than 0.5 s for `list_entries`. Satellites of a system are built without copying its entries (6 ms rather than 28 ms for JPSS with its instruments), and stations by their identifiers in milliseconds (939 in 14 ms rather than 850 ms). Schedules of tilt (OCI's) are computed once for each day.
+ - A platform (of `list_entries`, `build_payload`, and `InstrumentEntry.build`, `to_satellite`, and `select_configuration`) may be the name of a spacecraft, in any case, as well as its identifier. `platform="NOAA-21"` selected the configuration of NOAA-20, with a warning, and listed no entries.
+ - `InstrumentEntry.summarize` gives a row of a table of entries, as `SystemEntry.summarize` does.
+ - `get_transmitters` takes a sequence of receivers and satellites, as well as of constellations, and the soundings' own `get_transmitters` and `SatelliteSystem.build_relay` take `element_sets`.
+ - A name that several stations of a network share (such as the radars of Portland, Maine and Oregon) raises a `ValueError` that gives their identifiers, rather than building the first. Members of a system given more than once, and references of `build_payload` that select the same configuration, also raise a `ValueError`: they gave two satellites at one position, or an instrument twice.
+ - `get_spacecraft` returns a copy, as the other functions of the catalog do.
+ - The alias "Space Network" is of the system `nasa_space_network` alone, which it already found, and no longer also of `tdrs`.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -128,6 +135,18 @@ Fixed:
  - The solar arrays of a constellation are sized at the worst beta angle of its members. Arrays fixed in the local horizontal plane could be sized at a worse angle between those of its planes, which no member has.
  - `PowerSystem` rejects an `orientation_factor` that is not more than 0 and at most 1, `compute_eclipse_fraction` a negative altitude or a beta angle beyond 90 degrees, `DebrisFlux` edges that are not numbers, and `compute_delta_v_budget` a negative injection altitude, each of which gave wrong results.
  - `size_spacecraft` explains that it cannot size a spacecraft by the fraction of a payload whose mass or power is 0.
+ - `SatelliteSystem.build` takes references of a payload that name a configuration (such as `payload=["atms:swath"]`), which raised a `KeyError`.
+ - `GeneralPerturbationsOrbit.get_ascending_nodes` finds nodes to within a microsecond, as documented. It resolved their times to only 40 microseconds, so that it, and the fits of `RepeatGroundTrackOrbit`s to their nodes, always ran to their limits of iterations. A `RepeatGroundTrackOrbit` is made in about 10 ms rather than 70 ms, and the first `list_systems` takes about 0.25 s rather than 0.9 s. Nodes of these orbits change by about a millisecond at most, five years from the fitted node.
+ - The `region` of the catalog's networks (`build`) may cross the antimeridian with longitudes beyond 180 degrees (`box(170, 50, 200, 60)`), as other regions of TAT-C do, which left out the stations across it, and may be a GeoSeries or GeoDataFrame in any coordinate reference system.
+ - A network of ground stations built within a `region` no longer warns of the stations of its configuration outside of it, only of `members` given.
+ - `SatelliteSystem.build` rejects a `payload` with the same reference twice, as `build_payload` does, rather than ignoring the second.
+ - The catalog's ASOS network (`asos`) no longer has four of its stations twice (AFN, AKR, PGA, and SPG), which NCEI's table repeats as stations of the Cooperative Observer Program (`WBAN10100287`, `WBAN20015530`, `WBAN20001333`, and `WBAN20004395`). It has 935 stations, and is validated on data 31 days after its table.
+ - `SatelliteSystem.build` gives the `attitude` to satellites that carry no cataloged instruments. It was ignored.
+ - `get_transmitters` builds the satellites of a constellation once if it is given by several names (`["gps", "GPS"]`), and raises a `ValueError` for a network of stations rather than an `AttributeError`.
+ - Configurations of the catalog that schedule their tilt by day reject a naive `start` or `end`, which they took as local time, and an `end` before the `start` on the same day.
+ - The attitude of a catalog configuration with an unknown field or type is rejected. A misspelled field was ignored.
+ - `catalog.metrics.compute_product_limit_error` ignores pixels without a zenith angle (`NaN`), which could hide the error of the others.
+ - `catalog.records.format_period` takes times with a zone, as their days in UTC, rather than giving a text that is not a period.
 
 ## 3.11.0
 

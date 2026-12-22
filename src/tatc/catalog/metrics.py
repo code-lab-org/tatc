@@ -105,6 +105,8 @@ def compute_product_limit_error(
 
     Args:
         zenith (npt.ArrayLike): The local zenith angle (degrees) of each pixel.
+            Pixels whose angle is not finite (such as off the Earth's disk) are
+            ignored.
         observed (npt.ArrayLike): Whether each pixel is predicted to be observed.
         bound (float): The declared bound (degrees).
 
@@ -116,6 +118,8 @@ def compute_product_limit_error(
         ValueError: If the pixels are not on both sides of the boundary.
     """
     angle, seen = np.asarray(zenith, dtype=float), np.asarray(observed, dtype=bool)
+    valid = np.isfinite(angle)
+    angle, seen = angle[valid], seen[valid]
     if seen.all() or not seen.any():
         raise ValueError("pixels must include both observed and not observed")
     return float(max(abs(angle[seen].max() - bound), abs(angle[~seen].min() - bound)))
