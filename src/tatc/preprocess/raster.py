@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import math
 
+import geopandas as gpd
 import numpy as np
-from shapely.geometry import MultiPolygon, Polygon
+import shapely
+from shapely.geometry import MultiPolygon, Polygon, box
 
 try:
-    import rasterio
     from rasterio.windows import Window
 except ImportError as error:
     raise ImportError(
@@ -24,11 +25,31 @@ except ImportError as error:
         "dependency; install it via `pip install tatc[preprocess]`."
     ) from error
 
+from ..utils._polygons import unproject_polygons
 from ..utils.geometry import get_planar_bounds
-from .terrain import _normalize_dem_path
+from ._rasters import open_raster
 
 # maximum number of raster cells read at once
 _MAX_STRIP_CELLS = 2**24
+
+
+# share of a raster cell by which its extent may pass a pole by rounding
+_EXTENT_TOLERANCE = 1e-3
+
+
+def _get_bounds(
+    mask: Polygon | MultiPolygon | gpd.GeoSeries | gpd.GeoDataFrame | None,
+) -> tuple[float, float, float, float]:
+    """
+    Gets the bounds (degrees; west, south, east, north) of a mask, or of the
+    Earth without one.
+    """
+    if isinstance(mask, (gpd.GeoSeries, gpd.GeoDataFrame)):
+        polygons = unproject_polygons(mask.geometry.dropna())
+        if len(polygons) == 0 or shapely.is_empty(polygons).all():
+            raise ValueError("Mask is empty.")
+        mask = box(*shapely.total_bounds(polygons))
+    return get_planar_bounds(mask)
 
 
 def _get_aligned_range(start: int, stop: int, size: int, aggregate: int) -> range:
@@ -53,7 +74,7 @@ def _get_aligned_range(start: int, stop: int, size: int, aggregate: int) -> rang
 
 def read_raster_weights(
     path: str,
-    mask: Polygon | MultiPolygon | None = None,
+    mask: Polygon | MultiPolygon | gpd.GeoSeries | gpd.GeoDataFrame | None = None,
     aggregate: int = 1,
     density: bool = False,
     band: int = 1,
@@ -72,8 +93,11 @@ def read_raster_weights(
 
     Args:
         path (str): A local file path or HTTP(S) URL to a raster.
-        mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | None):  An optional mask
-            using WGS84 (EPSG:4326) geodetic coordinates in a Polygon or MultiPolygon.
+        mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon |
+            geopandas.GeoSeries | geopandas.GeoDataFrame | None): An optional
+            mask using WGS84 (EPSG:4326) geodetic coordinates in a Polygon or
+            MultiPolygon, or a series or data frame of them (in any coordinate
+            reference system), as `generate_points_random` takes it.
         aggregate (int): The number of raster cells (in each direction) to
             combine into each weight.
         density (bool): True, if values are per unit area (averaged when
@@ -87,8 +111,8 @@ def read_raster_weights(
     """
     if aggregate < 1:
         raise ValueError(f"Aggregate must be at least 1, got {aggregate}.")
-    min_longitude, min_latitude, max_longitude, max_latitude = get_planar_bounds(mask)
-    with rasterio.open(_normalize_dem_path(path)) as dataset:
+    min_longitude, min_latitude, max_longitude, max_latitude = _get_bounds(mask)
+    with open_raster(path) as dataset:
         if dataset.crs is None or dataset.crs.to_epsg() != 4326:
             raise ValueError(
                 f"Raster must use WGS84 (EPSG:4326) coordinates, not {dataset.crs}; "
@@ -130,6 +154,11 @@ def read_raster_weights(
         east = left + columns.stop * width
         north = top - rows.start * height
         south = top - rows.stop * height
+        # (a raster of the whole Earth may extend beyond it by rounding)
+        if -90 - _EXTENT_TOLERANCE * height <= south < -90:
+            south = -90.0
+        if 90 < north <= 90 + _EXTENT_TOLERANCE * height:
+            north = 90.0
         if south < -90 or north > 90:
             raise ValueError(
                 f"Aggregate {aggregate} extends the raster beyond the poles; "

@@ -12,6 +12,7 @@ import tempfile
 import unittest
 import warnings
 from pathlib import Path
+from unittest import mock
 
 import geopandas as gpd
 import numpy as np
@@ -25,6 +26,7 @@ except ImportError as error:
 from shapely.geometry import Point, box
 
 from tatc import constants
+from tatc.preprocess import _dem
 from tatc.utils import compute_geoid_height
 from tatc.preprocess import (
     add_local_incidence_angles,
@@ -128,6 +130,21 @@ class TestGetCopernicusDemTileUrls(unittest.TestCase):
         urls = get_copernicus_dem_tile_urls(-70.5, -30.5)
         self.assertEqual(len(urls), 1)
         self.assertIn("S31_00_W071_00", urls[0])
+
+    def test_edges_of_tiles(self):
+        """
+        Test that tiles extend half a cell south and west of their degrees, so
+        that a whole degree of latitude is in the tile south of it. The cells
+        are wider in longitude from 80 degrees latitude (5 arc-seconds).
+        """
+        (url,) = get_copernicus_dem_tile_urls(-105.0, 40.0)
+        self.assertIn("N39_00_W105_00", url)
+        (url,) = get_copernicus_dem_tile_urls(-104.0001, 40.5)
+        self.assertIn("N40_00_W104_00", url)
+        (url,) = get_copernicus_dem_tile_urls(-104.0002, 40.5)
+        self.assertIn("N40_00_W105_00", url)
+        (url,) = get_copernicus_dem_tile_urls(-39.0006, 80.5)
+        self.assertIn("N80_00_W039_00", url)
 
     def test_positive_radius_spans_multiple_tiles(self):
         """
@@ -693,3 +710,207 @@ class TestTerrainSlopeAspect(unittest.TestCase):
         )
         self.assertIn("local_incidence_angle", empty.columns)
         self.assertEqual(len(empty.index), 0)
+
+
+def _write_dem(path, data, west, north, resolution, **options):
+    """Writes a synthetic DEM of an array of elevations."""
+    options = {"crs": "EPSG:4326", **options}
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=data.shape[0],
+        width=data.shape[1],
+        count=1,
+        dtype=data.dtype.name,
+        transform=from_origin(west, north, resolution, resolution),
+        **options,
+    ) as dataset:
+        dataset.write(data, 1)
+    return str(path)
+
+
+class TestDemSources(unittest.TestCase):
+    """
+    Unit tests for DEMs of other coordinates, extents, and missing data.
+    """
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self.temporary.name)
+        # a ridge of 3000 meters about 17 to 26 km east of (-104, 40)
+        self.ridge = np.zeros((400, 400), dtype=np.float32)
+        self.ridge[:, 220:230] = 3000
+        self.path = _write_dem(self.directory / "ridge.tif", self.ridge, -106, 42, 0.01)
+        self.options = {"search_radius": 50000, "number_azimuths": 36}
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_longitudes_to_360(self):
+        """
+        Test that a DEM with longitudes from 0 to 360 degrees gives the same
+        results as one with longitudes from -180 to 180 degrees.
+        """
+        other = _write_dem(self.directory / "360.tif", self.ridge, 254, 42, 0.01)
+        mask = compute_terrain_mask(self.path, -104, 40, 0, **self.options)
+        self.assertGreater(mask.get_min_elevation_angle(90), 5)
+        np.testing.assert_allclose(
+            compute_terrain_mask(
+                other, -104, 40, 0, **self.options
+            ).min_elevation_angle,
+            mask.min_elevation_angle,
+        )
+        self.assertEqual(sample_dem_elevation(other, -103.75, 40), 3000)
+        points = np.array([-104, -103.8]), np.array([40.0, 40.0])
+        np.testing.assert_allclose(
+            compute_terrain_slope_aspect(other, *points, baseline=1000),
+            compute_terrain_slope_aspect(self.path, *points, baseline=1000),
+        )
+
+    def test_global_dem_across_antimeridian(self):
+        """
+        Test that one DEM of all longitudes is read on both sides of the
+        antimeridian, for masks and slopes.
+        """
+        data = np.zeros((1800, 3600), dtype=np.float32)
+        data[:, 2] = 3000
+        path = _write_dem(self.directory / "global.tif", data, -180, 90, 0.1)
+        mask = compute_terrain_mask(
+            path, 179.9, 0.05, 0, search_radius=60000, number_azimuths=4
+        )
+        self.assertGreater(mask.min_elevation_angle[1], 4)
+        data[:] = 0
+        data[:, 0] = 1000
+        path = _write_dem(self.directory / "step.tif", data, -180, 90, 0.1)
+        slope, aspect = compute_terrain_slope_aspect(
+            path, np.array([180.0, -180.0]), np.array([0.05, 0.05]), baseline=100
+        )
+        self.assertTrue(np.all(slope > 0))
+        np.testing.assert_allclose(slope[0], slope[1])
+        np.testing.assert_allclose(aspect, 270)
+
+    def test_seams_of_tiles(self):
+        """
+        Test that samples along the seams of tiles have the elevations of
+        their last rows and columns.
+        """
+        rng = np.random.default_rng(0)
+        data = rng.uniform(0, 1000, (200, 200)).astype(np.float32)
+        whole = _write_dem(self.directory / "whole.tif", data, -1.003, 1.003, 0.01)
+        tiles = [
+            _write_dem(
+                self.directory / f"{row}{column}.tif",
+                data[row : row + 100, column : column + 100],
+                -1.003 + column * 0.01,
+                1.003 - row * 0.01,
+                0.01,
+            )
+            for row in (0, 100)
+            for column in (0, 100)
+        ]
+        for search_radius in (30000, 45500, 61000):
+            np.testing.assert_allclose(
+                *(
+                    compute_terrain_mask(
+                        dem, 0, 0, 0, search_radius=search_radius
+                    ).min_elevation_angle
+                    for dem in (tiles, whole)
+                )
+            )
+
+    def test_projected_dem(self):
+        """
+        Test that a DEM of a projection is read in longitudes and latitudes,
+        without data outside it.
+        """
+        data = np.full((1000, 1000), 2000, dtype=np.int16)
+        path = _write_dem(
+            self.directory / "utm.tif", data, 400000, 4000000, 200, crs="EPSG:32612"
+        )
+        self.assertAlmostEqual(sample_dem_elevation(path, -111, 35.2), 2000)
+        mask = compute_terrain_mask(path, -111, 35.2, 2000, search_radius=20000)
+        self.assertLess(np.ptp(mask.min_elevation_angle), 0.01)
+        with self.assertRaises(ValueError):
+            sample_dem_elevation(path, -112.4, 35.2)
+
+    def test_missing_values_and_edges(self):
+        """
+        Test that cells of NaN are without data, and that points on the last
+        edges of a DEM are in its last cells.
+        """
+        data = np.full((100, 100), 500, dtype=np.float32)
+        data[50, 50] = np.nan
+        path = _write_dem(self.directory / "nan.tif", data, 0, 1, 0.01, nodata=np.nan)
+        with self.assertRaises(ValueError):
+            sample_dem_elevation(path, 0.505, 0.495)
+        for point in ((0, 1), (1, 0.5), (0.5, 0), (1, 0)):
+            self.assertEqual(sample_dem_elevation(path, *point), 500)
+        self.assertEqual(sample_dem_elevation([Path(path)], 0.1, 0.1), 500)
+        with self.assertRaises(ValueError):
+            sample_dem_elevation(path, np.nan, 0.5)
+
+    def test_unknown_points(self):
+        """
+        Test that slopes of unknown points are unknown, and of none are none.
+        """
+        slope, aspect = compute_terrain_slope_aspect(
+            self.path, np.array([-104, np.nan]), np.array([40, np.nan])
+        )
+        np.testing.assert_array_equal(slope, [0, np.nan])
+        np.testing.assert_array_equal(aspect, [0, np.nan])
+        slope, _ = compute_terrain_slope_aspect(self.path, np.array([]), np.array([]))
+        self.assertEqual(len(slope), 0)
+
+    def test_projected_observations(self):
+        """
+        Test local incidence angles of observations of another coordinate
+        reference system.
+        """
+        observations = gpd.GeoDataFrame(
+            {"platform_alt": [60.0], "platform_az": [90.0]},
+            geometry=[Point(-104, 40)],
+            crs="EPSG:4326",
+        ).to_crs("EPSG:3857")
+        result = add_local_incidence_angles(observations, self.path)
+        self.assertEqual(result.crs, observations.crs)
+        self.assertAlmostEqual(result.local_incidence_angle[0], 30)
+
+    def test_missing_remote_sources(self):
+        """
+        Test that remote sources that do not exist are left out with a
+        warning, and that other sources that cannot be read raise an error.
+        """
+        read_source = _dem.read_source
+
+        def read(path, *points):
+            return None if "sea" in path else read_source(self.path, *points)
+
+        with mock.patch.object(_dem, "read_source", read):
+            with self.assertWarnsRegex(UserWarning, "1 of 2 .*sea.tif"):
+                mask = compute_terrain_mask(
+                    ["https://example.com/sea.tif", "https://example.com/land.tif"],
+                    -104,
+                    40,
+                    0,
+                    **self.options,
+                )
+            with self.assertRaisesRegex(ValueError, "do not exist"):
+                compute_terrain_mask("https://example.com/sea.tif", -104, 40, 0)
+        self.assertEqual(
+            mask, compute_terrain_mask(self.path, -104, 40, 0, **self.options)
+        )
+        with self.assertRaises(rasterio.errors.RasterioIOError):
+            compute_terrain_mask(str(self.directory / "none.tif"), -104, 40, 0)
+
+    def test_invalid_ranges(self):
+        """
+        Test that ranges that are negative or out of order raise an error.
+        """
+        for ranges in (
+            {"min_range": 0},
+            {"min_range": -1, "range_spacing": "linear"},
+            {"search_radius": 500},
+        ):
+            with self.assertRaises(ValueError):
+                compute_terrain_mask(self.path, -104, 40, 0, **ranges)

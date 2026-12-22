@@ -161,6 +161,69 @@ class TestFindFeatures(unittest.TestCase):
         np.testing.assert_allclose(geodesic, features.area_m2, rtol=0.02)
         self.assertEqual(features.geometry[1].geom_type, "MultiPolygon")
 
+    def _check_areas(self, features):
+        """Checks that the polygons of features are valid and have their areas."""
+        self.assertTrue(features.geometry.is_valid.all())
+        geodesic = [
+            abs(GEOD.geometry_area_perimeter(g)[0])
+            for g in features.geometry.segmentize(1.0)
+        ]
+        np.testing.assert_allclose(geodesic, features.area_m2, rtol=0.02)
+
+    def test_wide_features(self):
+        """Features wide in longitude, or around the globe, keep all of their cells."""
+        lat = np.arange(-89.5, 90.0)
+        for lon in (np.arange(-179.5, 180.0), np.arange(0.0, 360.0)):
+            for west, east, rows in (
+                (0, 360, slice(100, 105)),
+                (20, 340, slice(100, 105)),
+                (0, 360, slice(175, 180)),
+            ):
+                data = np.zeros((1, 180, 360), dtype=bool)
+                data[0, rows, west:east] = True
+                # (off the center of the band)
+                data[0, 105:175, 250:290] = True
+                mask = xr.DataArray(
+                    data,
+                    dims=("time", "lat", "lon"),
+                    coords={
+                        "time": pd.date_range("2026-01-01", periods=1),
+                        "lat": lat,
+                        "lon": lon,
+                    },
+                )
+                features = find_features(mask, frame_duration=timedelta(hours=1))
+                self.assertEqual(len(features), 1)
+                self._check_areas(features)
+
+    def test_curvilinear_over_pole(self):
+        """A feature over a pole of a curvilinear grid has a polygon over it."""
+        x, y = np.meshgrid(np.arange(-30, 31) * 5e4, np.arange(-30, 31) * 5e4)
+        radius = np.hypot(x, y)
+        mask = xr.DataArray(
+            (np.hypot(x - 2e5, y) < 8e5)[np.newaxis],
+            dims=("time", "y", "x"),
+            coords={
+                "time": pd.date_range("2026-01-01", periods=1),
+                "lat": (("y", "x"), 90 - np.degrees(radius / RADIUS)),
+                "lon": (("y", "x"), np.degrees(np.arctan2(x, -y))),
+            },
+        )
+        features = find_features(mask, frame_duration=timedelta(hours=1))
+        self.assertEqual(len(features), 1)
+        self._check_areas(features)
+
+    def test_variables_of_other_coordinates(self):
+        """Variables in another order than the mask's are rejected."""
+        variable = self.mask * 1.0
+        features = find_features(self.mask, {"v": variable}, reductions="mean")
+        np.testing.assert_allclose(features.mean_v, 1)
+        for dim in ("time", "lat", "lon"):
+            with self.assertRaisesRegex(ValueError, "coordinates"):
+                find_features(
+                    self.mask, {"v": variable.isel({dim: slice(None, None, -1)})}
+                )
+
     def test_alignment(self):
         """Frames may be centered on their times."""
         features = find_features(self.mask, alignment="center")

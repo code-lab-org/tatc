@@ -192,6 +192,27 @@ class TestSampleFlightPlan(unittest.TestCase):
             ],
         )
 
+    def test_end_without_duration(self):
+        """
+        Test that a plan that ends with a segment without a duration has a
+        state at its end.
+        """
+        plan = pd.DataFrame(
+            {
+                "geometry": [
+                    LineString([(0, 0), (0.1, 0)]),
+                    LineString([(0.1, 0), (0.1, 0)]),
+                ],
+                "time_to_segment": [1.0, 0.0],
+                "start_altitude": [1e4, 1e4],
+                "end_altitude": [1e4, 1e4],
+            }
+        )
+        start = pd.Timestamp("2026-01-01", tz="UTC")
+        states = sample_flight_plan(plan, start, timedelta(seconds=25))
+        self.assertEqual(states.time.iloc[-1], start + timedelta(minutes=1))
+        self.assertAlmostEqual(states.longitude.iloc[-1], 0.1)
+
     def test_hold(self):
         """
         Tests that a path without length (as a hold) is stationary.

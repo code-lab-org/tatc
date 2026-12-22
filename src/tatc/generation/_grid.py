@@ -15,7 +15,7 @@ from shapely.geometry import MultiPolygon, Polygon, box
 
 from ..constants import EARTH_MEAN_RADIUS
 from .._core.geometry import hash_geometries
-from ..utils._polygons import convert_collection_to_polygon, split_polygon
+from ..utils._polygons import convert_collection_to_polygon, unproject_polygons
 
 Mask = Polygon | MultiPolygon | gpd.GeoSeries | gpd.GeoDataFrame
 """The types of masks that generators take."""
@@ -27,27 +27,6 @@ GLOBAL_BOUNDS: Bounds = (-180.0, -90.0, 180.0, 90.0)
 
 # share of a cell (or of the spacing of a grid) that is only rounding error
 _TOLERANCE = 1e-9
-
-
-def _unproject(geometry: gpd.GeoSeries) -> npt.NDArray[np.object_]:
-    """
-    Converts polygons to WGS84 (EPSG:4326) coordinates. Those of a projection
-    are straight in it, so their edges are divided into short segments, and
-    are split where they cross the antimeridian or encircle a pole.
-    """
-    if geometry.crs is None:
-        return geometry.to_numpy()
-    if geometry.crs.is_geographic:
-        return geometry.to_crs("EPSG:4326").to_numpy()
-    bounds = geometry.bounds
-    extent = np.maximum(bounds.maxx - bounds.minx, bounds.maxy - bounds.miny)
-    # (empty polygons have no extent)
-    segments = np.where(extent > 0, extent / 64, 1.0)
-    geometry = gpd.GeoSeries(
-        shapely.segmentize(shapely.force_2d(geometry.to_numpy()), segments),
-        crs=geometry.crs,
-    ).to_crs("EPSG:4326")
-    return np.array([split_polygon(polygon) for polygon in geometry], dtype=object)
 
 
 def resolve_mask(
@@ -88,7 +67,7 @@ def resolve_mask(
                 + ("." if geometry is None else f" in a {type(mask).__name__}.")
             )
     if geometry is not None and shapely.is_valid(parts).all():
-        parts = _unproject(geometry)
+        parts = unproject_polygons(geometry)
     if not shapely.is_valid(parts).all():
         raise ValueError("Mask is not a valid Polygon or MultiPolygon.")
     parts = shapely.force_2d(parts)
