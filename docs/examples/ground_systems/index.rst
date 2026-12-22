@@ -20,6 +20,9 @@ constellations, and the ground systems that receive satellites' data:
 #. :doc:`MapPhenoCamCameras`: the cameras of the PhenoCam Network from the
    system catalog, their orientations, and the footprints of their oblique
    views.
+#. :doc:`MapStreamgageCameras`: the USGS streamgages and HIVIS cameras from
+   the system catalog, the distances of the cameras from the streamgages, and
+   the footprints of both around Milwaukee, Wisconsin.
 
 The masks of terrain blockage that the radar and platform examples read are
 beside them.
@@ -33,3 +36,4 @@ beside them.
   ComputeDataFlow.ipynb
   MapNEONTowers.ipynb
   MapPhenoCamCameras.ipynb
+  MapStreamgageCameras.ipynb
