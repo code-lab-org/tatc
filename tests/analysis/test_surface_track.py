@@ -15,6 +15,7 @@ from skyfield.api import wgs84
 from skyfield.framelib import itrs
 
 from tatc.analysis import (
+    collect_footprints,
     collect_ground_track,
     collect_platform_track,
     collect_surface_track,
@@ -146,6 +147,48 @@ class TestPlatformAnalysis(IssConstellationTestCase):
         track = collect_surface_track(platform)
         distances = _distances(platform, track.geometry.iloc[0])
         np.testing.assert_allclose(distances, np.sqrt(2 * 6371e3 * 500), rtol=0.005)
+
+    def test_collect_surface_track_max_range(self):
+        """
+        Test that the views of a platform with a greatest range are clipped to
+        a disk of that radius about it (as a hemispheric view, which would
+        reach the horizon, is), and that its pixels beyond it are omitted.
+        """
+        platform = self.platform.model_copy(
+            update={"instruments": [Instrument(field_of_regard=180)], "max_range": 2000}
+        )
+        footprint = collect_surface_track(platform).geometry.iloc[0]
+        np.testing.assert_allclose(_distances(platform, footprint), 2000, rtol=0.001)
+        # pixels of a camera looking out from 1.9 to 5.7 km, every 0.5 deg
+        camera = PointedInstrument(
+            cross_track_field_of_view=10,
+            along_track_field_of_view=10,
+            pitch_angle=80,
+            is_rectangular=True,
+            cross_track_pixels=20,
+            along_track_pixels=20,
+        )
+        unlimited = platform.model_copy(
+            update={"instruments": [camera], "max_range": None}
+        )
+        pixels = collect_footprints(unlimited, pixels=True)
+        limited = collect_footprints(
+            unlimited.model_copy(update={"max_range": 3000}), pixels=True
+        )
+        self.assertEqual(len(pixels), 400)
+        self.assertGreater(len(limited), 0)
+        self.assertLess(len(limited), len(pixels))
+        distances = GEOD.inv(
+            np.full(len(limited), platform.longitude),
+            np.full(len(limited), platform.latitude),
+            limited.geometry.x,
+            limited.geometry.y,
+        )[2]
+        self.assertTrue((distances <= 3000).all())
+        footprint = collect_surface_track(
+            unlimited.model_copy(update={"max_range": 3000})
+        ).geometry.iloc[0]
+        self.assertLessEqual(max(_distances(platform, footprint)), 3000 * 1.001)
 
     def test_collect_surface_track_oblique_footprint(self):
         """

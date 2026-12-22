@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 
 import numpy as np
+import shapely
 from pydantic import Field, model_validator
 from shapely.geometry import MultiPolygon, Polygon
 from skyfield.positionlib import Geocentric
@@ -16,7 +17,12 @@ from skyfield.positionlib import Geocentric
 from ...utils.footprints import compute_static_track
 from ...utils._rays import compute_horizon_region
 from ..._core.time import to_time
-from ..instrument import AllInstruments, Instrument, _check_platform_instruments
+from ..instrument import (
+    AllInstruments,
+    InSituInstrument,
+    Instrument,
+    _check_platform_instruments,
+)
 from .point import Point
 from .terrain import TerrainMask
 
@@ -76,6 +82,17 @@ class SurfacePlatform(Point):
         + "the horizon of the ground, blocks views toward a target above the "
         + "instruments (see `compute_visible_region`). It does not apply to "
         + "targets below the instruments.",
+    )
+    max_range: float | None = Field(
+        default=None,
+        gt=0,
+        description="Optional greatest horizontal distance (meters) from the "
+        + "platform at which its instruments observe (such as that within which "
+        + "a camera's images resolve their targets): footprints are clipped to a "
+        + "geodesic disk of this radius about the platform, at the target "
+        + "elevation, and pixels beyond it are omitted (see "
+        + "`compute_range_region`). Without it, views that miss the ground "
+        + "extend to the horizon.",
     )
 
     @model_validator(mode="after")
@@ -149,6 +166,27 @@ class SurfacePlatform(Point):
             azimuths,
             angles,
         )
+
+    def compute_range_region(self, elevation: float) -> Polygon | MultiPolygon | None:
+        """
+        Computes the region within the platform's `max_range`: a geodesic disk
+        of that radius about the platform, at a target elevation.
+
+        Args:
+            elevation (float): The elevation (meters) above the WGS 84
+                ellipsoid of the target.
+
+        Returns:
+            shapely.geometry.Polygon | shapely.geometry.MultiPolygon | None: The
+                region (longitudes and latitudes), or `None` without a
+                `max_range`.
+        """
+        if self.max_range is None:
+            return None
+        disk = InSituInstrument(radius=self.max_range).compute_footprint(
+            self.get_track(), elevation=elevation
+        )[0]
+        return shapely.force_2d(disk)
 
     def get_instrument(self, index: int = 0) -> Instrument:
         """

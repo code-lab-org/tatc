@@ -527,6 +527,23 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "phenocam": (
+        "partial",
+        {
+            "camera": (
+                "partial",
+                0,
+                [
+                    "horizontal_error_p95",
+                    "ground_elevation_error_p95",
+                    "reference_matched",
+                    "membership_precision",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
     "sentinel_1": (
         "partial",
         {
@@ -1680,10 +1697,13 @@ class TestBuild(unittest.TestCase):
     def test_surface_stations_are_distinct(self):
         """
         Test that no two stations of a surface network are at the same position,
-        as repeated records of a station are.
+        as repeated records of a station are, except in networks of cameras
+        (whose tables give headings), several of which may share a mount.
         """
         for system in list_systems(system_class="surface_network"):
             table = system.stations.load()
+            if "heading" in table.columns:
+                continue
             # about 100 m
             points = MultiPoint(table[["longitude", "latitude"]].to_numpy())
             with self.subTest(system=system.id):
@@ -1725,6 +1745,33 @@ class TestBuild(unittest.TestCase):
         self.assertAlmostEqual(
             stations[0].get_altitude() - stations[0].elevation, stations[0].height
         )
+
+    def test_surface_station_views(self):
+        """
+        Test that stations are built with the headings of the table and the
+        greatest range of the configuration, which is part of its content only
+        if given, and needs its provenance.
+        """
+        network = get_system("phenocam")
+        table = network.stations.load().set_index("id")
+        east = table.index[table.heading == 90][0]
+        (station,) = network.build(members=east)
+        self.assertEqual(station.heading, 90)
+        self.assertEqual(station.max_range, 500)
+        self.assertEqual(
+            network.configurations["camera"].get_content()["max_range"], 500
+        )
+        self.assertNotIn(
+            "max_range", get_system("uscrn").configurations["stations"].get_content()
+        )
+        (station,) = get_system("uscrn").build(
+            members=get_system("uscrn").get_members()[0]
+        )
+        self.assertEqual((station.heading, station.max_range), (0, None))
+        data = _system_data("phenocam")
+        del data["configurations"]["camera"]["provenance"]["max_range"]
+        with self.assertRaisesRegex(ValidationError, "max_range"):
+            parse_system(data)
 
     def test_ground_stations(self):
         """

@@ -95,7 +95,9 @@ def collect_surface_track(
     lines of sight tangent to the ground, which blocks the rest (a view
     entirely below the horizon has an empty footprint), and to the
     platform's terrain mask, if any (see
-    `SurfacePlatform.compute_visible_region`). An empty footprint (as of a
+    `SurfacePlatform.compute_visible_region`). Views of a platform with a
+    `max_range` are clipped to that distance from it (pixels beyond it are
+    omitted). An empty footprint (as of a
     view entirely blocked by the ground or terrain) is not a valid
     observation (`valid_obs`), as for satellites and aircraft.
 
@@ -191,12 +193,16 @@ def _collect_surface_platform(
         [static.t.utc_datetime()] if times is None else times  # type: ignore
     )
     timestamps = None if times is None else pd.to_datetime(times, utc=True)
-    # the region visible over the terrain mask, toward a target above
+    # the region visible over the terrain mask, toward a target above, and
+    # within the platform's range
     region = (
         platform.compute_visible_region(target)
         if platform.terrain_mask is not None and target > platform.get_altitude()
         else None
     )
+    within = platform.compute_range_region(target)
+    if within is not None:
+        region = within if region is None else shapely.intersection(region, within)
     instrument = platform.get_instrument(instrument_index)
     geometries = None
     if not request.pixels:

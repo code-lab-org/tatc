@@ -83,6 +83,11 @@ def render_configuration(entry, key: str) -> str:
                 f"{escape(spec.parameters['name'])} (``{spec.type}``)"
                 for spec in configuration.instruments
             )
+            + (
+                ""
+                if configuration.max_range is None
+                else f", observing within {configuration.max_range:g} m"
+            )
             + ".\n"
         )
     if record is not None:
