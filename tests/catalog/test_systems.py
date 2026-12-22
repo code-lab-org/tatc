@@ -107,6 +107,21 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "coops_water_levels": (
+        "partial",
+        {
+            "gauge": (
+                "partial",
+                0,
+                [
+                    "horizontal_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
     "cosmic_2": (
         "nominal",
         {
@@ -1856,6 +1871,28 @@ class TestBuild(unittest.TestCase):
         self.assertAlmostEqual(
             stations[0].get_altitude() - stations[0].elevation, stations[0].height
         )
+
+    def test_water_level_station_elevations(self):
+        """
+        Test that the mean water surfaces of the CO-OPS stations are above the
+        geoid rather than NAVD 88, whose zero is about 1 m below it on the
+        Pacific coast, that the tidal Columbia River rises upstream, and that
+        only the stations leveled to no vertical datum are at 0.
+        """
+        ground = get_system("coops_water_levels").stations.load().set_index("id").ground
+        # Port Angeles (leveled) and Port Townsend (not), 50 km apart
+        self.assertAlmostEqual(ground["9444090"], ground["9444900"], delta=0.2)
+        # San Francisco and the Battery, New York
+        self.assertAlmostEqual(ground["9414290"], 0.1, delta=0.1)
+        self.assertAlmostEqual(ground["8518750"], -0.4, delta=0.1)
+        # Astoria, Wauna, Longview, Kalama, St Helens, and Vancouver
+        river = ground[
+            ["9439040", "9439099", "9440422", "9440357", "9439201", "9440083"]
+        ]
+        self.assertTrue(river.is_monotonic_increasing)
+        # San Juan, whose mean sea level defines PRVD02, and Fajardo (not leveled)
+        self.assertGreater(ground["9755371"], 0)
+        self.assertEqual(ground["9753216"], 0)
 
     def test_surface_station_views(self):
         """
