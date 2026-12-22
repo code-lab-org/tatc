@@ -78,13 +78,12 @@ def compute_dop(
                 as `satellites`) to estimate a clock bias per system, or None
                 (default) to estimate a single clock bias
 
-    Outputs:
-    - geopandas.GeoDataFrame: the dop for the given user location and
-      satellites: with a `dop_method`, its value at each time (`dop`, indexed
-      by time in UTC); without one, a row for each time with its `time`, the value
-      of every method (`gdop`, `pdop`, `hdop`, `vdop`, and `tdop`), and the
-      number of visible satellites (`visible`), computed together.
-
+    Returns:
+        geopandas.GeoDataFrame: the dop for the given user location and
+        satellites: with a `dop_method`, its value at each time (`dop`, indexed
+        by time in UTC); without one, a row for each time with its `time`, the
+        value of every method (`gdop`, `pdop`, `hdop`, `vdop`, and `tdop`), and
+        the number of visible satellites (`visible`), computed together.
     """
     check_satellites(satellites, allow_single=False)
     check_times(times)

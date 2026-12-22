@@ -24,9 +24,13 @@ __all__ = [
     "constants",
     "export",
     "generation",
+    "preprocess",
     "resources",
     "schemas",
+    "sizing",
+    "tradespace",
     "utils",
+    "visualization",
 ]
 
 
@@ -36,7 +40,7 @@ def __getattr__(name: str) -> _Any:
     # by a statement (which fingerprints of trade studies follow) of its full
     # name (as "from . import" would ask this function for it again)
     # pylint: disable=import-outside-toplevel,import-self,redefined-outer-name
-    # pylint: disable=unused-import
+    # pylint: disable=unused-import,too-many-branches
     if name == "analysis":
         import tatc.analysis
     elif name == "catalog":
@@ -49,10 +53,18 @@ def __getattr__(name: str) -> _Any:
         import tatc.export
     elif name == "generation":
         import tatc.generation
+    elif name == "preprocess":
+        import tatc.preprocess
     elif name == "schemas":
         import tatc.schemas
+    elif name == "sizing":
+        import tatc.sizing
+    elif name == "tradespace":
+        import tatc.tradespace
     elif name == "utils":
         import tatc.utils
+    elif name == "visualization":
+        import tatc.visualization
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return _sys.modules[f"{__name__}.{name}"]

@@ -192,6 +192,12 @@ class TestStructure(unittest.TestCase):
         with self.assertRaises(AttributeError):
             getattr(tatc, "nothing")
 
+    def test_every_package_exported(self):
+        """The root package gives every public package of the library."""
+        packages = {_get_package(module) for module in self.modules}
+        public = {name for name in packages if name and not name.startswith("_")}
+        self.assertEqual(public | {"resources"}, set(tatc.__all__))
+
     def test_every_package_ranked(self):
         """
         Tests that every package of the library has a rank.
