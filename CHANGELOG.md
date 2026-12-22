@@ -49,6 +49,8 @@ Changed:
  - The least beta angle of `sizing.compute_beta_angle_range` is exactly 0 for an orbit whose plane the sun passes through, rather than that of the nearest day sampled. The areas of solar arrays sized over a life change by about 0.001%.
  - The errors of an orbit that is not near-circular (`compute_delta_v_budget`) and of arrays that collect no power (`size_power_system`) are `sizing.OrbitError`, which is a `ValueError` as before. `sizing.MAX_ECCENTRICITY` is exported.
  - The sizing functions `size_spacecraft`, `compute_delta_v_budget`, and `compute_disposal_delta_v` take a naive `start` as UTC with a `DeprecationWarning`, as `compute_beta_angle_range` does, until TAT-C 4.0 rejects it.
+ - `export.to_ioda` writes the `metadata` of integer columns (such as identifiers) as int32, or int64 if they need it, rather than float32, which rounded integers over 16,777,216. It checks its arguments and values before it writes, so that an error no longer leaves a partial file in place of an earlier one, and it raises a `ValueError` for `errors` or `qc` of columns that are not `variables` and for `units` of missing columns, which it ignored, and for two variables of the same name.
+ - `export.to_cf_netcdf` takes the name of one column as its `variables`, and raises a `ValueError` for `attributes` of missing columns, which it ignored. Both exports are about twice as fast for observations of points, and name the column that is not of numbers.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -128,6 +130,9 @@ Fixed:
  - The solar arrays of a constellation are sized at the worst beta angle of its members. Arrays fixed in the local horizontal plane could be sized at a worse angle between those of its planes, which no member has.
  - `PowerSystem` rejects an `orientation_factor` that is not more than 0 and at most 1, `compute_eclipse_fraction` a negative altitude or a beta angle beyond 90 degrees, `DebrisFlux` edges that are not numbers, and `compute_delta_v_budget` a negative injection altitude, each of which gave wrong results.
  - `size_spacecraft` explains that it cannot size a spacecraft by the fraction of a payload whose mass or power is 0.
+ - `export.to_cf_netcdf` and `export.to_ioda` convert observations of another coordinate reference system to longitudes and latitudes. Their projected coordinates were written as degrees.
+ - Durations exported by `to_cf_netcdf` and `to_ioda` are in seconds, and missing if unknown. They were in the units in which pandas stored them (such as microseconds), and unknown durations were large negative numbers.
+ - Observations with an empty geometry are exported with a missing place, rather than raising an error, and those without an `observation` have a missing `sequenceNumber` in IODA files, rather than that of one more profile.
 
 ## 3.11.0
 
