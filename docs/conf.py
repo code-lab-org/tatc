@@ -148,7 +148,36 @@ def _clear_number_docstring(app, what, name, obj, options, lines):
         lines.clear()
 
 
+def _align_returns(app, what, name, obj, options, lines):
+    """
+    Aligns the lines of what a function returns with its first line, before
+    napoleon reads them. Napoleon keeps their indentation, from which the first
+    line would be shown as a term, and the others as its definition.
+    """
+    i = 0
+    while i < len(lines):
+        header = lines[i]
+        i += 1
+        if header.strip() not in ("Returns:", "Yields:"):
+            continue
+        margin = len(header) - len(header.lstrip())
+        end = i
+        while end < len(lines) and (
+            not lines[end].strip()
+            or len(lines[end]) - len(lines[end].lstrip()) > margin
+        ):
+            end += 1
+        first, *others = lines[i:end] or [""]
+        indents = [len(line) - len(line.lstrip()) for line in others if line.strip()]
+        excess = min(indents, default=0) - (len(first) - len(first.lstrip()))
+        if excess > 0:
+            lines[i + 1 : end] = [line[excess:] for line in others]
+        i = end
+
+
 def setup(app):
-    """Adds the role of text in single backticks, and the hook of constants."""
+    """Adds the role of text in single backticks, and the hooks of docstrings."""
     app.add_role("code_or_name", _code_or_name)
     app.connect("autodoc-process-docstring", _clear_number_docstring)
+    # (before napoleon, whose priority is the default of 500)
+    app.connect("autodoc-process-docstring", _align_returns, priority=400)
