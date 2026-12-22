@@ -274,6 +274,24 @@ class TestFindCoincidentObservations(IssConstellationTestCase):
             )
         self.assertEqual(len(aggregate_observations(results).index), len(results.index))
 
+    def test_no_observations(self):
+        """
+        Test that there are no coincident observations of none, in a frame with
+        the same columns as of some.
+        """
+        observations = gpd.GeoDataFrame(
+            [
+                _make_observation("A", 0, 10),
+                _make_observation("B", 5, 15),
+            ],
+            crs="EPSG:4326",
+        )
+        found = find_coincident_observations(observations)
+        self.assertEqual(len(found), 1)
+        empty = find_coincident_observations(observations.iloc[:0])
+        self.assertEqual(len(empty), 0)
+        self.assertEqual(set(empty.columns), set(found.columns))
+
 
 class TestFindCoincidentGroundTrack(IssConstellationTestCase):
     """

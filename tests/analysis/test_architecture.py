@@ -309,6 +309,23 @@ class TestPlatformObservations(unittest.TestCase):
                 END,
             )
 
+    def test_no_sample_times(self):
+        """
+        Tests that an aircraft that does not fly in the period observes nothing,
+        in a frame with the columns of its observations.
+        """
+        aircraft = Aircraft(
+            name="a",
+            trajectory=Trajectory.from_waypoints(
+                [(-110, 35), (-109, 35)], END + HOUR, speed=150, altitude=8000
+            ),
+            instruments=[Instrument(name="i", field_of_regard=90)],
+        )
+        observed = collect_platform_observations(self.points, aircraft, START, END)
+        self.assertEqual(len(observed), 0)
+        self.assertIn("aircraft", observed.columns)
+        self.assertIn("target_hash", observed.columns)
+
 
 class TestRelayContacts(unittest.TestCase):
     """Tests the contacts of satellites with relays."""
@@ -636,6 +653,81 @@ class TestEvaluateArchitecture(unittest.TestCase):
     def test_empty(self):
         evaluation = Architecture().evaluate(self.points, START, END, _metrics)
         self.assertEqual(evaluation.metrics["observations"], 0)
+
+    def test_window_of_station(self):
+        """
+        Tests that the contacts of a ground station are clipped to its window,
+        at both ends, with each epoch at the middle of the part kept.
+        """
+        architecture = Architecture(
+            satellites=self.satellites[:1], ground_stations=self.stations[:1]
+        )
+        contacts = architecture.evaluate(self.points, START, END).downlinks
+        # a window from the middle of one contact to the middle of a later one
+        first, last = contacts.iloc[1], contacts.iloc[4]
+        window = ActiveWindow(
+            start=first.epoch.to_pydatetime(), end=last.epoch.to_pydatetime()
+        )
+        clipped = (
+            architecture.model_copy(update={"windows": {"svalbard": window}})
+            .evaluate(self.points, START, END)
+            .downlinks
+        )
+        self.assertEqual(
+            list(clipped.start), [first.epoch.floor("us"), *contacts.start[2:5]]
+        )
+        self.assertEqual(
+            list(clipped.end), [*contacts.end[1:4], last.epoch.floor("us")]
+        )
+        self.assertEqual(
+            list(clipped.epoch), list(clipped.start + (clipped.end - clipped.start) / 2)
+        )
+
+    def test_window_outside_period(self):
+        """
+        Tests that a satellite whose window is outside the period neither
+        observes nor contacts ground stations.
+        """
+        for update in ({}, {"relays": []}):
+            architecture = self.architecture.model_copy(
+                update={**update, "windows": {"s2": ActiveWindow(start=END + HOUR)}}
+            )
+            evaluation = architecture.evaluate(self.points, START, END)
+            self.assertEqual(set(evaluation.observations["satellite"]), {"s1"})
+            self.assertEqual(set(evaluation.downlinks["satellite"]), {"s1"})
+
+    def test_metrics_without_contributions(self):
+        """
+        Tests that the values of metrics that are not numbers, or are missing,
+        have no contributions, and that members may be given in lists.
+        """
+
+        def metrics(observations):
+            names = set(observations["satellite"])
+            return {
+                "both": len(names) == 2,
+                "names": ", ".join(sorted(names)),
+                "second": 1.0 if "s2" in names else None,
+                "mixed": timedelta(hours=1) if "s2" in names else 1.0,
+                "count": len(names),
+            }
+
+        evaluation = Architecture(satellites=self.satellites).evaluate(
+            self.points, START, END, metrics
+        )
+        without = evaluation.leave_one_out()
+        self.assertEqual(list(without["both"]), [False, False])
+        self.assertEqual(list(without["names"]), ["s2", "s1"])
+        self.assertEqual(list(without["count contribution"]), [1, 1])
+        for name in ("both", "names"):
+            self.assertTrue(without[f"{name} contribution"].isna().all())
+        self.assertTrue(pd.isna(without.loc["s2", "second contribution"]))
+        self.assertTrue(pd.isna(without.loc["s2", "mixed contribution"]))
+        stations = evaluation.with_members(self.stations, [_satellite("s3")])
+        self.assertEqual(
+            [member.name for member in stations.architecture.members],
+            ["s1", "s2", "s3", "svalbard", "mcmurdo"],
+        )
 
 
 def _flow_satellite(name, crossing="10:30", rate=20e6, crosslink=False):

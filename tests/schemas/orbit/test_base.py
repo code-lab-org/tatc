@@ -26,6 +26,7 @@ class TestOrbitBase(unittest.TestCase):
         """
         self.assertEqual(OrbitBase().epoch, datetime(2020, 1, 1, tzinfo=timezone.utc))
 
+
 class _OrbitWithFixedSemimajorAxis(OrbitBase):  # pylint: disable=abstract-method
     """
     Minimal OrbitBase subclass implementing only get_semimajor_axis, used

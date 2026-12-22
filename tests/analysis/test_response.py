@@ -240,6 +240,19 @@ class TestResponseStatistics(unittest.TestCase):
                 observations.drop(columns="downlinked"), START, END, delivered=True
             )
 
+    def test_extreme_quantiles(self):
+        """
+        Tests that the quantiles of all and of none of the onsets are the
+        longest and the shortest wait.
+        """
+        statistics = compute_response_statistics(
+            _observations({PLACE: self.LOOKS}), START, END, quantiles=(0.0, 1.0)
+        ).iloc[0]
+        self.assertEqual(statistics["response p0"], timedelta(0))
+        self.assertAlmostEqual(
+            statistics["response p100"] / statistics.max_response, 1, places=9
+        )
+
 
 def _density(rates):
     """
@@ -687,6 +700,14 @@ class TestSelectCaptures(unittest.TestCase):
             select_captures(
                 observations, START, END, 1, onset_density=_density({0.0: -1.0})
             )
+
+    def test_optimal_between_onsets(self):
+        """
+        Tests that the captures are optimal where no onsets fall between some
+        looks, which then answer as many onsets.
+        """
+        self._check({0.0: 1.0, 2.0: 0.0, 7.0: 3.0})
+        self._check({0.0: 0.0, 4.5: 1.0})
 
 
 class TestAnswerAtEnd(unittest.TestCase):
