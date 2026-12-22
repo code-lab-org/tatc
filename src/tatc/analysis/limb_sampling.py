@@ -31,7 +31,7 @@ from .._core.time import (
     to_time_from_offsets,
 )
 from ._inputs import check_satellites, get_sounder_indices
-from .sampling import _interpolate_profile_point
+from ._access import interpolate_profile_point
 from ._frames import (
     OBJECT,
     STRING,
@@ -255,7 +255,7 @@ def _interpolate_limb_point(points: list[dict], sample_elevation: float) -> dict
     Returns:
         dict: interpolated longitude (deg), latitude (deg), elevation (m), and time.
     """
-    return _interpolate_profile_point(points, sample_elevation)
+    return interpolate_profile_point(points, sample_elevation)
 
 
 def _get_empty_limb_frame(instrument: bool = False) -> gpd.GeoDataFrame:

@@ -15,12 +15,12 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 
-from .crosslinks import (
-    _Windows,
-    _as_nanoseconds,
-    _get_crosslink_windows,
-    _merge_intervals,
-    _route_data,
+from ._routes import (
+    Windows,
+    as_nanoseconds,
+    get_crosslink_windows,
+    merge_intervals,
+    route_data,
 )
 from ._during_contact import (
     DuringContact,
@@ -214,7 +214,7 @@ def _downlink_data(
         observations,
         downlinks,
         during_contact,
-        _get_crosslink_windows(crosslinks, crosslink_time),
+        get_crosslink_windows(crosslinks, crosslink_time),
         duration=pd.Timedelta(crosslink_time).value,
         buffer=pd.Timedelta(buffer_time).value,
     )
@@ -224,7 +224,7 @@ def _find_routed_downlinks(
     observations: pd.DataFrame,
     downlinks: pd.DataFrame,
     during_contact: DuringContactOptions,
-    windows: _Windows,
+    windows: Windows,
     *,
     duration: int,
     buffer: int,
@@ -258,7 +258,7 @@ def _find_routed_downlinks(
     sources[pd.isna(observations["end"]).to_numpy()] = -1
     position = np.flatnonzero(sources >= 0)
     if len(position) > 0:
-        ends = _as_nanoseconds(observations["end"])[position]
+        ends = as_nanoseconds(observations["end"])[position]
         keys, inverse = np.unique(
             np.column_stack([sources[position], ends]), axis=0, return_inverse=True
         )
@@ -266,11 +266,11 @@ def _find_routed_downlinks(
         # routes that reach a satellite no sooner than every observation of a
         # key is downlinked by its own cannot deliver its data sooner
         never = np.iinfo(np.int64).max
-        own = _as_nanoseconds(found["downlinked"].iloc[position])
+        own = as_nanoseconds(found["downlinked"].iloc[position])
         own[pd.isna(found["downlinked"].iloc[position]).to_numpy()] = never
         deadline = np.full(len(keys), np.iinfo(np.int64).min, dtype=np.int64)
         np.maximum.at(deadline, inverse, own)
-        origin, holder, times, hops = _route_data(
+        origin, holder, times, hops = route_data(
             windows,
             keys[:, 0],
             keys[:, 1],
@@ -317,13 +317,13 @@ def _get_contact_bounds(
     never = np.iinfo(np.int64).max
     # the contacts of each satellite, in order of start
     codes = pd.Index(names).get_indexer(downlinks["satellite"].to_numpy(dtype=object))
-    starts = _as_nanoseconds(downlinks["start"])
-    ends = _as_nanoseconds(downlinks["end"])
+    starts = as_nanoseconds(downlinks["start"])
+    ends = as_nanoseconds(downlinks["end"])
     order = np.lexsort((starts, codes))
     order = order[codes[order] >= 0]
     bounds = np.searchsorted(codes[order], np.arange(len(names) + 1))
     intervals = [
-        _merge_intervals(starts[order[a:b]], ends[order[a:b]])
+        merge_intervals(starts[order[a:b]], ends[order[a:b]])
         for a, b in zip(bounds[:-1], bounds[1:])
     ]
 
@@ -341,7 +341,7 @@ def _get_contact_bounds(
 
 
 def _find_hop_downlinks(
-    windows: _Windows,
+    windows: Windows,
     downlinks: pd.DataFrame,
     during_contact: DuringContactOptions,
     routes: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
@@ -349,7 +349,7 @@ def _find_hop_downlinks(
 ) -> pd.DataFrame:
     """
     Finds the downlinks of the routes of the data of keys (see
-    `_route_data`) by the satellites they reach (see `_find_downlinks`),
+    `route_data`) by the satellites they reach (see `_find_downlinks`),
     with the `downlink_satellite`, `hops`, `_key`, and `_route` (its
     position) of each, by their numbers of crosslinks in turn: a route is
     skipped if its satellite could not downlink the data before the
@@ -378,7 +378,7 @@ def _find_hop_downlinks(
 
 def _as_downlink_times(found: pd.DataFrame) -> np.ndarray:
     """Gets the times downlinked (nanoseconds, the largest time if none)."""
-    times = _as_nanoseconds(found["downlinked"])
+    times = as_nanoseconds(found["downlinked"])
     times[pd.isna(found["downlinked"]).to_numpy()] = np.iinfo(np.int64).max
     return times
 

@@ -30,13 +30,13 @@ import pandas as pd
 from .._core.results import get_observation_times
 from .._core.time import get_local_solar_hours
 from ._inputs import get_quantile_names
-from .coverage_metrics import _get_naive_utc, _get_targets, _group_overlapping
-from .field_sampling import (
-    _field_times,
-    _get_dimension,
-    _get_points,
-    _sample_values,
-    _select_places,
+from ._targets import get_naive_utc, get_targets, group_overlapping
+from ._fields import (
+    field_times,
+    get_dimension,
+    get_points,
+    sample_values,
+    select_places,
 )
 
 
@@ -85,7 +85,7 @@ def _get_samples(
     """
     if sample_interval is not None and sample_interval <= timedelta(0):
         raise ValueError(f"sample_interval must be positive, not {sample_interval}")
-    longitude, latitude = _get_points(observations.geometry)
+    longitude, latitude = get_points(observations.geometry)
     samples = pd.DataFrame(
         {
             "target_hash": observations["target_hash"].to_numpy(),
@@ -102,11 +102,11 @@ def _get_samples(
     )
     if not periods:
         return _select_period(samples, period)
-    samples["start"] = _get_naive_utc(observations["start"])
-    samples["end"] = _get_naive_utc(observations["end"])
+    samples["start"] = get_naive_utc(observations["start"])
+    samples["end"] = get_naive_utc(observations["end"])
     if merge_overlapping:
         target, _ = pd.factorize(samples["target_hash"])
-        order, group = _group_overlapping(
+        order, group = group_overlapping(
             target, samples["start"].to_numpy(), samples["end"].to_numpy()
         )
         grouped = samples.iloc[order].reset_index(drop=True).groupby(group, sort=False)
@@ -389,7 +389,7 @@ def estimate_sampling_error(
         geopandas.GeoDataFrame: a row per target
     """
     length = (end - start).total_seconds()
-    result = _get_targets(observations, targets)
+    result = get_targets(observations, targets)
     samples = _get_samples(
         observations,
         time_column,
@@ -494,7 +494,7 @@ def compute_revisit_statistics(
     """
     names = get_quantile_names("revisit", quantiles)
     length = (end - start).total_seconds()
-    result = _get_targets(observations, targets)
+    result = get_targets(observations, targets)
     samples = _get_samples(
         observations,
         time_column,
@@ -604,7 +604,7 @@ def compute_local_time_coverage(
     """
     if not 1 <= bins <= 1440:
         raise ValueError("bins must be from 1 to 1440")
-    result = _get_targets(observations, targets)
+    result = get_targets(observations, targets)
     samples = _get_samples(
         observations, time_column, merge_overlapping, sample_interval=sample_interval
     )
@@ -668,7 +668,7 @@ def compute_local_time_trajectories(
         raise ValueError(f"interval must be positive, not {interval}")
     if "satellite" not in track.columns:
         raise ValueError("the track needs the satellite of each sample")
-    longitude, latitude = _get_points(track.geometry)
+    longitude, latitude = get_points(track.geometry)
     times = pd.DatetimeIndex(
         pd.to_datetime(get_observation_times(track, time_column), utc=True)
     )
@@ -793,13 +793,13 @@ def compare_sampled_means(
     """
     name = name or field.name or "value"
     dimensions = dict(dimensions or {})
-    time_dim = _get_dimension(field, ["time"], dimensions.get("time"))
-    result = _get_targets(sampled, targets)
-    window = _field_times(field, time_dim, pd.Series([start, end]))
+    time_dim = get_dimension(field, ["time"], dimensions.get("time"))
+    result = get_targets(sampled, targets)
+    window = field_times(field, time_dim, pd.Series([start, end]))
     times = field[time_dim].to_numpy()
     period = field.isel({time_dim: (times >= window[0]) & (times <= window[1])})
-    longitude, latitude = _get_points(result.geometry)
-    at_targets, outside = _select_places(
+    longitude, latitude = get_points(result.geometry)
+    at_targets, outside = select_places(
         period, longitude, latitude, method, dimensions, time_dim, "target"
     )
     true_mean = at_targets.mean(dim=time_dim).to_numpy().astype(float)
@@ -810,7 +810,7 @@ def compare_sampled_means(
     )
     if sample_interval is not None and len(samples) > 0:
         # the field at each time of a long observation
-        samples["value"] = _sample_values(
+        samples["value"] = sample_values(
             field,
             samples["time"],
             samples["longitude"].to_numpy(),

@@ -25,7 +25,7 @@ from ._frames import (
     get_platforms,
 )
 from ._platforms import PLATFORM_COLUMNS, PLATFORM_KINDS
-from .coverage_metrics import _get_naive_utc, _get_target_keys, _group_overlapping
+from ._targets import get_naive_utc, get_target_keys, group_overlapping
 
 
 def _check_max_time_difference(max_time_difference: timedelta) -> pd.Timedelta:
@@ -74,7 +74,7 @@ def _find_coincident_periods(
     """
     # merge the overlapping periods of each platform at each target so that
     # it counts once
-    order, merged = _group_overlapping(
+    order, merged = group_overlapping(
         target * (int(platform.max()) + 1) + platform, start, end
     )
     merged_target = pd.Series(target[order]).groupby(merged).first().to_numpy()
@@ -139,7 +139,7 @@ def find_coincident_observations(
     """
     Find coincident observations of points: the periods when at least
     `min_platforms` platforms observe the same target (the same
-    `target_hash`, see `_get_target_keys`) at once, as collected by
+    `target_hash`, see `get_target_keys`) at once, as collected by
     `tatc.analysis.point_sampling.collect_observations` for satellites or
     `tatc.analysis.footprints.collect_footprint_observations` for the
     footprints of any platform (concatenated, for example, to find when an
@@ -202,13 +202,13 @@ def find_coincident_observations(
         )
     gdf = observations.reset_index(drop=True)
     # targets (in sorted order of their keys) and platforms of the observations
-    target, _ = pd.MultiIndex.from_arrays(_get_target_keys(gdf)).factorize(sort=True)
+    target, _ = pd.MultiIndex.from_arrays(get_target_keys(gdf)).factorize(sort=True)
     platform, _ = pd.factorize(get_platforms(gdf))
     # observation times: each period, or each epoch if instantaneous
     observed_start = gdf["epoch"] if instantaneous else gdf["start"]
     observed_end = gdf["epoch"] if instantaneous else gdf["end"]
-    start = _get_naive_utc(observed_start - half_difference)
-    end = _get_naive_utc(observed_end + half_difference)
+    start = get_naive_utc(observed_start - half_difference)
+    end = get_naive_utc(observed_end + half_difference)
     period_target, period_start, period_end = _find_coincident_periods(
         target, platform, start, end, min_platforms
     )
@@ -227,7 +227,7 @@ def find_coincident_observations(
     contributors = pd.DataFrame(
         {
             "period": period,
-            "start": _get_naive_utc(observed_start)[row],
+            "start": get_naive_utc(observed_start)[row],
             "rank": pd.Index(PLATFORM_COLUMNS).get_indexer(get_platform_kinds(gdf))[
                 row
             ],

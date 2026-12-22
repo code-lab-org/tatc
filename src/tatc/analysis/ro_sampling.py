@@ -31,7 +31,7 @@ from .._core.time import (
     to_time_from_offsets,
 )
 from ._inputs import check_satellites, get_sounder_indices
-from .sampling import _interpolate_profile_point
+from ._access import interpolate_profile_point
 from ._frames import (
     BOOL,
     FLOAT,
@@ -499,7 +499,7 @@ def _interpolate_ro_point(points: list[dict], sample_elevation: float) -> dict:
         dict: interpolated longitude (deg), latitude (deg), elevation (m), rx_tx_pitch (deg),
             rx_tx_yaw (deg), tp_tx_azimuth (deg), and time.
     """
-    return _interpolate_profile_point(
+    return interpolate_profile_point(
         points,
         sample_elevation,
         {"rx_tx_pitch": -180.0, "rx_tx_yaw": -180.0, "tp_tx_azimuth": 0.0},
