@@ -127,7 +127,7 @@ configurations:
         provenance: *beam_provenance
     limitations:
       - No published sampling interval gives the time of each field of view, as AMSU-A's does, and the product gives one time per scan, about 0.46 s before its first field of view, so the times of the fields of view are fitted from their positions. Fitted with a yaw, the interval trades against it (0.0006 s with a yaw of 0.34 deg on 2026-11-18), which the configuration does not model.
-      - The interval was fitted on 2026-11-18, 17 days before the data held out, as the Data Store holds the product for about 30 days.
+      - The interval was fitted on 2026-11-18. As the Data Store holds the product for about 30 days, it was first tested 17 days later (2026-12-05), too close to the fit, and then on 2026-12-21, the first test at least 30 days from it, where the pixels lay 0.54 km from the positions of the fields of view (median), and 0.84 km at the 95th percentile.
 limitations:
   - The product does not record the satellite's position, so the fits used positions from element sets (of 2026-10-17 for the swath, two days before its data, and of 2026-11-18 for the interval of the fields of view, the day of their data), whose error enters the fitted values.
-  - The Data Store holds the product for about 30 days, so a test can only use recent days. The configurations were tested on 2026-12-05.
+  - The Data Store holds the product for about 30 days, so a test can only use recent days. The configurations were tested on 2026-12-21 (and first on 2026-12-05, too close to the fit of the sample size configuration).

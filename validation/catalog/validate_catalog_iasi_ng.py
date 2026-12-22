@@ -19,10 +19,10 @@ GB, a run reads the first `HOURS` hours of a day.
 
 Needs the `validation` extra and a login to the EUMETSAT Data Store
 (`eumdac auth --interactive`). The swath's angles were fitted on 2026-10-19 and the
-pixel configuration's on 2026-11-18, and both tested on 2026-12-05:
+pixel configuration's on 2026-11-18, and both tested on 2026-12-21:
 
     python validation/catalog/validate_catalog_iasi_ng.py <data directory> 2026-11-18 --fit
-    python validation/catalog/validate_catalog_iasi_ng.py <data directory> 2026-12-05
+    python validation/catalog/validate_catalog_iasi_ng.py <data directory> 2026-12-21
 
 It also validates the entry's sample size configuration (`fields_of_regard`),
 following `ValidateSampleSizes`: the projected pixels are compared with the product's
