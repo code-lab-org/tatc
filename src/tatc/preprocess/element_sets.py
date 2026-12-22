@@ -38,7 +38,7 @@ def _read_text(source: str | os.PathLike | Iterable[str]) -> str:
         return Path(source).read_text(encoding="utf-8-sig")
     if isinstance(source, str):
         return source.lstrip("\ufeff")
-    return "\n".join(line.rstrip("\r\n") for line in source)
+    return "\n".join(line.rstrip("\r\n") for line in source).lstrip("\ufeff")
 
 
 def _parse(text: str) -> list[GeneralPerturbationsElements]:
@@ -91,7 +91,8 @@ def satellites_from_element_sets(
     by the names of its satellites (such as `"STARLINK"` or `"^FLOCK"`), or
     by catalog number: those that match any of the names (a regular
     expression, found anywhere in the name, ignoring case) or catalog
-    numbers, or every set if neither is given::
+    numbers, or every set if neither is given (none, if they are given but
+    empty)::
 
         fleet = satellites_from_element_sets("active.txt", names="CAPELLA")
 
@@ -117,7 +118,10 @@ def satellites_from_element_sets(
             not followed by its second, or a second line without its first),
             or a name or catalog number matches no element set.
     """
-    patterns = [] if names is None else [names] if isinstance(names, str) else names
+    if names is None:
+        patterns = []
+    else:
+        patterns = [names] if isinstance(names, str) else list(names)
     if catalog_numbers is None:
         numbers = set()
     elif isinstance(catalog_numbers, Integral):
@@ -127,7 +131,9 @@ def satellites_from_element_sets(
     by_number = by_catalog_number(
         _parse(_read_text(source)), lambda e: e.norad_cat_id, lambda e: e.epoch
     )
-    selected = _select(by_number, list(patterns), numbers)
+    selected = by_number
+    if names is not None or catalog_numbers is not None:
+        selected = _select(by_number, patterns, numbers)
     carried = {} if instruments is None else {"instruments": list(instruments)}
     return [
         Satellite(
@@ -152,9 +158,9 @@ def _select(
 ) -> dict[int, list[GeneralPerturbationsElements]]:
     """
     Selects the element sets of satellites (by catalog number) whose names
-    match a pattern or whose catalog numbers are given, or every one if none
-    are (see `satellites_from_element_sets`), raising a `ValueError` if a
-    pattern or catalog number matches none.
+    match a pattern or whose catalog numbers are given (see
+    `satellites_from_element_sets`), raising a `ValueError` if a pattern or
+    catalog number matches none.
     """
     expressions = {pattern: re.compile(pattern, re.IGNORECASE) for pattern in patterns}
     matched: set[str] = set()
@@ -163,7 +169,7 @@ def _select(
         name = _name_of(sets)
         hits = {p for p, e in expressions.items() if name and e.search(name)}
         matched |= hits
-        if hits or number in numbers or not (patterns or numbers):
+        if hits or number in numbers:
             selected[number] = sets
     unmatched = [p for p in patterns if p not in matched]
     missing = sorted(numbers - set(by_number))
