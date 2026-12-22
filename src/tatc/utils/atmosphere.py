@@ -789,19 +789,30 @@ def interpolate_density(
         numpy.typing.NDArray: The density (kg/m^3).
     """
     altitudes, log_densities = _load_densities()
-    altitude, activity = np.broadcast_arrays(
-        np.asarray(altitude, dtype=float), np.asarray(activity, dtype=float)
-    )
-    levels = [
-        np.interp(altitude, altitudes, log_densities[:, k])
-        for k in range(log_densities.shape[1])
-    ]
+    altitude = np.asarray(altitude, dtype=float)
     # piecewise linear in the index of activity: low (0), moderate (0.5),
     # high (1)
-    upper_half = activity > 0.5
-    lower = np.where(upper_half, levels[1], levels[0])
-    upper = np.where(upper_half, levels[2], levels[1])
-    fraction = np.where(upper_half, activity - 0.5, activity) / 0.5
+    if np.ndim(activity) == 0:
+        # one index (as of each step of a decay) needs only the levels about it
+        index = float(activity)
+        k = 1 if index > 0.5 else 0
+        lower, upper = (
+            np.interp(altitude, altitudes, log_densities[:, level])
+            for level in (k, k + 1)
+        )
+        fraction = (index - 0.5 * k) / 0.5
+    else:
+        altitude, activity = np.broadcast_arrays(
+            altitude, np.asarray(activity, dtype=float)
+        )
+        levels = [
+            np.interp(altitude, altitudes, log_densities[:, k])
+            for k in range(log_densities.shape[1])
+        ]
+        upper_half = activity > 0.5
+        lower = np.where(upper_half, levels[1], levels[0])
+        upper = np.where(upper_half, levels[2], levels[1])
+        fraction = np.where(upper_half, activity - 0.5, activity) / 0.5
     density = np.exp(lower + fraction * (upper - lower))
     density = np.where(altitude > MAX_DENSITY_ALTITUDE, 0.0, density)
     return np.where(altitude < MIN_DENSITY_ALTITUDE, np.nan, density)

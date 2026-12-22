@@ -12,15 +12,22 @@ from functools import lru_cache
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
+from .._core.time import as_aware
 from ..constants import EARTH_MEAN_RADIUS, EARTH_MU, STANDARD_GRAVITY
 from ..schemas.orbit import AllOrbits
-from ..utils.atmosphere import YEAR_S, SolarActivity, varies_over_time
+from ..utils.atmosphere import (
+    MIN_DENSITY_ALTITUDE,
+    YEAR_S,
+    SolarActivity,
+    varies_over_time,
+)
 from ..utils.decay import compute_drag_delta_v, compute_orbit_lifetime
 from ..utils.orbital import compute_hohmann_delta_v
-
-MAX_ECCENTRICITY = 0.01
-"""float: The largest eccentricity of the near-circular orbits whose
-velocity budgets are computed (see `compute_delta_v_budget`)."""
+from .orbits import (  # pylint: disable=unused-import
+    MAX_ECCENTRICITY,  # (its former path)
+    check_near_circular,
+    get_mean_altitude,
+)
 
 _PERIGEE_TOLERANCE = 1e3
 """The tolerance (meters) of the perigee of a disposal orbit."""
@@ -273,6 +280,7 @@ def compute_disposal_delta_v(
         float: The velocity (meters per second).
     """
     rule = DisposalRule() if rule is None else rule
+    start = None if start is None else as_aware(start, "start")
     if altitude > rule.region_altitude:
         return 0.0
     return _get_disposal_delta_v(
@@ -340,7 +348,7 @@ def _compute_disposal_delta_v(
         return 0.0
     # the highest perigee (lower) that comes down within the limit, and the
     # lowest (upper) that does not
-    lower, upper = 100e3, altitude
+    lower, upper = MIN_DENSITY_ALTITUDE, altitude
     while upper - lower > _PERIGEE_TOLERANCE:
         middle = (lower + upper) / 2
         if lifetime(middle) <= rule.limit:
@@ -369,9 +377,8 @@ def compute_delta_v_budget(
     `tatc.utils.compute_drag_delta_v`), to dispose of it at the end of its
     life (see `compute_disposal_delta_v`, if its perigee is in the rule's
     region), for other maneuvers, and a margin on these. Its altitude is the
-    orbit's mean altitude, held for its life,
-    so that the solar activity of its disposal is that at the end of its
-    life.
+    orbit's mean altitude, held for its life, so that the solar activity of
+    its disposal is that at the end of its life.
 
     Args:
         orbit (AllOrbits): The orbit, with an eccentricity of at most 0.01
@@ -393,23 +400,21 @@ def compute_delta_v_budget(
         DeltaVBudget: The budget.
 
     Raises:
-        ValueError: If the orbit is not near-circular, the design life or a
-            velocity is negative, or the altitude is below 100 km.
+        OrbitError: If the orbit is not near-circular (a `ValueError`).
+        ValueError: If the design life, a velocity, or the injection altitude
+            is negative, or the altitude is below 100 km.
     """
-    eccentricity = orbit.get_eccentricity()
-    if eccentricity > MAX_ECCENTRICITY:
-        raise ValueError(
-            "velocity budgets are of near-circular orbits (eccentricity at most "
-            + f"{MAX_ECCENTRICITY}), not {eccentricity:.4f}"
-        )
+    check_near_circular(orbit)
     if design_life < 0 or other < 0 or margin < 0:
         raise ValueError(
             "the design life, other velocity, and margin must not be negative"
         )
+    if injection_altitude is not None and injection_altitude < 0:
+        raise ValueError("the injection altitude must not be negative")
     radius = orbit.get_semimajor_axis()
-    altitude = radius - EARTH_MEAN_RADIUS
+    altitude = get_mean_altitude(orbit)
     inclination = orbit.get_inclination()
-    start = orbit.get_epoch() if start is None else start
+    start = orbit.get_epoch() if start is None else as_aware(start, "start")
     raising = (
         0.0
         if injection_altitude is None
@@ -423,7 +428,7 @@ def compute_delta_v_budget(
         activity=activity,
         start=start,
     )
-    perigee = radius * (1 - eccentricity) - EARTH_MEAN_RADIUS
+    perigee = radius * (1 - orbit.get_eccentricity()) - EARTH_MEAN_RADIUS
     disposed = (
         0.0
         if disposal is None or perigee > disposal.region_altitude

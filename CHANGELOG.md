@@ -45,6 +45,10 @@ Changed:
  - The pixels of a view (`PointedInstrument.compute_footprint_pixel_array`) are projected together: about 50 times faster for a view of 96 pixels at one time, and up to about twice as fast at many times.
  - Architectures of thousands of satellites are created faster (5,000 in 6 ms rather than 400 ms).
  - A `WalkerConstellation` has a new field, `distribution`, for satellites that do not divide evenly among its planes. `"fill"` (default) fills each plane before the next, as before: 5 satellites in 4 planes are 2 + 2 + 1, with an empty plane. `"spread"` has satellites in every plane, with one more in the first planes (2 + 1 + 1 + 1). `get_plane_sizes` gives the number of satellites in each plane.
+ - Orbit decay and lifetimes, and the sizing of spacecraft by them, are computed about 1.5 times faster. `size_spacecraft` shares the lifetime of an orbit between spacecraft of similar masses under a constant level of solar activity, as lifetimes are proportional to the ballistic coefficient (about 10 times faster for 20 masses without propulsion), and sizes the solar arrays and risk of collision of a constellation without repeating the work of its members (about twice as fast for 1,584 satellites).
+ - The least beta angle of `sizing.compute_beta_angle_range` is exactly 0 for an orbit whose plane the sun passes through, rather than that of the nearest day sampled. The areas of solar arrays sized over a life change by about 0.001%.
+ - The errors of an orbit that is not near-circular (`compute_delta_v_budget`) and of arrays that collect no power (`size_power_system`) are `sizing.OrbitError`, which is a `ValueError` as before. `sizing.MAX_ECCENTRICITY` is exported.
+ - The sizing functions `size_spacecraft`, `compute_delta_v_budget`, and `compute_disposal_delta_v` take a naive `start` as UTC with a `DeprecationWarning`, as `compute_beta_angle_range` does, until TAT-C 4.0 rejects it.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -120,6 +124,10 @@ Fixed:
  - Orbits derived with angles that round to 360 degrees (from tiny negative ones) have angles of zero, rather than raising an error or not loading from their JSON.
  - General perturbations elements with catalog numbers above 339999 (as of analyst objects in orbit mean-elements messages) load and propagate. They have no two-line element set, so `to_tle` raises a `ValueError`.
  - A `ConicalInstrument` with an invalid `cone_angle` (such as `None`) raises a `ValidationError` that names it, rather than a `TypeError`.
+ - `size_spacecraft` reports the `decay` violation of an orbit that decays within a design life of more than 200 years without a disposal rule. It took lifetimes beyond 200 years as infinite.
+ - The solar arrays of a constellation are sized at the worst beta angle of its members. Arrays fixed in the local horizontal plane could be sized at a worse angle between those of its planes, which no member has.
+ - `PowerSystem` rejects an `orientation_factor` that is not more than 0 and at most 1, `compute_eclipse_fraction` a negative altitude or a beta angle beyond 90 degrees, `DebrisFlux` edges that are not numbers, and `compute_delta_v_budget` a negative injection altitude, each of which gave wrong results.
+ - `size_spacecraft` explains that it cannot size a spacecraft by the fraction of a payload whose mass or power is 0.
 
 ## 3.11.0
 
