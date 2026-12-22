@@ -303,25 +303,27 @@ class GeneralPerturbationsOrbit(BaseModel):
 
     def get_mean_motion_dot(self, index: int = 0) -> float:
         """
-        Gets the first derivative of mean motion of the specified element.
+        Gets half the first derivative of mean motion of the specified element,
+        as element sets write it (`MEAN_MOTION_DOT`).
 
         Args:
             index (int): the index of the element
 
         Returns:
-            float: the first derivative of mean motion (degrees/second^2)
+            float: half the first derivative of mean motion (degrees/second^2)
         """
         return self.elements[index].mean_motion_dot
 
     def get_mean_motion_ddot(self, index: int = 0) -> float:
         """
-        Gets the second derivative of mean motion of the specified element.
+        Gets a sixth of the second derivative of mean motion of the specified
+        element, as element sets write it (`MEAN_MOTION_DDOT`).
 
         Args:
             index (int): the index of the element
 
         Returns:
-            float: the second derivative of mean motion (degrees/second^3)
+            float: a sixth of the second derivative of mean motion (degrees/second^3)
         """
         return self.elements[index].mean_motion_ddot
 

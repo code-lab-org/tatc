@@ -62,19 +62,21 @@ class TwoLineElements(_GeneralPerturbationsGetters, BaseModel):
 
     def get_mean_motion_dot(self) -> float:
         """
-        Gets the first derivative of mean motion (degrees/second^2).
+        Gets half the first derivative of mean motion (degrees/second^2), as
+        the first line writes it.
 
         Returns:
-            float: the first derivative of mean motion
+            float: half the first derivative of mean motion
         """
         return self.to_gp_orbit().get_mean_motion_dot()
 
     def get_mean_motion_ddot(self) -> float:
         """
-        Gets the second derivative of mean motion (degrees/second^3).
+        Gets a sixth of the second derivative of mean motion
+        (degrees/second^3), as the first line writes it.
 
         Returns:
-            float: the second derivative of mean motion
+            float: a sixth of the second derivative of mean motion
         """
         return self.to_gp_orbit().get_mean_motion_ddot()
 
