@@ -20,6 +20,11 @@ constellations, and the ground systems that receive satellites' data:
 #. :doc:`MapPhenoCamCameras`: the cameras of the PhenoCam Network from the
    system catalog, their orientations, and the footprints of their oblique
    views.
+#. :doc:`MapSNOTELAndSCAN`: the SNOTEL and SCAN stations of the USDA Natural
+   Resources Conservation Service from the system catalog, their elevations,
+   and the footprints of their in-situ instruments.
+#. :doc:`MapNDBCBuoys`: NOAA's NDBC weather buoys from the system catalog, the
+   footprints of their in-situ instruments, and the passes of VIIRS over them.
 #. :doc:`MapStreamgageCameras`: the USGS streamgages and HIVIS cameras from
    the system catalog, the distances of the cameras from the streamgages, and
    the footprints of both around Milwaukee, Wisconsin.
@@ -36,4 +41,6 @@ beside them.
   ComputeDataFlow.ipynb
   MapNEONTowers.ipynb
   MapPhenoCamCameras.ipynb
+  MapSNOTELAndSCAN.ipynb
+  MapNDBCBuoys.ipynb
   MapStreamgageCameras.ipynb

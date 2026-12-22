@@ -1,0 +1,38 @@
+id: scan
+name: Soil Climate Analysis Network
+aliases: [SCAN, NRCS SCAN]
+system_class: surface_network
+selection: The USDA Natural Resources Conservation Service's national network of automated stations, mostly in agricultural areas, which measure soil moisture and soil temperature at standard depths (2, 4, 8, 20, and 40 inches), with air temperature, precipitation, humidity, wind, and solar radiation, and report them hourly.
+operator: USDA Natural Resources Conservation Service, National Water and Climate Center
+stations:
+  file: scan.csv
+  as_of: 2026-12-22
+  provenance:
+    kind: measured
+    source: validate_system_nrcs.py --fit, the active stations of the SCAN network in the NRCS's Air and Water Database (AWDB) REST API, at their positions and elevations
+    platforms: [scan]
+    period: "2026-12-22"
+default_configuration: station
+configurations:
+  station:
+    grade: siting
+    description: Each station's in-situ soil and meteorological measurements, representing a disk about the station.
+    height: 0.5
+    instruments:
+      - type: in_situ
+        parameters:
+          name: SCAN
+          radius: 1000
+        provenance:
+          radius:
+            kind: placeholder
+            source: An assumption of the area a station's measurements represent (a radius of 1 km), not a property of the sensors; soil moisture varies with soil, vegetation, and terrain over shorter distances, so give the radius for the variable of a study when building stations (build(radius=...))
+    provenance:
+      height:
+        kind: placeholder
+        source: A SCAN station's soil sensors are below the ground and its meteorological sensors on a mast about 2 to 3 m above it; a nominal 0.5 m above the table's ground elevation sets only the altitude of the in-situ instrument, whose footprint does not depend on it
+limitations:
+  - The footprint of each station's in-situ instrument is a disk of an assumed radius; the soil sensors measure a volume of soil of a few liters, sited to represent the soil and land cover about them.
+  - The positions of the stations are not tested against an independent source.
+  - Only active stations of the SCAN network are listed, not those of the Tribal SCAN or the NRCS's other networks of soil climate stations, nor the soil moisture sensors of SNOTEL stations.
+  - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the stations' reporting intervals (hourly).

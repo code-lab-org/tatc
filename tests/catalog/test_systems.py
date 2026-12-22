@@ -406,6 +406,22 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "ndbc_buoys": (
+        "partial",
+        {
+            "buoy": (
+                "partial",
+                0,
+                [
+                    "membership_precision",
+                    "horizontal_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
     "near_earth_network": (
         "nominal",
         {
@@ -571,6 +587,22 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "scan": (
+        "partial",
+        {
+            "station": (
+                "partial",
+                0,
+                [
+                    "membership_precision",
+                    "horizontal_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
     "sentinel_1": (
         "partial",
         {
@@ -651,6 +683,22 @@ EXPECTED_SYSTEM_STATUS = {
         "partial",
         {
             "plane": ("partial", 36, ["test_sets"]),
+        },
+        [],
+    ),
+    "snotel": (
+        "partial",
+        {
+            "station": (
+                "partial",
+                0,
+                [
+                    "ground_elevation_error_p95",
+                    "horizontal_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
         },
         [],
     ),

@@ -37,7 +37,6 @@ Usage:
 """
 
 import json
-import math
 import pathlib
 import re
 from datetime import date, datetime, timedelta, timezone
@@ -55,16 +54,17 @@ from validation_io.records import (
     value_metric,
     write_system_record,
 )
-from validation_io.stations import cached_download, horizontal_errors, membership
+from validation_io.stations import (
+    DEP_TILE,
+    cached_download,
+    dep_tile,
+    horizontal_errors,
+    membership,
+)
 
 TABLES = REPOSITORY / "src" / "tatc" / "resources" / "systems" / "tables"
 CAMERAS = "https://phenocam.nau.edu/api/cameras/"
 AMERIFLUX = "https://amfcdn.lbl.gov/api/v1/site_display/AmeriFlux"
-# the 1/3 arc-second tiles of 3DEP, named by their northwest corners
-DEP_TILE = (
-    "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/"
-    "{0}/USGS_13_{0}.tif"
-)
 # the azimuths (degrees clockwise from north) of the points of the compass
 COMPASS = "N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW".split()
 HEADINGS = {point: 22.5 * i for i, point in enumerate(COMPASS)}
@@ -184,12 +184,6 @@ def read_tower_positions(directory: pathlib.Path) -> pd.DataFrame:
                 )
             )
     return pd.DataFrame(rows, columns=["id", "latitude", "longitude"]).set_index("id")
-
-
-def dep_tile(longitude: float, latitude: float) -> str:
-    """Gets the name of the 3DEP 1/3 arc-second tile of a position."""
-    north, west = math.floor(latitude) + 1, -math.floor(longitude)
-    return f"{'n' if north >= 0 else 's'}{abs(north):02d}{'w' if west >= 0 else 'e'}{abs(west):03d}"
 
 
 def read_3dep(table: pd.DataFrame, directory: pathlib.Path) -> pd.Series:
