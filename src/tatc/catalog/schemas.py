@@ -9,7 +9,8 @@ built from them. The schemas of their validation records are in
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+import functools
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -18,6 +19,7 @@ import geopandas as gpd
 import numpy as np
 from pydantic import ConfigDict, Field, model_validator
 
+from .._core.time import check_aware
 from .._core.warnings import warn
 from ..analysis import (
     collect_limb_soundings,
@@ -119,6 +121,17 @@ _ATTITUDE_TYPES = {
 }
 
 
+def _loader() -> Any:
+    """
+    Gets the catalog's loader, which finds the entries, systems, and spacecraft
+    that others name; deferred, as the loader imports the schemas.
+    """
+    # pylint: disable-next=import-outside-toplevel,cyclic-import
+    from . import loader
+
+    return loader
+
+
 class Provenance(_CatalogModel):
     """
     The origin of a parameter value.
@@ -160,13 +173,13 @@ def _check_provenance(described: set[str], provenance: dict[str, Any]) -> None:
         )
 
 
-def _check_sourced(model: Any, paired: Mapping[str, str] | None = None) -> None:
+def _check_sourced(model: Any, paired: Mapping[str, str] | None = None) -> set[str]:
     """
     Checks that a model of sourced values gives at least one value and a
     provenance for each value given (and only those), and that each value
     given of `paired` gives the value it is paired with (such as its exponent).
     A value set to `None` (as a model dumped with its defaults gives it) is not
-    given.
+    given. Returns the names of the values given.
     """
     given = {
         name
@@ -179,6 +192,7 @@ def _check_sourced(model: Any, paired: Mapping[str, str] | None = None) -> None:
     for value, partner in (paired or {}).items():
         if value in given and partner not in given:
             raise ValueError(f"{value} needs its {partner}")
+    return given
 
 
 def _to_core(model: Any, core: type[Any]) -> Any:
@@ -203,7 +217,7 @@ class PerformanceSpecification(InstrumentPerformance):
 
     @model_validator(mode="after")
     def _check_values(self) -> "PerformanceSpecification":
-        _check_sourced(
+        given = _check_sourced(
             self,
             {
                 "ground_sample_distance": "ground_sample_distance_exponent",
@@ -211,7 +225,7 @@ class PerformanceSpecification(InstrumentPerformance):
                 "signal_to_noise_ratio": "signal_to_noise_exponent",
             },
         )
-        if not set(self.model_fields_set) - {"provenance", "reference_altitude"}:
+        if given == {"reference_altitude"}:
             raise ValueError(
                 "a performance needs a ground sample distance, a signal-to-noise "
                 "ratio, or the exponent of the scaling of noise"
@@ -603,6 +617,16 @@ class InstrumentSpecification(_CatalogModel):
         )
 
 
+@functools.lru_cache(maxsize=4096)
+def _get_noon_subsolar_latitude(day: date) -> float:
+    """
+    Gets the subsolar latitude (degrees) at noon (UTC) of a day.
+    """
+    return compute_subsolar_latitude(
+        datetime.combine(day, time(12), tzinfo=timezone.utc)
+    )
+
+
 class TiltSchedule(_CatalogModel):
     """
     A pitch of the body that changes between aft and fore twice an orbit, on a
@@ -684,13 +708,12 @@ class TiltSchedule(_CatalogModel):
         Returns:
             float: The latitude (degrees).
         """
-        noon = datetime.combine(day, time(12), tzinfo=timezone.utc)
         offset = (
             self.odd_day_offset
             if day.timetuple().tm_yday % 2 == 1
             else self.even_day_offset
         )
-        return compute_subsolar_latitude(noon) + offset
+        return _get_noon_subsolar_latitude(day) + offset
 
     def get_pitch_angle_profile(
         self, day: date, orbit: AllOrbits
@@ -780,9 +803,15 @@ class TiltSchedule(_CatalogModel):
 
         Returns:
             AttitudeSchedule: The schedule.
+
+        Raises:
+            ValueError: If the start or end is not timezone-aware, or the end
+                precedes the start.
         """
+        check_aware("start", start)
+        check_aware("end", end)
         first, last = (t.astimezone(timezone.utc).date() for t in (start, end))
-        if last < first:
+        if end < start:
             raise ValueError("the end of the analysis precedes its start")
         days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
         return AttitudeSchedule.from_attitudes(
@@ -957,24 +986,32 @@ class _NavigationSounding(_CatalogModel):
         + "analysis (see `get_transmitters`).",
     )
 
-    def get_transmitters(self, epoch: datetime) -> list[Satellite]:
+    def get_transmitters(
+        self,
+        epoch: datetime | None = None,
+        *,
+        element_sets: Mapping[int, Sequence[str]] | None = None,
+    ) -> list[Satellite]:
         """
         Builds the satellites of the constellations tracked, from the catalog's
         navigation systems (see `tatc.catalog.get_transmitters`): their
         planes, with each satellite's node and phase relative to the others,
-        at an epoch (such as the start of an analysis).
+        at an epoch (such as the start of an analysis), or the orbits of their
+        element sets.
 
         Args:
-            epoch (datetime.datetime): The epoch of the orbits.
+            epoch (datetime.datetime | None): The epoch of the idealized orbits,
+                without element sets.
+            element_sets (Mapping[int, Sequence[str]] | None): The lines of the
+                element sets of the transmitters, by NORAD catalog number, if
+                their orbits are not idealized.
 
         Returns:
             list[Satellite]: The transmitters.
         """
-        # deferred import, as the loader imports this module
-        # pylint: disable-next=import-outside-toplevel,cyclic-import
-        from . import loader
-
-        return loader.get_transmitters(list(self.constellations), epoch)
+        return _loader().get_transmitters(
+            self.constellations, epoch, element_sets=element_sets
+        )
 
 
 class Occultation(_NavigationSounding):
@@ -1244,7 +1281,7 @@ AllSoundings = Annotated[
 
 
 def _carrying(
-    satellites: Satellite | list[Satellite],
+    satellites: Satellite | Sequence[Satellite],
     sounder: LimbSounder | OccultationReceiver | ReflectometryReceiver,
     keep_attitude: bool = False,
 ) -> list[Satellite]:
@@ -1254,7 +1291,7 @@ def _carrying(
     receiver does not use) unless `keep_attitude` (for a reflectometry
     receiver, whose antennas are fixed in the body).
     """
-    if not isinstance(satellites, list):
+    if not isinstance(satellites, (list, tuple)):
         satellites = [satellites]
     return [
         satellite.model_copy(
@@ -1364,16 +1401,35 @@ class Configuration(_CatalogModel):
             raise ValueError("only alternatives have an instrument_index")
         if (self.grouping is None) != (len(self.instruments) == 1):
             raise ValueError("multiple instruments, and only they, need a grouping")
-        self.make_attitude()
-        if self.tilt_schedule is not None and {
-            "pitch_angle",
-            "pitch_angle_profile",
-            "blind_intervals",
-        } & set(self.attitude):
-            raise ValueError(
-                "a tilt schedule sets the pitch and blind intervals of the attitude"
-            )
+        self._check_attitude()
         return self
+
+    def _check_attitude(self) -> None:
+        """
+        Checks the fields of the attitude, whose schemas ignore unknown fields.
+        """
+        kind = self.attitude.get("type", "attitude")
+        if kind not in _ATTITUDE_TYPES:
+            raise ValueError(
+                f"unknown attitude type {kind!r}: {sorted(_ATTITUDE_TYPES)}"
+            )
+        if "velocity_frame" in self.attitude:
+            raise ValueError("velocity_frame belongs to the configuration")
+        unknown = set(self.attitude) - set(_ATTITUDE_TYPES[kind].model_fields)
+        if unknown:
+            raise ValueError(
+                f"unknown fields of an attitude of type {kind!r}: {sorted(unknown)}"
+            )
+        if self.tilt_schedule is not None:
+            if kind != "attitude":
+                raise ValueError(f"a {kind} attitude has no tilt schedule")
+            if {"pitch_angle", "pitch_angle_profile", "blind_intervals"} & set(
+                self.attitude
+            ):
+                raise ValueError(
+                    "a tilt schedule sets the pitch and blind intervals of the attitude"
+                )
+        self.make_attitude()  # (checks the values of the fields)
 
     def make_attitude(self) -> Attitude | GlintAttitude | TargetAttitude:
         """
@@ -1471,8 +1527,9 @@ class Configuration(_CatalogModel):
     ) -> list[Instrument]:
         """
         Constructs the instruments of this configuration: its sounder, or the
-        instruments of its specifications, with the performance and resources
-        given to the sounder or to the instrument analyzed by default.
+        instruments of its specifications, each with the performance given, and
+        with the resources given to the sounder or to the instrument analyzed by
+        default (so that a satellite's totals count them once).
 
         Args:
             name (str): The name of a sounder (of its entry).
@@ -1716,11 +1773,35 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
         Returns:
             list[Spacecraft]: The spacecraft, in the order of `platforms`.
         """
-        # deferred import, as the loader imports this module
-        # pylint: disable-next=import-outside-toplevel,cyclic-import
-        from . import loader
+        return [_loader().get_spacecraft(platform) for platform in self.platforms]
 
-        return [loader.get_spacecraft(platform) for platform in self.platforms]
+    def summarize(self) -> dict[str, Any]:
+        """
+        Summarizes the entry, as a row of a table of entries (such as
+        `pandas.DataFrame([e.summarize() for e in list_entries()])`).
+
+        Returns:
+            dict[str, Any]: Its `entry` (identifier), `instrument` (name),
+            `class`, validation `tier`, `configurations` (comma-separated), and
+            `platforms` (the names of its spacecraft, comma-separated).
+        """
+        return {
+            "entry": self.id,
+            "instrument": self.name,
+            "class": self.instrument_class.value,
+            "tier": self.validation.tier.value,
+            "configurations": ", ".join(self.configurations),
+            "platforms": ", ".join(s.name for s in self.get_spacecraft()),
+        }
+
+    def _find_platform(self, platform: str | None) -> str | None:
+        """
+        Gets the identifier of a platform given by its identifier or name
+        (ignoring case), or the platform as given if it is not cataloged.
+        """
+        if platform is None or platform in self.platforms:
+            return platform
+        return _loader().find_platform(platform)
 
     def get_variants(self, name: str) -> list[str]:
         """
@@ -1812,8 +1893,8 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
                 name of its variants (see `get_variants`), or `None` to select
                 any configuration.
             grade (Grade | str | None): The grade of the use, if any.
-            platform (str | None): The identifier of the platform modeled, if
-                any.
+            platform (str | None): The identifier or name of the platform
+                modeled, if any.
 
         Returns:
             str: The identifier of the configuration.
@@ -1821,6 +1902,7 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
         Raises:
             ValueError: If the configuration is unknown, or none serves the use.
         """
+        platform = self._find_platform(platform)
         default = self.configurations[self.default_configuration]
         if configuration is not None:
             variants = self.get_variants(configuration)
@@ -1897,8 +1979,8 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
                 without one, except a reflectometry receiver's, whose antennas
                 are fixed in the body (for example,
                 `Attitude(velocity_frame="inertial", roll_angle=16)`, a roll).
-            platform (str | None): The identifier of the platform modeled, if
-                any, which selects the configuration tested on it. Using a
+            platform (str | None): The identifier or name of the platform
+                modeled, if any, which selects the configuration tested on it. Using a
                 configuration on a platform on which it was not tested gives a
                 warning.
             start (datetime.datetime | None): The start of the analysis
@@ -1918,6 +2000,7 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
                 another velocity frame or is given to a sounding other than a
                 reflectometry receiver's.
         """
+        platform = self._find_platform(platform)
         key = self.select_configuration(configuration, grade=grade, platform=platform)
         selected = self.configurations[key]
         tailored = None
@@ -2053,7 +2136,8 @@ class InstrumentEntry(_TieredEntry, _CatalogModel):
                 configuration tailors a field of view to it.
             attitude (AllAttitudes | AttitudeSchedule | None): An attitude to use
                 instead of the validated one.
-            platform (str | None): The identifier of the platform modeled.
+            platform (str | None): The identifier or name of the platform
+                modeled.
             name (str | None): The satellite's name, or `None` for the
                 instrument's.
             start (datetime.datetime | None): The start of the analysis, if the

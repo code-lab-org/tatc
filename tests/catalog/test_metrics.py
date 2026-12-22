@@ -120,6 +120,18 @@ class TestProductLimitError(unittest.TestCase):
             0.5,
         )
 
+    def test_ignores_not_finite(self):
+        """
+        Test that pixels without an angle (off the disk) do not hide the error of
+        the others.
+        """
+        self.assertAlmostEqual(
+            compute_product_limit_error(
+                [66.5, float("nan"), 77, float("nan")], [True, True, False, False], 67
+            ),
+            10,
+        )
+
     def test_one_sided_invalid(self):
         """
         Test that pixels on one side of the boundary do not locate it.

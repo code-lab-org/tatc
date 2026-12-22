@@ -479,6 +479,7 @@ class FieldGrid:
                 east = np.minimum(east, self.longitude.max())
             height = np.sin(np.radians(north)) - np.sin(np.radians(south))
             return radius**2 * np.outer(height, np.radians(east - west)).ravel()
+        areas = np.full(int(np.prod(self.shape)), np.nan)
         if self.kind == "curvilinear":
             vectors = unit_vectors(self.longitude, self.latitude).reshape(
                 self.shape + (3,)
@@ -488,11 +489,14 @@ class FieldGrid:
                 for axis in (0, 1)
             ]
             if steps[0] is not None and steps[1] is not None:
-                return (
+                areas = (
                     radius**2 * np.linalg.norm(np.cross(steps[0], steps[1]), axis=-1)
                 ).ravel()
-        areas = np.full(int(np.prod(self.shape)), np.nan)
-        areas[self.valid] = 2 * (self.reach * radius) ** 2
+                # (unknown beside cells without coordinates)
+                if not np.isnan(areas[self.valid]).any():
+                    return areas
+        rest = np.isnan(areas[self.valid])
+        areas[self.valid[rest]] = 2 * (self.reach[rest] * radius) ** 2
         return areas
 
     def candidates(

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import geopandas as gpd
 import numpy as np
 import numpy.typing as npt
 import shapely
@@ -521,6 +522,28 @@ def split_polygon(
             parts = [p for p in polygon.geoms if p.area > 1e-20]
             polygon = parts[0] if len(parts) == 1 else MultiPolygon(parts)
     return polygon
+
+
+def unproject_polygons(geometry: gpd.GeoSeries) -> npt.NDArray[np.object_]:
+    """
+    Converts polygons to WGS84 (EPSG:4326) coordinates (taken to be in them
+    if they have no coordinate reference system). Those of a projection
+    are straight in it, so their edges are divided into short segments, and
+    are split where they cross the antimeridian or encircle a pole.
+    """
+    if geometry.crs is None:
+        return geometry.to_numpy()
+    if geometry.crs.is_geographic:
+        return geometry.to_crs("EPSG:4326").to_numpy()
+    bounds = geometry.bounds
+    extent = np.maximum(bounds.maxx - bounds.minx, bounds.maxy - bounds.miny)
+    # (empty polygons have no extent)
+    segments = np.where(extent > 0, extent / 64, 1.0)
+    geometry = gpd.GeoSeries(
+        shapely.segmentize(shapely.force_2d(geometry.to_numpy()), segments),
+        crs=geometry.crs,
+    ).to_crs("EPSG:4326")
+    return np.array([split_polygon(polygon) for polygon in geometry], dtype=object)
 
 
 def build_split_polygons(longitude: npt.NDArray, latitude: npt.NDArray) -> npt.NDArray:

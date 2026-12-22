@@ -85,6 +85,50 @@ class TestBuildClimatology(unittest.TestCase):
             climatology["mean"].sel(month=12, local_hour=22.5), 1222
         )
 
+    def test_other_grids(self):
+        """
+        Tests local solar times of a curvilinear grid whose coordinates vary
+        in time, with a cell without coordinates and another dimension.
+        """
+        times = pd.date_range("2020-01-01", "2020-12-31 23:00", freq="3h")
+        regular = _local_field(times)
+        lon, lat = np.meshgrid(LON, LAT)
+        lon[0, 0] = np.nan
+        shape = (len(times), *lon.shape)
+        field = xr.DataArray(
+            np.stack([regular.values, regular.values + 1], axis=1),
+            dims=("time", "level", "y", "x"),
+            coords={
+                "time": times,
+                "XLAT": (("time", "y", "x"), np.broadcast_to(lat, shape)),
+                "XLONG": (("time", "y", "x"), np.broadcast_to(lon, shape)),
+            },
+        )
+        expected = build_climatology(regular, local_hours=8)
+        climatology = build_climatology(field, local_hours=8)
+        self.assertEqual(
+            climatology["mean"].dims, ("month", "local_hour", "level", "y", "x")
+        )
+        self.assertEqual(climatology.XLAT.dims, ("y", "x"))
+        values = climatology["mean"].to_numpy()
+        self.assertTrue(np.isnan(values[..., 0, 0]).all())
+        for level in (0, 1):
+            np.testing.assert_allclose(
+                values[:, :, level, 1:], expected["mean"].to_numpy()[:, :, 1:] + level
+            )
+
+    def test_threshold_names(self):
+        """
+        Tests that thresholds that differ by little are both kept.
+        """
+        times = pd.date_range("2020-01-01", "2020-12-31", freq="D")
+        field = _field(times, np.zeros((len(times), 3, 4)))
+        climatology = build_climatology(field, at_most=[0.1, 0.1234567, 0.1234568])
+        self.assertEqual(
+            list(climatology.data_vars)[2:],
+            ["at_most_0.1", "at_most_0.1234567", "at_most_0.1234568"],
+        )
+
     def test_invalid(self):
         """
         Tests that fields without every month, intervals of the day without
