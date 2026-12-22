@@ -28,6 +28,10 @@ Changed:
  - The columns of quantiles of `compute_revisit_statistics` and of response statistics are named by the exact quantile (`revisit p99.5` for 0.995, rather than rounded to a whole percentage). Quantiles that are repeated or not from 0 to 1 raise a `ValueError`.
  - `compute_local_time_coverage` takes at most 1440 `bins` (a minute each).
  - `collect_imaging_opportunities` raises a `TypeError` that explains the requests it takes if they are not a GeoDataFrame.
+ - Missions with failures no longer produce, or pay for, restorations and spares that could not fly before the end of a mission, unless the constellation is sustained, as was so for planned replacements. The costs of such missions are lower, and a restoration may fly earlier because these satellites no longer occupy the production line.
+ - `Deployment.simulate` warns if it is given a failure model without a seed, as nothing fails without one.
+ - The satellites of the planes of a deployment need distinct names, and `optimal_path` needs at least one stage. Both raise a `ValueError` otherwise.
+ - The phases of missions with many satellites are found for all of the satellites at once, and exact expectations and the costs of production repeat less of their work.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -78,6 +82,13 @@ Fixed:
  - `count_observations` leaves out observations that start after the period, within its last step.
  - `collect_ro_observations` and `collect_occultations` return an empty frame for a period without a duration, as the other analyses do, rather than raising an error.
  - `is_rising` of radio occultations is a boolean column also if there are no occultations.
+ - Satellites of several types that are ready in turn share launches (`DeploymentSchedule` with shared launches). Each change of type opened another vehicle, so that two launches could be planned as four.
+ - Rounding no longer skips a launch slot (such as at 0.2 years with an interval of 0.1) or leaves a satellite out of a launch that lifts it exactly (such as three of 0.1 in a capacity of 0.3).
+ - A plane that several stages reconfigure moves with the first of them decided that deploys before the mission ends, and the later ones build theirs new. The plane of the later stage was left empty, so that the mission was never deployed.
+ - The availability of a mission does not count satellites that failed before their plane was retired or reconfigured as unavailable after it.
+ - Lives drawn with a `stress` below one no longer raise an error for some seeds, and their weights no longer underflow.
+ - Histories and scenarios of zero weight are left out of weighted means, quantiles, and statistics. An infinite value of one gave a mean of `NaN`.
+ - A choice (`ChoiceValues`) of repeated layouts, a description of a sun-synchronous layout with an uncertain crossing time, and expected discounts without decisions before the end no longer raise an error.
 
 ## 3.11.0
 

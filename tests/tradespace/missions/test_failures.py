@@ -5,10 +5,10 @@ simulations of missions.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import dataclasses
 import math
 import unittest
 import warnings
-from dataclasses import dataclass
 from unittest import mock
 
 import numpy as np
@@ -43,9 +43,7 @@ from tatc.tradespace import (
 )
 from tatc.tradespace.missions import expectations as expectations_module
 from tatc.tradespace.missions.expectations import (
-    MAX_SETS,
     ExactExpectationsError,
-    _exact_sets,
     exact_expectations,
 )
 from tatc.tradespace.missions.failures import Lifetime
@@ -80,7 +78,7 @@ def _names(count):
 DEGRADE = RestorationPolicy(restore=False)
 
 
-@dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True)
 class _Fixed(Lifetime):
     """A life of a fixed duration (the first satellite only, if `first`)."""
 
@@ -253,7 +251,9 @@ class TestSimulation(unittest.TestCase):
             model.estimate(deployment).total, model.estimate(history).total
         )
         # a failure model without a seed draws no failures
-        self.assertEqual(deployment.simulate(self.failures, seed=None).failures, [])
+        with self.assertWarnsRegex(UserWarning, "without a seed"):
+            unfailed = deployment.simulate(self.failures, seed=None)
+        self.assertEqual(unfailed.failures, [])
         self.assertEqual(history.metrics()["availability"], 1.0)
 
     def test_degrade(self):
@@ -296,6 +296,46 @@ class TestSimulation(unittest.TestCase):
             if l.purpose == "restoration"
         ]
         self.assertEqual(launched, [(3.55, 1), (4.05, 1)])
+
+    def test_restorations_after_the_end(self):
+        """Satellites that could not fly before the end of the mission are not
+        produced to restore others (as planned replacements are not), but for a
+        sustained constellation."""
+        failures = FailureModel(life=ExponentialLifetime(1.0))
+        policies = [
+            RestorationPolicy(procurement_years=0.5),
+            RestorationPolicy(orbit_spares=1, ground_spares=1, replenish=True),
+        ]
+        late = 0
+        for policy in policies:
+            for seed in range(10):
+                schedule = DeploymentSchedule(
+                    years=5, production_rate=2, launch_interval=0.2
+                )
+                histories = [
+                    dataclasses.replace(schedule, sustained=sustained)
+                    .plan(_walker(1, 2), policy=policy)
+                    .simulate(failures, seed)
+                    for sustained in (False, True)
+                ]
+                end = histories[0].end
+                self.assertTrue(all(b.end < end for b in histories[0].production))
+                late += any(b.end >= end for b in histories[1].production)
+                # the missions are the same but for what they produce
+                self.assertEqual(histories[0].operating, histories[1].operating)
+                self.assertEqual(histories[0].launches, histories[1].launches)
+        self.assertGreater(late, 0)
+
+    def test_failures_need_a_seed(self):
+        """A simulation of failures without a seed warns that nothing fails."""
+        deployment = DeploymentSchedule(years=5).plan(_walker(1, 2))
+        failures = FailureModel(life=ExponentialLifetime(1.0))
+        with self.assertWarnsRegex(UserWarning, "without a seed"):
+            self.assertEqual(deployment.simulate(failures).failures, [])
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            deployment.simulate(FailureModel())
+            deployment.simulate(failures, 0)
 
     def test_restore_from_orbit(self):
         """A spare in orbit takes a failed satellite's place after drifting."""
@@ -1047,28 +1087,26 @@ class TestExpectedMissions(unittest.TestCase):
         deployment = schedule.plan(self.layout, policy=DEGRADE)
         failures = FailureModel(life=ExponentialLifetime(0.3), launch=0.05)
         capability = Capability(self.satellites, self.observations, self._metric)
-        weigh = mock.Mock(wraps=expectations_module._set_weight)
-        with mock.patch.object(expectations_module, "_set_weight", weigh):
-            exact = exact_expectations(deployment, failures, capability)
-        self.assertEqual(weigh.call_count, _exact_sets(deployment, failures))
+        exact = exact_expectations(deployment, failures, capability, max_sets=2**4)
         self.assertGreaterEqual(exact["coverage"], 0.999)
-        # reliable satellites: the sets of fewer missing cover the mission
+        # reliable satellites: the sets of at most two missing cover the mission
         reliable = FailureModel(life=ExponentialLifetime(0.001))
-        self.assertLess(_exact_sets(deployment, reliable), 2**4)
+        exact_expectations(deployment, reliable, capability, max_sets=11)
+        with self.assertRaisesRegex(ExactExpectationsError, "too many sets"):
+            exact_expectations(deployment, failures, capability, max_sets=11)
         # 20 satellites (of 4 planes of 5) of a few years: too many, at once
         large = DeploymentSchedule(years=5).plan(_walker(4, 5), policy=DEGRADE)
         failures = FailureModel(life=ExponentialLifetime(0.3))
-        self.assertGreater(_exact_sets(large, failures), MAX_SETS)
         names = _names(20)
-        weigh = mock.Mock(wraps=expectations_module._set_weight)
-        with mock.patch.object(expectations_module, "_set_weight", weigh):
+        enumerate_sets = mock.Mock(wraps=expectations_module._get_sets)
+        with mock.patch.object(expectations_module, "_get_sets", enumerate_sets):
             with self.assertRaisesRegex(ExactExpectationsError, "too many sets"):
                 exact_expectations(
                     large,
                     failures,
                     Capability(names, pd.DataFrame({"satellite": names}), len),
                 )
-        weigh.assert_not_called()
+        enumerate_sets.assert_not_called()
 
     def test_limits(self):
         """Sets are enumerated within limits, of missions without restoration
@@ -1123,6 +1161,36 @@ class TestImportanceSampling(unittest.TestCase):
             self.assertGreater(
                 (lives <= 5).mean(), 1 - life.survival(np.array([5.0]))[0]
             )
+
+    def test_relieved_lives(self):
+        """A stress less than 1 (of less failures) draws a finite life of any
+        uniform number."""
+        life = ExponentialLifetime(0.1)
+        for uniform in (0.0, 0.5, 0.99, 1 - 2.0**-53):
+            value, log_ratio = life.stressed([uniform], 0.1, 5.0)
+            self.assertTrue(math.isfinite(value) and math.isfinite(log_ratio))
+        # the ratio of a life beyond the horizon is that of the survivals to it
+        value, log_ratio = life.stressed([0.5], 0.1, 5.0)
+        self.assertGreater(value, 5)
+        self.assertAlmostEqual(log_ratio, (0.1 - 1) * 0.1 * 5)
+
+    def test_bounded_lives(self):
+        """A stressed life beyond a bounded support has no weight."""
+        life = _Fixed(2.0)
+        self.assertEqual(life.stressed([0.5], 4.0, 5.0), (2.0, -math.inf))
+        self.assertEqual(life.stressed([0.5], 0.5, 5.0), (2.0, -math.inf))
+        # (a life that outlasts the horizon has the ratio of the survivals)
+        self.assertEqual(life.stressed([0.5], 4.0, 1.0), (2.0, 0.0))
+
+    def test_histories_of_no_weight(self):
+        """Histories of no weight count in no statistic."""
+        rows = pd.DataFrame({"time": [1.0, 3.0, math.inf], "weight": [1.0, 3.0, 0.0]})
+        summary = summarize_histories(
+            rows, statistics=[Quantile("time", 0.0), StandardDeviation("time")]
+        )
+        self.assertEqual(summary["time"], 2.5)
+        self.assertEqual(summary["time histories p0"], 1.0)
+        self.assertAlmostEqual(summary["time histories std"], math.sqrt(1.5))
 
     def test_rare_losses(self):
         """Stress estimates the probability of a rare loss with less variance."""

@@ -151,14 +151,7 @@ def summarize_histories(
             have.
     """
     statistics = _history_statistics(statistics)
-    numeric = histories.select_dtypes("number")
-    named = [statistic.column for statistic in statistics]
-    unknown = sorted(set(named) - set(numeric.columns))
-    if unknown:
-        raise ValueError(
-            "statistics of columns that the histories do not have: "
-            + f"{unknown} (they have {sorted(numeric.columns)})"
-        )
+    numeric = _numeric_columns(histories, statistics, "histories")
     weights = np.ones(len(numeric))
     if "weight" in numeric.columns:
         weights = numeric.pop("weight").to_numpy(dtype=float)
@@ -211,13 +204,7 @@ def summarize_scenarios(
             have.
     """
     statistics = _history_statistics(statistics)
-    numeric = scenarios.select_dtypes("number")
-    unknown = sorted({s.column for s in statistics} - set(numeric.columns))
-    if unknown:
-        raise ValueError(
-            "statistics of columns that the scenarios do not have: "
-            + f"{unknown} (they have {sorted(numeric.columns)})"
-        )
+    numeric = _numeric_columns(scenarios, statistics, "scenarios")
     weights = np.ones(len(numeric))
     summary: dict[str, float] = {}
     for column in numeric.columns:
@@ -261,6 +248,24 @@ def _history_statistics(statistics: Sequence[Statistic]) -> tuple[Statistic, ...
     return statistics
 
 
+def _numeric_columns(
+    rows: pd.DataFrame, statistics: Sequence[Statistic], over: str
+) -> pd.DataFrame:
+    """
+    Gets the numeric columns of histories (or of what else the statistics
+    are `over`, such as scenarios), raising a `ValueError` if a statistic is
+    of a column that they do not have.
+    """
+    numeric = rows.select_dtypes("number")
+    unknown = sorted({s.column for s in statistics} - set(numeric.columns))
+    if unknown:
+        raise ValueError(
+            f"statistics of columns that the {over} do not have: "
+            + f"{unknown} (they have {sorted(numeric.columns)})"
+        )
+    return numeric
+
+
 def _history_name(statistic: Statistic, over: str = "histories") -> str:
     """
     Gets the name of a statistic of a column over the histories of a
@@ -286,6 +291,7 @@ def _weighted_statistic(
     otherwise weighted (a quantile of the weighted distribution, and a
     standard deviation that is `NaN` with an infinite value).
     """
+    values = _weighed(values, weights)
     known = ~np.isnan(values)
     given = weights[known]
     if len(given) == 0 or np.all(given == given[0]):
@@ -293,13 +299,11 @@ def _weighted_statistic(
     if isinstance(statistic, Quantile):
         return _weighted_quantile(values, weights, statistic.q)
     if isinstance(statistic, Probability):
-        if weights[known].sum() <= 0:
-            return math.nan
         requirement = Requirement(
             statistic.column, statistic.operator, statistic.threshold
         )
         met = requirement.met(values[known])
-        return float(np.sum(weights[known] * met) / np.sum(weights[known]))
+        return float(np.sum(given * met) / np.sum(given))
     count = known.sum()
     if count < 2 or np.isinf(values[known]).any():
         return math.nan
@@ -308,13 +312,21 @@ def _weighted_statistic(
     return float(np.sqrt(variance * count / (count - 1)))
 
 
+def _weighed(values: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """
+    The values, with those of no weight missing (`NaN`), such as of a history
+    that stressed failures draw but that cannot occur without the stress.
+    """
+    return np.where(weights > 0, values, np.nan)
+
+
 def _weighted_mean(values: np.ndarray, weights: np.ndarray) -> float:
     """
     The weighted mean of the known values (not `NaN`, but infinite ones),
-    `NaN` without any.
+    `NaN` without any of positive weight.
     """
-    known = ~np.isnan(values)
-    if not known.any() or weights[known].sum() <= 0:
+    known = ~np.isnan(_weighed(values, weights))
+    if not known.any():
         return math.nan
     return float(np.sum(weights[known] * values[known]) / np.sum(weights[known]))
 
@@ -325,7 +337,7 @@ def _weighted_quantile(values: np.ndarray, weights: np.ndarray, q: float) -> flo
     their weights: the least value whose cumulative weight reaches the share
     `q` of the total (as numpy's `inverted_cdf`).
     """
-    known = ~np.isnan(values)
+    known = ~np.isnan(_weighed(values, weights))
     values, weights = values[known], weights[known]
     if len(values) == 0:
         return math.nan

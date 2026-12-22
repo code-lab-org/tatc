@@ -163,13 +163,9 @@ def expected_discounts(
         raise ValueError("the times of the decisions must increase")
     times = times[times < end - _TOLERANCE]
     levels = np.asarray(levels, dtype=float)
-    values = paths.values[:, paths.index(times)] if len(times) else None
-    if values is None:
-        found = np.zeros((paths.count, len(levels)), dtype=int)
-    else:
-        found = _first_indices(values, levels, operator)
+    found = _first_indices(paths.values[:, paths.index(times)], levels, operator)
     reached = found < len(times)
-    when = np.where(reached, times[np.minimum(found, max(len(times) - 1, 0))], end)
+    when = np.append(times, end)[found]
     growth = 1.0 + discount_rate
     paid = np.where(reached, growth ** -(start + when), 0.0)
     if rule == "continuous":
@@ -267,7 +263,9 @@ def optimal_path(
         )
     if stages is not None and stages < 1:
         raise ValueError("a path has at least one stage")
-    limit = stages if stages is not None else (max_stages or count)
+    if max_stages is not None and max_stages < 1:
+        raise ValueError("max_stages must be at least 1")
+    limit = next(k for k in (stages, max_stages, count) if k is not None)
     value, backs = start.copy(), []
     best = StagedPath(math.inf, ())
     columns = np.arange(count)
