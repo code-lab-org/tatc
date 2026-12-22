@@ -7,21 +7,13 @@ write, and of the periods of data they cite.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
-from typing import Annotated, Any
+from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, Field, model_validator
 
-
-class _CatalogModel(BaseModel):
-    """
-    Base class that rejects unknown fields, as catalog files are written by hand.
-    """
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
+from ._base import CatalogModel
 
 
 def _parse_day(text: str) -> date:
@@ -116,16 +108,6 @@ A period of dates (see `get_period_days`), such as `2026-10-02`,
 """
 
 
-def _get_digest(content: dict[str, Any]) -> str:
-    """
-    Gets the digest of the values of a configuration (of an instrument or a
-    system) that affect analysis results, with which a validation record
-    identifies the configuration it tested.
-    """
-    encoded = json.dumps(content, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-
-
 def _get_days_apart(first: str, second: str) -> int:
     """
     Gets the days between the nearest days of two periods (0 if they share one).
@@ -137,7 +119,7 @@ def _get_days_apart(first: str, second: str) -> int:
     )
 
 
-class Metric(_CatalogModel):
+class Metric(CatalogModel):
     """
     A value of a metric from a comparison with reference data.
     """
@@ -154,7 +136,7 @@ class Metric(_CatalogModel):
     )
 
 
-class Transfer(_CatalogModel):
+class Transfer(CatalogModel):
     """
     The results of a configuration on a platform on which it was not tested,
     which do not count toward its validation.
@@ -164,7 +146,7 @@ class Transfer(_CatalogModel):
     metrics: tuple[Metric, ...] = Field(..., min_length=1, description="The results.")
 
 
-class ConfigurationRecord(_CatalogModel):
+class ConfigurationRecord(CatalogModel):
     """
     The results of validating a configuration, written by a validation script.
     """
@@ -209,7 +191,7 @@ class ConfigurationRecord(_CatalogModel):
         return self
 
 
-class ValidationRecord(_CatalogModel):
+class ValidationRecord(CatalogModel):
     """
     The results of validating the configurations of an entry.
     """

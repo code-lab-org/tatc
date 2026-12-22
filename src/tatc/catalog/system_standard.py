@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 from .standard import EntryValidation, Gate, _combine, _evaluate_record
 
 if TYPE_CHECKING:
-    from .system_schemas import SystemEntry
+    from .systems import SystemEntry
 
 SYSTEM_STANDARD_VERSION = 3
 """The version of the thresholds in `get_system_gates`."""

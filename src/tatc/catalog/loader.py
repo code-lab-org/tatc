@@ -27,16 +27,13 @@ from ..schemas import (
 )
 from ..schemas.orbit import AllOrbits
 from ..schemas.space.base import AllAttitudes
-from .schemas import InstrumentEntry, InstrumentPayload, Reflection
+from .entries import InstrumentEntry, InstrumentPayload
+from .networks import _read_table
+from .soundings import Reflection
 from .standard import Grade, InstrumentClass, Tier
-from .system_schemas import (
-    SatelliteSystem,
-    Spacecraft,
-    SystemEntry,
-    _read_table,
-    parse_system,
-)
+from .system_schemas import parse_system
 from .system_standard import SystemClass, SystemGrade
+from .systems import SatelliteSystem, Spacecraft, SystemEntry
 
 _RESOURCES = pathlib.Path(__file__).parents[1] / "resources"
 _ENTRIES = _RESOURCES / "instruments"

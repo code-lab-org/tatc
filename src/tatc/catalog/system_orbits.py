@@ -1,5 +1,5 @@
 """
-The orbits of the catalog's satellite systems (see `tatc.catalog.system_schemas`):
+The orbits of the catalog's satellite systems (see `tatc.catalog.systems`):
 the planes of orbits at the plane grade, and the geostationary slots and repeat
 ground tracks (`tatc.schemas.RepeatGroundTrackOrbit`) at the ground track grade.
 
@@ -21,7 +21,7 @@ from ..schemas import (
     RepeatGroundTrackOrbit,
     SunSynchronousOrbit,
 )
-from .records import _CatalogModel
+from ._base import CatalogModel
 
 SLOT_EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
 """
@@ -35,7 +35,7 @@ in latitude, if it is inclined, which is not cataloged).
 RELATIVE_VALUES = ("phase", "right_ascension_ascending_node")
 
 
-class SunSynchronousPlane(_CatalogModel):
+class SunSynchronousPlane(CatalogModel):
     """
     The plane of a sun-synchronous orbit, at the plane grade: its mean altitude
     and the local time of its ascending node, and, for an orbit whose local time
@@ -167,7 +167,7 @@ class SunSynchronousPlane(_CatalogModel):
         return text
 
 
-class InclinedPlane(_CatalogModel):
+class InclinedPlane(CatalogModel):
     """
     The plane of an inclined circular orbit, at the plane grade: its mean
     altitude and inclination. Built as a `CircularOrbit` at an epoch. Its right
@@ -255,7 +255,7 @@ class InclinedPlane(_CatalogModel):
         return text
 
 
-class GeostationarySlot(_CatalogModel):
+class GeostationarySlot(CatalogModel):
     """
     The longitude of a geostationary orbit, at the ground track grade. Built as
     a `GeosynchronousOrbit` at an epoch, maintained at its longitude.
