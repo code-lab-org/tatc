@@ -70,6 +70,7 @@ from .space import (
     WalkerDistribution,
 )
 from .surface import (
+    AllObservingSurfaceObjects,
     AllSurfaceObjects,
     GroundStation,
     Point,
@@ -79,7 +80,7 @@ from .surface import (
     TerrainMask,
 )
 
-AllPlatforms = Satellite | Aircraft | SurfacePlatform | RadarStation
+AllPlatforms = Satellite | Aircraft | AllObservingSurfaceObjects
 """
 Observing platforms: satellites, aircraft, fixed surface platforms, and
 radar stations (see `tatc.analysis.collect_footprints`).

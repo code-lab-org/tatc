@@ -50,6 +50,7 @@ Usage:
 import json
 import pathlib
 import re
+import time
 from datetime import date, datetime, timezone
 
 import numpy as np
@@ -72,6 +73,8 @@ AMERIFLUX = "https://amfcdn.lbl.gov/api/v1/site_display/AmeriFlux"
 EPQS = "https://epqs.nationalmap.gov/v1/json"
 # the elevations of EPQS below which a point has no data
 EPQS_MISSING = -1e5
+# the requests of EPQS for a point before giving up
+EPQS_ATTEMPTS = 5
 # the data product whose latest month gives the stations reporting
 MEMBERSHIP_PRODUCTS = {
     # triple aspirated air temperature, measured at the top of each tower
@@ -251,18 +254,30 @@ def read_ameriflux(directory: pathlib.Path) -> pd.DataFrame:
 def read_3dep(station: pd.Series, directory: pathlib.Path) -> float:
     """
     Gets the 3DEP ground elevation (meters) at a station's position, `NaN`
-    where 3DEP has no data.
+    where 3DEP has no data. The service reports some errors as text with a
+    successful status, so only a response with a value is kept in the cache,
+    and others are requested again.
     """
-    data = cached_download(
-        EPQS,
-        directory / "epqs" / f"{station.id}.json",
-        x=station.longitude,
-        y=station.latitude,
-        units="Meters",
-        wkid=4326,
-        includeDate="false",
-    )
-    value = json.loads(data).get("value")
+    path = directory / "epqs" / f"{station.id}.json"
+    for attempt in range(EPQS_ATTEMPTS):
+        data = cached_download(
+            EPQS,
+            path,
+            x=station.longitude,
+            y=station.latitude,
+            units="Meters",
+            wkid=4326,
+            includeDate="false",
+        )
+        try:
+            value = json.loads(data)["value"]
+            break
+        except (ValueError, KeyError, TypeError):
+            path.unlink()
+            if attempt < EPQS_ATTEMPTS - 1:
+                time.sleep(2**attempt)
+    else:
+        raise RuntimeError(f"no 3DEP elevation of {station.id}: {data[:200]!r}")
     elevation = np.nan if value is None else float(value)
     return np.nan if elevation < EPQS_MISSING else elevation
 
