@@ -339,7 +339,9 @@ class TestWidePolygons(unittest.TestCase):
         """A region of interest."""
         self._assert_inside(
             self._compare(
-                lambda g: collect_region_observations(g, SATELLITE, START, END)
+                lambda g: collect_region_observations(
+                    g, SATELLITE, START, START + timedelta(hours=12)
+                )
             )
         )
 

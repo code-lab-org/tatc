@@ -216,22 +216,6 @@ class TestGPOrbit(unittest.TestCase):
         orbit.elements[1].epoch = start + timedelta(days=90)
         self.assertEqual(orbit.get_closest_element_index(time), 1)
 
-    def test_get_derived_orbit(self):
-        """
-        Test that a derived orbit can be created from the GeneralPerturbationsOrbit object.
-        """
-        derived_orbit = self.test_orbit.get_derived_orbit(20, 10)
-        self.assertAlmostEqual(
-            derived_orbit.get_mean_anomaly(),
-            self.test_orbit.get_mean_anomaly() + 20,
-            delta=0.001,
-        )
-        self.assertAlmostEqual(
-            derived_orbit.get_right_ascension_ascending_node(),
-            self.test_orbit.get_right_ascension_ascending_node() + 10,
-            delta=0.001,
-        )
-
     def test_get_derived_orbit_shifts_every_element(self):
         """
         Test that get_derived_orbit applies the same mean anomaly and

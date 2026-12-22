@@ -170,31 +170,6 @@ class TestMolniyaOrbit(unittest.TestCase):
                 self.assertLess(abs(rate), 0.01, (perigee_altitude, inclination))
             self.assertAlmostEqual(subpoint.latitude.degrees[0], inclination, delta=0.2)
 
-    def test_get_derived_orbit_preserves_other_fields(self):
-        """
-        Test that get_derived_orbit preserves perigee_altitude,
-        northern_coverage, and epoch unchanged.
-        """
-        derived_orbit = self.test_orbit.get_derived_orbit(20, 10)
-        self.assertEqual(
-            derived_orbit.perigee_altitude, self.test_orbit.perigee_altitude
-        )
-        self.assertEqual(
-            derived_orbit.northern_coverage, self.test_orbit.northern_coverage
-        )
-        self.assertEqual(derived_orbit.epoch, self.test_orbit.epoch)
-
-    def test_get_derived_orbit(self):
-        """
-        Test that the MolniyaOrbit schema correctly derives a new orbit with the specified parameters.
-        """
-        derived_orbit = self.test_orbit.get_derived_orbit(20, 10)
-        self.assertAlmostEqual(
-            derived_orbit.right_ascension_ascending_node,
-            self.test_orbit.right_ascension_ascending_node + 10,
-            delta=0.001,
-        )
-
     def test_derived_orbit_leads_by_its_mean_anomaly(self):
         """
         Test that a member derived a quarter (or three quarters) of the

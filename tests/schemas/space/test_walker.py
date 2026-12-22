@@ -33,20 +33,7 @@ class TestWalkerConstellation(unittest.TestCase):
             "relative_spacing": 0,
         }
         self.d420_con = WalkerConstellation(**self.d420_data)
-        self.s420_data = {
-            "name": "Test Constellation",
-            "configuration": "star",
-            "orbit": {
-                "mean_altitude": "400000",
-                "inclination": 51.6,
-                "right_ascension_ascending_node": 180,
-                "true_anomaly": 180,
-            },
-            "instruments": [{"name": "Test Instrument", "field_of_regard": 25.0}],
-            "number_satellites": 4,
-            "number_planes": 2,
-            "relative_spacing": 0,
-        }
+        self.s420_data = {**self.d420_data, "configuration": "star"}
         self.s420_con = WalkerConstellation(**self.s420_data)
         # 24/3/1 Walker delta and star constellations
         self.d2431_con = WalkerConstellation(
@@ -74,45 +61,21 @@ class TestWalkerConstellation(unittest.TestCase):
 
     def test_invalid_planes(self):
         """
-        Test that the WalkerConstellation schema raises a ValidationError when the number of planes is invalid.
+        Test that more planes than satellites are rejected.
         """
-        bad_data = {
-            "name": "Test Constellation",
-            "configuration": "delta",
-            "orbit": {
-                "mean_altitude": "400000",
-                "inclination": 51.6,
-                "right_ascension_ascending_node": 180,
-                "true_anomaly": 180,
-            },
-            "instruments": [{"name": "Test Instrument", "field_of_regard": 25.0}],
-            "number_satellites": 5,
-            "number_planes": 6,
-            "relative_spacing": 1,
-        }
-        with self.assertRaises(ValidationError):
-            WalkerConstellation(**bad_data)
+        with self.assertRaisesRegex(ValidationError, "planes"):
+            WalkerConstellation(**{**self.d420_data, "number_planes": 5})
 
     def test_invalid_relative_spacing(self):
         """
-        Test that the WalkerConstellation schema raises a ValidationError when the relative spacing is invalid.
+        Test that a relative spacing not less than the number of planes is
+        rejected.
         """
-        bad_data = {
-            "name": "Test Constellation",
-            "configuration": "delta",
-            "orbit": {
-                "mean_altitude": "400000",
-                "inclination": 51.6,
-                "right_ascension_ascending_node": 180,
-                "true_anomaly": 180,
-            },
-            "instruments": [{"name": "Test Instrument", "field_of_regard": 25.0}],
-            "number_satellites": 5,
-            "number_planes": 2,
-            "relative_spacing": 5,
-        }
-        with self.assertRaises(ValidationError):
-            WalkerConstellation(**bad_data)
+        for relative_spacing in (2, 5):
+            with self.assertRaisesRegex(ValidationError, "spacing"):
+                WalkerConstellation(
+                    **{**self.d420_data, "relative_spacing": relative_spacing}
+                )
 
     def test_number_planes_equal_to_number_satellites_is_valid(self):
         """

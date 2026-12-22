@@ -116,10 +116,15 @@ class TestFragments(unittest.TestCase):
 
     def test_defaults(self):
         """Fragments have default variables."""
-        self.assertGreater(DesignSpace(layout=walker_space(altitude=500e3)).size(), 100)
-        self.assertGreater(
-            DesignSpace(layout=sso_planes_space(altitude=500e3)).size(), 100
-        )
+        for fragment in (walker_space, sso_planes_space):
+            with self.subTest(fragment.__name__):
+                designs = DesignSpace(layout=fragment(altitude=500e3)).sample(20)
+                self.assertGreater(len({design.key for design in designs}), 15)
+                for design in designs:
+                    satellites = build_constellation(
+                        design.layout, IMAGER, epoch=EPOCH, altitude=500e3
+                    )
+                    self.assertEqual(len(satellites), count_satellites(design.layout))
 
     def test_single_constraint(self):
         """Fragments take a constraint, or a sequence of them."""

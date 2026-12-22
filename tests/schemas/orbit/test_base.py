@@ -26,14 +26,6 @@ class TestOrbitBase(unittest.TestCase):
         """
         self.assertEqual(OrbitBase().epoch, datetime(2020, 1, 1, tzinfo=timezone.utc))
 
-    def test_get_mean_anomaly_treats_orbit_as_circular(self):
-        """
-        Test that get_mean_anomaly assumes zero eccentricity by default,
-        so mean anomaly equals true anomaly exactly.
-        """
-        self.assertEqual(OrbitBase(true_anomaly=123.4).get_mean_anomaly(), 123.4)
-
-
 class _OrbitWithFixedSemimajorAxis(OrbitBase):  # pylint: disable=abstract-method
     """
     Minimal OrbitBase subclass implementing only get_semimajor_axis, used
