@@ -1,0 +1,38 @@
+id: snotel
+name: SNOTEL network
+aliases: [SNOTEL, Snow Telemetry network, NRCS SNOTEL]
+system_class: surface_network
+selection: The USDA Natural Resources Conservation Service's network of automated stations in the mountain snowpacks of the western United States and Alaska, which measure snow water equivalent (on a snow pillow), snow depth, precipitation, and air temperature (and at many stations, soil moisture and temperature) and report them hourly, for water supply forecasting and climate studies.
+operator: USDA Natural Resources Conservation Service, National Water and Climate Center
+stations:
+  file: snotel.csv
+  as_of: 2026-12-22
+  provenance:
+    kind: measured
+    source: validate_system_nrcs.py --fit, the active stations of the SNTL network in the NRCS's Air and Water Database (AWDB) REST API, at their positions and elevations
+    platforms: [snotel]
+    period: "2026-12-22"
+default_configuration: station
+configurations:
+  station:
+    grade: siting
+    description: Each station's in-situ snowpack and meteorological measurements, representing a disk about the station.
+    height: 0.5
+    instruments:
+      - type: in_situ
+        parameters:
+          name: SNOTEL
+          radius: 1000
+        provenance:
+          radius:
+            kind: placeholder
+            source: An assumption of the area a station's measurements represent (a radius of 1 km), not a property of the sensors; snowpack varies with elevation, aspect, and forest cover over shorter distances, so give the radius for the variable of a study when building stations (build(radius=...))
+    provenance:
+      height:
+        kind: placeholder
+        source: A SNOTEL station's snow pillow lies on the ground and its air temperature sensor is on a mast above the deepest snowpack, at a height that varies by site; a nominal 0.5 m above the table's ground elevation sets only the altitude of the in-situ instrument, whose footprint does not depend on it
+limitations:
+  - The footprint of each station's in-situ instrument is a disk of an assumed radius; a snow pillow measures the snowpack of a few square meters, sited in a forest clearing to represent the snowpack about it.
+  - The positions of the stations are not tested against an independent source.
+  - Only active stations of the SNTL network are listed, not those of SNOTEL Lite (SNTLT), most of which measure snow depth but not snow water equivalent, nor the manual snow courses.
+  - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the stations' reporting intervals (hourly).

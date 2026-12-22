@@ -1,13 +1,16 @@
 """
 The stations of the catalog's networks compared with independent sources: the
 NEXRAD Level II archive on AWS (the radars' own metadata and the volumes they
-scanned), NCEI's station tables, and the stations that report data on days.
+scanned), NCEI's station tables, the ground elevations of public DEMs, and the
+stations that report data on days.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
 import io
+import json
 import logging
+import math
 import pathlib
 import re
 import struct
@@ -23,6 +26,12 @@ LEVEL_2 = "https://unidata-nexrad-level2.s3.amazonaws.com/"
 # NCEI's Historical Observing Metadata Repository (HOMR): its tables of the
 # stations of a network (such as nexrad, asos, or awos)
 HOMR_FILE = "https://www.ncei.noaa.gov/access/homr/file/{}-stations.txt"
+# the 1/3 arc-second tiles of the USGS 3D Elevation Program (3DEP), named by
+# their northwest corners
+DEP_TILE = (
+    "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/"
+    "{0}/USGS_13_{0}.tif"
+)
 GEOD = Geod(ellps="WGS84")
 FEET = 0.3048
 
@@ -36,6 +45,52 @@ def cached_download(url: str, path: pathlib.Path, **params) -> bytes:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(get_with_retries(url, params=params or None).content)
     return path.read_bytes()
+
+
+def dep_tile(longitude: float, latitude: float) -> str:
+    """Gets the name of the 3DEP 1/3 arc-second tile of a position."""
+    north, west = math.floor(latitude) + 1, -math.floor(longitude)
+    return f"{'n' if north >= 0 else 's'}{abs(north):02d}{'w' if west >= 0 else 'e'}{abs(west):03d}"
+
+
+def read_dem_elevations(
+    table: pd.DataFrame, path: pathlib.Path, dep: bool = True
+) -> pd.Series:
+    """
+    Gets the ground elevations (meters above mean sea level) of the 3DEP 1/3
+    arc-second DEM at a table's positions (with `latitude` and `longitude`), or
+    of the Copernicus DEM GLO-30 where 3DEP has no data (or only of the
+    Copernicus DEM, without `dep`), `NaN` where neither has, by the table's
+    index. Over water, both give the surface of their hydro-flattened water
+    bodies (and the Copernicus DEM 0 over the sea). Elevations are cached by
+    position in a JSON file at `path`.
+    """
+    # pylint: disable=import-outside-toplevel
+    from tatc.preprocess import get_copernicus_dem_tile_urls, sample_dem_elevation
+
+    cache = json.loads(path.read_text()) if path.exists() else {}
+    keys = [f"{row.longitude:.6f},{row.latitude:.6f}" for row in table.itertuples()]
+    for count, (key, row) in enumerate(zip(keys, table.itertuples())):
+        if key in cache:
+            continue
+        sources = get_copernicus_dem_tile_urls(row.longitude, row.latitude)
+        if dep:
+            sources = [DEP_TILE.format(dep_tile(row.longitude, row.latitude))] + sources
+        try:
+            cache[key] = sample_dem_elevation(sources, row.longitude, row.latitude)
+        except ValueError:
+            cache[key] = None
+        if count % 100 == 0:
+            print(f"  {count} of {len(table)} elevations", flush=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(cache))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cache))
+    return pd.Series(
+        [np.nan if cache[key] is None else cache[key] for key in keys],
+        index=table.index,
+        dtype=float,
+    )
 
 
 def read_homr_table(kind: str, directory: pathlib.Path) -> pd.DataFrame:

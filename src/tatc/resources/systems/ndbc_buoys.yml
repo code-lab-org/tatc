@@ -1,0 +1,35 @@
+id: ndbc_buoys
+name: NDBC weather buoys
+aliases: [NDBC buoys, NOAA weather buoys, NDBC moored buoys]
+system_class: surface_network
+selection: NOAA's National Data Buoy Center's network of moored weather buoys in the coastal and offshore waters of the United States (the Atlantic, the Gulf of America, the Caribbean, the Pacific, the Bering Sea, the Gulf of Alaska, and the Great Lakes), which measure wind, air pressure, air and sea surface temperature, and waves, and report them hourly or more often, for marine forecasts and warnings.
+operator: NOAA National Data Buoy Center
+stations:
+  file: ndbc_buoys.csv
+  as_of: 2026-12-22
+  provenance:
+    kind: measured
+    source: validate_system_ndbc.py --fit, the active moored buoys of NDBC's Meteorological/Ocean program in its list of active stations, at the positions of their current deployments in its station metadata, with the site elevations of its list (0 at sea, the surface of a Great Lake) and the heights of their anemometers above the water
+    platforms: [ndbc_buoys]
+    period: "2026-12-22"
+default_configuration: buoy
+configurations:
+  buoy:
+    grade: siting
+    description: Each buoy's in-situ meteorological and ocean measurements, at the height of its anemometer above the water, representing a disk about the buoy's mooring.
+    instruments:
+      - type: in_situ
+        parameters:
+          name: NDBC buoy
+          radius: 10000
+        provenance:
+          radius:
+            kind: placeholder
+            source: An assumption of the area a buoy's measurements represent (a radius of 10 km, at the scale of a marine forecast zone's observations), not a property of the sensors; give the radius for the variable of a study when building stations (build(radius=...))
+limitations:
+  - The footprint of each buoy's in-situ instrument is a disk of an assumed radius; its measurements represent an area that depends on the variable and the weather, larger offshore than near coasts.
+  - A moored buoy moves about its anchor, by up to a few kilometers in deep water, and its position is the nominal position of its current deployment; the positions are not tested against an independent source.
+  - At any time some buoys are adrift or awaiting service, and the Great Lakes buoys are removed for the winter (about November to April); the table lists every active station whatever its state.
+  - The height of each buoy is that of its anemometer (about 4 to 5 m above the water on most hulls); its air temperature sensor is about 1 m lower, and its water temperature sensor below the surface.
+  - Only NDBC's own moored buoys are listed, not its coastal stations (C-MAN), the Tropical Atmosphere Ocean array, its tsunami (DART) stations, nor the buoys of IOOS regional associations and other partners whose data NDBC distributes.
+  - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the buoys' reporting intervals.

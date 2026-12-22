@@ -1,0 +1,30 @@
+{
+  "entry_id": "scan",
+  "configurations": {
+    "station": {
+      "digest": "756fa83c833a3e50654bdd89e4723a4091ae036c23fedd42635ec226c2f059e2",
+      "standard_version": 3,
+      "tatc_version": "3.11.0",
+      "source": "validation/catalog/validate_system_nrcs.py",
+      "reference": "the ground elevations of the USGS 3DEP 1/3 arc-second DEM, and the stations reporting soil moisture to the NRCS's Air and Water Database",
+      "period": "2026-12-22",
+      "platforms": [
+        "scan"
+      ],
+      "metrics": [
+        {
+          "name": "ground_elevation_error_p95",
+          "value": 4.1691
+        },
+        {
+          "name": "membership_recall",
+          "value": 100.0
+        },
+        {
+          "name": "membership_precision",
+          "value": 94.2857
+        }
+      ]
+    }
+  }
+}
