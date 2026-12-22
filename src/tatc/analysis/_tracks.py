@@ -75,17 +75,6 @@ class _Platform(Protocol):
         ...
 
 
-class _InstrumentedPlatform(_Platform, Protocol):
-    """
-    An observing platform that carries instruments (a `Satellite`,
-    `Aircraft`, or `SurfacePlatform`).
-    """
-
-    def get_instrument(self, index: int = 0) -> Instrument:
-        """Gets an instrument, bound to the platform's attitude."""
-        ...
-
-
 def _get_platform_altaz(platform_altaz: bool, sat_altaz: bool | None) -> bool:
     """
     Gets whether to include a platform's angles, given the deprecated
