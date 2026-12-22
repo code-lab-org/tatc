@@ -217,7 +217,8 @@ def generate_cells_equal_area(
             if the cells are weighted by their areas. A mask across the
             antimeridian has longitudes beyond 180 degrees (such as from 170
             to 190 degrees), and is split at it, so that its parts on either
-            side are clipped from the same cells.
+            side are clipped from the same cells. Likewise, the part of a
+            mask beyond 90 degrees latitude is across the pole.
         standard_parallel (float | None): The latitude (degrees) at which the
             cells of a cylindrical equal-area grid are `distance` wide, at
             most 85 degrees north or south, or None for bands of latitude.
@@ -233,7 +234,7 @@ def generate_cells_equal_area(
             beyond 85 degrees north or south, or the mask is not valid.
     """
     edges, counts = _get_equal_area_bands(distance, standard_parallel)
-    mask = resolve_mask(mask)
+    mask = resolve_mask(mask, clip_poles=False)
     if mask is not None and (
         max(abs(mask.bounds[0]), abs(mask.bounds[2])) > 180
         or max(abs(mask.bounds[1]), abs(mask.bounds[3])) > 90

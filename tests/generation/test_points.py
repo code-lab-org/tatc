@@ -8,6 +8,7 @@ import unittest
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import pyproj
 import shapely
 from shapely.geometry import MultiPolygon, Polygon, box
@@ -15,6 +16,7 @@ from shapely.geometry import MultiPolygon, Polygon, box
 from tatc import constants, utils
 from tatc.utils.footprints import _transform
 from tatc.generation import (
+    generate_cells_uniform_angular_spacing,
     generate_points_fibonacci_lattice,
     generate_points_random,
     generate_points_uniform_angular_distance,
@@ -253,6 +255,52 @@ class TestPointGenerators(unittest.TestCase):
                 np.testing.assert_allclose(
                     actual[np.lexsort(actual.round(6).T)], expected[order], atol=1e-9
                 )
+
+    def test_mask_of_polygons_at_different_turns(self):
+        """
+        Test that a mask of a polygon across the antimeridian and another of
+        ordinary longitudes has the points in each.
+        """
+        parts = [box(170, 0, 190, 10), box(-180, 20, -100, 30)]
+        for generate in (
+            generate_points_fibonacci_lattice,
+            generate_points_uniform_spacing,
+        ):
+            with self.subTest(generate=generate.__name__):
+                expected = [generate(200e3, mask=part) for part in parts]
+                points = generate(200e3, mask=MultiPolygon(parts))
+                self.assertEqual(
+                    set(points.point_id), set(pd.concat(expected).point_id)
+                )
+                self.assertEqual(len(points), sum(map(len, expected)))
+
+    def test_uniform_points_are_at_the_centers_of_cells(self):
+        """
+        Test that points are at the centers of the cells of the same grid, also
+        if the spacing does not divide the Earth evenly.
+        """
+        for theta in (30, 180 / 3.5, 75, 120):
+            with self.subTest(theta=theta):
+                points = generate_points_uniform_angular_distance(theta, theta)
+                west, south, east, north = generate_cells_uniform_angular_spacing(
+                    theta, theta
+                ).bounds.values.T
+                centers = np.column_stack([west + east, south + north]) / 2
+                np.testing.assert_allclose(points.get_coordinates(), centers, atol=1e-9)
+
+    def test_very_fine_lattice(self):
+        """
+        Test that points of a lattice 100 meters apart are evenly spaced (the
+        longitudes of its 5e10 points lose precision in floating point).
+        """
+        points = generate_points_fibonacci_lattice(
+            100, mask=box(10, 1, 10.01, 1.01)
+        ).geometry
+        x, y = shapely.get_coordinates(points).T * constants.EARTH_MEAN_RADIUS
+        x, y = np.radians(x) * np.cos(np.radians(1)), np.radians(y)
+        distance = np.hypot(x[:, np.newaxis] - x, y[:, np.newaxis] - y)
+        np.fill_diagonal(distance, np.inf)
+        self.assertGreater(distance.min(), 80)
 
     def test_small_mask_of_a_fine_lattice(self):
         """
@@ -560,6 +608,29 @@ class TestGeneratePointsRandom(unittest.TestCase):
         points = generate_points_random(500, mask=mask, weights=weights, seed=0)
         self.assertTrue(points.intersects(mask).all())
 
+    def test_weights_in_proportion_to_parts_of_cells_in_mask(self):
+        """
+        Test that cells partly in a mask are sampled in proportion to their
+        weight and the share of their area in it, however small.
+        """
+        weights = np.zeros((18, 36))
+        weights[8, 18:20] = 1, 3
+        # all of the triangle's area is in the cells, by longitude
+        mask = Polygon([(9.99, 5), (10.01, 5), (10.01, 5.01), (9.99, 5)])
+        points = generate_points_random(20000, mask=mask, weights=weights, seed=0)
+        # a quarter of the triangle is west of 10 degrees, of a third the weight
+        self.assertAlmostEqual((points.geometry.x < 10).mean(), 0.1, delta=0.01)
+        self.assertTrue(points.intersects(mask).all())
+
+    def test_weights_masked_array(self):
+        """
+        Test that masked weights (cells without data) are not sampled.
+        """
+        weights = np.ma.masked_equal([[1, 255], [255, 255]], 255)
+        points = generate_points_random(100, weights=weights, seed=0)
+        self.assertLessEqual(points.geometry.x.max(), 0)
+        self.assertGreaterEqual(points.geometry.y.min(), 0)
+
     def test_weights_invalid(self):
         """
         Test that negative, infinite, or non-two-dimensional weights, invalid
@@ -573,6 +644,11 @@ class TestGeneratePointsRandom(unittest.TestCase):
             {"weights": np.ones(10)},
             {"weights": weights, "weights_bounds": (10, 0, 0, 10)},
             {"weights": weights, "mask": box(0, 0, 10, 10)},
+            # (touches the cell along two of its edges)
+            {
+                "weights": weights,
+                "mask": box(110, 30, 120, 50).union(box(110, 30, 130, 40)),
+            },
             {"weights": np.zeros((18, 36))},
         ]:
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):

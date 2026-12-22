@@ -322,6 +322,18 @@ class TestCellGenerators(unittest.TestCase):
                 < 1e-9
             )
 
+    def test_tiny_masks(self):
+        """
+        Test that masks of a few meters give the parts of large cells in them.
+        """
+        mask = box(10, 10, 10.00001, 10.00001)
+        for cells in (
+            generate_cells_uniform_spacing(500e3, mask=mask),
+            generate_cells_equal_area(500e3, mask=mask),
+        ):
+            self.assertEqual(len(cells), 1)
+            self.assertAlmostEqual(cells.geometry.iloc[0].area / mask.area, 1, 6)
+
     def test_uniform_cells_cover_the_earth(self):
         """
         Test that cells cover the Earth, without going beyond it, whether or

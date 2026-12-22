@@ -10,11 +10,17 @@ import geopandas as gpd
 import numpy as np
 from shapely.geometry import MultiPolygon, Point, Polygon, box
 
+from tatc.generation import (
+    generate_cells_uniform_spacing,
+    generate_points_fibonacci_lattice,
+    generate_points_random,
+    generate_points_uniform_spacing,
+)
 from tatc.generation._grid import (
     find_columns,
+    find_longitudes,
     get_uniform_edges,
     resolve_mask,
-    shift_longitudes,
 )
 
 
@@ -112,21 +118,22 @@ class TestColumns(unittest.TestCase):
         )
         self.assertEqual((list(column), list(turn)), ([0, 0], [-360, 0]))
 
-    def test_shift_longitudes(self):
+    def test_longitudes_are_found_at_each_turn(self):
         """
-        Test that only longitudes outside bounds are shifted, and only if
-        that puts them inside.
+        Test that longitudes are found at each whole turn of the Earth at
+        which they are in bounds.
         """
-        longitudes = np.array([-180.0, -175, -5, 0, 175, 180])
-        for bounds, expected in (
-            ((170, 0, 190, 1), [180, 185, -5, 0, 175, 180]),
-            ((-190, 0, -170, 1), [-180, -175, -5, 0, -185, -180]),
-            ((-10, 0, 190, 1), [180, 185, -5, 0, 175, 180]),
-            ((-180, 0, 180, 1), [-180, -175, -5, 0, 175, 180]),
+        longitudes = np.array([-175.0, -5, 0, 175])
+        for bounds, index, expected in (
+            ((170, 0, 190, 1), [0, 3], [185, 175]),
+            ((-190, 0, -170, 1), [0, 3], [-175, -185]),
+            ((-10, 0, 190, 1), [0, 1, 2, 3], [185, -5, 0, 175]),
+            ((-180, 0, 190, 1), [0, 0, 1, 2, 3], [-175, 185, -5, 0, 175]),
+            ((10, 0, 20, 1), [], []),
         ):
-            np.testing.assert_array_equal(
-                shift_longitudes(longitudes, bounds), expected
-            )
+            found, values = find_longitudes(longitudes, bounds)
+            np.testing.assert_array_equal(found, index)
+            np.testing.assert_array_equal(values, expected)
 
 
 class TestMaskConventions(unittest.TestCase):
@@ -140,6 +147,51 @@ class TestMaskConventions(unittest.TestCase):
         """
         mask = MultiPolygon([box(0, 0, 1, 1), box(5, 5, 6, 6)])
         self.assertTrue(resolve_mask(mask).equals(mask))
+
+    def test_type_error_names_the_geometry(self):
+        """
+        Test that the error of a data frame of other geometries names them.
+        """
+        with self.assertRaisesRegex(TypeError, "Point in a GeoSeries"):
+            resolve_mask(gpd.GeoSeries([box(0, 0, 1, 1), Point(0, 0)]))
+
+    def test_masks_beyond_the_poles(self):
+        """
+        Test that the parts of masks beyond the poles are left out.
+        """
+        mask = box(0, 80, 20, 100)
+        self.assertEqual(resolve_mask(mask).bounds, (0, 80, 20, 90))
+        self.assertEqual(resolve_mask(mask, clip_poles=False).bounds, mask.bounds)
+        for cells in (
+            generate_cells_uniform_spacing(1000e3, mask=mask),
+            generate_cells_uniform_spacing(1000e3, mask=mask, strips="lon"),
+        ):
+            self.assertEqual(cells.total_bounds[3], 90)
+        latitudes = generate_points_random(1000, mask=mask, seed=1).geometry.y
+        # uniform by area: a quarter of the cap is within 5 degrees of the pole
+        self.assertAlmostEqual((latitudes > 85).mean(), 0.25, delta=0.05)
+
+    def test_projected_masks(self):
+        """
+        Test that projected masks across the antimeridian or around a pole, or
+        wider than half of the Earth, have the points inside them as projected.
+        """
+        for crs, x, y in (
+            ("+proj=laea +lon_0=180 +lat_0=0", 1e6, 1e6),
+            ("+proj=laea +lon_0=100 +lat_0=0", 1e6, 1e6),
+            ("EPSG:3413", 3.03e6, 3.03e6),
+            ("EPSG:6933", 9.6e6, 1.01e6),
+            ("EPSG:6933", 17367530.45, 7314540.83),
+        ):
+            mask = gpd.GeoSeries([box(-x, -y, x, y)], crs=crs)
+            for generate in (
+                generate_points_uniform_spacing,
+                generate_points_fibonacci_lattice,
+            ):
+                with self.subTest(crs=crs, x=x, generate=generate.__name__):
+                    projected = generate(400e3).to_crs(crs).geometry
+                    inside = (projected.x.abs() <= x) & (projected.y.abs() <= y)
+                    self.assertEqual(len(generate(400e3, mask=mask)), inside.sum())
 
 
 if __name__ == "__main__":
