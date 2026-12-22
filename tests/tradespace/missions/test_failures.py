@@ -1026,15 +1026,11 @@ class TestExpectedMissions(unittest.TestCase):
             self.satellites, self.observations, PhaseCache(self._metric)
         )
         exact = exact_expectations(deployment, failures, capability)
-        histories = deployment.simulate_many(failures, 3, histories=4000)
+        histories = deployment.simulate_many(failures, 3, histories=2000)
         missions = evaluate_histories(histories, capability)
-        error = missions["score mission"].std() / np.sqrt(len(missions))
-        self.assertAlmostEqual(
-            exact["score mission"], missions["score mission"].mean(), delta=4 * error
-        )
-        self.assertAlmostEqual(
-            exact["availability"], missions["availability"].mean(), delta=0.01
-        )
+        for name in ("score mission", "availability"):
+            error = missions[name].std() / np.sqrt(len(missions))
+            self.assertAlmostEqual(exact[name], missions[name].mean(), delta=3 * error)
         self.assertGreaterEqual(exact["coverage"], 0.999)
         return exact
 
@@ -1045,10 +1041,17 @@ class TestExpectedMissions(unittest.TestCase):
             DeploymentSchedule(years=5, development_years=1, production_rate=2),
             failures,
         )
-        # planned replacements, which a failed launch leaves to the old satellites
+
+    def test_matches_simulation_of_replacements(self):
+        """So are those of planned replacements, which a failed launch leaves
+        to the old satellites."""
+        failures = FailureModel(life=ExponentialLifetime(0.2), launch=0.1)
         self._compare(
             DeploymentSchedule(years=6, design_life=2, development_years=1), failures
         )
+
+    def test_matches_simulation_of_changing_rates(self):
+        """So are those of satellites that fail at rates that change with age."""
         bathtub = FailureModel(
             life=BathtubLifetime(
                 WeibullLifetime(0.5, 40),

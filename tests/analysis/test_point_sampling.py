@@ -1576,8 +1576,12 @@ class TestBatchObservations(unittest.TestCase):
         observations = collect_observations(points, satellite, self.start, end)
         expected = self._brute_force_periods(satellite, points, end)
         found = 0
+        by_point = dict(list(observations.groupby("target_hash")))
         for target_hash, periods in expected.items():
-            observed = observations[observations.target_hash == target_hash]
+            if not periods:
+                continue
+            self.assertIn(target_hash, by_point)
+            observed = by_point[target_hash]
             for left, right in periods:
                 # each brute-force run lies within an observed period
                 matches = observed[

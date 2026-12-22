@@ -81,9 +81,11 @@ def coverage_shortfall(constellation, offset=None, points=20000, steps=12):
             np.sin(node) * np.cos(u) + np.cos(node) * np.cos(inclination) * np.sin(u),
             np.sin(inclination) * np.sin(u),
         ]
-        nearest = np.degrees(np.arccos(np.clip(grid @ satellites.T, -1, 1)).min(axis=1))
+        # the nearest satellite has the largest cosine of its angle to a point
+        nearest = (grid @ satellites.T).max(axis=1)
+        farthest = math.degrees(math.acos(np.clip(nearest.min(), -1, 1)))
         shortfall = max(
-            shortfall, nearest.max() - constellation.get_equatorial_footprint_angle()
+            shortfall, farthest - constellation.get_equatorial_footprint_angle()
         )
     return shortfall
 
