@@ -15,6 +15,10 @@ Changed:
  - The functions of `tatc.utils.observation` for nadir and central angles, slant ranges, and coverage areas and altitudes take arrays, as does `compute_local_incidence_angle`. Given pandas series, they return numpy arrays.
  - `utils.normalize_geometry` converts geometries of other coordinate reference systems to longitudes and latitudes (EPSG:4326).
  - `spiceypy` is no longer a dependency; only the tests use it (it is in the `dev` extra).
+ - Masks of the generators of points and cells (`tatc.generation`) may be a GeoSeries or GeoDataFrame of polygons, in any coordinate reference system, and any other type raises a `TypeError`. Projected masks may cross the antimeridian or encircle a pole, their edges being straight in their projection.
+ - Cells of `generate_cells_uniform_spacing` and `generate_cells_uniform_angular_spacing` cover the whole mask. Those with their centers outside its bounds were left out, so the points there were in no cell (10% of a 50 degree square at 1,000 km, and all of a mask smaller than half a cell).
+ - Fibonacci lattices in a mask are computed only over the part of the lattice that can be in it: 5 km apart over a square degree in 30 ms rather than 1.1 s, and lattices of a `count` of points in small masks no longer need memory for the whole Earth's.
+ - `generate_points_random` samples each polygon of a mask rather than the bounding box of them all, so that small polygons far apart take milliseconds rather than minutes. The points of a seed change for a mask of several polygons (without weights). With weights, it samples only the parts of raster cells in the mask, so that a mask much smaller than a cell takes milliseconds rather than seconds, and no longer spends minutes on weights that only touch the mask (which raise a `ValueError`). The points of a seed change for weights in a mask.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -31,6 +35,19 @@ Fixed:
  - The footprint of a view that reaches above the horizon all around (an annulus) is split across the antimeridian, rather than being an invalid polygon.
  - Fields sampled at footprints or features on a regular grid: places at the antimeridian are inside a regional grid that ends there, every cell near a pole is considered, cells of rows at the poles have their areas (rather than almost none), and unknown (`NaN`) places are outside the grid.
  - `sample_field` (and the other samplers of fields) samples a regional grid whose longitudes jump across the antimeridian (such as from 180 to -179 degrees) over the arc of its longitudes. Places far beyond the grid had the values of its cells, and the cells beside the jump were weighted as almost half the Earth wide.
+ - `generate_cells_equal_area` with a mask that has an edge longer than 180 degrees of longitude (such as `box(-100, -10, 100, 10)`) gave the cells outside the mask rather than those in it. The edges of masks are straight in longitude and latitude, as for the other generators, so a mask across the antimeridian must have longitudes beyond 180 degrees (or be split at it) rather than jump from 170 to -170 degrees.
+ - The points of Fibonacci lattices (`generate_points_fibonacci_lattice`) are symmetric about the equator, half a step from each pole in the sine of latitude, as in Gonzalez (2010). They were one step from the south pole and two from the north pole. Every point of a lattice moves (and so has another `point_id`), by less the more points there are.
+ - Uniform cells cover the Earth whatever their spacing: the last column ends at 180 degrees longitude and the last row at 90 degrees latitude. At 3,000 km, cells left out 9 degrees of longitude and extended to 99 degrees latitude.
+ - Uniform cells that only touch a mask are left out, rather than being lines or points, and clipped cells keep their elevation when the mask has elevations.
+ - Fibonacci lattices in masks with longitudes below -180 degrees, or that reach beyond 180 degrees from west of Greenwich, include the points on both sides of the antimeridian. Uniform points and cells in masks across the antimeridian are those of the global grid. So do lattices in a mask of several polygons, some with longitudes beyond 180 degrees and others not.
+ - `index_cells_equal_area` gives points exactly on the western edge of a cell that cell; about a fifth were given the cell to its west by rounding.
+ - `generate_points_random` with weights samples a raster cell across the antimeridian on both sides of it in a mask that spans the Earth.
+ - `generate_points_uniform_spacing` and `generate_points_uniform_angular_distance` place the points of the last column and row at the centers of their cells, which are narrower or wider than the others if the spacing does not divide the Earth evenly. They were half a spacing from the edge of the cell, as far as the pole, where a row of points coincided. Those points move (and have another `point_id`).
+ - The parts of masks beyond 90 degrees latitude are left out of points and uniform cells (and are across the pole for `generate_cells_equal_area`, as before). Random points in such masks were not uniform by area, with none near the pole, a `count` of a lattice gave too many points, and strips of longitude extended beyond the pole.
+ - Masks much smaller than cells (meters in cells of 500 km) have the cell clipped to them, rather than none.
+ - Fibonacci lattices of points less than about 300 meters apart (in small masks) are evenly spaced. The rounding of their longitudes reached the distance between points at 100 meters.
+ - `generate_points_random` gives no weight to the masked values of a masked array (such as the cells without data that rasterio reads with `masked=True`), rather than their fill value.
+ - Distances and spacings that are not positive, unknown `strips`, and empty masks no longer give an unexplained error, no cells, or a different grid.
 
 ## 3.11.0
 
