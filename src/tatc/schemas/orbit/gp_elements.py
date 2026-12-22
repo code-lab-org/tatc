@@ -67,10 +67,10 @@ def _init_satrec(
             ascending node (radians).
         mean_anomaly (float): The mean anomaly (radians).
         bstar (float): The drag term (per Earth radius).
-        mean_motion_dot (float): The first derivative of the mean motion
+        mean_motion_dot (float): Half the first derivative of the mean motion
             (radians per minute squared).
-        mean_motion_ddot (float): The second derivative of the mean motion
-            (radians per minute cubed).
+        mean_motion_ddot (float): A sixth of the second derivative of the mean
+            motion (radians per minute cubed).
         catalog_number (int): The satellite's catalog number.
         satrec (sgp4.api.Satrec | None): The record to initialize, or `None`
             for a new one.
@@ -117,10 +117,14 @@ class GeneralPerturbationsElements(BaseModel):
     norad_cat_id: int = Field(default=0, description="NORAD catalog identifier.", ge=0)
     bstar: float = Field(default=0, description="Starred ballistic coefficient.")
     mean_motion_dot: float = Field(
-        default=0, description="First derivative of mean motion (degrees/second^2)."
+        default=0,
+        description="Half the first derivative of mean motion (degrees/second^2), "
+        + "as element sets write it (`MEAN_MOTION_DOT`).",
     )
     mean_motion_ddot: float = Field(
-        default=0, description="Second derivative of mean motion (degrees/second^3)."
+        default=0,
+        description="A sixth of the second derivative of mean motion "
+        + "(degrees/second^3), as element sets write it (`MEAN_MOTION_DDOT`).",
     )
     classification: str = Field(default="U", description="Classification type.")
     international_designator: str = Field(
