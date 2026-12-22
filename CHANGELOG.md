@@ -27,6 +27,7 @@ Added:
  - The docstrings of the analysis functions name the columns of their results, with their meanings and units, and those of the most used functions and object schemas have an example, which the tests run.
 
 Changed:
+ - The optional dependencies `tatc[osse]` include networkx and pyarrow, which `FeatureGraph.to_networkx`, `FeatureGraph.to_parquet`, and `FeatureGraph.from_parquet` require.
  - The main site of the documentation is on GitHub Pages (https://code-lab-org.github.io/tatc/), to which the README and the package's metadata link. Read the Docs keeps a copy, whose pages direct readers there.
  - Times that are sparse over many days (such as daily for a year) compute and cache the Earth's orientation only at the steps they use rather than for whole days: an orbit track at daily times for three years takes about 60 ms rather than 2.7 s when first computed, with a peak of about 30 MB of memory rather than 2.3 GB. Memory is also bounded for dense times over many days.
  - Lists of datetimes convert to Skyfield times about four times faster, and the frames of views (as of pointed instruments and attitudes) are computed about twice as fast.

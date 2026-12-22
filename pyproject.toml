@@ -104,6 +104,8 @@ osse = [
     "tatc[examples]",
     "h5py",
     "netcdf4",
+    "networkx",
+    "pyarrow",
     "pydap",
     "rioxarray",
     "scikit-learn",
