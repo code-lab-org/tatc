@@ -278,6 +278,21 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "hivis": (
+        "partial",
+        {
+            "camera": (
+                "partial",
+                0,
+                [
+                    "ground_elevation_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
     "icesat_2": (
         "validated",
         {
@@ -709,6 +724,9 @@ EXPECTED_SYSTEM_STATUS = {
 }
 
 EPOCH = datetime(2026, 11, 1, tzinfo=timezone.utc)
+# surface networks whose stations may share a position (see
+# `test_surface_stations_are_distinct`)
+SHARED_POSITIONS = {"hivis", "usgs_streamgages"}
 
 
 def _system_data(system_id: str) -> dict:
@@ -1717,14 +1735,15 @@ class TestBuild(unittest.TestCase):
     def test_surface_stations_are_distinct(self):
         """
         Test that no two stations of a surface network are at the same position,
-        as repeated records of a station are, except in networks of cameras
-        (whose tables give headings), several of which may share a mount, and of
+        as repeated records of a station are, except in networks whose stations
+        may share a position: of cameras (whose tables give headings, or HIVIS's
+        cameras at a streamgage), several of which may share a mount, and of
         streamgages, which may be above and below a dam or structure at one
         position.
         """
         for system in list_systems(system_class="surface_network"):
             table = system.stations.load()
-            if "heading" in table.columns or system.id == "usgs_streamgages":
+            if "heading" in table.columns or system.id in SHARED_POSITIONS:
                 continue
             # about 100 m
             points = MultiPoint(table[["longitude", "latitude"]].to_numpy())
