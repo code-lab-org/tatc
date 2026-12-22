@@ -449,8 +449,13 @@ def create_map(
             ax.add_feature(cfeature.STATES, edgecolor=GRAY, linewidth=0.3)
         if rivers is True:
             ax.add_feature(cfeature.LAKES, facecolor=WATER, edgecolor="none", zorder=0)
+            # below the layers of results, as are the land and lakes
             ax.add_feature(
-                cfeature.RIVERS, facecolor="none", edgecolor=WATER, linewidth=0.9
+                cfeature.RIVERS,
+                facecolor="none",
+                edgecolor=WATER,
+                linewidth=0.9,
+                zorder=0,
             )
     if rivers == "usgs":
         _add_usgs_hydrography(ax, bounds)
@@ -478,6 +483,8 @@ _FLOWLINES, _WATER_BODIES = 50, 60
 _FLOWLINE_TYPES = "featuretype IN (1, 2, 4)"
 # the largest extent (degrees, across) of a map with USGS hydrography
 _MAX_HYDROGRAPHY_EXTENT = 1.0
+# the tolerance (degrees) of that extent, for the rounding of padded bounds
+_EXTENT_TOLERANCE = 1e-6
 
 
 def _add_usgs_hydrography(
@@ -490,7 +497,8 @@ def _add_usgs_hydrography(
     if bounds is None:
         raise ValueError("USGS hydrography (rivers='usgs') needs an extent")
     west, south, east, north = bounds
-    if max(east - west, north - south) > _MAX_HYDROGRAPHY_EXTENT or east > 180:
+    largest = _MAX_HYDROGRAPHY_EXTENT + _EXTENT_TOLERANCE
+    if max(east - west, north - south) > largest or east > 180:
         raise ValueError(
             "USGS hydrography (rivers='usgs') is of local maps, at most "
             f"{_MAX_HYDROGRAPHY_EXTENT:g} degree across (not {east - west:g} by "
@@ -507,7 +515,12 @@ def _add_usgs_hydrography(
     lines = _read_hydrography(_FLOWLINES, key, _FLOWLINE_TYPES)
     if len(lines):
         ax.add_geometries(
-            lines.geometry, crs=crs, facecolor="none", edgecolor=WATER, linewidth=1.3
+            lines.geometry,
+            crs=crs,
+            facecolor="none",
+            edgecolor=WATER,
+            linewidth=1.3,
+            zorder=0,
         )
 
 

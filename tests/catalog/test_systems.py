@@ -929,6 +929,28 @@ class TestLoading(unittest.TestCase):
                 epoch=EPOCH, payload=False, members=["noaa-20", "NOAA-20"]
             )
 
+    def test_members_differing_in_case(self):
+        """
+        Test that members whose identifiers differ only in case are each found
+        by their own, and by neither in another case.
+        """
+        hivis = get_system("hivis")
+        pair = [
+            "IN_Black_Creek_at_Darling_Road_near_Harlan",
+            "IN_Black_Creek_at_Darling_road_near_Harlan",
+        ]
+        for identifier in pair:
+            self.assertEqual(hivis.get_member_id(identifier), identifier)
+        # every member is built by its identifier, the pair among them
+        members = hivis.get_members()
+        self.assertTrue(set(pair) <= set(members))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            stations = hivis.build(members=members)
+        self.assertEqual([station.name for station in stations], members)
+        with self.assertRaisesRegex(ValueError, "several members"):
+            hivis.get_member_id(pair[0].lower())
+
     def test_clear_cache(self):
         """
         Test that clearing the cache empties the caches of entries, systems,

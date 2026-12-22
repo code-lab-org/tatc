@@ -211,6 +211,26 @@ class TestCreateMap(unittest.TestCase):
         # lakes are filled and rivers drawn in the color of water
         self.assertEqual(add_feature.call_args_list[0].kwargs["facecolor"], WATER)
         self.assertEqual(add_feature.call_args_list[1].kwargs["edgecolor"], WATER)
+        # below the results drawn on the map
+        for call in add_feature.call_args_list:
+            self.assertEqual(call.kwargs["zorder"], 0)
+
+    def test_usgs_hydrography_extent(self):
+        """
+        Test that the USGS hydrography is drawn for maps 1 degree across,
+        whatever the rounding of their padded bounds, and not for larger ones.
+        """
+        empty = gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
+        with unittest.mock.patch(
+            "tatc.visualization.maps._read_hydrography", return_value=empty
+        ) as read:
+            # 1.0000000000000142 degrees across when padded
+            extent = (-124.9, 33.5, -124.1, 34.3)
+            create_map(extent, pad=0.1, ax=_map(), rivers="usgs")
+            self.assertEqual(read.call_count, 2)
+            with self.assertRaisesRegex(ValueError, "at most 1 degree across"):
+                create_map((-125, 33.5, -123.999, 34), ax=_map(), rivers="usgs")
+            self.assertEqual(read.call_count, 2)
 
     def test_usgs_hydrography(self):
         """
@@ -263,6 +283,9 @@ class TestCreateMap(unittest.TestCase):
         self.assertEqual((len(bodies), len(lines)), (1, 3))
         self.assertEqual(add.call_args_list[0].kwargs["facecolor"], WATER)
         self.assertEqual(add.call_args_list[1].kwargs["edgecolor"], WATER)
+        # below the results drawn on the map
+        for call in add.call_args_list:
+            self.assertEqual(call.kwargs["zorder"], 0)
         with self.assertRaisesRegex(ValueError, "at most 1 degree across"):
             create_map((-90, 40, -88, 42), ax=_map(), rivers="usgs")
         with self.assertRaisesRegex(ValueError, "needs an extent"):
