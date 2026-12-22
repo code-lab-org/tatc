@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from .criteria import Criteria, Objectives, _as_criteria
+from .criteria import Criteria, Objectives
 from .space import Design, _designs
 from .study import Study
 from .summary import _summarize
@@ -122,7 +122,7 @@ def confirm(
         Confirmation: the new results, the summary of each design, and the
             designs
     """
-    criteria = _as_criteria(criteria)
+    criteria = Criteria.of(criteria)
     count = study.replicates if replicates is None else replicates
     if count < 1:
         raise ValueError("replicates must be at least 1")

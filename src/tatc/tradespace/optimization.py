@@ -48,7 +48,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .criteria import Criteria, Objectives, Requirement, _as_criteria, _signs
+from .criteria import Criteria, Objectives, Requirement
 from .space import Design, Infeasible
 from .study import Study
 from .summary import _summarize
@@ -109,7 +109,7 @@ class Evaluations:
     """
 
     def __init__(self, study: Study, criteria: Criteria | Objectives):
-        self.study, self.criteria = study, _as_criteria(criteria)
+        self.study, self.criteria = study, Criteria.of(criteria)
         if self.criteria.by:
             raise ValueError(
                 "searches need one record per evaluation: give criteria without `by`"
@@ -470,7 +470,7 @@ def make_pymoo_problem(study: Study, criteria: Criteria | Objectives) -> Any:
 
     evaluations = Evaluations(study, criteria)
     n_requirements = len(evaluations.criteria.requirements)
-    signs = _signs(evaluations.criteria)
+    signs = evaluations.criteria.signs
     space = study.space
     decode = space._decoder()  # pylint: disable=protected-access
     n_var = len(space._unit_paths())  # pylint: disable=protected-access

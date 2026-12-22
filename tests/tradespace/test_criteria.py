@@ -20,16 +20,6 @@ from tatc.tradespace import (
     Requirement,
     pareto_front,
 )
-from tatc.tradespace.criteria import (
-    _as_criteria,
-    _combiners,
-    _costs,
-    _resolved,
-    _signs,
-    _statistic,
-    _tolerances,
-    _violation,
-)
 
 
 class TestRequirement(unittest.TestCase):
@@ -94,10 +84,11 @@ class TestCriteria(unittest.TestCase):
         )
         self.assertEqual(criteria.names, ["a", "b", "c"])
         self.assertEqual(criteria.metrics, ["a", "x", "y"])
-        self.assertEqual(_statistic(criteria, "a"), Mean("a"))
-        self.assertEqual(_statistic(criteria, "b"), Mean("y"))
+        self.assertEqual(criteria.statistic_of("a"), Mean("a"))
+        self.assertEqual(criteria.statistic_of("b"), Mean("y"))
         self.assertEqual(
-            _resolved(criteria), {"a": Mean("a"), "b": Mean("y"), "c": Mean("x")}
+            criteria.resolved_statistics,
+            {"a": Mean("a"), "b": Mean("y"), "c": Mean("x")},
         )
         self.assertEqual(criteria.by, ("sensor",))
 
@@ -114,8 +105,8 @@ class TestCriteria(unittest.TestCase):
         )
         self.assertEqual(list(criteria.objectives), ["cost p70", "coverage"])
         self.assertEqual(criteria.names, ["cost p70", "coverage", "P(coverage >= 80)"])
-        self.assertEqual(_statistic(criteria, "cost p70"), cost)
-        self.assertEqual(_statistic(criteria, "P(coverage >= 80)"), reliable)
+        self.assertEqual(criteria.statistic_of("cost p70"), cost)
+        self.assertEqual(criteria.statistic_of("P(coverage >= 80)"), reliable)
         self.assertEqual(criteria.tolerances, {"cost p70": 1.0})
         self.assertEqual(criteria.across.rules, {"cost p70": "mean"})
         self.assertEqual(criteria.requirements[0].name, "P(coverage >= 80)")
@@ -128,7 +119,7 @@ class TestCriteria(unittest.TestCase):
             requirements=[Requirement("P(coverage >= 80)", ">=", 0.9)],
             tolerances={"cost p70": 1.0},
         )
-        self.assertEqual(_resolved(named), _resolved(criteria))
+        self.assertEqual(named.resolved_statistics, criteria.resolved_statistics)
         with self.assertRaisesRegex(ValueError, "same name 'cost p70'"):
             Criteria({cost: "min"}, statistics={"cost p70": Mean("cost")})
         with self.assertRaisesRegex(ValueError, "several objectives"):
@@ -165,10 +156,10 @@ class TestCriteria(unittest.TestCase):
             pareto_front(frame, objectives), pareto_front(frame, Criteria(objectives))
         )
         criteria = Criteria(objectives)
-        self.assertIs(_as_criteria(criteria), criteria)
-        self.assertEqual(_as_criteria(objectives), criteria)
+        self.assertIs(Criteria.of(criteria), criteria)
+        self.assertEqual(Criteria.of(objectives), criteria)
         with self.assertRaises(TypeError):
-            _as_criteria(["cost"])
+            Criteria.of(["cost"])
 
     def test_costs_and_violation(self):
         """Objectives are costs (maximized ones negated), and the violations
@@ -177,17 +168,17 @@ class TestCriteria(unittest.TestCase):
             {"cost": "min", "value": "max"},
             requirements=[Requirement("cost", "<=", 2), Requirement("value", ">=", 4)],
         )
-        np.testing.assert_array_equal(_signs(criteria), [1.0, -1.0])
+        np.testing.assert_array_equal(criteria.signs, [1.0, -1.0])
         values = {"cost": np.array([1.0, 3.0]), "value": np.array([5.0, np.nan])}
         np.testing.assert_array_equal(
-            _costs(criteria, values), [[1.0, -5.0], [3.0, np.nan]]
+            criteria.costs_of(values), [[1.0, -5.0], [3.0, np.nan]]
         )
-        np.testing.assert_allclose(_violation(criteria, values, 2), [0.0, np.nan])
+        np.testing.assert_allclose(criteria.violation_of(values, 2), [0.0, np.nan])
         np.testing.assert_allclose(
-            _violation(criteria, {"cost": [3.0], "value": [2.0]}, 1), [0.5 + 0.5]
+            criteria.violation_of({"cost": [3.0], "value": [2.0]}, 1), [0.5 + 0.5]
         )
-        self.assertEqual(_costs(criteria, {"cost": [], "value": []}).shape, (0, 2))
-        np.testing.assert_array_equal(_violation(Criteria({"a": "min"}), {}, 3), 0.0)
+        self.assertEqual(criteria.costs_of({"cost": [], "value": []}).shape, (0, 2))
+        np.testing.assert_array_equal(Criteria({"a": "min"}).violation_of({}, 3), 0.0)
 
     def test_tolerance_array(self):
         """Tolerances are values in the units of objectives, or shares of
@@ -196,20 +187,29 @@ class TestCriteria(unittest.TestCase):
             {"a": "min", "b": "max", "c": "min"}, tolerances={"c": "5%", "a": 2}
         )
         np.testing.assert_array_equal(
-            _tolerances(criteria), [[2.0, 0.0, 0.0], [0.0, 0.0, 0.05]]
+            criteria.tolerance_values, [[2.0, 0.0, 0.0], [0.0, 0.0, 0.05]]
         )
         # derived from the tolerances, which compare criteria
         changed = dataclasses.replace(criteria, tolerances={"b": 1})
         np.testing.assert_array_equal(
-            _tolerances(changed), [[0.0, 1.0, 0.0], [0.0, 0.0, 0.0]]
+            changed.tolerance_values, [[0.0, 1.0, 0.0], [0.0, 0.0, 0.0]]
         )
         self.assertEqual(criteria, dataclasses.replace(criteria))
         self.assertNotEqual(criteria, changed)
 
+    def test_weights(self):
+        """The weights of groups are normalized (equal if not given), and
+        each group needs one."""
+        np.testing.assert_array_equal(Across().weights_of(["a", "b"]), [0.5, 0.5])
+        across = Across(weights={"a": 1, "b": 3, "c": 4})
+        np.testing.assert_array_equal(across.weights_of(["b", "a"]), [0.75, 0.25])
+        with self.assertRaisesRegex(ValueError, "without weights"):
+            across.weights_of(["a", "d"])
+
     def test_combiners(self):
         """Statistics across groups are combined by their worst, or their
         mean."""
-        self.assertEqual(_combiners(Criteria({"a": "min"})), {})
+        self.assertEqual(Criteria({"a": "min"}).combiners, {})
         criteria = Criteria(
             {"a": "min", "b": "max"},
             statistics={"c": "x", "d": "y"},
@@ -217,7 +217,7 @@ class TestCriteria(unittest.TestCase):
             across=Across(rules={"b": "mean"}),
         )
         self.assertEqual(
-            _combiners(criteria), {"a": "max", "b": "mean", "c": "min", "d": "mean"}
+            criteria.combiners, {"a": "max", "b": "mean", "c": "min", "d": "mean"}
         )
         with self.assertRaisesRegex(ValueError, "no worst"):
             Criteria(
