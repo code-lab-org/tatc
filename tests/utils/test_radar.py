@@ -259,6 +259,20 @@ class TestRadar(unittest.TestCase):
             recovered = compute_terrain_elevation_angle(slant_range, height, 0)
             self.assertAlmostEqual(recovered, elevation_angle, delta=0.01)
 
+    def test_compute_radar_ground_range_bounds_below_station_out_of_reach(self):
+        """
+        Test that a target below the station yields no coverage (None) if the
+        lowest beam never descends to it, or only beyond max_range.
+        """
+        # a beam at -0.1 degrees descends about 13 m below the antenna
+        self.assertIsNone(
+            compute_radar_ground_range_bounds(-0.1, 19.5, 230000, 0, 1000)
+        )
+        self.assertIsNone(compute_radar_ground_range_bounds(-0.5, 19.5, 1000, 0, 100))
+        self.assertIsNotNone(
+            compute_radar_ground_range_bounds(-0.5, 19.5, 230000, 0, 100)
+        )
+
 
 class TestRadarFootprint(unittest.TestCase):
     """

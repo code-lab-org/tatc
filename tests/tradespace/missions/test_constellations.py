@@ -945,6 +945,34 @@ class TestDescriptions(unittest.TestCase):
         )
         self.assertEqual(len(built), 2)
 
+    def test_describe_planes(self):
+        """Planes and streets of coverage describe themselves briefly, and other
+        layouts by their numbers of planes and satellites."""
+        for fragment, expected in (
+            (
+                planes_space(
+                    inclination=60, node=370, per_plane=2, planes=1, interval=5
+                ),
+                "Planes: 2 at 60 deg (node 10 deg) (train, 5 min)",
+            ),
+            (
+                soc_space(swath_width=4000e3, inclination=60.0, altitude=700e3),
+                "SOC 60 deg at 700 km: {planes} x {per_plane}",
+            ),
+            (
+                soc_space(swath_width=4000e3, inclination=90.0, altitude=700e3),
+                "SOC polar 90 deg at 700 km: {planes} x {per_plane}",
+            ),
+        ):
+            with self.subTest(expected=expected):
+                layout = layout_of(_single(DesignSpace(layout=fragment)).layout)
+                planes = layout.planes()
+                self.assertEqual(
+                    layout.describe(),
+                    expected.format(planes=len(planes), per_plane=planes[0].satellites),
+                )
+        self.assertEqual(_Pair([0, 90]).describe(), "2 planes, 4 satellites")
+
 
 class TestSOCElevation(unittest.TestCase):
     """

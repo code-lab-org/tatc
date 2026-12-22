@@ -106,3 +106,8 @@ class TestSensitivity(unittest.TestCase):
         # no more designs than levels
         frame = pd.DataFrame({"v": [1, 2, 3], "m": [1.0, 2.0, 4.0]})
         self.assertTrue(np.isnan(sensitivity(frame, ["v"], ["m"]).loc["v", "m"]))
+
+    def test_constant_metric(self):
+        """Nothing explains the variance of a metric that does not vary."""
+        result = sensitivity(self.frame.assign(metric=1.0), ["a", "b"], ["metric"])
+        self.assertTrue(result["metric"].isna().all())

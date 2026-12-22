@@ -106,6 +106,12 @@ class TestCostRelationship(unittest.TestCase):
         with self.assertRaises(ValueError):
             CostRelationship(1.0, 1.0, ranges=(2, 1))
 
+    def test_reference_of_one_parameter(self):
+        """A reference of one parameter gives the cost there as the coefficient."""
+        cer = CostRelationship(5.0, 0.7, references=200.0)
+        self.assertAlmostEqual(cer(200), 5.0)
+        self.assertAlmostEqual(cer(400), 5.0 * 2**0.7)
+
 
 if __name__ == "__main__":
     unittest.main()

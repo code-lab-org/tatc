@@ -563,6 +563,17 @@ class TestGeneration(unittest.TestCase):
         )
         np.testing.assert_allclose(volume, [1e7, 1e7, 5e6])
 
+    def test_no_rate(self):
+        """
+        Tests that a satellite without a rate of generation generates nothing in
+        each cell of the grid.
+        """
+        satellite = Satellite(
+            name="s", orbit=CircularOrbit(altitude=500e3, inclination=50, epoch=START)
+        )
+        volume = compute_generation(satellite, START, START + 5 * STEP, STEP)
+        np.testing.assert_array_equal(volume, np.zeros(5))
+
 
 class TestComputeDataFlow(unittest.TestCase):
     @classmethod
@@ -723,6 +734,35 @@ class TestComputeDataFlow(unittest.TestCase):
         )
         self.assertTrue(latencies.empty)
         self.assertIn("lost", latencies.columns)
+
+    def test_instantaneous_observations(self):
+        """
+        Tests that observations without an end are complete at their time.
+        """
+        arguments = (self.downlinks, [self.satellite], [self.station])
+        options = {"start": START, "end": self.end}
+        observations = self.observations.drop(columns=["start", "end"])
+        latencies, _ = compute_data_flow(observations, *arguments, **options)
+        expected, _ = compute_data_flow(
+            observations.assign(end=observations["epoch"]), *arguments, **options
+        )
+        self.assertTrue(latencies["latency"].notna().any())
+        pd.testing.assert_series_equal(latencies["latency"], expected["latency"])
+
+    def test_no_contacts(self):
+        """
+        Tests that no observation is delivered without contacts.
+        """
+        latencies, _ = compute_data_flow(
+            self.observations,
+            self.downlinks.iloc[:0],
+            [self.satellite],
+            [self.station],
+            start=START,
+            end=self.end,
+        )
+        self.assertEqual(len(latencies), len(self.observations))
+        self.assertTrue(latencies["latency"].isna().all())
 
 
 class TestGridOfTime(unittest.TestCase):

@@ -148,6 +148,14 @@ class TestUtility(unittest.TestCase):
         with self.assertRaises(ValueError):
             Utility({}, {})
 
+    def test_equality(self):
+        """Utilities of the same attributes, weights, and form are equal."""
+        attributes = {"x": LinearUtility(0, 1), "y": LinearUtility(0, 2)}
+        utility = Utility(attributes, {"x": 1, "y": 2})
+        self.assertEqual(utility, Utility(dict(attributes), {"x": 1, "y": 2}))
+        self.assertNotEqual(utility, Utility(attributes, {"x": 2, "y": 1}))
+        self.assertNotEqual(utility, "utility")
+
 
 def _results():
     """Two designs in two replicates: x varies between replicates, y does not
