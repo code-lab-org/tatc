@@ -6,6 +6,8 @@ relays: the data each satellite generates and stores, the links scheduled
 through antennas at rates from link budgets, and the latency (or loss) of each
 observation.
 
+.. api-summary::
+
 Compute Data Flow
 -----------------
 .. autofunction:: tatc.analysis.compute_data_flow

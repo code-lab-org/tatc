@@ -20,6 +20,8 @@ before the analyses that it affects::
    The stores of studies do not record settings: use another namespace (see
    :class:`tatc.tradespace.ResultStore`) for results computed with others.
 
+.. api-summary::
+
 Runtime Configuration
 ---------------------
 

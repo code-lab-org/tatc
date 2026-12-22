@@ -54,6 +54,9 @@ _load_page_script("catalog_page").write_catalog_page(_VALIDATION / "catalog.rst"
 _load_page_script("systems_page").write_systems_page(_VALIDATION / "systems.rst")
 
 
+# the extension of the links between the API reference and the notebooks
+sys.path.insert(0, str(pathlib.Path(__file__).parent / "_extensions"))
+
 # -- General configuration ---------------------------------------------------
 
 # Add any Sphinx extension module names here, as strings. They can be
@@ -72,6 +75,7 @@ extensions = [
     "sphinx.ext.githubpages",
     "sphinx.ext.napoleon",
     "sphinxcontrib.autodoc_pydantic",
+    "cross_links",
 ]
 
 napoleon_google_docstring = True
@@ -137,6 +141,7 @@ html_theme = "sphinx_rtd_theme"
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ["_static"]
+html_css_files = ["custom.css"]
 
 
 def _clear_number_docstring(app, what, name, obj, options, lines):

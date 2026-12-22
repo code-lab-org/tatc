@@ -4,6 +4,8 @@ Event Response
 .. automodule:: tatc.analysis.response
    :no-members:
 
+.. api-summary::
+
 Responses to Given Events
 -------------------------
 .. autofunction:: tatc.analysis.compute_event_responses

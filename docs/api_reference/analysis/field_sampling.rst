@@ -13,6 +13,8 @@ models (such as radiative transfer) and retrievals are outside their scope.
 See :func:`tatc.preprocess.find_features` for the features of a nature run,
 and :mod:`tatc.export` for files of data assimilation systems.
 
+.. api-summary::
+
 Observation Quality
 -------------------
 .. autofunction:: tatc.analysis.compute_observation_quality

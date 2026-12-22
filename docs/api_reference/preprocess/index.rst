@@ -11,6 +11,8 @@ the outputs of HyPlan, installed with the optional `airborne` dependencies
 satellite functions
 require no other dependencies.
 
+.. api-summary::
+
 Terrain Masks
 =============
 

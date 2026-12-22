@@ -76,6 +76,8 @@ without times, or the same footprint at each of the times given; in
 coincident footprints, another platform's footprint pairs only with the copy
 nearest in time.
 
+.. api-summary::
+
 Any Platforms
 -------------
 

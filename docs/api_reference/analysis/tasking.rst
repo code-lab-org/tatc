@@ -4,6 +4,8 @@ Agile Tasking
 .. automodule:: tatc.analysis.tasking
    :no-members:
 
+.. api-summary::
+
 Imaging Opportunities
 ---------------------
 .. autofunction:: tatc.analysis.collect_imaging_opportunities

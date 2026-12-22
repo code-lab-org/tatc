@@ -2,6 +2,8 @@
 Studies
 =======
 
+.. api-summary::
+
 Trade Studies
 =============
 

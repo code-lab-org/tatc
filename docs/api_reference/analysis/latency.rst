@@ -1,6 +1,8 @@
 Latency
 =======
 
+.. api-summary::
+
 Collect Downlinks
 -----------------
 .. autofunction:: tatc.analysis.collect_downlinks
