@@ -9,7 +9,7 @@ stations:
   as_of: 2026-12-22
   provenance:
     kind: measured
-    source: validate_system_coops.py --fit, the water level stations of the CO-OPS Metadata API, at their positions, with the elevations of their mean sea levels above NAVD 88 (or a territory's vertical datum) from their tidal datums, the Low Water Datums of the Great Lakes (IGLD 85), or 0 at tidal stations leveled to no vertical datum
+    source: validate_system_coops.py --fit, the water level stations of the CO-OPS Metadata API, at their positions, with the elevations above the EGM2008 geoid of their mean sea levels, from their tidal datums above NAVD 88, a territory's vertical datum, or the Columbia River Datum (above NAVD 88 by NOAA's VDatum), and of the Low Water Datums of the Great Lakes (IGLD 85), converted with NOAA's GEOID18 and GEOID12B, or 0 at tidal stations leveled to no vertical datum
     platforms: [coops_water_levels]
     period: "2026-12-22"
 default_configuration: gauge
@@ -33,7 +33,8 @@ configurations:
         source: A station's water level sensor (a microwave radar or an acoustic or pressure sensor) is on a pier or platform above or in the water, and its meteorological sensors on a mast; a nominal 0.5 m above the table's water surface sets only the altitude of the in-situ instrument, whose footprint does not depend on it
 limitations:
   - The footprint of each station's in-situ instrument is a disk of an assumed radius; its water levels represent the harbor, estuary, or coast about it, over distances that depend on the variable (tide, surge, or mean sea level).
-  - The elevation of each station (its `ground`) is that of its mean water surface, not of the ground of its pier. At tidal stations it is the mean sea level of the National Tidal Datum Epoch (1983 to 2001), above NAVD 88 or a territory's vertical datum, or 0 where the station is leveled to neither; sea levels have since risen (or the land subsided) at most stations, by up to about 1 m. On the Great Lakes it is the lake's Low Water Datum (IGLD 85), a chart datum about 0.2 to 1 m below the lake's usual level.
+  - The elevation of each station (its `ground`) is that of its mean water surface, not of the ground of its pier. At tidal stations it is the mean sea level of the National Tidal Datum Epoch (1983 to 2001) above the EGM2008 geoid, converted from NAVD 88 or a territory's vertical datum, whose zeros are not on the geoid (NAVD 88's is about 1 m below it on the Pacific coast); sea levels have since risen (or the land subsided) at most stations, by up to about 1 m. On the Great Lakes it is the lake's Low Water Datum (IGLD 85), a chart datum about 0.2 to 1 m below the lake's usual level.
+  - The elevation is exactly 0 at the 60 tidal stations leveled to no vertical datum, whose mean sea level is taken as the geoid. At the leveled stations of the open coasts, mean sea level is up to about 0.6 m from the geoid, and about 1.1 m above it at Guam. The water surfaces of these stations, and of those on a territory's vertical datum, are not tested, as they report water levels only on their own mean sea level.
   - The positions of the stations are not tested against an independent source.
   - Only stations with tidal or Great Lakes datums are listed; those without (the Niagara River's, and new stations of Puerto Rico's coast) are left out.
   - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the stations' sampling intervals (6 minutes).

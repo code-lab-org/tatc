@@ -2,11 +2,11 @@
   "entry_id": "coops_water_levels",
   "configurations": {
     "gauge": {
-      "digest": "ab6eabf8386b797cc3d35db7e7a8fd6dbc3121ddd54eb88ee262272c60666e57",
+      "digest": "dec1d64822227ee9fb3b715a467da8c93de61dbbb319332b98d85adc892b9829",
       "standard_version": 3,
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_coops.py",
-      "reference": "the mean water level each station reports over a week, on its datum, and the stations reporting water levels to CO-OPS",
+      "reference": "the mean water level each station reports over a week, where it is on a datum fixed to the land (NAVD 88, IGLD 85, or the Columbia River Datum), and the stations reporting water levels to CO-OPS",
       "period": "2026-12-22",
       "platforms": [
         "coops_water_levels"
@@ -14,7 +14,7 @@
       "metrics": [
         {
           "name": "ground_elevation_error_p95",
-          "value": 0.5019
+          "value": 0.614
         },
         {
           "name": "membership_recall",
