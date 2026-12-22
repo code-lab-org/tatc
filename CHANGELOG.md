@@ -7,6 +7,7 @@ Added:
  - `analysis.summarize_lineage_observations`: the observations of features (of `collect_feature_observations`) by lineage, and by platform or any other columns: the features observed and their fraction, and the time, age, and relative age of the first observed feature of each lineage.
  - Example notebook `TrackStormLineages`: a simplified version of the Graph Feature Tracking framework's pipeline and OSSE, which finds the cold cloud tops of two weeks of the 0.5-degree GEOS-5 Nature Run over North America (`find_features`), links them (`link_features`), assigns them to lineages with their censoring (`FeatureGraph`), draws a lineage, samples the lineages of the North American Monsoon region with a sun-synchronous satellite across the local times of its orbit (`collect_feature_observations`, `summarize_lineage_observations`), and compares other tracking criteria and linking by distance.
  - `utils.compute_cell_areas`: the exact areas of the cells of a regular latitude-longitude grid on the mean sphere (with longitudes contiguous across the antimeridian).
+ - Instruments have a `view_frame`: the velocity frame, nadir reference, attitude, and yaw angle from which their views are rotated, whose `arguments` give them to the functions of views in `tatc.utils`.
 
 Changed:
  - Times that are sparse over many days (such as daily for a year) compute and cache the Earth's orientation only at the steps they use rather than for whole days: an orbit track at daily times for three years takes about 60 ms rather than 2.7 s when first computed, with a peak of about 30 MB of memory rather than 2.3 GB. Memory is also bounded for dense times over many days.
@@ -81,6 +82,7 @@ Changed:
  - Validation notebook `ValidateGeometryEOSBench` notes the EOS-Bench maintainers' fixes of the epoch, the attitude envelope, and the slew angles, and their note on the MIP's candidates; the published instance and schedules that it audits are not regenerated. It reproduces the windows' attitude angles with Orekit's target-pointing attitude, and finds the envelope that the fixed code bounds.
 
 Fixed:
+ - The `scan_angle` of `compute_sample_sizes` is measured from the yawed axes of an instrument with a `yaw_angle`, which it ignored. It changes by less than 0.1 degrees for the instruments of the catalog.
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
  - `sample_link_geometry`, `compute_generation`, `analyze_data_flow`, and `compute_access_profiles` reject a naive `start` (or `end`), from which they computed satellites' positions as of local time.
  - `collect_orbit_track`, `compute_dop`, `collect_feature_observations`, and `collect_limb_observations` reject an iterator of times (such as a generator) with a `TypeError` that asks for a list. Checking the times used up an iterator, after which they failed without explanation or analyzed no times.

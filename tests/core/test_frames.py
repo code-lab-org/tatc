@@ -13,10 +13,17 @@ from skyfield.api import wgs84
 from tatc._core.frames import (
     NadirReference,
     VelocityFrame,
+    ViewFrame,
     compute_nadir_axes,
     rotate_view_axes,
 )
-from tatc.schemas import MolniyaOrbit
+from tatc.schemas import (
+    Attitude,
+    ConicalInstrument,
+    Instrument,
+    MolniyaOrbit,
+    PointedInstrument,
+)
 
 
 class _Attitude:
@@ -107,6 +114,77 @@ class TestComputeNadirAxes(unittest.TestCase):
             for axis, expected_axis in zip(body[1:], expected):
                 np.testing.assert_allclose(
                     axis[:, chosen], expected_axis[:, chosen], atol=1e-14
+                )
+
+
+class TestViewFrame(unittest.TestCase):
+    """
+    Unit tests for `ViewFrame` and the frames of instruments.
+    """
+
+    def setUp(self):
+        start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        self.track = (
+            MolniyaOrbit(perigee_altitude=600e3)
+            .to_gp_orbit()
+            .get_orbit_track([start + timedelta(minutes=10 * i) for i in range(6)])
+        )
+
+    def test_axes(self):
+        """
+        Test that the axes of a view are the nadir axes of its frame rotated
+        by the frame's yaw angle and the view's angles.
+        """
+        frame = ViewFrame(VelocityFrame.INERTIAL, NadirReference.GEOCENTRIC, None, 30)
+        position, *axes = frame.compute_axes(self.track, 10, -5, 7)
+        p_m, *nadir_axes = compute_nadir_axes(
+            self.track, VelocityFrame.INERTIAL, NadirReference.GEOCENTRIC
+        )
+        np.testing.assert_array_equal(position, p_m)
+        for axis, expected in zip(axes, rotate_view_axes(*nadir_axes, 10, -5, 7, 30)):
+            np.testing.assert_array_equal(axis, expected)
+
+    def test_instruments(self):
+        """
+        Test that the frame of an instrument has every field of it that
+        orients its views, and the attitude of the body that carries it.
+        """
+        attitude = Attitude(yaw_angle=5)
+        fields = {
+            "velocity_frame": VelocityFrame.INERTIAL,
+            "nadir_reference": NadirReference.GEOCENTRIC,
+            "yaw_angle": 12,
+        }
+        view = {
+            "name": "Test",
+            "field_of_regard": 100,
+            "cross_track_field_of_view": 10,
+            "along_track_field_of_view": 1,
+        }
+        cone = {
+            "name": "Test",
+            "field_of_regard": 100,
+            "cone_angle": 45,
+            "along_track_field_of_view": 1,
+        }
+        for cls, arguments in (
+            (Instrument, {"name": "Test", "field_of_regard": 100}),
+            (PointedInstrument, view),
+            (ConicalInstrument, cone),
+        ):
+            with self.subTest(instrument=cls.__name__):
+                given = {k: v for k, v in fields.items() if k in cls.model_fields}
+                instrument = cls(**arguments, **given).bind_attitude(attitude)
+                frame = instrument.view_frame.arguments
+                self.assertIs(frame.pop("attitude"), attitude)
+                self.assertEqual(
+                    frame,
+                    {
+                        "velocity_frame": VelocityFrame.EARTH_FIXED,
+                        "nadir_reference": NadirReference.GEODETIC,
+                        "yaw_angle": 0,
+                        **given,
+                    },
                 )
 
 

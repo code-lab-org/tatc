@@ -1,13 +1,15 @@
 """
 Reference frames of views: the nadir and velocity directions that define an
-instrument's frame (see `VelocityFrame` and `NadirReference`), its rotation by
-the attitude of the body and the instrument's own angles, and lines of sight.
+instrument's frame (see `VelocityFrame`, `NadirReference`, and `ViewFrame`), its
+rotation by the attitude of the body and the instrument's own angles, and lines
+of sight.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
@@ -137,58 +139,86 @@ def compute_line_of_sight(
     return xyz - p_m
 
 
-def compute_view_frame(
-    orbit_track: Geocentric,
-    roll_angle: float = 0,
-    pitch_angle: float = 0,
-    velocity_frame: VelocityFrame = VelocityFrame.EARTH_FIXED,
-    nadir_reference: NadirReference = NadirReference.GEODETIC,
-    tilt_angle: float = 0,
-    attitude: Any = None,
-    yaw_angle: float = 0,
-) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray]:
+@dataclass(frozen=True)
+class ViewFrame:
     """
-    Compute the Earth-fixed position and the orthonormal unit vectors that
-    orient a pointed instrument's view: the boresight (view center), the
-    along-track axis, and the cross-track axis (to the left of the direction
-    of motion). The view is rotated rigidly from nadir (the body's axes,
-    with an attitude): first by the yaw angle about the nadir axis (positive
-    turning the along-track axis to the left), then by the tilt angle about
-    the (yawed) cross-track axis (positive forward), then by the roll angle
-    about the (tilted) along-track axis (positive to the left), then by the
-    pitch angle about the rolled cross-track axis (positive forward).
-
-    Args:
-        orbit_track (skyfield.positionlib.Geocentric): the satellite orbit track.
-        roll_angle (float): the instrument roll angle (degrees).
-        pitch_angle (float): the instrument pitch angle (degrees).
-        velocity_frame (VelocityFrame): The reference frame of the velocity
-            vector that defines the along-track direction.
-        nadir_reference (NadirReference): The definition of the nadir
-            direction from which the view is rotated.
-        tilt_angle (float): the tilt angle (degrees) of the plane in which
-            the roll angle is measured, as for the scan plane of a scanner
-            that tilts fore or aft.
-        attitude (Any): The attitude of the spacecraft's body (see
-            `tatc.schemas.Attitude` and `tatc.schemas.AttitudeSchedule`), from
-            which the view is rotated, or `None` for a body aligned with the
-            nadir frame (in `velocity_frame`).
-        yaw_angle (float): the instrument yaw angle (degrees) about the
-            nadir axis, applied before the tilt angle.
-
-    Returns:
-        tuple[numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray]:
-            the position (meters) and the boresight, along-track, and
-            cross-track unit vectors, each with shape (3,) or (3, N) in
-            Earth-fixed coordinates.
+    The frame from which an instrument's view is rotated by its roll and pitch
+    angles: the nadir and along-track directions, the attitude of the body, and
+    the yaw angle of the instrument on it. These are the same for every view of
+    an instrument (see `tatc.schemas.Instrument.view_frame`), and are given
+    together so that none is left out.
     """
-    p_m, n, a, c = compute_nadir_axes(
-        orbit_track, velocity_frame, nadir_reference, attitude
-    )
-    return (
-        p_m,
-        *rotate_view_axes(n, a, c, roll_angle, pitch_angle, tilt_angle, yaw_angle),
-    )
+
+    velocity_frame: VelocityFrame = VelocityFrame.EARTH_FIXED
+    """
+    VelocityFrame: The reference frame of the velocity vector that defines the
+    along-track direction (without an attitude).
+    """
+    nadir_reference: NadirReference = NadirReference.GEODETIC
+    """NadirReference: The definition of the nadir direction."""
+    attitude: Any = None
+    """
+    Any: The attitude of the spacecraft's body (see `tatc.schemas.Attitude` and
+    `tatc.schemas.AttitudeSchedule`), from which the view is rotated, or `None`
+    for a body aligned with the nadir frame (in `velocity_frame`).
+    """
+    yaw_angle: npt.ArrayLike = 0
+    """
+    numpy.typing.ArrayLike: The instrument yaw angle(s) (degrees) about the
+    nadir axis, applied before the other angles of a view.
+    """
+
+    @property
+    def arguments(self) -> dict[str, Any]:
+        """
+        The arguments that give this frame to the functions of views in
+        `tatc.utils` (such as `tatc.utils.compute_footprint`), by name.
+        """
+        return dict(vars(self))
+
+    def compute_axes(
+        self,
+        orbit_track: Geocentric,
+        roll_angle: npt.ArrayLike = 0,
+        pitch_angle: npt.ArrayLike = 0,
+        tilt_angle: npt.ArrayLike = 0,
+    ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray]:
+        """
+        Compute the Earth-fixed position and the orthonormal unit vectors that
+        orient a pointed instrument's view: the boresight (view center), the
+        along-track axis, and the cross-track axis (to the left of the direction
+        of motion). The view is rotated rigidly from nadir (the body's axes,
+        with an attitude): first by the yaw angle about the nadir axis (positive
+        turning the along-track axis to the left), then by the tilt angle about
+        the (yawed) cross-track axis (positive forward), then by the roll angle
+        about the (tilted) along-track axis (positive to the left), then by the
+        pitch angle about the rolled cross-track axis (positive forward).
+
+        Args:
+            orbit_track (skyfield.positionlib.Geocentric): the satellite orbit track.
+            roll_angle (numpy.typing.ArrayLike): the instrument roll angle(s)
+                (degrees).
+            pitch_angle (numpy.typing.ArrayLike): the instrument pitch angle(s)
+                (degrees).
+            tilt_angle (numpy.typing.ArrayLike): the tilt angle(s) (degrees) of
+                the plane in which the roll angle is measured, as for the scan
+                plane of a scanner that tilts fore or aft.
+
+        Returns:
+            tuple[numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray]:
+                the position (meters) and the boresight, along-track, and
+                cross-track unit vectors, each with shape (3,) or (3, N) in
+                Earth-fixed coordinates.
+        """
+        p_m, n, a, c = compute_nadir_axes(
+            orbit_track, self.velocity_frame, self.nadir_reference, self.attitude
+        )
+        return (
+            p_m,
+            *rotate_view_axes(
+                n, a, c, roll_angle, pitch_angle, tilt_angle, self.yaw_angle
+            ),
+        )
 
 
 def compute_nadir_axes(
@@ -199,7 +229,7 @@ def compute_nadir_axes(
 ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray]:
     """
     Compute the Earth-fixed position and the orthonormal unit vectors of an
-    unrotated view (see `compute_view_frame`): nadir, along-track
+    unrotated view (see `ViewFrame.compute_axes`): nadir, along-track
     (forward), and cross-track (left). With an attitude, these are the axes
     of the spacecraft's body: the nadir frame (in the attitude's velocity
     frame at each time) rotated by the body's yaw angle about the nadir
@@ -294,7 +324,7 @@ def rotate_view_axes(
 ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
     """
     Rotate the axes of an unrotated view (see `compute_nadir_axes`) by the
-    yaw, tilt, roll, and pitch angles (see `compute_view_frame`). The angles
+    yaw, tilt, roll, and pitch angles (see `ViewFrame.compute_axes`). The angles
     broadcast against the axes without their first (vector) dimension.
 
     Args:

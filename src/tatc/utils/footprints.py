@@ -30,7 +30,7 @@ from .._core.ellipsoid import (
     intersect_limb,
     rectangular_to_geodetic,
 )
-from .._core.frames import NadirReference, VelocityFrame, ViewGeometry
+from .._core.frames import NadirReference, VelocityFrame, ViewFrame, ViewGeometry
 from .._core.deprecation import deprecate
 from ._polygons import build_split_polygons
 from ._rays import (
@@ -124,6 +124,7 @@ def compute_projected_ray_position(
     """
     geos = compute_projected_rays(
         orbit_track,
+        ViewFrame(velocity_frame, nadir_reference, attitude, yaw_angle),
         cross_track_field_of_view,
         along_track_field_of_view,
         roll_angle,
@@ -131,12 +132,8 @@ def compute_projected_ray_position(
         is_rectangular,
         [angle],
         elevation,
-        velocity_frame,
-        nadir_reference,
         tilt_angle,
         ground_elevation,
-        attitude,
-        yaw_angle,
     )[:, 0]
     # return resulting geographic position
     return wgs84.latlon(geos[1], geos[0], geos[2])
@@ -358,6 +355,7 @@ def compute_footprint(
         else:
             number_points = config.get_rc().footprint_points_elliptical
     view_geometry = ViewGeometry(view_geometry)
+    frame = ViewFrame(velocity_frame, nadir_reference, attitude, yaw_angle)
     cross_offset, along_offset = (0, 0) if pixel_offset is None else pixel_offset
     # along track first, the along-track angles tilt with the pitch angle
     along_first = view_geometry == ViewGeometry.SCAN_ALONG_FIRST
@@ -375,17 +373,14 @@ def compute_footprint(
         along = along_offset + offsets[:, 1:]
         *rays, _ = compute_rays(
             orbit_track,
+            frame,
             0,
             0,
             roll_angle + cross_offset + offsets[:, :1],
             0 if along_first else along,
             False,
             np.zeros(len(offsets)),
-            velocity_frame,
-            nadir_reference,
             pitch_angle + along if along_first else pitch_angle,
-            attitude,
-            yaw_angle,
         )
     else:
         if is_rectangular:
@@ -404,16 +399,13 @@ def compute_footprint(
             angles = np.linspace(0, 360, number_points)
         *rays, _ = compute_rays(
             orbit_track,
+            frame,
             cross_track_field_of_view,
             along_track_field_of_view,
             roll_angle,
             pitch_angle,
             is_rectangular,
             angles,
-            velocity_frame,
-            nadir_reference,
-            attitude=attitude,
-            yaw_angle=yaw_angle,
             frame_offset=pixel_offset,
         )
     position, direction, _, nadir, along = rays
@@ -434,17 +426,14 @@ def compute_footprint(
         is_scan = view_geometry.is_scan
         _, center, *_ = compute_rays(
             orbit_track,
+            frame,
             0,
             0,
             roll_angle + cross_offset if is_scan else roll_angle,
             pitch_angle if not is_scan else 0 if along_first else along_offset,
             False,
             (0,),
-            velocity_frame,
-            nadir_reference,
             pitch_angle + (along_offset if along_first else 0) if is_scan else 0,
-            attitude,
-            yaw_angle,
             frame_offset=None if is_scan else pixel_offset,
         )
         for i in looking_up:
@@ -535,38 +524,33 @@ def compute_swept_footprints(
     number_points = max(2, number_points)
     # positions across the line, from its left end (1) to its right end (-1)
     s = np.linspace(1, -1, number_points)
+    frame = ViewFrame(velocity_frame, nadir_reference, attitude, yaw_angle)
     if ViewGeometry(view_geometry).is_scan:
         # rays at cross-track angles from the roll angle, in the scan plane
         # that the pitch angle tilts about the cross-track axis
         *rays, _ = compute_rays(
             orbit_track,
+            frame,
             0,
             0,
             np.asarray(roll_angle) + s[:, None] * cross_track_field_of_view / 2,
             0,
             False,
             np.zeros(number_points),
-            velocity_frame,
-            nadir_reference,
             pitch_angle,
-            attitude,
-            yaw_angle,
         )
     else:
         # rays of an elliptical view without along-track extent, at the
         # angles whose cross-track tangents are s * tan(field of view / 2)
         *rays, _ = compute_rays(
             orbit_track,
+            frame,
             cross_track_field_of_view,
             0,
             roll_angle,
             pitch_angle,
             False,
             np.degrees(np.arccos(s)),
-            velocity_frame,
-            nadir_reference,
-            attitude=attitude,
-            yaw_angle=yaw_angle,
         )
     geos, blocked = project_rays(*(np.reshape(x, (3, -1)) for x in rays[:4]), elevation)
     # longitudes and latitudes with shape (points across the line, times)

@@ -48,8 +48,8 @@ from ..utils._polygons import (
     get_nearest_arc_points,
     split_drawn_polygon,
 )
-from ..utils.projection import NadirReference, VelocityFrame
-from .._core.frames import compute_view_frame
+from ..utils.projection import NadirReference
+from .._core.frames import compute_nadir_axes
 from .._core.computation import TimeRequest, run, run_together
 from .._core.time import (
     check_time_window,
@@ -347,8 +347,8 @@ def _get_region_view(
             angle seen from the point (degrees), and the point's longitude
             and latitude (degrees)
     """
-    position, nadir, _, _ = compute_view_frame(
-        orbit_track, 0, 0, VelocityFrame.EARTH_FIXED, nadir_reference
+    position, nadir, _, _ = compute_nadir_axes(
+        orbit_track, nadir_reference=nadir_reference
     )
     position, nadir = np.reshape(position, (3, -1)), np.reshape(nadir, (3, -1))
     # direction of the nadir point

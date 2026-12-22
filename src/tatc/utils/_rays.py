@@ -7,8 +7,6 @@ and limb, and shifting positions between frames and along the track.
 
 from __future__ import annotations
 
-from typing import Any
-
 import numpy as np
 import numpy.typing as npt
 from shapely.geometry import MultiPolygon, Polygon
@@ -27,12 +25,7 @@ from .._core.ellipsoid import (
     intersect_limb,
     rectangular_to_geodetic,
 )
-from .._core.frames import (
-    NadirReference,
-    VelocityFrame,
-    compute_nadir_axes,
-    rotate_view_axes,
-)
+from .._core.frames import ViewFrame, compute_nadir_axes, rotate_view_axes
 from ._polygons import build_split_polygons
 
 
@@ -168,17 +161,14 @@ def get_frame_pixel_rotation(
 
 def compute_rays(
     orbit_track: Geocentric,
+    frame: ViewFrame,
     cross_track_field_of_view: float,
     along_track_field_of_view: float,
     roll_angle: npt.ArrayLike = 0,
     pitch_angle: npt.ArrayLike = 0,
     is_rectangular: bool = False,
     angles: npt.ArrayLike = (0,),
-    velocity_frame: VelocityFrame = VelocityFrame.EARTH_FIXED,
-    nadir_reference: NadirReference = NadirReference.GEODETIC,
-    tilt_angle: float = 0,
-    attitude: Any = None,
-    yaw_angle: npt.ArrayLike = 0,
+    tilt_angle: npt.ArrayLike = 0,
     frame_offset: tuple[float, float] | None = None,
 ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray, bool]:
     """
@@ -199,7 +189,7 @@ def compute_rays(
     angle = np.radians(np.reshape(np.asarray(angles, dtype=float), (-1, 1)))
     # the unrotated view axes, with shape (3, 1, N) to broadcast against rays
     p_m, n, a, c = compute_nadir_axes(
-        orbit_track, velocity_frame, nadir_reference, attitude
+        orbit_track, frame.velocity_frame, frame.nadir_reference, frame.attitude
     )
     # whether orbit_track represents a single time or a vector of times
     is_vectorized = len(np.shape(p_m)) > 1
@@ -207,7 +197,7 @@ def compute_rays(
     # ray pointed at the field of view center (before adding the field of
     # view extent) and the along-track (v) and cross-track (u) axes of the view
     base_ray, v, u = rotate_view_axes(
-        n, a, c, roll_angle, pitch_angle, tilt_angle, yaw_angle
+        n, a, c, roll_angle, pitch_angle, tilt_angle, frame.yaw_angle
     )
     if frame_offset is not None:
         # the axes of a pixel's view, rotated from the view center to its
@@ -356,6 +346,7 @@ def compute_horizon_region(
 
 def compute_projected_rays(
     orbit_track: Geocentric,
+    frame: ViewFrame,
     cross_track_field_of_view: float,
     along_track_field_of_view: float,
     roll_angle: npt.ArrayLike = 0,
@@ -363,12 +354,8 @@ def compute_projected_rays(
     is_rectangular: bool = False,
     angles: npt.ArrayLike = (0,),
     elevation: float = 0,
-    velocity_frame: VelocityFrame = VelocityFrame.EARTH_FIXED,
-    nadir_reference: NadirReference = NadirReference.GEODETIC,
-    tilt_angle: float = 0,
+    tilt_angle: npt.ArrayLike = 0,
     ground_elevation: float = 0,
-    attitude: Any = None,
-    yaw_angle: npt.ArrayLike = 0,
 ) -> npt.NDArray:
     """
     Get the locations of several projected rays from an instrument (see
@@ -377,6 +364,8 @@ def compute_projected_rays(
 
     Args:
         orbit_track (skyfield.positionlib.Geocentric): the satellite orbit track.
+        frame (ViewFrame): the frame from which the view is rotated, whose
+            yaw angle may be shaped as `roll_angle`.
         cross_track_field_of_view (float): the instrument cross-track field
             of view (degrees).
         along_track_field_of_view (float): the instrument along-track field
@@ -391,21 +380,11 @@ def compute_projected_rays(
         angles (numpy.typing.ArrayLike): the ray angles (degrees, shape (K,))
             about the view center.
         elevation (float): The elevation (meters) at which project the rays.
-        velocity_frame (VelocityFrame): The reference frame of the velocity
-            vector that defines the along-track direction.
-        nadir_reference (NadirReference): The definition of the nadir
-            direction from which the view is rotated.
-        tilt_angle (float): a rotation (degrees) about the cross-track axis,
-            positive forward, applied before the roll angle.
+        tilt_angle (numpy.typing.ArrayLike): a rotation (degrees) about the
+            cross-track axis, positive forward, applied before the roll angle.
         ground_elevation (float): The elevation (meters) of the ground, which
             blocks rays toward an elevation above the instrument.
 
-        attitude (Any): The attitude of the spacecraft's body (see
-            `tatc.schemas.Attitude` and `tatc.schemas.AttitudeSchedule`), from
-            which the view is rotated, or `None` for a body aligned with the
-            nadir frame (in `velocity_frame`).
-        yaw_angle (numpy.typing.ArrayLike): the yaw angle (degrees) about the
-            nadir axis, applied first, shaped as `roll_angle`.
     Returns:
         numpy.typing.NDArray: the geodetic longitudes (degrees), latitudes
             (degrees), and altitudes (meters) of the projected rays, with
@@ -413,17 +392,14 @@ def compute_projected_rays(
     """
     *rays, is_vectorized = compute_rays(
         orbit_track,
+        frame,
         cross_track_field_of_view,
         along_track_field_of_view,
         roll_angle,
         pitch_angle,
         is_rectangular,
         angles,
-        velocity_frame,
-        nadir_reference,
         tilt_angle,
-        attitude,
-        yaw_angle,
     )
     geos, _ = project_rays(
         *(np.reshape(x, (3, -1)) for x in rays[:4]), elevation, ground_elevation
