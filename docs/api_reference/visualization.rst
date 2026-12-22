@@ -77,3 +77,5 @@ Colors
 .. autodata:: tatc.visualization.LAND
 
 .. autodata:: tatc.visualization.MISSING
+
+.. autodata:: tatc.visualization.WATER

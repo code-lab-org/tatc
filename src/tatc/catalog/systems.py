@@ -259,7 +259,8 @@ class SystemEntry(_TieredEntry, CatalogModel):
         Raises:
             KeyError: If the system has no such member.
             ValueError: If several members have the name (such as the radars of
-                Portland, Maine, and Portland, Oregon).
+                Portland, Maine, and Portland, Oregon), or identifiers that
+                differ from the one given only in case.
         """
         (identifier,) = self._find_members([member])
         if identifier is None:
@@ -269,13 +270,18 @@ class SystemEntry(_TieredEntry, CatalogModel):
     def _find_members(self, members: Iterable[str]) -> list[str | None]:
         """
         Finds the identifiers of members given by their identifiers or names
-        (ignoring case), or `None` for each that the system does not have.
+        (ignoring case, unless an identifier is given exactly: those of some
+        members differ only in case), or `None` for each that the system does
+        not have.
 
         Raises:
-            ValueError: If several members have a name.
+            ValueError: If several members have a name, or an identifier that
+                is not given exactly.
         """
         names = self.get_member_names()
-        identifiers = {identifier.casefold(): identifier for identifier in names}
+        identifiers: dict[str, list[str]] = {}
+        for identifier in names:
+            identifiers.setdefault(identifier.casefold(), []).append(identifier)
         named: dict[str, list[str]] = {}
         for identifier, name in names.items():
             named.setdefault(str(name).casefold(), []).append(identifier)
@@ -283,9 +289,9 @@ class SystemEntry(_TieredEntry, CatalogModel):
         for member in members:
             wanted = member.casefold()
             matches = (
-                [identifiers[wanted]]
-                if wanted in identifiers
-                else named.get(wanted, [None])
+                [member]
+                if member in names
+                else identifiers.get(wanted) or named.get(wanted, [None])
             )
             if len(matches) > 1:
                 raise ValueError(
