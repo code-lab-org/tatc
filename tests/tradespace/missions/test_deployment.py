@@ -29,6 +29,7 @@ from tatc.tradespace import (
     sso_planes_space,
     walker_space,
 )
+from tatc.tradespace.missions.events import _next_slot, count_launches
 from tatc.tradespace.missions.mission import Phase, evaluate_phases, summarize_phases
 
 
@@ -277,6 +278,77 @@ class TestPlan(unittest.TestCase):
                 {"a": _walker(1, 4), "b": _walker(1, 4)},
                 stages=[Stage([1], 1.0, reconfigure=[0])],
             )
+
+    def test_reconfiguration_once(self):
+        """A plane that several stages reconfigure moves with the first of
+        them decided: the others produce and launch their own satellites."""
+        stages = [
+            Stage([1], 1.0, lead_years=1, reconfigure=0),
+            Stage([2], 1.5, lead_years=1, reconfigure=0),
+        ]
+        history = DeploymentSchedule(years=5).plan(_walker(3, 2), stages=stages)
+        history = history.planned()
+        self.assertEqual({move.to_plane for move in history.moves}, {1})
+        launched = {l.plane: l.satellites for l in history.launches}
+        self.assertEqual(launched, {0: 2, 2: 2})
+        self.assertEqual(history.deployed, 2.5)
+
+    def test_availability_of_retired_satellites(self):
+        """The years after a satellite is retired are not possible years of
+        operation, whether it operated until then or had failed."""
+        stage = Stage([1], 2.0, reconfigure=[0, 2])
+        deployment = DeploymentSchedule(years=5).plan(
+            _walker(3, 2), policy=RestorationPolicy(restore=False), stages=[stage]
+        )
+        failures = FailureModel(life=ExponentialLifetime(0.3))
+        failed = 0
+        for seed in range(20):
+            history = deployment.simulate(failures, seed)
+            self.assertEqual(history.retired, {(2, 0): 2.0, (2, 1): 2.0})
+            operated = sum(b - a for s in history.operating.values() for a, b in s)
+            # two satellites for five years, and two until they are retired
+            self.assertAlmostEqual(
+                history.metrics()["availability"], operated / (2 * 5 + 2 * 2)
+            )
+            failed += any(f.plane == 2 for f in history.failures)
+        self.assertGreater(failed, 0)
+
+    def test_shared_launches_of_types(self):
+        """Launches shared by planes are filled by type, though the planes of
+        several types are ready in turn."""
+        schedule = DeploymentSchedule(
+            years=5, production_rate=2, planes_per_launch=None, launch_capacity=4
+        )
+        layouts = {"a": _walker(2, 2), "b": _walker(2, 2)}
+        launches = schedule.plan(layouts).launches
+        self.assertEqual(count_launches(launches), 2)
+        self.assertEqual(
+            [(l.kind, l.time) for l in launches], [("a", 2)] * 2 + [("b", 2)] * 2
+        )
+        # the types fly in the order they are ready
+        rates = {"a": 1, "b": 4}
+        launches = dataclasses.replace(schedule, production_rate=rates).plan(layouts)
+        self.assertEqual(
+            [(l.kind, l.time) for l in launches.launches],
+            [("b", 1)] * 2 + [("a", 4)] * 2,
+        )
+
+    def test_rounding_of_launches(self):
+        """The rounding of sums of launch intervals skips no launch slot, nor
+        that of masses a satellite that fits."""
+        schedule = DeploymentSchedule(launch_interval=0.1)
+        self.assertAlmostEqual(_next_slot(schedule, [0.1, 0.3], 0.12), 0.2)
+        self.assertAlmostEqual(_next_slot(schedule, [0.1, 0.25], 0.12), 0.35)
+        self.assertEqual(_next_slot(schedule, [0.1, 0.3], 0.5), 0.5)
+        self.assertEqual(_next_slot(schedule, [0.1, 0.3], 0.0), 0.0)
+        schedule = DeploymentSchedule(launch_mass_capacity=0.3)
+        self.assertEqual(schedule.launches_of(3, mass=0.1), 1)
+
+    def test_distinct_names(self):
+        """The satellites of the phases of a mission have distinct names."""
+        deployment = DeploymentSchedule(years=5).plan(_walker(1, 2))
+        with self.assertRaisesRegex(ValueError, "distinct names"):
+            deployment.phases(["a", "a"])
 
     def test_reconfiguration_keeps_lives(self):
         """Moved satellites keep the lives they have left."""

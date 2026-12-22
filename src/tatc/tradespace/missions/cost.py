@@ -325,7 +325,8 @@ class SatelliteCost:
                 return float(count ** (1 + exponent)) if count > 0 else 0.0
             return float(np.sum(np.arange(1, count + 1) ** exponent))
 
-        return float(self.total_first_unit * (full * curve(size) + curve(rest)))
+        blocks = full * curve(size) if full > 0 else 0.0
+        return float(self.total_first_unit * (blocks + curve(rest)))
 
     def blocks(self, units: int) -> int:
         """
@@ -1241,15 +1242,14 @@ class CostModel:  # pylint: disable=too-many-instance-attributes
         each later block of production, before its first unit, returning the
         units begun before `until` of each type.
         """
-        built: dict[Any, int] = {}
+        built: dict[Any, tuple[int, float]] = {}  # units, and their cost
         begun: dict[Any, int] = {}
         for batch in history.production:
             cost = self.satellite_cost_of(batch.kind)
-            before = built.get(batch.kind, 0)
-            amount = cost.production(before + batch.satellites) - cost.production(
-                before
-            )
-            built[batch.kind] = before + batch.satellites
+            before, spent = built.get(batch.kind, (0, 0.0))
+            total = cost.production(before + batch.satellites)
+            amount = total - spent
+            built[batch.kind] = before + batch.satellites, total
             if batch.begin < until:
                 begun[batch.kind] = begun.get(batch.kind, 0) + batch.satellites
             add(

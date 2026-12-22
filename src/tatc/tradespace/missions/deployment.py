@@ -44,6 +44,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ..._core.warnings import warn as _warn
 from ...schemas import Satellite
 from .constellations import layout_of
 from .events import (
@@ -122,7 +123,8 @@ class Stage:
     in orbit stop operating, their failures are no longer restored, and
     their planned replacements replace the satellites moved from them, in
     their new positions (and are not launched for positions whose
-    satellites were not moved). A satellite that is not operating when the
+    satellites were not moved). A plane that several stages reconfigure
+    moves with the first of them decided. A satellite that is not operating when the
     reconfiguration begins does not move, and its new position awaits
     restoration (if the policy restores failures) or its planned
     replacement. The maneuvers cost what the cost model gives for each
@@ -282,7 +284,8 @@ class Deployment:
         failed satellites by its policy (see `policy`, whose spares in orbit
         the plan produces and launches with their planes, and whose spares
         on the ground the simulation produces after the planes of the plan).
-        Without a seed, nothing fails (but the spares are still produced).
+        Without a seed, nothing fails (but the spares are still produced),
+        with a warning if a model of failures is given.
         To simulate another policy, plan the deployment with it (see
         `DeploymentSchedule.plan`).
 
@@ -318,7 +321,10 @@ class Deployment:
         Returns:
             MissionHistory: the history of the mission
         """
-        return _Simulation(self, model or FailureModel(), seed, scenario=scenario).run()
+        model = model or FailureModel()
+        if seed is None and (model.life is not None or model.launch > 0):
+            _warn("nothing fails without a seed: give the simulation of failures one")
+        return _Simulation(self, model, seed, scenario=scenario).run()
 
     def scenario_count(self) -> int:
         """
@@ -513,7 +519,7 @@ class Deployment:
                     "histories of failures need a seed: without one, the one "
                     + "history without failures"
                 )
-            return [self.simulate(model, None)]
+            return [self.simulate()]
         model = model or FailureModel()
         launch_stress = stress if launch_stress is None else launch_stress
         # the permutations of the strata, shared by the histories of the replicate
@@ -810,8 +816,8 @@ class DeploymentSchedule:
         """
         policy = RestorationPolicy() if policy is None else policy
         stages = tuple(stages)
-        staged = [plane for stage in stages for plane in stage.planes]
-        if len(set(staged)) != len(staged):
+        staged = {plane for stage in stages for plane in stage.planes}
+        if len(staged) != sum(len(stage.planes) for stage in stages):
             raise ValueError("a plane is in several stages")
         fleets = _get_fleets(layout, kind)
         deployment = Deployment(
@@ -840,10 +846,8 @@ class DeploymentSchedule:
             if self.order is not None:
                 listed.sort(key=lambda item: self.order(item[0], item[1].values))
             produced.extend(index for index, _ in listed)
-        reconfigured = [plane for stage in stages for plane in stage.reconfigure]
-        unknown = sorted(
-            set(staged + reconfigured) - set(range(len(deployment.planes)))
-        )
+        reconfigured = {plane for stage in stages for plane in stage.reconfigure}
+        unknown = sorted((staged | reconfigured) - set(range(len(deployment.planes))))
         if unknown:
             raise ValueError(
                 f"stages of planes that the layouts do not have: {unknown}"

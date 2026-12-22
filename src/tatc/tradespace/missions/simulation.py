@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Literal, get_args
 import numpy as np
 
 from .events import Launch, _Manifest
-from .failures import FailureModel
+from .failures import _BELOW_ONE, FailureModel
 from .mission import Decision, Failure, MissionHistory, Move, Restoration
 
 if TYPE_CHECKING:
@@ -146,13 +146,9 @@ class _Sampler:
             orders = [strata.permutation(self.histories) for _ in range(dimensions)]
             self.orders[key, dimensions] = orders
         jitter = np.random.default_rng([self.seed, 2, self.index, *key])
-        offsets = jitter.random(dimensions)
-        return np.array(
-            [
-                (order[self.index] + offset) / self.histories
-                for order, offset in zip(orders, offsets)
-            ]
-        )
+        strata = np.array([order[self.index] for order in orders])
+        numbers = (strata + jitter.random(dimensions)) / self.histories
+        return np.minimum(numbers, _BELOW_ONE)
 
 
 Sampling = Literal["random", "stratified"]
@@ -231,6 +227,7 @@ class _Simulation:
         # the planes retired by reconfigurations, and the positions their
         # satellites moved to (see `Stage.reconfigure`)
         self.retired: set[int] = set()
+        self.claimed: set[int] = set()  # those of the stages decided
         self.moved_to: dict[tuple[int, int], tuple[int, int]] = {}
         # the planes of the stages deployed together, by decision and start
         self.together: dict[tuple[float, float], list[int]] = {}
@@ -417,23 +414,20 @@ class _Simulation:
                 time + self.policy.drift_years, "activate", plane, position, "orbit"
             )
             if self.policy.replenish:
-                ready = self.manifest.produce(
-                    time + self.policy.procurement_years, kind, 1, "spare"
-                )
-                self._book(plane, kind, ready, ("spare",))
+                ready = self._order(time, kind, "spare", plane)
+                if ready is not None:
+                    self._book(plane, kind, ready, ("spare",))
         elif self.ground.get(kind, 0) > 0:
             self.ground[kind] -= 1
             self._book(plane, kind, time, ("slot", position, "ground"))
             if self.policy.replenish:
-                ready = self.manifest.produce(
-                    time + self.policy.procurement_years, kind, 1, "spare"
-                )
-                self._push(ready, "stock", kind, 1)
+                ready = self._order(time, kind, "spare")
+                if ready is not None:
+                    self._push(ready, "stock", kind, 1)
         else:
-            ready = self.manifest.produce(
-                time + self.policy.procurement_years, kind, 1, "restoration"
-            )
-            self._book(plane, kind, ready, ("slot", position, "production"))
+            ready = self._order(time, kind, "restoration", plane)
+            if ready is not None:
+                self._book(plane, kind, ready, ("slot", position, "production"))
 
     def _on_activate(self, time: float, plane: int, position: int, source: str) -> None:
         slot = self.slots[plane, position]
@@ -531,13 +525,15 @@ class _Simulation:
         """
         start = time + stage.lead_years
         filled: dict[int, int] = {}
-        if stage.reconfigure:
+        # (not the planes that a stage decided before reconfigures)
+        retiring = tuple(p for p in stage.reconfigure if p not in self.claimed)
+        if retiring:
+            self.claimed.update(retiring)
             # the satellites launched to the planes reconfigured, in order,
             # move to the stage's positions, in order
             sources = [
                 (plane, position)
-                for plane in stage.reconfigure
-                if plane not in self.retired
+                for plane in retiring
                 for position in range(self.deployment.planes[plane].satellites)
                 if self.slots[plane, position].generation >= 0
             ]
@@ -549,7 +545,6 @@ class _Simulation:
             pairs = tuple(zip(sources, targets))
             for _, (plane, _) in pairs:
                 filled[plane] = filled.get(plane, 0) + 1
-            retiring = tuple(p for p in stage.reconfigure if p not in self.retired)
             self._push(start, "reconfigure", retiring, pairs, stage.transfer_years)
         planes = [plane for plane in stage.planes if plane not in self.retired]
         for launch in self.manifest.deploy(planes, start, self.end, filled):
@@ -592,8 +587,11 @@ class _Simulation:
                 if self.policy.restore and not target.pending:
                     target.pending = True
                     self._push(time, "request", to_plane, to_position)
+        moved = {source for source, _ in pairs}
         for plane in retiring:
             for position in range(self.deployment.planes[plane].satellites):
+                if (plane, position) not in moved:
+                    self.history.retired[plane, position] = time
                 slot = self.slots[plane, position]
                 slot.pending = False
                 if slot.up is not None:  # (not moved)
@@ -618,19 +616,49 @@ class _Simulation:
         if self.slots[plane, position].up is None:
             self._fail(time, plane, position, "life")
 
-    def _book(self, plane: int, kind: Any, ready: float, item: tuple) -> None:
+    def _order(
+        self, time: float, kind: Any, purpose: str, plane: int | None = None
+    ) -> float | None:
         """
-        Books an item that is ready at a time on a launch of a plane: an open
-        one that has room and flies once the item is ready, but no later
-        than a new one would (at the next launch slot after waiting the
-        batch years), or else a new one.
+        Orders a satellite when it is needed, returning when it is ready, or
+        `None` if it is not produced: if its launch to a plane (or, without
+        one, its stocking on the ground) would not be before the end of a
+        mission that is not sustained, as of planned replacements (see
+        `_Manifest.replace`).
+        """
+        earliest = time + self.policy.procurement_years
+        if not self.deployment.schedule.sustained:
+            _, used = self.manifest.next_production(earliest, kind, 1)
+            if plane is not None:
+                booking, slot = self._next_launch(plane, used)
+                used = slot if booking is None else booking.time
+            if used >= self.end:
+                return None
+        return self.manifest.produce(earliest, kind, 1, purpose)
+
+    def _next_launch(self, plane: int, ready: float) -> tuple[_Booking | None, float]:
+        """
+        Gets the launch of a plane for an item that is ready at a time: an
+        open one that has room and flies once the item is ready, but no
+        later than a new one would, or else `None`, and the time of a new one
+        (at the next launch slot after waiting the batch years).
         """
         latest = self.manifest.next_slot(ready + self.policy.batch_years)
         capacity = self.manifest.capacity(plane)
         for booking in self.open.get(plane, []):
             if ready <= booking.time <= latest and len(booking.items) < capacity:
-                booking.items.append(item)
-                return
+                return booking, latest
+        return None, latest
+
+    def _book(self, plane: int, kind: Any, ready: float, item: tuple) -> None:
+        """
+        Books an item that is ready at a time on a launch of a plane (see
+        `_next_launch`).
+        """
+        booking, _ = self._next_launch(plane, ready)
+        if booking is not None:
+            booking.items.append(item)
+            return
         time = self.manifest.slot(ready + self.policy.batch_years)
         order = self.launches_of_plane.get(plane, 0)
         self.launches_of_plane[plane] = order + 1

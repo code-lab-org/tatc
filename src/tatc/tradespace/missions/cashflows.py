@@ -42,7 +42,7 @@ from ...schemas import Satellite
 from .cost import CostEstimate, CostModel, Growth, _spread
 from .deployment import Deployment
 from .histories import summarize_scenarios
-from .mission import MissionHistory, _position_names
+from .mission import MissionHistory, _operates, _position_names
 from ..processes import _TOLERANCE, Paths, Threshold
 from ..statistics import Statistic
 
@@ -142,15 +142,10 @@ class Periods:
     def positions(self) -> list[tuple[tuple[int, int], ...]]:
         """list: The positions (plane and position in the plane) of the
         satellites operating in each period."""
-        middles = (self._bounds[:-1] + self._bounds[1:]) / 2
-        operating = self.history.operating
+        positions = list(self.history.operating)
         return [
-            tuple(
-                position
-                for position, spans in operating.items()
-                if any(a <= middle < b for a, b in spans)
-            )
-            for middle in middles
+            tuple(positions[column] for column in np.flatnonzero(row))
+            for row in _operates(self.history.operating, positions, self._bounds)
         ]
 
     def satellites(

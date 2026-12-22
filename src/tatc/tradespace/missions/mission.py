@@ -74,7 +74,8 @@ def _position_names(
     Gets the name of the satellite at each position of each plane (by plane
     and position) of satellites in the order of the planes, without spares
     (see `MissionHistory.phases`), raising a `ValueError` if their numbers
-    differ.
+    differ, or if several satellites have the same name (whose observations
+    are not apart).
     """
     names = _names(satellites)
     positions = [
@@ -86,7 +87,34 @@ def _position_names(
         raise ValueError(
             f"expected {len(positions)} satellites for the planes, not {len(names)}"
         )
+    if len(set(names)) != len(names):
+        raise ValueError("the satellites of the planes need distinct names")
     return dict(zip(positions, names))
+
+
+def _operates(
+    operating: Mapping[tuple[int, int], Sequence[tuple[float, float]]],
+    positions: Sequence[tuple[int, int]],
+    bounds: np.ndarray,
+) -> np.ndarray:
+    """
+    Gets whether the satellite at each position (columns) operates in each of
+    the periods between bounds (rows), at the middle of the period, from the
+    intervals in which each operates (see `MissionHistory.operating`).
+    """
+    spans = [
+        (column, start, stop)
+        for column, position in enumerate(positions)
+        for start, stop in operating.get(position, ())
+    ]
+    middles = (bounds[:-1] + bounds[1:]) / 2
+    changes = np.zeros((len(middles) + 1, len(positions)), dtype=int)
+    if spans:
+        columns, starts, stops = (np.array(values) for values in zip(*spans))
+        # each change applies to the periods whose middles are at or after it
+        np.add.at(changes, (np.searchsorted(middles, starts), columns), 1)
+        np.add.at(changes, (np.searchsorted(middles, stops), columns), -1)
+    return np.cumsum(changes, axis=0)[:-1] > 0
 
 
 def _satellite_keys(satellites: Sequence[Satellite | str]) -> dict[str, str]:
@@ -181,6 +209,10 @@ class MissionHistory:
     moves: list[Move] = field(default_factory=list)
     """list[Move]: The satellites moved by reconfigurations (see
     `Stage.reconfigure`), and those retired by them."""
+    retired: dict[tuple[int, int], float] = field(default_factory=dict)
+    """dict: When each position (by plane and position) was retired by a
+    reconfiguration without a satellite moved from it, whether its satellite
+    operated until then or not (years from the start of development)."""
     weight: float = 1.0
     """float: The likelihood ratio of the history, drawn from stressed
     failures (see `Deployment.simulate_many`), or 1."""
@@ -287,31 +319,27 @@ class MissionHistory:
             list[Phase]: the phases, in order
         """
         named = _position_names(self.planes, satellites)
-        names = list(named.values())
-        intervals = {
-            named[position]: spans for position, spans in self.operating.items()
-        }
+        names = np.array(list(named.values()), dtype=object)
         begin, end = self.begin, self.end
         events = {begin, end}
-        for spans in intervals.values():
-            for start, stop in spans:
-                events.update((start, stop))
-        times = sorted(time for time in events if begin <= time <= end)
-        phases: list[Phase] = []
-        for start, stop in zip(times[:-1], times[1:]):
-            if stop - start <= 1e-12:
-                continue
-            middle = (start + stop) / 2
-            active = tuple(
-                name
-                for name in names
-                if any(a <= middle < b for a, b in intervals.get(name, []))
+        for spans in self.operating.values():
+            for span in spans:
+                events.update(span)
+        times = np.array(sorted(time for time in events if begin <= time <= end))
+        active = _operates(self.operating, list(named), times)
+        # the periods of a duration, and those whose satellites change
+        kept = np.flatnonzero(np.diff(times) > 1e-12)
+        changed = np.any(active[kept[1:]] != active[kept[:-1]], axis=1)
+        firsts = kept[np.concatenate([[True], changed])]
+        lasts = kept[np.concatenate([changed, [True]])]
+        return [
+            Phase(
+                float(times[first]),
+                float(times[last + 1]),
+                tuple(names[active[first]].tolist()),
             )
-            if phases and phases[-1].satellites == active:
-                phases[-1] = Phase(phases[-1].start, stop, active)
-            else:
-                phases.append(Phase(start, stop, active))
-        return phases
+            for first, last in zip(firsts, lasts)
+        ]
 
     def metrics(self) -> dict[str, float]:
         """
@@ -323,8 +351,9 @@ class MissionHistory:
         without restorations), and the availability of the satellites
         (`availability`: their years of operation, as a share of those
         possible from the launches that deployed them to the end of the
-        mission, whether these succeeded or not, and of the stages that this
-        history deployed).
+        mission, or to the reconfiguration that retired them, see
+        `retired`, whether these succeeded or not, and of the stages that
+        this history deployed).
 
         Returns:
             dict[str, float]: the metrics
@@ -340,9 +369,16 @@ class MissionHistory:
             )
             for launch in self.launches
             if launch.purpose == "deployment"
-        ) - sum(  # (satellites retired by reconfigurations)
-            self.end - move.time for move in self.moves if move.to_plane is None
         )
+        if self.retired:  # (the years after the satellites are retired)
+            possible -= sum(
+                max(self.end - max(time, launch.time), 0.0)
+                for launch in self.launches
+                if launch.purpose == "deployment"
+                for (plane, position), time in self.retired.items()
+                if plane == launch.plane
+                and 0 <= position - launch.first < launch.satellites
+            )
         delays = [r.restored - r.failed for r in self.restorations]
         metrics = {
             "failures": float(len(self.failures)),
