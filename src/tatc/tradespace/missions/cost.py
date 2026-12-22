@@ -66,6 +66,7 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
+from ..._core.time import to_utc_timestamp
 from ...constants import JULIAN_YEAR_S
 from .deployment import Deployment
 from .events import _per_type, count_launches
@@ -679,10 +680,7 @@ def price_ground_services(
         ValueError: if the period is empty, a station has no prices, or
             licenses are not `"contacted"` or `"all"`.
     """
-    begin, stop = (
-        stamp.tz_localize("UTC") if stamp.tz is None else stamp
-        for stamp in (pd.Timestamp(start), pd.Timestamp(end))
-    )
+    begin, stop = to_utc_timestamp(start), to_utc_timestamp(end)
     years = (stop - begin).total_seconds() / JULIAN_YEAR_S
     if years <= 0:
         raise ValueError("the period of the contacts must have a duration")

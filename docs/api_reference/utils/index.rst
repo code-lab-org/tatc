@@ -8,6 +8,8 @@ Utility Functions
 
 .. autofunction:: tatc.utils.compute_number_samples
 
+.. autofunction:: tatc.utils.compute_cell_areas
+
 .. autofunction:: tatc.utils.swath_width_to_field_of_regard
 
 .. autofunction:: tatc.utils.swath_width_to_field_of_view

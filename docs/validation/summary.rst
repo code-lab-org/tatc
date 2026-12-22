@@ -612,15 +612,17 @@ Trade Studies
        given opportunities, `Agility.slew_times`, `order`, `max_images_per_orbit`, `compute_tasking_metrics`)
      - Yin et al. (2026), EOS-Bench: 20 agile satellites imaging 500 targets over 12 hours, with access windows
        computed by Orekit and the schedules of 8 solvers
-     - Cross-check: with one two-body phase a satellite, at one epoch (27 April 2026 17:29:55 UTC, to 0.1 s for 12
-       of 14 satellites), the windows' edges are at Orekit's 5° horizon (within 0.05°), and their attitude angles
-       are TAT-C's inertial angles of the same views (correlation −0.98 to −1.0). Audit: the instance's orbits are
-       not at their stated epoch (its format falls back to the time of generation; 3% of windows above the horizon
-       from it), its envelope bounds inertial angles (median 60° off nadir), every published schedule slews faster
-       than the paper's transition times (its angles are never read, so slews take a constant 11.66 s, which
-       likely makes the paper's agility analysis compare identical problems), and the exact MIP's candidates reach
-       21% of the windows. The instance is not a reference for scheduling quality: on the same windows and rules,
-       TAT-C's greedy insertion compares like for like with the published solvers (TP 2838 within the
+     - Cross-check: with one two-body phase a satellite, at one epoch (27 April 2026 17:29:55 UTC, to 0.1 s for 12 of 14
+       satellites), the windows' edges are at Orekit's 5° horizon (within 0.05°), and their attitude angles are the
+       inertial angles of Orekit's target-pointing attitude on the same orbits (within 0.001°, median). Audit: the
+       instance's orbits are not at their stated epoch (its format falls back to the time of generation; 3% of windows
+       above the horizon from it), its envelope bounds inertial angles (median 61° off nadir), every published schedule
+       slews faster than the paper's transition times (its angles are never read, so slews take a constant 11.66 s,
+       which likely makes the paper's agility analysis compare identical problems), and the exact MIP's candidates reach
+       21% of the windows. The benchmark's code has since been fixed (epoch, an envelope in the local orbital frame
+       holding a 45° cone and reaching 60°, and slew angles) and the MIP's candidates documented, but the published
+       instance and schedules are not regenerated. The instance is not a reference for scheduling quality: on the same
+       windows and rules, TAT-C's greedy insertion compares like for like with the published solvers (TP 2838 within the
        benchmark's count of images by orbit, vs. SA's 2833)
        (:doc:`trade_studies/ValidateGeometryEOSBench`)
    * - Collision risk of sized satellites and constellations (`DebrisFlux`, `compute_collision_probability`,
@@ -886,7 +888,9 @@ numerical error in TAT-C:
   benchmark's angles, durations, slew times, and per-orbit limits). The
   published EOS-Bench instance follows neither its stated epoch nor its
   stated envelope, and its published schedules do not follow its transition
-  times, so it cross-checks geometry but not the quality of schedules.
+  times, so it cross-checks geometry but not the quality of schedules (its
+  code has since been fixed, but the instance and schedules are not
+  regenerated).
 * **Counts of satellites for coverage.** Check an analytic count of the
   satellites that cover a region in a time against TAT-C's coverage of the
   constellation it counts: the published count of `ValidateCollisionRiskMASTER`
