@@ -12,22 +12,28 @@ the day of the run (UTC).
   surface each streamgage reports: the elevation of its gage datum plus its
   latest gage height, where the gage datum is on a vertical datum of mean sea
   level (such as NAVD 88 or NGVD 29) and the streamgage has one current
-  series of gage height.
+  series of gage height. A gage height that is itself an elevation (see
+  `ELEVATION_STAGE`) is the water surface, without the datum.
 * Membership: the stream sites (streams, canals, ditches, and tidal streams)
-  whose latest gage height or discharge is at most `REPORTING_DAYS` days
-  before the day of the run, compared with the table's streamgages. As the
-  table is built from the same data, recall measures the streamgages added to
-  the network since the table's snapshot, and precision the table's
-  streamgages that no longer report, so a test is held out from the snapshot
-  by `MIN_HOLDOUT_GAP_DAYS`.
+  whose latest record of gage height or discharge is at most `REPORTING_DAYS`
+  days before the day of the run, compared with the table's streamgages. A
+  record without a value counts: the USGS keeps the series of a streamgage
+  current while it is out of service for a season, ice, or repairs (with a
+  qualifier such as `SEASONAL`, `ICE`, or `EQUIP`), and the streamgage is still
+  part of the network. The number of these is printed. As the table is built
+  from the same data, recall measures the streamgages added to the network
+  since the table's snapshot, and precision the table's streamgages that no
+  longer have current records, so a test is held out from the snapshot by
+  `MIN_HOLDOUT_GAP_DAYS`.
 
 With `--fit`, it builds the table instead
 (`resources/systems/tables/usgs_streamgages.csv`) from the USGS Water Data
-APIs: each stream site reporting gage height or discharge, by its monitoring
-location identifier (such as `USGS-01646500`), at its position, with the
-ground elevation (meters above mean sea level) of the USGS 3D Elevation
-Program's 1/3 arc-second DEM there (or of the Copernicus DEM GLO-30, where
-3DEP has no data). Downloads are cached in a folder of the day.
+APIs: each stream site with a current record of gage height or discharge (with
+or without a value, as above), by its monitoring location identifier (such as
+`USGS-01646500`), at its position, with the ground elevation (meters above mean
+sea level) of the USGS 3D Elevation Program's 1/3 arc-second DEM there (or of
+the Copernicus DEM GLO-30, where 3DEP has no data). Downloads are cached in a
+folder of the day.
 
 Usage:
     python validate_system_streamgages.py usgs_streamgages DIRECTORY --fit
@@ -72,16 +78,21 @@ GAGE_HEIGHT = "00065"
 SITE_TYPES = ("ST", "ST-CA", "ST-DCH", "ST-TS")
 # the vertical datums of mean sea level, on which gage datums are compared
 VERTICAL_DATUMS = ("NAVD88", "NGVD29", "PRVD02", "LMSL")
-# the days since a streamgage's latest value within which it is reporting
+# the days since a streamgage's latest record within which it is reporting
 REPORTING_DAYS = 7
+# some streamgages (as at lakes and dams) report the elevation of the water as
+# their gage height: those above this height (feet) and within half of it from
+# the elevation of their gage datum. Lower ones are ambiguous, and are taken as
+# heights above the datum.
+ELEVATION_STAGE = 100
 # the monitoring locations of each request of their metadata
 CHUNK = 250
 FEET = 0.3048
 REFERENCE = (
     "the National Weather Service's HADS crosswalk of USGS streamgages "
     "(positions), the water surface each streamgage reports (its gage datum plus "
-    "its latest gage height), and the stream sites reporting gage height or "
-    "discharge"
+    "its latest gage height), and the stream sites with current records of gage "
+    "height or discharge (with or without a value)"
 )
 
 
@@ -99,7 +110,7 @@ def default_days(entry: SystemEntry, fitting: bool) -> list[date]:
 def read_latest(directory: pathlib.Path) -> pd.DataFrame:
     """
     Reads the latest value of every continuous series of discharge and gage
-    height, following the pages of the API.
+    height, following the pages of the API (`NaN` for a record without a number).
     """
     rows = []
     for parameter in PARAMETERS:
@@ -126,6 +137,7 @@ def read_latest(directory: pathlib.Path) -> pd.DataFrame:
             params, page = {}, page + 1
     latest = pd.DataFrame(rows)
     latest["time"] = pd.to_datetime(latest.time, utc=True, format="ISO8601")
+    latest["value"] = pd.to_numeric(latest.value, errors="coerce")
     return latest
 
 
@@ -157,15 +169,19 @@ def read_sites(ids: list[str], directory: pathlib.Path) -> pd.DataFrame:
 
 def get_reporting(directory: pathlib.Path) -> pd.DataFrame:
     """
-    Gets the stream sites whose latest gage height or discharge is within
-    `REPORTING_DAYS` of the day of the run, with their metadata.
+    Gets the stream sites whose latest record of gage height or discharge is
+    within `REPORTING_DAYS` of the day of the run, with their metadata. Those
+    whose records have no value (such as in their off season) are included.
     """
     latest = read_latest(directory)
     since = pd.Timestamp(today() - timedelta(days=REPORTING_DAYS), tz="UTC")
-    ids = sorted(set(latest[latest.time >= since].monitoring_location_id))
+    latest = latest[latest.time >= since]
+    ids = sorted(set(latest.monitoring_location_id))
     sites = read_sites(ids, directory)
     streams = sites[sites.site_type_code.isin(SITE_TYPES) & sites.latitude.notna()]
     print(f"  {len(streams)} of {len(ids)} reporting locations are stream sites")
+    valued = set(latest[latest.value.notna()].monitoring_location_id)
+    print(f"  {len(set(streams.index) - valued)} of them have no current value")
     return streams
 
 
@@ -227,7 +243,9 @@ def build_table(directory: pathlib.Path) -> pd.DataFrame:
 def read_hads(directory: pathlib.Path) -> pd.DataFrame:
     """
     Reads the positions of the NWS's crosswalk of USGS streamgages, indexed by
-    monitoring location identifier (of the USGS's site numbers).
+    monitoring location identifier (of the USGS's site numbers). A site number
+    listed more than once (under several NWS identifiers) is left out only if
+    its positions differ.
     """
     text = cached_download(HADS, directory / "hads.txt").decode("latin-1")
     rows = []
@@ -241,6 +259,7 @@ def read_hads(directory: pathlib.Path) -> pd.DataFrame:
             continue
         rows.append((f"USGS-{fields[1]}", latitude, longitude))
     hads = pd.DataFrame(rows, columns=["id", "latitude", "longitude"])
+    hads = hads.drop_duplicates()
     return hads.drop_duplicates("id", keep=False).set_index("id")
 
 
@@ -256,17 +275,21 @@ def read_water_surfaces(directory: pathlib.Path) -> pd.Series:
     Gets the elevation (meters above mean sea level) of the water surface that
     each reporting streamgage gives: its gage datum plus its latest gage
     height, where the gage datum is on a vertical datum of mean sea level and
-    the streamgage has one current series of gage height (with a value).
+    the streamgage has one current series of gage height (with a value). A gage
+    height that is itself an elevation (see `ELEVATION_STAGE`) is the surface.
     """
     latest = read_latest(directory)
     since = pd.Timestamp(today() - timedelta(days=REPORTING_DAYS), tz="UTC")
     heights = latest[(latest.parameter_code == GAGE_HEIGHT) & (latest.time >= since)]
     heights = heights.drop_duplicates("monitoring_location_id", keep=False)
-    heights = heights.set_index("monitoring_location_id").value.astype(float)
+    heights = heights.set_index("monitoring_location_id").value
     sites = get_reporting(directory)
     datums = sites.altitude[sites.vertical_datum.isin(VERTICAL_DATUMS)].dropna()
     common = datums.index.intersection(heights.index)
-    return (FEET * (datums[common] + heights[common])).dropna()
+    datums, heights = datums[common].astype(float), heights[common]
+    elevations = (heights > ELEVATION_STAGE) & ((heights - datums).abs() < heights / 2)
+    print(f"  {elevations.sum()} gage heights are elevations")
+    return (FEET * heights.where(elevations, datums + heights)).dropna()
 
 
 def test(table: pd.DataFrame, directory: pathlib.Path) -> list[dict]:
