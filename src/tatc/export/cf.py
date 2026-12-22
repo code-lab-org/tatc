@@ -45,10 +45,11 @@ def to_cf_netcdf(
         path (str | os.PathLike | None): The file to write, or `None` to
             only return the dataset.
         variables (str | Sequence[str] | None): The column or columns to
-            export, of numbers or durations (in seconds), or `None` for every
-            numeric column but those named as the coordinates written (such as
-            the `height` of `tatc.analysis.sample_profiles`, whose points at
-            heights give the `height` coordinate).
+            export, of numbers, booleans, or durations (in seconds), or `None`
+            for every numeric column (but not booleans or durations) except
+            those named as the coordinates written (such as the `height` of
+            `tatc.analysis.sample_profiles`, whose points at heights give the
+            `height` coordinate).
         attributes (Mapping[str, Mapping[str, Any]] | None): The attributes
             (such as `units`, `long_name`, or `standard_name`) of each
             exported column, by name.

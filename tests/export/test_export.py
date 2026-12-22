@@ -361,6 +361,8 @@ class TestIODA(unittest.TestCase):
         observations = _observations().assign(
             identifier=pd.array([2**24 + 1, None, 3], dtype="Int64"),
             large=[2**40 + 1, 2, 3],
+            # the fill value of int32, which would be read as missing
+            fill=[-(2**31) + 1, 2, 3],
             access=pd.to_timedelta([60, None, 1.5], unit="s"),
         )
         read = _export_ioda(
@@ -370,6 +372,8 @@ class TestIODA(unittest.TestCase):
             metadata={
                 "identifier": "satelliteIdentifier",
                 "large": "large",
+                "fill": "fill",
+                "valid_obs": "valid",
                 "access": "duration",
             },
         )
@@ -378,6 +382,9 @@ class TestIODA(unittest.TestCase):
         self.assertEqual(identifier.tolist(), [2**24 + 1, None, 3])
         self.assertEqual(large.dtype, np.int64)
         self.assertEqual(large.tolist(), [2**40 + 1, 2, 3])
+        self.assertEqual(read["fill"][0].tolist(), [-(2**31) + 1, 2, 3])
+        self.assertEqual(read["valid"][0].dtype, np.int32)
+        self.assertEqual(read["valid"][0].tolist(), [1, 1, 0])
         self.assertEqual(read["duration"][0].tolist(), [60, None, 1.5])
         self.assertEqual(read["duration"][1], "s")
 
@@ -407,14 +414,28 @@ class TestIODA(unittest.TestCase):
                 {"metadata": {"satellite": "satelliteIdentifier"}},
                 {"variables": {"epoch": "x"}},
             ],
+            "must not have a group": [
+                {"variables": {"temperature": "ObsValue/airTemperature"}},
+            ],
+            "must be int32 integers": [
+                {"qc": {"temperature": "temperature_error_std"}},
+                {"qc": {"temperature": "huge"}},
+            ],
+            "beyond those of int64": [{"metadata": {"huge": "huge"}}],
         }
+        observations = _observations().assign(
+            huge=np.array([2**64 - 1, 2, 3], dtype=np.uint64)
+        )
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "observations.nc4"
-            to_ioda(_observations(), path, **valid)
+            to_ioda(observations, path, **valid)
             content = path.read_bytes()
             for message, cases in invalid.items():
                 for arguments in cases:
                     with self.subTest(arguments=arguments):
                         with self.assertRaisesRegex(ValueError, message):
-                            to_ioda(_observations(), path, **(valid | arguments))
+                            to_ioda(observations, path, **(valid | arguments))
+            # an attribute that netCDF4 rejects while the file is written
+            with self.assertRaisesRegex(TypeError, "attribute"):
+                to_ioda(observations, path, **valid, global_attributes={"start": START})
             self.assertEqual(path.read_bytes(), content)

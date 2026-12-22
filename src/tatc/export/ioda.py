@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from os import PathLike
+from pathlib import Path
 from typing import Any
 
 import geopandas as gpd
@@ -63,15 +64,35 @@ def _float(values: np.ndarray) -> np.ndarray:
 
 def _metadata(observations: pd.DataFrame, column: str) -> np.ndarray:
     """Gets the values of a column of metadata: integers (such as identifiers)
-    as int32, or int64 if they need it, and other numbers as float32."""
+    and booleans as int32, or int64 if they need it, and other numbers as
+    float32."""
     values = observations[column]
-    if not pd.api.types.is_integer_dtype(values):
+    if not (
+        pd.api.types.is_integer_dtype(values) or pd.api.types.is_bool_dtype(values)
+    ):
         return _float(get_values(observations, column))
     known = values.dropna()
-    limits = np.iinfo(np.int32)
-    small = known.empty or (known.min() > limits.min and known.max() <= limits.max)
-    fill = INT32_FILL if small else INT64_FILL
-    return values.to_numpy(dtype=fill.dtype, na_value=fill)
+    for fill in (INT32_FILL, INT64_FILL):
+        # the fill value itself would be read as missing
+        if known.empty or (
+            int(known.min()) > int(fill)
+            and int(known.max()) <= np.iinfo(fill.dtype).max
+        ):
+            return values.to_numpy(dtype=fill.dtype, na_value=fill)
+    raise ValueError(f"column {column!r} has integers beyond those of int64")
+
+
+def _flags(observations: pd.DataFrame, column: str) -> np.ndarray:
+    """Gets the values of a column of quality flags as int32."""
+    values = get_values(observations, column)
+    known = values[np.isfinite(values)]
+    if np.any(
+        (known != np.round(known))
+        | (known <= INT32_FILL)
+        | (known > np.iinfo(np.int32).max)
+    ):
+        raise ValueError(f"the flags of column {column!r} must be int32 integers")
+    return np.where(np.isfinite(values), values, INT32_FILL).astype(np.int32)
 
 
 def _set_attributes(target: Any, attributes: Mapping[str, Any]) -> None:
@@ -120,9 +141,10 @@ def to_ioda(
       (degrees, from the columns `platform_alt`, `platform_az`, `solar_alt`,
       and `solar_az`, if given), `sequenceNumber` (int32, the `observation`
       of profiles, see `tatc.analysis.sample_profiles`), and other columns of
-      numbers (`metadata`: int32, or int64 if they need it, for integers such
-      as identifiers, and float32 for others, with their `units`, which ioda's
-      validator requires for all but some identifiers and counts);
+      numbers (`metadata`: int32, or int64 if they need it, for booleans and
+      integers such as identifiers, and float32 for others, with their
+      `units`, which ioda's validator requires for all but some identifiers
+      and counts);
     - `ObsValue`: the values of each variable (float32), named as JEDI's
       UFO names them (such as `airTemperature`), which the user gives;
     - `ObsError`: the standard deviation of each variable's errors (by
@@ -133,9 +155,9 @@ def to_ioda(
     Missing values are the fill values of ioda-converters (`FLOAT_FILL`,
     `INT32_FILL`, and `INT64_FILL`), durations are in seconds, and geometries
     of other coordinate reference systems are converted to longitudes and
-    latitudes. The variable `Location` (int64) holds
-    the index of each observation, as ioda writes it (ioda-converters write
-    zeros, and ioda's `ObsSpace` does not use its values). String attributes are
+    latitudes. The variable `Location` (int64) holds the index of each
+    observation, as ioda writes it (ioda-converters write zeros, and ioda's
+    `ObsSpace` does not use its values). String attributes are
     variable-length strings, and the global attributes `_ioda_layout`
     (`LAYOUT`) and `_ioda_layout_version` (0) name the layout, as ioda writes
     them. Files were read by ioda 2.12.0 (of jedi-bundle 2026.1.0), whose
@@ -148,7 +170,7 @@ def to_ioda(
         path (str | os.PathLike): The file to write.
         variables (Mapping[str, str]): The IODA name of the variable of each
             column of values (such as `{"temperature_observed":
-            "airTemperature"}`).
+            "airTemperature"}`), without its group.
         errors (Mapping[str, str] | None): The column of the standard
             deviations of the errors of each column of values, or `None` to
             find them (see above).
@@ -168,9 +190,10 @@ def to_ioda(
 
     Raises:
         ValueError: If the observations do not have the columns named, those
-            exported are not of numbers or durations, `errors` or `qc` are of
-            columns that are not `variables`, or two variables of a group have
-            the same name. No file is written.
+            exported are not of numbers or durations (or integers, for `qc`),
+            `errors` or `qc` are of columns that are not `variables`, or the
+            name of a variable has a group or is that of another in its group.
+            After any error, an earlier file is as it was.
     """
     # pylint: disable=import-outside-toplevel,no-member
     import netCDF4
@@ -190,6 +213,8 @@ def to_ioda(
     contents: dict[tuple[str, str], tuple[np.ndarray, dict[str, str]]] = {}
 
     def add(group: str, name: str, values: np.ndarray, unit: str | None = None):
+        if "/" in name:
+            raise ValueError(f"name {name!r} must not have a group (it is in {group})")
         if (group, name) in contents:
             raise ValueError(f"more than one variable is named {group}/{name}")
         contents[(group, name)] = (values, {} if unit is None else {"units": unit})
@@ -231,11 +256,12 @@ def to_ioda(
         if error is not None:
             add("ObsError", name, _float(get_values(observations, error)), unit)
         if column in qc:
-            flags = get_values(observations, qc[column])
-            flags = np.where(np.isfinite(flags), flags, INT32_FILL)
-            add("PreQC", name, flags.astype(np.int32))
+            add("PreQC", name, _flags(observations, qc[column]))
 
-    with netCDF4.Dataset(path, "w") as dataset:
+    # written in memory first, so that an error (such as of an attribute's type)
+    # leaves any earlier file as it was
+    dataset = netCDF4.Dataset("observations.nc4", "w", memory=1)
+    try:
         dataset.createDimension("Location", len(observations))
         location = dataset.createVariable("Location", "i8", ("Location",))
         location[:] = np.arange(len(observations), dtype=np.int64)
@@ -258,3 +284,6 @@ def to_ioda(
             )
             variable[:] = values
             _set_attributes(variable, attributes)
+    finally:
+        content = dataset.close()
+    Path(path).write_bytes(content)
