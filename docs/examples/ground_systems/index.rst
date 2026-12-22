@@ -15,6 +15,11 @@ constellations, and the ground systems that receive satellites' data:
 #. :doc:`ComputeDataFlow`: the latency of a constellation's observations
    through the flow of its data, with link budgets, shared antennas of KSAT's
    stations, and a TDRS relay.
+#. :doc:`MapNEONTowers`: the towers of NEON's terrestrial sites from the system
+   catalog, their heights, and the footprints of their in-situ instruments.
+#. :doc:`MapPhenoCamCameras`: the cameras of the PhenoCam Network from the
+   system catalog, their orientations, and the footprints of their oblique
+   views.
 
 The masks of terrain blockage that the radar and platform examples read are
 beside them.
@@ -26,3 +31,5 @@ beside them.
   CollectSurfaceTrack.ipynb
   ComputeDOP.ipynb
   ComputeDataFlow.ipynb
+  MapNEONTowers.ipynb
+  MapPhenoCamCameras.ipynb
