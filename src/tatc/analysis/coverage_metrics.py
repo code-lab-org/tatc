@@ -26,6 +26,7 @@ from ._frames import (
     get_platform_kinds,
 )
 from .._core.time import check_time_window
+from ._inputs import to_geographic
 from ._platforms import PLATFORM_COLUMNS
 from ..utils._polygons import find_cells
 
@@ -110,20 +111,24 @@ def _get_targets(
         result = observations.loc[first, ["target_hash", "geometry"]]
         result = gpd.GeoDataFrame(result.reset_index(drop=True), geometry="geometry")
         return result if result.crs is not None else result.set_crs("EPSG:4326")
-    geometry = targets if isinstance(targets, gpd.GeoSeries) else targets.geometry
+    geometry = to_geographic(
+        targets if isinstance(targets, gpd.GeoSeries) else targets.geometry
+    )
+    # (without a column named as the geometry of the result, if another
+    # column is the targets' geometry)
     attributes = (
         {}
         if isinstance(targets, gpd.GeoSeries)
         else {
             column: targets[column].to_numpy()
             for column in targets.columns
-            if column not in ("target_hash", targets.geometry.name)
+            if column not in ("target_hash", "geometry", targets.geometry.name)
         }
     )
     result = gpd.GeoDataFrame(
         {"target_hash": hash_geometries(geometry)},
         geometry=geometry.to_numpy(),
-        crs=geometry.crs if geometry.crs is not None else "EPSG:4326",
+        crs="EPSG:4326",
     )
     # the hash and geometry, then the attributes
     return result.assign(**attributes)
@@ -269,9 +274,12 @@ def aggregate_observations(observations: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     # the part of it observed during the period)
     geometry = grouped.geometry.first().to_numpy()
     counts = np.bincount(group)
-    members = np.split(gdf.geometry.to_numpy(), np.cumsum(counts)[:-1])
-    for g in np.flatnonzero(counts > 1):
-        geometry[g] = shapely.union_all(members[g])
+    # (points of a target are the same)
+    members = gdf.geometry.to_numpy()
+    if not np.all(shapely.get_type_id(members) == shapely.GeometryType.POINT):
+        bounds = np.concatenate([[0], np.cumsum(counts)])
+        for g in np.flatnonzero(counts > 1):
+            geometry[g] = shapely.union_all(members[bounds[g] : bounds[g + 1]])
     # the contributors of each group, in order of their kind and start
     named = grouped
     if len(platform_columns) > 1:

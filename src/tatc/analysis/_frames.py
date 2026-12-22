@@ -247,11 +247,16 @@ def aggregate_names(
     # the present names in order of their group, then of their rows
     order = np.argsort(group[present], kind="stable")
     values = names.obj.to_numpy(dtype=object)[present][order]
-    bounds = np.searchsorted(group[present][order], np.arange(1, names.ngroups))
-    # (one part, which is dropped, if there are no groups)
-    joined = [", ".join(v) if len(v) > 0 else None for v in np.split(values, bounds)]
+    counts = np.bincount(group[present], minlength=names.ngroups)
+    last = np.cumsum(counts)
+    joined = np.full(names.ngroups, None, dtype=object)
+    # most groups are of one name
+    alone = counts == 1
+    joined[alone] = values[last[alone] - 1]
+    for g in np.flatnonzero(counts > 1):
+        joined[g] = ", ".join(values[last[g] - counts[g] : last[g]])
     return pd.Series(
-        joined[: names.ngroups],
+        joined.tolist(),
         index=names.size().index,
         name=column,
         # as the column's, if there are no groups

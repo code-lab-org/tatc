@@ -245,3 +245,25 @@ class TestProfiles(unittest.TestCase):
         profiles = sample_profiles(_observations([]), self.field)
         self.assertEqual(len(profiles), 0)
         self.assertIn("temperature", profiles.columns)
+
+    def test_single_valid_level(self):
+        """
+        Test that a point at the height of the only level with a value has
+        that value, and points at other heights have none.
+        """
+        field = _field().where(_field().level == 2000.0)
+        observations = _observations([Point(10, 5, 2000), Point(10, 5, 2500)])
+        profiles = sample_profiles(observations, field)
+        self.assertAlmostEqual(profiles.temperature[0], 2.1)
+        self.assertTrue(np.isnan(profiles.temperature[1]))
+
+    def test_repeated_index(self):
+        """
+        Test that observations that share an index are sampled, in order.
+        """
+        observations = _observations([Point(10, 5), Point(-20, -5)])
+        expected = sample_profiles(observations, self.field)
+        observations.index = [3, 3]
+        profiles = sample_profiles(observations, self.field)
+        np.testing.assert_allclose(profiles.temperature, expected.temperature)
+        self.assertEqual(set(profiles.observation), {3})

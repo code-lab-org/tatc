@@ -258,7 +258,7 @@ def _sample_radiometer(  # pylint: disable=too-many-locals,too-many-positional-a
     areas = grid.cell_areas(field)
     cos_limit = 0.0 if field_of_view is None else np.cos(np.radians(field_of_view / 2))
     view = _View(grid, areas, longitude, latitude, reach)
-    step, fraction, outside = _get_time_steps(
+    step, following, fraction, outside = _get_time_steps(
         field, time_dim, _field_times(field, time_dim, times), time_method
     )
     count = len(observations)
@@ -268,7 +268,9 @@ def _sample_radiometer(  # pylint: disable=too-many-locals,too-many-positional-a
         slices = [_get_slice(field, grid, time_dim, first_step)[view.order]]
         shares = [1 - fraction[group]]
         if np.any(fraction[group] > 0):
-            slices.append(_get_slice(field, grid, time_dim, first_step + 1)[view.order])
+            slices.append(
+                _get_slice(field, grid, time_dim, following[group[0]])[view.order]
+            )
             shares.append(fraction[group])
         total[group], weight_sum[group], cell_sum[group] = view.sums(
             group,

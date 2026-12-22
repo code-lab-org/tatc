@@ -723,3 +723,54 @@ class TestComputeDataFlow(unittest.TestCase):
         )
         self.assertTrue(latencies.empty)
         self.assertIn("lost", latencies.columns)
+
+
+class TestGridOfTime(unittest.TestCase):
+    """
+    Unit tests for the grid of time of a data flow, whose last cell may be
+    shorter than the others.
+    """
+
+    def test_observations_outside_period(self):
+        """
+        Test that observations before the period, after it, or without an end
+        are neither downlinked nor lost.
+        """
+        result = _analyze([("a", "g", 50, 59)], [_satellite("a")], [_station("g")])
+        found = _find(result, "a", [-5, 10, 105])
+        self.assertTrue(pd.isna(found["downlinked"][0]))
+        self.assertEqual(found["downlinked"][1], START + timedelta(seconds=510))
+        self.assertTrue(pd.isna(found["downlinked"][2]))
+        self.assertFalse(found["lost"].any())
+        found = result.find(
+            pd.DataFrame(
+                {"satellite": "a", "end": pd.to_datetime([None, START], utc=True)}
+            )
+        )
+        self.assertTrue(pd.isna(found["downlinked"][0]))
+
+    def test_shorter_last_cell(self):
+        """
+        Test that deliveries in a last cell shorter than the step are within
+        it, as are the links of the schedule.
+        """
+        # 10 cells of 10 s, and one of 4 s, with a contact in the last two
+        end = START + timedelta(seconds=104)
+        samples = _samples([("a", "g", 9, 10)])
+        samples["fraction"] = [1.0, 0.4]
+        result = analyze_data_flow(
+            pd.DataFrame(),
+            [_satellite("a")],
+            [_station("g")],
+            start=START,
+            end=end,
+            model=DataFlow(step=STEP),
+            samples=samples,
+        )
+        self.assertEqual(result.schedule["end"].iloc[-1], end)
+        self.assertAlmostEqual(result.summary["generated"].iloc[0], 1.04e8)
+        # the 100 Mbit made by 100 s are delivered by it, and those of the
+        # last cell as they are made
+        found = _find(result, "a", [10, 10.2, 10.4])
+        self.assertTrue((found["downlinked"] <= end).all())
+        self.assertEqual(found["downlinked"][1], START + timedelta(seconds=102))

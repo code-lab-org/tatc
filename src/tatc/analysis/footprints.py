@@ -39,6 +39,7 @@ from ._frames import (
 from ._inputs import (
     group_platforms,
     is_single,
+    list_targets,
 )
 from ._platforms import (
     AIRCRAFT,
@@ -450,10 +451,7 @@ def _get_targets(targets: object) -> _Targets:
     Returns:
         _Targets: the targets
     """
-    if isinstance(targets, gpd.GeoDataFrame):
-        targets = targets.geometry
-    if isinstance(targets, gpd.GeoSeries):
-        targets = list(targets)
+    targets = list_targets(targets)
     targets = list(targets) if isinstance(targets, (list, tuple)) else [targets]
     geometries, shapes, elevations = [], [], []
     for value in targets:

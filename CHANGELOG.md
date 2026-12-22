@@ -19,6 +19,13 @@ Changed:
  - Cells of `generate_cells_uniform_spacing` and `generate_cells_uniform_angular_spacing` cover the whole mask. Those with their centers outside its bounds were left out, so the points there were in no cell (10% of a 50 degree square at 1,000 km, and all of a mask smaller than half a cell).
  - Fibonacci lattices in a mask are computed only over the part of the lattice that can be in it: 5 km apart over a square degree in 30 ms rather than 1.1 s, and lattices of a `count` of points in small masks no longer need memory for the whole Earth's.
  - `generate_points_random` samples each polygon of a mask rather than the bounding box of them all, so that small polygons far apart take milliseconds rather than minutes. The points of a seed change for a mask of several polygons (without weights).
+ - `collect_downlinks` finds the contacts of all of the stations of a satellite together: about 3 times faster for nine stations over a week, with the same contacts within a millisecond.
+ - `find_coincident_observations` matches observations to coincident periods by sorted search. Its time and memory grew with the square of the observations of a target, so that a year of observations by many satellites could exhaust the memory.
+ - `aggregate_observations` is faster for observations of points, as are the solar angles of `collect_observations` (`omit_solar=False`), and quasi-symmetric constellation patterns with large requirements.
+ - `collect_region_observations` takes the regions of a GeoDataFrame or GeoSeries, as the other functions of targets do.
+ - The columns of quantiles of `compute_revisit_statistics` and of response statistics are named by the exact quantile (`revisit p99.5` for 0.995, rather than rounded to a whole percentage). Quantiles that are repeated or not from 0 to 1 raise a `ValueError`.
+ - `compute_local_time_coverage` takes at most 1440 `bins` (a minute each).
+ - `collect_imaging_opportunities` raises a `TypeError` that explains the requests it takes if they are not a GeoDataFrame.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -43,6 +50,18 @@ Fixed:
  - `index_cells_equal_area` gives points exactly on the western edge of a cell that cell; about a fifth were given the cell to its west by rounding.
  - `generate_points_random` with weights samples a raster cell across the antimeridian on both sides of it in a mask that spans the Earth.
  - Distances and spacings that are not positive, unknown `strips`, and empty masks no longer give an unexplained error, no cells, or a different grid.
+ - Points, regions, and targets given as a GeoDataFrame or GeoSeries of another coordinate reference system are converted to longitudes and latitudes. Their projected coordinates were taken as degrees.
+ - `collect_observations` returns an empty frame for an empty list of points, rather than raising an error.
+ - `compute_revisit_statistics`, `estimate_sampling_error`, and `compare_sampled_means` leave out samples before or after the period. They counted toward the statistics of the period.
+ - Targets of coverage statistics keep their active geometry if another column is named `geometry`.
+ - Bins of local time of `compute_local_time_coverage` no longer have labels such as `local 00:60` (for 121 bins or more).
+ - `sample_field` interpolates fields whose times are descending or unordered between the times on either side of an observation, for footprints, regions, and radiometers (`time_method="linear"`). It used the wrong time step.
+ - `sample_field` with `time_method="linear"` interpolates the nearest values of points in time. It ignored the argument for points and used the nearest time step.
+ - `sample_profiles` gives a point at the height of the only valid level its value rather than `NaN`, and samples observations that share an index.
+ - `compute_latencies` keeps observations without an end, with no downlink, rather than raising an error.
+ - Observations before or after the period of a data flow are neither downlinked nor lost. They were delivered as if made in its first or last step.
+ - Data flows over a period that is not a whole number of steps: deliveries in the shorter last step, and the ends of the links of the schedule, are within the period.
+ - `is_rising` of radio occultations is a boolean column also if there are no occultations.
 
 ## 3.11.0
 

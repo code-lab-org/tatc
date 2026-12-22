@@ -33,6 +33,7 @@ from .._core.time import (
 from ._inputs import check_satellites, get_sounder_indices
 from .sampling import _interpolate_profile_point
 from ._frames import (
+    BOOL,
     FLOAT,
     OBJECT,
     STRING,
@@ -166,10 +167,10 @@ def _get_ro_validity(
         _, tp_sign, _, rx_tx_yaw = _tangent_point_geometry(
             tx_pv, rx_pv, rx_v_u, rx_n_u, rx_b_u
         )
-        # valid if tangent point intersects and yaw angle below maximum
-        valid = np.logical_and(
-            tp_sign < 0, np.abs(rx_tx_yaw) % (180 - max_yaw) < max_yaw
-        )
+        # valid if tangent point intersects and yaw angle (from the velocity or
+        # the anti-velocity) below maximum
+        yaw = np.abs(rx_tx_yaw)
+        valid = np.logical_and(tp_sign < 0, np.minimum(yaw, 180 - yaw) < max_yaw)
         values.append(valid.astype(int))
     return values
 
@@ -557,7 +558,7 @@ def _get_empty_ro_frame(instrument: bool = False) -> gpd.GeoDataFrame:
             "receiver": STRING,
             **({"instrument": STRING} if instrument else {}),
             "transmitter": STRING,
-            "is_rising": FLOAT,
+            "is_rising": BOOL,
             "geometry": OBJECT,
             "position": OBJECT,
             **dict.fromkeys(["rx_tx_pitch", "rx_tx_yaw", "tp_tx_azimuth"], FLOAT),

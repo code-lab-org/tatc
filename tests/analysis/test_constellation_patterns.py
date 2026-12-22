@@ -309,3 +309,22 @@ class TestDesignConstellationPattern(unittest.TestCase):
             design_constellation_pattern(
                 [self.profile, self.profile], 0, method="symmetric"
             )
+
+    def test_symmetric_fewest(self):
+        """
+        Test that the search from the least count that could satisfy the
+        requirement gives the first pattern that satisfies it from one.
+        """
+        rng = np.random.default_rng(2)
+        for requirement in (1, 2, 3):
+            profile = rng.random((3, 60)) < 0.3
+            pattern = design_constellation_pattern(
+                profile, requirement, method="symmetric"
+            ).patterns[0]
+            for count in range(1, len(pattern)):
+                steps = np.floor(60 / count * np.arange(count) + 0.5).astype(int) % 60
+                # (without offsets of the satellites from even spacing)
+                views = sum(
+                    np.roll(profile, step, axis=1).astype(int) for step in steps
+                )
+                self.assertLess(views.min(), requirement)

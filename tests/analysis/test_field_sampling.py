@@ -9,7 +9,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pytest
-from shapely.geometry import Point
+from shapely.geometry import Point, box
 
 from tatc.analysis import compare_sampled_means, sample_climatology, sample_field
 from tatc.utils import hash_geometry
@@ -410,3 +410,48 @@ class TestSampleClimatology(unittest.TestCase):
         np.testing.assert_allclose(mean["mean"], [100 + 0.205])
         count = sample_climatology(observations, dataset, name="n", variable="count")
         np.testing.assert_allclose(count.n, [2 * (100 + 0.205)])
+
+
+class TestTimeInterpolation(unittest.TestCase):
+    """
+    Unit tests for interpolating fields in time.
+    """
+
+    def test_nearest_place(self):
+        """
+        Test that the nearest values in space are interpolated in time, on
+        every kind of grid, with none outside the field's period.
+        """
+        field = _regular()
+        observations = _observations(
+            [(-102.1, 35.1)] * 5, [3.25, 5.0, 24.0, -0.1, 24.1]
+        )
+        for other in (field, _curvilinear(field), _unstructured(field)):
+            sampled = sample_field(observations, other, time_method="linear")
+            np.testing.assert_allclose(
+                sampled.temperature,
+                np.array([3.25, 5, 24, np.nan, np.nan]) + 350 - 10.2,
+            )
+
+    def test_order_of_times(self):
+        """
+        Test that a field with times in descending (or no) order is
+        interpolated as one in ascending order, by every method.
+        """
+        field = _regular()
+        point = _observations([(-102.0, 35.0)], [3.25])
+        area = point.set_geometry([box(-103, 34, -101, 36)], crs="EPSG:4326")
+        shuffled = np.random.default_rng(3).permutation(len(field.time))
+        for other in (field.isel(time=slice(None, None, -1)), field[shuffled]):
+            for observations, method in ((point, "linear"), (area, "area")):
+                expected, sampled = (
+                    sample_field(
+                        observations, each, method=method, time_method="linear"
+                    )
+                    for each in (field, other)
+                )
+                self.assertAlmostEqual(sampled.temperature[0], expected.temperature[0])
+                if method == "linear":
+                    self.assertAlmostEqual(
+                        sampled.temperature[0], 3.25 + 10 * 35 - 0.1 * 102
+                    )

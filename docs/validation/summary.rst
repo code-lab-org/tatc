@@ -575,7 +575,7 @@ Trade Studies
        Terra and Aqua (monthly and daily) and ERA5 cloud fraction
      - Climatologies' mean chances within 0.06 of the archive's clear shares (ERA5 within 0.01) at three sites and
        0.09 low at Bobo-Dioulasso (Terra on the day as well); Terra's cloud fraction on the day lowers Brier scores
-       by 25 to 56% at every site, and ERA5 at the pass by 23 to 42% at three sites; tiles under X%
+       by 25 to 56% at every site, and ERA5 at the pass by 25 to 42% at three sites; tiles under X%
        cloud within 4 points of Table 4 at Madrid and Bobo-Dioulasso, while ERA5's cell shares under X% are 10 to
        40% low
        (:doc:`trade_studies/ValidateCloudFreeRevisitSentinel2`)

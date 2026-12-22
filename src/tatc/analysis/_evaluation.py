@@ -255,10 +255,11 @@ class ArchitectureParts:
         if period is None:
             return []
         endpoints = [*architecture.ground_stations, *architecture.relays]
+        content = _geometric_content(satellite)
         keys = {
             id(endpoint): (
                 satellite.name,
-                _geometric_content(satellite),
+                content,
                 period,
                 endpoint.name,
                 _geometric_content(endpoint),

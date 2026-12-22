@@ -8,6 +8,9 @@ uses, and the chances of success of observations.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
+import geopandas as gpd
 import numpy as np
 import pandas as pd
 
@@ -231,6 +234,58 @@ def warn_low_perigees(satellites: list[Satellite]) -> None:
             f"{min(low.values()) / 1e3:.1f} km): check that orbit altitudes and "
             "semimajor axes are in meters"
         )
+
+
+def get_quantile_names(name: str, quantiles: Sequence[float]) -> list[str]:
+    """
+    Gets the names of the columns of quantiles of a statistic (such as
+    `"revisit p99.5"` of 0.995), raising a `ValueError` for those not from 0 to
+    1 or repeated.
+
+    Args:
+        name (str): The name of the statistic.
+        quantiles (Sequence[float]): The quantiles.
+
+    Returns:
+        list[str]: the name of each quantile's column
+    """
+    names = [f"{name} p{100 * q:g}" for q in quantiles]
+    if any(not 0 <= q <= 1 for q in quantiles):
+        raise ValueError(f"the quantiles must be from 0 to 1, not {list(quantiles)}")
+    if len(set(names)) < len(names):
+        raise ValueError(f"the quantiles must be distinct, not {list(quantiles)}")
+    return names
+
+
+def list_targets(targets: object) -> object:
+    """
+    Gets the geometries of targets given as a data frame or series of them, as
+    a list in longitude/latitude coordinates (EPSG:4326, to which those of
+    another coordinate reference system are converted), or otherwise the
+    targets as given (one, or a list of them).
+
+    Args:
+        targets (object): A target, a list of them, or a data frame or series
+            of their geometries.
+
+    Returns:
+        object: the target or list of targets
+    """
+    if isinstance(targets, gpd.GeoDataFrame):
+        targets = targets.geometry
+    if isinstance(targets, gpd.GeoSeries):
+        return list(to_geographic(targets))
+    return targets
+
+
+def to_geographic(geometries: gpd.GeoSeries) -> gpd.GeoSeries:
+    """
+    Gets geometries in longitude/latitude coordinates (EPSG:4326, taken as
+    their coordinates if they have no coordinate reference system).
+    """
+    if geometries.crs is None or geometries.crs.equals("EPSG:4326"):
+        return geometries
+    return geometries.to_crs("EPSG:4326")
 
 
 def check_instrument_index(

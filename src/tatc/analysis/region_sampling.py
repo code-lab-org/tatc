@@ -64,6 +64,7 @@ from ._inputs import (
     check_satellites,
     get_instrument_indices,
     is_single,
+    list_targets,
     warn_low_perigees,
 )
 from .sampling import _refine_access_periods
@@ -990,6 +991,7 @@ def collect_region_observations(
             each region, satellite, and instrument, concatenated and sorted
             by start time.
     """
+    regions = list_targets(regions)
     single = is_single(regions, satellites, instrument_index=instrument_index)
     satellites = check_satellites(satellites)
     check_time_window(start, end)

@@ -31,7 +31,7 @@ from .._core.geometry import hash_geometries
 from .._core.time import check_time_window
 from .._core.results import get_observation_times
 from .communications.commanding import compute_command_times
-from ._inputs import get_chances
+from ._inputs import get_chances, get_quantile_names
 from .coverage_metrics import _get_targets
 from .communications._downlinks import _check_durations, _downlink_data
 from .communications._during_contact import (
@@ -682,11 +682,7 @@ def compute_response_statistics(
             period), or the chances of the observations (with times) are
             not from 0 to 1.
     """
-    names = [f"response p{100 * q:g}" for q in quantiles]
-    if any(not 0 <= q <= 1 for q in quantiles):
-        raise ValueError(f"the quantiles must be from 0 to 1, not {list(quantiles)}")
-    if len(set(names)) < len(names):
-        raise ValueError(f"the quantiles must be distinct, not {list(quantiles)}")
+    names = get_quantile_names("response", quantiles)
     start, end, length = _get_period(start, end)
     if delivered and "downlinked" not in observations.columns:
         raise ValueError("delivered responses require downlinked times")

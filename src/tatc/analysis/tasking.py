@@ -203,6 +203,10 @@ def collect_imaging_opportunities(
             the labels of the requests are not unique.
     """
     check_time_window(start, end)
+    if not isinstance(requests, gpd.GeoDataFrame):
+        raise TypeError(
+            f"requests must be a GeoDataFrame, not a {type(requests).__name__}"
+        )
     if not requests.index.is_unique:
         raise ValueError("the labels of the requests (their index) must be unique")
     first, last = _get_window(requests, start, end)

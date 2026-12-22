@@ -19,7 +19,7 @@ measured against a simulation of it (a nature run, see `sample_field` and
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -29,6 +29,7 @@ import pandas as pd
 
 from .._core.results import get_observation_times
 from .._core.time import get_local_solar_hours
+from ._inputs import get_quantile_names
 from .coverage_metrics import _get_naive_utc, _get_targets, _group_overlapping
 from .field_sampling import (
     _field_times,
@@ -53,6 +54,7 @@ def _get_samples(
     merge_overlapping: bool,
     value: str | None = None,
     sample_interval: timedelta | None = None,
+    period: tuple[datetime, datetime] | None = None,
 ) -> pd.DataFrame:
     """
     Gets the samples of observations: the `target_hash`, time (see
@@ -63,7 +65,8 @@ def _get_samples(
     them: at the midpoint of the first and last of their times, with the
     mean of their values. With `sample_interval`, an observation (or merged
     observations) whose period (`start` to `end`) is longer is sampled every
-    interval from its time, earlier and later, within its period.
+    interval from its time, earlier and later, within its period. With a
+    `period` (of analysis), samples at times outside it are left out.
 
     Args:
         observations (pandas.DataFrame): The observations.
@@ -73,6 +76,9 @@ def _get_samples(
         value (str | None): The column of a value of each observation.
         sample_interval (datetime.timedelta | None): The interval at which to
             sample long observations, or `None` for one sample each.
+        period (tuple[datetime.datetime, datetime.datetime] | None): The start
+            and end (inclusive) of the period of the samples, or `None` for
+            any time.
 
     Returns:
         pandas.DataFrame: the samples
@@ -95,7 +101,7 @@ def _get_samples(
         and "end" in observations.columns
     )
     if not periods:
-        return samples
+        return _select_period(samples, period)
     samples["start"] = _get_naive_utc(observations["start"])
     samples["end"] = _get_naive_utc(observations["end"])
     if merge_overlapping:
@@ -118,7 +124,40 @@ def _get_samples(
         ).reset_index(drop=True)
     if sample_interval is not None:
         samples = _sample_periods(samples, sample_interval)
-    return samples.drop(columns=["start", "end"])
+    return _select_period(samples.drop(columns=["start", "end"]), period)
+
+
+def _select_period(
+    samples: pd.DataFrame, period: tuple[datetime, datetime] | None
+) -> pd.DataFrame:
+    """
+    Selects the samples at times within a period (inclusive), if any (see
+    `_get_samples`).
+    """
+    if period is None:
+        return samples
+    first, last = pd.to_datetime(pd.Series(period), utc=True)
+    times = pd.to_datetime(samples["time"], utc=True)
+    inside = times.between(first, last).to_numpy()
+    return samples if inside.all() else samples[inside].reset_index(drop=True)
+
+
+def _get_picker(
+    keys: np.ndarray, targets: pd.Series
+) -> Callable[[np.ndarray, float], np.ndarray]:
+    """
+    Gets a function that gives the value of each target from the values of the
+    groups of samples (by the hashes of their targets, `keys`), or a missing
+    value for targets without samples.
+    """
+    index = pd.Index(keys).get_indexer(targets.to_numpy())
+
+    def pick(values: np.ndarray, missing: float) -> np.ndarray:
+        result = np.full(len(index), missing, dtype=float)
+        result[index >= 0] = values[index[index >= 0]]
+        return result
+
+    return pick
 
 
 def _sample_periods(samples: pd.DataFrame, interval: timedelta) -> pd.DataFrame:
@@ -305,7 +344,8 @@ def estimate_sampling_error(
     would vary as much as the mean of the samples (the inverse of the mean
     correlation between pairs of samples), which equals the number of
     samples if they are farther apart than the decorrelation time, and is
-    less if they repeat each other. Targets without samples have no error
+    less if they repeat each other. Samples outside the period are left out.
+    Targets without samples have no error
     estimate (`NaN`) and no effective samples.
 
     Args:
@@ -351,7 +391,11 @@ def estimate_sampling_error(
     length = (end - start).total_seconds()
     result = _get_targets(observations, targets)
     samples = _get_samples(
-        observations, time_column, merge_overlapping, sample_interval=sample_interval
+        observations,
+        time_column,
+        merge_overlapping,
+        sample_interval=sample_interval,
+        period=(start, end),
     )
     seconds = _get_seconds(samples["time"], start)
     codes, keys = pd.factorize(samples["target_hash"].to_numpy())
@@ -367,17 +411,7 @@ def estimate_sampling_error(
     counts, pairs, variance = _error_terms_by_group(
         seconds, codes, len(keys), length, per_group
     )
-    # the group of each target (-1 for targets without samples)
-    index = pd.Index(keys).get_indexer(result["target_hash"].to_numpy())
-    found = index >= 0
-    picked = np.where(found, index, 0)
-
-    def per_target(values: np.ndarray, missing: float) -> np.ndarray:
-        # (without samples, there are no groups to pick from)
-        if len(keys) == 0:
-            return np.full(len(index), missing, dtype=float)
-        return np.where(found, values[picked], missing)
-
+    per_target = _get_picker(keys, result["target_hash"])
     sample_counts = per_target(counts, 0).astype(int)
     relative_error = np.sqrt(per_target(variance, np.nan))
     with np.errstate(divide="ignore"):
@@ -410,7 +444,8 @@ def compute_revisit_statistics(
     consecutive samples (`revisit`, and `revisit p50`, `revisit p90`, ...),
     and the longest time without a sample (`max_gap`), including the times
     from the start of the period to the first sample and from the last
-    sample to the end, which a mean revisit hides. Targets without samples
+    sample to the end, which a mean revisit hides. Samples outside the period
+    are left out. Targets without samples
     have a gap of the whole period.
 
     Each observation is a sample, by default, and its revisit is the time
@@ -427,7 +462,8 @@ def compute_revisit_statistics(
             (`time_column`) of each.
         start (datetime.datetime): The start of the period.
         end (datetime.datetime): The end of the period.
-        quantiles (Sequence[float]): The quantiles of the revisits.
+        quantiles (Sequence[float]): The quantiles of the revisits (distinct,
+            from 0 to 1).
         targets (geopandas.GeoDataFrame | geopandas.GeoSeries | None): The
             targets, including those not observed, with the other columns of
             a data frame of targets (such as a `point_id` or a weight,
@@ -456,10 +492,15 @@ def compute_revisit_statistics(
     Returns:
         geopandas.GeoDataFrame: a row per target
     """
+    names = get_quantile_names("revisit", quantiles)
     length = (end - start).total_seconds()
     result = _get_targets(observations, targets)
     samples = _get_samples(
-        observations, time_column, merge_overlapping, sample_interval=sample_interval
+        observations,
+        time_column,
+        merge_overlapping,
+        sample_interval=sample_interval,
+        period=(start, end),
     )
     seconds = _get_seconds(samples["time"], start)
     codes, keys = pd.factorize(samples["target_hash"].to_numpy())
@@ -485,7 +526,7 @@ def compute_revisit_statistics(
     gap_starts = np.cumsum(gap_counts) - gap_counts
     has_gaps = gap_counts > 0
     revisits = {}
-    for q in quantiles:
+    for name, q in zip(names, quantiles):
         position = q * np.maximum(gap_counts - 1, 0)
         below = np.floor(position).astype(int)
         above = np.minimum(below + 1, np.maximum(gap_counts - 1, 0))
@@ -495,17 +536,9 @@ def compute_revisit_statistics(
             value = ordered[low] + (ordered[high] - ordered[low]) * (position - below)
         else:
             value = np.zeros(groups)
-        revisits[f"revisit p{round(100 * q)}"] = np.where(has_gaps, value, np.nan)
+        revisits[name] = np.where(has_gaps, value, np.nan)
     # the statistics of every target (without samples: none, and the whole period)
-    index = pd.Index(keys).get_indexer(result["target_hash"].to_numpy())
-    found = index >= 0
-    picked = np.where(found, index, 0)
-
-    def per_target(values: np.ndarray, missing: float) -> np.ndarray:
-        if groups == 0:
-            return np.full(len(index), missing)
-        return np.where(found, values[picked], missing)
-
+    per_target = _get_picker(keys, result["target_hash"])
     columns = {
         "samples": per_target(counts, 0).astype(int),
         "revisit": pd.to_timedelta(per_target(revisit, np.nan), unit="s"),
@@ -539,7 +572,8 @@ def compute_local_time_coverage(
         observations (geopandas.GeoDataFrame): The observations (see
             `collect_observations`), with the `target_hash` and the time
             (`time_column`) of each.
-        bins (int): The number of intervals of the day.
+        bins (int): The number of intervals of the day (at most 1440, a
+            minute each).
         targets (geopandas.GeoDataFrame | geopandas.GeoSeries | None): The
             targets, including those not observed, with the other columns of
             a data frame of targets (such as a `point_id` or a weight,
@@ -568,8 +602,8 @@ def compute_local_time_coverage(
     Returns:
         geopandas.GeoDataFrame: a row per target
     """
-    if bins < 1:
-        raise ValueError("bins must be at least 1")
+    if not 1 <= bins <= 1440:
+        raise ValueError("bins must be from 1 to 1440")
     result = _get_targets(observations, targets)
     samples = _get_samples(
         observations, time_column, merge_overlapping, sample_interval=sample_interval
@@ -581,15 +615,14 @@ def compute_local_time_coverage(
         .reindex(columns=range(bins), fill_value=0)
         .reindex(result["target_hash"], fill_value=0)
     )
-    width = 24 / bins
-    for k in range(bins):
-        hour = k * width
-        label = f"local {int(hour):02d}:{round(60 * (hour % 1)):02d}"
-        result[label] = counts[k].to_numpy()
     sampled = (counts.to_numpy() > 0).sum(axis=1)
-    result["local_bins_sampled"] = sampled
-    result["local_time_coverage"] = sampled / bins
-    return result
+    starts = [divmod(round(60 * k * 24 / bins), 60) for k in range(bins)]
+    counts.columns = [f"local {hour:02d}:{minute:02d}" for hour, minute in starts]
+    counts.index = result.index
+    result = pd.concat(
+        [result.drop(columns=counts.columns, errors="ignore"), counts], axis=1
+    )
+    return result.assign(local_bins_sampled=sampled, local_time_coverage=sampled / bins)
 
 
 def compute_local_time_trajectories(
@@ -719,7 +752,7 @@ def compare_sampled_means(
     interpolated, at every time of the field in the period): the number of
     `samples`, the `sampled_mean`, the `true_mean`, and the `error` (sampled
     less true), which measures the sampling error against a simulation of
-    the field. Targets without samples have no sampled mean (`NaN`), and
+    the field. Samples outside the period are left out. Targets without samples have no sampled mean (`NaN`), and
     targets outside the extent of the field (see `sample_field`) no true
     mean. Requires xarray.
 
@@ -772,7 +805,7 @@ def compare_sampled_means(
     true_mean[outside] = np.nan
     result["true_mean"] = true_mean
     samples = _get_samples(
-        sampled, time_column, merge_overlapping, name, sample_interval
+        sampled, time_column, merge_overlapping, name, sample_interval, (start, end)
     )
     if sample_interval is not None and len(samples) > 0:
         # the field at each time of a long observation
