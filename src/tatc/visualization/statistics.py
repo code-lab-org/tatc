@@ -18,33 +18,34 @@ from typing import Any, Literal
 import geopandas as gpd
 import numpy as np
 import pandas as pd
-import shapely
 
 from .._core.results import get_observation_times
 from .._core.time import get_local_solar_hours
 from ._common import (
     COLORS,
-    _add_legend,
-    _first_color,
     GRAY,
     INK,
-    MISSING,
+    _first_color,
     _group_colors,
     _is_duration,
     _label,
     _positions,
     _pyplot,
-    _style,
     _unit_name,
     _values,
 )
-from .maps import _draw, _handle, _kind, _project_frame, create_map
+from ._layers import ResultLayer
+from .maps import _get_center, create_map, get_projection
 
 Statistic = Literal["mean", "harmonic mean", "median"]
 """The statistics that summarize the values of targets."""
 
 _STATISTICS = ("mean", "harmonic mean", "median")
 """The names of the statistics that summarize the values of targets."""
+
+_END = 0.05
+"""The length of each end of a colorbar for values beyond its bins, as a share
+of that of the bins."""
 
 _UNNAMED = object()
 """The name of one set of values (or observations), not given by name."""
@@ -60,10 +61,12 @@ def _summarize(values: np.ndarray, weights: np.ndarray, statistic: str) -> float
         raise ValueError(
             f"unknown statistic {statistic!r} (mean, harmonic mean, or median)"
         )
+    # of values of weight and, of a harmonic mean, the positive ones (as rates)
+    counted = weights > 0
     if statistic == "harmonic mean":
-        # of the positive values, as rates
-        weights, values = weights[values > 0], values[values > 0]
-    if np.sum(weights) <= 0:
+        counted &= values > 0
+    weights, values = weights[counted], values[counted]
+    if len(values) == 0:
         return float("nan")  # without values of weight
     if statistic == "mean":
         return float(np.sum(weights * values) / np.sum(weights))
@@ -72,8 +75,9 @@ def _summarize(values: np.ndarray, weights: np.ndarray, statistic: str) -> float
     order = np.argsort(values)
     values = values[order]
     cumulative = np.cumsum(weights[order]) / np.sum(weights)
-    k = int(np.searchsorted(cumulative, 0.5))
-    if np.isclose(cumulative[k], 0.5) and k + 1 < len(values):
+    # (half of the weight, but for rounding)
+    k = int(np.searchsorted(cumulative, 0.5 - 1e-9))
+    if cumulative[k] <= 0.5 + 1e-9 and k + 1 < len(values):
         # between the halves of the weight, their midpoint
         return float((values[k] + values[k + 1]) / 2)
     return float(values[k])
@@ -81,9 +85,12 @@ def _summarize(values: np.ndarray, weights: np.ndarray, statistic: str) -> float
 
 def _bins(values: np.ndarray, bins: int | Sequence[float]) -> np.ndarray:
     """Gets the edges of bins: given, or a number of them of round values."""
-    if not isinstance(bins, (int, np.integer)):
+    if isinstance(bins, (int, np.integer)):
+        if bins < 1:
+            raise ValueError(f"bins must be positive, not {bins}")
+    else:
         edges = np.asarray(bins, dtype=float)
-        if edges.ndim != 1 or len(edges) < 2 or np.any(np.diff(edges) <= 0):
+        if edges.ndim != 1 or len(edges) < 2 or not np.all(np.diff(edges) > 0):
             raise ValueError("bins needs at least 2 increasing edges")
         return edges
     # pylint: disable-next=import-outside-toplevel
@@ -101,6 +108,14 @@ def _bins(values: np.ndarray, bins: int | Sequence[float]) -> np.ndarray:
 def _percent(share: float) -> str:
     """Gets a share as a percentage, of shares less than 1% but not 0 as <1%."""
     return "<1%" if 0 < share < 0.005 else f"{share:.0%}"
+
+
+def _in_sentence(name: str) -> str:
+    """Gets a name in lower case, but for acronyms (such as GDOP)."""
+    return " ".join(
+        word if word[1:] != word[1:].lower() else word.lower()
+        for word in name.split(" ")
+    )
 
 
 def _extend(values: np.ndarray, edges: np.ndarray) -> str:
@@ -177,16 +192,13 @@ def plot_statistic_map(
     # pylint: disable-next=import-outside-toplevel
     from matplotlib.colors import BoundaryNorm
 
-    kwargs = _style(kwargs)
-
-    if column not in results.columns:
-        raise ValueError(f"the results have no column {column!r}")
+    for required in (column, weights):
+        if required is not None and required not in results.columns:
+            raise ValueError(f"the results have no column {required!r}")
     if statistic is not None and statistic not in _STATISTICS:
         raise ValueError(
             f"unknown statistic {statistic!r} (mean, harmonic mean, or median)"
         )
-    if weights is not None and weights not in results.columns:
-        raise ValueError(f"the results have no column {weights!r}")
     values = _values(results[column], unit)
     weight = (
         np.ones(len(results))
@@ -203,28 +215,19 @@ def plot_statistic_map(
     colormap = plt.get_cmap(cmap)
     norm = BoundaryNorm(edges, colormap.N)
     label = _label(label, column, results[column], unit)
+    layer = ResultLayer(
+        results, column, unit=unit, cmap=colormap, norm=norm, style=kwargs
+    )
 
     figure = plt.figure(figsize=figsize, layout="constrained")
     grid = figure.add_gridspec(3, 1, height_ratios=[3, 0.9, 0.12])
     if isinstance(projection, str):
-        # pylint: disable-next=import-outside-toplevel
-        from .maps import _get_center, get_projection
-
         projection = get_projection(projection, _get_center(extent, projection, center))
     map_ax = figure.add_subplot(grid[0], projection=projection)
     create_map(extent, ax=map_ax)
-    projected = _project_frame(results, map_ax.projection)
-    _draw(
-        projected,
-        map_ax,
-        values=values,
-        groups=None,
-        colors={},
-        cmap=colormap,
-        norm=norm,
-        missing=MISSING,
-        style=kwargs,
-    )
+    layer.project(map_ax.projection)
+    layer.draw(map_ax)
+    layer.add_key(map_ax, colorbar=False)
 
     share_ax = figure.add_subplot(grid[1])
     total = np.sum(weight)
@@ -242,7 +245,13 @@ def plot_statistic_map(
         color=colormap(norm(centers)),
     )
     share_ax.bar_label(bars, labels=[_percent(share) for share in shares], fontsize=8)
-    share_ax.set_xlim(edges[0], edges[-1])
+    # each bin above its colors, within the ends of the colorbar beyond the bins
+    extend = _extend(values[has_value], edges)
+    end = _END * (edges[-1] - edges[0])
+    share_ax.set_xlim(
+        edges[0] - (end if extend in ("min", "both") else 0.0),
+        edges[-1] + (end if extend in ("max", "both") else 0.0),
+    )
     share_ax.axis("off")
 
     colorbar_ax = figure.add_subplot(grid[2])
@@ -252,7 +261,8 @@ def plot_statistic_map(
         orientation="horizontal",
         ticks=edges,
         spacing="proportional",
-        extend=_extend(values[has_value], edges),
+        extend=extend,
+        extendfrac=_END,
     )
     colorbar.set_label(label)
 
@@ -267,21 +277,14 @@ def plot_statistic_map(
             name = (label or column).split(" (")[0]
             unit_text = f" {_unit_name(unit)}" if _is_duration(results[column]) else ""
             parts.append(
-                f"{statistic.capitalize()} {name.lower()}: {summary:.3g}{unit_text}"
+                f"{statistic.capitalize()} {_in_sentence(name)}: {summary:.3g}{unit_text}"
             )
         if not has_value.all() and total > 0:
             parts.append(
-                f"{np.sum(weight[~has_value]) / total:.0%} of targets without a value"
+                f"{_percent(np.sum(weight[~has_value]) / total)} of targets "
+                "without a value"
             )
         title = "; ".join(parts) if parts else None
-    geometries = projected.geometry.to_numpy()
-    shown = ~shapely.is_missing(geometries) & ~shapely.is_empty(geometries)
-    if (shown & ~has_value).any():
-        _add_legend(
-            map_ax,
-            [_handle(_kind(projected.geometry), MISSING, "No value", kwargs)],
-            "lower left",
-        )
     if title:
         figure.suptitle(title, fontsize=10)
     return figure
@@ -294,7 +297,9 @@ def _series(values: Any | Mapping[str, Any]) -> dict[Any, pd.Series]:
     return {_UNNAMED: pd.Series(values)}
 
 
-def _colors_of_sets(names: list, colors: Sequence[str] | Mapping[Any, str]) -> dict:
+def _colors_of_sets(
+    names: list, colors: str | Sequence[str] | Mapping[Any, str]
+) -> dict:
     """Gets the colors of sets, by name: the first color of one unnamed set."""
     if names == [_UNNAMED]:
         return {_UNNAMED: _first_color(colors)}
@@ -312,7 +317,7 @@ def plot_cdf(
     unit: timedelta = timedelta(hours=1),
     quantiles: Sequence[float] = (),
     label: str | None = None,
-    colors: Sequence[str] | Mapping[str, str] = COLORS,
+    colors: str | Sequence[str] | Mapping[str, str] = COLORS,
     legend: str | None = "lower right",
     ax: Any = None,
 ) -> Any:
@@ -331,7 +336,7 @@ def plot_cdf(
             each distribution.
         label (str | None): The label of the values, or `None` for the name
             of a series (with the unit of durations).
-        colors (Sequence[str] | Mapping): The colors of the distributions, in
+        colors (str | Sequence[str] | Mapping): The colors of the distributions, in
             order (or by name).
         legend (str | None): The location of the legend of several
             distributions, or `None` for none.
@@ -341,10 +346,13 @@ def plot_cdf(
     Returns:
         matplotlib.axes.Axes: the axes
     """
+    series = _series(values)
+    durations = {_is_duration(value) for value in series.values() if len(value)}
+    if len(durations) > 1:
+        raise ValueError("the sets of values are durations and other numbers")
+    group_colors = _colors_of_sets(list(series), colors)
     if ax is None:
         _, ax = _pyplot().subplots(figsize=(7, 3.5), layout="constrained")
-    series = _series(values)
-    group_colors = _colors_of_sets(list(series), colors)
     for name, value in series.items():
         numbers = np.sort(_values(value, unit))
         numbers = numbers[np.isfinite(numbers)]
@@ -400,7 +408,7 @@ def plot_local_times(
     *,
     bins: int = 24,
     time_column: str | None = None,
-    colors: Sequence[str] | Mapping[str, str] = COLORS,
+    colors: str | Sequence[str] | Mapping[str, str] = COLORS,
     legend: str | None = "upper right",
     ax: Any = None,
 ) -> Any:
@@ -420,7 +428,7 @@ def plot_local_times(
         time_column (str | None): The column of the times of the
             observations, or `None` for the first of `epoch`, `time`, or
             `closest_time`, or else the midpoint of `start` and `end`.
-        colors (Sequence[str] | Mapping): The colors of the sets of
+        colors (str | Sequence[str] | Mapping): The colors of the sets of
             observations, in order (or by name).
         legend (str | None): The location of the legend of several sets, or
             `None` for none.

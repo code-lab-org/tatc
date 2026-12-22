@@ -62,6 +62,13 @@ Changed:
  - `find_features` is about four times faster for global fields with thousands of features, and its `reductions` may be one name.
  - The mask of `read_raster_weights` may be a GeoSeries or GeoDataFrame, as that of `generate_points_random`. The whole raster was read.
  - `compute_terrain_mask` raises a `ValueError` for a `search_radius` that is not more than its `min_range`, and for a position or elevation of `NaN`, which gave a mask without blockage.
+ - Polygons that do not reach the edge of a map (`tatc.visualization`) are projected onto it together: about 20 times faster for thousands of cells or footprints on a Robinson map, and 2 to 3 times on polar and orthographic ones. Their long edges are curved more accurately, which closes the gaps between cells near the poles of a Mollweide map.
+ - Animations are encoded as WebP images (`show_animation` and `save_animation`) over ten times faster, about 2% larger.
+ - `animate_results` takes the labels of results without a value (`missing`) and of results of one color (`name`), as `plot_map` does, and by default its legend explains the results without a value.
+ - Groups of an ordered categorical column (such as `by="level"`) are in the order of its categories in the plots of results and trade studies.
+ - `create_map` raises a `ValueError` for bounds that are not finite, or with a south beyond the north.
+ - `plot_map` no longer renders the figure once for each group or color of its results: maps are drawn once, when they are shown or saved.
+ - `plot_stations` takes one station, or a GeoSeries of points, and the `colors` of plots may be one color. Results without positions (`plot_density` and `plot_local_times`), and `plot_cdf` of sets of durations and of other numbers, raise a `ValueError` rather than being drawn empty or without a unit.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -165,6 +172,16 @@ Fixed:
  - `sample_flight_plan` has a state at the end of a plan that ends with a segment without a duration. A hold (a path without length) keeps the track of the path before it, rather than turning to north, from which `estimate_attitude` gave rolls of up to 44 degrees on a straight path.
  - `satellites_from_element_sets` selects no satellites for an empty list of names or catalog numbers, rather than every one, and takes lines that start with a byte order mark.
  - `read_raster_weights` takes rasters of the whole Earth whose extent passes a pole by rounding, and gives infinite values zero weight.
+ - Geometries drawn beyond 180 degrees of longitude (such as `box(170, -10, 190, 10)`, or points of longitudes from 0 to 360) are shown on both sides of the default map, whose edge cut them off.
+ - Polygons with a hole wound as their exterior is are shown with the hole on projected maps, which filled it.
+ - `plot_field` shows the cells of a field `within` geometries whose centers are on their boundaries. The cells of a grid with nodes at the poles and the antimeridian (such as of MERRA-2) were missing there within the whole globe or footprints split at the antimeridian, as were all of those beyond 180 degrees within geometries drawn beyond them. A data array without coordinates raises a `ValueError`, rather than being drawn at the indices of its cells.
+ - The weighted median of `plot_statistic_map` counts no targets of zero weight, and finds halves of the weight that are equal but for rounding (in a test of random symmetric weights, about 9% were wrong). Its bars are above the colors of their bins when values are beyond them, and its title keeps acronyms (`Mean GDOP`) and gives less than 1% of targets without a value as such, rather than 0%.
+ - `animate_results` with a `norm` without limits (such as `LogNorm()`) takes those of the values, as `plot_map` does, rather than raising an error or showing the wrong colors.
+ - Durations held as objects (such as with `None`) and columns whose names are not text can be plotted, and `plot_stations` takes names that are numbers with some missing.
+ - Invalid colors or styles no longer leave an empty figure.
+ - `plot_field` does not show the masked values of a masked array (as of a netCDF variable), whose fill values (such as 1e20) were drawn and set the colors of the others. It takes curvilinear grids with missing coordinates (such as beyond the disk viewed from a geostationary orbit), and invalid geometries `within` which it is shown.
+ - Values that a `norm` does not show (such as 0 with `LogNorm()`) are drawn as results without a value, rather than invisible, and `LogNorm()` without any positive values does not raise an error.
+ - An orthographic map of all longitudes between latitudes (such as `extent=(-180, 60, 180, 90)`, centered on the pole) shows all that is seen of them, rather than half of the cap.
 
 ## 3.11.0
 

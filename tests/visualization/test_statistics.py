@@ -231,5 +231,67 @@ class TestDistributions(unittest.TestCase):
             plot_local_times(observations, bins=0)
 
 
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestSummaries(unittest.TestCase):
+    """
+    Unit tests for the summaries and bins of statistics of targets.
+    """
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_median_of_weights(self):
+        # without the values of no weight
+        self.assertEqual(
+            _summarize(np.array([1.0, 2, 3]), np.array([1.0, 0, 1]), "median"), 2
+        )
+        # halves of the weight that are equal but for rounding
+        for weights in np.random.default_rng(0).random((100, 3)):
+            weights = np.concatenate([weights, weights[::-1]])
+            self.assertEqual(_summarize(np.arange(6.0), weights, "median"), 2.5)
+
+    def test_title(self):
+        results = gpd.GeoDataFrame(
+            {"GDOP": np.r_[np.nan, np.full(399, 2.0)]},
+            geometry=shapely.points(np.arange(400) / 10, 0),
+        )
+        figure = plot_statistic_map(results, "GDOP")
+        self.assertEqual(
+            figure.get_suptitle(), "Mean GDOP: 2; <1% of targets without a value"
+        )
+
+    def test_shares_above_their_colors(self):
+        results = gpd.GeoDataFrame(
+            {"x": np.arange(10.0)}, geometry=shapely.points(np.arange(10), 0)
+        )
+        for bins in ([2, 4, 5, 7], [0, 4, 7], [2, 4, 9], [0, 4, 9]):
+            with self.subTest(bins=bins):
+                figure = plot_statistic_map(results, "x", bins=bins)
+                figure.canvas.draw()
+                _, shares, colorbar = figure.axes
+                for edge in bins:
+                    self.assertAlmostEqual(
+                        shares.transData.transform((edge, 0))[0],
+                        colorbar.transData.transform((edge, 0))[0],
+                        delta=0.5,
+                    )
+
+    def test_sets_of_durations_and_numbers(self):
+        durations = pd.Series(pd.to_timedelta([1, 2], unit="h"))
+        with self.assertRaisesRegex(ValueError, "durations"):
+            plot_cdf({"A": durations, "B": [1, 2]})
+
+    def test_invalid_bins_and_colors(self):
+        results = gpd.GeoDataFrame({"x": [1.0]}, geometry=[shapely.Point(0, 0)])
+        figures = plt.get_fignums()
+        with self.assertRaisesRegex(ValueError, "bins"):
+            plot_statistic_map(results, "x", bins=0)
+        with self.assertRaisesRegex(ValueError, "bins"):
+            plot_statistic_map(results, "x", bins=[0, np.nan, 2])
+        with self.assertRaisesRegex(ValueError, "color"):
+            plot_statistic_map(results, "x", color="r")
+        self.assertEqual(plt.get_fignums(), figures)
+
+
 if __name__ == "__main__":
     unittest.main()
