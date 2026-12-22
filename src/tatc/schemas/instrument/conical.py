@@ -126,19 +126,16 @@ class ConicalInstrument(Instrument):
         with a margin of 1 degree.
         """
         if isinstance(data, dict) and data.get("field_of_regard") is None:
-            if "cone_angle" in data and "along_track_field_of_view" in data:
-                data = {
-                    **data,
-                    "field_of_regard": min(
-                        180,
-                        2
-                        * (
-                            float(data["cone_angle"])
-                            + float(data["along_track_field_of_view"]) / 2
-                            + 1
-                        ),
-                    ),
-                }
+            try:
+                half_width = (
+                    float(data["cone_angle"])
+                    + float(data["along_track_field_of_view"]) / 2
+                    + 1
+                )
+            except (KeyError, TypeError, ValueError):
+                # missing or invalid angles, as validating the fields reports
+                return data
+            data = {**data, "field_of_regard": min(180, 2 * half_width)}
         return data
 
     def get_swath_width(self, height: float) -> float:

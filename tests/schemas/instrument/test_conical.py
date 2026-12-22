@@ -8,6 +8,7 @@ import unittest
 from datetime import datetime, timezone
 
 import numpy as np
+from pydantic import ValidationError
 from shapely.geometry import Point as ShapelyPoint
 from skyfield.api import EarthSatellite, wgs84
 
@@ -46,6 +47,15 @@ class TestConicalInstrument(unittest.TestCase):
         pitch = np.degrees(np.arcsin(np.sin(c) * np.cos(a)))
         orbit_track = self.satellite.at(timescale.utc(2020, 3, 20, 12, 0, seconds))
         return compute_projected_ray_position(orbit_track, 0, 0, roll, pitch)
+
+    def test_invalid_cone_angle(self):
+        """
+        Test that an invalid cone angle is reported as one.
+        """
+        for angle in (None, "wide", [45]):
+            with self.subTest(angle):
+                with self.assertRaisesRegex(ValidationError, "cone_angle"):
+                    ConicalInstrument(cone_angle=angle, along_track_field_of_view=1)
 
     def test_defaults(self):
         """

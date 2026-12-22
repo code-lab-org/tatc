@@ -14,6 +14,7 @@ from skyfield.api import wgs84
 from typing_extensions import Self
 
 from ... import constants, utils
+from ..._core.angles import wrap_degrees
 from ..._core.cache import get_cached
 from .gp_elements import _init_satrec
 from .base import OrbitBase
@@ -95,7 +96,7 @@ class MolniyaTundraOrbitBase(OrbitBase):
             error = (apogee_longitude - orbit.get_apogee_longitude() + 180) % 360 - 180
             if abs(error) < 1e-6:
                 break
-            raan = float((raan + error) % 360)
+            raan = wrap_degrees(raan + error)
         return orbit  # type: ignore
 
     def get_apogee_longitude(self) -> float:

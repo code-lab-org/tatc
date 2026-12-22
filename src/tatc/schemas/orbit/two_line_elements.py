@@ -8,13 +8,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
-from .base import OrbitBase, _GeneralPerturbationsGetters
+from .base import _GeneralPerturbationsGetters
 from .gp import GeneralPerturbationsOrbit
 
 
-class TwoLineElements(_GeneralPerturbationsGetters, OrbitBase):
+class TwoLineElements(_GeneralPerturbationsGetters, BaseModel):
     """
     Orbit defined by two line elements (TLE).
     """

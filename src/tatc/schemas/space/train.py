@@ -108,11 +108,14 @@ class TrainConstellation(BaseConstellation):
         Returns:
             list[Satellite]: the member satellites
         """
+        delta_mean_anomaly, delta_raan = get_trailing_offsets(self.orbit, self.interval)
+        if not self.repeat_ground_track:
+            delta_raan = 0
         return [
             Satellite(
                 name=zero_pad(self.name, self.number_satellites, i + 1),
                 orbit=self.orbit.get_derived_orbit(
-                    i * self.get_delta_mean_anomaly(), i * self.get_delta_raan()
+                    i * delta_mean_anomaly, i * delta_raan
                 ),
                 **self._member_fields(),
             )

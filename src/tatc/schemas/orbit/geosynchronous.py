@@ -7,13 +7,14 @@ Object schemas for geosynchronous orbits.
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from pydantic import AliasChoices, Field
 from skyfield.api import wgs84
 
 from ... import constants, utils
+from ..._core.angles import wrap_degrees
 from ..._core.cache import get_cached
 from .base_circular import CircularOrbitBase
 from .gp import GeneralPerturbationsOrbit
@@ -130,35 +131,15 @@ class GeosynchronousOrbit(CircularOrbitBase):
             node += error
             if abs(error) < _NODE_TOLERANCE:
                 break
-        return float(node % 360)
+        return wrap_degrees(node)
 
-    def get_derived_orbit(
-        self, delta_mean_anomaly: float, delta_raan: float
-    ) -> GeosynchronousOrbit:
+    def _get_shifted_node(self, delta_raan: float) -> dict[str, Any]:
         """
-        Gets a derived orbit with perturbations to the mean anomaly and
-        longitude (equivalent, for a geosynchronous orbit, to a right
-        ascension of ascending node perturbation, since both epoch and
-        Earth's rotation angle stay fixed).
-
-        Args:
-            delta_mean_anomaly (float):  Delta mean anomaly (degrees).
-            delta_raan (float):  Delta right ascension of ascending node (degrees).
-
-        Returns:
-            GeosynchronousOrbit: the derived orbit
+        Gets the longitude shifted by a change in the right ascension of
+        ascending node, to which it is equivalent, since both the epoch and
+        the Earth's rotation angle stay fixed.
         """
-        true_anomaly = utils.orbital.mean_anomaly_to_true_anomaly(
-            np.mod(self.get_mean_anomaly() + delta_mean_anomaly, 360)
-        )
-        longitude = ((self.longitude + delta_raan + 180) % 360) - 180
-        return GeosynchronousOrbit(
-            mean_altitude=self.mean_altitude,
-            inclination=self.inclination,
-            longitude=longitude,
-            true_anomaly=true_anomaly,
-            epoch=self.epoch,
-        )
+        return {"longitude": (self.longitude + delta_raan + 180) % 360 - 180}
 
     def _compute_gp_orbit(self) -> GeneralPerturbationsOrbit:
         """
@@ -191,7 +172,7 @@ class GeosynchronousOrbit(CircularOrbitBase):
         elements = KeplerianOrbit(
             semimajor_axis=self.get_semimajor_axis(),
             inclination=self.get_inclination(),
-            right_ascension_ascending_node=node % 360,
+            right_ascension_ascending_node=wrap_degrees(node),
             eccentricity=self.get_eccentricity(),
             perigee_argument=self.get_perigee_argument(),
             true_anomaly=self.get_true_anomaly(),

@@ -289,6 +289,45 @@ class TestGeneralPerturbationsElements(unittest.TestCase):
         )
 
 
+class TestLargeCatalogNumbers(unittest.TestCase):
+    """
+    Unit tests for elements with catalog numbers beyond those of two-line
+    element sets (as of analyst objects), which SGP4 records cannot hold.
+    """
+
+    def test_large_catalog_number(self):
+        """
+        Test that the elements propagate as with any other number, and keep
+        their number in an OMM but have no two-line element set.
+        """
+        element = GeneralPerturbationsElements(
+            epoch=datetime(2024, 1, 1, tzinfo=timezone.utc),
+            mean_motion=0.063,
+            eccentricity=0.001,
+            inclination=60,
+            ra_of_asc_node=10,
+            arg_of_pericenter=20,
+            mean_anomaly=30,
+            norad_cat_id=339999,
+        )
+        self.assertEqual(element.to_satrec().satnum, 339999)
+        large = element.model_copy(update={"norad_cat_id": 799500383})
+        time_ = constants.timescale.utc(2024, 1, 2)
+        self.assertEqual(
+            large.to_skyfield().at(time_).position.km.tolist(),
+            element.to_skyfield().at(time_).position.km.tolist(),
+        )
+        omm = large.to_omm_dict()
+        self.assertEqual(omm["NORAD_CAT_ID"], 799500383)
+        for number in (799500383, "799500383"):
+            loaded = GeneralPerturbationsElements.from_omm_dict(
+                {**omm, "NORAD_CAT_ID": number}
+            )
+            self.assertEqual(loaded.norad_cat_id, 799500383)
+        with self.assertRaisesRegex(ValueError, "does not fit"):
+            large.to_tle()
+
+
 class TestGetRepeatCycle(unittest.TestCase):
     """
     Unit tests for GeneralPerturbationsElements.get_repeat_cycle. This is

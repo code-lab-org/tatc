@@ -444,6 +444,51 @@ class TestTrajectory(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     call()
 
+    def test_copies(self):
+        """
+        Test that a copy with another altitude flies at it, and that whether
+        trajectories have been used does not change whether they are equal.
+        """
+
+        def altitude(trajectory):
+            track = trajectory.get_orbit_track_at_time(to_time(START))
+            return wgs84.height_of(track).m
+
+        trajectory = Trajectory.from_dataframe(straight_trajectory(n=5))
+        other = trajectory.model_copy(deep=True)
+        self.assertAlmostEqual(altitude(trajectory), 10000, places=3)
+        self.assertEqual(trajectory, other)
+        self.assertAlmostEqual(altitude(other), 10000, places=3)
+        self.assertEqual(trajectory, other)
+        for deep in (False, True):
+            higher = trajectory.model_copy(update={"altitude": [12e3] * 5}, deep=deep)
+            self.assertAlmostEqual(altitude(higher), 12000, places=3)
+        self.assertAlmostEqual(altitude(trajectory), 10000, places=3)
+        trajectory.altitude = [11e3] * 5
+        self.assertAlmostEqual(altitude(trajectory), 11000, places=3)
+
+    def test_from_waypoints_repeated_differently(self):
+        """
+        Test that a waypoint repeated with other coordinates, at the
+        antimeridian or a pole, does not move the aircraft.
+        """
+        for first, last, again in (
+            ((179, 0), (180, 0), (-180, 0)),
+            ((0, 89), (0, 90), (50, 90)),
+        ):
+            with self.subTest(last):
+                step = timedelta(seconds=60)
+                expected = Trajectory.from_waypoints(
+                    [first, last], START, 200.0, 5000.0, step
+                )
+                actual = Trajectory.from_waypoints(
+                    [first, last, again], START, 200.0, 5000.0, step
+                )
+                self.assertEqual(actual.time, expected.time)
+                np.testing.assert_allclose(actual.latitude, expected.latitude)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            Trajectory.from_waypoints([(0, 0), (1, np.nan)], START, 200.0, 5000.0)
+
 
 if __name__ == "__main__":
     unittest.main()

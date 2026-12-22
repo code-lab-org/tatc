@@ -39,6 +39,12 @@ Changed:
  - The definitions of studies (`get_definition`) include what their functions import themselves (`from tatc.analysis import collect_observations` within a function): the modules of TAT-C and those of the study's own. Changes to them went unnoticed, so that stored results of the earlier code were used. Results stored by such studies are computed again.
  - `value_of_flexibility` raises a `ValueError` for several records of a design in a pair, which it counted as several pairs, and gives `NaN` relative to a baseline with a mean of zero.
  - `plot_shares` takes the name of one metric.
+ - `TwoLineElements` no longer has the fields `epoch` and `true_anomaly`, which were not those of its lines (always 2020-01-01 and 0 unless given, and never used). Its `get_epoch()` and `get_true_anomaly()` are. Data written with the fields load as before.
+ - Orbits (`AllOrbits`) and space objects (`AllSpaceObjects`) are identified by their `type` or, if omitted, by their fields. The errors of an invalid orbit are those of its type alone, rather than those of every type of orbit, and with older versions of pydantic, data without a type (such as of a sun-synchronous orbit) no longer load as a circular orbit.
+ - `Architecture.with_members` takes constellations, whose satellites it adds, and the `satellites` of an `Architecture` may be one constellation.
+ - The pixels of a view (`PointedInstrument.compute_footprint_pixel_array`) are projected together: about 50 times faster for a view of 96 pixels at one time, and up to about twice as fast at many times.
+ - Architectures of thousands of satellites are created faster (5,000 in 6 ms rather than 400 ms).
+ - A `WalkerConstellation` has a new field, `distribution`, for satellites that do not divide evenly among its planes. `"fill"` (default) fills each plane before the next, as before: 5 satellites in 4 planes are 2 + 2 + 1, with an empty plane. `"spread"` has satellites in every plane, with one more in the first planes (2 + 1 + 1 + 1). `get_plane_sizes` gives the number of satellites in each plane.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -108,6 +114,12 @@ Fixed:
  - `optimize_optuna` and `optimize_pymoo` return an empty search if every proposal violates a constraint of the design space, rather than raising an error about the names of the criteria.
  - Overrides of `configure` replace the values of a design of the same fields, rather than raising a `TypeError`.
  - `screen` keeps a share of designs without one more by rounding (7% of 100 designs were 8).
+ - A copy of a `Trajectory` with other values (`model_copy` with an `update`) follows them. It kept the positions of the original once they had been computed. Comparing trajectories that have been used no longer raises an error.
+ - `Trajectory.from_waypoints` takes a last waypoint that repeats the one before it with other coordinates (180 and -180 degrees longitude, or any longitudes at a pole).
+ - Two-line element sets with angles of 360.0000 degrees load, as zero. So do those of derived orbits whose angles round to it, for which some constellations led by a `TwoLineElements` raised an error.
+ - Orbits derived with angles that round to 360 degrees (from tiny negative ones) have angles of zero, rather than raising an error or not loading from their JSON.
+ - General perturbations elements with catalog numbers above 339999 (as of analyst objects in orbit mean-elements messages) load and propagate. They have no two-line element set, so `to_tle` raises a `ValueError`.
+ - A `ConicalInstrument` with an invalid `cone_angle` (such as `None`) raises a `ValidationError` that names it, rather than a `TypeError`.
 
 ## 3.11.0
 

@@ -14,6 +14,7 @@ from datetime import date, datetime, time, timedelta
 import numpy as np
 
 from ... import constants, utils
+from ..._core.angles import wrap_degrees
 from ..._core.time import to_time
 from .gp_elements import _init_satrec
 
@@ -110,7 +111,7 @@ def _crossing_right_ascension(
     node_hours = ect_hours + (0 if ascending else 12)
     epoch_time = to_time(epoch)
     universal_hours = np.mod(epoch_time.ut1 + 0.5, 1) * 24
-    return float(np.mod(15 * (epoch_time.gmst + node_hours - universal_hours), 360))
+    return wrap_degrees(15 * (epoch_time.gmst + node_hours - universal_hours))
 
 
 def _shift_crossing_time(equator_crossing_time: time, delta_raan: float) -> time:

@@ -7,21 +7,48 @@ Object schemas for orbits.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
+from typing_extensions import Self
 
 from ... import constants, utils
+from ..._core.angles import wrap_degrees
 from ..._core.cache import get_cached
 from .gp import GeneralPerturbationsOrbit
 
 
-class _GeneralPerturbationsGetters:
+class _GeneralPerturbationsConversion:
+    """
+    Conversion of an orbit to its general perturbations orbit, cached on the
+    orbit. Mixed into the orbit's class, which gives `_compute_gp_orbit`.
+    """
+
+    # pylint: disable=no-member
+
+    def to_gp_orbit(self) -> GeneralPerturbationsOrbit:
+        """
+        Converts this orbit to a general perturbations orbit representation.
+        Reuses a previously-computed conversion (cached on this orbit), since
+        `_compute_gp_orbit()` can be expensive (e.g. requires SGP4 fitting).
+        Subclasses must implement `_compute_gp_orbit()` rather than
+        overriding this method directly.
+
+        Returns:
+            GeneralPerturbationsOrbit: the general perturbations orbit
+        """
+        # keyed by the orbit's field values, so that a copy with changed
+        # fields is converted again
+        return get_cached(
+            self, "gp_orbit", self.model_dump_json(), self._compute_gp_orbit
+        )
+
+
+class _GeneralPerturbationsGetters(_GeneralPerturbationsConversion):
     """
     Getters of the orbital elements of an orbit that is defined other than by
     its elements (such as by a two-line element set, or by a repeat ground
     track), read from its general perturbations orbit at its first element.
-    Mixed into (and listed before) the orbit's base class, so that they take
-    the place of the base's getters; the orbit gives `to_gp_orbit`.
     """
 
     # pylint: disable=no-member
@@ -126,7 +153,7 @@ class _GeneralPerturbationsGetters:
         return self.to_gp_orbit().get_true_anomaly()
 
 
-class OrbitBase(BaseModel):
+class OrbitBase(_GeneralPerturbationsConversion, BaseModel):
     """
     Base class for orbits.
     """
@@ -291,23 +318,6 @@ class OrbitBase(BaseModel):
             "get_perigee_argument() must be implemented in subclasses."
         )
 
-    def to_gp_orbit(self) -> GeneralPerturbationsOrbit:
-        """
-        Converts this orbit to a general perturbations orbit representation.
-        Reuses a previously-computed conversion (cached on this orbit), since
-        `_compute_gp_orbit()` can be expensive (e.g. requires SGP4 fitting).
-        Subclasses must implement `_compute_gp_orbit()` rather than
-        overriding this method directly.
-
-        Returns:
-            GeneralPerturbationsOrbit: the general perturbations orbit
-        """
-        # keyed by the orbit's field values, so that a copy with changed
-        # fields is converted again
-        return get_cached(
-            self, "gp_orbit", self.model_dump_json(), self._compute_gp_orbit
-        )
-
     def _compute_gp_orbit(self) -> GeneralPerturbationsOrbit:
         """
         Computes a general perturbations orbit representation of this
@@ -335,3 +345,44 @@ class OrbitBase(BaseModel):
             true_anomaly=self.get_true_anomaly(),
             epoch=self.get_epoch(),
         ).to_gp_orbit()
+
+    def get_derived_orbit(self, delta_mean_anomaly: float, delta_raan: float) -> Self:
+        """
+        Gets a derived orbit (of the same kind) with perturbations to the
+        mean anomaly and right ascension of ascending node.
+
+        Args:
+            delta_mean_anomaly (float):  Delta mean anomaly (degrees).
+            delta_raan (float):  Delta right ascension of ascending node (degrees).
+
+        Returns:
+            Self: the derived orbit
+        """
+        true_anomaly = utils.orbital.mean_anomaly_to_true_anomaly(
+            wrap_degrees(self.get_mean_anomaly() + delta_mean_anomaly),
+            self.get_eccentricity(),
+        )
+        return self.model_copy(
+            update={
+                "true_anomaly": wrap_degrees(true_anomaly),
+                **self._get_shifted_node(delta_raan),
+            }
+        )
+
+    def _get_shifted_node(self, delta_raan: float) -> dict[str, Any]:
+        """
+        Gets the field that places the ascending node (by default, its right
+        ascension), shifted by a change in the right ascension of ascending
+        node.
+
+        Args:
+            delta_raan (float): The change (degrees).
+
+        Returns:
+            dict[str, Any]: the field's name and value
+        """
+        return {
+            "right_ascension_ascending_node": wrap_degrees(
+                self.get_right_ascension_ascending_node() + delta_raan
+            )
+        }
