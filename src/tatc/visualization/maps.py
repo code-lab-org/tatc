@@ -31,6 +31,7 @@ from ._common import (
     INK,
     LAND,
     MISSING,
+    WATER,
     _add_legend,
     _crs,
     _first_color,
@@ -343,6 +344,7 @@ def create_map(
     land: bool = False,
     borders: bool = False,
     states: bool = False,
+    rivers: bool = False,
     gridlines: bool = False,
     title: str | None = None,
     figsize: tuple[float, float] = (8, 4.5),
@@ -351,8 +353,8 @@ def create_map(
     """
     Creates map axes: of a new figure (with a constrained layout) in a
     projection, or given ones, with a base map (coastlines, and optionally
-    land, the borders of countries and states, and labeled gridlines) and an
-    extent. The layers of results (see `plot_map`) are drawn in longitude and
+    land, the borders of countries and states, rivers and lakes, and labeled
+    gridlines) and an extent. The layers of results (see `plot_map`) are drawn in longitude and
     latitude, which they project onto the map.
 
     Args:
@@ -383,6 +385,11 @@ def create_map(
         land (bool): `True` to fill the land with a light color.
         borders (bool): `True` to draw the borders of countries.
         states (bool): `True` to draw the borders of states and provinces.
+        rivers (bool): `True` to draw rivers, and to fill lakes, in a light
+            blue (`WATER`): those of Natural Earth, as are the other features,
+            at a scale for the extent (1:10 million where it is at most 15
+            degrees across), so that only larger rivers are drawn, not the
+            streams of a local map.
         gridlines (bool): `True` to draw gridlines, labeled at the bottom and
             left.
         title (str | None): The title of the map.
@@ -416,7 +423,7 @@ def create_map(
         ax.set_global()
     else:
         _set_extent(ax, bounds, pad)
-    if land or borders or states:
+    if land or borders or states or rivers:
         # pylint: disable-next=import-outside-toplevel
         import cartopy.feature as cfeature
 
@@ -426,6 +433,11 @@ def create_map(
             ax.add_feature(cfeature.BORDERS, edgecolor=GRAY, linewidth=0.3)
         if states:
             ax.add_feature(cfeature.STATES, edgecolor=GRAY, linewidth=0.3)
+        if rivers:
+            ax.add_feature(cfeature.LAKES, facecolor=WATER, edgecolor="none", zorder=0)
+            ax.add_feature(
+                cfeature.RIVERS, facecolor="none", edgecolor=WATER, linewidth=0.9
+            )
     if coastlines:
         ax.coastlines(color=GRAY, linewidth=0.5)
     if gridlines:

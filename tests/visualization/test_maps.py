@@ -30,6 +30,7 @@ if plt is not None:
     from tatc.visualization import (
         COLORS,
         MISSING,
+        WATER,
         create_map,
         get_projection,
         plot_azimuths,
@@ -190,15 +191,22 @@ class TestCreateMap(unittest.TestCase):
         Test that a map has only the features asked for (without drawing them,
         which downloads their data).
         """
-        names = {"land": "land", "borders": "admin_0_boundary_lines_land"}
-        for option, name in names.items():
-            ax = create_map(coastlines=False, **{option: True})
+        names = {
+            "land": ["land"],
+            "borders": ["admin_0_boundary_lines_land"],
+            "rivers": ["lakes", "rivers_lake_centerlines"],
+        }
+        for option, expected in names.items():
+            ax = _map()
             with unittest.mock.patch.object(type(ax), "add_feature") as add_feature:
                 create_map(ax=ax, coastlines=False)
                 add_feature.assert_not_called()
                 create_map(ax=ax, coastlines=False, **{option: True})
-            (feature,), _ = add_feature.call_args
-            self.assertEqual(feature.name, name)
+            features = [call.args[0] for call in add_feature.call_args_list]
+            self.assertEqual([feature.name for feature in features], expected)
+        # lakes are filled and rivers drawn in the color of water
+        self.assertEqual(add_feature.call_args_list[0].kwargs["facecolor"], WATER)
+        self.assertEqual(add_feature.call_args_list[1].kwargs["edgecolor"], WATER)
 
     def test_gridlines(self):
         """
