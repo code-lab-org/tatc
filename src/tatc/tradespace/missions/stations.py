@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from ...analysis.communications._contacts import get_cliques, get_contact_values
+from ..._core.time import to_utc_timestamp
 from ...constants import JULIAN_YEAR_S
 from .cost import GroundServicePrices, _get_station_prices, price_ground_services
 
@@ -168,9 +169,7 @@ def _get_candidates(
     ]
     if missing:
         raise ValueError(f"the contacts have no columns {missing}")
-    begin, stop = pd.Timestamp(start), pd.Timestamp(end)
-    begin = begin.tz_localize("UTC") if begin.tz is None else begin
-    stop = stop.tz_localize("UTC") if stop.tz is None else stop
+    begin, stop = to_utc_timestamp(start), to_utc_timestamp(end)
     duration = (stop - begin).total_seconds()
     if duration <= 0:
         raise ValueError("the period must end after its start")
