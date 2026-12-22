@@ -57,7 +57,8 @@ def sample_flight_plan(
     ground speed is the horizontal speed at the aircraft's altitude (see
     `tatc.schemas.Trajectory.ground_speed`), as for
     `tatc.schemas.Trajectory.from_waypoints`. The track is the
-    direction of the path at each state, and the heading the track plus the
+    direction of the path at each state (of a path without length, as a hold,
+    that of the path before it), and the heading the track plus the
     crab angle that HyPlan computes for a flight line in a wind (or the
     track elsewhere). The roll and pitch are not given (see
     `estimate_attitude`).
@@ -97,8 +98,14 @@ def sample_flight_plan(
     if len(ends) > 0 and (len(seconds) == 0 or ends[-1] - seconds[-1] > TIME_TOLERANCE):
         # the end of the plan
         seconds = np.append(seconds, ends[-1])
-    # the segment of each time (the later one at a boundary, except the end)
-    segment = np.clip(np.searchsorted(ends, seconds, side="right"), 0, len(plan) - 1)
+    # the segment of each time (the later one at a boundary, except the end,
+    # which is of the last segment with a duration)
+    lasting = np.flatnonzero(duration > 0)
+    segment = np.clip(
+        np.searchsorted(ends, seconds, side="right"),
+        0,
+        lasting[-1] if len(lasting) > 0 else 0,
+    )
     parts = []
     for i, row in enumerate(plan.itertuples(index=False)):
         t = seconds[segment == i]
@@ -119,7 +126,6 @@ def sample_flight_plan(
         # (with the radius of curvature of the ellipsoid along the track)
         radius = get_radius_of_curvature(lat, track)
         crab = getattr(row, "crab_angle_deg", np.nan)
-        heading = track + (0.0 if pd.isna(crab) else float(crab))
         parts.append(
             pd.DataFrame(
                 {
@@ -127,12 +133,13 @@ def sample_flight_plan(
                     "latitude": lat,
                     "longitude": lon,
                     "altitude": altitude,
-                    "track": track,
+                    # (unknown for a path without length, until it is joined)
+                    "track": track if cumulative[-1] > 0 else np.nan,
                     "ground_speed": cumulative[-1]
                     / duration[i]
                     * (radius + altitude)
                     / radius,
-                    "heading": np.mod(heading, 360.0),
+                    "heading": 0.0 if pd.isna(crab) else float(crab),
                     "segment_type": getattr(row, "segment_type", None),
                     "segment_name": getattr(row, "segment_name", None),
                 }
@@ -144,6 +151,9 @@ def sample_flight_plan(
         )
     states = pd.concat(parts, ignore_index=True)
     states["time"] = pd.to_datetime(states["time"], utc=True)
+    states["track"] = states["track"].ffill().bfill().fillna(0.0)
+    # the crab angle from the track
+    states["heading"] = np.mod(states["track"] + states["heading"], 360.0)
     return states
 
 
@@ -523,15 +533,14 @@ def trajectory_from_waypoints(  # pylint: disable=too-many-positional-arguments
         _to_quantity(aircraft.service_ceiling, altitude, "meter")
     ).m_as("meter / second")
     points = np.asarray(waypoints, dtype=float)[:, :2]
-    if geoid_height is None:
-        geoid = np.asarray(compute_geoid_height(points[:, 0], points[:, 1]))
-    else:
-        geoid = np.full(len(points), geoid_height)
+    altitudes = altitude + np.broadcast_to(
+        _get_geoid_height(points[:, 0], points[:, 1], geoid_height), len(points)
+    )
     trajectory = Trajectory.from_waypoints(
         [tuple(point) for point in points],
         start=start,
         speed=float(speed),
-        altitude=list(altitude + geoid),
+        altitude=list(altitudes),
         time_step=time_step,
     )
     duration = (trajectory.time[-1] - trajectory.time[0]).total_seconds()

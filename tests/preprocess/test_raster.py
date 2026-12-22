@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import geopandas as gpd
 import numpy as np
 
 try:
@@ -144,6 +145,41 @@ class TestReadRasterWeights(unittest.TestCase):
             read_raster_weights(self.path, mask=box(20, 20, 30, 30))
         with self.assertRaises(ValueError):
             read_raster_weights(self.path, aggregate=0)
+
+    def test_mask_frames(self):
+        """
+        Test that a mask may be a series or data frame, in any coordinate
+        reference system.
+        """
+        mask = gpd.GeoSeries([box(2.5, 1.5, 3, 2), box(4, 2, 4.5, 3)], crs="EPSG:4326")
+        # (inside the edges of the cells, which a projection rounds)
+        inner = gpd.GeoSeries([box(2.5, 1.5, 4.5, 2.9)], crs="EPSG:4326")
+        for given in (mask, gpd.GeoDataFrame(geometry=mask), inner.to_crs(3857)):
+            weights, bounds = read_raster_weights(self.path, mask=given)
+            np.testing.assert_array_equal(weights, self.data[3:5, 2:5])
+            self.assertEqual(bounds, (2, 1, 5, 3))
+        with self.assertRaises(ValueError):
+            read_raster_weights(self.path, mask=mask.iloc[:0])
+
+    def test_infinite_values(self):
+        """
+        Test that infinite values have zero weight, as those missing.
+        """
+        data = np.ones((6, 10))
+        data[0, :3] = [np.inf, -np.inf, np.nan]
+        path = str(Path(self.directory.name) / "infinite.tif")
+        _write_raster(path, data, 0, 6, 1)
+        weights, _ = read_raster_weights(path)
+        np.testing.assert_array_equal(weights[0, :4], [0, 0, 0, 1])
+
+    def test_rounded_resolution(self):
+        """
+        Test that a raster of the whole Earth may pass a pole by rounding.
+        """
+        path = str(Path(self.directory.name) / "rounded.tif")
+        _write_raster(path, np.ones((18, 36)), -180, 90, 10 + 1e-9)
+        _, bounds = read_raster_weights(path)
+        self.assertEqual((bounds[1], bounds[3]), (-90, 90))
 
     def test_generate_points(self):
         """

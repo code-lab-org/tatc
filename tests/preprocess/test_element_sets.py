@@ -75,6 +75,16 @@ class TestSatellitesFromElementSets(unittest.TestCase):
         # (a byte order mark is not part of the first line)
         self.assertEqual(len(satellites_from_element_sets("\ufeff" + TEXT)), 3)
 
+    def test_marked_lines(self):
+        """A byte order mark is not part of the first of the lines given."""
+        satellites = satellites_from_element_sets(["\ufeff" + ISS[0], ISS[1]])
+        self.assertEqual([s.name for s in satellites], ["25544"])
+
+    def test_empty_selection(self):
+        """An empty selection selects no satellites, rather than all of them."""
+        self.assertEqual(satellites_from_element_sets(TEXT, names=[]), [])
+        self.assertEqual(satellites_from_element_sets(TEXT, catalog_numbers=[]), [])
+
     def test_same_as_lines(self):
         """The sets are read as `read_element_sets` reads them: by catalog
         number, in order of epoch, the last read of those of an epoch."""
