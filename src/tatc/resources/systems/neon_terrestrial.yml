@@ -1,0 +1,32 @@
+id: neon_terrestrial
+name: National Ecological Observatory Network terrestrial sites
+aliases: [NEON terrestrial, NEON towers]
+system_class: surface_network
+selection: The NSF's continental network of standardized ecological observatories, whose terrestrial sites each have a tower that measures the exchange of carbon, water, and energy and the meteorology above and within the canopy, planned to operate for 30 years.
+operator: Battelle, for the U.S. National Science Foundation
+stations:
+  file: neon_terrestrial.csv
+  as_of: 2026-12-22
+  provenance:
+    kind: measured
+    source: validate_system_neon.py --fit, the active towers of NEON's sites in its Data Portal API, at their surveyed positions and ground elevations, with the heights of their top measurement levels
+    platforms: [neon_terrestrial]
+    period: "2026-12-22"
+default_configuration: tower
+configurations:
+  tower:
+    grade: siting
+    description: Each tower's in-situ instruments at its top measurement level (where its eddy covariance and top-of-tower meteorological sensors are), representing a disk about the tower.
+    instruments:
+      - type: in_situ
+        parameters:
+          name: NEON tower
+          radius: 1000
+        provenance:
+          radius:
+            kind: placeholder
+            source: An assumption of the area a tower's samples represent (a radius of 1 km, about the extent of the flux footprint of a tower's top level), not a property of the sensors; give the radius for the variable of a study when building stations (build(radius=...))
+limitations:
+  - The footprint of each tower's in-situ instrument is a disk of an assumed radius; its samples represent an area that depends on the variable, the wind, the canopy, and the time scale (a flux footprint lies upwind of the tower, not about it).
+  - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the towers' sampling intervals.
+  - Only the instruments at the top of each tower are represented, not those of its lower levels, its soil plots, or its phenology cameras, nor NEON's aquatic sites or airborne observation platform.

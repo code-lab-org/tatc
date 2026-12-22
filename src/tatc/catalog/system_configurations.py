@@ -327,19 +327,25 @@ class SurfaceConfiguration(_SystemConfiguration):
     The instruments of a surface network's stations, as validated for a use.
     """
 
-    height: float = Field(
-        ..., gt=0, description="Height (meters) of the instruments above the ground."
+    height: float | None = Field(
+        default=None,
+        gt=0,
+        description="Height (meters) of the instruments above the ground, or "
+        + "`None` for each station's own, in the `height` column of the network's "
+        + "table (such as the top measurement level of each tower).",
     )
     instruments: tuple[InstrumentSpecification, ...] = Field(
         ..., min_length=1, description="The instruments of each station."
     )
     provenance: dict[str, Provenance] = Field(
-        ..., description="The origin of the height (`height`)."
+        default={},
+        description="The origin of the height (`height`), if given (the heights "
+        + "of the table have the table's provenance).",
     )
 
     @model_validator(mode="after")
     def _check_values(self) -> SurfaceConfiguration:
-        check_provenance({"height"}, self.provenance)
+        check_provenance(set() if self.height is None else {"height"}, self.provenance)
         return self
 
     def get_fitted(self, platform: str | None = None) -> list[Provenance]:

@@ -66,9 +66,10 @@ class StationTable(CatalogModel):
     and, for radars, the `height` (meters) of the antenna above the ground and
     an optional lowest elevation angle of the station's own
     (`min_elevation_angle`, degrees), or, for surface stations, an optional
-    WBAN identifier (`wban`). Heights above mean sea level are converted
-    to the WGS 84 ellipsoid with the EGM2008 geoid when stations are built (see
-    `tatc.utils.compute_geoid_height`).
+    WBAN identifier (`wban`) and an optional `height` (meters) of the station's
+    instruments above the ground, for configurations that give none. Heights
+    above mean sea level are converted to the WGS 84 ellipsoid with the EGM2008
+    geoid when stations are built (see `tatc.utils.compute_geoid_height`).
     """
 
     file: str = Field(..., description="The file, among the packaged tables.")
@@ -314,10 +315,11 @@ class RadarNetwork(_NetworkSystem):
 class SurfaceNetwork(_NetworkSystem):
     """
     A network of surface stations: its stations, and their instruments in each
-    configuration.
+    configuration. A configuration without a `height` builds each station's
+    instruments at the station's own height, in the table's `height` column.
     """
 
-    _OPTIONAL_COLUMNS: ClassVar[tuple[str, ...]] = ("wban",)
+    _OPTIONAL_COLUMNS: ClassVar[tuple[str, ...]] = ("wban", "height")
 
     system_class: Literal[SystemClass.SURFACE_NETWORK] = Field(
         ..., description="System class."
@@ -325,6 +327,18 @@ class SurfaceNetwork(_NetworkSystem):
     configurations: dict[str, SurfaceConfiguration] = Field(
         ..., min_length=1, description="The ways of modeling it, by identifier."
     )
+
+    @model_validator(mode="after")
+    def _check_heights(self) -> SurfaceNetwork:
+        own = [k for k, c in self.configurations.items() if c.height is None]
+        if own:
+            table = self.stations.load()
+            if "height" not in table.columns or not (table["height"] > 0).all():
+                raise ValueError(
+                    f"configurations {own} give no height, so every station of "
+                    "the table needs a positive height"
+                )
+        return self
 
     def build(
         self,
@@ -383,7 +397,9 @@ class SurfaceNetwork(_NetworkSystem):
                 latitude=row.latitude,
                 longitude=row.longitude,
                 elevation=float(elevation),
-                height=selected.height,
+                height=(
+                    float(row.height) if selected.height is None else selected.height
+                ),
                 instruments=[instrument.model_copy() for instrument in instruments],
             )
             for row, elevation in zip(table.itertuples(), ground)

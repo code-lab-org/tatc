@@ -1,0 +1,285 @@
+"""
+Validates the catalog's NEON network (system `neon_terrestrial`) against
+independent station metadata and the towers reporting data, as of the day of
+the run (UTC).
+
+* Siting: the table's tower positions compared with those of the AmeriFlux
+  network's NEON sites (a separate product, compiled from NEON's metadata, so
+  that it tests the table's transcription and drift more than its accuracy), and
+  their ground elevations with the USGS 3D Elevation Program (3DEP), through its
+  Elevation Point Query Service (bare-earth elevations of an independent survey,
+  above NAVD 88 or the local vertical datum). AmeriFlux's elevations are not
+  compared: some are of the site rather than the tower, kilometers off. The
+  percent of the table's towers found in AmeriFlux is `reference_matched`.
+* Membership: the sites with towers whose data of NEON's triple aspirated air
+  temperature (DP1.00003.001, at the top of each tower) include the latest month
+  that NEON's sites have published, compared with the table's towers. As the
+  table is built from the same sites, recall measures the towers added to the
+  network since the table's snapshot, and precision the table's towers that no
+  longer report, so a test is held out from the snapshot by
+  `MIN_HOLDOUT_GAP_DAYS`.
+
+With `--fit`, it builds the table instead
+(`resources/systems/tables/neon_terrestrial.csv`) from NEON's Data Portal API:
+each site with a tower, at the tower's surveyed position and ground elevation
+(meters above mean sea level), with the height above the ground of its top
+measurement level (`height`), where its eddy covariance and top-of-tower
+meteorological sensors are. Downloads are cached in a folder of the day.
+
+Usage:
+    python validate_system_neon.py neon_terrestrial DIRECTORY --fit
+    python validate_system_neon.py neon_terrestrial DIRECTORY [--write]
+
+@author: Paul T. Grogan <paul.grogan@asu.edu>
+"""
+
+import json
+import pathlib
+import re
+from datetime import date, datetime, timezone
+
+import numpy as np
+import pandas as pd
+
+from tatc.catalog import SystemClass, SystemEntry
+from validation_io.cli import SystemRun, parse_system_run
+from validation_io.records import (
+    REPOSITORY,
+    p95_metric,
+    system_result,
+    value_metric,
+    write_system_record,
+)
+from validation_io.stations import cached_download, horizontal_errors, membership
+
+TABLES = REPOSITORY / "src" / "tatc" / "resources" / "systems" / "tables"
+NEON_API = "https://data.neonscience.org/api/v0/"
+AMERIFLUX = "https://amfcdn.lbl.gov/api/v1/site_display/AmeriFlux"
+EPQS = "https://epqs.nationalmap.gov/v1/json"
+# the elevations of EPQS below which a point has no data
+EPQS_MISSING = -1e5
+# NEON's triple aspirated air temperature, measured at the top of each tower
+MEMBERSHIP_PRODUCT = "DP1.00003.001"
+REFERENCE = (
+    "AmeriFlux's NEON sites (tower positions), the USGS 3DEP Elevation Point Query "
+    "Service (ground elevations), and the towers whose data NEON publishes for its "
+    "latest month"
+)
+
+
+def today() -> date:
+    """The day of the run (UTC)."""
+    return datetime.now(timezone.utc).date()
+
+
+def default_days(entry: SystemEntry, fitting: bool) -> list[date]:
+    """Gets the day of a run: today, as the towers reporting are those of now."""
+    del entry, fitting
+    return [today()]
+
+
+def read_sites(directory: pathlib.Path) -> list[dict]:
+    """Reads NEON's sites, with the data products and months of each."""
+    return json.loads(cached_download(NEON_API + "sites", directory / "sites.json"))[
+        "data"
+    ]
+
+
+def read_location(name: str, directory: pathlib.Path) -> dict:
+    """Reads a named location of NEON's (such as a site, tower, or level)."""
+    data = cached_download(
+        NEON_API + f"locations/{name}", directory / "locations" / f"{name}.json"
+    )
+    location = json.loads(data)["data"]
+    location["properties"] = {
+        p["locationPropertyName"].removeprefix("Value for "): p["locationPropertyValue"]
+        for p in location.get("locationProperties", [])
+    }
+    return location
+
+
+def is_active(location: dict) -> bool:
+    """Checks that a location has not been deactivated."""
+    periods = location.get("activePeriods") or [{}]
+    return periods[-1].get("deactivatedDate") is None
+
+
+def read_tower(site: dict, directory: pathlib.Path) -> dict | None:
+    """
+    Reads the tower of a site, if it has an active one: its position, ground
+    elevation, and the height of its top measurement level.
+    """
+    children = read_location(site["siteCode"], directory)["locationChildren"]
+    towers = [
+        tower
+        for tower in (
+            read_location(name, directory)
+            for name in children
+            if name.startswith("TOWER")
+        )
+        if is_active(tower)
+    ]
+    if not towers:
+        return None
+    if len(towers) > 1:
+        raise ValueError(f"{site['siteCode']} has {len(towers)} active towers")
+    (tower,) = towers
+    levels = [
+        float(level["properties"]["DistZaxsLvlMeasTow"])
+        for level in (
+            read_location(name, directory)
+            for name in tower["locationChildren"]
+            if name.startswith("LEVEL")
+        )
+        if is_active(level) and "DistZaxsLvlMeasTow" in level["properties"]
+    ]
+    return {
+        "id": site["siteCode"],
+        "name": site["siteName"],
+        "latitude": tower["locationDecimalLatitude"],
+        "longitude": tower["locationDecimalLongitude"],
+        "ground": round(tower["locationElevation"], 2),
+        "height": round(max(levels), 2),
+    }
+
+
+def build_table(directory: pathlib.Path) -> pd.DataFrame:
+    """Builds the table of the network's towers (see `--fit`)."""
+    rows = []
+    for site in read_sites(directory):
+        tower = read_tower(site, directory)
+        if tower is not None:
+            rows.append(tower)
+    return pd.DataFrame(rows).sort_values("id")
+
+
+def read_ameriflux(directory: pathlib.Path) -> pd.DataFrame:
+    """
+    Reads the positions of AmeriFlux's NEON sites (named US-x.., with the NEON
+    site code in parentheses), indexed by the NEON site code.
+    """
+    sites = json.loads(cached_download(AMERIFLUX, directory / "ameriflux.json"))
+    rows = []
+    for site in sites:
+        match = re.search(r"\(([A-Z]{4})\)", site["SITE_NAME"])
+        if site["SITE_ID"].startswith("US-x") and match:
+            location = site["GRP_LOCATION"]
+            rows.append(
+                {
+                    "id": match.group(1),
+                    "latitude": float(location["LOCATION_LAT"]),
+                    "longitude": float(location["LOCATION_LONG"]),
+                }
+            )
+    return pd.DataFrame(rows).drop_duplicates("id").set_index("id")
+
+
+def read_3dep(station: pd.Series, directory: pathlib.Path) -> float:
+    """
+    Gets the 3DEP ground elevation (meters) at a station's position, `NaN`
+    where 3DEP has no data.
+    """
+    data = cached_download(
+        EPQS,
+        directory / "epqs" / f"{station.id}.json",
+        x=station.longitude,
+        y=station.latitude,
+        units="Meters",
+        wkid=4326,
+        includeDate="false",
+    )
+    value = json.loads(data).get("value")
+    elevation = np.nan if value is None else float(value)
+    return np.nan if elevation < EPQS_MISSING else elevation
+
+
+def get_reporting(directory: pathlib.Path) -> set[str]:
+    """
+    Gets the sites whose data of `MEMBERSHIP_PRODUCT` include the latest month
+    of any site's.
+    """
+    months = {
+        site["siteCode"]: product["availableMonths"]
+        for site in read_sites(directory)
+        for product in site["dataProducts"]
+        if product["dataProductCode"] == MEMBERSHIP_PRODUCT
+    }
+    latest = max(max(m) for m in months.values() if m)
+    print(f"  latest month of {MEMBERSHIP_PRODUCT}: {latest}")
+    return {site for site, m in months.items() if latest in m}
+
+
+def test(table: pd.DataFrame, directory: pathlib.Path) -> list[dict]:
+    """Tests the siting and membership of the network's table."""
+    indexed = table.set_index("id")
+    ameriflux = read_ameriflux(directory)
+    matched = indexed.index.isin(ameriflux.index)
+    horizontal = horizontal_errors(indexed[matched], ameriflux)
+    print(f"  {matched.sum()} of {len(table)} towers in AmeriFlux")
+    dem = np.array([read_3dep(row, directory) for _, row in table.iterrows()])
+    vertical = (table.ground.to_numpy() - dem)[np.isfinite(dem)]
+    for row, error in zip(table.itertuples(), table.ground.to_numpy() - dem):
+        if not abs(error) <= 5:
+            print(f"  {row.id}: ground {row.ground} m, 3DEP {row.ground - error:.2f} m")
+    reporting = get_reporting(directory)
+    recall, precision = membership(set(table.id), reporting)
+    print(f"  missing from the table: {sorted(reporting - set(table.id))}")
+    print(f"  not reporting: {sorted(set(table.id) - reporting)}")
+    return [
+        p95_metric("horizontal_error_p95", horizontal),
+        p95_metric("ground_elevation_error_p95", vertical),
+        value_metric("membership_recall", recall),
+        value_metric("membership_precision", precision),
+        # the percent of the table's towers whose positions are compared, which
+        # no gate tests beyond its threshold
+        value_metric("reference_matched", 100 * matched.mean()),
+    ]
+
+
+def fit(run: SystemRun, directory: pathlib.Path) -> None:
+    """Builds the table of the network's towers."""
+    table = build_table(directory)
+    path = TABLES / run.entry.stations.file
+    table.to_csv(path, index=False, lineterminator="\n")
+    print(
+        f"wrote {len(table)} towers to {path}; set the table's as_of and the "
+        f"period of its provenance to {today()} in {run.entry.id}.yml"
+    )
+
+
+def main():
+    run = parse_system_run(
+        __doc__,
+        system_classes=[SystemClass.SURFACE_NETWORK],
+        default_days=default_days,
+    )
+    if run.entry.id != "neon_terrestrial":
+        raise SystemExit("this script validates neon_terrestrial")
+    if run.days != [today()]:
+        raise SystemExit("the towers reporting are those of today; give no days")
+    directory = run.directory / f"{today()}"
+    if run.fit:
+        fit(run, directory)
+        return
+    metrics = test(run.entry.stations.load(), directory)
+    for metric in metrics:
+        print(f"  {metric['name']}: {metric['value']}")
+    results = {}
+    for key in run.configurations:
+        if run.write:
+            run.warn_holdout(key)
+        results[key] = system_result(
+            run.entry,
+            key,
+            source=run.source,
+            reference=REFERENCE,
+            period=run.period,
+            platforms=[run.entry.id],
+            metrics=metrics,
+        )
+    if run.write:
+        write_system_record(run.entry, results)
+
+
+if __name__ == "__main__":
+    main()
