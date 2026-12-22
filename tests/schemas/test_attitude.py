@@ -633,6 +633,21 @@ class TestTargetAttitude(unittest.TestCase):
         self.assertEqual(copy.attitude, schedule)
         self.assertIsInstance(copy.attitude.segments[1].attitude, TargetAttitude)
 
+    def test_one_time(self):
+        """
+        Test that the body angles at one time are those among several times.
+        """
+        attitude = TargetAttitude(targets=[self.target], max_off_nadir_angle=40)
+        index = attitude.get_target_index(self.track)
+        angles = attitude.get_body_angles(self.track)
+        for i in (int(np.argmax(index == 0)), int(np.argmax(index == -1))):
+            track = self.orbit.to_gp_orbit().get_orbit_track_at_time(
+                to_time(self.times[i])
+            )
+            for one, several in zip(attitude.get_body_angles(track), angles):
+                self.assertEqual(np.shape(one), ())
+                self.assertAlmostEqual(float(one), float(several[i]), places=6)
+
 
 class TestGlintAttitude(unittest.TestCase):
     """

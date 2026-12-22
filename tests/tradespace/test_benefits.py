@@ -168,6 +168,18 @@ class TestApplication(unittest.TestCase):
         with self.assertRaises(ValueError):
             _application(fundamental=["N_v"])
 
+    def test_missing_performance(self):
+        """Requirements whose performance is missing (`None` or `NaN`) score 0."""
+        application = _application()
+        performance = {
+            "T": {"D": 1, "dx": 2, "T_L": 0},
+            "RH": {"D": 1, "dx": 2},
+        }
+        self.assertAlmostEqual(application.benefit(performance), 1.0)
+        for missing in (None, np.nan):
+            performance["RH"]["dx"] = missing
+            self.assertAlmostEqual(application.benefit(performance), 0.75)
+
 
 class TestPortfolios(unittest.TestCase):
     """

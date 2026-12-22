@@ -21,7 +21,13 @@ from tatc.analysis import (
     collect_region_observations,
     compute_region_access_periods,
 )
-from tatc.schemas import ConicalInstrument, Instrument, PointedInstrument, Satellite
+from tatc.schemas import (
+    ConicalInstrument,
+    Instrument,
+    PointedInstrument,
+    Satellite,
+    SunSynchronousOrbit,
+)
 from tatc.utils import hash_geometry, split_polygon
 
 from .common import IssConstellationTestCase
@@ -393,3 +399,110 @@ class TestCollectRegionObservations(IssConstellationTestCase):
             self.assertEqual(len(result), len(expected))
             difference = (result.epoch - expected.epoch).abs().max()
             self.assertLess(difference, timedelta(milliseconds=5))
+
+    def test_small_regions_seen_between_samples(self):
+        """
+        Test that a region much smaller than an instrument moves between the
+        samples of its footprint is observed when its center is, by a narrow
+        line of view (which passes in a small part of a second) at any time.
+        """
+        instrument = PointedInstrument(
+            name="Line",
+            field_of_regard=60,
+            cross_track_field_of_view=60,
+            along_track_field_of_view=0.02,
+            is_rectangular=True,
+        )
+        cone = ConicalInstrument(
+            name="Cone",
+            cone_angle=30,
+            along_track_field_of_view=0.05,
+            scan_half_width=60,
+        )
+        point = ShapelyPoint(-110, 33)
+        region = box(-110.001, 32.999, -109.999, 33.001)
+        end = self.start + timedelta(days=3)
+        for observer in (instrument, cone):
+            with self.subTest(observer.name):
+                satellite = Satellite(
+                    name="s", orbit=self.orbit, instruments=[observer]
+                )
+                expected = collect_observations(point, satellite, self.start, end)
+                self.assertGreater(len(expected), 0)
+                observed = collect_region_observations(
+                    region, satellite, self.start, end
+                )
+                self.assertEqual(len(observed), len(expected))
+                for epoch, start, stop in zip(
+                    expected.epoch, observed.start, observed.end
+                ):
+                    self.assertLess(stop - start, timedelta(seconds=1))
+                    self.assertLess(
+                        abs(epoch - (start + (stop - start) / 2)),
+                        timedelta(seconds=0.5),
+                    )
+
+    def test_region_from_geocentric_nadir(self):
+        """
+        Test that the periods in which an instrument that views about geocentric
+        nadir observes a region contain the sampled times at which its footprint
+        intersects the region, and start and end within a sample of them.
+        """
+        region = box(-114.8, 31.3, -109.0, 37.0)
+        instrument = Instrument(
+            name="Geocentric", field_of_regard=60, nadir_reference="geocentric"
+        )
+        observed = collect_region_observations(
+            region,
+            Satellite(name="s", orbit=self.orbit, instruments=[instrument]),
+            self.start,
+            self.end,
+        )
+        self.assertGreater(len(observed), 0)
+        times = pd.date_range(self.start, self.end, freq="5s", inclusive="left")
+        footprints = np.array(
+            instrument.compute_footprint(self.orbit.get_orbit_track(list(times))),
+            dtype=object,
+        )
+        seen = shapely.intersects(footprints, region)
+        inside = np.zeros(len(times), dtype=bool)
+        for start, end in zip(observed.start, observed.end):
+            during = (times >= start) & (times <= end)
+            inside |= during
+            self.assertGreater((during & seen).sum(), 0)
+            self.assertLess((times[during & seen][0] - start).total_seconds(), 5.5)
+            self.assertLess((end - times[during & seen][-1]).total_seconds(), 5.5)
+        self.assertFalse(np.any(seen & ~inside))
+
+    def test_region_in_darkness(self):
+        """
+        Test that an instrument that requires a sunlit target does not observe a
+        region in polar night, nor any that requires longer access than it has.
+        """
+        region = box(100, -50, 110, -45)
+        winter = datetime(2022, 6, 21, tzinfo=timezone.utc)
+        dark = box(20, 78, 40, 80)
+        orbit = SunSynchronousOrbit(
+            altitude=700e3, equator_crossing_time="10:30", epoch=winter
+        )
+        end = winter + timedelta(hours=12)
+        for target, options, count in (
+            (region, {}, 1),
+            (region, {"req_target_sunlit": True}, 1),
+            (dark, {"req_target_sunlit": True}, 1),
+            (dark, {"req_target_sunlit": False}, 0),
+            (region, {"min_access_time": timedelta(hours=1)}, 0),
+        ):
+            with self.subTest(target=target.wkt, **options):
+                instrument = Instrument(name="i", field_of_regard=90, **options)
+                observed = collect_region_observations(
+                    target,
+                    Satellite(name="s", orbit=orbit, instruments=[instrument]),
+                    winter,
+                    end,
+                )
+                if count:
+                    self.assertGreater(len(observed), 0)
+                else:
+                    self.assertEqual(len(observed), 0)
+                    self.assertIn("epoch", observed.columns)

@@ -785,6 +785,31 @@ class TestStale(unittest.TestCase):
                 )
             )
 
+    def test_differences(self):
+        """Differences name what was added and removed from values and modules."""
+        before = {"values": {"f": {"a": 1, "b": 2}}, "modules": {"m": "1", "n": "1"}}
+        after = {"values": {"f": {"b": 2, "c": 3}}, "modules": {"n": "2", "o": "1"}}
+        self.assertEqual(
+            compare_definitions(before, after),
+            [
+                "f.a (removed)",
+                "f.c (added)",
+                "module m (removed)",
+                "module n",
+                "module o (added)",
+            ],
+        )
+        self.assertEqual(compare_definitions(before, before), [])
+
+
+class _Slots:
+    """An object with slots, rather than a dictionary of attributes."""
+
+    __slots__ = ("value", "other")
+
+    def __init__(self, value):
+        self.value = value
+
 
 class TestContents(unittest.TestCase):
     """
@@ -830,6 +855,23 @@ class TestContents(unittest.TestCase):
         other = near.set_crs("EPSG:3857", allow_override=True)
         self._assert_distinct(near, far, other)
         self._assert_distinct(*(pd.DataFrame(frame) for frame in (near, far, other)))
+
+    def test_unhashable_columns(self):
+        """Columns of unhashable objects are told apart by their items."""
+        self._assert_distinct(
+            pd.DataFrame({"a": [[1], [2]]}), pd.DataFrame({"a": [[1], [3]]})
+        )
+
+    def test_references_to_itself(self):
+        """An object that refers to itself has a fingerprint, by its contents."""
+
+        def make(value):
+            item = _Slots(value)
+            item.other = item
+            return item
+
+        self.assertEqual(get_fingerprint(make(1)), get_fingerprint(make(1)))
+        self._assert_distinct(make(1), make(2))
 
 
 class TestImportsWithinFunctions(unittest.TestCase):

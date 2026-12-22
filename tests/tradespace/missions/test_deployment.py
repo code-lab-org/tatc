@@ -599,6 +599,43 @@ class TestPlan(unittest.TestCase):
             with self.assertRaises(ValueError):
                 DeploymentSchedule(**invalid)
 
+    def test_reconfiguration_of_failed_satellites(self):
+        """A satellite that failed before its plane is reconfigured leaves its new
+        position to be restored by the policy, or empty, and spares in orbit of
+        the plane are retired with it."""
+        failures = FailureModel(life=ExponentialLifetime(0.5))
+        for policy in (
+            RestorationPolicy(restore=False),
+            RestorationPolicy(orbit_spares=1),
+        ):
+            deployment = DeploymentSchedule(years=6).plan(
+                _walker(2, 3),
+                policy=policy,
+                stages=[Stage([1], 3.0, reconfigure=0, transfer_years=0.25)],
+            )
+            emptied = restored = 0
+            for seed in range(30):
+                history = deployment.simulate(failures, seed)
+                moved = {m.position for m in history.moves}
+                for position in range(3):
+                    periods = history.operating.get((1, position), [])
+                    # nothing operates in plane 0 once retired, or in plane 1 before
+                    old = history.operating[0, position]
+                    self.assertLessEqual(old[-1][1], 3.0)
+                    self.assertTrue(all(3.0 <= a < b <= 6 for a, b in periods))
+                    self.assertEqual(position in moved, old[-1][1] == 3.0)
+                    if position in moved:
+                        continue
+                    emptied += 1
+                    if policy.restore:
+                        # restored after a delay, unless too late
+                        self.assertTrue(all(a > 3.0 for a, _ in periods))
+                        restored += len(periods) > 0
+                    else:
+                        self.assertEqual(periods, [])
+            self.assertGreater(emptied, 0)
+            self.assertEqual(restored > 0, policy.restore)
+
 
 class TestPhases(unittest.TestCase):
     """

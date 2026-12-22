@@ -124,6 +124,23 @@ class TestProcesses(unittest.TestCase):
         with self.assertRaises(ValueError):
             PoissonProcess(-1.0)
 
+    def test_expected_values(self):
+        """The expected values of processes are the means of their paths."""
+        times = get_times(4, 1.0)
+        for process in (
+            GeometricBrownianMotion(2.0, 0.05, 0.1),
+            OrnsteinUhlenbeck(1.0, mean=3.0, reversion=0.5, volatility=0.2),
+            OrnsteinUhlenbeck(1.0, mean=3.0, reversion=0.0, volatility=0.2),
+            PoissonProcess(2.0, initial=1.0),
+        ):
+            with self.subTest(process=process):
+                values = Paths(process, times, 20_000, 5).values
+                for j, expected in enumerate(process.expected(times)):
+                    if j == 0:
+                        np.testing.assert_allclose(values[:, 0], expected)
+                    else:
+                        _within(self, values[:, j], expected)
+
 
 class TestPaths(unittest.TestCase):
     """
@@ -247,6 +264,12 @@ class TestThresholds(unittest.TestCase):
         plain = SCHEDULE.plan(_layout(), stages=_stages(single))
         self.assertEqual(plain.scenario_count(), 1)
         self.assertEqual(plain.planned().decided, plain.planned_scenarios()[0].decided)
+
+    def test_no_decisions(self):
+        """A condition holds at none of no times."""
+        np.testing.assert_array_equal(
+            Threshold(DEMAND, ">", 0.0).decide([]), np.full(DEMAND.count, -1)
+        )
 
 
 if __name__ == "__main__":

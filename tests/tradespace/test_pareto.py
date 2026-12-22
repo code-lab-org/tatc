@@ -373,6 +373,13 @@ class TestHypervolumeProgress(unittest.TestCase):
         with self.assertRaises(ValueError):
             hypervolume_progress(results, objectives, (10, 0), step=0)
 
+    def test_one_objective(self):
+        """The hypervolume of one objective is the best value's improvement on the
+        reference."""
+        frame = pd.DataFrame({"x": [4.0, 2.0, 7.0]})
+        self.assertAlmostEqual(hypervolume(frame, {"x": "min"}, (10,)), 8.0)
+        self.assertAlmostEqual(hypervolume(frame, {"x": "max"}, (1,)), 6.0)
+
 
 class TestMissingObjectives(unittest.TestCase):
     """

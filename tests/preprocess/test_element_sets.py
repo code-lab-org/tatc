@@ -158,6 +158,16 @@ class TestSatellitesFromElementSets(unittest.TestCase):
         self.assertEqual(satellites[0].instruments[0].name, "camera")
         self.assertTrue(satellites[0].orbit.remove_drag)
 
+    def test_one_message(self):
+        """An element set may be one message, rather than a list of messages."""
+        (elements,) = satellites_from_element_sets(TEXT, catalog_numbers=43800)[
+            0
+        ].orbit.elements
+        message = elements.to_omm_dict()
+        for given in (message, [message]):
+            (satellite,) = satellites_from_element_sets(json.dumps(given, default=str))
+            self.assertEqual(satellite.orbit.elements[0].norad_cat_id, 43800)
+
 
 if __name__ == "__main__":
     unittest.main()

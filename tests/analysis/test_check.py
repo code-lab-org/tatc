@@ -331,6 +331,17 @@ class TestValidation(IssConstellationTestCase):
                         os.path.normcase(warning.filename), os.path.normcase(__file__)
                     )
 
+    def test_warn_low_perigees_of_many(self):
+        """
+        Test that a warning of many satellites names the first three.
+        """
+        low = SunSynchronousOrbit(
+            altitude=700, equator_crossing_time=time(10, 30), epoch=self.start
+        )
+        satellites = [Satellite(name=f"S{i}", orbit=low) for i in range(5)]
+        with self.assertWarnsRegex(UserWarning, r"\('S0', 'S1', 'S2', and 2 more\)"):
+            check_satellites(satellites)
+
 
 class TestObservationTimes(IssConstellationTestCase):
     """

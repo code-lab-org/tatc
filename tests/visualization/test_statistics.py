@@ -6,7 +6,7 @@ Unit tests for plots of the distributions of TAT-C results.
 
 import unittest
 import warnings
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
 import numpy as np
@@ -229,6 +229,31 @@ class TestDistributions(unittest.TestCase):
         np.testing.assert_allclose(heights, [0, 0, 0, 1])
         with self.assertRaisesRegex(ValueError, "bins"):
             plot_local_times(observations, bins=0)
+
+    def test_empty_sets(self):
+        """
+        Test that sets without known values are not drawn, and do not change the
+        colors of the others.
+        """
+        both = plot_cdf({"A": [2, 1], "B": [3, 4]})
+        ax = plot_cdf({"A": [np.nan, np.nan], "B": [3, 4]})
+        self.assertEqual(len(ax.lines), 1)
+        self.assertEqual(ax.lines[0].get_color(), both.lines[1].get_color())
+        observations = gpd.GeoDataFrame(
+            {"time": [datetime(2022, 1, 1, 12, tzinfo=timezone.utc)]},
+            geometry=[shapely.Point(0, 0)],
+        )
+        ax = plot_local_times({"A": observations.iloc[:0], "B": observations}, bins=4)
+        self.assertEqual(len(ax.patches), 4)
+
+    def test_other_units(self):
+        """
+        Test that durations are shown in any unit.
+        """
+        revisits = pd.Series(pd.to_timedelta([1, 2], unit="h"), name="revisit")
+        ax = plot_cdf(revisits, unit=timedelta(minutes=90))
+        np.testing.assert_allclose(ax.lines[0].get_xdata(), [2 / 3, 2 / 3, 4 / 3])
+        self.assertEqual(ax.get_xlabel(), "Revisit (5400 s)")
 
 
 @unittest.skipIf(plt is None, "requires matplotlib and cartopy")

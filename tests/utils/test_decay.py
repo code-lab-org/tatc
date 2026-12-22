@@ -6,6 +6,7 @@ Unit tests for the tatc.utils.decay module.
 
 import math
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -439,3 +440,17 @@ class TestDecay(unittest.TestCase):
             compute_drag_acceleration(altitude, 97, 100, duration=-1)
         with self.assertRaises(ValueError):
             compute_drag_acceleration(90e3, 97, 100)
+
+    def test_scale_height_without_atmosphere(self):
+        """
+        Test that a density that does not fall with altitude (none at all, for
+        one) has an infinite scale height.
+        """
+        # pylint: disable=import-outside-toplevel,protected-access
+        from tatc.utils import decay
+
+        for densities in ([0.0, 0.0], [1e-15, 1e-15]):
+            with mock.patch.object(
+                decay, "interpolate_density", return_value=densities
+            ):
+                self.assertEqual(decay._get_scale_height(1000e3, 0.5), math.inf)

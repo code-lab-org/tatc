@@ -185,6 +185,32 @@ class TestCreateMap(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "map axes"):
             create_map(ax=plain)
 
+    def test_features(self):
+        """
+        Test that a map has only the features asked for (without drawing them,
+        which downloads their data).
+        """
+        names = {"land": "land", "borders": "admin_0_boundary_lines_land"}
+        for option, name in names.items():
+            ax = create_map(coastlines=False, **{option: True})
+            with unittest.mock.patch.object(type(ax), "add_feature") as add_feature:
+                create_map(ax=ax, coastlines=False)
+                add_feature.assert_not_called()
+                create_map(ax=ax, coastlines=False, **{option: True})
+            (feature,), _ = add_feature.call_args
+            self.assertEqual(feature.name, name)
+
+    def test_gridlines(self):
+        """
+        Test that a map has labeled gridlines if asked for.
+        """
+        ax = _map()
+        with unittest.mock.patch.object(type(ax), "gridlines") as gridlines:
+            create_map(ax=ax, coastlines=False)
+            gridlines.assert_not_called()
+            create_map(ax=ax, coastlines=False, gridlines=True)
+        self.assertEqual(gridlines.call_args.kwargs["draw_labels"], ["bottom", "left"])
+
 
 @unittest.skipIf(plt is None, "requires matplotlib and cartopy")
 class TestProjection(unittest.TestCase):
@@ -358,6 +384,21 @@ class TestPlotTrack(unittest.TestCase):
     def test_errors(self):
         with self.assertRaisesRegex(ValueError, "no time"):
             plot_track(gpd.GeoDataFrame(geometry=[shapely.Point(0, 0)]), ax=_map())
+
+    def test_missing_positions(self):
+        """
+        Test that a platform without positions has no line, nor does one with
+        one position.
+        """
+        track = gpd.GeoDataFrame(
+            {
+                "time": [START + timedelta(minutes=k) for k in range(2)] * 2,
+                "satellite": ["A", "A", "B", "B"],
+            },
+            geometry=[shapely.Point(0, 0), shapely.Point(1, 1), None, shapely.Point()],
+        )
+        ax = plot_track(track, ax=_map())
+        self.assertEqual(len(ax.lines), 1)
 
 
 @unittest.skipIf(plt is None, "requires matplotlib and cartopy")

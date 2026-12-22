@@ -23,19 +23,18 @@ def _minutes(frame):
     return ((frame["end"] - frame["start"]).dt.total_seconds() / 60).sum()
 
 
-def _feasible(frame, antennas, turnaround=0):
-    """Whether contacts are one at a time for each satellite, and at most
-    the antennas of each station at a time."""
-    starts = frame["start"].dt.as_unit("ns").astype("int64").to_numpy()
-    ends = frame["end"].dt.as_unit("ns").astype("int64").to_numpy()
-    ends = ends + turnaround * 60e9
-    limits = [("satellite", 1)] + ([("ground_station", antennas)] if antennas else [])
-    for column, capacity in limits:
-        for name in frame[column].unique():
-            mine = (frame[column] == name).to_numpy()
-            for time in starts[mine]:
-                if ((starts[mine] <= time) & (ends[mine] > time)).sum() > capacity:
-                    return False
+def _feasible(contacts, antennas, turnaround=0):
+    """Whether contacts (as rows of a frame) are one at a time for each
+    satellite, and at most the antennas of each station at a time."""
+    turnaround = pd.Timedelta(minutes=turnaround)
+    for row in contacts:
+        # the contacts under way at the start of each (with itself)
+        during = [c for c in contacts if c.start <= row.start < c.end + turnaround]
+        if sum(c.satellite == row.satellite for c in during) > 1:
+            return False
+        stations = sum(c.ground_station == row.ground_station for c in during)
+        if antennas and stations > antennas:
+            return False
     return True
 
 
@@ -125,12 +124,14 @@ class TestScheduleContacts(unittest.TestCase):
                 value="data",
                 turnaround=timedelta(minutes=turnaround),
             )
-            self.assertTrue(_feasible(scheduled, antennas, turnaround))
+            self.assertTrue(
+                _feasible(list(scheduled.itertuples()), antennas, turnaround)
+            )
             best = max(
-                contacts.iloc[list(chosen)]["data"].sum()
+                sum(contact.data for contact in chosen)
                 for size in range(count + 1)
-                for chosen in itertools.combinations(range(count), size)
-                if _feasible(contacts.iloc[list(chosen)], antennas, turnaround)
+                for chosen in itertools.combinations(contacts.itertuples(), size)
+                if _feasible(chosen, antennas, turnaround)
             )
             self.assertAlmostEqual(scheduled["data"].sum(), best)
 

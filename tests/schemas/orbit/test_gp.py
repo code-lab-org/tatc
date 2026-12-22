@@ -12,8 +12,10 @@ import pickle
 import unittest
 import warnings
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import numpy as np
+import pandas as pd
 from pydantic import ValidationError
 from shapely.geometry import Point as ShapelyPoint
 from skyfield.api import wgs84
@@ -215,22 +217,6 @@ class TestGPOrbit(unittest.TestCase):
             )
         orbit.elements[1].epoch = start + timedelta(days=90)
         self.assertEqual(orbit.get_closest_element_index(time), 1)
-
-    def test_get_derived_orbit(self):
-        """
-        Test that a derived orbit can be created from the GeneralPerturbationsOrbit object.
-        """
-        derived_orbit = self.test_orbit.get_derived_orbit(20, 10)
-        self.assertAlmostEqual(
-            derived_orbit.get_mean_anomaly(),
-            self.test_orbit.get_mean_anomaly() + 20,
-            delta=0.001,
-        )
-        self.assertAlmostEqual(
-            derived_orbit.get_right_ascension_ascending_node(),
-            self.test_orbit.get_right_ascension_ascending_node() + 10,
-            delta=0.001,
-        )
 
     def test_get_derived_orbit_shifts_every_element(self):
         """
@@ -2034,6 +2020,79 @@ class TestCompletePasses(unittest.TestCase):
         jd, events = self.complete([10.5, 11], [1, 2], t_1=15.0)
         self.assertEqual(len(jd), 0)
         self.assertEqual(len(events), 0)
+
+    def test_crossings_outside_culminations(self):
+        """
+        Test that `find_events` finds the set of a pass that culminates before
+        the start of its period, and the rise of one that culminates after its
+        end, whether or not Skyfield's search (which some versions extend beyond
+        the period) reports them.
+        """
+        orbit = _orbit_with_epochs([datetime(2021, 6, 5, tzinfo=timezone.utc)])
+        epoch = orbit.elements[0].epoch
+        subpoint = wgs84.subpoint_of(
+            orbit.get_orbit_track_at_time(constants.timescale.from_datetime(epoch))
+        )
+        topos = wgs84.latlon(subpoint.latitude.degrees, subpoint.longitude.degrees)
+        satellite = orbit.elements[0].to_skyfield()
+
+        def find(start, stop):
+            times, codes = run(
+                find_events(
+                    satellite,
+                    topos,
+                    constants.timescale.from_datetime(epoch + timedelta(minutes=start)),
+                    constants.timescale.from_datetime(epoch + timedelta(minutes=stop)),
+                    10,
+                )
+            )
+            return np.atleast_1d(times.tt), codes.tolist()
+
+        (rise, _, set_), codes = find(-20, 20)
+        self.assertEqual(codes, [0, 1, 2])
+        nothing = constants.timescale.tt_jd(np.array([])), np.array([], dtype=int)
+        with mock.patch.object(type(satellite), "find_events", return_value=nothing):
+            for period, time, code in (((0.5, 20), set_, 2), ((-20, -0.5), rise, 0)):
+                times, codes = find(*period)
+                self.assertEqual(codes, [code])
+                self.assertAlmostEqual(times[0], time, delta=0.01 / 86400)
+            # above the minimum throughout, or below it
+            self.assertEqual(find(-0.5, 0.5)[1], [])
+            self.assertEqual(find(20, 30)[1], [])
+
+
+class TestAscendingNodes(unittest.TestCase):
+    """
+    Unit tests for GeneralPerturbationsOrbit.get_ascending_nodes.
+    """
+
+    def test_ascending_nodes(self):
+        """
+        Test that ascending nodes are where the satellite crosses the equator
+        northward, once each orbit.
+        """
+        start = datetime(2021, 6, 5, tzinfo=timezone.utc)
+        orbit = _orbit_with_epochs([start])
+        nodes = orbit.get_ascending_nodes(start, start + timedelta(days=1))
+        self.assertIn(len(nodes), (15, 16))
+        for shift, sign in ((-1, -1), (1, 1)):
+            subpoint = wgs84.subpoint_of(
+                orbit.get_orbit_track_at_time(
+                    constants.timescale.from_datetimes(
+                        list(nodes["time"] + pd.Timedelta(seconds=shift))
+                    )
+                )
+            )
+            # about 0.05 degrees of latitude a second
+            np.testing.assert_allclose(
+                subpoint.latitude.degrees, sign * 0.05, atol=0.01
+            )
+        first = nodes["time"].iloc[0]
+        none = orbit.get_ascending_nodes(
+            first + pd.Timedelta(minutes=5), first + pd.Timedelta(minutes=60)
+        )
+        self.assertEqual(len(none), 0)
+        self.assertEqual(list(none.columns), list(nodes.columns))
 
 
 def _orbit_with_epochs(epochs, **options):

@@ -7,6 +7,7 @@ Unit tests for the TwoLineElements schema.
 import unittest
 from datetime import datetime, timezone
 
+from tatc.constants import EARTH_MEAN_RADIUS
 from tatc.schemas import (
     GeneralPerturbationsOrbit,
     TwoLineElements,
@@ -81,3 +82,26 @@ class TestTwoLineElements(unittest.TestCase):
             name="w", orbit=lead, number_satellites=4, number_planes=1
         ).generate_members()
         self.assertEqual(len(members), 4)
+
+    def test_state_is_of_the_lines(self):
+        """
+        Test the catalog number, drag terms, and altitude against the lines.
+        """
+        day = 86400
+        self.assertEqual(self.orbit.get_catalog_number(), int(LINES[0][2:7]))
+        self.assertAlmostEqual(self.orbit.get_bstar(), 0.70541e-4)
+        # as written (revolutions/day^2), which is half the derivative
+        self.assertAlmostEqual(
+            self.orbit.get_mean_motion_dot() * day**2 / 360, 0.00003432
+        )
+        self.assertEqual(self.orbit.get_mean_motion_ddot(), 0)
+        self.assertAlmostEqual(
+            self.orbit.get_mean_motion() * day / 360, 15.48957534, places=7
+        )
+        self.assertAlmostEqual(
+            self.orbit.get_orbit_period().total_seconds(), day / 15.48957534, places=3
+        )
+        self.assertAlmostEqual(
+            self.orbit.get_altitude(),
+            self.orbit.get_semimajor_axis() - EARTH_MEAN_RADIUS,
+        )
