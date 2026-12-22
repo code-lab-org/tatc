@@ -1051,3 +1051,13 @@ class TestTaskingMetrics(unittest.TestCase):
             compute_tasking_metrics(with_limb, requests, START, END)["balance"], 1
         )
         self.assertEqual(metrics["profit"], len(plan.observations))
+
+    def test_requests_type(self):
+        """
+        Test that requests that are not a GeoDataFrame raise a `TypeError`.
+        """
+        satellite = Satellite(
+            name="A", orbit=CircularOrbit(altitude=500e3, inclination=50, epoch=START)
+        )
+        with self.assertRaisesRegex(TypeError, "GeoDataFrame"):
+            collect_imaging_opportunities(satellite, [Point(0, 0)], START, END)

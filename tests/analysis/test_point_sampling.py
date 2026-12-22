@@ -23,14 +23,19 @@ from tatc.analysis import (
     grid_observations,
     reduce_observations,
 )
-from tatc.analysis.point_sampling import _get_screening_angle
+from tatc.analysis.point_sampling import (
+    _compute_access_periods,
+    _get_screening_angle,
+)
 from tatc._core.frames import compute_nadir_axes
-from tatc.analysis.sampling import _refine_access_periods
+from tatc.analysis.sampling import _find_crossings, _refine_access_periods
 from tatc._core.computation import run
 from tatc.constants import timescale
 from tatc.schemas import (
+    CircularOrbit,
     ConicalInstrument,
     GeneralPerturbationsOrbit,
+    GeosynchronousOrbit,
     Instrument,
     MolniyaOrbit,
     Point,
@@ -1662,3 +1667,117 @@ class TestBatchObservations(unittest.TestCase):
         )
         self.assertAlmostEqual(_get_screening_angle(sat_radius, radius, 45), expected)
         self.assertAlmostEqual(_get_screening_angle(sat_radius, radius, 0), 0)
+
+
+class TestFindCrossings(unittest.TestCase):
+    """
+    Unit tests for `_find_crossings`.
+    """
+
+    def test_exact_zeros(self):
+        """
+        Test that zeros at which the residual is exactly zero are found in
+        few evaluations, among others and an interval without a zero.
+        """
+        zeros = np.array([5.0, 2.5, 7.123, 20.0])
+        evaluations = []
+
+        def residual(seconds, index):
+            evaluations.append(len(seconds))
+            return seconds - zeros[index]
+            yield  # pylint: disable=unreachable
+
+        crossing, bracketed = run(
+            _find_crossings(residual, np.zeros(4), np.full(4, 10.0))
+        )
+        np.testing.assert_allclose(crossing[:3], zeros[:3], atol=1e-3)
+        self.assertListEqual(list(bracketed), [True, True, True, False])
+        self.assertLess(len(evaluations), 10)
+
+
+class TestTargetsAndAccess(IssConstellationTestCase):
+    """
+    Unit tests for the points observed and the periods of access to them.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.start = datetime(2022, 6, 1, tzinfo=timezone.utc)
+        self.end = self.start + timedelta(days=2)
+
+    def test_no_points(self):
+        """
+        Test that no points have no observations, with the usual columns.
+        """
+        point = Point(id=0, latitude=0, longitude=0)
+        columns = collect_observations(
+            point, self.satellite, self.start, self.end
+        ).columns
+        for points in ([], gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")):
+            result = collect_observations(points, self.satellite, self.start, self.end)
+            self.assertEqual(len(result), 0)
+            self.assertSetEqual(set(result.columns), set(columns))
+
+    def test_projected_points(self):
+        """
+        Test that points of another coordinate reference system are observed
+        where they are.
+        """
+        points = gpd.GeoSeries(
+            [ShapelyPoint(10, 20), ShapelyPoint(-60, -30)], crs="EPSG:4326"
+        )
+        expected = collect_observations(points, self.satellite, self.start, self.end)
+        result = collect_observations(
+            points.to_crs("EPSG:3857"), self.satellite, self.start, self.end
+        )
+        self.assertGreater(len(expected), 0)
+        self.assertEqual(len(result), len(expected))
+        difference = (result.epoch - expected.epoch).abs().max()
+        self.assertLess(difference, timedelta(milliseconds=5))
+
+    def test_access_of_many_points(self):
+        """
+        Test that the periods of access of points computed together are those
+        between the rise and set events of each, for low, eccentric, and
+        geosynchronous orbits.
+        """
+        orbits = [
+            CircularOrbit(altitude=500e3, inclination=97, epoch=self.start),
+            MolniyaOrbit(epoch=self.start, perigee_altitude=1000e3),
+            GeosynchronousOrbit(epoch=self.start, longitude=20, inclination=20),
+        ]
+        points = [
+            Point(id=0, latitude=0, longitude=0),
+            Point(id=1, latitude=78, longitude=15),
+            Point(id=2, latitude=-90, longitude=0),
+        ]
+        for orbit in orbits:
+            satellite = Satellite(name="A", orbit=orbit)
+            gp = orbit.to_gp_orbit()
+            for minimum in (0, 10, 60):
+                index, starts, ends = run(
+                    _compute_access_periods(
+                        points,
+                        satellite,
+                        self.start,
+                        self.end,
+                        [minimum] * len(points),
+                    )
+                )
+                for i, point in enumerate(points):
+                    times, events = gp.get_observation_events(
+                        point, self.start, self.end, minimum
+                    )
+                    times = pd.DatetimeIndex(times.utc_datetime())
+                    for found, code, edge in (
+                        (starts[index == i], 0, self.start),
+                        (ends[index == i], 2, self.end),
+                    ):
+                        # (without those truncated to the period)
+                        found = found[found != pd.Timestamp(edge)]
+                        expected = times[events == code]
+                        self.assertEqual(len(found), len(expected))
+                        if len(found):
+                            self.assertLess(
+                                np.abs((found - expected).total_seconds()).max(), 0.05
+                            )

@@ -930,6 +930,8 @@ class SSOPlanesLayout(_PlanesLayout):
         )
 
     def _describe_plane(self, plane: Any) -> str:
+        if np.isnan(plane.crossing):  # (of an uncertain time, not realized)
+            return "an uncertain time"
         return hours_to_time(plane.crossing).strftime("%H:%M")
 
     def describe(self) -> str:
@@ -1109,7 +1111,7 @@ def layout_of(layout: Any) -> Layout:
     if isinstance(layout, (list, tuple, RepeatValues)):
         return Layouts(list(layout))
     if isinstance(layout, ChoiceValues):
-        layout = layout.value
+        return layout_of(layout.value)
     pattern = getattr(layout, "pattern", None)
     if not isinstance(pattern, str) or pattern not in _PATTERNS:
         raise ValueError(

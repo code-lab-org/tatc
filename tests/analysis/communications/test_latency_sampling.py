@@ -1286,3 +1286,43 @@ class TestCollectCrosslinks(unittest.TestCase):
             collect_crosslinks(
                 [self.satellites[0], self.satellites[0]], self.start, self.end
             )
+
+
+class TestMissingEnds(IssConstellationTestCase):
+    """
+    Unit tests for the latencies of observations without an end.
+    """
+
+    def test_missing_end(self):
+        """
+        Test that an observation without an end has no downlink, and that the
+        others have theirs.
+        """
+        start = pd.Timestamp("2022-06-01", tz="UTC")
+        hour = pd.Timedelta(hours=1)
+        downlinks = gpd.GeoDataFrame(
+            {
+                "ground_station": ["g"],
+                "satellite": ["A"],
+                "start": [start + 2 * hour],
+                "epoch": [start + 2.1 * hour],
+                "end": [start + 2.2 * hour],
+            },
+            geometry=[ShapelyPoint(0, 0)],
+            crs="EPSG:4326",
+        )
+        observations = gpd.GeoDataFrame(
+            {
+                "target_hash": ["a", "b", "c"],
+                "satellite": ["A", "A", "A"],
+                "instrument": ["i", "i", "i"],
+                "epoch": [start, pd.NaT, start + hour],
+                "end": [start, pd.NaT, start + hour],
+            },
+            geometry=[ShapelyPoint(0, 0)] * 3,
+            crs="EPSG:4326",
+        )
+        latencies = compute_latencies(observations, downlinks).set_index("target_hash")
+        self.assertTrue(pd.isna(latencies.latency["b"]))
+        self.assertGreater(latencies.latency["a"], latencies.latency["c"])
+        self.assertGreater(latencies.latency["c"], pd.Timedelta(0))

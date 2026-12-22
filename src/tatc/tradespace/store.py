@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterable
 from contextlib import closing
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 import numpy as np
@@ -30,6 +31,10 @@ _RESULTS_TABLE = (
     + "PRIMARY KEY (namespace, context, design, replicate, variant))"
 )
 """The table of the records of evaluations."""
+
+_FLUSH_SECONDS = 1.0
+"""The seconds for which evaluations wait to be added to a store together (see
+`_Buffer`)."""
 
 _JSON = (bool, int, str)
 """Types whose values are kept as they are in JSON (exactly these types)."""
@@ -48,7 +53,9 @@ def _encode(value: Any) -> Any:
     if kind is float:
         return value if math.isfinite(value) else {"$float": repr(value)}
     if isinstance(value, np.generic):
-        item = value.item()
+        # (numpy gives the integers of its times of nanoseconds, not times)
+        times = isinstance(value, (np.datetime64, np.timedelta64))
+        item = value if times else value.item()
         if type(item) in (*_JSON, float):
             return _encode(item)
     elif kind is list:
@@ -189,20 +196,30 @@ class ResultStore:
         Returns:
             dict: the records of each stored evaluation (others are omitted)
         """
-        keys = list(keys)
-        found = {}
+        wanted = set(keys)
+        found: dict[tuple[str, int], list[dict]] = {}
+        if not wanted:
+            return found
+        # each design once, whatever its number of replicates
+        designs = sorted({design for design, _ in wanted})
+        replicates = [replicate for _, replicate in wanted]
         with closing(self._connect()) as connection:
-            for start in range(0, len(keys), 500):
-                part = keys[start : start + 500]
-                designs = sorted({design for design, _ in part})
-                marks = ",".join("?" * len(designs))
+            for start in range(0, len(designs), 500):
+                part = designs[start : start + 500]
+                marks = ",".join("?" * len(part))
                 rows = connection.execute(
                     "SELECT design, replicate, records FROM results WHERE "
                     + "namespace = ? AND context = ? AND variant = ? "
-                    + f"AND design IN ({marks})",
-                    [self.namespace, context, variant, *designs],
-                ).fetchall()
-                wanted = set(part)
+                    + f"AND design IN ({marks}) AND replicate BETWEEN ? AND ?",
+                    [
+                        self.namespace,
+                        context,
+                        variant,
+                        *part,
+                        int(min(replicates)),
+                        int(max(replicates)),
+                    ],
+                )
                 for design, replicate, text in rows:
                     if (design, replicate) in wanted:
                         found[design, replicate] = _decode(json.loads(text))
@@ -357,3 +374,43 @@ class ResultStore:
             f"ResultStore({str(self.path)!r}, namespace={self.namespace!r}: "
             + f"{len(self)} evaluations)"
         )
+
+
+class _Buffer:
+    """
+    The records of evaluations on their way to a store (or none), in a
+    context: added together, at most every `_FLUSH_SECONDS` (each costs a
+    transaction, which takes longer than a quick evaluation), and as the
+    buffer (a context manager) exits, also by an error or an interruption.
+
+    Args:
+        store (ResultStore | None): The store.
+        context (str): The context of the evaluations.
+    """
+
+    def __init__(self, store: ResultStore | None, context: str):
+        self.store, self.context = store, context
+        self.waiting: dict[str, list[tuple[str, int, list[dict]]]] = {}
+        self.flushed = monotonic()
+
+    def __enter__(self) -> _Buffer:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.flush()
+
+    def put(self, design: str, replicate: int, records: list[dict], variant: str):
+        """Adds the records of an evaluation (as a variant of its replicate)."""
+        if self.store is None:
+            return
+        self.waiting.setdefault(variant, []).append((design, replicate, records))
+        if monotonic() - self.flushed >= _FLUSH_SECONDS:
+            self.flush()
+
+    def flush(self) -> None:
+        """Adds the evaluations that wait to the store."""
+        waiting, self.waiting = self.waiting, {}
+        for variant, items in waiting.items():
+            # pylint: disable-next=protected-access
+            self.store._put(items, self.context, variant)
+        self.flushed = monotonic()

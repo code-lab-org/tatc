@@ -291,6 +291,35 @@ class TestOciSchedule(unittest.TestCase):
         )
         self.assertNotEqual(changed.digest, configuration.digest)
 
+    def test_needs_time_zone(self):
+        """
+        Test that the period of a schedule must be timezone-aware and in order,
+        rather than taken as local time.
+        """
+        orbit = GeneralPerturbationsOrbit.from_tle(PACE_TLE)
+        start = datetime(2026, 8, 15, tzinfo=timezone.utc)
+        for period in (
+            (start.replace(tzinfo=None), start),
+            (start, start.replace(tzinfo=None)),
+        ):
+            with self.assertRaisesRegex(ValueError, "timezone-aware"):
+                self.entry.build(
+                    orbit=orbit, time_step=10, start=period[0], end=period[1]
+                )
+        with self.assertRaisesRegex(ValueError, "precedes"):
+            self.entry.build(
+                orbit=orbit, time_step=10, start=start, end=start - timedelta(hours=1)
+            )
+
+    def test_schedule_of_nadir_attitude(self):
+        """
+        Test that an attitude that points elsewhere has no tilt schedule.
+        """
+        data = self.entry.configurations["swath"].model_dump(mode="json")
+        data["attitude"] = {"type": "glint"}
+        with self.assertRaisesRegex(ValidationError, "no tilt schedule"):
+            type(self.entry.configurations["swath"])(**data)
+
     def test_schedule_sets_pitch(self):
         """
         Test that a configuration with a schedule cannot also set a pitch.

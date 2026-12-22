@@ -26,6 +26,7 @@ from ._frames import (
     get_platform_kinds,
 )
 from .._core.time import check_time_window
+from ._inputs import to_geographic
 from ._platforms import PLATFORM_COLUMNS
 from ..utils._polygons import find_cells
 
@@ -110,20 +111,24 @@ def _get_targets(
         result = observations.loc[first, ["target_hash", "geometry"]]
         result = gpd.GeoDataFrame(result.reset_index(drop=True), geometry="geometry")
         return result if result.crs is not None else result.set_crs("EPSG:4326")
-    geometry = targets if isinstance(targets, gpd.GeoSeries) else targets.geometry
+    geometry = to_geographic(
+        targets if isinstance(targets, gpd.GeoSeries) else targets.geometry
+    )
+    # (without a column named as the geometry of the result, if another
+    # column is the targets' geometry)
     attributes = (
         {}
         if isinstance(targets, gpd.GeoSeries)
         else {
             column: targets[column].to_numpy()
             for column in targets.columns
-            if column not in ("target_hash", targets.geometry.name)
+            if column not in ("target_hash", "geometry", targets.geometry.name)
         }
     )
     result = gpd.GeoDataFrame(
         {"target_hash": hash_geometries(geometry)},
         geometry=geometry.to_numpy(),
-        crs=geometry.crs if geometry.crs is not None else "EPSG:4326",
+        crs="EPSG:4326",
     )
     # the hash and geometry, then the attributes
     return result.assign(**attributes)
@@ -195,7 +200,9 @@ def _sum_by_cell(
     """
     place = shapely.point_on_surface(points.geometry.to_numpy())
     index = find_cells(
-        cells.geometry.to_numpy(), shapely.get_x(place), shapely.get_y(place)
+        to_geographic(cells.geometry).to_numpy(),
+        shapely.get_x(place),
+        shapely.get_y(place),
     )
     inside = index >= 0
     return pd.DataFrame(
@@ -269,9 +276,12 @@ def aggregate_observations(observations: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     # the part of it observed during the period)
     geometry = grouped.geometry.first().to_numpy()
     counts = np.bincount(group)
-    members = np.split(gdf.geometry.to_numpy(), np.cumsum(counts)[:-1])
-    for g in np.flatnonzero(counts > 1):
-        geometry[g] = shapely.union_all(members[g])
+    # (points of a target are the same)
+    members = gdf.geometry.to_numpy()
+    if not np.all(shapely.get_type_id(members) == shapely.GeometryType.POINT):
+        bounds = np.concatenate([[0], np.cumsum(counts)])
+        for g in np.flatnonzero(counts > 1):
+            geometry[g] = shapely.union_all(members[bounds[g] : bounds[g + 1]])
     # the contributors of each group, in order of their kind and start
     named = grouped
     if len(platform_columns) > 1:
@@ -479,8 +489,8 @@ def grid_observations(
     revisit is averaged over the points with a revisit (at least two
     samples), and is undefined (NaT) for a cell with none. A point on the
     boundary of several cells (on an edge or a corner between them) is in
-    one of them. Every cell is gridded: a cell that contains no observed point has no samples (zero)
-    and undefined (NaT) access and revisit.
+    one of them. Every cell is gridded: a cell that contains no observed
+    point has no samples (zero) and undefined (NaT) access and revisit.
 
     Args:
         reduced_observations (geopandas.GeoDataFrame): The reduced observations.
@@ -537,13 +547,13 @@ def count_observations(
     # the steps that each observation overlaps (from the step of its start to
     # that of its end), within the period
     origin = pd.Timestamp(start).tz_convert("UTC")
-    first = np.floor(
-        (pd.to_datetime(observations["start"], utc=True) - origin) / pd.Timedelta(step)
-    ).to_numpy()
+    starts = pd.to_datetime(observations["start"], utc=True)
+    first = np.floor((starts - origin) / pd.Timedelta(step)).to_numpy()
     last = np.floor(
         (pd.to_datetime(observations["end"], utc=True) - origin) / pd.Timedelta(step)
     ).to_numpy()
-    inside = (last >= 0) & (first < count)
+    begun = (starts < pd.Timestamp(end)).to_numpy()
+    inside = (last >= 0) & (first < count) & begun
     first = np.clip(first[inside], 0, count - 1).astype(int)
     last = np.clip(last[inside], 0, count - 1).astype(int)
     if columns:

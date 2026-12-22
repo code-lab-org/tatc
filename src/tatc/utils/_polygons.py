@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import geopandas as gpd
 import numpy as np
 import numpy.typing as npt
 import shapely
@@ -21,7 +22,8 @@ from shapely.geometry import (
 )
 from shapely.ops import split
 
-from .._core.ellipsoid import get_surface_directions
+from .._core.ellipsoid import get_surface_directions, get_surface_normal
+from .._core.warnings import warn
 
 
 def project_equal_area(geometry: Any, segment: float = 0.5) -> Any:
@@ -159,6 +161,40 @@ def wrap_polygon_over_pole(
     )
 
 
+def get_centers(geometry: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray]:
+    """
+    Gets the longitudes and latitudes (degrees) of the centers of geometries:
+    their centroids, or, of those of several parts spanning more than 180
+    degrees of longitude (as regions split at the antimeridian, see
+    `tatc.utils.geometry.split_polygon`), the mean of the Earth-centered unit
+    vectors of the centroids of their parts, weighted by their areas.
+    """
+    centroid = shapely.centroid(geometry)
+    longitude = shapely.get_x(centroid).astype(float)
+    latitude = shapely.get_y(centroid).astype(float)
+    bounds = shapely.bounds(geometry)
+    split = np.flatnonzero(
+        (shapely.get_num_geometries(geometry) > 1) & (bounds[:, 2] - bounds[:, 0] > 180)
+    )
+    if len(split):
+        parts, owner = shapely.get_parts(geometry[split], return_index=True)
+        weight = shapely.area(parts)
+        total = np.bincount(owner, weights=weight, minlength=len(split))
+        # parts without area (of geometries without area) weigh equally
+        weight = np.where(total[owner] > 0, weight, 1.0)
+        part_centroid = shapely.centroid(parts)
+        vectors = get_surface_normal(
+            shapely.get_x(part_centroid), shapely.get_y(part_centroid)
+        ).T
+        summed = np.zeros((len(split), 3))
+        np.add.at(summed, owner, vectors * weight[:, None])
+        longitude[split] = np.degrees(np.arctan2(summed[:, 1], summed[:, 0]))
+        latitude[split] = np.degrees(
+            np.arctan2(summed[:, 2], np.hypot(summed[:, 0], summed[:, 1]))
+        )
+    return longitude, latitude
+
+
 def split_polygon_over_pole(
     polygon: Polygon | MultiPolygon, pole: int
 ) -> Polygon | MultiPolygon:
@@ -253,7 +289,8 @@ def convert_collection_to_polygon(
     drops any points or lines from a GeometryCollection, flattens any
     MultiPolygon members into their constituent polygons, and returns a
     single Polygon if only one remains, or a MultiPolygon otherwise
-    (empty if no polygons remain).
+    (empty if no polygons remain). Any other geometry is taken as a collection
+    of its parts.
 
     Args:
        collection (shapely.geometry.GeometryCollection): The geometry collection to convert.
@@ -261,12 +298,29 @@ def convert_collection_to_polygon(
     Returns:
        shapely.geometry.Polygon | shapely.geometry.MultiPolygon: The converted polygon.
     """
-    pgons = [p for p in collection.geoms if isinstance(p, Polygon)] + [
-        p for g in collection.geoms if isinstance(g, MultiPolygon) for p in g.geoms
-    ]
-    if len(pgons) == 1:
-        return pgons[0]
-    return MultiPolygon(pgons)
+    parts = shapely.get_parts(shapely.get_parts(collection))
+    pgons = [part for part in parts if isinstance(part, Polygon)]
+    return pgons[0] if len(pgons) == 1 else MultiPolygon(pgons)
+
+
+def repair_polygon(polygon: Polygon | MultiPolygon) -> Polygon | MultiPolygon:
+    """
+    Repairs a polygon if it is invalid (such as one whose boundary crosses
+    itself), keeping only the polygons of its repair, if any (a polygon without
+    area, such as the footprint of a line, becomes a line).
+
+    Args:
+       polygon (shapely.geometry.Polygon | shapely.geometry.MultiPolygon): The polygon.
+
+    Returns:
+       shapely.geometry.Polygon | shapely.geometry.MultiPolygon: The valid polygon.
+    """
+    if polygon.is_valid:
+        return polygon
+    repaired = make_valid(polygon)
+    if isinstance(repaired, GeometryCollection):
+        return convert_collection_to_polygon(repaired)
+    return repaired
 
 
 def split_polygon_antimeridian(
@@ -300,7 +354,8 @@ def split_polygon_antimeridian(
 
     A polygon with no crossing is returned unchanged. Note: this function
     only supports polygons that span LESS than 360 degrees longitude, other
-    than polar caps and polygons spanning exactly -180 to 180 degrees.
+    than polar caps and polygons spanning exactly -180 to 180 degrees. Holes
+    are not split (nor kept): `split_polygon` splits each as a polygon.
 
     Args:
        polygon (shapely.geometry.Polygon | shapely.geometry.MultiPolygon): The polygon to split.
@@ -360,18 +415,6 @@ def split_polygon_antimeridian(
             parts = shapely.union_all(pieces)
             if isinstance(parts, GeometryCollection):
                 parts = convert_collection_to_polygon(parts)
-            if len(polygon.interiors) > 0:
-                # subtract the holes, each split like an exterior
-                parts = parts.difference(
-                    shapely.union_all(
-                        [
-                            split_polygon_antimeridian(Polygon(interior))
-                            for interior in polygon.interiors
-                        ]
-                    )
-                )
-                if isinstance(parts, GeometryCollection):
-                    parts = convert_collection_to_polygon(parts)
             return parts
         # find anti-meridian crossings and calculate shift direction
         # coords from W -> E (shift < 0) will add 360 degrees to E component
@@ -383,20 +426,7 @@ def split_polygon_antimeridian(
         if np.all(np.abs(unrolled) <= 180):
             # no jumps and no coordinates beyond the anti-meridian
             return polygon
-        pgon = Polygon(
-            np.column_stack([unrolled, exterior[:, 1]]),
-            [
-                np.column_stack(
-                    [
-                        ic[:, 0]
-                        - 360
-                        * np.interp(ic[:, 0], np.sort(lon), shift[np.argsort(lon)]),
-                        ic[:, 1],
-                    ]
-                )
-                for ic in (shapely.get_coordinates(i) for i in polygon.interiors)
-            ],
-        )
+        pgon = Polygon(np.column_stack([unrolled, exterior[:, 1]]))
         # split along the anti-meridian that the unrolled coordinates cross
         shift_dir = -180 if unrolled.min() < -180 else 180
         parts = split(pgon, LineString([(shift_dir, -180), (shift_dir, 180)]))
@@ -448,9 +478,10 @@ def split_polygon(
     -170 degrees) or by coordinates beyond +/-180 degrees (e.g. from 170 to
     190 degrees). Note: this function only supports polygons that span LESS
     than 360 degrees longitude, other than polar caps (encircling a pole)
-    and polygons spanning exactly -180 to 180 degrees. Operates on (longitude, latitude) only: any z-dimension on the input
-    is discarded. Use `project_polygon_to_elevation` to add elevation back
-    after splitting.
+    and polygons spanning exactly -180 to 180 degrees. Operates on
+    (longitude, latitude) only: any z-dimension of a polygon that is split is
+    discarded. Use `project_polygon_to_elevation` to add elevation back after
+    splitting.
 
     Args:
         polygon (shapely.geometry.Polygon | shapely.geometry.MultiPolygon): The polygon to split.
@@ -485,14 +516,34 @@ def split_polygon(
     # invalid polygons can arise from narrow sensor geometries in polar regions
     if not polygon.is_valid:
         # try to fix geometry
-        polygon = make_valid(polygon)  # type: ignore
-        if isinstance(polygon, GeometryCollection):
-            polygon = convert_collection_to_polygon(polygon)
+        polygon = repair_polygon(polygon)
         if isinstance(polygon, MultiPolygon):
             # drop degenerate (zero-area) parts left by the repair
             parts = [p for p in polygon.geoms if p.area > 1e-20]
             polygon = parts[0] if len(parts) == 1 else MultiPolygon(parts)
     return polygon
+
+
+def unproject_polygons(geometry: gpd.GeoSeries) -> npt.NDArray[np.object_]:
+    """
+    Converts polygons to WGS84 (EPSG:4326) coordinates (taken to be in them
+    if they have no coordinate reference system). Those of a projection
+    are straight in it, so their edges are divided into short segments, and
+    are split where they cross the antimeridian or encircle a pole.
+    """
+    if geometry.crs is None:
+        return geometry.to_numpy()
+    if geometry.crs.is_geographic:
+        return geometry.to_crs("EPSG:4326").to_numpy()
+    bounds = geometry.bounds
+    extent = np.maximum(bounds.maxx - bounds.minx, bounds.maxy - bounds.miny)
+    # (empty polygons have no extent)
+    segments = np.where(extent > 0, extent / 64, 1.0)
+    geometry = gpd.GeoSeries(
+        shapely.segmentize(shapely.force_2d(geometry.to_numpy()), segments),
+        crs=geometry.crs,
+    ).to_crs("EPSG:4326")
+    return np.array([split_polygon(polygon) for polygon in geometry], dtype=object)
 
 
 def build_split_polygons(longitude: npt.NDArray, latitude: npt.NDArray) -> npt.NDArray:
@@ -600,17 +651,15 @@ def get_boundary_arcs(
         tuple[numpy.typing.NDArray[numpy.float64], numpy.typing.NDArray[numpy.float64]]:
             the unit vectors (shape (3, E)) at the start and end of each arc
     """
-    densified = shapely.segmentize(geometry, max_segment)
-    polygons = densified.geoms if isinstance(densified, MultiPolygon) else [densified]
-    rings = [
-        np.asarray(ring.coords)[:, :2]
-        for polygon in polygons
-        for ring in [polygon.exterior, *polygon.interiors]
-    ]
-    if len(rings) == 0:
+    rings = shapely.get_rings(
+        shapely.get_parts(shapely.segmentize(geometry, max_segment))
+    )
+    coordinates, ring = shapely.get_coordinates(rings, return_index=True)
+    if len(coordinates) == 0:
         return np.empty((3, 0)), np.empty((3, 0))
-    start = np.concatenate([ring[:-1] for ring in rings])
-    end = np.concatenate([ring[1:] for ring in rings])
+    # the edges between consecutive vertices of the same ring
+    edge = ring[1:] == ring[:-1]
+    start, end = coordinates[:-1][edge], coordinates[1:][edge]
     # seams: edges along the anti-meridian where the geometry continues
     # across it (on the opposite side of the anti-meridian)
     on_meridian = (np.abs(start[:, 0]) == 180) & (end[:, 0] == start[:, 0])
@@ -687,3 +736,48 @@ def get_angular_distance_to_arcs(
         numpy.typing.NDArray[numpy.float64]: the angular distances (radians, shape (N,))
     """
     return get_nearest_arc_points(directions, arcs)[0]
+
+
+def split_drawn_polygon(polygon: Polygon | MultiPolygon) -> Polygon | MultiPolygon:
+    """
+    Splits a polygon given by a user (such as a mask, a region, or a feature)
+    at the anti-meridian and poles, with its edges as drawn: straight in
+    longitude and latitude, whatever their length, and across the
+    anti-meridian only where its longitudes are beyond 180 degrees. This
+    differs from `split_polygon`, which takes an edge of more than 180 degrees
+    of longitude to cross the anti-meridian, as in computed footprints. An
+    edge of more than 180 (but less than 360) degrees may be meant so, and
+    issues a warning.
+
+    Args:
+        polygon (shapely.geometry.Polygon | shapely.geometry.MultiPolygon): The
+            polygon, in longitude and latitude (degrees).
+
+    Returns:
+        shapely.geometry.Polygon | shapely.geometry.MultiPolygon: The split
+            polygon (without elevations, if it is divided or split).
+    """
+    if polygon.is_empty:
+        return Polygon()
+    longitude, ring = shapely.get_coordinates(
+        shapely.get_rings(shapely.get_parts(polygon)), return_index=True
+    )
+    longitude = longitude[:, 0]
+    width = np.where(ring[1:] == ring[:-1], np.abs(np.diff(longitude)), 0)
+    # (an edge from -180 to 180 degrees is around the Earth either way)
+    long = (width > 180) & ~(
+        (np.abs(longitude[1:]) == 180) & (np.abs(longitude[:-1]) == 180)
+    )
+    if not np.any(long):
+        return split_polygon(polygon)
+    unclear = np.flatnonzero(long & (width < 360))
+    if len(unclear):
+        first, last = longitude[unclear[0]], longitude[unclear[0] + 1]
+        warn(
+            f"a polygon has an edge from {first:g} to {last:g} degrees of longitude, "
+            f"which is taken as drawn, spanning {width[unclear[0]]:g} degrees: for a "
+            "polygon across the antimeridian, use longitudes beyond 180 degrees "
+            "(such as from 170 to 190) or tatc.utils.split_polygon, or, to confirm "
+            "the edge, divide it (see shapely.segmentize)"
+        )
+    return split_polygon(shapely.segmentize(shapely.force_2d(polygon), 90))

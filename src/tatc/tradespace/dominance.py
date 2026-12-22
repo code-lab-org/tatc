@@ -41,13 +41,17 @@ def dominated_by(
         tolerances = np.zeros((2, points.shape[1]))
     absolute, relative = tolerances
     penalties = np.any(tolerances)
+    # (the tolerance of an infinite cost is no share of it: any finite cost is
+    # better)
+    magnitudes = np.where(np.isfinite(points), np.abs(points), 0.0)
     block = max(1, BLOCK_ELEMENTS // max(len(others) * points.shape[1], 1))
     for start in range(0, len(points), block):
         part = points[start : start + block]
+        sizes = magnitudes[start : start + block]
         # [i, j]: other j dominates point i of the block
         penalized = others[None, :, :]
         if penalties:
-            penalized = penalized + absolute + relative * np.abs(part[:, None, :])
+            penalized = penalized + absolute + relative * sizes[:, None, :]
         no_worse = np.all(penalized <= part[:, None, :], axis=2)
         better = np.any(penalized < part[:, None, :], axis=2)
         beaten[start : start + block] = np.any(no_worse & better, axis=1)

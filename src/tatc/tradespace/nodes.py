@@ -94,12 +94,12 @@ class _Domain:
         if self.levels is not None:
             return self.levels[min(int(u * len(self.levels)), len(self.levels) - 1)]
         if self.log:
-            return float(
-                math.exp(
-                    math.log(self.low) + u * (math.log(self.high) - math.log(self.low))
-                )
-            )
-        return float(self.low + u * (self.high - self.low))
+            low, high = math.log(self.low), math.log(self.high)
+            value = math.exp(low + u * (high - low))
+        else:
+            value = self.low + u * (self.high - self.low)
+        # within the interval, beyond which rounding may reach
+        return float(min(max(value, self.low), self.high))
 
     def suggest(self, trial: Any, name: str) -> Any:
         """
@@ -147,14 +147,16 @@ class Variable(Node):
         raise NotImplementedError
 
 
+_ROUNDING = 1e-9
+"""The rounding of bounds and steps within which a level is in a range."""
+
+
 def _levels(low: float, high: float, step: float, integer: bool) -> list:
     """
     Gets the levels from `low` to `high` (inclusive, within a small
     tolerance) at intervals of `step`.
     """
-    if step <= 0:
-        raise ValueError("step must be positive")
-    count = math.floor((high - low) / step + 1e-9) + 1
+    count = math.floor((high - low) / step + _ROUNDING) + 1
     if integer:
         return [int(low + k * step) for k in range(max(count, 0))]
     return [round(low + k * step, 12) for k in range(max(count, 0))]
@@ -183,6 +185,8 @@ class Real(Variable):
     ):
         if step is not None and log:
             raise ValueError("a discrete variable cannot be logarithmic")
+        if step is not None and not step > 0:
+            raise ValueError("step must be positive")
         self.low, self.high, self.step, self.log = low, high, step, log
 
     def domain(self, scope: Scope) -> _Domain:
@@ -205,22 +209,26 @@ class Real(Variable):
 class Integer(Variable):
     """
     An integer design variable from `low` to `high` (inclusive) at intervals
-    of `step`.
+    of `step`. Bounds that are not integers (such as half of another value)
+    are those of the integers within them.
 
     Args:
         low (int | Callable): The lower bound, or a callable of the values
             decided so far.
         high (int | Callable): The upper bound, or a callable of the values
             decided so far.
-        step (int): The interval between levels.
+        step (int): The interval between levels (a positive integer).
     """
 
     def __init__(self, low: Bound, high: Bound, step: int = 1):
-        self.low, self.high, self.step = low, high, step
+        if not step > 0 or step != int(step):
+            raise ValueError(f"step must be a positive integer, not {step!r}")
+        self.low, self.high, self.step = low, high, int(step)
 
     def domain(self, scope: Scope) -> _Domain:
-        low = int(_resolve_bound(self.low, scope))
-        high = int(_resolve_bound(self.high, scope))
+        # the integers within the bounds (but for rounding)
+        low = math.ceil(_resolve_bound(self.low, scope) - _ROUNDING)
+        high = math.floor(_resolve_bound(self.high, scope) + _ROUNDING)
         if high < low:
             raise Infeasible(f"empty range [{low}, {high}]")
         levels = _levels(low, high, self.step, integer=True)
@@ -234,8 +242,8 @@ class Categorical(Variable):
     """
     A design variable that takes one of a list of unordered options (for
     example, the identifiers of instruments in the catalog). Options should
-    be numbers, strings, or booleans, which identify designs (see
-    `Design.key`).
+    be numbers, strings, booleans, or `None` (such as of no instrument),
+    which identify designs (see `Design.key`).
 
     Args:
         options (Sequence | Callable): The options, or a callable of the

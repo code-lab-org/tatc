@@ -45,7 +45,10 @@ from tatc.catalog.system_standard import (
     get_system_gates,
     serves_system,
 )
-from shapely.geometry import box
+import geopandas as gpd
+import shapely
+from shapely import STRtree
+from shapely.geometry import MultiPoint, MultiPolygon, box
 
 from tatc.schemas import (
     Attitude,
@@ -71,16 +74,7 @@ from tatc.utils import compute_geoid_height
 EXPECTED_SYSTEM_STATUS = {
     "asos": (
         "partial",
-        {
-            "stations": (
-                "partial",
-                1,
-                [
-                    "membership_precision",
-                    "fitted values are not tested on data at least 30 days from their fitting data",
-                ],
-            ),
-        },
+        {"stations": ("partial", 31, ["membership_precision"])},
         [],
     ),
     "awos": (
@@ -847,6 +841,23 @@ class TestLoading(unittest.TestCase):
         with self.assertRaises(KeyError):
             uscrn.get_member_id("nowhere")
 
+    def test_ambiguous_and_repeated_members(self):
+        """
+        Test that a name of several stations is an error that gives their
+        identifiers, and that members are built once.
+        """
+        nexrad = get_system("nexrad")
+        with self.assertRaisesRegex(ValueError, "KGYX.*KRTX|KRTX.*KGYX"):
+            nexrad.get_member_id("Portland")
+        with self.assertRaisesRegex(ValueError, "several members"):
+            nexrad.build(members=["KTLX", "Portland"])
+        with self.assertRaisesRegex(ValueError, "more than once"):
+            nexrad.build(members=["KTLX", "ktlx"])
+        with self.assertRaisesRegex(ValueError, "more than once"):
+            get_system("jpss").build(
+                epoch=EPOCH, payload=False, members=["noaa-20", "NOAA-20"]
+            )
+
     def test_clear_cache(self):
         """
         Test that clearing the cache empties the caches of entries, systems,
@@ -1373,8 +1384,14 @@ class TestBuild(unittest.TestCase):
         self.assertEqual([s.name for s in tracked], [s.name for s in receiver])
         self.assertEqual([s.name for s in tracked], [s.name for s in names])
         self.assertEqual([s.name for s in tracked[: len(gps)]], [s.name for s in gps])
-        with self.assertRaisesRegex(ValueError, "not a navigation system"):
-            get_transmitters("metop", EPOCH)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            # (each constellation once, by any of its names or receivers)
+            every = get_transmitters([cosmic, cosmic.instruments[0], "GPS"], EPOCH)
+        self.assertEqual([s.name for s in every], [s.name for s in tracked])
+        for system in ("metop", "nexrad"):
+            with self.assertRaisesRegex(ValueError, "not a navigation system"):
+                get_transmitters(system, EPOCH)
         with self.assertRaisesRegex(ValueError, "no constellations"):
             get_transmitters(OccultationReceiver(), EPOCH)
         with self.assertRaises(KeyError):
@@ -1430,6 +1447,32 @@ class TestBuild(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "carries"):
             get_system("eos").build(epoch=EPOCH, payload=["viirs"], time_step=10)
+
+    def test_payload_configuration_given(self):
+        """
+        Test that a reference may name a configuration, selected for each
+        satellite.
+        """
+        satellites = get_system("jpss").build(
+            epoch=EPOCH, payload=["atms:beams"], time_step=10
+        )
+        beams = get_entry("atms").configurations["beams_noaa_20"]
+        self.assertEqual([s.name for s in satellites], ["NOAA-20", "NOAA-21"])
+        self.assertEqual(
+            [i.name for i in satellites[0].instruments],
+            [beams.instruments[beams.instrument_index].parameters["name"]],
+        )
+
+    def test_attitude_without_instruments(self):
+        """
+        Test that satellites without cataloged instruments have the attitude
+        given.
+        """
+        attitude = Attitude(roll_angle=10)
+        satellites = get_system("jpss").build(
+            epoch=EPOCH, payload=False, attitude=attitude
+        )
+        self.assertEqual([s.attitude for s in satellites], [attitude] * 2)
 
     def test_payload_warnings(self):
         """
@@ -1544,6 +1587,79 @@ class TestBuild(unittest.TestCase):
         self.assertEqual(ktlx.name, "KTLX")
         with self.assertWarnsRegex(UserWarning, "region"):
             self.assertEqual(get_system("nexrad").build(region=box(0, 0, 1, 1)), [])
+
+    def test_region_across_antimeridian(self):
+        """
+        Test that a region drawn across the antimeridian, with longitudes beyond
+        180 degrees on either side, has the stations of one split there.
+        """
+        system = get_system("asos")
+        split = MultiPolygon([box(170, 50, 180, 60), box(-180, 50, -160, 60)])
+        expected = [s.name for s in system.build(region=split)]
+        self.assertIn("CDB", expected)
+        for region in (box(170, 50, 200, 60), box(-190, 50, -160, 60)):
+            with self.subTest(bounds=region.bounds):
+                self.assertEqual(
+                    [s.name for s in system.build(region=region)], expected
+                )
+
+    def test_region_of_series(self):
+        """
+        Test that a region may be a series or data frame, in any coordinate
+        reference system.
+        """
+        system = get_system("uscrn")
+        # (a densified edge, as straight lines differ between the projections)
+        region = shapely.segmentize(box(-105, 30, -90, 45), 0.1)
+        expected = [s.name for s in system.build(region=region)]
+        self.assertGreater(len(expected), 1)
+        series = gpd.GeoSeries([region], crs="EPSG:4326")
+        for given in (
+            series,
+            gpd.GeoSeries([region]),
+            series.to_crs("EPSG:5070"),
+            gpd.GeoDataFrame(geometry=series),
+        ):
+            self.assertEqual([s.name for s in system.build(region=given)], expected)
+
+    def test_region_warnings(self):
+        """
+        Test that stations outside a region warn if they are given, but not if
+        they are those of the configuration.
+        """
+        system, region = get_system("noaa_ground_stations"), box(0, 60, 40, 90)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            stations = system.build("jpss", region=region)
+        self.assertEqual([s.name for s in stations], ["SvalSat"])
+        self.assertFalse([w for w in caught if "region" in str(w.message)])
+        with self.assertWarnsRegex(UserWarning, "McMurdo.*not within the region"):
+            system.build("jpss", members=["SvalSat", "McMurdo"], region=region)
+
+    def test_repeated_references(self):
+        """
+        Test that a reference given twice is rejected, by either name.
+        """
+        for payload in (["atms", "atms"], ["atms", "ATMS"]):
+            with self.subTest(payload=payload):
+                with self.assertRaisesRegex(ValueError, "more than once"):
+                    get_system("jpss").build(epoch=EPOCH, time_step=10, payload=payload)
+
+    def test_surface_stations_are_distinct(self):
+        """
+        Test that no two stations of a surface network are at the same position,
+        as repeated records of a station are.
+        """
+        for system in list_systems(system_class="surface_network"):
+            table = system.stations.load()
+            # about 100 m
+            points = MultiPoint(table[["longitude", "latitude"]].to_numpy())
+            with self.subTest(system=system.id):
+                tree = STRtree(points.geoms)
+                pairs = tree.query(points.geoms, "dwithin", distance=0.001)
+                self.assertEqual(
+                    [(table.id[i], table.id[j]) for i, j in pairs.T if i < j], []
+                )
 
     def test_surface_stations(self):
         """
@@ -1734,6 +1850,17 @@ class TestBuild(unittest.TestCase):
             get_system("gps").build(element_sets={40294: gps})
         self.assertEqual(os.path.normcase(caught.filename), os.path.normcase(__file__))
         self.assertEqual(transmitter.name, "GPS BIIF-8")
+        sounding = get_entry("tgrs").configurations["occultations"].sounding
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with self.assertRaisesRegex(ValueError, "glonass.*has element sets"):
+                sounding.get_transmitters(element_sets={40294: gps})
+        # a relay, by the element sets of its satellites
+        tdrs = get_system("tdrs")
+        norad_id = tdrs.get_spacecraft("tdrs-13").norad_id
+        with self.assertWarnsRegex(UserWarning, "no element sets"):
+            relay = tdrs.build_relay(element_sets={norad_id: other})
+        self.assertEqual([s.name for s in relay.satellites], ["TDRS 13"])
         self.assertEqual(transmitter.orbit, GeneralPerturbationsOrbit.from_tle(gps))
         with self.assertRaisesRegex(ValueError, "not both"):
             get_transmitters("gps")

@@ -10,7 +10,8 @@ Data (https://registry.opendata.aws/copernicus-dem/) as Cloud-Optimized
 GeoTIFFs (COGs) tiled on a 1x1-degree grid; `get_copernicus_dem_tile_urls`
 builds the tile URL(s) covering a region of interest. Any other DEM
 readable by `rasterio` (a local GeoTIFF, another public COG dataset, etc.)
-also works.
+also works, whatever its coordinate reference system or convention of
+longitudes.
 
 Requires the optional `rasterio` dependency: `pip install tatc[preprocess]`.
 
@@ -25,22 +26,22 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-try:
-    import rasterio
-    import rasterio.windows
-except ImportError as error:
-    raise ImportError(
-        "tatc.preprocess.terrain requires the optional 'rasterio' "
-        "dependency; install it via `pip install tatc[preprocess]`."
-    ) from error
-
 from .. import constants
 from .._core.warnings import warn
+from ..schemas.air._paths import get_radius_of_curvature
 from ..schemas.surface import RadarStation, SurfacePlatform, TerrainMask
 from ..utils.geoid import compute_geoid_height
 from ..utils.geometry import geodesic_destination
 from ..utils.observation import compute_local_incidence_angle
 from ..utils.radar import compute_terrain_elevation_angle
+from ._dem import (
+    DemPaths,
+    get_paths,
+    interpolate_elevations,
+    lookup_elevations,
+    read_source,
+    read_tiles,
+)
 
 _COPERNICUS_DEM_URL_TEMPLATE = (
     "https://copernicus-dem-30m.s3.amazonaws.com/"
@@ -48,13 +49,19 @@ _COPERNICUS_DEM_URL_TEMPLATE = (
     "Copernicus_DSM_COG_10_{ns}{lat:02d}_00_{ew}{lon:03d}_00_DEM.tif"
 )
 
+_COPERNICUS_DEM_SPACINGS = ((85, 10), (80, 5), (70, 3), (60, 2), (50, 1.5), (0, 1))
+"""The spacing (arc-seconds) in longitude of the cells of Copernicus DEM
+GLO-30 tiles from each latitude (degrees, north or south). In latitude, it is
+one arc-second."""
+
 
 def _get_search_bounds(
     longitude: float, latitude: float, radius: float
 ) -> tuple[float, float, float, float]:
     """
-    Gets the longitude/latitude bounds of a circle about a point on a
-    sphere of the Earth's mean radius: a spherical cap, whose longitudes
+    Gets longitude/latitude bounds that contain a circle about a point on the
+    WGS 84 ellipsoid: those of a spherical cap of the ellipsoid's least radius
+    of curvature in it (along the meridian nearest the equator), whose longitudes
     extend asin(sin r / cos lat) about its center, or every longitude
     (-180 to 180) if it contains a pole. Longitudes about the center are
     not wrapped (they may extend past -180 or 180).
@@ -68,7 +75,9 @@ def _get_search_bounds(
         tuple[float, float, float, float]: The minimum longitude, minimum
         latitude, maximum longitude, and maximum latitude (decimal degrees).
     """
-    lat_buffer = math.degrees(radius / constants.EARTH_MEAN_RADIUS)
+    least_radius = get_radius_of_curvature(0.0, 0.0)
+    lowest = max(abs(latitude) - math.degrees(radius / least_radius), 0.0)
+    lat_buffer = math.degrees(radius / get_radius_of_curvature(lowest, 0.0))
     min_lat = max(latitude - lat_buffer, -90.0)
     max_lat = min(latitude + lat_buffer, 90.0)
     if lat_buffer >= 90 - abs(latitude):
@@ -103,54 +112,51 @@ def get_copernicus_dem_tile_urls(
     Returns:
         list[str]: HTTPS URLs to the covering Copernicus DEM GLO-30 tiles,
             wrapped across the antimeridian (W180 to E179) and limited to
-            the tiles' latitudes (S90 to N89), each once.
+            the tiles' latitudes (S90 to N89), each once. The dataset has no
+            tiles of the open sea, whose URLs do not exist:
+            `compute_terrain_mask` and the other functions of this module
+            leave them out.
     """
     min_lon, min_lat, max_lon, max_lat = _get_search_bounds(longitude, latitude, radius)
-    tile_lats = range(math.floor(min_lat), min(math.floor(max_lat), 89) + 1)
-    if max_lon - min_lon >= 359:
-        tile_lons = list(range(-180, 180))
-    else:
-        tile_lons = list(
-            dict.fromkeys(
-                (tile_lon + 180) % 360 - 180
-                for tile_lon in range(math.floor(min_lon), math.floor(max_lon) + 1)
+    # the cells are centered on whole arc-seconds, so that a tile extends half
+    # a cell south and west of its degrees, and ends as far short of the next
+    half = 0.5 / 3600
+    tile_lats = range(
+        max(math.floor(min_lat - half), -90), min(math.floor(max_lat - half), 89) + 1
+    )
+    urls = []
+    for tile_lat in tile_lats:
+        if max_lon - min_lon >= 359:
+            tile_lons = list(range(-180, 180))
+        else:
+            spacing = next(
+                spacing
+                for start, spacing in _COPERNICUS_DEM_SPACINGS
+                if abs(tile_lat + 0.5) > start
             )
+            half = spacing / 2 / 3600
+            tile_lons = list(
+                dict.fromkeys(
+                    (tile_lon + 180) % 360 - 180
+                    for tile_lon in range(
+                        math.floor(min_lon + half), math.floor(max_lon + half) + 1
+                    )
+                )
+            )
+        urls.extend(
+            _COPERNICUS_DEM_URL_TEMPLATE.format(
+                ns="N" if tile_lat >= 0 else "S",
+                lat=abs(tile_lat),
+                ew="E" if tile_lon >= 0 else "W",
+                lon=abs(tile_lon),
+            )
+            for tile_lon in tile_lons
         )
-    return [
-        _COPERNICUS_DEM_URL_TEMPLATE.format(
-            ns="N" if tile_lat >= 0 else "S",
-            lat=abs(tile_lat),
-            ew="E" if tile_lon >= 0 else "W",
-            lon=abs(tile_lon),
-        )
-        for tile_lat in tile_lats
-        for tile_lon in tile_lons
-    ]
-
-
-def _normalize_dem_path(path: str) -> str:
-    """
-    Normalizes a DEM source path for `rasterio`/GDAL: a plain HTTP(S) URL
-    is prefixed with GDAL's `/vsicurl/` virtual file system handler,
-    enabling partial, range-request reads of a remote Cloud-Optimized
-    GeoTIFF (COG) without downloading the entire file. A local file path
-    or a path already using a GDAL virtual file system prefix is returned
-    unchanged.
-
-    Args:
-        path (str): A local file path, HTTP(S) URL, or GDAL virtual file
-            system path.
-
-    Returns:
-        str: The normalized path.
-    """
-    if path.startswith(("http://", "https://")) and not path.startswith("/vsicurl/"):
-        return f"/vsicurl/{path}"
-    return path
+    return urls
 
 
 def sample_dem_elevation(
-    dem_paths: str | list[str],
+    dem_paths: DemPaths,
     longitude: float,
     latitude: float,
     above_ellipsoid: bool = False,
@@ -169,9 +175,9 @@ def sample_dem_elevation(
     `tatc.schemas.RadarStation`.
 
     Args:
-        dem_paths (str | list[str]): One or more DEM raster sources, each
-            either a local file path or an HTTP(S) URL to a Cloud-
-            Optimized GeoTIFF (COG), tried in order.
+        dem_paths (str | os.PathLike | Sequence[str | os.PathLike]):
+            One or more DEM raster sources, each either a local file path or
+            an HTTP(S) URL to a Cloud-Optimized GeoTIFF (COG), tried in order.
         longitude (float): Longitude (decimal degrees) of the sample point.
         latitude (float): Latitude (decimal degrees) of the sample point.
         above_ellipsoid (bool): `True` to give the elevation above the WGS
@@ -185,182 +191,22 @@ def sample_dem_elevation(
         ValueError: If none of the provided DEM sources cover the
             specified point with valid data.
     """
-    paths = [dem_paths] if isinstance(dem_paths, str) else list(dem_paths)
-    longitude = (longitude + 180) % 360 - 180
-    for path in paths:
-        with rasterio.open(_normalize_dem_path(path)) as dataset:
-            left, bottom, right, top = dataset.bounds
-            if not (left <= longitude <= right and bottom <= latitude <= top):
-                continue
-            value = next(dataset.sample([(longitude, latitude)]))[0]
-            if dataset.nodata is None or value != dataset.nodata:
-                if above_ellipsoid:
-                    return float(value) + compute_geoid_height(longitude, latitude)
-                return float(value)
+    point = np.array([longitude], dtype=float), np.array([latitude], dtype=float)
+    if not np.all(np.isfinite(point)):
+        raise ValueError(f"The point ({longitude}, {latitude}) is not finite.")
+    for path in get_paths(dem_paths):
+        elevation = float(lookup_elevations(read_source(path, *point) or [], *point)[0])
+        if not math.isnan(elevation):
+            if above_ellipsoid:
+                elevation += compute_geoid_height(longitude, latitude)
+            return elevation
     raise ValueError(
         f"No DEM data available at ({longitude}, {latitude}) from the provided source(s)."
     )
 
 
-def _read_windowed_tile(
-    path: str,
-    min_lon: float,
-    min_lat: float,
-    max_lon: float,
-    max_lat: float,
-    padding: int = 0,
-) -> tuple[np.ndarray, rasterio.Affine, float | None] | None:
-    """
-    Opens a DEM source and reads the windowed region overlapping a
-    specified longitude/latitude bounding box, or `None` if the source
-    does not overlap that box at all. Reading only the needed window (a
-    single request for a remote Cloud-Optimized GeoTIFF) avoids
-    downloading the entire source, and avoids a separate network request
-    per sample point.
-
-    Args:
-        path (str): A local file path or HTTP(S) URL to a DEM raster.
-        min_lon (float): Minimum longitude (decimal degrees) of the box.
-        min_lat (float): Minimum latitude (decimal degrees) of the box.
-        max_lon (float): Maximum longitude (decimal degrees) of the box.
-        max_lat (float): Maximum latitude (decimal degrees) of the box.
-        padding (int): The number of cells by which to extend the window
-            on each side (within the source), as for interpolation between
-            the cells around points at the edge of the box.
-
-    Returns:
-        tuple[numpy.ndarray, rasterio.Affine, float | None] | None: The
-        windowed elevation array, its affine transform, and the source's
-        nodata value; or `None` if there is no overlap.
-    """
-    with rasterio.open(_normalize_dem_path(path)) as dataset:
-        left, bottom, right, top = dataset.bounds
-        if max_lon < left or min_lon > right or max_lat < bottom or min_lat > top:
-            return None
-        window = (
-            rasterio.windows.from_bounds(
-                max(min_lon, left),
-                max(min_lat, bottom),
-                min(max_lon, right),
-                min(max_lat, top),
-                transform=dataset.transform,
-            )
-            .round_lengths()
-            .round_offsets()
-        )
-        if padding:
-            window = rasterio.windows.Window(
-                window.col_off - padding,
-                window.row_off - padding,
-                window.width + 2 * padding,
-                window.height + 2 * padding,
-            ).intersection(rasterio.windows.Window(0, 0, dataset.width, dataset.height))
-        array = dataset.read(1, window=window)
-        transform = rasterio.windows.transform(window, dataset.transform)
-        nodata = dataset.nodata
-    return array, transform, nodata
-
-
-def _read_search_region(
-    path: str, min_lon: float, min_lat: float, max_lon: float, max_lat: float
-) -> tuple[np.ndarray, rasterio.Affine, float | None] | None:
-    """
-    Reads the windowed region of a DEM source overlapping a search region
-    (see `_read_windowed_tile`), whose longitudes may extend past -180 or
-    180: a source on the other side of the antimeridian overlaps the
-    region shifted by a revolution (as the region's samples are wrapped
-    to -180 to 180).
-
-    Args:
-        path (str): A local file path or HTTP(S) URL of the DEM source.
-        min_lon (float): Minimum longitude (decimal degrees) of the region.
-        min_lat (float): Minimum latitude (decimal degrees) of the region.
-        max_lon (float): Maximum longitude (decimal degrees) of the region.
-        max_lat (float): Maximum latitude (decimal degrees) of the region.
-
-    Returns:
-        tuple[numpy.ndarray, rasterio.Affine, float | None] | None: The
-        windowed elevation array, its affine transform, and the source's
-        nodata value; or `None` if there is no overlap.
-    """
-    for shift in (0, -360, 360):
-        tile = _read_windowed_tile(
-            path, min_lon + shift, min_lat, max_lon + shift, max_lat
-        )
-        if tile is not None:
-            return tile
-    return None
-
-
-def _to_pixel_coordinates(
-    transform: rasterio.Affine, longitudes: np.ndarray, latitudes: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Converts longitudes/latitudes to fractional (column, row) pixel
-    coordinates of a raster with an affine transform, applying the inverse
-    transform's coefficients directly (rather than its operators, which
-    differ between versions of `affine`).
-
-    Args:
-        transform (rasterio.Affine): The raster's affine transform.
-        longitudes (numpy.ndarray): Longitudes (decimal degrees).
-        latitudes (numpy.ndarray): Latitudes (decimal degrees).
-
-    Returns:
-        tuple[numpy.ndarray, numpy.ndarray]: The column and row coordinates.
-    """
-    inverse = ~transform
-    longitudes, latitudes = np.asarray(longitudes), np.asarray(latitudes)
-    return (
-        inverse.a * longitudes + inverse.b * latitudes + inverse.c,
-        inverse.d * longitudes + inverse.e * latitudes + inverse.f,
-    )
-
-
-def _lookup_elevations(
-    tiles: list[tuple[np.ndarray, rasterio.Affine, float | None]],
-    longitudes: np.ndarray,
-    latitudes: np.ndarray,
-) -> np.ndarray:
-    """
-    Looks up terrain elevations at specified longitudes/latitudes, each
-    from the first windowed tile array (as returned by
-    `_read_windowed_tile`) whose extent contains it with valid
-    (non-nodata) data.
-
-    Args:
-        tiles (list[tuple[numpy.ndarray, rasterio.Affine, float | None]]):
-            Windowed elevation arrays, as returned by `_read_windowed_tile`.
-        longitudes (numpy.ndarray): Longitudes (decimal degrees) of the
-            sample points.
-        latitudes (numpy.ndarray): Latitudes (decimal degrees) of the
-            sample points, with the same shape as `longitudes`.
-
-    Returns:
-        numpy.ndarray: The sampled elevations (meters), with the same
-        shape as `longitudes`; `numpy.nan` where no tile covers a point
-        with valid data.
-    """
-    elevations = np.full(np.shape(longitudes), np.nan)
-    for array, transform, nodata in tiles:
-        cols, rows = _to_pixel_coordinates(transform, longitudes, latitudes)
-        rows, cols = np.floor(rows).astype(int), np.floor(cols).astype(int)
-        candidates = (
-            np.isnan(elevations)
-            & (rows >= 0)
-            & (rows < array.shape[0])
-            & (cols >= 0)
-            & (cols < array.shape[1])
-        )
-        values = array[rows[candidates], cols[candidates]].astype(float)
-        if nodata is not None:
-            values[values == nodata] = np.nan
-        elevations[candidates] = values
-    return elevations
-
-
 def compute_terrain_mask(
-    dem_paths: str | list[str],
+    dem_paths: DemPaths,
     longitude: float,
     latitude: float,
     station_elevation: float,
@@ -383,7 +229,7 @@ def compute_terrain_mask(
     the azimuth's blocking angle. This is the standard approach used by
     radio/radar line-of-sight terrain-masking tools, under the simplifying
     assumption that a single nearest/highest ridge along each azimuth
-    dominates (see `tatc.schemas.surface.radar.TerrainMask`).
+    dominates (see `tatc.schemas.TerrainMask`).
 
     `search_radius` defaults to a shorter distance than a typical radar's
     full hardware range, which keeps the DEM read volume (and, for a
@@ -400,13 +246,16 @@ def compute_terrain_mask(
     produce the largest angle errors.
 
     Args:
-        dem_paths (str | list[str]): One or more DEM raster sources, each
-            either a local file path or an HTTP(S) URL to a Cloud-
-            Optimized GeoTIFF (COG); see `get_copernicus_dem_tile_urls`
+        dem_paths (str | os.PathLike | Sequence[str | os.PathLike]):
+            One or more DEM raster sources, each either a local file path or
+            an HTTP(S) URL to a Cloud-Optimized GeoTIFF (COG); see
+            `get_copernicus_dem_tile_urls`
             for a public, global, no-authentication option. Only sources
-            that overlap the search region are read; provide enough
-            sources to fully cover it, or some azimuths/ranges may be
-            skipped for lack of data (see return value notes).
+            that overlap the search region are read (several remote ones at
+            once); provide enough sources to fully cover it, or some
+            azimuths/ranges may be skipped for lack of data (see return value
+            notes). Remote sources that do not exist, such as tiles of the
+            open sea, are left out with a warning.
         longitude (float): Longitude (decimal degrees) of the radar station.
         latitude (float): Latitude (decimal degrees) of the radar station.
         station_elevation (float): Elevation (meters) of the radar
@@ -419,7 +268,7 @@ def compute_terrain_mask(
             elevation; see `sample_dem_elevation` to determine the ground
             elevation at the station's location.
         search_radius (float): The maximum ground distance (meters) to
-            examine for obstructions.
+            examine for obstructions (more than `min_range`).
         min_range (float): The minimum ground distance (meters) to
             examine, excluding the immediate vicinity of the antenna itself.
         number_azimuths (int): The number of evenly-spaced azimuth samples
@@ -450,56 +299,106 @@ def compute_terrain_mask(
 
     Raises:
         ValueError: If `range_spacing` is not `"geometric"` or `"linear"`,
-            if `min_range` is not positive for geometric spacing, or if
-            none of the provided DEM sources overlap the search region.
+            if `min_range` is negative, zero for geometric spacing, or not
+            less than `search_radius`, if the station's position or elevation
+            is not finite, or if none of the provided DEM sources overlap the
+            search region.
     """
-    if range_spacing == "geometric":
-        if min_range <= 0:
-            raise ValueError("min_range must be positive for geometric range spacing.")
-        ranges = np.geomspace(min_range, search_radius, number_range_samples)
-    elif range_spacing == "linear":
-        ranges = np.linspace(min_range, search_radius, number_range_samples)
-    else:
+    return _trace_terrain(
+        dem_paths,
+        longitude,
+        latitude,
+        station_elevation,
+        above_ellipsoid,
+        search_radius=search_radius,
+        min_range=min_range,
+        number_azimuths=number_azimuths,
+        number_range_samples=number_range_samples,
+        range_spacing=range_spacing,
+        effective_earth_radius_factor=effective_earth_radius_factor,
+    )[0]
+
+
+def _get_ranges(
+    min_range: float, search_radius: float, number_range_samples: int, spacing: str
+) -> np.ndarray:
+    """Gets the ranges (meters) of the samples of a terrain profile."""
+    if spacing not in ("geometric", "linear"):
         raise ValueError(
-            f"range_spacing must be 'geometric' or 'linear', not '{range_spacing}'."
+            f"range_spacing must be 'geometric' or 'linear', not '{spacing}'."
         )
-    paths = [dem_paths] if isinstance(dem_paths, str) else list(dem_paths)
-    min_lon, min_lat, max_lon, max_lat = _get_search_bounds(
-        longitude, latitude, search_radius
-    )
-    tiles = [
-        tile
-        for path in paths
-        if (tile := _read_search_region(path, min_lon, min_lat, max_lon, max_lat))
-        is not None
-    ]
-    if not tiles:
+    if min_range < 0 or (min_range == 0 and spacing == "geometric"):
         raise ValueError(
-            "None of the provided DEM sources overlap the search region "
-            f"around ({longitude}, {latitude})."
+            "min_range must be positive for geometric range spacing, and not "
+            f"negative for linear, not {min_range}."
         )
+    if not min_range < search_radius:
+        raise ValueError(
+            f"search_radius ({search_radius} m) must be more than min_range "
+            f"({min_range} m)."
+        )
+    space = np.geomspace if spacing == "geometric" else np.linspace
+    return space(min_range, search_radius, number_range_samples)
+
+
+def _trace_terrain(
+    dem_paths: DemPaths,
+    longitude: float,
+    latitude: float,
+    station_elevation: float,
+    above_ellipsoid: bool,
+    *,
+    search_radius: float,
+    min_range: float,
+    number_azimuths: int,
+    number_range_samples: int,
+    range_spacing: str,
+    effective_earth_radius_factor: float,
+) -> tuple[TerrainMask, float]:
+    """
+    Computes a terrain mask (see `compute_terrain_mask`, for the arguments).
+
+    Returns:
+        tuple[TerrainMask, float]: The mask, and the elevation (meters, above
+        the ellipsoid with `above_ellipsoid`) of the terrain at the station,
+        or `NaN` if unknown.
+    """
+    if not np.all(np.isfinite([longitude, latitude, station_elevation])):
+        raise ValueError(
+            f"The station's position ({longitude}, {latitude}) and elevation "
+            f"({station_elevation} m) must be finite."
+        )
+    ranges = _get_ranges(min_range, search_radius, number_range_samples, range_spacing)
     azimuths = np.linspace(0, 360, number_azimuths, endpoint=False)
     azimuth_grid, range_grid = np.meshgrid(azimuths, ranges, indexing="ij")
     sample_longitudes, sample_latitudes = geodesic_destination(
-        np.full(azimuth_grid.shape, longitude),
-        np.full(azimuth_grid.shape, latitude),
+        np.full(azimuth_grid.shape, float(longitude)),
+        np.full(azimuth_grid.shape, float(latitude)),
         azimuth_grid,
         range_grid,
     )
-    terrain_elevations = _lookup_elevations(tiles, sample_longitudes, sample_latitudes)
+    # the samples of each azimuth, and the station
+    sample_longitudes = np.append(sample_longitudes, longitude)
+    sample_latitudes = np.append(sample_latitudes, latitude)
+    elevations = lookup_elevations(
+        read_tiles(dem_paths, sample_longitudes, sample_latitudes),
+        sample_longitudes,
+        sample_latitudes,
+    )
     if above_ellipsoid:
-        terrain_elevations = terrain_elevations + compute_geoid_height(
+        elevations = elevations + compute_geoid_height(
             sample_longitudes, sample_latitudes
         )
+    terrain_elevations = elevations[:-1].reshape(range_grid.shape)
     angles = compute_terrain_elevation_angle(
         range_grid, terrain_elevations, station_elevation, effective_earth_radius_factor
     )
     # the highest obstruction along each azimuth (-90 if no valid DEM data)
     min_elevation_angles = np.max(np.where(np.isnan(angles), -90.0, angles), axis=1)
-    return TerrainMask(
-        azimuth=[float(a) for a in azimuths],
-        min_elevation_angle=[float(a) for a in min_elevation_angles],
+    mask = TerrainMask(
+        azimuth=azimuths.tolist(), min_elevation_angle=min_elevation_angles.tolist()
     )
+    return mask, float(elevations[-1])
 
 
 _GROUND_TOLERANCE = 15.0
@@ -514,7 +413,7 @@ of zero) given as the elevation warns.
 
 
 def _compute_platform_terrain_mask(
-    dem_paths: str | list[str],
+    dem_paths: DemPaths,
     platform: RadarStation | SurfacePlatform,
     dem_above_ellipsoid: bool = False,
     **kwargs,
@@ -530,7 +429,8 @@ def _compute_platform_terrain_mask(
     a default of zero.
 
     Args:
-        dem_paths (str | list[str]): See `compute_terrain_mask`.
+        dem_paths (str | os.PathLike | Sequence[str | os.PathLike]):
+            See `compute_terrain_mask`.
         platform (RadarStation | SurfacePlatform): The platform.
         dem_above_ellipsoid (bool): `True` if the DEM's elevations are above
             the WGS 84 ellipsoid (not converted), otherwise above the EGM2008
@@ -540,16 +440,16 @@ def _compute_platform_terrain_mask(
     Returns:
         TerrainMask: The resulting azimuthal terrain blockage mask.
     """
-    try:
-        ground = sample_dem_elevation(
-            dem_paths,
-            platform.longitude,
-            platform.latitude,
-            above_ellipsoid=not dem_above_ellipsoid,
-        )
-    except ValueError:
-        ground = None  # no DEM data at the platform: nothing to compare
-    if ground is not None and abs(platform.elevation - ground) > _GROUND_TOLERANCE:
+    mask, ground = _trace_terrain(
+        dem_paths,
+        platform.longitude,
+        platform.latitude,
+        platform.get_altitude(),
+        above_ellipsoid=not dem_above_ellipsoid,
+        **kwargs,
+    )
+    # (nothing to compare without DEM data at the platform)
+    if abs(platform.elevation - ground) > _GROUND_TOLERANCE:
         warn(
             f"the ground elevation of {platform.name!r} ({platform.elevation:.0f} m "
             "above the WGS 84 ellipsoid) differs from that of the DEM below it "
@@ -558,18 +458,11 @@ def _compute_platform_terrain_mask(
             "sample_dem_elevation with above_ellipsoid=True) and the height of "
             "the antenna or instruments above it as the height"
         )
-    return compute_terrain_mask(
-        dem_paths,
-        platform.longitude,
-        platform.latitude,
-        platform.get_altitude(),
-        above_ellipsoid=not dem_above_ellipsoid,
-        **kwargs,
-    )
+    return mask
 
 
 def compute_terrain_mask_for_station(
-    dem_paths: str | list[str],
+    dem_paths: DemPaths,
     station: RadarStation,
     search_radius: float = 100000,
     min_range: float = 1000,
@@ -592,7 +485,8 @@ def compute_terrain_mask_for_station(
     a height above mean sea level).
 
     Args:
-        dem_paths (str | list[str]): See `compute_terrain_mask`.
+        dem_paths (str | os.PathLike | Sequence[str | os.PathLike]):
+            See `compute_terrain_mask`.
         station (RadarStation): The radar station (its `longitude`,
             `latitude`, `elevation`, and `height` are used).
         search_radius (float): See `compute_terrain_mask`.
@@ -624,7 +518,7 @@ def compute_terrain_mask_for_station(
 
 
 def compute_terrain_mask_for_platform(
-    dem_paths: str | list[str],
+    dem_paths: DemPaths,
     platform: SurfacePlatform,
     search_radius: float = 100000,
     min_range: float = 1000,
@@ -646,7 +540,8 @@ def compute_terrain_mask_for_platform(
     than 15 m (as for the default of zero, or a height above mean sea level).
 
     Args:
-        dem_paths (str | list[str]): See `compute_terrain_mask`.
+        dem_paths (str | os.PathLike | Sequence[str | os.PathLike]):
+            See `compute_terrain_mask`.
         platform (SurfacePlatform): The platform (its `longitude`,
             `latitude`, `elevation`, and `height` are used).
         search_radius (float): See `compute_terrain_mask`.
@@ -678,72 +573,8 @@ def compute_terrain_mask_for_platform(
     )
 
 
-def _interpolate_elevations(
-    tiles: list[tuple[np.ndarray, rasterio.Affine, float | None]],
-    longitudes: np.ndarray,
-    latitudes: np.ndarray,
-) -> np.ndarray:
-    """
-    Interpolates terrain elevations bilinearly between the centers of DEM
-    cells at specified longitudes/latitudes, each on the grid of the first
-    windowed tile array (as returned by `_read_windowed_tile`) within a cell
-    of it whose surrounding cell centers have valid (non-nodata) data, in
-    any tile (so that points between the cells of adjacent, aligned tiles,
-    as of the Copernicus DEM, are interpolated across the seam). Unlike the
-    nearest-cell lookup of `_lookup_elevations`, elevations vary
-    continuously, so finite differences over distances near the cell size
-    give smooth slopes.
-
-    Args:
-        tiles (list[tuple[numpy.ndarray, rasterio.Affine, float | None]]):
-            Windowed elevation arrays, as returned by `_read_windowed_tile`.
-        longitudes (numpy.ndarray): Longitudes (decimal degrees) of the
-            sample points.
-        latitudes (numpy.ndarray): Latitudes (decimal degrees) of the
-            sample points, with the same shape as `longitudes`.
-
-    Returns:
-        numpy.ndarray: The interpolated elevations (meters), with the same
-        shape as `longitudes`; `numpy.nan` where no tile surrounds a point
-        with valid data.
-    """
-    longitudes, latitudes = np.asarray(longitudes), np.asarray(latitudes)
-    elevations = np.full(longitudes.shape, np.nan)
-    for array, transform, _ in tiles:
-        cols, rows = _to_pixel_coordinates(transform, longitudes, latitudes)
-        # fractional indices relative to the cell centers
-        cols, rows = cols - 0.5, rows - 0.5
-        col0, row0 = np.floor(cols), np.floor(rows)
-        candidates = (
-            np.isnan(elevations)
-            & (row0 >= -1)
-            & (row0 < array.shape[0])
-            & (col0 >= -1)
-            & (col0 < array.shape[1])
-        )
-        c, r = col0[candidates], row0[candidates]
-        # the elevations at the surrounding cell centers, from any tile
-        corners = [
-            _lookup_elevations(
-                tiles,
-                transform.a * (c + dc + 0.5)
-                + transform.b * (r + dr + 0.5)
-                + transform.c,
-                transform.d * (c + dc + 0.5)
-                + transform.e * (r + dr + 0.5)
-                + transform.f,
-            )
-            for dr, dc in [(0, 0), (0, 1), (1, 0), (1, 1)]
-        ]
-        fc, fr = cols[candidates] - c, rows[candidates] - r
-        elevations[candidates] = (1 - fr) * (
-            (1 - fc) * corners[0] + fc * corners[1]
-        ) + fr * ((1 - fc) * corners[2] + fc * corners[3])
-    return elevations
-
-
 def compute_terrain_slope_aspect(
-    dem_paths: str | list[str],
+    dem_paths: DemPaths,
     longitudes: float | np.ndarray,
     latitudes: float | np.ndarray,
     baseline: float = 30,
@@ -759,7 +590,8 @@ def compute_terrain_slope_aspect(
     slope averaged over its samples.
 
     Args:
-        dem_paths (str | list[str]): One or more DEM raster sources (see
+        dem_paths (str | os.PathLike | Sequence[str | os.PathLike]):
+            One or more DEM raster sources (see
             `compute_terrain_mask`), covering the points and their baselines.
         longitudes (float | numpy.ndarray): Longitudes (decimal degrees) of
             the points.
@@ -773,7 +605,7 @@ def compute_terrain_slope_aspect(
         horizontal) and aspect (the azimuth of the downslope direction, in
         degrees clockwise from north, or 0 on flat terrain) at each point,
         with the shape of `longitudes`; `numpy.nan` where the DEM sources do
-        not cover a point with valid data.
+        not cover a point with valid data, or for a `NaN` point.
 
     Raises:
         ValueError: If `baseline` is not positive, or if none of the
@@ -798,25 +630,8 @@ def compute_terrain_slope_aspect(
             np.full(shape, float(baseline)),
         )
     )
-    paths = [dem_paths] if isinstance(dem_paths, str) else list(dem_paths)
-    tiles = [
-        tile
-        for path in paths
-        if (
-            tile := _read_windowed_tile(
-                path,
-                float(np.min(sample_longitudes)),
-                float(np.min(sample_latitudes)),
-                float(np.max(sample_longitudes)),
-                float(np.max(sample_latitudes)),
-                padding=2,
-            )
-        )
-        is not None
-    ]
-    if not tiles:
-        raise ValueError("None of the provided DEM sources overlap the points.")
-    east, west, north, south = _interpolate_elevations(
+    tiles = read_tiles(dem_paths, sample_longitudes, sample_latitudes)
+    east, west, north, south = interpolate_elevations(
         tiles, sample_longitudes, sample_latitudes
     )
     # the elevation gradient (rise per meter) toward the east and north
@@ -834,7 +649,7 @@ def compute_terrain_slope_aspect(
 
 def add_local_incidence_angles(
     observations: gpd.GeoDataFrame,
-    dem_paths: str | list[str],
+    dem_paths: DemPaths,
     baseline: float = 30,
 ) -> gpd.GeoDataFrame:
     """
@@ -851,10 +666,12 @@ def add_local_incidence_angles(
 
     Args:
         observations (geopandas.GeoDataFrame): The observations, with point
-            geometries (longitude and latitude, in degrees) and the
-            platform's elevation angle and azimuth (`platform_alt` and
-            `platform_az` columns, in degrees) at each.
-        dem_paths (str | list[str]): One or more DEM raster sources (see
+            geometries (longitude and latitude, in degrees, if without a
+            coordinate reference system) and the platform's elevation angle
+            and azimuth (`platform_alt` and `platform_az` columns, in degrees)
+            at each.
+        dem_paths (str | os.PathLike | Sequence[str | os.PathLike]):
+            One or more DEM raster sources (see
             `compute_terrain_mask`), covering the points.
         baseline (float): See `compute_terrain_slope_aspect`.
 
@@ -886,8 +703,11 @@ def add_local_incidence_angles(
         return result
     if not (result.geometry.geom_type == "Point").all():
         raise ValueError("observations must have point geometries.")
+    points = result.geometry
+    if points.crs is not None:
+        points = points.to_crs("EPSG:4326")
     slope, aspect = compute_terrain_slope_aspect(
-        dem_paths, result.geometry.x.values, result.geometry.y.values, baseline
+        dem_paths, points.x.values, points.y.values, baseline
     )
     result["terrain_slope"] = slope
     result["terrain_aspect"] = aspect

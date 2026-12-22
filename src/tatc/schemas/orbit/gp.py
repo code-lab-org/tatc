@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import json
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, overload
 
@@ -23,6 +24,7 @@ from skyfield.toposlib import GeographicPosition
 
 from ... import config, constants, utils
 from ..._core.warnings import warn
+from ..._core.angles import wrap_degrees
 from ..._core.cache import get_cached
 from ..._core.computation import TimeRequest, run
 from ..._core.earth_orientation import interpolate_earth_orientation
@@ -425,33 +427,27 @@ class GeneralPerturbationsOrbit(BaseModel):
 
     def get_element_epochs(self) -> list[datetime]:
         """
-        Gets the epochs of all elements in this orbit. The epochs are cached
-        until the elements change (e.g. after appending or removing an
-        element), but not if an element's epoch is changed in place.
+        Gets the epochs of all elements in this orbit.
 
         Returns:
             list[datetime]: the epoch times
         """
-        return get_cached(
-            self,
-            "element_epochs",
-            tuple(id(el) for el in self.elements),
-            lambda: [el.epoch for el in self.elements],
-        )
+        return [el.epoch for el in self.elements]
 
     def _get_element_epochs_ns(self) -> npt.NDArray[np.datetime64]:
         """
-        Gets the epochs of all elements in this orbit as a cached array (see
-        `get_element_epochs`).
+        Gets the epochs of all elements in this orbit as an array (see
+        `get_element_epochs`), cached until they change.
 
         Returns:
             numpy.typing.NDArray[numpy.datetime64]: the epoch times
         """
+        epochs = self.get_element_epochs()
         return get_cached(
             self,
             "element_epochs_ns",
-            tuple(id(el) for el in self.elements),
-            lambda: utils.to_datetime64_ns(self.get_element_epochs()),
+            tuple(epochs),
+            lambda: utils.to_datetime64_ns(epochs),
         )
 
     def get_derived_orbit(
@@ -468,16 +464,17 @@ class GeneralPerturbationsOrbit(BaseModel):
         Returns:
             GeneralPerturbationsOrbit: the derived orbit
         """
-        derived_elements = []
-        for original_el in self.elements:
-            derived_el = original_el.model_copy(deep=True)
-            derived_el.mean_anomaly = np.mod(
-                derived_el.mean_anomaly + delta_mean_anomaly, 360
+        derived_elements = [
+            element.model_copy(
+                update={
+                    "mean_anomaly": wrap_degrees(
+                        element.mean_anomaly + delta_mean_anomaly
+                    ),
+                    "ra_of_asc_node": wrap_degrees(element.ra_of_asc_node + delta_raan),
+                }
             )
-            derived_el.ra_of_asc_node = np.mod(
-                derived_el.ra_of_asc_node + delta_raan, 360
-            )
-            derived_elements.append(derived_el)
+            for element in self.elements
+        ]
         return GeneralPerturbationsOrbit(
             elements=derived_elements,
             remove_drag=self.remove_drag,
@@ -900,13 +897,18 @@ class GeneralPerturbationsOrbit(BaseModel):
             velocity_au_per_d[:, mask] = track.velocity.au_per_d
         return Geocentric(position_au, velocity_au_per_d, t)
 
-    def get_orbit_track(self, times: datetime | list[datetime]) -> Geocentric:
+    def get_orbit_track(
+        self, times: datetime | Iterable[datetime] | npt.NDArray
+    ) -> Geocentric:
         """
         Gets the orbit track of this orbit at given time(s), in the inertial
         (GCRS) frame (see `get_orbit_track_at_time`).
 
         Args:
-            times (datetime | list[datetime]): time(s) at which to compute position/velocity.
+            times (datetime | Iterable[datetime] | numpy.typing.NDArray): The
+                time(s): a datetime, any number of them (a list, an array, a
+                pandas series, or an iterator), or numpy `datetime64` values,
+                taken as UTC.
 
         Returns:
             skyfield.positionlib.Geocentric: the orbit track position/velocity
@@ -927,14 +929,17 @@ class GeneralPerturbationsOrbit(BaseModel):
         return wgs84.geographic_position_of(self.get_orbit_track_at_time(t))
 
     def get_geographic_position(
-        self, times: datetime | list[datetime]
+        self, times: datetime | Iterable[datetime] | npt.NDArray
     ) -> GeographicPosition:
         """
         Gets the geodetic (WGS84) position of this orbit at given time(s), in
         an Earth-fixed frame (see `get_orbit_track_at_time`).
 
         Args:
-            times (datetime | list[datetime]): time(s) at which to compute geodetic position.
+            times (datetime | Iterable[datetime] | numpy.typing.NDArray): The
+                time(s): a datetime, any number of them (a list, an array, a
+                pandas series, or an iterator), or numpy `datetime64` values,
+                taken as UTC.
 
         Returns:
             skyfield.toposlib.GeographicPosition: the geodetic position
@@ -961,32 +966,43 @@ class GeneralPerturbationsOrbit(BaseModel):
                 (`longitude`, decimal degrees)
         """
         start_time, end_time = to_time(start), to_time(end)
+        # times are in days from the start, as a Julian date in one number
+        # resolves only 40 microseconds
+        duration = (end_time.whole - start_time.whole) + (
+            end_time.tt_fraction - start_time.tt_fraction
+        )
+
+        def get_time(days: npt.NDArray) -> Time:
+            return constants.timescale.tt_jd(
+                start_time.whole, start_time.tt_fraction + days
+            )
+
         step = (
             min(self.get_orbit_period(i) for i in range(len(self.elements)))
             / 40
             / timedelta(days=1)
         )
-        tt = np.append(np.arange(start_time.tt, end_time.tt, step), end_time.tt)
+        days = np.append(np.arange(0, duration, step), duration)
         position, _ = self.get_orbit_track_at_time(
-            constants.timescale.tt_jd(tt)
+            get_time(days)
         ).frame_xyz_and_velocity(itrs)
         z = position.m[2]
         index = np.flatnonzero((z[:-1] < 0) & (z[1:] >= 0))
         # linear interpolation between the bracketing samples
-        guess = tt[index] + (tt[index + 1] - tt[index]) * (
+        guess = days[index] + (days[index + 1] - days[index]) * (
             -z[index] / (z[index + 1] - z[index])
         )
         for _ in range(10):
             if len(guess) == 0:
                 break
             position, velocity = self.get_orbit_track_at_time(
-                constants.timescale.tt_jd(guess)
+                get_time(guess)
             ).frame_xyz_and_velocity(itrs)
             correction_s = position.m[2] / velocity.m_per_s[2]
             guess = guess - correction_s / 86400
             if np.max(np.abs(correction_s)) < 1e-6:
                 break
-        guess = guess[(guess >= start_time.tt) & (guess < end_time.tt)]
+        guess = guess[(guess >= 0) & (guess < duration)]
         if len(guess) == 0:
             return pd.DataFrame(
                 {
@@ -994,7 +1010,7 @@ class GeneralPerturbationsOrbit(BaseModel):
                     "longitude": pd.Series([], dtype=float),
                 }
             )
-        nodes = constants.timescale.tt_jd(guess)
+        nodes = get_time(guess)
         position, _ = self.get_orbit_track_at_time(nodes).frame_xyz_and_velocity(itrs)
         return pd.DataFrame(
             {

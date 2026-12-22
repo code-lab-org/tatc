@@ -19,9 +19,16 @@ import pandas as pd
 import shapely
 
 from .. import constants
-from ..utils._grids import FieldGrid, median_step, unit_vectors
+from ..utils._grids import (
+    FieldGrid,
+    continuous_longitudes,
+    median_step,
+    wrap_longitudes,
+)
+from ..utils._polygons import get_centers
 from .._core.results import get_observation_times
 from .._core.time import get_local_solar_hours
+from ._inputs import to_geographic
 
 
 def _get_points(geometries: gpd.GeoSeries) -> tuple[np.ndarray, np.ndarray]:
@@ -56,12 +63,10 @@ def _field_times(field: Any, dimension: str, times: pd.Series) -> np.ndarray:
 
 def _field_longitudes(field: Any, dimension: str, longitude: np.ndarray) -> np.ndarray:
     """
-    Converts longitudes to the convention of a field: [0, 360) if its
-    longitudes exceed 180 degrees, else [-180, 180).
+    Converts longitudes to the convention of a field (see
+    `tatc.utils._grids.wrap_longitudes`).
     """
-    if float(field[dimension].max()) > 180:
-        return np.mod(longitude, 360)
-    return (longitude + 180) % 360 - 180
+    return wrap_longitudes(longitude, field[dimension].to_numpy())
 
 
 def _coordinate_extent(values: np.ndarray) -> tuple[float, float]:
@@ -89,11 +94,12 @@ def _outside_field(
     Finds the places outside the extent of a field (see `_coordinate_extent`),
     as of a regional nature run, in latitude and, unless the field's
     longitudes go around the globe, in longitude (in the field's convention,
-    see `_field_longitudes`).
+    see `_field_longitudes`, of the arc they span, see
+    `tatc.utils._grids.continuous_longitudes`).
     """
     low, high = _coordinate_extent(field[lat_dim].to_numpy())
     outside = (latitude < low) | (latitude > high)
-    low, high = _coordinate_extent(field[lon_dim].to_numpy())
+    low, high = _coordinate_extent(continuous_longitudes(field[lon_dim].to_numpy()))
     if high - low < 360 - 1e-9:
         outside |= (longitude < low) | (longitude > high)
     return outside
@@ -125,7 +131,9 @@ def _regular_indexers(
     Gets the indexers of places on a regular grid, along a dimension, by which
     to select a field (`sel` by the nearest values, or `interp` by linear
     interpolation), and the field to index: of the longitudes in the field's
-    convention (see `_field_longitudes`), and, of a grid whose longitudes go
+    convention (see `_field_longitudes`; of a regional grid across the ends
+    of its convention, the field with its longitudes on one arc, see
+    `tatc.utils._grids.continuous_longitudes`), and, of a grid whose longitudes go
     around the globe (see `_around_globe`), across the gap between its last
     and first longitudes (as `tatc.utils._grids.FieldGrid.nearest` finds the
     nearest cells): the longitudes in the gap shifted by 360 degrees toward
@@ -136,6 +144,13 @@ def _regular_indexers(
     import xarray as xr
 
     longitude = _field_longitudes(field, lon_dim, longitude)
+    values = field[lon_dim].to_numpy().astype(float)
+    continuous = continuous_longitudes(values)
+    if not np.array_equal(continuous, values, equal_nan=True):
+        # (in order, with a meridian at both ends of the convention, as -180
+        # and 180 degrees, once)
+        unique, first = np.unique(continuous, return_index=True)
+        field = field.isel({lon_dim: first}).assign_coords({lon_dim: unique})
     around = _around_globe(field, lon_dim)
     if around is not None:
         values = field[lon_dim].to_numpy().astype(float)
@@ -295,11 +310,13 @@ def _sample_values(
     latitude: np.ndarray,
     method: str,
     dimensions: Mapping[str, str] | None,
+    time_method: str = "nearest",
 ) -> np.ndarray:
     """
     Samples a field at times and places (see `sample_field`): its nearest
-    value (`NaN` outside the period or extent of the field) or (on a regular
-    grid) its linear interpolation in time and space.
+    value (`NaN` outside the period or extent of the field, and optionally
+    interpolated in time) or (on a regular grid) its linear interpolation in
+    time and space.
 
     Args:
         field (xarray.DataArray): The field.
@@ -309,6 +326,8 @@ def _sample_values(
         method (str): `"nearest"` or `"linear"`.
         dimensions (Mapping[str, str] | None): The names of the field's
             dimensions of `time`, `lat`, and `lon`, if not the defaults.
+        time_method (str): The times of the nearest values: `"nearest"` or
+            `"linear"`.
 
     Returns:
         numpy.ndarray: the values
@@ -323,8 +342,27 @@ def _sample_values(
     grid = _get_grid(field, dimensions, time_dim)
     _check_method(grid, method)
     sample_times = _field_times(field, time_dim, pd.Series(times))
+    if method == "nearest" and time_method == "linear":
+        # the nearest values at the steps before and after each time
+        step, following, fraction, outside = _get_time_steps(
+            field, time_dim, sample_times, time_method
+        )
+        steps = pd.to_datetime(field[time_dim].to_numpy(), utc=True)
+        before, after = (
+            _sample_values(
+                field, pd.Series(steps[i]), longitude, latitude, method, dimensions
+            )
+            for i in (step, following)
+        )
+        fraction = fraction.reshape(-1, *[1] * (before.ndim - 1))
+        values = np.where(fraction == 0, before, before + fraction * (after - before))
+        values[outside] = np.nan
+        return values
     if grid.kind == "regular":
         lat_dim, lon_dim = grid.dims
+        steps = pd.Index(field[time_dim].to_numpy())
+        if not (steps.is_monotonic_increasing or steps.is_monotonic_decreasing):
+            field = field.sortby(time_dim)
         indexed, where = _regular_indexers(
             field, lat_dim, lon_dim, longitude, latitude, method, "sample"
         )
@@ -403,7 +441,7 @@ def _check_dimensions(field: Any, grid: FieldGrid, time_dim: str) -> None:
 
 def _get_time_steps(
     field: Any, time_dim: str, times: np.ndarray, time_method: str
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Gets the time steps of a field at which to sample each time: the nearest
     step (`time_method="nearest"`), or the steps before and after it and the
@@ -412,13 +450,16 @@ def _get_time_steps(
     the nearest step; at all for linear interpolation).
 
     Returns:
-        tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]: the first step
-            (by index), the fraction toward the next step (zero for the
-            nearest step), and whether each time is outside
+        tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray, numpy.ndarray]:
+            the first step and the next step in time (by index, whatever the
+            order of the field's times), the fraction toward the next step
+            (zero for the nearest step), and whether each time is outside
     """
     if time_method == "nearest":
+        nearest = _nearest_times(field, time_dim, times)
         return (
-            _nearest_times(field, time_dim, times),
+            nearest,
+            nearest,
             np.zeros(len(times)),
             _outside_period(field, time_dim, times),
         )
@@ -428,14 +469,14 @@ def _get_time_steps(
     times = _to_nanoseconds(times)
     outside = (times < ordered[0]) | (times > ordered[-1])
     if len(ordered) == 1:
-        return np.zeros(len(times), dtype=np.intp), np.zeros(len(times)), outside
+        only = np.zeros(len(times), dtype=np.intp)
+        return only, only, np.zeros(len(times)), outside
     before = np.clip(
         np.searchsorted(ordered, times, side="right") - 1, 0, len(ordered) - 2
     )
     fraction = (times - ordered[before]) / (ordered[before + 1] - ordered[before])
     fraction = np.clip(fraction, 0, 1)
-    # the next step, if any weight falls on it (as is not the case at the last time)
-    return order[before], fraction, outside
+    return order[before], order[before + 1], fraction, outside
 
 
 def _get_footprints(
@@ -502,40 +543,6 @@ _EDGE_POINTS = 10
 of a region) at which to find the share of it within the extent of a grid."""
 
 
-def _get_centers(geometry: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Gets the longitudes and latitudes (degrees) of the centers of geometries:
-    their centroids, or, of those of several parts spanning more than 180
-    degrees of longitude (as regions split at the antimeridian, see
-    `tatc.utils.geometry.split_polygon`), the mean of the Earth-centered unit
-    vectors of the centroids of their parts, weighted by their areas.
-    """
-    centroid = shapely.centroid(geometry)
-    longitude = shapely.get_x(centroid).astype(float)
-    latitude = shapely.get_y(centroid).astype(float)
-    bounds = shapely.bounds(geometry)
-    split = np.flatnonzero(
-        (shapely.get_num_geometries(geometry) > 1) & (bounds[:, 2] - bounds[:, 0] > 180)
-    )
-    if len(split):
-        parts, owner = shapely.get_parts(geometry[split], return_index=True)
-        weight = shapely.area(parts)
-        total = np.bincount(owner, weights=weight, minlength=len(split))
-        # parts without area (of geometries without area) weigh equally
-        weight = np.where(total[owner] > 0, weight, 1.0)
-        part_centroid = shapely.centroid(parts)
-        vectors = unit_vectors(
-            shapely.get_x(part_centroid), shapely.get_y(part_centroid)
-        )
-        summed = np.zeros((len(split), 3))
-        np.add.at(summed, owner, vectors * weight[:, None])
-        longitude[split] = np.degrees(np.arctan2(summed[:, 1], summed[:, 0]))
-        latitude[split] = np.degrees(
-            np.arctan2(summed[:, 2], np.hypot(summed[:, 0], summed[:, 1]))
-        )
-    return longitude, latitude
-
-
 def _destinations(
     longitude: np.ndarray, latitude: np.ndarray, east: np.ndarray, north: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -585,7 +592,7 @@ class _Weights:
         self.method = method
         self.footprint = footprint
         geometry = observations.geometry.to_numpy()
-        self.longitude, self.latitude = _get_centers(geometry)
+        self.longitude, self.latitude = get_centers(geometry)
         if method == "footprint":
             (
                 self.along,
@@ -811,7 +818,7 @@ def _get_regions(
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Gets the distance (meters) from the center of each region (see
-    `_get_centers`) within which to find its cells (to the farthest corner of
+    `get_centers`) within which to find its cells (to the farthest corner of
     the bounds of any of its parts), and its geodesic area (square meters,
     zero for points and lines).
     """
@@ -863,7 +870,7 @@ def _sample_weighted(
     _check_dimensions(field, grid, time_dim)
     weights = _Weights(observations, grid, grid.cell_areas(field), method, footprint)
     weighted = weights.is_weighted()
-    step, fraction, outside = _get_time_steps(
+    step, following, fraction, outside = _get_time_steps(
         field, time_dim, _field_times(field, time_dim, times), time_method
     )
     shares = (1 - fraction, fraction)
@@ -877,7 +884,7 @@ def _sample_weighted(
         group = np.flatnonzero((step == first) & ~outside)
         slices = [_get_slice(field, grid, time_dim, first)]
         if np.any(fraction[group] > 0):
-            slices.append(_get_slice(field, grid, time_dim, first + 1))
+            slices.append(_get_slice(field, grid, time_dim, following[group[0]]))
         nearest = np.zeros(len(group))
         for values, share in zip(slices, shares):
             nearest += np.where(
@@ -1133,11 +1140,12 @@ def sample_field(
     scene) are applied to the nearest or interpolated values of each
     observation's levels. See `sample_profiles` for the values of each level.
 
-    The time of a footprint or region is that of the nearest time step of the
-    field (`time_method="nearest"`, as suits a field of means over intervals
+    The time of a sample is that of the nearest time step of the field
+    (`time_method="nearest"`, as suits a field of means over intervals
     centered on its times), or its values are interpolated linearly between
     the steps before and after it (`"linear"`, with no value outside the
-    field's period).
+    field's period), as they are, like those in space, of
+    `method="linear"`.
 
     Args:
         observations (geopandas.GeoDataFrame): The observations, with the time
@@ -1170,8 +1178,8 @@ def sample_field(
             (`level`), if it has others.
         footprint (str): The shape of footprints (`method="footprint"`):
             `"gaussian"` or `"uniform"`.
-        time_method (str): The times of footprints and regions: `"nearest"`
-            or `"linear"`.
+        time_method (str): The times of samples: `"nearest"` or `"linear"`
+            (always linear for `method="linear"`).
         min_valid_fraction (float): The least share of a footprint's or
             region's weight on cells with values for it to have a value.
         level (float | None): The value of the field's vertical coordinate
@@ -1254,6 +1262,7 @@ def sample_field(
             field_of_view,
         )
         return result
+    observations = to_geographic(observations)
     if weighted:
         result[name], result[f"{name}_valid_fraction"] = _sample_weighted(
             observations,
@@ -1267,7 +1276,9 @@ def sample_field(
         )
         return result
     longitude, latitude = _get_points(observations.geometry)
-    values = _sample_values(field, times, longitude, latitude, method, dimensions)
+    values = _sample_values(
+        field, times, longitude, latitude, method, dimensions, time_method
+    )
     if level_weights is not None:
         values = _weigh_levels(values, level_weights)
     result[name] = values
@@ -1301,7 +1312,8 @@ def _interpolate_heights(
     v_low, v_high = values[rows, lower], values[rows, upper]
     with np.errstate(invalid="ignore", divide="ignore"):
         share = np.where(h_high > h_low, (target[:, 0] - h_low) / (h_high - h_low), 0)
-    result = v_low + share * (v_high - v_low)
+    # (at the height of a level, whatever the next level's value, if any)
+    result = np.where(share == 0, v_low, v_low + share * (v_high - v_low))
     return np.where(valid, result, np.nan)
 
 
@@ -1377,6 +1389,7 @@ def sample_profiles(
         raise ValueError("profiles need a field with a vertical dimension")
     levels = field[vertical].to_numpy()
     times = get_observation_times(observations, time_column).reset_index(drop=True)
+    observations = to_geographic(observations)
     geometry = observations.geometry.to_numpy()
     # the vertices of points and multipoints, at heights or not
     pointed = np.isin(
@@ -1394,7 +1407,7 @@ def sample_profiles(
     elevated[vertex_owner] = True
     flat = np.flatnonzero(~elevated)
     flat_longitude, flat_latitude = _get_points(observations.geometry.iloc[flat])
-    frames = []
+    frames, owners = [], []
     columns = observations.drop(columns=observations.geometry.name)
     if len(vertices):
         values = _sample_values(
@@ -1420,6 +1433,7 @@ def sample_profiles(
         frame[name] = _interpolate_heights(level_heights, values, vertices[:, 2])
         frame["geometry"] = shapely.points(vertices)
         frames.append(frame)
+        owners.append(vertex_owner)
     if len(flat):
         values = _sample_values(
             field,
@@ -1453,16 +1467,17 @@ def sample_profiles(
             shapely.points(flat_longitude, flat_latitude), len(levels)
         )
         frames.append(frame)
+        owners.append(np.repeat(flat, len(levels)))
     if not frames:
         frame = columns.iloc[:0].reset_index(names="observation")
         for column in ("level", "height", name):
             frame[column] = pd.Series(dtype=float)
         frame["geometry"] = pd.Series(dtype=object)
         frames.append(frame)
+        owners.append(np.array([], dtype=int))
     result = pd.concat(frames, ignore_index=True)
-    order = np.argsort(
-        pd.Index(observations.index).get_indexer(result["observation"]), kind="stable"
-    )
+    # in the order of the observations (by position: their labels may repeat)
+    order = np.argsort(np.concatenate(owners), kind="stable")
     return gpd.GeoDataFrame(
         result.iloc[order].reset_index(drop=True),
         geometry="geometry",
@@ -1646,7 +1661,7 @@ def sample_climatology(
     if len(observations) == 0 or not has_hours:
         return at(month_index)
     count = len(centers)
-    longitude, _ = _get_points(observations.geometry)
+    longitude, _ = _get_points(to_geographic(observations.geometry))
     hours = get_local_solar_hours(times, longitude)
     # the time of the climatology at or before each hour, around the day
     before = (np.searchsorted(centers, hours, side="right") - 1) % count

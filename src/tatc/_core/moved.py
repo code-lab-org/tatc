@@ -59,9 +59,14 @@ def _warn_moved(name: str) -> None:
     """
     Warns that the former path of a moved module is deprecated.
     """
+    current = MOVED[name]
     deprecate(
         f"the module {name}",
-        f"import {MOVED[name]} (or the names of its package) instead",
+        (
+            "it is internal to TAT-C, with no public replacement"
+            if current.startswith("tatc._core.")
+            else f"import {current} (or the names of its package) instead"
+        ),
     )
 
 

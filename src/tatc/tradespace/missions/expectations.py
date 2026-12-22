@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
@@ -37,18 +37,35 @@ class ExactExpectationsError(ValueError):
     """
 
 
+class _Group(NamedTuple):
+    """
+    A launch group of a deployment without restoration (see
+    `_launch_groups`): the positions of a launch of the deployment, which its
+    planned replacements carry again, and probabilities at each time.
+    """
+
+    members: list[int]
+    """The positions (in order of the planes' positions)."""
+    operating: np.ndarray
+    """The probability that exactly a given set of the satellites of the
+    group operates, by their number (rows, from none to all) and time: as the
+    satellites are of one type and launched together, it depends only on
+    their number `a` of the `n` of the group, as the sum over its launches of
+    the probability that the launch is the latest that succeeded times `S **
+    a * (1 - S) ** (n - a)`, for the survival `S` of its satellites, and the
+    probability that none has succeeded if `a` is 0."""
+    expected: np.ndarray
+    """The expected share of its satellites that operate."""
+    launched: np.ndarray
+    """Whether it has launched."""
+
+
 def _launch_groups(
     deployment: Deployment, model: FailureModel, times: np.ndarray
-) -> tuple[int, list[tuple]]:
+) -> tuple[int, list[_Group]]:
     """
-    Gets the launch groups of a deployment without restoration: the
-    positions of each launch of the deployment (in order of the planes'
-    positions), which its planned replacements carry again. For each group,
-    at each time: the probability that each of its launches so far is the
-    latest that succeeded (`weights`, launches by times), the survival of
-    the satellites of each since its launch (`survival`, launches by times),
-    the probability that none has succeeded (`none`), and whether the group
-    has launched.
+    Gets the number of positions of a deployment without restoration, and
+    its launch groups (see `_Group`) at times.
     """
     offsets = np.cumsum([0] + [plane.satellites for plane in deployment.planes])
     launches: dict[tuple[int, int], list] = {}
@@ -79,41 +96,54 @@ def _launch_groups(
                 for launch in sequence
             ]
         )
-        none = p ** flown.sum(axis=0)
-        groups.append((members, weights, survival, none, flown.any(axis=0)))
+        # the probability that each launch so far is the latest that
+        # succeeded is `weights`, and that none has is `p ** flown`
+        size = len(members)
+        operating = np.array(
+            [
+                np.sum(weights * survival**a * (1 - survival) ** (size - a), axis=0)
+                for a in range(size + 1)
+            ]
+        )
+        operating[0] += p ** flown.sum(axis=0)
+        expected = np.sum(weights * survival, axis=0)
+        groups.append(_Group(members, operating, expected, flown.any(axis=0)))
     return int(offsets[-1]), groups
 
 
-def _group_operating(group: tuple, count: int) -> np.ndarray:
+def _get_sets(
+    groups: list[_Group], count: int, levels: int
+) -> list[tuple[float, tuple[int, ...]]]:
     """
-    Gets the probability at each time that exactly a given set of `count`
-    satellites of a launch group operates (see `_set_weight`).
-    """
-    members, weights, survival, none, _ = group
-    probability = np.sum(
-        weights * survival**count * (1 - survival) ** (len(members) - count), axis=0
-    )
-    return probability + none if count == 0 else probability
-
-
-def _set_weight(active: np.ndarray, groups: list) -> float:
-    """
-    Gets the share of the mission's time in which exactly the active
-    positions operate, in expectation: at each time, the product over the
+    Gets the sets of positions of which at most `levels` are missing, each
+    with the share of the mission's time in which exactly those positions
+    operate, in expectation: the mean over the times of the product over the
     launch groups of the probability that exactly the active satellites of
-    the group operate, which (as they are of one type and launched together)
-    depends only on their number `a` of the `n` of the group: the sum over
-    its launches of the probability that the launch is the latest that
-    succeeded times `S ** a * (1 - S) ** (n - a)`, for the survival `S` of
-    its satellites, and the probability that none has succeeded if `a` is 0.
+    the group operate (see `_Group.operating`), which is the same for the
+    sets that miss as many satellites of each group. Sets that never operate
+    are left out.
     """
-    probability = 1.0
-    for group in groups:
-        probability = probability * _group_operating(group, int(active[group[0]].sum()))
-    return float(np.mean(probability))
+    group_of = {k: index for index, group in enumerate(groups) for k in group.members}
+    shares: dict[tuple[int, ...], float] = {}
+    sets = []
+    for missing in range(levels + 1):
+        for gone in itertools.combinations(range(count), missing):
+            lost = [0] * len(groups)
+            for position in gone:
+                lost[group_of[position]] += 1
+            key = tuple(lost)
+            if key not in shares:
+                probability = 1.0
+                for group, number in zip(groups, key):
+                    probability = probability * group.operating[-1 - number]
+                shares[key] = float(np.mean(probability))
+            if shares[key] > 0:
+                active = tuple(k for k in range(count) if k not in gone)
+                sets.append((shares[key], active))
+    return sets
 
 
-def _missing_levels(groups: list, count: int, tolerance: float) -> int:
+def _missing_levels(groups: list[_Group], count: int, tolerance: float) -> int:
     """
     Gets the most positions missing of the sets that exact expectations
     enumerate (see `exact_expectations`): the least number such that the
@@ -125,13 +155,13 @@ def _missing_levels(groups: list, count: int, tolerance: float) -> int:
     """
     if not groups:
         return count
-    distribution = np.zeros((count + 1, len(groups[0][3])))
+    distribution = np.zeros((count + 1, len(groups[0].launched)))
     distribution[0] = 1.0
     for group in groups:
-        size = len(group[0])
+        size = len(group.members)
         combined = np.zeros_like(distribution)
         for gone in range(size + 1):
-            share = math.comb(size, gone) * _group_operating(group, size - gone)
+            share = math.comb(size, gone) * group.operating[size - gone]
             combined[gone:] += share * distribution[: count + 1 - gone]
         distribution = combined
     covered = np.cumsum(distribution.mean(axis=1))
@@ -142,22 +172,6 @@ def _missing_levels(groups: list, count: int, tolerance: float) -> int:
 def _sets(count: int, levels: int) -> int:
     """The sets of `count` positions of which at most `levels` are missing."""
     return sum(math.comb(count, missing) for missing in range(levels + 1))
-
-
-def _exact_sets(
-    deployment: Deployment,
-    model: FailureModel,
-    tolerance: float = 1e-3,
-    steps: int = 400,
-) -> int:
-    """
-    Gets the number of sets of satellites that exact expectations of a
-    deployment enumerate (see `exact_expectations`), without enumerating
-    them: the sets of at most the number of positions missing that cover
-    all but `tolerance` of the mission's time.
-    """
-    count, groups = _launch_groups(deployment, model, _times(deployment, steps))
-    return _sets(count, _missing_levels(groups, count, tolerance))
 
 
 def _times(deployment: Deployment, steps: int) -> np.ndarray:
@@ -259,26 +273,16 @@ def exact_expectations(
     # availability: the expected years of operation of the positions, as a
     # share of those of the planned deployment
     operating = sum(
-        len(members) * float(np.mean(np.sum(weights * survival, axis=0)))
-        for members, weights, survival, _, _ in groups
+        len(group.members) * float(np.mean(group.expected)) for group in groups
     )
     planned = sum(
-        len(members) * float(np.mean(launched)) for members, _, _, _, launched in groups
+        len(group.members) * float(np.mean(group.launched)) for group in groups
     )
     availability = operating / planned if planned > 0 else math.nan
-    # enumerate the sets by the number of positions missing
-    weights: list[tuple[float, tuple[int, ...]]] = []
-    for missing in range(levels + 1):
-        for gone in itertools.combinations(range(count), missing):
-            active = np.ones(count, dtype=bool)
-            active[list(gone)] = False
-            weight = _set_weight(active, groups)
-            if weight > 0:
-                weights.append((weight, tuple(np.flatnonzero(active))))
-    weights.sort(key=lambda item: -item[0])
     totals: dict[str, float] = {}
     evaluated, sets = 0.0, 0
-    for weight, members in weights:
+    enumerated = _get_sets(groups, count, levels)
+    for weight, members in sorted(enumerated, key=lambda item: -item[0]):
         # the metrics of the set, as of a phase in which it operates
         for name, value in capability(names[k] for k in members).items():
             if name in _PHASE_COLUMNS:

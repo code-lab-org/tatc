@@ -9,8 +9,9 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import pytest
-from shapely.geometry import Point, box
+from shapely.geometry import Point, Polygon, box
 
 from tatc.export import to_cf_netcdf, to_ioda
 
@@ -39,6 +40,19 @@ def _observations():
         geometry=[Point(10, 20, 1500), Point(-30, -5), box(0, 0, 2, 2)],
         crs="EPSG:4326",
     )
+
+
+def _export_ioda(observations, *groups, **arguments):
+    """Exports observations and reads the variables of groups, by name."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "observations.nc4"
+        to_ioda(observations, path, **arguments)
+        with netCDF4.Dataset(path) as dataset:
+            return {
+                name: (variable[:], getattr(variable, "units", None))
+                for group in groups
+                for name, variable in dataset[group].variables.items()
+            }
 
 
 class TestCFNetCDF(unittest.TestCase):
@@ -151,6 +165,42 @@ class TestCFNetCDF(unittest.TestCase):
                 np.testing.assert_array_equal(
                     read.time.values[[0, 2]], dataset.time.values[[0, 2]]
                 )
+
+    def test_projected(self):
+        """Observations of a projected coordinate system are exported at their
+        longitudes and latitudes."""
+        expected = to_cf_netcdf(_observations())
+        dataset = to_cf_netcdf(_observations().to_crs("EPSG:3857"))
+        for name in ("lon", "lat", "height"):
+            np.testing.assert_allclose(dataset[name], expected[name], atol=1e-3)
+
+    def test_missing_geometry(self):
+        """Observations with a missing or empty geometry have missing places."""
+        observations = _observations()
+        observations.geometry = [None, Point(), Polygon()]
+        dataset = to_cf_netcdf(observations)
+        self.assertTrue(np.isnan(dataset.lon).all())
+        self.assertTrue(np.isnan(dataset.lat).all())
+        self.assertNotIn("height", dataset.coords)
+
+    def test_durations(self):
+        """Durations are exported in seconds, and are missing if unknown."""
+        observations = _observations().assign(
+            access=pd.to_timedelta([60, None, 1.5], unit="s")
+        )
+        self.assertNotIn("access", to_cf_netcdf(observations))
+        dataset = to_cf_netcdf(observations, variables="access")
+        np.testing.assert_array_equal(dataset.access, [60, np.nan, 1.5])
+        self.assertEqual(dataset.access.attrs["units"], "s")
+
+    def test_invalid_columns(self):
+        """Columns that are not numbers, and attributes of missing columns, are
+        rejected."""
+        for column in ("satellite", "epoch"):
+            with self.assertRaisesRegex(ValueError, f"'{column}'.*must have numbers"):
+                to_cf_netcdf(_observations(), variables=[column])
+        with self.assertRaisesRegex(ValueError, "no columns"):
+            to_cf_netcdf(_observations(), attributes={"temp": {"units": "K"}})
 
 
 class TestIODA(unittest.TestCase):
@@ -293,3 +343,99 @@ class TestIODA(unittest.TestCase):
                     variable[:], [epoch, -9223372036854775806, epoch + 3600]
                 )
                 self.assertEqual(variable._FillValue, -9223372036854775806)
+
+    def test_projected(self):
+        """Observations of a projected coordinate system are exported at their
+        longitudes and latitudes."""
+        read = _export_ioda(
+            _observations().to_crs("EPSG:3857"),
+            "MetaData",
+            variables={"temperature": "airTemperature"},
+        )
+        np.testing.assert_allclose(read["longitude"][0][:2], [10, -30], rtol=1e-6)
+        np.testing.assert_allclose(read["latitude"][0][:2], [20, -5], rtol=1e-6)
+
+    def test_metadata_types(self):
+        """Metadata of integers are integers, with their missing values, and
+        durations are in seconds."""
+        observations = _observations().assign(
+            identifier=pd.array([2**24 + 1, None, 3], dtype="Int64"),
+            large=[2**40 + 1, 2, 3],
+            # the fill value of int32, which would be read as missing
+            fill=[-(2**31) + 1, 2, 3],
+            access=pd.to_timedelta([60, None, 1.5], unit="s"),
+        )
+        read = _export_ioda(
+            observations,
+            "MetaData",
+            variables={"temperature": "airTemperature"},
+            metadata={
+                "identifier": "satelliteIdentifier",
+                "large": "large",
+                "fill": "fill",
+                "valid_obs": "valid",
+                "access": "duration",
+            },
+        )
+        identifier, large = read["satelliteIdentifier"][0], read["large"][0]
+        self.assertEqual(identifier.dtype, np.int32)
+        self.assertEqual(identifier.tolist(), [2**24 + 1, None, 3])
+        self.assertEqual(large.dtype, np.int64)
+        self.assertEqual(large.tolist(), [2**40 + 1, 2, 3])
+        self.assertEqual(read["fill"][0].tolist(), [-(2**31) + 1, 2, 3])
+        self.assertEqual(read["valid"][0].dtype, np.int32)
+        self.assertEqual(read["valid"][0].tolist(), [1, 1, 0])
+        self.assertEqual(read["duration"][0].tolist(), [60, None, 1.5])
+        self.assertEqual(read["duration"][1], "s")
+
+    def test_missing_observation(self):
+        """Values of no profile have a missing sequence number."""
+        read = _export_ioda(
+            _observations().assign(observation=[7, np.nan, 4]),
+            "MetaData",
+            variables={"temperature": "airTemperature"},
+        )
+        self.assertEqual(read["sequenceNumber"][0].tolist(), [1, None, 0])
+
+    def test_invalid_arguments(self):
+        """Invalid arguments are rejected before a file is replaced."""
+        valid = {"variables": {"temperature": "airTemperature"}}
+        invalid = {
+            "that are not variables": [
+                {"errors": {"temperature_observed": "temperature_error_std"}},
+                {"qc": {"temp": "flag"}},
+            ],
+            "no columns": [{"units": {"temp": "K"}}],
+            "more than one variable": [
+                {"metadata": {"flag": "latitude"}},
+                {"variables": {"temperature": "x", "temperature_observed": "x"}},
+            ],
+            "must have numbers": [
+                {"metadata": {"satellite": "satelliteIdentifier"}},
+                {"variables": {"epoch": "x"}},
+            ],
+            "must not have a group": [
+                {"variables": {"temperature": "ObsValue/airTemperature"}},
+            ],
+            "must be int32 integers": [
+                {"qc": {"temperature": "temperature_error_std"}},
+                {"qc": {"temperature": "huge"}},
+            ],
+            "beyond those of int64": [{"metadata": {"huge": "huge"}}],
+        }
+        observations = _observations().assign(
+            huge=np.array([2**64 - 1, 2, 3], dtype=np.uint64)
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "observations.nc4"
+            to_ioda(observations, path, **valid)
+            content = path.read_bytes()
+            for message, cases in invalid.items():
+                for arguments in cases:
+                    with self.subTest(arguments=arguments):
+                        with self.assertRaisesRegex(ValueError, message):
+                            to_ioda(observations, path, **(valid | arguments))
+            # an attribute that netCDF4 rejects while the file is written
+            with self.assertRaisesRegex(TypeError, "attribute"):
+                to_ioda(observations, path, **valid, global_attributes={"start": START})
+            self.assertEqual(path.read_bytes(), content)

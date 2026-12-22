@@ -105,6 +105,31 @@ def _find_coincident_periods(
     )
 
 
+def _count_before(
+    keys: tuple[np.ndarray, np.ndarray],
+    queries: tuple[np.ndarray, np.ndarray],
+    side: str,
+) -> np.ndarray:
+    """
+    Counts the keys (each a target code and a time, in order) before each
+    query (likewise, in any order), as `numpy.searchsorted` does for a single
+    array: those less than it (`side="left"`), or also those equal to it
+    (`"right"`).
+    """
+    count, total = len(keys[0]), len(keys[0]) + len(queries[0])
+    is_query = np.arange(total) >= count
+    order = np.lexsort(
+        (
+            is_query if side == "right" else ~is_query,
+            np.concatenate([keys[1], queries[1]]),
+            np.concatenate([keys[0], queries[0]]),
+        )
+    )
+    before = np.empty(total, dtype=np.int64)
+    before[order] = np.cumsum(~is_query[order])
+    return before[count:]
+
+
 def find_coincident_observations(
     observations: gpd.GeoDataFrame,
     min_platforms: int = 2,
@@ -190,31 +215,27 @@ def find_coincident_observations(
     if len(period_target) == 0:
         return get_empty_observation_frame(platform_columns)
     # each observation overlapping a period contributes to it, in order of
-    # its start time
-    candidates = pd.DataFrame(
-        {
-            "target": target,
-            "widened_start": start,
-            "widened_end": end,
-            "start": _get_naive_utc(observed_start),
-            "rank": pd.Index(PLATFORM_COLUMNS).get_indexer(get_platform_kinds(gdf)),
-            "platform": platform,
-            **{column: gdf[column].to_numpy() for column in platform_columns},
-            "instrument": gdf["instrument"].to_numpy(),
-        }
+    # its start time: the periods of a target are in order and do not overlap,
+    # so those that an observation overlaps are consecutive
+    first = _count_before((period_target, period_end), (target, start), "left")
+    last = _count_before((period_target, period_start), (target, end), "right")
+    counts = np.maximum(last - first, 0)
+    row = np.repeat(np.arange(len(gdf)), counts)
+    period = (
+        first[row] + np.arange(len(row)) - np.repeat(np.cumsum(counts) - counts, counts)
     )
     contributors = pd.DataFrame(
         {
-            "period": np.arange(len(period_target)),
-            "target": period_target,
-            "period_start": period_start,
-            "period_end": period_end,
+            "period": period,
+            "start": _get_naive_utc(observed_start)[row],
+            "rank": pd.Index(PLATFORM_COLUMNS).get_indexer(get_platform_kinds(gdf))[
+                row
+            ],
+            "platform": platform[row],
+            **{column: gdf[column].to_numpy()[row] for column in platform_columns},
+            "instrument": gdf["instrument"].to_numpy()[row],
         }
-    ).merge(candidates, on="target")
-    contributors = contributors[
-        (contributors["widened_start"] <= contributors["period_end"])
-        & (contributors["widened_end"] >= contributors["period_start"])
-    ]
+    )
     if instantaneous:
         # each coincident observation spans the epochs of its contributors
         period_start = contributors.groupby("period")["start"].min().to_numpy()

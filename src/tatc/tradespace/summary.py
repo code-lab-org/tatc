@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -46,6 +45,7 @@ from .statistics import (
 from .tables import (
     FEASIBLE,
     JUDGMENT,
+    attributed_records,
     draw_resamples,
     feasible_records,
     groups,
@@ -109,12 +109,12 @@ def _evaluate(
     columns: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
     """
-    Computes statistics of each design from the values of the columns of the
-    results in its replicates (of the replicates `columns`, or all).
+    Computes statistics of each design from the values of their metrics (by
+    the name of the statistic) in its replicates (`columns`, or all).
     """
     computed = {}
     for name, statistic in statistics.items():
-        matrix = statistic.values_of(values)
+        matrix = values[name]
         computed[name] = statistic.reduce(
             matrix if columns is None else matrix[:, columns]
         )
@@ -134,23 +134,6 @@ def _across_groups(results: pd.DataFrame, across: Across | None) -> list | None:
             + "(such as the scenarios of a study, see Study)"
         )
     return list(pd.unique(results[across.column]))
-
-
-def _attributed(
-    infeasible: pd.DataFrame, by: Sequence[str], key: Sequence[Any]
-) -> pd.DataFrame:
-    """
-    Gets the infeasible records of a group of the columns `by` (of the values
-    `key`): those of its values, or without a value (such as a sensor, which
-    an infeasible evaluation does not give), which are of every group.
-    """
-    if not by or infeasible.empty:
-        return infeasible
-    mask = np.ones(len(infeasible), dtype=bool)
-    for column, value in zip(by, key):
-        values = infeasible[column]
-        mask &= ((values == value) | values.isna()).to_numpy()
-    return infeasible[mask]
 
 
 def _covariances(
@@ -276,6 +259,11 @@ class _Statistics:
             values = matrices(part, metrics, self.designs, self.replicates)[2]
             values[FEASIBLE] = _feasibility(part, failed, self.designs, self.replicates)
             self.matrices.append(values)
+        # the values of the metric of each statistic (which may derive them)
+        self.values = [
+            {name: s.values_of(matrix) for name, s in statistics.items()}
+            for matrix in self.matrices
+        ]
         # the fewest replicates of a design in any group
         counts = results.groupby(["design", *([] if column is None else [column])])[
             "replicate"
@@ -284,18 +272,18 @@ class _Statistics:
             counts = counts.groupby(level="design").min()
         self.counts = counts.reindex(self.designs).to_numpy()
 
-    def _pooled(self, statistic: Statistic, columns: np.ndarray | None) -> np.ndarray:
+    def _pooled(self, name: str, columns: np.ndarray | None) -> np.ndarray:
         """
-        Computes a statistic over the replicates (`columns`, or all) of every
+        Computes a statistic (of a name) over the replicates (`columns`, or all) of every
         group together.
         """
-        matrix = np.hstack([statistic.values_of(m) for m in self.matrices])
+        matrix = np.hstack([values[name] for values in self.values])
         if columns is not None:
             n = len(self.replicates)
             matrix = matrix[
                 :, np.concatenate([columns + k * n for k in range(len(self.matrices))])
             ]
-        return statistic.reduce(matrix)
+        return self.statistics[name].reduce(matrix)
 
     def violation(self, values: Mapping[str, np.ndarray]) -> np.ndarray:
         """Gets the total violation of the requirements of the criteria."""
@@ -315,11 +303,11 @@ class _Statistics:
             for name, statistic in self.statistics.items()
             if name not in self.pooled
         }
-        parts = [_evaluate(combined, m, columns) for m in self.matrices]
+        parts = [_evaluate(combined, values, columns) for values in self.values]
         values = {}
-        for name, statistic in self.statistics.items():
+        for name in self.statistics:
             if name in self.pooled:
-                values[name] = self._pooled(statistic, columns)
+                values[name] = self._pooled(name, columns)
                 continue
             if len(parts) == 1:
                 values[name] = parts[0][name]
@@ -361,7 +349,7 @@ class _Statistics:
         (see `summarize`), and, across groups, those of the statistic of the
         groups that it combines into.
         """
-        parts = [statistic.values_of(m) for m in self.matrices]
+        parts = [values[name] for values in self.values]
         how = self.combiners.get(name, "mean")
         if how in ("max", "min"):
             # the spread of the group of the worst value
@@ -405,7 +393,7 @@ def _summary_groups(
     columns = value_columns(results, statistics, grouped, design_columns)
     for key, positions in groups(feasible, by):
         group = feasible.iloc[positions]
-        failed = _attributed(infeasible, by, key)
+        failed = attributed_records(infeasible, by, key)
         table = _Statistics(group, statistics, criteria, combined, failed)
         frame = pd.DataFrame({"design": table.designs})
         for name, value in zip(by, key):

@@ -20,8 +20,13 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from ..utils._grids import FieldGrid, unit_vectors
-from ..utils.geometry import split_polygon
+from ..utils._grids import (
+    LATITUDE_NAMES,
+    LONGITUDE_NAMES,
+    FieldGrid,
+    unit_vectors,
+)
+from ..utils._polygons import repair_polygon, split_polygon
 
 _REDUCTIONS = ("min", "max", "mean", "integral")
 """The reductions of the values of a variable over a feature's cells."""
@@ -42,12 +47,43 @@ def _get_frame_duration(
     if given is not None:
         duration = pd.Timedelta(given)
     elif len(times) > 1:
-        duration = pd.Timedelta(np.median(np.diff(times.as_unit("ns").asi8)), unit="ns")
+        duration = pd.Timedelta(
+            np.median(np.abs(np.diff(times.as_unit("ns").asi8))), unit="ns"
+        )
     else:
         raise ValueError("a mask of one time needs a frame_duration")
     if duration <= pd.Timedelta(0):
         raise ValueError(f"frame_duration must be positive, not {duration}")
     return duration
+
+
+def _check_coordinates(
+    name: str, variable: Any, mask: Any, coordinates: Sequence[str]
+) -> None:
+    """
+    Checks that a variable's coordinates are those of the mask, where both have
+    them over the same dimensions and sizes, as its values are matched to the
+    mask's cells by their order.
+    """
+    for coordinate in coordinates:
+        if coordinate not in variable.coords or coordinate not in mask.coords:
+            continue
+        given, expected = variable.coords[coordinate], mask.coords[coordinate]
+        if set(given.dims) != set(expected.dims) or given.sizes != expected.sizes:
+            continue  # (the shape of the variable is checked elsewhere)
+        given, expected = (
+            given.transpose(*expected.dims).to_numpy(),
+            expected.to_numpy(),
+        )
+        if np.issubdtype(expected.dtype, np.number):
+            same = np.allclose(given, expected, rtol=1e-5, atol=1e-4, equal_nan=True)
+        else:
+            same = np.array_equal(given, expected)
+        if not same:
+            raise ValueError(
+                f"variable {name!r} must have the mask's coordinates "
+                + f"{coordinate!r}, in the same order"
+            )
 
 
 def _to_degrees(vectors: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -75,34 +111,82 @@ def _edges(values: np.ndarray) -> np.ndarray:
     )
 
 
+def _cut_at_antimeridian(
+    longitude: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Orders the columns of a regular grid (of sorted longitudes, in any
+    convention) from -180 to 180 degrees, cutting in two a column across the
+    antimeridian, so that no feature needs to be split there.
+
+    Returns:
+        tuple[numpy.ndarray, numpy.ndarray]: The index of each column in the
+        grid, or -1 for a gap between columns (of a regional grid across the
+        antimeridian), and the longitudes (degrees) of the edges of the
+        columns, one more than there are columns.
+    """
+    edges = _edges(longitude)
+    if longitude[-1] - longitude[0] >= 360 - 1e-6:
+        # the first and last longitudes are the same meridian, whose cell
+        # they halve (as in `FieldGrid.cell_areas`)
+        edges = np.clip(edges, longitude[0], longitude[-1])
+    edges = np.minimum(edges, edges[0] + 360)
+    turns = np.arange(
+        np.floor((edges[0] + 180) / 360), np.ceil((edges[-1] + 180) / 360) + 1
+    )
+    cuts = turns * 360 - 180
+    cuts = cuts[(cuts > edges[0]) & (cuts < edges[-1])]
+    # (an edge at the antimeridian but for rounding is the cut)
+    apart = np.all(np.abs(edges[:, np.newaxis] - cuts) > 1e-9, axis=1)
+    bounds = np.unique(np.concatenate([edges[apart], cuts]))
+    middle = (bounds[1:] + bounds[:-1]) / 2
+    columns = np.searchsorted(edges, middle, side="right") - 1
+    turn = 360 * np.floor((middle + 180) / 360)
+    order = np.argsort(middle - turn, kind="stable")
+    columns = columns[order]
+    west, east = (bounds[:-1] - turn)[order], (bounds[1:] - turn)[order]
+    corners = np.append(west, east[-1])
+    gaps = np.flatnonzero(west[1:] - east[:-1] > 1e-6) + 1
+    return np.insert(columns, gaps, -1), np.insert(corners, gaps, east[gaps - 1])
+
+
+def _extrapolate(vectors: np.ndarray) -> np.ndarray:
+    """
+    Fills missing vectors (`NaN`) of a grid (rows, columns, components) beside
+    others: the mean of the linear extrapolations of the two next to each along
+    its row and column, on either side (or the one next to it, if alone).
+    """
+    missing = np.isnan(vectors).any(axis=-1)
+    wide = np.pad(vectors, ((2, 2), (2, 2), (0, 0)), constant_values=np.nan)
+    row, column = np.nonzero(missing)
+    linear, nearest = [], []
+    for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        near = wide[row + 2 + i, column + 2 + j]
+        linear.append(2 * near - wide[row + 2 + 2 * i, column + 2 + 2 * j])
+        nearest.append(near)
+    filled = vectors.copy()
+    # (a mean without the missing, of none is missing)
+    for estimates in (nearest, linear):
+        known = ~np.isnan(estimates)
+        count = known.sum(axis=0)
+        mean = np.where(known, estimates, 0).sum(axis=0) / np.maximum(count, 1)
+        filled[row, column] = np.where(count > 0, mean, filled[row, column])
+    return filled
+
+
 def _get_corners(grid: FieldGrid) -> tuple[np.ndarray, np.ndarray]:
     """
     Gets the longitudes and latitudes (degrees) of the corners of the cells
-    of a grid (regular, with sorted coordinates, or curvilinear), with shape
-    (rows + 1, columns + 1): of a regular grid, the edges between its
-    latitudes and longitudes (latitudes within the poles); of a curvilinear
-    grid, the means of the unit vectors of the four cells around each corner
-    (extrapolated linearly beyond its outer cells).
+    of a curvilinear grid, with shape (rows + 1, columns + 1): the means of
+    the unit vectors of the four cells around each corner (extrapolated
+    linearly beyond its outer cells and those without coordinates).
     """
-    if grid.kind == "regular":
-        longitude, latitude = np.meshgrid(
-            _edges(grid.longitude), np.clip(_edges(grid.latitude), -90, 90)
-        )
-        return longitude, latitude
     rows, columns = grid.shape
     vectors = unit_vectors(grid.longitude, grid.latitude).reshape(rows, columns, 3)
-    padded = np.zeros((rows + 2, columns + 2, 3))
+    padded = np.full((rows + 2, columns + 2, 3), np.nan)
     padded[1:-1, 1:-1] = vectors
-    if rows > 1:
-        padded[0, 1:-1] = 2 * vectors[0] - vectors[1]
-        padded[-1, 1:-1] = 2 * vectors[-1] - vectors[-2]
-    else:
-        padded[0, 1:-1] = padded[-1, 1:-1] = vectors[0]
-    if columns > 1:
-        padded[:, 0] = 2 * padded[:, 1] - padded[:, 2]
-        padded[:, -1] = 2 * padded[:, -2] - padded[:, -3]
-    else:
-        padded[:, 0] = padded[:, -1] = padded[:, 1]
+    # the cells beyond each side, then those beyond two (as at the corners)
+    padded = _extrapolate(_extrapolate(padded))
     corners = (
         padded[:-1, :-1] + padded[1:, :-1] + padded[:-1, 1:] + padded[1:, 1:]
     ) / 4
@@ -164,14 +248,16 @@ def _get_polygons(
     keep: np.ndarray,
     corner_longitude: np.ndarray,
     corner_latitude: np.ndarray,
-    reference: np.ndarray,
+    is_regular: bool,
 ) -> list:
     """
     Gets the polygon of each kept label (by its index among the labels): the
-    union of the strips of the runs of its cells along each row, each
-    bounded by the corners of the cells, with longitudes unwrapped near the
-    feature's reference longitude and split at the antimeridian (see
-    `tatc.utils.split_polygon`).
+    union of its cells, joined by their rows and columns (as strips of the
+    runs of its cells along each row, which share their corners exactly) and
+    then placed at the corners of the cells. Those of a curvilinear grid are
+    split at the antimeridian and poles (see `tatc.utils.split_polygon`);
+    those of a regular grid are cut there already (see
+    `_cut_at_antimeridian`).
     """
     row, start, end, label = _get_runs(labels)
     selected = keep[label - 1]
@@ -187,28 +273,37 @@ def _get_polygons(
     # the corners of each strip: along the top edge, then back along the bottom
     length = end - start + 2
     total = 2 * length
-    offset = np.repeat(np.cumsum(total) - total, total)
-    position = np.arange(np.sum(total)) - offset
     run = np.repeat(np.arange(len(row)), total)
-    top = position < np.repeat(length, total)
-    column = np.where(
-        top,
-        np.repeat(start, total) + position,
-        np.repeat(start, total) + 2 * np.repeat(length, total) - 1 - position,
-    )
-    corner_row = np.repeat(row, total) + np.where(top, 0, 1)
-    longitude = corner_longitude[corner_row, column]
-    latitude = corner_latitude[corner_row, column]
-    center = reference[label[run] - 1]
-    longitude = center + (longitude - center + 180) % 360 - 180
+    position = np.arange(len(run)) - np.repeat(np.cumsum(total) - total, total)
+    top = position < length[run]
+    column = start[run] + np.where(top, position, total[run] - 1 - position)
     strips = shapely.polygons(
-        shapely.linearrings(np.column_stack([longitude, latitude]), indices=run)
+        shapely.linearrings(
+            np.column_stack([column, row[run] + np.where(top, 0, 1)]).astype(float),
+            indices=run,
+        )
     )
     order = np.argsort(label, kind="stable")
     bounds = np.flatnonzero(np.diff(label[order])) + 1
-    for group in np.split(order, bounds):
-        union = shapely.union_all(strips[group])
-        polygons[label[group[0]] - 1] = split_polygon(shapely.make_valid(union))
+    groups = np.split(order, bounds)
+    unions = np.array(
+        [shapely.coverage_union_all(strips[group]) for group in groups], dtype=object
+    )
+
+    def place(corners: np.ndarray) -> np.ndarray:
+        column, row = np.round(corners).astype(int).T
+        return np.column_stack(
+            [corner_longitude[row, column], corner_latitude[row, column]]
+        )
+
+    placed = shapely.transform(unions, place)
+    valid = shapely.is_valid(placed)
+    for group, polygon, is_valid in zip(groups, placed, valid):
+        if not is_regular:
+            polygon = split_polygon(polygon)
+        elif not is_valid:
+            polygon = repair_polygon(polygon)
+        polygons[label[group[0]] - 1] = polygon
     return polygons
 
 
@@ -256,7 +351,7 @@ def _reduce(
 def find_features(
     mask: Any,
     variables: Mapping[str, Any] | None = None,
-    reductions: Sequence[str] = _REDUCTIONS,
+    reductions: str | Sequence[str] = _REDUCTIONS,
     min_diameter: float | None = None,
     frame_duration: timedelta | None = None,
     alignment: str = "start",
@@ -276,7 +371,8 @@ def find_features(
     around the globe. The mask may be on a regular grid (latitude and
     longitude dimensions) or a curvilinear grid (two-dimensional latitude and
     longitude coordinates; see `tatc.analysis.sample_field`), whose cells'
-    corners are midway between their centers.
+    corners are midway between their centers, and whose cells without
+    coordinates (`NaN`) are in no feature.
 
     Gives each feature's `frame` (the index of its time), `label` (its label
     in the frame, as in the labels returned with `return_labels`), `time`,
@@ -296,9 +392,9 @@ def find_features(
         mask (xarray.DataArray): The mask (`True` in the cells of features,
             `False` or missing elsewhere), with a time dimension.
         variables (Mapping[str, xarray.DataArray] | None): Variables over the
-            same times and grid as the mask, by name, to reduce over each
-            feature's cells.
-        reductions (Sequence[str]): The reductions of the variables: any of
+            same times and grid as the mask (in the same order), by name, to
+            reduce over each feature's cells.
+        reductions (str | Sequence[str]): The reductions of the variables: any of
             `"min"`, `"max"`, `"mean"`, and `"integral"`.
         min_diameter (float | None): The least diameter (meters, of a circle
             of a feature's area) of features, or `None` for any.
@@ -325,6 +421,8 @@ def find_features(
         raise ValueError(f"alignment must be 'start' or 'center', not {alignment!r}")
     if connectivity not in (1, 2):
         raise ValueError(f"connectivity must be 1 or 2, not {connectivity!r}")
+    if isinstance(reductions, str):
+        reductions = (reductions,)
     unknown = [reduction for reduction in reductions if reduction not in _REDUCTIONS]
     if unknown:
         raise ValueError(f"reductions must be among {list(_REDUCTIONS)}, not {unknown}")
@@ -361,11 +459,14 @@ def find_features(
     ordered = mask.isel(indexers).transpose(time_dim, *grid.dims)
     values = {
         name: np.asarray(
-            variable.isel(indexers).transpose(time_dim, *grid.dims).to_numpy(),
-            dtype=float,
+            variable.isel(indexers).transpose(time_dim, *grid.dims).to_numpy()
         )
         for name, variable in (variables or {}).items()
     }
+    coordinates = [time_dim, *grid.dims, *LATITUDE_NAMES, *LONGITUDE_NAMES]
+    coordinates += [dimensions[key] for key in ("lat", "lon") if key in dimensions]
+    for name, variable in (variables or {}).items():
+        _check_coordinates(name, variable, mask, coordinates)
     for name, variable in values.items():
         if variable.shape != ordered.shape:
             raise ValueError(
@@ -375,11 +476,25 @@ def find_features(
     times = pd.DatetimeIndex(pd.to_datetime(ordered[time_dim].to_numpy(), utc=True))
     duration = _get_frame_duration(times, frame_duration)
     areas = grid.cell_areas(mask.isel(indexers)).reshape(grid.shape)
-    corner_longitude, corner_latitude = _get_corners(grid)
+    columns = np.arange(grid.shape[1])
+    if grid.kind == "regular":
+        columns, corner_longitude = _cut_at_antimeridian(grid.longitude)
+        corner_longitude, corner_latitude = np.meshgrid(
+            corner_longitude, np.clip(_edges(grid.latitude), -90, 90)
+        )
+    else:
+        corner_longitude, corner_latitude = _get_corners(grid)
     cell_latitude, cell_longitude = grid.cells()
     cell_vectors = unit_vectors(cell_longitude, cell_latitude)
     structure = ndimage.generate_binary_structure(2, connectivity)
-    data = np.nan_to_num(np.asarray(ordered.to_numpy(), dtype=float)) != 0
+    data = np.asarray(ordered.to_numpy())
+    if data.dtype != bool:
+        data = data.astype(float) if data.dtype == object else data
+        data = (data != 0) & ~np.isnan(data)
+    # (cells without coordinates are in no feature)
+    data = data & np.isfinite(cell_vectors).all(axis=1).reshape(grid.shape)
+    areas = np.where(np.isfinite(areas), areas, 0.0)
+    cell_vectors = np.nan_to_num(cell_vectors)
     all_labels = np.zeros(data.shape, dtype=np.int32)
     frames = []
     for frame, time in enumerate(times):
@@ -408,7 +523,13 @@ def find_features(
             ]
         )
         lon, lat = _to_degrees(weighted)
-        polygons = _get_polygons(labels, keep, corner_longitude, corner_latitude, lon)
+        polygons = _get_polygons(
+            np.where(columns >= 0, labels[:, columns], 0),
+            keep,
+            corner_longitude,
+            corner_latitude,
+            grid.kind == "regular",
+        )
         reduced = _reduce(
             labels, count, areas, {k: v[frame] for k, v in values.items()}, reductions
         )

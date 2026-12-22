@@ -17,7 +17,14 @@ from typing import Annotated, Literal
 
 import numpy as np
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    field_validator,
+    model_validator,
+)
 
 from ..constants import resources_dir
 
@@ -641,6 +648,16 @@ class SpacecraftCommunications(BaseModel):
     )
 
 
+def _check_bands(receivers: list[AllReceivers]) -> list[AllReceivers]:
+    """
+    Checks that receivers have different bands, raising a `ValueError` otherwise.
+    """
+    bands = [receiver.band for receiver in receivers]
+    if len(bands) != len(set(bands)):
+        raise ValueError("give at most one receiver per band")
+    return receivers
+
+
 class StationCommunications(BaseModel):
     """
     The communications of a ground station: the number of antennas (each
@@ -662,12 +679,7 @@ class StationCommunications(BaseModel):
         + "in every band without a link budget.",
     )
 
-    @model_validator(mode="after")
-    def _check_bands(self) -> StationCommunications:
-        bands = [receiver.band for receiver in self.receivers]
-        if len(bands) != len(set(bands)):
-            raise ValueError("give at most one receiver per band")
-        return self
+    _check_bands = field_validator("receivers")(_check_bands)
 
 
 class RelayCommunications(BaseModel):
@@ -701,12 +713,7 @@ class RelayCommunications(BaseModel):
         examples=[600e6],
     )
 
-    @model_validator(mode="after")
-    def _check_bands(self) -> RelayCommunications:
-        bands = [receiver.band for receiver in self.receivers]
-        if len(bands) != len(set(bands)):
-            raise ValueError("give at most one receiver per band")
-        return self
+    _check_bands = field_validator("receivers")(_check_bands)
 
 
 class DataFlow(BaseModel):

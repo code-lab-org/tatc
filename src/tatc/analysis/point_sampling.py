@@ -7,8 +7,8 @@ aggregation, reduction, and gridding of observations).
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable, Sequence
+from datetime import datetime, timezone
 
 import geopandas as gpd
 import numpy as np
@@ -18,7 +18,7 @@ from skyfield.api import wgs84
 from skyfield.framelib import itrs
 
 from .._core.deprecation import deprecate
-from ..constants import EARTH_POLAR_RADIUS
+from ..constants import EARTH_MU, EARTH_POLAR_RADIUS
 from ..schemas import (
     ConicalInstrument,
     GeneralPerturbationsOrbit,
@@ -28,9 +28,10 @@ from ..schemas import (
     Satellite,
 )
 from .._core.geometry import get_point_coordinates, hash_geometries
-from ..utils.observation import compute_max_access_time, compute_min_elevation_angle
+from ..utils.observation import compute_min_elevation_angle
 from ..utils.orbital import compute_apoapsis_radius
 from ..utils.projection import ViewGeometry
+from .._core.ellipsoid import get_surface_normal
 from .._core.frames import compute_line_of_sight, compute_nadir_axes, compute_view_frame
 from .._core.computation import TimeRequest, run
 from .._core.time import (
@@ -45,6 +46,7 @@ from ._inputs import (
     check_satellites,
     get_instrument_indices,
     is_single,
+    list_targets,
     warn_low_perigees,
 )
 from .sampling import (
@@ -52,162 +54,6 @@ from .sampling import (
     _find_crossings,
 )
 from ._frames import get_empty_coverage_frame
-
-
-def _get_elevation_angles(
-    point: Point | geo.Point, satellite: Satellite, times: list[datetime]
-) -> TimeRequest:
-    """
-    Get a satellite's elevation angles (degrees) from a point at times, as a
-    computation (see `tatc._core.computation.TimeRequest`).
-
-    Args:
-        point (Point | shapely.geometry.Point): The point.
-        satellite (Satellite): The satellite.
-        times (list[datetime.datetime]): The times.
-
-    Returns:
-        TimeRequest: the computation of the elevation angles (numpy.ndarray).
-    """
-    longitude, latitude, elevation = get_point_coordinates(point)
-    topos = wgs84.latlon(latitude, longitude, elevation)
-    t_track, t_topos = to_time(times), to_time(times)
-    yield [t_track, t_topos]
-    orbit_track = satellite.get_track(t_track)
-    return np.atleast_1d((orbit_track - topos.at(t_topos)).altaz()[0].degrees)
-
-
-def _get_visible_interval_series(
-    point: Point | geo.Point,
-    satellite: Satellite,
-    min_elevation_angle: float,
-    max_altitude: float,
-    start: datetime,
-    end: datetime,
-) -> TimeRequest:
-    """
-    Get the series of visible intervals based on altitude angle constraints,
-    as a computation (see `tatc._core.computation.TimeRequest`).
-
-    Args:
-        point (Point | shapely.geometry.Point): Point to observe: a TAT-C
-                point or a shapely point (longitude, latitude, and optional
-                elevation in meters).
-        satellite (Satellite): Satellite doing the observation.
-        min_elevation_angle (float): Minimum elevation angle (degrees) for valid observation.
-        max_altitude (float): A conservative upper-bound satellite altitude
-                (meters, e.g. the orbit's apogee altitude), used only to
-                compute a generously large `max_access_time` bound for
-                matching rise events to their corresponding set events.
-        start (datetime.datetime): Start of analysis period.
-        end (datetime.datetime): End of analysis period.
-
-    Returns:
-        TimeRequest: the computation of the series of observation intervals.
-    """
-    # compute the maximum access time to filter bad data
-    max_access_time = timedelta(
-        seconds=compute_max_access_time(max_altitude, min_elevation_angle)
-    )
-    # find the set of observation events
-    orbit = satellite.orbit.to_gp_orbit()
-    # a computation internal to TATC (see get_observation_events)
-    times, events = (
-        yield from orbit._get_observation_events(  # pylint: disable=protected-access
-            point, start, end, min_elevation_angle
-        )
-    )
-
-    # build the observation periods
-    window_start = pd.Timestamp(start.astimezone(tz=timezone.utc))
-    window_end = pd.Timestamp(end.astimezone(tz=timezone.utc))
-    obs_periods = []
-    if len(events) == 0:
-        # no rise, culminate, or set event was captured in [start, end]. This
-        # means the elevation angle never crossed min_elevation_angle and had
-        # no interior local maximum in this window -- which happens both
-        # when the point is never visible, and when [start, end] falls
-        # entirely within a longer visible pass (no rise/set inside the
-        # window, and the window is too narrow, or off-center, to contain
-        # the pass's culmination). Disambiguate by sampling the true
-        # elevation angle at the window's midpoint.
-        (elevation_angle,) = yield from _get_elevation_angles(
-            point, satellite, [start + (end - start) / 2]
-        )
-        if elevation_angle > min_elevation_angle:
-            # continuously visible for the entire window
-            obs_periods += [pd.Interval(left=window_start, right=window_end)]
-        return pd.Series(obs_periods, dtype="interval")
-    # Skyfield's find_events can miss the rise or set of a grazing pass,
-    # whose maximum elevation barely exceeds min_elevation_angle, so a set
-    # without a rise (or a rise without a set) does not by itself mean that
-    # the point is visible at the start (or end) of the window: check the
-    # elevation angle there, and otherwise bound the period by the maximum
-    # access time (which, a period being refined afterward, need not be
-    # tight; an unbounded period could span several passes)
-    visible_at_start, visible_at_end = (
-        angle > min_elevation_angle
-        for angle in (yield from _get_elevation_angles(point, satellite, [start, end]))
-    )
-    utc = pd.DatetimeIndex(np.atleast_1d(times.utc_datetime()))
-    if np.all(events == 1):
-        # only culminations: the window lies within one pass (visible
-        # throughout) or the culminations are of grazing passes
-        if visible_at_start and visible_at_end:
-            obs_periods += [pd.Interval(left=window_start, right=window_end)]
-        else:
-            for culmination in utc:
-                period = pd.Interval(
-                    left=max(window_start, culmination - max_access_time),
-                    right=min(window_end, culmination + max_access_time),
-                )
-                if obs_periods and period.left <= obs_periods[-1].right:
-                    # merge overlapping periods
-                    period = pd.Interval(
-                        left=obs_periods.pop().left, right=period.right
-                    )
-                obs_periods.append(period)
-        return pd.Series(obs_periods, dtype="interval")
-    # otherwise, match rise/set events (converted to UTC timestamps once,
-    # as converting Skyfield times is costly)
-    rises = utc[events == 0]
-    sets = utc[events == 2]
-    if len(sets) > 0 and (len(rises) == 0 or sets[0] < rises[0]) and start < sets[0]:
-        # if first event is a set, create a period from the start (or, if
-        # its rise was missed, from the maximum access time before the set)
-        obs_periods += [
-            pd.Interval(
-                left=(
-                    window_start
-                    if visible_at_start
-                    else max(window_start, sets[0] - max_access_time)
-                ),
-                right=sets[0],
-            )
-        ]
-    # create an observation period to match with each rise event if
-    # there is a following set event within twice the maximum access time
-    # (the events are in time order, so the first set after each rise)
-    next_sets = sets.searchsorted(rises, side="right")
-    obs_periods += [
-        pd.Interval(left=rise, right=sets[i])
-        for rise, i in zip(rises, next_sets)
-        if i < len(sets) and sets[i] < rise + 2 * max_access_time
-    ]
-    if len(rises) > 0 and (len(sets) == 0 or rises[-1] > sets[-1]) and rises[-1] < end:
-        # if last event is a rise, create a period to the end (or, if its
-        # set was missed, to the maximum access time after the rise)
-        obs_periods += [
-            pd.Interval(
-                left=rises[-1],
-                right=(
-                    window_end
-                    if visible_at_end
-                    else min(window_end, rises[-1] + max_access_time)
-                ),
-            )
-        ]
-    return pd.Series(obs_periods, dtype="interval")
 
 
 def compute_access_periods(
@@ -220,9 +66,8 @@ def compute_access_periods(
     """
     Compute the periods when a satellite is in view of a point: when its
     elevation angle, seen from the point, is at least a minimum. The rise
-    and set times are refined to a millisecond (see
-    `GeneralPerturbationsOrbit.get_observation_events`), and periods in
-    progress at the start or end of the analysis period are truncated to it.
+    and set times are refined to a millisecond, and periods in progress at
+    the start or end of the analysis period are truncated to it.
     For the periods when an instrument observes the point, see
     `collect_observations`.
 
@@ -241,38 +86,12 @@ def compute_access_periods(
     """
     warn_low_perigees([check_satellite(satellite)])
     check_time_window(start, end)
-    return run(
-        _compute_access_periods(point, satellite, start, end, min_elevation_angle)
+    _, lower, upper = run(
+        _compute_access_periods([point], satellite, start, end, [min_elevation_angle])
     )
-
-
-def _compute_access_periods(
-    point: Point | geo.Point,
-    satellite: Satellite,
-    start: datetime,
-    end: datetime,
-    min_elevation_angle: float = 0,
-) -> TimeRequest:
-    """
-    Compute the periods when a satellite is in view of a point, as a
-    computation (see `compute_access_periods` and
-    `tatc._core.computation.TimeRequest`).
-    """
-    _, _, elevation = get_point_coordinates(point)
-    # use the apogee altitude above the polar radius (and above the point,
-    # if below the ellipsoid) as a conservative upper bound for pairing rise
-    # and set events
-    max_altitude = (
-        compute_apoapsis_radius(
-            satellite.orbit.get_semimajor_axis(), satellite.orbit.get_eccentricity()
-        )
-        - EARTH_POLAR_RADIUS
-        - min(elevation, 0)
-    )
-    return (
-        yield from _get_visible_interval_series(
-            point, satellite, min_elevation_angle, max_altitude, start, end
-        )
+    return pd.Series(
+        [pd.Interval(left, right) for left, right in zip(lower, upper)],
+        dtype="interval",
     )
 
 
@@ -294,6 +113,11 @@ divided, so that the residual has few extrema within each part.
 """
 _PART_SAMPLES = 11
 """The number of samples of the residual in each part of a screened window."""
+_LOW_ORBIT_PERIOD = 5400.0
+"""
+The orbital period (seconds) of a low orbit, for which `_SCREEN_STEP` and
+`_PART_DURATION` are set.
+"""
 _SCREEN_BLOCK = 64
 """The number of time steps screened against all points at once."""
 _BLOCK_POINT_DAYS = 10000
@@ -479,12 +303,13 @@ def _refine_window_periods(
     window_point: np.ndarray,
     window_lower: np.ndarray,
     window_upper: np.ndarray,
+    part_duration: float = _PART_DURATION,
 ) -> TimeRequest:
     """
     Refine the periods in which a residual (of a time and a point) is not
     positive within screened windows, as a computation (see
     `tatc._core.computation.TimeRequest`). Each window is divided into parts
-    of at most `_PART_DURATION`, each part is sampled at `_PART_SAMPLES`
+    of at most `part_duration`, each part is sampled at `_PART_SAMPLES`
     times, minima of the residual between samples are found (see
     `_find_hidden_minima`), each change of sign is refined to a millisecond
     (see `tatc.analysis.sampling._find_crossings`), and the periods of
@@ -496,13 +321,14 @@ def _refine_window_periods(
         window_point (numpy.ndarray): The point of each window.
         window_lower (numpy.ndarray): The start of each window (seconds).
         window_upper (numpy.ndarray): The end of each window (seconds).
+        part_duration (float): The maximum duration of a part (seconds).
 
     Returns:
         TimeRequest: the computation of the point, start, and end (seconds)
             of each period (tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]).
     """
     counts = np.maximum(
-        1, np.ceil((window_upper - window_lower) / _PART_DURATION).astype(int)
+        1, np.ceil((window_upper - window_lower) / part_duration).astype(int)
     )
     window = np.repeat(np.arange(len(counts)), counts)
     offset = np.arange(len(window)) - np.repeat(np.cumsum(counts) - counts, counts)
@@ -625,6 +451,151 @@ def _get_batch_epochs(
     return period_point, np.arange(len(lower)), (lower + upper) / 2
 
 
+def _get_surface_points(
+    points: list[Point | geo.Point],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Gets the geodetic coordinates (longitude, latitude, and elevation) of
+    points, their Earth-fixed positions (meters), and their upward unit
+    vectors (normal to the WGS 84 ellipsoid), each of shape (3, N).
+    """
+    coordinates = np.array(
+        [get_point_coordinates(point) for point in points], dtype=float
+    ).reshape(-1, 3)
+    longitude, latitude, elevation = coordinates.T
+    return (
+        coordinates.T,
+        np.array(wgs84.latlon(latitude, longitude, elevation).itrs_xyz.m),
+        get_surface_normal(longitude, latitude),
+    )
+
+
+def _get_elevation_angles(
+    line_of_sight: np.ndarray, distance: np.ndarray, up: np.ndarray
+) -> np.ndarray:
+    """
+    Gets the elevation angles (degrees) of a satellite seen from points: from
+    its lines of sight to them, their lengths, and the points' upward unit
+    vectors.
+    """
+    return np.degrees(
+        np.arcsin(np.clip(-np.sum(line_of_sight * up, axis=0) / distance, -1, 1))
+    )
+
+
+def _get_max_radius(satellite: Satellite) -> float:
+    """Gets the largest radius (meters) of a satellite's orbit (its apogee's)."""
+    return compute_apoapsis_radius(
+        satellite.orbit.get_semimajor_axis(), satellite.orbit.get_eccentricity()
+    )
+
+
+def _sample_directions(
+    orbit: GeneralPerturbationsOrbit,
+    reference: pd.Timestamp,
+    duration: float,
+    step: float,
+) -> TimeRequest:
+    """
+    Samples a satellite's unit directions from the Earth's center (Earth-fixed)
+    over a period at steps of at most `step` seconds, from which the windows of
+    points are screened (see `_screen_windows`), as a computation (see
+    `tatc._core.computation.TimeRequest`).
+
+    Returns:
+        TimeRequest: the computation of the times (seconds from the reference)
+            and directions (shape (3, M)) of the samples
+    """
+    times = np.linspace(0, duration, max(1, int(np.ceil(duration / step))) + 1)
+    t = to_time_from_offsets(reference, times)
+    yield t
+    position = np.array(orbit.get_orbit_track_at_time(t).frame_xyz(itrs).m)
+    return times, position / np.linalg.norm(position, axis=0)
+
+
+def _compute_access_periods(
+    points: list[Point | geo.Point],
+    satellite: Satellite,
+    start: datetime,
+    end: datetime,
+    min_elevation_angles: Sequence[float],
+) -> TimeRequest:
+    """
+    Computes the periods when a satellite is in view of each of many points
+    together, at or above each one's minimum elevation angle (degrees), as a
+    computation (see `compute_access_periods` and
+    `tatc._core.computation.TimeRequest`): screened and refined as the
+    periods of observations are (see `_collect_batch_observations`), with
+    steps as much longer as the satellite moves slower at its perigee than
+    one in a low orbit.
+
+    Returns:
+        TimeRequest: the computation of the point (index), start, and end
+            (UTC) of each period (tuple[numpy.ndarray, pandas.DatetimeIndex,
+            pandas.DatetimeIndex]), in order of point and time.
+    """
+    orbit = satellite.orbit.to_gp_orbit()
+    reference = pd.Timestamp(start.astimezone(tz=timezone.utc))
+    duration = (end - start).total_seconds()
+    _warn_if_propagating_with_drag(orbit, start, end)
+    (_, _, elevation), xyz, up = _get_surface_points(points)
+    minimum = np.asarray(min_elevation_angles, dtype=float)
+
+    def residual(seconds: np.ndarray, index: np.ndarray) -> TimeRequest:
+        # positive below the minimum elevation angle
+        t = to_time_from_offsets(reference, seconds)
+        yield t
+        los = compute_line_of_sight(
+            xyz[:, index], orbit.get_orbit_track_at_time(t).frame_xyz(itrs).m
+        )
+        distance = np.linalg.norm(los, axis=0)
+        return minimum[index] - _get_elevation_angles(los, distance, up[:, index])
+
+    # the time to orbit at the rate at perigee, relative to a low orbit's
+    eccentricity = satellite.orbit.get_eccentricity()
+    perigee = satellite.orbit.get_semimajor_axis() * (1 - eccentricity)
+    rate = np.sqrt(EARTH_MU * (1 + eccentricity) / perigee**3)
+    scale = max(1.0, 2 * np.pi / rate / _LOW_ORBIT_PERIOD)
+    times, directions = yield from _sample_directions(
+        orbit, reference, duration, scale * _SCREEN_STEP
+    )
+    # the Earth central angle at which a satellite of the largest radius is
+    # seen at the minimum elevation angle from the smallest radius of a point
+    ratio = (EARTH_POLAR_RADIUS + np.minimum(elevation, 0)) / _get_max_radius(satellite)
+    radius = np.arccos(
+        np.clip(ratio * np.cos(np.radians(minimum)), -1, 1)
+    ) - np.radians(minimum - _SCREEN_MARGIN)
+    size = max(1, int(scale * _BLOCK_POINT_DAYS * 86400 / max(duration, 1.0)))
+    parts = [(np.array([], dtype=int), np.array([]), np.array([]))]
+    for first in range(0, len(points), size):
+        block = np.arange(first, min(len(points), first + size))
+        window, first_step, last_step = _screen_windows(
+            directions,
+            xyz[:, block] / np.linalg.norm(xyz[:, block], axis=0),
+            radius[block],
+        )
+        if len(window) > 0:
+            parts.append(
+                (
+                    yield from _refine_window_periods(
+                        residual,
+                        block[window],
+                        times[first_step],
+                        times[last_step + 1],
+                        scale * _PART_DURATION,
+                    )
+                )
+            )
+    index, lower, upper = (np.concatenate(values) for values in zip(*parts))
+    # (none of a single time, as at an end of the analysis period)
+    kept = upper > lower
+    return (
+        index[kept],
+        _to_timestamps(reference, lower[kept]),
+        _to_timestamps(reference, upper[kept]),
+    )
+
+
 def _collect_batch_observations(
     points: list[Point | geo.Point],
     satellite: Satellite,
@@ -654,22 +625,12 @@ def _collect_batch_observations(
     """
     instrument = satellite.get_instrument(instrument_index)
     orbit = satellite.orbit.to_gp_orbit()
-    coordinates = np.array([get_point_coordinates(point) for point in points])
-    longitude, latitude, elevation = coordinates.T
-    xyz = np.array(wgs84.latlon(latitude, longitude, elevation).itrs_xyz.m)
-    up = np.array(
-        [
-            np.cos(np.radians(latitude)) * np.cos(np.radians(longitude)),
-            np.cos(np.radians(latitude)) * np.sin(np.radians(longitude)),
-            np.sin(np.radians(latitude)),
-        ]
-    )
-    geometries = [geo.Point(x, y, z) for x, y, z in coordinates]
+    coordinates, xyz, up = _get_surface_points(points)
+    longitude, latitude, elevation = coordinates
+    geometries = [geo.Point(x, y, z) for x, y, z in coordinates.T]
     # use the apogee radius and the polar radius (below a point below the
     # ellipsoid) as conservative bounds of the satellite's and points' radii
-    max_radius = compute_apoapsis_radius(
-        satellite.orbit.get_semimajor_axis(), satellite.orbit.get_eccentricity()
-    )
+    max_radius = _get_max_radius(satellite)
     # each point's own bounds, so that its result does not depend on the others
     min_radius = EARTH_POLAR_RADIUS + np.minimum(elevation, 0)
     min_elevation_angle = np.maximum(
@@ -696,10 +657,9 @@ def _collect_batch_observations(
         )
         los = compute_line_of_sight(xyz[:, index], p_m)
         distance = np.linalg.norm(los, axis=0)
-        elevation_angle = np.degrees(
-            np.arcsin(np.clip(-np.sum(los * up[:, index], axis=0) / distance, -1, 1))
+        excess = min_elevation_angle[index] - _get_elevation_angles(
+            los, distance, up[:, index]
         )
-        excess = min_elevation_angle[index] - elevation_angle
         if half_angle >= 90:
             return excess
         cone = np.degrees(
@@ -708,12 +668,9 @@ def _collect_batch_observations(
         return np.maximum(cone - half_angle, excess)
 
     # 1. the coarse orbit track, from which the windows of each point are screened
-    steps = max(1, int(np.ceil(duration / _SCREEN_STEP)))
-    screen_times = np.linspace(0, duration, steps + 1)
-    t = to_time_from_offsets(reference, screen_times)
-    yield t
-    position = np.array(orbit.get_orbit_track_at_time(t).frame_xyz(itrs).m)
-    directions = position / np.linalg.norm(position, axis=0)
+    screen_times, directions = yield from _sample_directions(
+        orbit, reference, duration, _SCREEN_STEP
+    )
     units = xyz / np.linalg.norm(xyz, axis=0)
     screening_radius = np.radians(
         np.array(
@@ -777,7 +734,7 @@ def _collect_batch_observations(
             _to_timestamps(reference, lower[valid_period]),
             _to_timestamps(reference, upper[valid_period]),
             _to_timestamps(reference, epochs[valid_index]),
-            coordinates[valid_point],
+            coordinates[:, valid_point].T,
             [hashes[p] for p in valid_point],
             [geometries[p] for p in valid_point],
             satellite,
@@ -1057,10 +1014,7 @@ def collect_observations(
             point, satellite, and instrument, concatenated and sorted by
             start time.
     """
-    if isinstance(points, gpd.GeoDataFrame):
-        points = points.geometry
-    if isinstance(points, gpd.GeoSeries):
-        points = list(points)
+    points = list_targets(points)
     single = is_single(points, satellites, instrument_index=instrument_index)
     satellites = check_satellites(satellites)
     check_time_window(start, end)
@@ -1073,15 +1027,19 @@ def collect_observations(
             )
     # each computation is vectorized across the points, so they are run in
     # turn (running them together would only enlarge each step)
-    gdfs = [
-        run(
-            _collect_batch_observations(
-                points, satellite, start, end, index, omit_solar
+    gdfs = (
+        []
+        if len(points) == 0
+        else [
+            run(
+                _collect_batch_observations(
+                    points, satellite, start, end, index, omit_solar
+                )
             )
-        )
-        for satellite in satellites
-        for index in get_instrument_indices(satellite, instrument_index)
-    ]
+            for satellite in satellites
+            for index in get_instrument_indices(satellite, instrument_index)
+        ]
+    )
     return combine_results(
         gdfs,
         single,

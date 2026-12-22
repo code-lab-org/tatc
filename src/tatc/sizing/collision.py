@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.orbit import AllOrbits
-from ..utils._arrays import broadcast_floats
+from ..utils._arrays import broadcast_floats, to_float
 
 FRAGMENT_LENGTH = 0.1
 """float: The least characteristic length (meters) of the fragments of a
@@ -73,7 +73,8 @@ class DebrisFlux(BaseModel):
     @model_validator(mode="after")
     def _check_table(self) -> DebrisFlux:
         for name in ("altitudes", "inclinations"):
-            if np.any(np.diff(getattr(self, name)) <= 0):
+            # (NaN fails the comparison)
+            if not np.all(np.diff(getattr(self, name)) > 0):
                 raise ValueError(f"the edges of the {name} must ascend")
         shape = (len(self.inclinations) - 1, len(self.altitudes) - 1)
         if any(len(row) != shape[1] for row in self.flux) or len(self.flux) != shape[0]:
@@ -107,7 +108,7 @@ class DebrisFlux(BaseModel):
         rows = _get_cells(self.inclinations, inclination, "inclination")
         columns = _get_cells(self.altitudes, altitude, "altitude")
         flux = np.asarray(self.flux)[rows, columns]
-        return float(flux) if np.ndim(flux) == 0 else flux
+        return to_float(flux)
 
     def get_orbit_flux(self, orbit: AllOrbits) -> float:
         """

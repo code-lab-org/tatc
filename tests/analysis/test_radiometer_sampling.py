@@ -287,3 +287,16 @@ class TestRadiometer(unittest.TestCase):
             sample_field(_positions(0, 0), field, field_of_view=60)
         empty = sample_field(_positions(0, 0).iloc[:0], field, method="radiometer")
         self.assertEqual(list(empty.columns[-2:]), ["flux", "flux_valid_fraction"])
+
+    def test_descending_times(self):
+        """
+        Test that a field with times in descending order is interpolated in
+        time as one in ascending order.
+        """
+        field = _field(np.arange(24.0)[:, None, None])
+        for other in (field, field.isel(time=slice(None, None, -1))):
+            sampled = sample_field(
+                _positions(0, 0), other, method="radiometer", time_method="linear"
+            )
+            # at 05:10, 2/3 of the way from 04:30 to 05:30
+            self.assertAlmostEqual(sampled.flux[0], 4 + 2 / 3)

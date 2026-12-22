@@ -10,7 +10,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from tatc.tradespace import Mean
+from tatc.tradespace import Mean, summarize
 from tatc.tradespace.tables import (
     check_records,
     check_summary,
@@ -106,3 +106,28 @@ class TestTables(unittest.TestCase):
             {"design": ["b", "a", "b", "c"], "pareto": [True, False, True, True]}
         )
         self.assertEqual(efficient_keys(summary), ["b", "c"])
+
+
+class TestUnhashableMetrics(unittest.TestCase):
+    """
+    Unit tests for results with metrics that are lists or arrays.
+    """
+
+    def test_summarize(self):
+        """Lists and arrays are not values of designs."""
+        results = pd.DataFrame(
+            {
+                "design": ["a", "a", "b", "b"],
+                "replicate": [0, 1, 0, 1],
+                "size": [1, 1, 2, 2],
+                "cost": [1.0, 2.0, 3.0, 4.0],
+                "profile": [[1, 2], [1, 2], [3], [4]],
+                "map": [np.arange(2) for _ in range(4)],
+            }
+        )
+        summary = summarize(results, {"cost": "min"})
+        self.assertEqual(list(summary["size"]), [1, 2])
+        self.assertNotIn("profile", summary.columns)
+        self.assertNotIn("map", summary.columns)
+        with self.assertRaisesRegex(ValueError, "several records"):
+            summarize(pd.concat([results, results]), {"cost": "min"})

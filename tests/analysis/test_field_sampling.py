@@ -9,7 +9,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pytest
-from shapely.geometry import Point
+from shapely.geometry import Point, box
 
 from tatc.analysis import compare_sampled_means, sample_climatology, sample_field
 from tatc.utils import hash_geometry
@@ -203,6 +203,53 @@ class TestGrids(unittest.TestCase):
             sampled = sample_field(observations, self.field, method=method)
             self.assertTrue(sampled.temperature.isna().all(), method)
 
+    def test_regional_longitudes_across_antimeridian(self):
+        """
+        A regional grid whose longitudes jump across the antimeridian is
+        sampled as the same grid on one arc of longitudes, also with a
+        meridian at both ends of the convention (-180 and 180 degrees).
+        """
+        lat = np.arange(30.0, 41.0, 0.5)
+        places = [(-175.3, 35.2), (175.2, 35.0), (179.6, 34.0), (0.0, 35.0)]
+        observations = _observations(places, [3] * 4).assign(
+            sample_along=50e3, sample_cross=50e3, sample_azimuth=0.0
+        )
+        for lon in (
+            np.concatenate(
+                [np.arange(170, 180.5, 0.5), np.arange(-179.5, -169.5, 0.5)]
+            ),
+            np.concatenate([np.arange(170, 180.5, 0.5), np.arange(-180, -169.5, 0.5)]),
+        ):
+            arc = np.where(lon < 0, lon + 360, lon)
+            crossing = xr.DataArray(
+                (10 * lat[:, None] + 0.1 * arc[None, :])[None],
+                dims=("time", "lat", "lon"),
+                coords={
+                    "time": [np.datetime64("2026-01-01T03:00")],
+                    "lat": lat,
+                    "lon": lon,
+                },
+                name="temperature",
+            )
+            unique, first = np.unique(arc, return_index=True)
+            on_arc = crossing.isel(lon=first).assign_coords(lon=unique)
+            for method in ("nearest", "linear", "footprint"):
+                with self.subTest(columns=len(lon), method=method):
+                    sampled = sample_field(observations, crossing, method=method)
+                    expected = sample_field(observations, on_arc, method=method)
+                    np.testing.assert_allclose(
+                        sampled.temperature, expected.temperature
+                    )
+                    self.assertTrue(np.isnan(sampled.temperature.iloc[-1]))
+            np.testing.assert_allclose(
+                sample_field(observations, crossing, method="linear").temperature[:3],
+                [
+                    10 * 35.2 + 0.1 * 184.7,
+                    10 * 35.0 + 0.1 * 175.2,
+                    10 * 34.0 + 0.1 * 179.6,
+                ],
+            )
+
     def test_radians(self):
         """Coordinates in radians (as of an MPAS mesh) are converted."""
         field = _unstructured(self.field)
@@ -363,3 +410,48 @@ class TestSampleClimatology(unittest.TestCase):
         np.testing.assert_allclose(mean["mean"], [100 + 0.205])
         count = sample_climatology(observations, dataset, name="n", variable="count")
         np.testing.assert_allclose(count.n, [2 * (100 + 0.205)])
+
+
+class TestTimeInterpolation(unittest.TestCase):
+    """
+    Unit tests for interpolating fields in time.
+    """
+
+    def test_nearest_place(self):
+        """
+        Test that the nearest values in space are interpolated in time, on
+        every kind of grid, with none outside the field's period.
+        """
+        field = _regular()
+        observations = _observations(
+            [(-102.1, 35.1)] * 5, [3.25, 5.0, 24.0, -0.1, 24.1]
+        )
+        for other in (field, _curvilinear(field), _unstructured(field)):
+            sampled = sample_field(observations, other, time_method="linear")
+            np.testing.assert_allclose(
+                sampled.temperature,
+                np.array([3.25, 5, 24, np.nan, np.nan]) + 350 - 10.2,
+            )
+
+    def test_order_of_times(self):
+        """
+        Test that a field with times in descending (or no) order is
+        interpolated as one in ascending order, by every method.
+        """
+        field = _regular()
+        point = _observations([(-102.0, 35.0)], [3.25])
+        area = point.set_geometry([box(-103, 34, -101, 36)], crs="EPSG:4326")
+        shuffled = np.random.default_rng(3).permutation(len(field.time))
+        for other in (field.isel(time=slice(None, None, -1)), field[shuffled]):
+            for observations, method in ((point, "linear"), (area, "area")):
+                expected, sampled = (
+                    sample_field(
+                        observations, each, method=method, time_method="linear"
+                    )
+                    for each in (field, other)
+                )
+                self.assertAlmostEqual(sampled.temperature[0], expected.temperature[0])
+                if method == "linear":
+                    self.assertAlmostEqual(
+                        sampled.temperature[0], 3.25 + 10 * 35 - 0.1 * 102
+                    )

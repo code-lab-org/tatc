@@ -563,3 +563,75 @@ class TestEstimateVisitsPerDay(unittest.TestCase):
                 estimate_visits_per_day(latitude, altitude, 60, swath),
                 delta=0.1 * estimate_visits_per_day(latitude, altitude, 60, swath),
             )
+
+
+class TestBeyondHorizon(unittest.TestCase):
+    """
+    Unit tests for views and swaths that reach beyond the horizon.
+    """
+
+    def test_field_of_regard_wider_than_half_a_turn(self):
+        """
+        Test that a field of regard of more than 180 degrees reaches the
+        horizon, as one of 180 degrees does, rather than being taken as
+        narrow.
+        """
+        swath = field_of_regard_to_swath_width(500e3, 180)
+        self.assertGreater(swath, 4000e3)
+        for field_of_regard in (200, 260, 300, 360):
+            with self.subTest(field_of_regard=field_of_regard):
+                self.assertAlmostEqual(
+                    field_of_regard_to_swath_width(500e3, field_of_regard), swath
+                )
+                self.assertAlmostEqual(
+                    compute_min_elevation_angle(500e3, field_of_regard), 0
+                )
+
+    def test_observations_of_wide_field_of_regard(self):
+        """
+        Test that an instrument that sees in every direction has the
+        observations of one that sees to the horizon.
+        """
+        start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        orbit = CircularOrbit(mean_altitude=500e3, inclination=60, epoch=start)
+        counts = [
+            len(
+                collect_observations(
+                    Point(id=0, latitude=40, longitude=0),
+                    Satellite(
+                        name="Test",
+                        orbit=orbit,
+                        instruments=[
+                            Instrument(name="Test", field_of_regard=field_of_regard)
+                        ],
+                    ),
+                    start,
+                    start + timedelta(days=1),
+                )
+            )
+            for field_of_regard in (180, 360)
+        ]
+        self.assertGreater(counts[0], 4)
+        self.assertEqual(counts[0], counts[1])
+
+    def test_swath_beyond_horizon(self):
+        """
+        Test that the field of regard of a swath grows with it, up to that of
+        the horizon.
+        """
+        widths = np.linspace(100e3, 12000e3, 50)
+        field_of_regard = swath_width_to_field_of_regard(500e3, widths)
+        horizon = np.degrees(
+            2 * np.arcsin(EARTH_MEAN_RADIUS / (EARTH_MEAN_RADIUS + 500e3))
+        )
+        self.assertTrue(np.all(np.diff(field_of_regard) >= -1e-9))
+        self.assertAlmostEqual(field_of_regard[-1], horizon)
+
+    def test_functions_broadcast(self):
+        """
+        Test that the coverage functions take arrays of altitudes and angles.
+        """
+        altitudes = np.array([400e3, 800e3])
+        widths = field_of_regard_to_swath_width(altitudes[:, None], np.array([20, 60]))
+        self.assertEqual(widths.shape, (2, 2))
+        self.assertAlmostEqual(widths[1, 0], field_of_regard_to_swath_width(800e3, 20))

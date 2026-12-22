@@ -41,11 +41,12 @@ from .._core.ellipsoid import (
     get_surface_normal,
     get_surface_positions,
 )
-from ..utils.geometry import hash_geometry, project_polygon_to_elevation, split_polygon
+from ..utils.geometry import hash_geometry, project_polygon_to_elevation
 from ..utils._polygons import (
     get_angular_distance_to_arcs,
     get_boundary_arcs,
     get_nearest_arc_points,
+    split_drawn_polygon,
 )
 from ..utils.projection import NadirReference, VelocityFrame
 from .._core.frames import compute_view_frame
@@ -64,6 +65,7 @@ from ._inputs import (
     check_satellites,
     get_instrument_indices,
     is_single,
+    list_targets,
     warn_low_perigees,
 )
 from .sampling import _refine_access_periods
@@ -114,8 +116,9 @@ def _get_visible_polygon_interval_series(
     The region's boundary is treated as great circle arcs between points at
     most a degree apart along its edges (see
     `tatc.utils._polygons.get_boundary_arcs`). The region is split along the
-    anti-meridian and poles (see `tatc.utils.geometry.split_polygon`), so
-    that its parts can be tested in longitude and latitude.
+    anti-meridian and poles (see
+    `tatc.utils._polygons.split_drawn_polygon`), so that its parts can be
+    tested in longitude and latitude.
 
     Args:
         geometry (shapely.geometry.Polygon | shapely.geometry.MultiPolygon):
@@ -132,7 +135,7 @@ def _get_visible_polygon_interval_series(
         TimeRequest: the computation (see `tatc._core.computation.TimeRequest`)
             of the series of observation intervals (pandas.Series).
     """
-    geometry = split_polygon(geometry)
+    geometry = split_drawn_polygon(geometry)
     shapely.prepare(geometry)
     arcs = get_boundary_arcs(geometry, elevation)
     orbit = satellite.orbit.to_gp_orbit()
@@ -834,7 +837,7 @@ def _collect_region_observations(
     target_hash = hash_geometry(region)
     # split along the anti-meridian and poles (which discards z coordinates),
     # restoring the region's elevation, if any
-    geometry = split_polygon(region)
+    geometry = split_drawn_polygon(region)
     if region.has_z:
         geometry = project_polygon_to_elevation(geometry, elevation)
     instrument = satellite.get_instrument(instrument_index)
@@ -929,8 +932,13 @@ def collect_region_observations(
     satellites. Each region is a shapely `Polygon` or `MultiPolygon` in
     longitude and latitude (degrees), at the elevation of the mean of its z
     coordinates (meters above the WGS 84 ellipsoid), if any, or otherwise
-    zero. Regions are split along the anti-meridian and poles (see
-    `tatc.utils.geometry.split_polygon`). For a point, see
+    zero. The edges of regions are as drawn, straight in longitude and
+    latitude: a region across the antimeridian has longitudes beyond 180
+    degrees (such as from 170 to 190 degrees) or is split at it. An edge of
+    more than 180 degrees of longitude (such as from 170 to -170 degrees),
+    which may be meant to cross it, issues a warning; use
+    `tatc.utils.geometry.split_polygon` to split polygons with such edges
+    there. For a point, see
     `tatc.analysis.point_sampling.collect_observations`. For aircraft, fixed
     surface platforms, and radar stations (or satellites together with
     them), see `tatc.analysis.footprints.collect_footprint_observations`,
@@ -990,6 +998,7 @@ def collect_region_observations(
             each region, satellite, and instrument, concatenated and sorted
             by start time.
     """
+    regions = list_targets(regions)
     single = is_single(regions, satellites, instrument_index=instrument_index)
     satellites = check_satellites(satellites)
     check_time_window(start, end)

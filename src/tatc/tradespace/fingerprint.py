@@ -12,10 +12,12 @@ values they close over, and their defaults), or are within other values:
 
   - plain values (`None`, booleans, numbers, strings, bytes, dates, times,
     and durations) and their containers (lists, tuples, sets, and
-    dictionaries, also as globals, such as a dictionary of instruments);
+    dictionaries, also as globals, such as a dictionary of instruments),
+    long ones by a hash of their items;
   - pydantic models (such as satellites and instruments);
   - arrays and data frames (by a hash of their data, with geometries by
-    their well-known binary), and geometries;
+    their well-known binary and coordinate reference system), and
+    geometries;
   - dataclasses (such as cost models), by their fields, but those whose
     metadata has `"fingerprint": False` (such as directories of caches,
     which do not change results);
@@ -40,7 +42,10 @@ values they close over, and their defaults), or are within other values:
     installed, such as `__main__` or a module next to a notebook) are
     described by code, also as attributes of a module of the study's own
     (`helpers.score`), so that a notebook's function that calls a function
-    of such a module is described as the module's copy of it is;
+    of such a module is described as the module's copy of it is. What a
+    function imports itself (`from helpers import score` within it) is
+    described as the globals it refers to are, and a module of the study's
+    own that it imports whole (`import helpers`) by its source;
   - the classes of the study's own modules, by the code of their methods
     (and their constants), and their objects, by their classes and their
     attributes, but those that are mutable containers (lists, dictionaries,
@@ -77,14 +82,14 @@ not after changes that can.
 
 from __future__ import annotations
 
-import ast
 import dataclasses
 import dis
 import functools
 import hashlib
+import importlib
+import importlib.util
 import json
 import sys
-import sysconfig
 import types
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime, time, timedelta
@@ -99,22 +104,24 @@ from pydantic import BaseModel
 from .._core.warnings import warn as _warn
 from .hashing import canonical, digest
 from .nodes import Node
+from .sources import (
+    _ROOT,
+    _is_tatc_module,
+    _is_own_module,
+    _import,
+    _global_names,
+    _imported_names,
+    _module_files,
+    _get_dependencies,
+    _hash,
+)
 
 _MAX_DEPTH = 24
 """The deepest nesting described, beyond which values are described by type."""
 
 _MAX_ITEMS = 1000
-"""The most items of a container (or array) described one by one."""
-
-_TATC = "tatc"
-"""The name of the package (TAT-C) whose modules a definition describes by
-source."""
-
-_ROOT = Path(__file__).resolve().parents[1]
-"""The directory of the package."""
-
-_RESOURCES = "resources"
-"""The directory of the package's resource files (data, not modules)."""
+"""The most items of a container described one by one, rather than by a hash
+of their descriptions."""
 
 
 def _type(value: Any) -> dict:
@@ -124,13 +131,6 @@ def _type(value: Any) -> dict:
 
 def _name(value: Any) -> str:
     return f"{getattr(value, '__module__', None)}.{value.__qualname__}"
-
-
-def _is_tatc_module(module: Any) -> bool:
-    """Whether a module name is of TAT-C (or is TAT-C's package)."""
-    return isinstance(module, str) and (
-        module == _TATC or module.startswith(_TATC + ".")
-    )
 
 
 def _is_dataclass(value: Any) -> bool:
@@ -144,33 +144,6 @@ def _has_fingerprint(value: Any) -> bool:
     `__fingerprint__`, see `_Describer.fingerprinted`), not a class.
     """
     return callable(getattr(type(value), "__fingerprint__", None))
-
-
-@functools.lru_cache(maxsize=1)
-def _installed_directories() -> tuple[Path, ...]:
-    """Gets the directories of installed modules (and the standard library)."""
-    paths = sysconfig.get_paths()
-    names = ("stdlib", "platstdlib", "purelib", "platlib")
-    found = {Path(paths[name]).resolve() for name in names if name in paths}
-    found.add(Path(sys.base_prefix).resolve())
-    return tuple(sorted(found))
-
-
-def _is_own_module(module: Any) -> bool:
-    """
-    Whether a module is of the study's own: neither of TAT-C nor installed
-    (such as `__main__`, or a module next to a notebook), so that its
-    functions are described by their code (see the module).
-    """
-    if not isinstance(module, str) or _is_tatc_module(module):
-        return False
-    if module == "__main__":
-        return True
-    file = getattr(sys.modules.get(module), "__file__", None)
-    if file is None:
-        return False  # built in, or not loaded
-    path = Path(file).resolve()
-    return not any(path.is_relative_to(d) for d in _installed_directories())
 
 
 def _is_own_class(value: Any) -> bool:
@@ -202,12 +175,19 @@ def _hash_column(column: pd.Series) -> bytes:
     if str(column.dtype) == "geometry":
         return b"".join(
             hashlib.sha1(b"" if wkb is None else wkb).digest()
-            for wkb in column.to_wkb()
+            for wkb in shapely.to_wkb(np.asarray(column, dtype=object))
         )
     try:
         return pd.util.hash_pandas_object(column, index=False).to_numpy().tobytes()
     except TypeError:  # such as of unhashable objects
         return "\x1f".join(repr(item) for item in column.tolist()).encode()
+
+
+def _dtype(column: pd.Series) -> str:
+    """Gets the type of a column (of geometries, with their coordinate
+    reference system)."""
+    dtype = str(column.dtype)
+    return f"{dtype} {column.array.crs}" if dtype == "geometry" else dtype
 
 
 def _frame(value: pd.DataFrame | pd.Series) -> dict:
@@ -223,7 +203,7 @@ def _frame(value: pd.DataFrame | pd.Series) -> dict:
     return {
         **_type(value),
         "columns": [str(column) for column in frame.columns],
-        "types": [str(dtype) for dtype in frame.dtypes],
+        "types": [_dtype(frame.iloc[:, i]) for i in range(frame.shape[1])],
         "index": str(frame.index.dtype),
         "shape": list(value.shape),
         "data": hasher.hexdigest(),
@@ -236,41 +216,6 @@ def _has_contents(cell: Any) -> bool:
     except ValueError:  # an empty cell
         return False
     return True
-
-
-_GLOBAL_LOADS = ("LOAD_GLOBAL", "LOAD_NAME")
-"""The instructions that load a global (rather than an attribute, whose names
-code also lists)."""
-
-_ATTRIBUTE_LOADS = ("LOAD_ATTR", "LOAD_METHOD")
-"""The instructions that load an attribute of the value loaded before."""
-
-
-def _global_names(code: types.CodeType) -> dict[str, set[tuple[str, ...]]]:
-    """
-    Gets the global names a code (and its nested code) loads (not the names of
-    attributes, such as `values` of `design.values`, which may be the names
-    of unrelated globals), each with the chains of attributes that it loads
-    of the global (such as `("score",)` of `helpers.score`).
-    """
-    found: dict[str, set[tuple[str, ...]]] = {}
-    instructions = list(dis.get_instructions(code))
-    for i, instruction in enumerate(instructions):
-        if instruction.opname not in _GLOBAL_LOADS:
-            continue
-        chain = []
-        for following in instructions[i + 1 :]:
-            if following.opname not in _ATTRIBUTE_LOADS:
-                break
-            chain.append(following.argval)
-        chains = found.setdefault(instruction.argval, set())
-        if chain:
-            chains.add(tuple(chain))
-    for constant in code.co_consts:
-        if isinstance(constant, types.CodeType):
-            for name, chains in _global_names(constant).items():
-                found.setdefault(name, set()).update(chains)
-    return found
 
 
 def _attribute(module: types.ModuleType, chain: tuple[str, ...]) -> tuple[str, Any]:
@@ -381,31 +326,66 @@ class _Describer:
         }
 
     def sequence(self, value: list | tuple, depth: int, seen: set) -> Any:
-        """Describes a list or tuple by its items (or its length, if long)."""
-        if len(value) > _MAX_ITEMS:
-            return {**_type(value), "length": len(value)}
-        return [self.describe(v, depth + 1, seen) for v in value]
+        """Describes a list or tuple by its items (or their hash, if many)."""
+        return self.items(value, [self.describe(v, depth + 1, seen) for v in value])
+
+    @staticmethod
+    def items(value: Any, described: Any) -> Any:
+        """Gets the description of a container by those of its items, or, if
+        they are many, by its type, its length, and a hash of them."""
+        if len(value) <= _MAX_ITEMS:
+            return described
+        return {
+            **_type(value),
+            "length": len(value),
+            "data": digest(canonical(described)),
+        }
+
+    def array(self, value: np.ndarray, depth: int, seen: set) -> dict:
+        """
+        Describes an array by its type, shape, and a hash of its data (of the
+        descriptions of its items, if they are objects).
+        """
+        if value.dtype == object:
+            items = [self.describe(v, depth + 1, seen) for v in value.ravel()]
+            data = digest(canonical(items))
+        else:
+            data = hashlib.sha1(np.ascontiguousarray(value).tobytes()).hexdigest()
+        return {"array": str(value.dtype), "shape": list(value.shape), "data": data}
+
+    def scalar(self, value: np.generic, depth: int, seen: set) -> Any:
+        """Describes a numpy scalar as Python's, or, if there is none (such as
+        of nanoseconds), by its type and text."""
+        item = value.item()
+        if isinstance(item, np.generic) or isinstance(
+            value, (np.datetime64, np.timedelta64)
+        ):
+            return {**_type(value), "value": str(value)}
+        return self.describe(item, depth, seen)
 
     def collection(self, value: set | frozenset, depth: int, seen: set) -> Any:
-        """Describes a set by its sorted items (or its length, if long)."""
-        if len(value) > _MAX_ITEMS:
-            return {**_type(value), "length": len(value)}
-        return sorted((self.describe(v, depth + 1, seen) for v in value), key=canonical)
+        """Describes a set by its sorted items (or their hash, if many)."""
+        described = sorted(
+            (self.describe(v, depth + 1, seen) for v in value), key=canonical
+        )
+        return self.items(value, described)
 
     def mapping(self, value: dict, depth: int, seen: set) -> Any:
         """
         Describes a dictionary by its items (sorted pairs, if its keys are
-        not strings), or its length, if long.
+        not strings), or their hash, if many.
         """
-        if len(value) > _MAX_ITEMS:
-            return {**_type(value), "length": len(value)}
         if all(isinstance(key, str) for key in value):
-            return {key: self.describe(v, depth + 1, seen) for key, v in value.items()}
-        pairs = (
-            [self.describe(k, depth + 1, seen), self.describe(v, depth + 1, seen)]
-            for k, v in value.items()
-        )
-        return sorted(pairs, key=canonical)
+            described: Any = {
+                key: self.describe(v, depth + 1, seen) for key, v in value.items()
+            }
+        else:
+            pairs = (
+                [self.describe(k, depth + 1, seen), self.describe(v, depth + 1, seen)]
+                for k, v in value.items()
+            )
+            described = sorted(pairs, key=canonical)
+        return self.items(value, described)
 
     def node(self, value: Node, depth: int, seen: set) -> dict:
         """Describes a node of a design space by its attributes."""
@@ -450,7 +430,8 @@ class _Describer:
     def function(self, function: types.FunctionType, depth: int, seen: set) -> dict:
         """
         Describes a function: its code, the values it closes over, its
-        defaults, and the globals it refers to (see `reference`).
+        defaults, the globals it refers to (see `reference`), and what it
+        imports itself (see `imported`), if anything.
         """
         self.note(function.__module__)
         if id(function) in seen:
@@ -470,6 +451,7 @@ class _Describer:
             for name, chains in _global_names(function.__code__).items()
             if name in function.__globals__
         }
+        imports = self.imported(function, depth, seen)
         return {
             "function": function.__qualname__,
             **self.code(function.__code__, depth, seen, function.__doc__),
@@ -477,7 +459,52 @@ class _Describer:
             "defaults": self.describe(function.__defaults__, depth + 1, seen),
             "keyword defaults": self.describe(function.__kwdefaults__, depth + 1, seen),
             "globals": referenced,
+            **({"imports": imports} if imports else {}),
         }
+
+    def imported(self, function: types.FunctionType, depth: int, seen: set) -> dict:
+        """
+        Describes what a function imports itself (rather than its module) from
+        TAT-C and the study's own modules, by module: the names it imports, as
+        the globals it refers to (see `reference`), and the modules that it
+        imports whole, those of the study's own by their source.
+        """
+        found: dict[str, Any] = {}
+        for name, level, names in _imported_names(function.__code__):
+            if level:
+                try:
+                    name = importlib.util.resolve_name(
+                        "." * level + name, function.__globals__.get("__package__")
+                    )
+                except ImportError:
+                    continue
+            module = _import(name)
+            if module is None:
+                continue
+            described = found.setdefault(name, {})
+            if not names or "*" in names:
+                described["module"] = self.source(module)
+            for attribute in names:
+                value = getattr(module, attribute, None)
+                described[attribute] = (
+                    self.source(value)
+                    if isinstance(value, types.ModuleType)
+                    else self.reference(value, function.__module__, (), depth, seen)
+                )
+        return found
+
+    def source(self, module: types.ModuleType) -> dict:
+        """Describes a module that a function imports whole: by its name, and,
+        if it is of the study's own, its source (as code)."""
+        self.note(module.__name__)
+        described: dict[str, Any] = {"module": module.__name__}
+        if _is_own_module(module.__name__) and getattr(module, "__file__", None):
+            described["source"] = {
+                "code": _hash(Path(module.__file__)),
+                "constants": [],
+                "names": [],
+            }
+        return described
 
     def reference(
         self,
@@ -598,42 +625,28 @@ class _Describer:
         }
 
 
-def _array(value: np.ndarray) -> dict:
-    """Describes an array by its type, shape, and a hash of its data."""
-    if value.dtype == object:
-        return {**_type(value), "shape": list(value.shape)}
-    return {
-        "array": str(value.dtype),
-        "shape": list(value.shape),
-        "data": hashlib.sha1(np.ascontiguousarray(value).tobytes()).hexdigest(),
-    }
-
-
 _RULES: tuple[tuple[tuple[type, ...] | Callable[[Any], bool], Callable], ...] = (
     # by content: plain values as themselves (floats by their representation,
     # exactly, and numpy scalars as Python's), bytes by their hash, dates and
     # times by their ISO format, and durations by their seconds
     ((type(None), bool, int, str), lambda _, value, *__: value),
-    ((float,), lambda _, value, *__: repr(value)),
-    (
-        (np.generic,),
-        lambda describer, value, *rest: describer.describe(value.item(), *rest),
-    ),
+    ((float,), lambda _, value, *__: float.__repr__(value)),
+    ((np.generic,), _Describer.scalar),
     ((bytes,), lambda _, value, *__: hashlib.sha1(value).hexdigest()),
     ((datetime, date, time), lambda _, value, *__: value.isoformat()),
     ((timedelta,), lambda _, value, *__: {"timedelta": value.total_seconds()}),
     (_has_fingerprint, _Describer.fingerprinted),
     (_is_dataclass, _Describer.dataclass),
     # pydantic models by their data, arrays and data frames by hashes of their
-    # data (see `_array` and `_frame`), and geometries by a hash of their
-    # well-known binary
+    # data (see `_Describer.array` and `_frame`), and geometries by a hash of
+    # their well-known binary
     (
         (BaseModel,),
         lambda describer, value, *_: describer.noted(
             type(value).__module__, {**_type(value), **value.model_dump(mode="json")}
         ),
     ),
-    ((np.ndarray,), lambda _, value, *__: _array(value)),
+    ((np.ndarray,), _Describer.array),
     ((pd.DataFrame, pd.Series), lambda _, value, *__: _frame(value)),
     (
         (shapely.Geometry,),
@@ -671,205 +684,6 @@ _RULES: tuple[tuple[tuple[type, ...] | Callable[[Any], bool], Callable], ...] = 
 """What values are described by (see the module): the first rule whose test
 (types, or a predicate) a value matches describes it, and a value that
 matches none is described by its type (as is one nested too deep)."""
-
-
-@functools.lru_cache(maxsize=1)
-def _module_files() -> dict[str, Path]:
-    """
-    Gets the source files of the modules of the package, by module name
-    (packages by their `__init__.py`).
-    """
-    found = {}
-    for path in sorted(_ROOT.rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
-        parts = path.relative_to(_ROOT).with_suffix("").parts
-        if parts[-1] == "__init__":
-            parts = parts[:-1]
-        found[".".join((_TATC, *parts))] = path
-    return found
-
-
-def _is_init_module(module: str) -> bool:
-    """Whether a module of TAT-C is a package (an `__init__.py`)."""
-    path = _module_files().get(module)
-    return path is not None and path.name == "__init__.py"
-
-
-@functools.lru_cache(maxsize=None)
-def _tree(module: str) -> ast.Module:
-    """Gets the syntax tree of a module of the package."""
-    return ast.parse(_module_files()[module].read_bytes())
-
-
-def _absolute(module: str, node: ast.ImportFrom) -> str:
-    """Gets the absolute name of the module of an import from a module."""
-    if node.level == 0:
-        return node.module or ""
-    package = module if _is_init_module(module) else module.rpartition(".")[0]
-    parts = package.split(".")
-    parts = parts[: len(parts) - (node.level - 1)]
-    return ".".join(parts + ([node.module] if node.module else []))
-
-
-def _is_constant_node(node: ast.AST) -> bool:
-    """Whether an expression is a constant (or a tuple or list of them)."""
-    if isinstance(node, ast.Constant):
-        return True
-    return isinstance(node, (ast.Tuple, ast.List)) and all(
-        _is_constant_node(item) for item in node.elts
-    )
-
-
-def _assigned(node: ast.stmt) -> tuple[list[str], ast.AST | None]:
-    """Gets the names a statement assigns, and the value it assigns them."""
-    if isinstance(node, ast.Assign):
-        return [t.id for t in node.targets if isinstance(t, ast.Name)], node.value
-    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-        return [node.target.id], node.value
-    return [], None
-
-
-@functools.lru_cache(maxsize=None)
-def _resolve_import(module: str, name: str) -> frozenset[tuple[str, str]]:
-    """
-    Gets what a name imported from a module of the package depends on: a
-    submodule of that name, or (from a package) the module that defines it,
-    following the package's imports. Items are `("module", m)`, for a module
-    and those it imports, or `("file", m)`, for the source of a module only
-    (a package through which a name is imported, or that defines it as a
-    constant).
-    """
-    files = _module_files()
-    if f"{module}.{name}" in files:
-        return frozenset({("module", f"{module}.{name}")})
-    if module not in files:
-        return frozenset()
-    if not _is_init_module(module):
-        return frozenset({("module", module)})
-    for node in _tree(module).body:
-        if isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                if (alias.asname or alias.name) == name:
-                    source = _absolute(module, node)
-                    if not _is_tatc_module(source) or source == module:
-                        return frozenset({("file", module)})
-                    found = _resolve_import(source, alias.name)
-                    return frozenset({("file", module)}) | found
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.asname == name and _is_tatc_module(alias.name):
-                    return frozenset({("file", module), ("module", alias.name)})
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if node.name == name:
-                return frozenset({("module", module)})
-        else:
-            names, value = _assigned(node)
-            if name in names:
-                if value is not None and _is_constant_node(value):
-                    return frozenset({("file", module)})
-                return frozenset({("module", module)})
-    return frozenset({("module", module)})
-
-
-@functools.lru_cache(maxsize=None)
-def _imports(module: str) -> frozenset[tuple[str, str]]:
-    """
-    Gets what the imports of a module of the package (anywhere in its code)
-    depend on (see `_resolve_import`).
-    """
-    found: set[tuple[str, str]] = set()
-    for node in ast.walk(_tree(module)):
-        if isinstance(node, ast.Import):
-            found.update(
-                ("module", alias.name)
-                for alias in node.names
-                if _is_tatc_module(alias.name)
-            )
-        elif isinstance(node, ast.ImportFrom):
-            source = _absolute(module, node)
-            if not _is_tatc_module(source):
-                continue
-            for alias in node.names:
-                if alias.name == "*":
-                    found.add(("module", source))
-                else:
-                    found.update(_resolve_import(source, alias.name))
-    return frozenset(found)
-
-
-@functools.lru_cache(maxsize=None)
-def _resources_of(module: str) -> frozenset[str]:
-    """
-    Gets the resource files a module of the package names: if it refers to
-    the directory of resources, those whose names, or the names of whose
-    directories (within it), are strings of its code.
-    """
-    strings = {
-        node.value
-        for node in ast.walk(_tree(module))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    }
-    if _RESOURCES not in strings:
-        return frozenset()
-    directory = _ROOT / _RESOURCES
-    found = set()
-    for path in directory.rglob("*"):
-        if not path.is_file() or "__pycache__" in path.parts:
-            continue
-        folders = path.relative_to(directory).parts[:-1]
-        if path.name in strings or any(folder in strings for folder in folders):
-            found.add(path.relative_to(_ROOT).as_posix())
-    return frozenset(found)
-
-
-def _get_dependencies(modules: Iterable[str]) -> tuple[list[str], list[str]]:
-    """
-    Gets the modules of TAT-C (and resource files) that modules depend on:
-    the modules and the modules of TAT-C they import (anywhere in their
-    code), and so on, where a name imported from a package depends on the
-    module that defines it (and the source of the package's `__init__.py`),
-    not on every module of the package, and the resource files that these
-    modules name.
-
-    Args:
-        modules (Iterable[str]): The names of the modules (others than of
-            TAT-C are ignored).
-
-    Returns:
-        tuple[list[str], list[str]]: the names of the modules, and the paths
-            of the resource files (within the package)
-    """
-    files = _module_files()
-    whole: set[str] = set()
-    sources: set[str] = set()
-    pending = [module for module in modules if _is_tatc_module(module)]
-    while pending:
-        module = pending.pop()
-        if module in whole or module not in files:
-            continue
-        whole.add(module)
-        for kind, other in _imports(module):
-            if kind == "module":
-                pending.append(other)
-            else:
-                sources.add(other)
-    resources = set().union(*(_resources_of(module) for module in whole))
-    # the trees are no longer needed: what they give is kept
-    _tree.cache_clear()
-    return sorted(whole | sources), sorted(resources)
-
-
-@functools.lru_cache(maxsize=None)
-def _hash_file(path: Path, modified: int, size: int) -> str:
-    del modified, size  # keys of the cache, so that a changed file is hashed again
-    return digest(path.read_bytes(), 16)
-
-
-def _hash(path: Path) -> str:
-    """Gets a hash of the content of a file (computed again if it changes)."""
-    status = path.stat()
-    return _hash_file(path, status.st_mtime_ns, status.st_size)
 
 
 def describe(value: Any) -> Any:

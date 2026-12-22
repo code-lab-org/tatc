@@ -30,7 +30,6 @@ dependencies = [
     "shapely >= 2.0.1",
     "skyfield >= 1.49",
     "sgp4",
-    "spiceypy",
     "typing-extensions",
     "pyyaml",
     "scipy >= 1.10",
@@ -82,7 +81,8 @@ dev = [
     "pylint",
     "pylint-pydantic",
     "pytest",
-    "pytest-xdist"
+    "pytest-xdist",
+    "spiceypy"
 ]
 docs = [
     "autodoc_pydantic >= 2",

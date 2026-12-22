@@ -36,7 +36,7 @@ from skyfield.framelib import itrs
 from ..schemas.orbit import AllOrbits
 from .._core.ellipsoid import geodetic_to_rectangular, get_surface_normal
 from .._core.geometry import get_point_coordinates
-from .._core.time import to_time_from_offsets
+from .._core.time import check_aware, to_time_from_offsets
 
 _POINTS_PER_CHUNK = 256
 """Points whose elevation angles are computed together (to bound memory)."""
@@ -105,6 +105,8 @@ def compute_access_profiles(
     """
     if steps < 1:
         raise ValueError("steps must be positive")
+    if start is not None:
+        check_aware("start", start)
     gp_orbit = orbit.to_gp_orbit()
     cycle = gp_orbit.get_repeat_cycle()
     if cycle is None:
@@ -222,7 +224,14 @@ def _design_symmetric(
     """Designs the quasi-symmetric pattern of the fewest satellites (Lee et
     al., 2020, Algorithm 1)."""
     steps = profile.shape[1]
-    for count in range(1, steps + 1):
+    # at least the largest requirement (a satellite counts once at each point
+    # and step), and the total requirement of each point over the steps at
+    # which a satellite sees it
+    total = np.bincount(rows, weights=values, minlength=len(profile))
+    seen = profile.sum(axis=1)
+    needed = total[seen > 0] / seen[seen > 0]
+    fewest = max(int(values.max()), int(np.ceil(needed.max() - 1e-9)))
+    for count in range(fewest, steps + 1):
         spacing = steps / count
         # nearest integers (rounding halves up, as nint)
         base = np.floor(spacing * np.arange(count) + 0.5).astype(np.int64) % steps

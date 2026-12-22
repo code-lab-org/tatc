@@ -740,6 +740,28 @@ class TestMixedLayouts(unittest.TestCase):
         self.assertEqual(count_satellites(design.shells), 3)
         self.assertEqual(count_planes(design.shells), 2)
 
+    def test_choice_of_repeat(self):
+        """A choice between a layout and a repetition of layouts."""
+        shell = walker_space(
+            inclination=65.0, planes=1, per_plane=2, relative_spacing=0
+        )
+        space = DesignSpace(layout=Choice(one=shell, two=Repeat(shell, count=2)))
+        designs = space.enumerate()
+        self.assertEqual([count_planes(d.layout) for d in designs], [1, 2])
+        self.assertEqual([count_satellites(d.layout) for d in designs], [2, 4])
+
+    def test_describe_uncertain_crossing(self):
+        """A layout of an uncertain crossing time describes itself before it is
+        realized."""
+        (design,) = DesignSpace(
+            layout=sso_planes_space(
+                crossing=Uncertain.uniform(6, 18), planes=1, per_plane=2
+            )
+        ).enumerate()
+        self.assertEqual(
+            layout_of(design.layout).describe(), "SSO: 2 at an uncertain time"
+        )
+
 
 class _Pair(Layout):
     """Two satellites in each of two planes of given nodes, for the tests."""

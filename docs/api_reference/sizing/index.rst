@@ -23,7 +23,7 @@ Spacecraft
 .. autopydantic_model:: tatc.sizing.SizedSpacecraft
    :members: feasible, emission_potential, power_margin
 
-.. autodata:: tatc.sizing.spacecraft.LIFETIME_HORIZON
+.. autodata:: tatc.sizing.orbits.LIFETIME_HORIZON
 
 .. autoexception:: tatc.sizing.OrbitError
 
@@ -63,7 +63,7 @@ Velocity Budgets
 
 .. autopydantic_model:: tatc.sizing.DisposalRule
 
-.. autodata:: tatc.sizing.budget.MAX_ECCENTRICITY
+.. autodata:: tatc.sizing.orbits.MAX_ECCENTRICITY
 
 Propellant
 ----------

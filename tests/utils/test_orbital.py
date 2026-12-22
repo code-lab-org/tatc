@@ -406,6 +406,27 @@ class TestOrbital(unittest.TestCase):  # pylint: disable=too-many-public-methods
         )
 
 
+class TestGroundSurfaceVelocity(unittest.TestCase):
+    """
+    Unit tests for `compute_ground_surface_velocity` at an elevation.
+    """
+
+    def test_scales_with_elevation(self):
+        """
+        Test that the velocities of the ground point and of the Earth's
+        rotation scale alike with the distance from the Earth's center.
+        """
+        ratio = 1 + 10e3 / constants.EARTH_MEAN_RADIUS
+        for latitude in (0, 30, 50):
+            with self.subTest(latitude=latitude):
+                self.assertAlmostEqual(
+                    compute_ground_surface_velocity(700e3, 10e3, 60, latitude)
+                    / compute_ground_surface_velocity(700e3, 0, 60, latitude),
+                    ratio,
+                    places=9,
+                )
+
+
 class TestComputeArgumentOfLatitude(unittest.TestCase):
     """
     Unit tests for compute_argument_of_latitude.

@@ -39,6 +39,18 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
     Unit tests for the tatc.utils.geometry module.
     """
 
+    def test_hash_geometry_negative_zero(self):
+        """
+        Test that negative zero coordinates have the hash of positive ones.
+        """
+        value = hash_geometry(Point(0.0, 0.0))
+        for point in (Point(-0.0, 0.0), Point(0.0, -0.0), Point(0.0, 0.0, -0.0)):
+            self.assertEqual(hash_geometry(point), value)
+        self.assertEqual(
+            hash_geometry(Polygon([(-0.0, 0), (1, 0), (1, 1), (0, 1)])),
+            hash_geometry(Polygon([(0, 0), (1, 0), (1, 1), (0, 1)])),
+        )
+
     def test_hash_geometry(self):
         """
         Test that a geometry's hash is 16 hexadecimal digits, the same for
@@ -891,3 +903,37 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         )
         self.assertAlmostEqual(cells[1].area, 4 * np.pi)
         self.assertAlmostEqual(project_equal_area(cell).area, cells[0].area)
+
+    def test_normalize_geometry_leaves_its_input(self):
+        """
+        Test that a GeoDataFrame with a geometry that crosses the antimeridian
+        is not changed by normalizing it, whatever its geometry's name.
+        """
+        polygon = Polygon([(170, 10), (-170, 10), (-170, -10), (170, -10)])
+        for name in ("geometry", "shape"):
+            with self.subTest(name=name):
+                df = gpd.GeoDataFrame(
+                    {name: [polygon], "value": [1]}, geometry=name, crs="EPSG:4326"
+                )
+                result = normalize_geometry(df)
+                self.assertTrue(df.geometry.iloc[0].equals_exact(polygon, 0))
+                self.assertTrue(result.geometry.iloc[0].equals(split_polygon(polygon)))
+                self.assertEqual(result["value"].iloc[0], 1)
+
+    def test_normalize_geometry_empty(self):
+        """
+        Test that an empty GeoDataFrame is normalized to an empty one.
+        """
+        df = gpd.GeoDataFrame({"value": []}, geometry=[], crs="EPSG:4326")
+        self.assertEqual(len(normalize_geometry(df)), 0)
+
+    def test_normalize_geometry_projected(self):
+        """
+        Test that geometries of a projected CRS are converted to longitudes
+        and latitudes.
+        """
+        polygon = Polygon([(10, 40), (12, 40), (12, 42), (10, 42)])
+        df = gpd.GeoDataFrame(geometry=[polygon], crs="EPSG:4326")
+        result = normalize_geometry(df.to_crs("EPSG:3857"))
+        self.assertEqual(result.crs, "EPSG:4326")
+        np.testing.assert_allclose(result.total_bounds, (10, 40, 12, 42), atol=1e-8)

@@ -17,6 +17,7 @@ from tatc.schemas import CircularOrbit, Satellite, SunSynchronousOrbit
 from tatc.constants import de421, timescale
 from tatc.sizing import (
     SOLAR_IRRADIANCE,
+    OrbitError,
     PowerSystem,
     compute_beta_angle_range,
     compute_eclipse_fraction,
@@ -102,6 +103,28 @@ class TestEclipse(unittest.TestCase):
         sun = sun / np.linalg.norm(sun, axis=0)
         angles = np.degrees(np.arccos(np.clip(np.sum(directions * sun, axis=0), -1, 1)))
         self.assertLess(np.max(angles), 0.01 + 0.014 * 28)
+
+    def test_eclipse_errors(self):
+        """
+        Tests that an altitude below the surface and a beta angle beyond 90
+        degrees raise errors.
+        """
+        for altitude, beta in ((-1, 0), ([500e3, -1], 0), (500e3, 91), (500e3, -120)):
+            with self.assertRaises(ValueError):
+                compute_eclipse_fraction(altitude, beta)
+        self.assertEqual(
+            compute_eclipse_fraction(500e3, -30), compute_eclipse_fraction(500e3, 30)
+        )
+
+    def test_beta_angle_passes_zero(self):
+        """
+        Tests that the least beta angle is 0 for an orbit whose plane the sun
+        passes through between the days sampled.
+        """
+        orbit = CircularOrbit(altitude=500e3, inclination=51.6, epoch=EPOCH)
+        least, greatest = compute_beta_angle_range(orbit, 1)
+        self.assertEqual(least, 0)
+        self.assertGreater(greatest, 70)
 
     def test_longest_eclipse(self):
         """
@@ -326,6 +349,11 @@ class TestSizePowerSystem(unittest.TestCase):
                 depth_of_discharge=1,
                 orientation_factor="fixed",
             )
+        for factor in (-0.5, 0, 1.5, math.nan):
+            with self.assertRaises(ValidationError):
+                PowerSystem(
+                    **{**POWER_SYSTEM.model_dump(), "orientation_factor": factor}
+                )
         for beta_angle in (-10, 95, (30, 10), (0, 91)):
             with self.assertRaises(ValidationError):
                 PowerSystem(**{**POWER_SYSTEM.model_dump(), "beta_angle": beta_angle})
@@ -334,7 +362,7 @@ class TestSizePowerSystem(unittest.TestCase):
         horizontal = POWER_SYSTEM.model_copy(
             update={"orientation_factor": "horizontal", "beta_angle": (0, 90)}
         )
-        with self.assertRaisesRegex(ValueError, "no power"):
+        with self.assertRaisesRegex(OrbitError, "no power"):
             size_power_system(horizontal, 1000, orbit, 5)
 
 

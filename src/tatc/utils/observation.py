@@ -7,12 +7,57 @@ Observation utility functions.
 from __future__ import annotations
 
 import numpy as np
-import numpy.typing as npt
 
 from .. import constants
 from ._arrays import broadcast_floats
 from .._core.ellipsoid import geodetic_to_rectangular
 from .orbital import compute_ground_surface_velocity, semimajor_axis_to_mean_motion
+
+
+def _sin_rho(
+    altitude: float | np.ndarray, elevation: float | np.ndarray
+) -> float | np.ndarray:
+    """
+    Gets the sine of the angular radius of the Earth (a sphere of the mean
+    radius raised by an elevation) seen from an altitude.
+    """
+    return (constants.EARTH_MEAN_RADIUS + elevation) / (
+        constants.EARTH_MEAN_RADIUS + altitude
+    )
+
+
+def _sin_half_field_of_regard(field_of_regard: float | np.ndarray) -> np.ndarray:
+    """
+    Gets the sine of half a field of regard (degrees), at most a right angle
+    from nadir: a wider one (up to 360 degrees, in every direction) also reaches
+    the horizon.
+    """
+    return np.sin(np.radians(np.minimum(field_of_regard, 180)) / 2)
+
+
+def _central_angle(
+    sin_rho: float | np.ndarray, sin_eta: float | np.ndarray
+) -> np.ndarray:
+    """
+    Gets the Earth central angle (radians) from nadir to the point seen at a
+    nadir angle (by its sine), or to the horizon for one beyond it.
+    """
+    sin_eta = np.minimum(sin_rho, sin_eta)
+    return np.pi / 2 - np.arcsin(sin_eta) - np.arccos(sin_eta / sin_rho)
+
+
+def _nadir_angle(
+    sin_rho: float | np.ndarray, central_angle: float | np.ndarray
+) -> np.ndarray:
+    """
+    Gets the nadir angle (radians) at which a point at an Earth central angle
+    (radians) from nadir is seen, or that of the horizon for one beyond it.
+    """
+    horizon = np.arccos(np.minimum(sin_rho, 1))
+    # (without a horizon, below the elevation, the angle is not limited)
+    horizon = np.where(horizon > 0, horizon, np.pi / 2)
+    angle = np.clip(central_angle, -horizon, horizon)
+    return np.arctan2(sin_rho * np.sin(angle), 1 - sin_rho * np.cos(angle))
 
 
 @broadcast_floats
@@ -25,7 +70,9 @@ def swath_width_to_field_of_regard(
     Fast computation of the field of regard (the total angular width an
     instrument must be able to point or scan across) required to observe a
     specified ground swath width, assuming a spherical Earth (using the
-    mean Earth radius) and a circular orbit at constant altitude.
+    mean Earth radius) and a circular orbit at constant altitude. A swath
+    that reaches beyond the horizon saturates to the field of regard of the
+    horizon.
 
     Args:
         altitude (float | numpy.ndarray): Altitude (meters) above the mean Earth radius
@@ -41,15 +88,8 @@ def swath_width_to_field_of_regard(
             centered on nadir, that the instrument must be able to point across to
             observe the swath.
     """
-    # rho is the angular radius of the earth viewed by the satellite
-    sin_rho = (constants.EARTH_MEAN_RADIUS + elevation) / (
-        constants.EARTH_MEAN_RADIUS + altitude
-    )
-    # lambda is the Earth central angle
-    sin_lambda = np.sin((swath_width / 2) / (constants.EARTH_MEAN_RADIUS + elevation))
-    # eta is the angular radius of the region viewable by the satellite
-    tan_eta = sin_rho * sin_lambda / (1 - sin_rho * np.cos(np.arcsin(sin_lambda)))
-    return np.degrees(2 * np.arctan(tan_eta))
+    angle = swath_width / 2 / (constants.EARTH_MEAN_RADIUS + elevation)
+    return np.degrees(2 * _nadir_angle(_sin_rho(altitude, elevation), angle))
 
 
 @broadcast_floats
@@ -67,7 +107,7 @@ def swath_width_to_field_of_view(
     and a circular orbit at constant altitude. Unlike
     `swath_width_to_field_of_regard`, the swath is not centered on nadir,
     so the field of view spans asymmetrically between the near and far
-    edges of the swath.
+    edges of the swath. An edge beyond the horizon is taken at the horizon.
 
     Args:
         altitude (float | numpy.ndarray): Altitude (meters) above the mean Earth radius
@@ -85,26 +125,13 @@ def swath_width_to_field_of_view(
         float | numpy.ndarray: The field of view (degrees): the angular extent, as seen
             from the satellite, spanning the near to far edge of the swath.
     """
-    # rho is the angular radius of the earth viewed by the satellite
-    sin_rho = (constants.EARTH_MEAN_RADIUS + elevation) / (
-        constants.EARTH_MEAN_RADIUS + altitude
+    sin_rho = _sin_rho(altitude, elevation)
+    # the Earth central angles to the center of the swath, and to its half width
+    center = _central_angle(sin_rho, np.sin(np.radians(look_angle)))
+    half = swath_width / 2 / (constants.EARTH_MEAN_RADIUS + elevation)
+    return np.degrees(
+        _nadir_angle(sin_rho, center + half) - _nadir_angle(sin_rho, center - half)
     )
-    # eta is the angular radius from sub-satellite point to center of view
-    sin_eta = np.minimum(sin_rho, np.sin(np.radians(look_angle)))
-    # epsilon is the satellite elevation from the center of view
-    cos_epsilon = sin_eta / sin_rho
-    # lambda is the Earth central angle to the center of view
-    _lambda = np.pi / 2 - np.arcsin(sin_eta) - np.arccos(cos_epsilon)
-    sin_lambda_1 = np.sin(
-        _lambda - (swath_width / 2) / (constants.EARTH_MEAN_RADIUS + elevation)
-    )
-    sin_lambda_2 = np.sin(
-        _lambda + (swath_width / 2) / (constants.EARTH_MEAN_RADIUS + elevation)
-    )
-    # eta is the angular radius of the region viewable by the satellite
-    tan_eta_1 = sin_rho * sin_lambda_1 / (1 - sin_rho * np.cos(np.arcsin(sin_lambda_1)))
-    tan_eta_2 = sin_rho * sin_lambda_2 / (1 - sin_rho * np.cos(np.arcsin(sin_lambda_2)))
-    return np.degrees(np.arctan(tan_eta_2) - np.arctan(tan_eta_1))
 
 
 @broadcast_floats
@@ -133,17 +160,10 @@ def field_of_regard_to_swath_width(
         float | numpy.ndarray: The ground swath width (meters): the cross-track
             distance, measured along the Earth's surface, at the specified elevation.
     """
-    # rho is the angular radius of the earth viewed by the satellite
-    sin_rho = (constants.EARTH_MEAN_RADIUS + elevation) / (
-        constants.EARTH_MEAN_RADIUS + altitude
+    angle = _central_angle(
+        _sin_rho(altitude, elevation), _sin_half_field_of_regard(field_of_regard)
     )
-    # eta is the angular radius of the region viewable by the satellite
-    sin_eta = np.minimum(sin_rho, np.sin(np.radians(field_of_regard) / 2))
-    # epsilon is the min satellite elevation for obs (grazing angle)
-    cos_epsilon = sin_eta / sin_rho
-    # lambda is the Earth central angle
-    _lambda = np.pi / 2 - np.arcsin(sin_eta) - np.arccos(cos_epsilon)
-    return 2 * (constants.EARTH_MEAN_RADIUS + elevation) * _lambda
+    return 2 * (constants.EARTH_MEAN_RADIUS + elevation) * angle
 
 
 @broadcast_floats
@@ -166,15 +186,7 @@ def compute_field_of_regard(
     Returns:
         float | numpy.ndarray: Angular width (degrees) of observation.
     """
-    # rho is the angular radius of the earth viewed by the satellite
-    sin_rho = (constants.EARTH_MEAN_RADIUS + elevation) / (
-        constants.EARTH_MEAN_RADIUS + altitude
-    )
-    # epsilon is the min satellite elevation for obs (grazing angle)
-    cos_epsilon = np.cos(np.radians(min_elevation_angle))
-    # eta is the angular radius of the region viewable by the satellite
-    sin_eta = sin_rho * cos_epsilon
-    return np.degrees(np.arcsin(sin_eta) * 2)
+    return 2 * compute_nadir_angle(altitude, min_elevation_angle, elevation)
 
 
 @broadcast_floats
@@ -184,7 +196,8 @@ def compute_min_elevation_angle(
     elevation: float | np.ndarray = 0,
 ) -> float | np.ndarray:
     """
-    Fast computation of minimum elevation angle required to observe a point.
+    Fast computation of minimum elevation angle required to observe a point:
+    zero for a field of regard that reaches the horizon.
 
     Args:
         altitude (float | numpy.ndarray): Altitude (meters) above WGS 84 datum for the
@@ -196,14 +209,10 @@ def compute_min_elevation_angle(
     Returns:
         float | numpy.ndarray: The minimum elevation angle (degrees) for observation.
     """
-    # eta is the angular radius of the region viewable by the satellite
-    sin_eta = np.sin(np.radians(field_of_regard) / 2)
-    # rho is the angular radius of the earth viewed by the satellite
-    sin_rho = (constants.EARTH_MEAN_RADIUS + elevation) / (
-        constants.EARTH_MEAN_RADIUS + altitude
-    )
     # epsilon is the min satellite elevation for obs (grazing angle)
-    cos_epsilon = sin_eta / sin_rho
+    cos_epsilon = _sin_half_field_of_regard(field_of_regard) / _sin_rho(
+        altitude, elevation
+    )
     # zero if the field of regard reaches the horizon
     return np.where(
         cos_epsilon > 1, 0.0, np.degrees(np.arccos(np.minimum(cos_epsilon, 1.0)))
@@ -226,14 +235,7 @@ def compute_max_access_time(
         float | numpy.ndarray: The maximum access time (seconds) for observation.
     """
     # angular distance from sub-satellite point to edge of viewable region
-    earth_angle = np.degrees(
-        np.arccos(
-            constants.EARTH_MEAN_RADIUS
-            / (constants.EARTH_MEAN_RADIUS + altitude)
-            * np.cos(np.radians(min_elevation_angle))
-        )
-        - np.radians(min_elevation_angle)
-    )
+    earth_angle = compute_earth_central_angle(altitude, min_elevation_angle)
     # max access time is twice the earth central angle divided by the mean motion of the orbit
     return (
         2
@@ -380,6 +382,7 @@ def compute_along_track_field_of_view(
     return float(np.degrees(2 * np.arctan(advance / 2 / height)))
 
 
+@broadcast_floats
 def compute_local_incidence_angle(
     elevation_angle: float | np.ndarray,
     azimuth: float | np.ndarray,
@@ -426,24 +429,15 @@ def compute_local_incidence_angle(
     cos_angle = np.cos(elevation_angle) * np.sin(slope) * np.cos(
         np.radians(np.subtract(azimuth, aspect))
     ) + np.sin(elevation_angle) * np.cos(slope)
-    angle = np.degrees(np.arccos(np.clip(cos_angle, -1, 1)))
-    return float(angle) if np.ndim(angle) == 0 else angle
+    return np.degrees(np.arccos(np.clip(cos_angle, -1, 1)))
 
 
-def _sin_rho(altitude: npt.ArrayLike, elevation: npt.ArrayLike) -> npt.NDArray:
-    """The sine of the angular radius of the Earth seen from an altitude."""
-    radius = constants.EARTH_MEAN_RADIUS + np.asarray(elevation, dtype=float)
-    return radius / (constants.EARTH_MEAN_RADIUS + np.asarray(altitude, dtype=float))
-
-
-def _out(value: npt.NDArray) -> float | npt.NDArray:
-    """A scalar as a float, or an array."""
-    return float(value) if np.ndim(value) == 0 else value
-
-
+@broadcast_floats
 def compute_nadir_angle(
-    altitude: npt.ArrayLike, elevation_angle: npt.ArrayLike, elevation: float = 0
-) -> float | npt.NDArray:
+    altitude: float | np.ndarray,
+    elevation_angle: float | np.ndarray,
+    elevation: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Computes the nadir angle (degrees) at which a satellite sees a point at
     an elevation angle, `eta = asin(R cos(e) / (R + h))`, on a spherical
@@ -451,24 +445,26 @@ def compute_nadir_angle(
     regard of a minimum elevation angle (see `compute_field_of_regard`).
 
     Args:
-        altitude (numpy.typing.ArrayLike): The altitude (meters) of the
+        altitude (float | numpy.ndarray): The altitude (meters) of the
             satellite above the mean Earth radius.
-        elevation_angle (numpy.typing.ArrayLike): The elevation angle
+        elevation_angle (float | numpy.ndarray): The elevation angle
             (degrees) of the satellite seen from the point.
-        elevation (float): The elevation (meters) of the point.
+        elevation (float | numpy.ndarray): The elevation (meters) of the point.
 
     Returns:
-        float | numpy.typing.NDArray: The nadir angle (degrees).
+        float | numpy.ndarray: The nadir angle (degrees).
     """
-    sin_eta = _sin_rho(altitude, elevation) * np.cos(
-        np.radians(np.asarray(elevation_angle, dtype=float))
+    return np.degrees(
+        np.arcsin(_sin_rho(altitude, elevation) * np.cos(np.radians(elevation_angle)))
     )
-    return _out(np.degrees(np.arcsin(sin_eta)))
 
 
+@broadcast_floats
 def compute_earth_central_angle(
-    altitude: npt.ArrayLike, elevation_angle: npt.ArrayLike, elevation: float = 0
-) -> float | npt.NDArray:
+    altitude: float | np.ndarray,
+    elevation_angle: float | np.ndarray,
+    elevation: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Computes the Earth central angle (degrees) between a satellite's nadir
     and a point that sees it at an elevation angle, `lambda = 90 - e - eta`
@@ -476,22 +472,26 @@ def compute_earth_central_angle(
     minimum elevation angle, whose ground radius is `R lambda` (in radians).
 
     Args:
-        altitude (numpy.typing.ArrayLike): The altitude (meters) of the
+        altitude (float | numpy.ndarray): The altitude (meters) of the
             satellite above the mean Earth radius.
-        elevation_angle (numpy.typing.ArrayLike): The elevation angle
+        elevation_angle (float | numpy.ndarray): The elevation angle
             (degrees) of the satellite seen from the point.
-        elevation (float): The elevation (meters) of the point.
+        elevation (float | numpy.ndarray): The elevation (meters) of the point.
 
     Returns:
-        float | numpy.typing.NDArray: The Earth central angle (degrees).
+        float | numpy.ndarray: The Earth central angle (degrees).
     """
-    eta = compute_nadir_angle(altitude, elevation_angle, elevation)
-    return _out(90 - np.asarray(elevation_angle, dtype=float) - np.asarray(eta))
+    return (
+        90 - elevation_angle - compute_nadir_angle(altitude, elevation_angle, elevation)
+    )
 
 
+@broadcast_floats
 def compute_slant_range(
-    altitude: npt.ArrayLike, elevation_angle: npt.ArrayLike, elevation: float = 0
-) -> float | npt.NDArray:
+    altitude: float | np.ndarray,
+    elevation_angle: float | np.ndarray,
+    elevation: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Computes the distance (meters) from a point to a satellite that it sees
     at an elevation angle, `sqrt((R + h)^2 - (R cos e)^2) - R sin e`, on a
@@ -500,56 +500,55 @@ def compute_slant_range(
     angle (see `compute_link_rate`).
 
     Args:
-        altitude (numpy.typing.ArrayLike): The altitude (meters) of the
+        altitude (float | numpy.ndarray): The altitude (meters) of the
             satellite above the mean Earth radius.
-        elevation_angle (numpy.typing.ArrayLike): The elevation angle
+        elevation_angle (float | numpy.ndarray): The elevation angle
             (degrees) of the satellite seen from the point.
-        elevation (float): The elevation (meters) of the point.
+        elevation (float | numpy.ndarray): The elevation (meters) of the point.
 
     Returns:
-        float | numpy.typing.NDArray: The slant range (meters).
+        float | numpy.ndarray: The slant range (meters).
     """
     radius = constants.EARTH_MEAN_RADIUS + elevation
-    orbit = constants.EARTH_MEAN_RADIUS + np.asarray(altitude, dtype=float)
-    angle = np.radians(np.asarray(elevation_angle, dtype=float))
-    distance = np.sqrt(orbit**2 - (radius * np.cos(angle)) ** 2) - radius * np.sin(
-        angle
-    )
-    return _out(distance)
+    orbit = constants.EARTH_MEAN_RADIUS + altitude
+    angle = np.radians(elevation_angle)
+    return np.sqrt(orbit**2 - (radius * np.cos(angle)) ** 2) - radius * np.sin(angle)
 
 
+@broadcast_floats
 def compute_coverage_area(
-    altitude: npt.ArrayLike, min_elevation_angle: npt.ArrayLike, elevation: float = 0
-) -> float | npt.NDArray:
+    altitude: float | np.ndarray,
+    min_elevation_angle: float | np.ndarray,
+    elevation: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Computes the area (square meters) of the footprint of a satellite at a
     minimum elevation angle: the spherical cap `2 pi R^2 (1 - cos lambda)`
     of its Earth central angle (see `compute_earth_central_angle`).
 
     Args:
-        altitude (numpy.typing.ArrayLike): The altitude (meters) of the
+        altitude (float | numpy.ndarray): The altitude (meters) of the
             satellite above the mean Earth radius.
-        min_elevation_angle (numpy.typing.ArrayLike): The minimum elevation
+        min_elevation_angle (float | numpy.ndarray): The minimum elevation
             angle (degrees).
-        elevation (float): The elevation (meters) of the footprint.
+        elevation (float | numpy.ndarray): The elevation (meters) of the footprint.
 
     Returns:
-        float | numpy.typing.NDArray: The area (square meters).
+        float | numpy.ndarray: The area (square meters).
     """
     angle = np.radians(
-        np.asarray(
-            compute_earth_central_angle(altitude, min_elevation_angle, elevation)
-        )
+        compute_earth_central_angle(altitude, min_elevation_angle, elevation)
     )
     radius = constants.EARTH_MEAN_RADIUS + elevation
-    return _out(2 * np.pi * radius**2 * (1 - np.cos(angle)))
+    return 2 * np.pi * radius**2 * (1 - np.cos(angle))
 
 
+@broadcast_floats
 def compute_min_altitude(
-    earth_central_angle: npt.ArrayLike,
-    min_elevation_angle: npt.ArrayLike,
-    elevation: float = 0,
-) -> float | npt.NDArray:
+    earth_central_angle: float | np.ndarray,
+    min_elevation_angle: float | np.ndarray,
+    elevation: float | np.ndarray = 0,
+) -> float | np.ndarray:
     """
     Computes the least altitude (meters, above the mean Earth radius) of a
     circular orbit whose footprint at a minimum elevation angle has an Earth
@@ -559,31 +558,31 @@ def compute_min_altitude(
     angle `180 / n` degrees) at a minimum elevation angle.
 
     Args:
-        earth_central_angle (numpy.typing.ArrayLike): The Earth central
+        earth_central_angle (float | numpy.ndarray): The Earth central
             angle (degrees) of the footprint, less than `90 - e`.
-        min_elevation_angle (numpy.typing.ArrayLike): The minimum elevation
+        min_elevation_angle (float | numpy.ndarray): The minimum elevation
             angle (degrees).
-        elevation (float): The elevation (meters) of the footprint.
+        elevation (float | numpy.ndarray): The elevation (meters) of the footprint.
 
     Returns:
-        float | numpy.typing.NDArray: The altitude (meters).
+        float | numpy.ndarray: The altitude (meters).
 
     Raises:
         ValueError: if a central angle is not in `(0, 90 - e)`.
     """
-    angle = np.asarray(earth_central_angle, dtype=float)
-    e = np.asarray(min_elevation_angle, dtype=float)
-    if np.any(angle <= 0) or np.any(angle >= 90 - e):
+    limit = 90 - min_elevation_angle
+    if np.any(earth_central_angle <= 0) or np.any(earth_central_angle >= limit):
         raise ValueError(
             "the Earth central angle must be positive and less than 90 degrees "
             + "less the minimum elevation angle"
         )
     radius = constants.EARTH_MEAN_RADIUS + elevation
-    altitude = (
-        radius * np.cos(np.radians(e)) / np.sin(np.radians(90 - e - angle))
+    return (
+        radius
+        * np.cos(np.radians(min_elevation_angle))
+        / np.sin(np.radians(limit - earth_central_angle))
         - constants.EARTH_MEAN_RADIUS
     )
-    return _out(altitude)
 
 
 @broadcast_floats

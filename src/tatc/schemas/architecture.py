@@ -8,6 +8,7 @@ time in which each is active.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
@@ -28,9 +29,12 @@ if TYPE_CHECKING:  # pragma: no cover
 
 def _expand_constellations(values: Any) -> Any:
     """
-    Expands the constellations of a list of satellites into their members
+    Expands the constellations of a list of satellites (or a constellation
+    given in place of the list) into their members
     (see `BaseConstellation.generate_members`).
     """
+    if isinstance(values, BaseConstellation):
+        values = [values]
     if not isinstance(values, (list, tuple)):
         return values
     expanded = []
@@ -343,8 +347,8 @@ class Architecture(BaseModel):
 
     @model_validator(mode="after")
     def _check_names(self) -> Architecture:
-        names = [member.name for member in self.members]
-        repeated = sorted({name for name in names if names.count(name) > 1})
+        names = Counter(member.name for member in self.members)
+        repeated = sorted(name for name, count in names.items() if count > 1)
         if repeated:
             raise ValueError(
                 f"the members of an architecture have distinct names, not {repeated}"
@@ -440,7 +444,7 @@ class Architecture(BaseModel):
 
     def with_members(
         self,
-        *members: Member | Iterable[Member],
+        *members: Member | BaseConstellation | Iterable[Member | BaseConstellation],
         windows: Mapping[str, ActiveWindow] | None = None,
         name: str | None = None,
     ) -> Architecture:
@@ -451,8 +455,9 @@ class Architecture(BaseModel):
         added link with no other).
 
         Args:
-            *members (Member | Iterable[Member]): The members (or lists of
-                them, such as a constellation's satellites).
+            *members (Member | BaseConstellation | Iterable): The members (or
+                lists of them). The satellites of constellations are added
+                (see `BaseConstellation.generate_members`).
             windows (Mapping[str, ActiveWindow] | None): The windows of the
                 new members, if any.
             name (str | None): The name of the copy, by default the same.
@@ -461,7 +466,7 @@ class Architecture(BaseModel):
             Architecture: the copy
         """
         fields = {field: list(getattr(self, field)) for field in _FIELDS.values()}
-        for member in _flatten(members):
+        for member in _expand_constellations(_flatten(members)):
             fields[_field_of(member)].append(member)
         return Architecture(
             name=self.name if name is None else name,

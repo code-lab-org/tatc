@@ -22,6 +22,10 @@ from ..nodes import Infeasible
 if TYPE_CHECKING:
     from .deployment import Deployment, DeploymentSchedule
 
+_TOLERANCE = 1e-9
+"""The tolerance of the times of launches (years) and of the satellites that
+fit the mass capacity of a launch, for the rounding of floats."""
+
 _PerType = float | Mapping[Any, float]
 """A value for every type of satellite, or for each (a mapping by type)."""
 
@@ -89,10 +93,16 @@ def _next_slot(
     """
     interval = schedule.launch_interval
     time = ready
-    if interval > 0:
-        for other in booked:
-            if other - interval < time < other + interval:
-                time = other + interval
+    if interval <= 0:
+        return time
+    # from the first launch that may be within the interval, to the first after
+    # a gap that fits the launch (to the rounding of sums of intervals)
+    for index in range(bisect.bisect_right(booked, ready - interval), len(booked)):
+        other = booked[index]
+        if other >= time + interval - _TOLERANCE:
+            break
+        if other > time - interval + _TOLERANCE:
+            time = other + interval
     return time
 
 
@@ -120,7 +130,7 @@ def _per_launch(
     if mass_capacity is not None:
         if mass is None:
             raise ValueError("a launch capacity in mass requires masses")
-        fits = math.floor(mass_capacity / mass)
+        fits = math.floor(mass_capacity / mass + _TOLERANCE)
         if fits < 1:
             raise _ExceedsLaunch(
                 f"a satellite ({mass:.4g} kg) exceeds the mass capacity of a "
@@ -243,10 +253,10 @@ class _Vehicle:
     loaded: int = 0
     portions: list[tuple[int, int, int]] = field(default_factory=list)
 
-    def takes(self, kind: Any, plane: int, capacity: float, limit: int | None) -> bool:
-        """Whether it takes more satellites of a plane (of a type and
+    def takes(self, plane: int, capacity: float, limit: int | None) -> bool:
+        """Whether it takes more satellites of a plane (of its type, and of a
         capacity), with at most `limit` planes."""
-        if kind != self.kind or min(self.capacity, capacity) <= self.loaded:
+        if min(self.capacity, capacity) <= self.loaded:
             return False
         planes = {portion[0] for portion in self.portions}
         return limit is None or plane in planes or len(planes) < limit
@@ -336,20 +346,29 @@ class _Manifest:
             self.schedule, self.deployment.masses.get(kind), self.plane(plane)
         )
 
-    def produce(
-        self, earliest: float, kind: Any, count: int, purpose: str = "deployment"
-    ) -> float:
+    def next_production(
+        self, earliest: float, kind: Any, count: int
+    ) -> tuple[float, float]:
         """
-        Produces satellites on their type's line, from a time (after the work
-        before them), returning when they are ready; or, in lots (see
-        `DeploymentSchedule.lot_years`), apart from the line, from the time
-        (after the development of their type).
+        Gets the start and end of the production of satellites on their
+        type's line, from a time (after the work before them); or, in lots
+        (see `DeploymentSchedule.lot_years`), apart from the line, from the
+        time (after the development of their type), without producing them.
         """
         if _lot_years(self.schedule, kind) is None:
             begin = max(self.lines[kind], earliest)
         else:
             begin = max(self.deployment.development.get(kind, 0.0), earliest)
-        ready = begin + _production_years(self.schedule, kind, count)
+        return begin, begin + _production_years(self.schedule, kind, count)
+
+    def produce(
+        self, earliest: float, kind: Any, count: int, purpose: str = "deployment"
+    ) -> float:
+        """
+        Produces satellites from a time (see `next_production`), returning
+        when they are ready.
+        """
+        begin, ready = self.next_production(earliest, kind, count)
         self.lines[kind] = ready
         self.production.append(Production(kind, begin, ready, count, purpose))
         return ready
@@ -396,20 +415,25 @@ class _Manifest:
         order the planes are ready: each launch is filled with the satellites
         of planes of a type, up to its capacity (the least of its planes')
         and number of planes, and flies at the next launch slot once they
-        are all ready (each plane from a position, see `launch`). Returns
-        the launches of each plane.
+        are all ready (each plane from a position, see `launch`). The
+        launches of several types are filled at the same time, and fly in the
+        order they are ready. Returns the launches of each plane.
         """
         limit = self.schedule.planes_per_launch
         vehicles: list[_Vehicle] = []
+        filling: dict[Any, _Vehicle] = {}  # that of each type
         for time, plane, first in ready:
             kind, size, spares = self.deployment.planes[plane]
             capacity = self.capacity(plane)
             remaining = size + spares - first
             while remaining > 0:
-                if not vehicles or not vehicles[-1].takes(kind, plane, capacity, limit):
-                    vehicles.append(_Vehicle(kind, capacity, time))
-                take = vehicles[-1].load(plane, first, remaining, capacity, time)
+                vehicle = filling.get(kind)
+                if vehicle is None or not vehicle.takes(plane, capacity, limit):
+                    vehicle = filling[kind] = _Vehicle(kind, capacity, time)
+                    vehicles.append(vehicle)
+                take = vehicle.load(plane, first, remaining, capacity, time)
                 first, remaining = first + take, remaining - take
+        vehicles.sort(key=lambda vehicle: vehicle.ready)
         launches: dict[int, list[Launch]] = {}
         for vehicle in vehicles:
             time = self.slot(vehicle.ready)
