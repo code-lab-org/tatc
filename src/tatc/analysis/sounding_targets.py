@@ -18,7 +18,8 @@ from shapely import geometry as geo
 
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import LimbSounder, OccultationReceiver, ReflectometryReceiver, Satellite
-from ..utils.geometry import hash_geometry, split_polygon
+from ..utils.geometry import hash_geometry
+from ..utils._polygons import split_drawn_polygon
 from .._core.ellipsoid import get_surface_normal
 from .._core.geometry import get_point_coordinates
 from .architecture import _split_targets
@@ -180,7 +181,7 @@ def collect_sounding_observations(
         found.append(near)
     for region in regions:
         inside = np.flatnonzero(
-            shapely.contains_xy(split_polygon(region), longitude, latitude)
+            shapely.contains_xy(split_drawn_polygon(region), longitude, latitude)
         )
         hashes += [hash_geometry(region)] * len(inside)
         geometries += list(positions[inside])

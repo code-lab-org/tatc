@@ -21,7 +21,8 @@ from skyfield.api import wgs84
 
 from .._core.warnings import warn
 from ..schemas import AllPlatforms, PixelShape, Point
-from ..utils.geometry import project_polygon_to_elevation, split_polygon
+from ..utils.geometry import project_polygon_to_elevation
+from ..utils._polygons import split_drawn_polygon
 from .._core.geometry import get_point_coordinates, hash_geometries
 from ._tracks import Mask, _collect_tracks, _FootprintRequest, _get_viewing_geometry
 from .airborne_track import _collect_aircraft
@@ -123,7 +124,9 @@ def collect_footprints(
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries | None):
                 An optional mask to constrain results, in WGS84 (lon/lat)
                 coordinates (to which a data frame or series of another
-                coordinate reference system is converted).
+                coordinate reference system is converted), with its edges as
+                drawn: a mask across the antimeridian has longitudes
+                beyond 180 degrees or is split at it.
         platform_altaz (bool): `True` to include the altitude/azimuth angles
                 of each platform seen from the footprint center
                 (`platform_alt` and `platform_az`; `NaN` for radar
@@ -270,12 +273,11 @@ def collect_footprint_observations(
     Each point is a TAT-C `Point` or a shapely `Point` (at the elevation of
     its z-coordinate, or zero), and each region a shapely `Polygon` or
     `MultiPolygon` (at the elevation of the mean of its z-coordinates, or
-    zero), split along the anti-meridian and poles (see
-    `tatc.utils.geometry.split_polygon`), as for `collect_observations` and
-    `collect_region_observations`. The geometry of a point's observation is
-    the point, and that of a region's observation its swath: the part of the
-    region that the footprints of the run cover (at the region's elevation,
-    if it has z-coordinates). A target is compared with the footprints in
+    zero), as for `collect_observations` and `collect_region_observations`
+    (which describes regions across the antimeridian). The geometry of a
+    point's observation is the point, and that of a region's observation its
+    swath: the part of the region that the footprints of the run cover (at
+    the region's elevation, if it has z-coordinates). A target is compared with the footprints in
     longitude and latitude: a footprint projected to another elevation than
     the target's is offset from it along the line of sight, which warns
     (see `collect_footprints` for the elevation of footprints).
@@ -463,7 +465,7 @@ def _get_targets(targets: object) -> _Targets:
             elevations.append(z)
         elif isinstance(value, (geo.Polygon, geo.MultiPolygon)):
             geometries.append(value)
-            shapes.append(split_polygon(value))
+            shapes.append(split_drawn_polygon(value))
             elevations.append(_get_region_elevation(value))
         else:
             raise TypeError(

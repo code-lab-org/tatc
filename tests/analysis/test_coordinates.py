@@ -5,17 +5,20 @@ antimeridian.
 """
 
 import unittest
+import warnings
 from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
 import xarray as xr
 from shapely.geometry import MultiPolygon, Point, Polygon, box
 
 from tatc.analysis import (
     aggregate_observations,
     collect_feature_observations,
+    collect_footprint_observations,
     collect_ground_track,
     collect_imaging_opportunities,
     collect_observations,
@@ -31,6 +34,8 @@ from tatc.analysis import (
     sample_profiles,
 )
 from tatc.schemas import CircularOrbit, LimbSounder, PointedInstrument, Satellite
+from tatc.utils import split_polygon
+from tatc.utils._polygons import split_drawn_polygon
 
 START = datetime(2024, 1, 1, tzinfo=timezone.utc)
 END = START + timedelta(days=1)
@@ -219,7 +224,8 @@ class TestAntimeridian(unittest.TestCase):
         A mask of an orbit track of more than 180 degrees of longitude is as
         drawn, rather than its complement across the antimeridian.
         """
-        found = collect_orbit_track(SATELLITE, TIMES, mask=box(-150, -20, 150, 20))
+        with self.assertWarnsRegex(UserWarning, "taken as drawn"):
+            found = collect_orbit_track(SATELLITE, TIMES, mask=box(-150, -20, 150, 20))
         track = collect_orbit_track(SATELLITE, TIMES)
         inside = (track.geometry.x.abs() < 150) & (track.geometry.y.abs() < 20)
         self.assertGreater(inside.sum(), 0)
@@ -281,6 +287,125 @@ class TestAntimeridian(unittest.TestCase):
         sizes = compute_sample_sizes(observations, SATELLITE)
         self.assertTrue((sizes["scan_angle"].abs() <= 50).all())
         self.assertTrue((sizes["platform_range"] < 1200e3).all())
+
+
+class TestWidePolygons(unittest.TestCase):
+    """
+    Tests that polygons with edges of more than 180 degrees of longitude are
+    as drawn in every analysis, with a warning.
+    """
+
+    WIDE = box(-150, -20, 150, 20)
+    DIVIDED = shapely.segmentize(WIDE, 90)
+
+    def _compare(self, collect):
+        """
+        Gets the results of the wide polygon, which has a warning, and tests
+        that they are those of its divided edges, which have none.
+        """
+        with self.assertWarnsRegex(UserWarning, "from -?150 to -?150 degrees") as found:
+            wide = collect(self.WIDE)
+        self.assertEqual(found.filename, __file__)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            divided = collect(self.DIVIDED)
+        self.assertGreater(len(wide), 0)
+        self.assertEqual(len(wide), len(divided))
+        areas = [shapely.area(frame.geometry.array) for frame in (wide, divided)]
+        np.testing.assert_allclose(*areas)
+        return wide
+
+    def _assert_inside(self, frame):
+        """Tests that geometries are in the polygon, on both sides of Greenwich."""
+        west, _, east, _ = frame.total_bounds
+        self.assertTrue(-150 - 1e-6 <= west < -100 and 100 < east <= 150 + 1e-6)
+
+    def test_ground_track(self):
+        """The mask of a ground track."""
+        self._assert_inside(
+            self._compare(lambda g: collect_ground_track(SATELLITE, TIMES, mask=g))
+        )
+
+    def test_regions(self):
+        """A region of interest."""
+        self._assert_inside(
+            self._compare(
+                lambda g: collect_region_observations(g, SATELLITE, START, END)
+            )
+        )
+
+    def test_footprints(self):
+        """A region compared with footprints."""
+        track = collect_ground_track(SATELLITE, TIMES)
+        self._assert_inside(
+            self._compare(lambda g: collect_footprint_observations(g, track))
+        )
+
+    def test_features(self):
+        """A feature."""
+        observations = self._compare(
+            lambda g: collect_feature_observations(
+                gpd.GeoDataFrame(
+                    {"start": [pd.Timestamp(START)], "end": [pd.Timestamp(END)]},
+                    geometry=[g],
+                    crs="EPSG:4326",
+                ),
+                SATELLITE,
+                TIMES,
+            )
+        )
+        self.assertTrue((observations["viewed_fraction"] < 0.2).all())
+
+    def test_soundings(self):
+        """A region of soundings."""
+        sounder = Satellite(
+            name="Test",
+            orbit=CircularOrbit(altitude=600e3, inclination=72, epoch=START),
+            instruments=[
+                LimbSounder(
+                    name="Limb",
+                    scan_azimuth=180,
+                    scan_elevations=[10e3, 60e3],
+                    scan_duration=timedelta(seconds=30),
+                )
+            ],
+        )
+        self._assert_inside(
+            self._compare(
+                lambda g: collect_sounding_observations(
+                    g, sounder, START, END, radius=1e5
+                )
+            )
+        )
+
+    def test_warning(self):
+        """Only edges of between 180 and 360 degrees are unclear."""
+        jump = Polygon([(170, -10), (-170, -10), (-170, 10), (170, 10)])
+        for polygon, area in ((self.WIDE, 12000), (box(0, 0, 300, 10), 3000)):
+            with self.assertWarnsRegex(UserWarning, "taken as drawn"):
+                self.assertAlmostEqual(split_drawn_polygon(polygon).area, area)
+        with self.assertWarnsRegex(UserWarning, "from 170 to -170 degrees"):
+            self.assertAlmostEqual(split_drawn_polygon(jump).area, 6800)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for polygon, area in (
+                (box(-180, -90, 180, 90), 360 * 180),
+                (box(-180, 80, 180, 90), 3600),
+                (box(0, -10, 360, 10), 7200),
+                (box(-190, -10, 170, 10), 7200),
+                (box(-90, -10, 90, 10), 3600),
+                (BEYOND, 800),
+                (SPLIT, 800),
+                (self.DIVIDED, 12000),
+                (split_polygon(jump), 400),
+                (Polygon(), 0),
+            ):
+                split = split_drawn_polygon(polygon)
+                self.assertAlmostEqual(split.area, area)
+                self.assertTrue(split.is_empty or abs(split.bounds[0]) <= 180)
+                self.assertTrue(split.is_empty or abs(split.bounds[2]) <= 180)
+                # a split polygon is not changed
+                self.assertTrue(split_drawn_polygon(split).equals(split))
 
 
 if __name__ == "__main__":

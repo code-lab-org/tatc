@@ -50,7 +50,9 @@ def collect_radar_track(
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries | None):
                 An optional mask to constrain results, in WGS84 (lon/lat)
                 coordinates (to which a data frame or series of another
-                coordinate reference system is converted).
+                coordinate reference system is converted), with its edges as
+                drawn: a mask across the antimeridian has longitudes
+                beyond 180 degrees or is split at it.
         times (list[datetime.datetime] | None): The times at which to sample
                 the coverage, or `None` for a static footprint of each
                 station (keyword-only).
@@ -135,7 +137,9 @@ def compute_radar_track(
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries | None):
                 An optional mask to constrain results, in WGS84 (lon/lat)
                 coordinates (to which a data frame or series of another
-                coordinate reference system is converted).
+                coordinate reference system is converted), with its edges as
+                drawn: a mask across the antimeridian has longitudes
+                beyond 180 degrees or is split at it.
 
     Returns:
         geopandas.GeoDataFrame: The data frame of the aggregated radar

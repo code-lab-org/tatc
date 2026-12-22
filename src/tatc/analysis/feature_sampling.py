@@ -21,8 +21,7 @@ from skyfield.api import wgs84
 
 from .._core.warnings import warn
 from ..schemas import AllPlatforms
-from ..utils._polygons import get_centers
-from ..utils.geometry import split_polygon
+from ..utils._polygons import get_centers, split_drawn_polygon
 from ._tracks import _get_viewing_geometry
 from ._frames import (
     FLOAT,
@@ -170,8 +169,8 @@ def _get_bounds(shapes: np.ndarray) -> shapely.Geometry:
     Gets the bounds of shapes within -180 to 180 degrees of longitude: a box
     of those that start west of the prime meridian, and one of the others (as
     of the parts of a shape split at the anti-meridian). Their edges are
-    divided, as one of more than 180 degrees of longitude would be taken to
-    cross the anti-meridian (see `tatc.utils.geometry.split_polygon`).
+    divided, so that long ones are clear (see
+    `tatc.utils._polygons.split_drawn_polygon`).
     """
     parts = shapely.get_parts(shapes)
     west = shapely.bounds(parts)[:, 0] < 0
@@ -372,7 +371,7 @@ def collect_feature_observations(
         )
     # split along the anti-meridian and poles, as the footprints are
     shapes = np.empty(len(features), dtype=object)
-    shapes[:] = [split_polygon(s) for s in shapely.force_2d(features.geometry)]
+    shapes[:] = [split_drawn_polygon(s) for s in shapely.force_2d(features.geometry)]
     starts = pd.DatetimeIndex(features["start"])
     ends = pd.DatetimeIndex(features["end"])
     # the pieces of the features at each elevation (or without one), whose

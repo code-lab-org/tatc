@@ -140,7 +140,9 @@ def collect_orbit_track(
                 An optional mask, in WGS84 (lon/lat) coordinates (to which a
                 data frame or series of another coordinate reference system
                 is converted), to constrain results to points whose
-                sub-satellite longitude/latitude falls within the mask. This
+                sub-satellite longitude/latitude falls within the mask, with
+                its edges as drawn: a mask across the antimeridian has
+                longitudes beyond 180 degrees or is split at it. This
                 filter is applied consistently regardless of the requested
                 output `coordinates`.
         coordinates (OrbitCoordinate): The coordinate system of orbit track
@@ -171,7 +173,7 @@ def collect_orbit_track(
         return _get_empty_orbit_track()
     # the times, shared by every satellite (with their Earth orientation)
     t = to_time(times)
-    region = None if mask is None else _get_mask_geometry(mask, straight=True)
+    region = None if mask is None else _get_mask_geometry(mask)
     tracks = [
         _collect_orbit_track(
             satellite,

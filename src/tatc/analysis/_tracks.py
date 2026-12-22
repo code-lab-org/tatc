@@ -30,7 +30,7 @@ from .. import config
 from .._core.deprecation import deprecate
 from ..constants import de421
 from ..schemas import AllInstruments, Instrument, PixelShape, PointedInstrument
-from ..utils.geometry import split_polygon
+from ..utils._polygons import split_drawn_polygon
 from ..utils.glint import compute_glint_angle
 from .._core.time import (
     check_times,
@@ -151,28 +151,23 @@ def _get_empty_track(
     return build_empty_frame(columns)
 
 
-def _get_mask_geometry(mask: Mask, straight: bool = False) -> Polygon | MultiPolygon:
+def _get_mask_geometry(mask: Mask) -> Polygon | MultiPolygon:
     """
     Gets a mask as a single geometry, split along the anti-meridian and
-    poles (see `tatc.utils.geometry.split_polygon`) so that it compares
-    correctly with footprints in the standard longitude range.
+    poles (see `tatc.utils._polygons.split_drawn_polygon`) so that it
+    compares correctly with footprints in the standard longitude range.
 
     Args:
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries):
                 The mask, in WGS84 (lon/lat) coordinates unless it is a data
                 frame or series of another coordinate reference system.
-        straight (bool): `True` for edges of more than 180 degrees of
-                longitude to be as drawn, or `False` (default) for them to
-                cross the anti-meridian (as from 170 to -170 degrees).
 
     Returns:
         shapely.geometry.Polygon | shapely.geometry.MultiPolygon: the mask geometry
     """
     if isinstance(mask, (gpd.GeoDataFrame, gpd.GeoSeries)):
         mask = to_geographic(mask.geometry).union_all()
-    if straight:
-        mask = shapely.segmentize(mask, 90)
-    return Polygon() if mask.is_empty else split_polygon(mask)
+    return split_drawn_polygon(mask)
 
 
 PIXEL_FOOTPRINT = "footprint"
