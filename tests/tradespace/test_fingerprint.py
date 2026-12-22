@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
 
@@ -27,7 +28,7 @@ from shapely.geometry import Point, box
 from tatc.analysis import collect_observations
 from tatc.generation import generate_points_fibonacci_lattice
 from tatc.schemas import Instrument
-from tatc.tradespace import fingerprint
+from tatc.tradespace import fingerprint, sources
 from tatc.tradespace import (
     CostModel,
     DesignSpace,
@@ -432,27 +433,29 @@ class TestFingerprint(unittest.TestCase):
     def test_imports_resolve(self):
         """Every import of a module of TAT-C resolves to modules of TAT-C."""
         # pylint: disable=protected-access
-        files = fingerprint._module_files()
+        files = sources._module_files()
         self.assertIn("tatc.tradespace.fingerprint", files)
         for module in files:
-            for _, other in fingerprint._imports(module):
+            for _, other in sources._imports(module):
                 self.assertIn(other, files, f"{other} (imported by {module})")
-        modules, resources = fingerprint._get_dependencies(files)
+        modules, resources = sources._get_dependencies(files)
         self.assertEqual(set(modules), set(files))
         self.assertTrue(resources)
         # a constant of a package depends on its source only
         self.assertEqual(
-            fingerprint._resolve_import("tatc", "__version__"), {("file", "tatc")}
+            sources._resolve_import("tatc", "__version__"), {("file", "tatc")}
         )
 
     def test_static_imports(self):
         """Modules of TAT-C import modules by statements only (not by name)."""
         # pylint: disable=protected-access
-        for module, path in fingerprint._module_files().items():
+        for module, path in sources._module_files().items():
             if module == "tatc._core.moved":
                 # imports moved modules by their former paths, whose objects
                 # have the names (and so the files) of their current modules
                 continue
+            if module == "tatc.tradespace.sources":
+                continue  # imports what the functions of studies import
             tree = ast.parse(path.read_bytes())
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call):
@@ -781,3 +784,117 @@ class TestStale(unittest.TestCase):
                     once=lambda: False,
                 )
             )
+
+
+class TestContents(unittest.TestCase):
+    """
+    Unit tests for the fingerprints of the contents of values.
+    """
+
+    def _assert_distinct(self, *values):
+        prints = [get_fingerprint(value) for value in values]
+        self.assertEqual(len(set(prints)), len(prints))
+
+    def test_long_containers(self):
+        """Long containers are told apart by any of their items."""
+        for kind in (list, tuple, set):
+            self._assert_distinct(kind(range(1500)), kind(range(1, 1501)))
+        self._assert_distinct(
+            {str(i): i for i in range(1500)}, {str(i): i % 1499 for i in range(1500)}
+        )
+        self._assert_distinct(
+            {i: i for i in range(1500)}, {i: i % 1499 for i in range(1500)}
+        )
+        self.assertLess(len(str(describe(list(range(5000))))), 200)
+
+    def test_arrays_of_objects(self):
+        """Arrays of objects are told apart by their items."""
+        self._assert_distinct(
+            np.array(["a", "b"], dtype=object), np.array(["a", "c"], dtype=object)
+        )
+
+    def test_numpy_scalars(self):
+        """Numpy's scalars are described as Python's, where there are such."""
+        self.assertEqual(describe(np.float64(1.5)), describe(1.5))
+        self.assertEqual(describe(np.int64(2)), describe(2))
+        self._assert_distinct(np.longdouble(1.5), np.longdouble(2.5))
+        self._assert_distinct(
+            np.datetime64("2026-01-01", "ns"), np.datetime64("2026-01-02", "ns")
+        )
+
+    def test_geometries(self):
+        """Data frames of geometries are told apart by their geometries and
+        coordinate reference system."""
+        near = gpd.GeoDataFrame(geometry=[Point(0, 0), None], crs="EPSG:4326")
+        far = gpd.GeoDataFrame(geometry=[Point(1, 0), None], crs="EPSG:4326")
+        other = near.set_crs("EPSG:3857", allow_override=True)
+        self._assert_distinct(near, far, other)
+        self._assert_distinct(*(pd.DataFrame(frame) for frame in (near, far, other)))
+
+
+class TestImportsWithinFunctions(unittest.TestCase):
+    """
+    Unit tests for the fingerprints of functions that import what they use.
+    """
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "imported_helpers.py"
+        sys.path.insert(0, folder.name)
+        self.addCleanup(sys.path.remove, folder.name)
+        self.addCleanup(sys.modules.pop, "imported_helpers", None)
+
+    def _fingerprint(self, function, scale):
+        self.path.write_text(
+            f"SCALE = {scale}\n\ndef score(n):\n    return SCALE * n\n",
+            encoding="utf-8",
+        )
+        sys.modules.pop("imported_helpers", None)
+        sources._hash_file.cache_clear()  # pylint: disable=protected-access
+        importlib.invalidate_caches()
+        with mock.patch.object(sys, "dont_write_bytecode", True):
+            first = get_fingerprint(function)
+            self.assertEqual(get_fingerprint(function), first)  # once loaded
+        return first
+
+    def test_own_modules(self):
+        """Functions are told apart by what they import from modules of the
+        study's own."""
+
+        # pylint: disable=import-outside-toplevel,import-error
+        def named(n):
+            from imported_helpers import score
+
+            return score(n)
+
+        def whole(n):
+            import imported_helpers as helpers
+
+            return helpers.score(n)
+
+        for function in (named, whole):
+            self.assertNotEqual(
+                self._fingerprint(function, 1), self._fingerprint(function, 25)
+            )
+
+    def test_modules_of_tatc(self):
+        """Functions depend on the modules of TAT-C that they import, but not
+        on others."""
+
+        # pylint: disable=import-outside-toplevel
+        def evaluate(satellites):
+            from tatc.analysis import collect_observations
+
+            return collect_observations(satellites)
+
+        def whole(n):
+            import math
+            import a_module_not_installed
+
+            return math.sqrt(a_module_not_installed.score(n))
+
+        modules = get_definition(evaluate)["modules"]
+        self.assertIn("tatc.analysis.point_sampling", modules)
+        self.assertEqual(modules, get_definition(collect_observations)["modules"])
+        self.assertFalse(get_definition(whole)["modules"])

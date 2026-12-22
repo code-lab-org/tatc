@@ -216,3 +216,16 @@ class TestScreenRequirements(unittest.TestCase):
         self.assertGreater(misses.pareto_rank.min(), meets.pareto_rank.max())
         # the nearest miss (cost 4) is kept to fill four designs
         self.assertEqual(sorted(first[first.kept].cost), [1, 2, 3, 4])
+
+
+class TestScreenShares(unittest.TestCase):
+    """
+    Unit tests for the share of designs that a stage keeps.
+    """
+
+    def test_rounding(self):
+        """A share of a whole number of designs keeps as many."""
+        space = DesignSpace(n=Integer(0, 99))
+        study = Study(space, lambda d: d, lambda d: {"m": d.n})
+        screened = screen([study, study], {"m": "max"}, space.enumerate(), keep=0.07)
+        self.assertEqual(len(screened.designs), 7)

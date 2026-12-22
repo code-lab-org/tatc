@@ -19,6 +19,7 @@ of `pareto_probability` (of the summaries of studies, see `summarize`).
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
@@ -181,16 +182,48 @@ def pareto_ranks(summary: pd.DataFrame, criteria: Criteria | Objectives) -> pd.S
     return pd.Series(ranks, index=summary.index, name="pareto_rank")
 
 
+def _hypervolume_3d(points: np.ndarray, reference: np.ndarray) -> float:
+    """
+    Computes the hypervolume of points of three costs (see `_hypervolume`) by
+    a sweep along the third: the area that the points before it dominate in
+    the first two is bounded by a staircase (of increasing first and
+    decreasing second costs), to which each point adds its own.
+    """
+    right, top, end = (float(value) for value in reference)
+    xs: list[float] = []
+    ys: list[float] = []
+    volume = area = 0.0
+    previous = end
+    for x, y, z in points[np.argsort(points[:, 2], kind="stable")].tolist():
+        volume += area * (z - previous)
+        previous = z
+        first = bisect_left(xs, x)
+        height = ys[first - 1] if first > 0 else top
+        if height <= y or (first < len(xs) and xs[first] == x and ys[first] <= y):
+            continue  # it adds no area
+        # the steps that it covers, from its own to the first below it
+        last, start = first, x
+        while last < len(xs) and ys[last] >= y:
+            area += (xs[last] - start) * (height - y)
+            start, height = xs[last], ys[last]
+            last += 1
+        area += ((xs[last] if last < len(xs) else right) - start) * (height - y)
+        xs[first:last], ys[first:last] = [x], [y]
+    return volume + area * (end - previous)
+
+
 def _hypervolume(points: np.ndarray, reference: np.ndarray) -> float:
     """
     Computes the hypervolume (to minimize) of points that are all better than
-    the reference in every dimension, by slicing the last dimension (exact,
-    for few dimensions).
+    the reference in every dimension, by slicing the last dimension down to
+    three (see `_hypervolume_3d`; exact, for few dimensions).
     """
     if len(points) == 0:
         return 0.0
     if points.shape[1] == 1:
         return float(reference[0] - points[:, 0].min())
+    if points.shape[1] == 3:
+        return _hypervolume_3d(points, reference)
     points = points[~dominated(points)]
     order = np.argsort(points[:, -1], kind="stable")
     points = points[order]

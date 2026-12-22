@@ -430,7 +430,7 @@ Trade Studies
      - Walker-Star optima equal to Figs. 2 and 4 in 99 of 100 gaps (to 0.01 h) and 89 of 100 data (to 0.1 PB), with
        eccentricity 0.001; Table IV's six stations are the optimum (0.910 vs. 0.9 h); optimal data a year within 1.5 to
        4% (5.44, 43.85, and 97.90 vs. 5.23, 43.04, and 96.45 PB, with 10 stations, which the paper does not state);
-       every program solved exactly, Flock's data in under 5 minutes, and the least maximum gaps of ICEYE and Flock,
+       every program solved exactly, Flock's data in 5.5 minutes, and the least maximum gaps of ICEYE and Flock,
        for which the paper's program did not converge; least maximum gaps with 10 stations of 1.20, 1.44, and 1.20 h,
        against the paper's "optimal" 1.42 h for Capella (1.40 h with 9 stations, which the paper's data also allows)
        and heuristic gaps 1.2 to 1.9 times the optima

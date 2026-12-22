@@ -291,3 +291,22 @@ class TestShares(unittest.TestCase):
             use_style()
             self.assertFalse(mpl.rcParams["axes.spines.top"])
             self.assertTrue(mpl.rcParams["figure.constrained_layout.use"])
+
+
+@unittest.skipIf(plt is None, "requires matplotlib")
+class TestGivenValues(unittest.TestCase):
+    """
+    Unit tests for the values and names given to plots.
+    """
+
+    def test_values_of_rows(self):
+        """Values given for rows are as many as the rows."""
+        frame = pd.DataFrame({"x": [1, 2], "y": [1, 2]})
+        with self.assertRaisesRegex(ValueError, "a value for each row"):
+            plot_designs(frame, "x", "y", by=[1, 2, 3])
+
+    def test_name_of_a_metric(self):
+        """The shares of one metric are plotted by its name."""
+        table = pd.DataFrame({"cost": [0.4, 0.6], "npv": [0.1, 0.9]}, index=["a", "b"])
+        ax = plot_shares(table, "cost")
+        self.assertEqual(len(ax.patches), 2)

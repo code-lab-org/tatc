@@ -146,10 +146,9 @@ def _values_of(frame: pd.DataFrame, by: str | Sequence, name: str) -> pd.Series:
     """Gets the values of a column of a frame, or values given for its rows."""
     if isinstance(by, str):
         return frame[by]
-    values = pd.Series(np.asarray(by), index=frame.index)
-    if len(values) != len(frame):
+    if len(by) != len(frame):
         raise ValueError(f"{name} needs a value for each row ({len(frame)})")
-    return values
+    return pd.Series(np.asarray(by), index=frame.index)
 
 
 def plot_designs(
@@ -512,7 +511,7 @@ def plot_exceedance(
 
 def plot_shares(
     table: pd.DataFrame,
-    metrics: Sequence[str] | None = None,
+    metrics: Sequence[str] | str | None = None,
     *,
     groups: Literal["factors", "metrics"] = "factors",
     names: Mapping[Any, str] | Callable[[Any], str] | None = None,
@@ -534,7 +533,7 @@ def plot_shares(
     Args:
         table (pandas.DataFrame): A row per factor and a column per metric
             (and optionally their standard errors, `<metric> se`).
-        metrics (Sequence[str] | None): The metrics, or `None` for every
+        metrics (Sequence[str] | str | None): The metrics, or `None` for every
             numeric column but standard errors and `active`.
         groups (str): `"factors"` for a group of bars for each factor, or
             `"metrics"` for one for each metric.
@@ -562,7 +561,7 @@ def plot_shares(
             and column != "active"
             and pd.api.types.is_numeric_dtype(table[column])
         ]
-    metrics = list(metrics)
+    metrics = [metrics] if isinstance(metrics, str) else list(metrics)
     factors = list(table.index)
     values = table[metrics].to_numpy(dtype=float)
     errors = np.column_stack(

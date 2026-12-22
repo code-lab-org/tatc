@@ -40,6 +40,7 @@ refine the designs it evaluated (see `refine`) and confirm its front (see
 from __future__ import annotations
 
 import copy
+import functools
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -52,6 +53,9 @@ from .space import Design, Infeasible
 from .study import Study
 from .summary import _summarize
 from .tables import FEASIBLE, check_records, efficient_keys
+
+_DECODED = 100_000
+"""The most proposals of a search with pymoo whose designs are kept."""
 
 
 @dataclass
@@ -134,7 +138,7 @@ class Evaluations:
         """pandas.DataFrame: The results of every evaluation (see
         `Study.run`)."""
         if not self._records:
-            return pd.DataFrame()
+            return self.study.run([])  # none, with the columns of results
         return pd.concat(self._records, ignore_index=True)
 
     def evaluate(self, designs: list[Design]) -> list[tuple[float, ...] | None]:
@@ -468,16 +472,28 @@ def make_pymoo_problem(study: Study, criteria: Criteria | Objectives) -> Any:
     n_requirements = len(evaluations.criteria.requirements)
     signs = _signs(evaluations.criteria)
     space = study.space
-    decode = space._decode  # pylint: disable=protected-access
+    decode = space._decoder()  # pylint: disable=protected-access
     n_var = len(space._unit_paths())  # pylint: disable=protected-access
+
+    @functools.lru_cache(maxsize=_DECODED)
+    def decoded(point: bytes) -> Design | float:
+        """The design of a point (its bytes), or, if it violates a constraint
+        of the design space, the amount of the violation."""
+        try:
+            return decode(np.frombuffer(point))
+        except Infeasible as error:
+            return max(error.violation, 1e-9)
+
+    def design_of(point: Any) -> Design | float:
+        """The design of a proposal (see `decoded`), decoded once although a
+        search asks for it each time it looks for duplicates of others."""
+        return decoded(np.asarray(point, dtype=float).tobytes())
 
     def key_of(individual: Any) -> str | None:
         """The key of the design of a proposal, or `None` if it violates a
         constraint of the design space."""
-        try:
-            return decode(individual.X).key
-        except Infeasible:
-            return None
+        design = design_of(individual.X)
+        return design.key if isinstance(design, Design) else None
 
     class DesignDuplicates(DuplicateElimination):
         """
@@ -516,29 +532,22 @@ def make_pymoo_problem(study: Study, criteria: Criteria | Objectives) -> Any:
             self.duplicates = DesignDuplicates()
 
         def _evaluate(self, x, out, *args, **kwargs):
-            designs: list[Design | None] = []
-            violation = np.ones(len(np.atleast_2d(x)))
-            for i, row in enumerate(np.atleast_2d(x)):
-                try:
-                    designs.append(decode(row))
-                except Infeasible as error:
-                    designs.append(None)
-                    violation[i] = max(error.violation, 1e-9)
-            feasible = [design for design in designs if design is not None]
-            values = iter(evaluations.evaluate(feasible))
+            designs = [design_of(row) for row in np.atleast_2d(x)]
+            evaluations.evaluate([d for d in designs if isinstance(d, Design)])
+            worst = evaluations.worst()
+            violation = np.zeros(len(designs))
             costs = np.zeros((len(designs), len(signs)))
             unmet = np.zeros((len(designs), n_requirements))
             for i, design in enumerate(designs):
-                value = None if design is None else next(values)
-                if design is not None and value is None:
+                if not isinstance(design, Design):
+                    violation[i] = design
+                    continue
+                values = evaluations.values[design.key]
+                if values is None:
                     violation[i] = max(evaluations.infeasibility[design.key], 1e-9)
-                if value is not None:
-                    value = np.where(np.isnan(value), evaluations.worst(), value)
-                    costs[i] = signs * np.asarray(value)
-                    violation[i] = 0.0
-                    unmet[i] = np.nan_to_num(
-                        evaluations.violations[design.key], nan=1.0
-                    )
+                    continue
+                costs[i] = signs * np.where(np.isnan(values), worst, values)
+                unmet[i] = np.nan_to_num(evaluations.violations[design.key], nan=1.0)
             out["F"] = costs
             out["G"] = np.column_stack([violation, unmet])
 

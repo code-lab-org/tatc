@@ -12,6 +12,7 @@ import math
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 import warnings
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +31,7 @@ from tatc.tradespace import (
     Uncertain,
 )
 from tatc.tradespace.fingerprint import compare_definitions
+from tatc.tradespace.store import _Buffer
 
 HAS_JOBLIB = importlib.util.find_spec("joblib") is not None
 
@@ -401,3 +403,77 @@ class TestResultStore(unittest.TestCase):
         self.assertEqual(len(store), 0)
         store._put([("d1", 0, [{"value": 1}])])
         self.assertEqual(store._get([("d1", 0)]), {("d1", 0): [{"value": 1}]})
+
+
+class TestBufferedStore(unittest.TestCase):
+    """
+    Unit tests for evaluations added to a store together.
+    """
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.store = ResultStore(Path(folder.name) / "results.sqlite", namespace="x")
+        self.space = DesignSpace(n=Integer(0, 49))
+
+    def test_quick_evaluations(self):
+        """Quick evaluations are added to the store together."""
+        writes = []
+
+        class Counted(ResultStore):
+            """A store that counts its writes."""
+
+            def _put(self, items, *args, **kwargs):
+                items = list(items)
+                writes.append(len(items))
+                super()._put(items, *args, **kwargs)
+
+        store = Counted(self.store.path, namespace="x")
+        Study(self.space, lambda d: d, lambda d: {"m": d.n}, store=store).run()
+        self.assertEqual(sum(writes), 50)
+        self.assertLess(len(writes), 50)
+        self.assertEqual(len(self.store), 50)
+
+    def test_slow_evaluations(self):
+        """An evaluation that takes longer than evaluations wait is added as
+        it completes."""
+        with mock.patch("tatc.tradespace.store._FLUSH_SECONDS", 0.0):
+            with _Buffer(self.store, "") as buffer:
+                for n in range(3):
+                    buffer.put("d", n, [{"m": n}], "")
+                    self.assertEqual(len(self.store), n + 1)
+
+    def test_interruption(self):
+        """Evaluations completed before an interruption are kept."""
+
+        def evaluate(design):
+            if design.n == 20:
+                raise KeyboardInterrupt
+            return {"m": design.n}
+
+        study = Study(self.space, lambda d: d, evaluate, store=self.store)
+        with self.assertRaises(KeyboardInterrupt):
+            study.run()
+        self.assertEqual(len(self.store), 20)
+
+    def test_many_replicates(self):
+        """Evaluations of designs with many replicates are read once each."""
+        items = [(f"d{i}", r, [{"m": i * r}]) for i in range(3) for r in range(700)]
+        self.store._put(items)
+        keys = [(design, r) for design, r, _ in items if r % 2]
+        found = self.store._get(keys)
+        self.assertEqual(set(found), set(keys))
+        self.assertEqual(found["d2", 699], [{"m": 1398}])
+        self.assertEqual(self.store._get([]), {})
+
+    def test_numpy_times(self):
+        """Times of numpy are stored exactly, whatever their unit."""
+        for value in (
+            np.datetime64("2026-01-01T00:00:00.000000001", "ns"),
+            np.datetime64("2026-01-01", "s"),
+            np.timedelta64(5, "ns"),
+        ):
+            self.store._put([("d", 0, [{"t": value}])])
+            stored = self.store._get([("d", 0)])["d", 0][0]["t"]
+            self.assertEqual(stored, value)
+            self.assertEqual(stored.dtype, value.dtype)

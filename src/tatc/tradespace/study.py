@@ -8,7 +8,6 @@ replicates that draw their uncertain parameters, in sequence or in parallel.
 from __future__ import annotations
 
 import math
-import os
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Executor, as_completed
@@ -18,7 +17,7 @@ import pandas as pd
 from pydantic import ValidationError
 
 from .._core.warnings import warn as _warn
-from .executors import _get_executor
+from .executors import _count_processors, _get_executor
 from .fingerprint import _find_stale, _fingerprint_of, get_definition, warn_stale
 from .fingerprint import describe as describe_value
 from .hashing import canonical, digest
@@ -33,7 +32,7 @@ from .space import (
     _check_shift,
     _designs,
 )
-from .store import ResultStore
+from .store import ResultStore, _Buffer
 
 _DESCRIPTION = "description"
 """The column of the results of a study that describes designs (see `Study`)."""
@@ -137,10 +136,11 @@ class Study:
     parameters (with common random numbers). The functions, and the objects
     they refer to, are copied to each worker for each chunk, so keep large
     inputs out of them (for example, load them from files in the workers) if
-    copying them takes long. Each evaluation is added to the study's store
-    (if any) as it completes, by the worker that evaluates it, so that a run
-    that is interrupted loses only the evaluations in progress; chunks that
-    have not begun are then cancelled.
+    copying them takes long. Evaluations are added to the study's store (if
+    any) as they complete, by the worker that evaluates them (quick ones
+    together, about every second), so that a run that is interrupted loses
+    only the evaluations in progress; chunks that have not begun are then
+    cancelled.
 
     Args:
         space (DesignSpace): The design space.
@@ -305,18 +305,17 @@ class Study:
         self,
         design: Design,
         replicate: int,
-        context: str,
+        buffer: _Buffer,
         shift: Mapping[str, int] | None,
         case: _Case,
     ) -> list[dict]:
         """
         Evaluates a replicate of a design (shifted, if given) in a case,
-        adding its records to the store (if any, and if they are stored, see
-        `_UNSTORED`) in a context, as the variant of the case.
+        adding its records to the store (by a buffer, if they are stored, see
+        `_UNSTORED`), as the variant of the case.
         """
         records = self._evaluate(design, replicate, shift, case)
         if self.store is not None and not _unstored(records):
-            variant = case.variant
             if case.name is not None:
                 # the evaluations of a scenario are stored by its values, not
                 # its name (which the results give, see `_in_scenario`)
@@ -325,8 +324,7 @@ class Study:
                 ]
             else:
                 kept = records
-            # pylint: disable-next=protected-access
-            self.store._put([(design.key, replicate, kept)], context, variant)
+            buffer.put(design.key, replicate, kept, case.variant)
         return records
 
     def _run_chunk(
@@ -337,15 +335,16 @@ class Study:
         cases: Sequence[_Case],
     ) -> list[list[dict]]:
         """
-        Evaluates a chunk of tasks in turn (shifted, if given), adding each
+        Evaluates a chunk of tasks in turn (shifted, if given), adding them
         to the store (if any) in a context.
         """
-        return [
-            self._evaluate_and_store(
-                task.design, task.replicate, context, shift, cases[task.case]
-            )
-            for task in tasks
-        ]
+        with _Buffer(self.store, context) as buffer:
+            return [
+                self._evaluate_and_store(
+                    task.design, task.replicate, buffer, shift, cases[task.case]
+                )
+                for task in tasks
+            ]
 
     def _cases(self, shift: Mapping[str, int]) -> list[_Case]:
         """
@@ -548,11 +547,13 @@ class Study:
 
     @property
     def workers(self) -> int:
-        """int: The number of workers that evaluate designs (1 in this process)."""
+        """int: The number of workers that evaluate designs (1 in this
+        process), for `n_jobs=-1` as many as the processors that this process
+        may use (see `joblib.cpu_count`)."""
         if self.executor is not None:
             return max(getattr(self.executor, "_max_workers", 1) or 1, 1)
         if self.n_jobs == -1:
-            return os.cpu_count() or 1
+            return _count_processors()
         return self.n_jobs
 
     def run(
@@ -704,23 +705,25 @@ class Study:
     ) -> list[_Outcome]:
         """
         Evaluates tasks (in this process, or in chunks by workers), adding
-        each to the store (if any) in a context, and reporting progress.
+        them to the store (if any) in a context, and reporting progress.
         """
         outcomes: list[_Outcome] = []
         total = len(tasks)
         if self.executor is None and self.n_jobs == 1:
-            for done, (i, design, replicate, case) in enumerate(tasks, 1):
-                records = self._evaluate_and_store(
-                    design, replicate, context, shift, cases[case]
-                )
-                outcomes.append(_Outcome(i, case, replicate, records))
-                if progress is not None:
-                    progress(done, total)
+            with _Buffer(self.store, context) as buffer:
+                for done, (i, design, replicate, case) in enumerate(tasks, 1):
+                    records = self._evaluate_and_store(
+                        design, replicate, buffer, shift, cases[case]
+                    )
+                    outcomes.append(_Outcome(i, case, replicate, records))
+                    if progress is not None:
+                        progress(done, total)
             return outcomes
         if not tasks:
             return outcomes
-        executor = self.executor or _get_executor(self.workers)
-        n_chunks = min(total, self.workers * self.chunks_per_job)
+        workers = self.workers
+        executor = self.executor or _get_executor(workers)
+        n_chunks = min(total, workers * self.chunks_per_job)
         size = math.ceil(total / max(n_chunks, 1))
         chunks = [tasks[k : k + size] for k in range(0, total, size)]
         futures = {

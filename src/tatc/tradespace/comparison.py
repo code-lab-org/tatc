@@ -22,12 +22,34 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from .space import Design, _keys_of
-from .tables import feasible_records, groups, matrices, names
+from .tables import attributed_records, feasible_records, groups, matrices, names
+
+
+def _measured(
+    results: pd.DataFrame, metric: str, columns: Sequence[str]
+) -> pd.DataFrame:
+    """
+    Gets the feasible records of results that give a metric, checking that
+    they have the metric and other columns.
+    """
+    missing = [c for c in ("design", metric, *columns) if c not in results.columns]
+    if missing:
+        raise ValueError(f"the records lack the columns {missing}")
+    records = feasible_records(results)[0]
+    return records[records[metric].notna()]
+
+
+def _keys(records: pd.DataFrame, designs: Any) -> list[str]:
+    """Gets the keys of designs, or (if `None`) of those of records."""
+    if designs is None:
+        return list(dict.fromkeys(records["design"]))
+    return _keys_of(designs)
 
 
 def exceedance(
@@ -94,8 +116,16 @@ def exceedance(
         if missing:
             raise ValueError(f"no results of designs {missing[:5]}")
     frames = []
-    for group_key, positions in groups(results, by):
-        group = results.iloc[positions]
+    # the infeasible records without a group are of every group
+    ungrouped = np.zeros(len(results), dtype=bool)
+    if by and "feasible" in results.columns and set(by) <= set(results.columns):
+        ungrouped = results[list(by)].isna().any(axis=1).to_numpy(copy=True)
+        ungrouped &= ~results["feasible"].to_numpy(dtype=bool)
+    grouped, others = results[~ungrouped], results[ungrouped]
+    for group_key, positions in groups(grouped, by):
+        group = grouped.iloc[positions]
+        if len(others) > 0:
+            group = pd.concat([group, attributed_records(others, by, group_key)])
         index = pd.Index(group["design"].unique() if keys is None else keys)
         if index.empty:
             continue
@@ -202,28 +232,23 @@ def value_of_flexibility(
     Returns:
         pandas.DataFrame: a row per design (and group): its `design`, the
             mean of its metric and of the baseline's (`baseline`) over
-            their pairs, the `value of flexibility`, its standard error
-            (`value of flexibility se`), and the number of `pairs`
+            their pairs, the `value of flexibility` (`NaN` if relative to
+            a mean of zero), its standard error (`value of flexibility se`),
+            and the number of `pairs`
 
     Raises:
         ValueError: if the records lack the metric or a column, the sense is
-            unknown, or the baseline has no records.
+            unknown, the baseline has no records, no column pairs the
+            records, or a design has several records in a pair.
     """
     if sense not in ("min", "max"):
         raise ValueError('sense must be "min" or "max"')
     pair_on, by = tuple(names(pair_on)), tuple(names(by))
-    missing = [c for c in ("design", metric, *pair_on, *by) if c not in results.columns]
-    if missing:
-        raise ValueError(f"the records lack the columns {missing}")
-    records = results
-    if "feasible" in records.columns:
-        records = records[records["feasible"].astype(bool)]
-    records = records[records[metric].notna()]
-    base = _keys_of([baseline])[0]
-    keys = (
-        list(dict.fromkeys(records["design"])) if designs is None else _keys_of(designs)
-    )
     columns = [*by, *pair_on]
+    if not columns:
+        raise ValueError("pair_on needs a column that pairs the records")
+    records = _measured(results, metric, columns)
+    base = _keys_of([baseline])[0]
     reference = records[records["design"] == base][[*columns, metric]]
     if reference.empty:
         raise ValueError(f"no records of the baseline {base!r}")
@@ -231,46 +256,54 @@ def value_of_flexibility(
         raise ValueError(f"several records of the baseline in a pair of {columns}")
     reference = reference.rename(columns={metric: "baseline"})
     rows = []
-    for key in keys:
+    for key in _keys(records, designs):
         own = records[records["design"] == key][[*columns, metric]]
-        paired = own.merge(reference, on=columns) if columns else own.join(reference)
-        for group_key, group in (
-            paired.groupby(list(by), sort=False) if by else [((), paired)]
-        ):
-            a = group[metric].to_numpy(dtype=float)
-            b = group["baseline"].to_numpy(dtype=float)
-            gain = b - a if sense == "min" else a - b
-            count = len(gain)
-            row = {"design": key, **dict(zip(by, np.atleast_1d(group_key)))}
-            mean_a = float(a.mean()) if count else math.nan
-            mean_b = float(b.mean()) if count else math.nan
-            if relative:
-                scale = abs(mean_b)
-                value = float(gain.mean()) / scale if count else math.nan
-                linear = (
-                    (gain - (float(gain.mean()) / mean_b) * b) / scale
-                    if count
-                    else gain
-                )
-            else:
-                value = float(gain.mean()) if count else math.nan
-                linear = gain
-            error = (
-                float(np.std(linear, ddof=1) / math.sqrt(count))
-                if count > 1
-                else math.nan
+        if own.duplicated(columns).any():
+            raise ValueError(
+                f"several records of design {key!r} in a pair of {columns}"
             )
-            row.update(
+        paired = own.merge(reference, on=columns)
+        for group_key, positions in groups(paired, by):
+            group = paired.iloc[positions]
+            values = group[metric].to_numpy(dtype=float)
+            references = group["baseline"].to_numpy(dtype=float)
+            value, error = _improvement(values, references, sense, relative)
+            rows.append(
                 {
-                    metric: mean_a,
-                    "baseline": mean_b,
+                    "design": key,
+                    **dict(zip(by, group_key)),
+                    metric: values.mean() if len(values) else math.nan,
+                    "baseline": references.mean() if len(values) else math.nan,
                     "value of flexibility": value,
                     "value of flexibility se": error,
-                    "pairs": count,
+                    "pairs": len(values),
                 }
             )
-            rows.append(row)
     return pd.DataFrame(rows)
+
+
+def _improvement(
+    values: np.ndarray, references: np.ndarray, sense: str, relative: bool
+) -> tuple[float, float]:
+    """
+    Computes the mean improvement of values over the references they are
+    paired with, and its standard error (see `value_of_flexibility`).
+    """
+    count = len(values)
+    if count == 0:
+        return math.nan, math.nan
+    gain = references - values if sense == "min" else values - references
+    value = float(gain.mean())
+    if relative:
+        mean = float(references.mean())
+        if mean == 0:
+            return math.nan, math.nan
+        # the share, linear in the means of the gain and of the references
+        gain = (gain - value / mean * references) / abs(mean)
+        value /= abs(mean)
+    if count == 1:
+        return value, math.nan
+    return value, float(np.std(gain, ddof=1) / math.sqrt(count))
 
 
 def target_curves(
@@ -307,28 +340,17 @@ def target_curves(
         ValueError: if the records lack the metric or a column.
     """
     by = tuple(names(by))
-    missing = [c for c in ("design", metric, *by) if c not in results.columns]
-    if missing:
-        raise ValueError(f"the records lack the columns {missing}")
-    records = results
-    if "feasible" in records.columns:
-        records = records[records["feasible"].astype(bool)]
-    records = records[records[metric].notna()]
-    keys = (
-        list(dict.fromkeys(records["design"])) if designs is None else _keys_of(designs)
-    )
+    records = _measured(results, metric, by)
     frames = []
-    for key in keys:
+    for key in _keys(records, designs):
         own = records[records["design"] == key]
-        for group_key, group in (
-            own.groupby(list(by), sort=False) if by else [((), own)]
-        ):
-            values = np.sort(group[metric].to_numpy(dtype=float))
+        for group_key, positions in groups(own, by):
+            values = np.sort(own[metric].to_numpy(dtype=float)[positions])
             frames.append(
                 pd.DataFrame(
                     {
                         "design": key,
-                        **dict(zip(by, np.atleast_1d(group_key))),
+                        **dict(zip(by, group_key)),
                         metric: values,
                         "probability": np.arange(1, len(values) + 1) / len(values),
                     }
