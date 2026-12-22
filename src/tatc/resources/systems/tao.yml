@@ -1,0 +1,41 @@
+id: tao
+name: Tropical Atmosphere Ocean array
+aliases: [TAO, TAO array, TAO buoys, TAO moorings]
+system_class: surface_network
+selection: NOAA's array of deep-ocean moorings across the equatorial Pacific Ocean (from about 8°S to 10°N, between 165°E and 95°W), operated by the National Data Buoy Center, which measure winds, air temperature, humidity, and the temperature and salinity of the upper ocean, and report them in near real time, for the monitoring and prediction of El Niño and La Niña.
+operator: NOAA National Data Buoy Center
+stations:
+  file: tao.csv
+  as_of: 2026-12-22
+  provenance:
+    kind: measured
+    source: validate_system_tao.py --fit, the active stations of NDBC's TAO program in its list of active stations, at the median GPS fixes of their latest deployments (from NDBC's TAO data download) over the 14 days ending on their last fixes on or before 2026-10-13, with a ground of 0 (the sea surface)
+    platforms: [tao]
+    period: "2026-12-22"
+default_configuration: mooring
+configurations:
+  mooring:
+    grade: siting
+    description: Each mooring's in-situ meteorological and ocean measurements, at the height of its wind sensor above the sea, representing a disk about the mooring.
+    height: 4
+    provenance:
+      height:
+        kind: nominal
+        source: The wind sensor of a TAO mooring is 4 m above the sea surface, and its air temperature and humidity sensor 3 m (as the deployments of NDBC's TAO station pages and the headers of its data files give them)
+    instruments:
+      - type: in_situ
+        parameters:
+          name: TAO mooring
+          radius: 10000
+        provenance:
+          radius:
+            kind: placeholder
+            source: An assumption of the area a mooring's measurements represent (a radius of 10 km, as for NDBC's buoys), not a property of the sensors; the array resolves scales of hundreds of kilometers (its moorings are 2 to 3 degrees of latitude and 10 to 15 degrees of longitude apart), so give the radius for the variable of a study when building stations (build(radius=...))
+limitations:
+  - The footprint of each mooring's in-situ instrument is a disk of an assumed radius; its measurements represent an area that depends on the variable, large for the winds and temperatures of the equatorial ocean.
+  - A mooring swings about its anchor within a watch circle of about 3 nautical miles (5.6 km), so its position is the median of its GPS fixes over two weeks, and is within a few kilometers of its position at any time; it changes when the mooring is replaced (every year or two), and the table is that of the deployments of its fit.
+  - Many moorings are deployed far from the nominal sites by which they are named (such as 2S 155W, deployed near 152°W), by up to hundreds of kilometers.
+  - At any time some moorings report no surface data (with failed sensors or telemetry, or awaiting service); the table lists every active station whatever its state.
+  - The height of each mooring is that of its wind sensor; its air temperature and humidity sensor is 1 m lower, and its sea surface temperature sensor 1 m below the surface.
+  - Only the moorings that NDBC operates are listed, not the TRITON moorings of the western Pacific, nor the Atlantic (PIRATA) and Indian Ocean (RAMA) arrays of the Global Tropical Moored Buoy Array.
+  - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the moorings' sampling intervals (10 minutes).
