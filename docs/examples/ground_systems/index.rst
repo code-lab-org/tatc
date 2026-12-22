@@ -25,6 +25,9 @@ constellations, and the ground systems that receive satellites' data:
    and the footprints of their in-situ instruments.
 #. :doc:`MapNDBCBuoys`: NOAA's NDBC weather buoys from the system catalog, the
    footprints of their in-situ instruments, and the passes of VIIRS over them.
+#. :doc:`MapCOOPSWaterLevels`: NOAA's CO-OPS water level stations from the
+   system catalog, their mean sea levels above NAVD 88, and the footprints of
+   their in-situ instruments.
 
 The masks of terrain blockage that the radar and platform examples read are
 beside them.
@@ -40,3 +43,4 @@ beside them.
   MapPhenoCamCameras.ipynb
   MapSNOTELAndSCAN.ipynb
   MapNDBCBuoys.ipynb
+  MapCOOPSWaterLevels.ipynb
