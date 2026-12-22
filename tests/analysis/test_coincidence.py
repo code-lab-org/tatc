@@ -4,9 +4,11 @@ Unit tests for the coincident observation analysis functions.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import unittest
 from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 from shapely.geometry import Point as ShapelyPoint, Polygon, box
 
@@ -762,3 +764,55 @@ class TestFindCoincidentGroundTrack(IssConstellationTestCase):
         self.assertEqual(
             len(find_coincident_ground_track(ground_track, timedelta(minutes=30))), 1
         )
+
+
+class TestMatchObservations(unittest.TestCase):
+    """
+    Unit tests for the periods and contributors of coincident observations.
+    """
+
+    def test_brute_force(self):
+        """
+        Test the coincident observations of many targets and platforms: each
+        is a maximal period in which enough platforms observe together, by
+        those that overlap it.
+        """
+        rng = np.random.default_rng(5)
+        rows = []
+        for target in "abcd":
+            # (whole minutes, so that some periods touch)
+            for start in rng.integers(0, 600, 60):
+                rows.append(
+                    _make_observation(
+                        f"S{rng.integers(4)}",
+                        int(start),
+                        int(start + rng.integers(1, 12)),
+                        target_hash=target,
+                    )
+                )
+        observations = gpd.GeoDataFrame(rows, crs="EPSG:4326")
+        for minimum in (2, 3):
+            result = find_coincident_observations(observations, minimum)
+            self.assertGreater(len(result), 0)
+            covered = {}
+            for row in result.itertuples():
+                group = observations[
+                    (observations.target_hash == row.target_hash)
+                    & (observations.start <= row.end)
+                    & (observations.end >= row.start)
+                ]
+                self.assertSetEqual(
+                    set(row.satellite.split(", ")), set(group.satellite)
+                )
+                covered.setdefault(row.target_hash, []).append((row.start, row.end))
+            for target, group in observations.groupby("target_hash"):
+                # at the middle of every minute, count the platforms
+                for minute in np.arange(0.5, 620):
+                    time = pd.Timestamp(_minutes(float(minute)))
+                    count = group.satellite[
+                        (group.start <= time) & (group.end >= time)
+                    ].nunique()
+                    self.assertEqual(
+                        any(a <= time <= b for a, b in covered.get(target, [])),
+                        count >= minimum,
+                    )

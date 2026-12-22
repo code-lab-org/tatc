@@ -75,8 +75,11 @@ def collect_airborne_ground_track(
             (see `tatc.utils.compute_geoid_height`). The width of a
             footprint scales with the aircraft's height above it.
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries | None):
-            An optional mask, always interpreted in WGS84 (lon/lat)
-            coordinates, to constrain results.
+            An optional mask to constrain results, in WGS84 (lon/lat)
+            coordinates (to which a data frame or series of another
+            coordinate reference system is converted), with its edges as
+            drawn: a mask across the antimeridian has longitudes
+            beyond 180 degrees or is split at it.
         platform_altaz (bool): `True` to include the altitude/azimuth angles
             of the aircraft seen from the footprint center (`platform_alt`
             and `platform_az`), as for a satellite.
@@ -197,8 +200,11 @@ def compute_airborne_ground_track(
             ellipsoid at which to compute footprints, or `None` for the
             ellipsoid (see `collect_airborne_ground_track`).
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries | None):
-            An optional mask, always interpreted in WGS84 (lon/lat)
-            coordinates, to constrain results.
+            An optional mask to constrain results, in WGS84 (lon/lat)
+            coordinates (to which a data frame or series of another
+            coordinate reference system is converted), with its edges as
+            drawn: a mask across the antimeridian has longitudes
+            beyond 180 degrees or is split at it.
         time_step (datetime.timedelta | None): The time step that each time
             represents (see `collect_airborne_ground_track`).
 

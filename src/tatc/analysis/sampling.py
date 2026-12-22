@@ -110,15 +110,12 @@ def _build_observation_frame(
         # append satellite sunlit column
         gdf["sat_sunlit"] = orbit_track.is_sunlit(de421)
         # append solar altitude/azimuth columns
-        sun_altaz = (
-            (de421["earth"] + topos).at(ts).observe(de421["sun"]).apparent().altaz()
-        )
+        sun = (de421["earth"] + topos).at(ts).observe(de421["sun"]).apparent()
+        sun_altaz = sun.altaz()
         gdf["solar_alt"] = sun_altaz[0].degrees
         gdf["solar_az"] = sun_altaz[1].degrees
         # append local solar time column
-        gdf["solar_time"] = (de421["earth"] + topos).at(ts).observe(
-            de421["sun"]
-        ).apparent().hadec()[0].hours + 12
+        gdf["solar_time"] = sun.hadec()[0].hours + 12
         # append glint angle column
         gdf["glint_angle"] = np.atleast_1d(compute_glint_angle(orbit_track, topos))
     return gdf
@@ -172,7 +169,8 @@ def _find_crossings(
         # Illinois modification: halve the residual of an end retained twice
         f_upper = np.where(replace_lower & (side == -1), f_upper / 2, f_upper)
         f_lower = np.where(replace_upper & (side == 1), f_lower / 2, f_lower)
-        lower = np.where(replace_lower, x, lower)
+        # (a bracket closes at an exact zero)
+        lower = np.where(replace_lower | (active & (f_x == 0)), x, lower)
         f_lower = np.where(replace_lower, f_x, f_lower)
         upper = np.where(replace_upper, x, upper)
         f_upper = np.where(replace_upper, f_x, f_upper)

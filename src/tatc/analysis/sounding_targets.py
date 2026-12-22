@@ -19,6 +19,7 @@ from shapely import geometry as geo
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import LimbSounder, OccultationReceiver, ReflectometryReceiver, Satellite
 from ..utils.geometry import hash_geometry
+from ..utils._polygons import split_drawn_polygon
 from .._core.ellipsoid import get_surface_normal
 from .._core.geometry import get_point_coordinates
 from .architecture import _split_targets
@@ -169,39 +170,38 @@ def collect_sounding_observations(
     # the soundings within the great-circle radius of a point: within its chord
     tree = cKDTree(get_surface_normal(longitude, latitude).T)
     chord = 2 * np.sin(min(radius / EARTH_MEAN_RADIUS, np.pi) / 2)
-    rows = []
+    hashes, geometries, found = [], [], []
     for point in points:
         target = geo.Point(*get_point_coordinates(point))
-        near = np.zeros(len(positions), dtype=bool)
-        near[tree.query_ball_point(get_surface_normal(target.x, target.y), chord)] = (
-            True
-        )
-        rows.append((hash_geometry(target), [target] * int(near.sum()), near))
+        near = np.sort(
+            tree.query_ball_point(get_surface_normal(target.x, target.y), chord)
+        ).astype(int)
+        hashes += [hash_geometry(target)] * len(near)
+        geometries += [target] * len(near)
+        found.append(near)
     for region in regions:
-        inside = shapely.contains_xy(region, longitude, latitude)
-        rows.append((hash_geometry(region), list(positions[inside]), inside))
-    frames = [
-        pd.DataFrame(
-            {
-                "target_hash": target_hash,
-                "geometry": geometries,
-                "satellite": soundings["satellite"].to_numpy()[selected],
-                "instrument": soundings["instrument"].to_numpy()[selected],
-                "start": soundings["start"].to_numpy()[selected],
-                "epoch": soundings["time"].to_numpy()[selected],
-                "end": soundings["end"].to_numpy()[selected],
-                "platform_alt": np.nan,
-                "platform_az": np.nan,
-            }
+        inside = np.flatnonzero(
+            shapely.contains_xy(split_drawn_polygon(region), longitude, latitude)
         )
-        for target_hash, geometries, selected in rows
-        if selected.any()
-    ]
-    if not frames:
+        hashes += [hash_geometry(region)] * len(inside)
+        geometries += list(positions[inside])
+        found.append(inside)
+    if not hashes:
         return empty
-    observations = pd.concat(frames, ignore_index=True)
-    for column in ("start", "epoch", "end"):
-        observations[column] = pd.to_datetime(observations[column], utc=True)
+    selected = soundings.iloc[np.concatenate(found)].reset_index(drop=True)
+    observations = pd.DataFrame(
+        {
+            "target_hash": hashes,
+            "geometry": geometries,
+            "satellite": selected["satellite"],
+            "instrument": selected["instrument"],
+            "start": pd.to_datetime(selected["start"], utc=True),
+            "epoch": pd.to_datetime(selected["time"], utc=True),
+            "end": pd.to_datetime(selected["end"], utc=True),
+            "platform_alt": np.nan,
+            "platform_az": np.nan,
+        }
+    )
     return gpd.GeoDataFrame(
         observations.sort_values("start", kind="stable", ignore_index=True),
         geometry="geometry",

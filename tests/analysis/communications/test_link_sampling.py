@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
+from skyfield.api import wgs84
 
 from tatc.analysis import collect_downlinks, collect_relay_contacts
 from tatc.analysis.communications.link_sampling import (
@@ -10,7 +11,6 @@ from tatc.analysis.communications.link_sampling import (
     get_generation_rate,
     sample_link_geometry,
 )
-from tatc.analysis.point_sampling import _get_elevation_angles
 from tatc.schemas import (
     DataGeneration,
     GeosynchronousOrbit,
@@ -27,7 +27,6 @@ from tatc.schemas import (
     SunSynchronousOrbit,
     Transmitter,
 )
-from tatc._core.computation import run
 
 START = datetime(2025, 1, 1, tzinfo=timezone.utc)
 END = START + timedelta(hours=6)
@@ -108,7 +107,11 @@ class TestLinkSampling(unittest.TestCase):
         ground = self.samples[self.samples["relay"].isna()]
         self.assertFalse(ground.empty)
         times = [t.to_pydatetime() for t in ground["time"].dt.floor("us")]
-        expected = run(_get_elevation_angles(self.station, self.satellite, times))
+        topos = wgs84.latlon(
+            self.station.latitude, self.station.longitude, self.station.elevation
+        )
+        track = self.satellite.get_track(times)
+        expected = (track - topos.at(track.t)).altaz()[0].degrees
         np.testing.assert_allclose(ground["elevation"], expected, atol=1e-4)
         self.assertTrue((ground["elevation"] >= 5 - 1e-6).all())
         self.assertTrue((ground["distance"] >= 600e3).all())

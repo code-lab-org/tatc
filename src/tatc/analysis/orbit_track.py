@@ -40,6 +40,7 @@ from ._frames import (
     combine_results,
 )
 from ._inputs import check_satellites, get_instrument_indices, is_single, is_sounder
+from ._tracks import Mask, _get_mask_geometry
 
 
 def _swath_width(
@@ -111,7 +112,7 @@ def collect_orbit_track(
     times: list[datetime],
     instrument_index: int | None = 0,
     elevation: float = 0,
-    mask: Polygon | MultiPolygon | gpd.GeoDataFrame | gpd.GeoSeries | None = None,
+    mask: Mask | None = None,
     coordinates: OrbitCoordinate = OrbitCoordinate.WGS84,
     orbit_output: OrbitOutput = OrbitOutput.POSITION,
     sat_sunlit: bool = False,
@@ -136,9 +137,12 @@ def collect_orbit_track(
                 the reported position itself, which is always the satellite's
                 true altitude.
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries | None):
-                An optional mask, always interpreted in WGS84 (lon/lat)
-                coordinates, to constrain results to points whose
-                sub-satellite longitude/latitude falls within the mask. This
+                An optional mask, in WGS84 (lon/lat) coordinates (to which a
+                data frame or series of another coordinate reference system
+                is converted), to constrain results to points whose
+                sub-satellite longitude/latitude falls within the mask, with
+                its edges as drawn: a mask across the antimeridian has
+                longitudes beyond 180 degrees or is split at it. This
                 filter is applied consistently regardless of the requested
                 output `coordinates`.
         coordinates (OrbitCoordinate): The coordinate system of orbit track
@@ -169,13 +173,14 @@ def collect_orbit_track(
         return _get_empty_orbit_track()
     # the times, shared by every satellite (with their Earth orientation)
     t = to_time(times)
+    region = None if mask is None else _get_mask_geometry(mask)
     tracks = [
         _collect_orbit_track(
             satellite,
             t,
             index,
             elevation,
-            mask,
+            region,
             coordinates,
             orbit_output,
             sat_sunlit,
@@ -193,7 +198,7 @@ def _collect_orbit_track(
     t: Time,
     instrument_index: int,
     elevation: float,
-    mask: Polygon | MultiPolygon | gpd.GeoDataFrame | gpd.GeoSeries | None,
+    mask: Polygon | MultiPolygon | None,
     coordinates: OrbitCoordinate,
     orbit_output: OrbitOutput,
     sat_sunlit: bool,
@@ -212,24 +217,16 @@ def _collect_orbit_track(
     # subpoint below it -- elevation here is the satellite's own altitude)
     sat_pos = wgs84.geographic_position_of(orbit_track)
     if mask is not None:
-        # trim orbit track to provided mask; mask is always interpreted in
-        # WGS84 (lon/lat) coordinates regardless of the requested output
+        # trim orbit track to provided mask; the mask is in WGS84 (lon/lat)
+        # coordinates regardless of the requested output
         # `coordinates`, so this filter applies consistently to all of them
         longitude = np.atleast_1d(sat_pos.longitude.degrees)
         latitude = np.atleast_1d(sat_pos.latitude.degrees)
-        mask_contains_sat_pos = np.zeros(len(longitude), dtype=bool)
-        for geometry in (
-            mask.geometry
-            if isinstance(mask, (gpd.GeoDataFrame, gpd.GeoSeries))
-            else [mask]
-        ):
-            mask_contains_sat_pos |= shapely.contains_xy(geometry, longitude, latitude)
-        if not any(mask_contains_sat_pos):
+        inside = np.flatnonzero(shapely.contains_xy(mask, longitude, latitude))
+        if len(inside) == 0:
             return _get_empty_orbit_track()
         # keep the Earth orientation quantities cached on the times
-        orbit_track = index_orbit_track(
-            orbit_track, np.flatnonzero(mask_contains_sat_pos)
-        )
+        orbit_track = index_orbit_track(orbit_track, inside)
         # recompute sat_pos
         sat_pos = wgs84.geographic_position_of(orbit_track)
     altitude = np.atleast_1d(sat_pos.elevation.m)

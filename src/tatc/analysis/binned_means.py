@@ -30,10 +30,11 @@ import shapely
 from .. import constants
 from .._core.results import get_observation_times
 from ..utils._polygons import find_cells, project_equal_area
+from ._inputs import to_geographic
 from .field_sampling import _field_times, _get_dimension, _get_grid, _get_points
 
 
-def _get_cell_areas(cells: gpd.GeoDataFrame) -> np.ndarray:
+def _get_cell_areas(cells: np.ndarray) -> np.ndarray:
     """
     Gets the area (square meters) of each cell, with its edges straight in
     longitude and latitude (as cells of latitude and longitude): its area
@@ -41,15 +42,12 @@ def _get_cell_areas(cells: gpd.GeoDataFrame) -> np.ndarray:
     latitude), with its edges divided into short segments, on a sphere of
     the Earth's mean radius (as the cells of a field, see `sample_field`).
     """
-    return (
-        shapely.area(project_equal_area(cells.geometry.to_numpy()))
-        * constants.EARTH_MEAN_RADIUS**2
-    )
+    return shapely.area(project_equal_area(cells)) * constants.EARTH_MEAN_RADIUS**2
 
 
 def _get_true_means(
     field: Any,
-    cells: gpd.GeoDataFrame,
+    cells: np.ndarray,
     start: datetime,
     end: datetime,
     dimensions: Mapping[str, str],
@@ -69,7 +67,7 @@ def _get_true_means(
     values = np.ravel(mean.transpose(*grid.dims).to_numpy()).astype(float)
     areas = grid.cell_areas(field)
     cell_latitude, cell_longitude = grid.cells()
-    index = find_cells(cells.geometry.to_numpy(), cell_longitude, cell_latitude)
+    index = find_cells(cells, cell_longitude, cell_latitude)
     valid = (index >= 0) & np.isfinite(values) & np.isfinite(areas)
     total = np.bincount(
         index[valid], weights=values[valid] * areas[valid], minlength=len(cells)
@@ -83,7 +81,7 @@ def _get_true_means(
         ~np.bincount(index[index >= 0], minlength=len(cells)).astype(bool)
     )
     if len(empty):
-        point = shapely.point_on_surface(cells.geometry.to_numpy()[empty])
+        point = shapely.point_on_surface(cells[empty])
         nearest, outside = grid.nearest(shapely.get_x(point), shapely.get_y(point))
         true_mean[empty] = np.where(outside, np.nan, values[nearest])
     return true_mean
@@ -146,14 +144,15 @@ def compare_binned_means(
     if last <= first:
         raise ValueError(f"the end {end} must be after the start {start}")
     result = cells.copy()
-    result["cell_area"] = _get_cell_areas(cells)
+    shapes = to_geographic(cells.geometry).to_numpy()
+    result["cell_area"] = _get_cell_areas(shapes)
     times = pd.to_datetime(get_observation_times(sampled, time_column), utc=True)
     values = sampled[name].to_numpy(dtype=float)
     keep = np.flatnonzero(
         ((times >= first) & (times < last)).to_numpy() & np.isfinite(values)
     )
     longitude, latitude = _get_points(sampled.geometry.iloc[keep])
-    index = find_cells(cells.geometry.to_numpy(), longitude, latitude)
+    index = find_cells(shapes, longitude, latitude)
     inside = index >= 0
     counts = np.bincount(index[inside], minlength=len(cells))
     total = np.bincount(
@@ -163,7 +162,7 @@ def compare_binned_means(
     with np.errstate(invalid="ignore", divide="ignore"):
         result["sampled_mean"] = np.where(counts > 0, total / counts, np.nan)
     result["true_mean"] = _get_true_means(
-        field, cells, start, end, dict(dimensions or {})
+        field, shapes, start, end, dict(dimensions or {})
     )
     result["error"] = result["sampled_mean"] - result["true_mean"]
     return result

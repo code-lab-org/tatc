@@ -731,6 +731,28 @@ class TestCollectOccultations(unittest.TestCase):
                 self.end,
             )
 
+    def test_type_of_is_rising_without_occultations(self):
+        """
+        Test that `is_rising` is a column of booleans also without any.
+        """
+        results = collect_occultations(
+            self.receivers,
+            self.transmitters,
+            self.start,
+            self.start + timedelta(milliseconds=1),
+        )
+        self.assertEqual(len(results), 0)
+        self.assertEqual(results.is_rising.dtype, bool)
+
+    def test_no_period(self):
+        """
+        Test that a period without a duration has no occultations.
+        """
+        results = collect_occultations(
+            self.receivers, self.transmitters, self.start, self.start
+        )
+        self.assertEqual(len(results), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
