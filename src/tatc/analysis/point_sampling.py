@@ -49,10 +49,7 @@ from ._inputs import (
     list_targets,
     warn_low_perigees,
 )
-from .sampling import (
-    _build_observation_frame,
-    _find_crossings,
-)
+from ._access import build_observation_frame, find_crossings
 from ._frames import get_empty_coverage_frame
 
 
@@ -312,7 +309,7 @@ def _refine_window_periods(
     of at most `part_duration`, each part is sampled at `_PART_SAMPLES`
     times, minima of the residual between samples are found (see
     `_find_hidden_minima`), each change of sign is refined to a millisecond
-    (see `tatc.analysis.sampling._find_crossings`), and the periods of
+    (see `tatc.analysis._access.find_crossings`), and the periods of
     consecutive parts that meet are merged.
 
     Args:
@@ -368,7 +365,7 @@ def _refine_window_periods(
     crossing = np.array([], dtype=float)
     if len(bracket) > 0:
         bracket_point = part_point[sample_part[bracket]]
-        crossing, _ = yield from _find_crossings(
+        crossing, _ = yield from find_crossings(
             lambda seconds, index: residual(seconds, bracket_point[index]),
             times[bracket],
             times[bracket + 1],
@@ -730,7 +727,7 @@ def _collect_batch_observations(
         valid_period = epoch_period[valid_index]
         observed = np.unique(valid_point)
         hashes = dict(zip(observed, hash_geometries([geometries[p] for p in observed])))
-        return _build_observation_frame(
+        return build_observation_frame(
             _to_timestamps(reference, lower[valid_period]),
             _to_timestamps(reference, upper[valid_period]),
             _to_timestamps(reference, epochs[valid_index]),
@@ -852,7 +849,7 @@ def _get_batch_view_crossing_times(
         los = compute_line_of_sight(xyz[:, point[index]], position)
         return np.sum(los * along, axis=0) / np.linalg.norm(los, axis=0)
 
-    crossing, _ = yield from _find_crossings(residual, lower, upper)
+    crossing, _ = yield from find_crossings(residual, lower, upper)
     return crossing
 
 
@@ -923,7 +920,7 @@ def _get_batch_cone_crossing_times(
             axis=1,
         ),
     ]
-    crossing, bracketed = yield from _find_crossings(
+    crossing, bracketed = yield from find_crossings(
         residual, np.concatenate([lower, closest]), np.concatenate([closest, upper])
     )
     # the crossings of each period, entering (k = 0) and leaving (k = 1) the cone

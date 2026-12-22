@@ -31,7 +31,7 @@ from .. import constants
 from .._core.results import get_observation_times
 from ..utils._polygons import find_cells, project_equal_area
 from ._inputs import to_geographic
-from .field_sampling import _field_times, _get_dimension, _get_grid, _get_points
+from ._fields import field_times, get_dimension, get_grid, get_points
 
 
 def _get_cell_areas(cells: np.ndarray) -> np.ndarray:
@@ -56,9 +56,9 @@ def _get_true_means(
     Gets the true mean of a field over each cell in a period (see
     `compare_binned_means`).
     """
-    time_dim = _get_dimension(field, ["time"], dimensions.get("time"))
-    grid = _get_grid(field, dimensions, time_dim)
-    first, last = _field_times(field, time_dim, pd.Series([start, end]))
+    time_dim = get_dimension(field, ["time"], dimensions.get("time"))
+    grid = get_grid(field, dimensions, time_dim)
+    first, last = field_times(field, time_dim, pd.Series([start, end]))
     times = field[time_dim].to_numpy()
     within = np.flatnonzero((times >= first) & (times < last))
     if len(within) == 0:
@@ -151,7 +151,7 @@ def compare_binned_means(
     keep = np.flatnonzero(
         ((times >= first) & (times < last)).to_numpy() & np.isfinite(values)
     )
-    longitude, latitude = _get_points(sampled.geometry.iloc[keep])
+    longitude, latitude = get_points(sampled.geometry.iloc[keep])
     index = find_cells(shapes, longitude, latitude)
     inside = index >= 0
     counts = np.bincount(index[inside], minlength=len(cells))

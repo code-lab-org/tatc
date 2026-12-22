@@ -32,7 +32,7 @@ from .._core.time import (
     to_time_from_offsets,
 )
 from ._inputs import check_satellites
-from .sampling import _assemble_periods, _find_crossings
+from ._access import assemble_periods, find_crossings
 from ._frames import (
     FLOAT,
     STRING,
@@ -449,7 +449,7 @@ def _collect_pair_observations(
             )
 
         crossing, _ = run(
-            _find_crossings(
+            find_crossings(
                 evaluate,
                 np.array([samples[j] for _, j in brackets]),
                 np.array([samples[j + 1] for _, j in brackets]),
@@ -459,7 +459,7 @@ def _collect_pair_observations(
     periods = [
         (p, left, right)
         for p, parts in enumerate(
-            _assemble_periods([samples] * len(pairs), values, crossings)
+            assemble_periods([samples] * len(pairs), values, crossings)
         )
         for left, right in parts
         if right > left

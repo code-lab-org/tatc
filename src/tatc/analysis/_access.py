@@ -1,8 +1,8 @@
 """
-Methods shared by the sampling analyses: observation data frames and the
-refinement of access periods (see `point_sampling`, `region_sampling`, and
-`space_sampling`), and the interpolation of tangent point profiles (see `ro_sampling` and
-`limb_sampling`).
+Access periods shared by the sampling analyses: their refinement and
+observation data frames (see `point_sampling`, `region_sampling`, and
+`space_sampling`), and the interpolation of tangent point profiles (see
+`ro_sampling` and `limb_sampling`).
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -29,7 +29,7 @@ from ._frames import (
 )
 
 
-def _build_observation_frame(
+def build_observation_frame(
     start: pd.DatetimeIndex,
     end: pd.DatetimeIndex,
     epoch: pd.DatetimeIndex,
@@ -121,7 +121,7 @@ def _build_observation_frame(
     return gdf
 
 
-def _find_crossings(
+def find_crossings(
     residual: Callable[[np.ndarray, np.ndarray], TimeRequest],
     lower: np.ndarray,
     upper: np.ndarray,
@@ -179,7 +179,7 @@ def _find_crossings(
     return crossing, bracketed
 
 
-def _refine_access_periods(
+def refine_access_periods(
     residual: Callable[[Geocentric], np.ndarray],
     orbit: GeneralPerturbationsOrbit,
     periods: list[pd.Interval],
@@ -240,7 +240,7 @@ def _refine_access_periods(
     ]
     crossings = {}
     if len(brackets) > 0:
-        crossing, _ = yield from _find_crossings(
+        crossing, _ = yield from find_crossings(
             evaluate,
             np.array([samples[i][j] for i, j in brackets]),
             np.array([samples[i][j + 1] for i, j in brackets]),
@@ -251,12 +251,12 @@ def _refine_access_periods(
             left=reference + pd.Timedelta(seconds=float(left)),
             right=reference + pd.Timedelta(seconds=float(right)),
         )
-        for parts in _assemble_periods(samples, values, crossings)
+        for parts in assemble_periods(samples, values, crossings)
         for left, right in parts
     ]
 
 
-def _assemble_periods(
+def assemble_periods(
     samples: list[np.ndarray],
     values: list[np.ndarray],
     crossings: dict[tuple[int, int], float],
@@ -296,7 +296,7 @@ def _assemble_periods(
     return periods
 
 
-def _interpolate_profile_point(
+def interpolate_profile_point(
     points: list[dict],
     sample_elevation: float,
     angles: dict[str, float] | None = None,

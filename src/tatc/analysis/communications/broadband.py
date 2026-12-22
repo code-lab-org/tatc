@@ -39,6 +39,7 @@ from ...utils.link_budget import compute_link_rate
 from ...utils.observation import compute_earth_central_angle
 from ..._core.ellipsoid import get_surface_normal
 from ..._core.time import to_time
+from ._routes import check_links
 
 
 def compute_earth_fixed_positions(
@@ -815,26 +816,6 @@ def get_grid_links(
     return np.array(sorted(links), dtype=np.int64).reshape(-1, 2)
 
 
-def _check_links(links: npt.ArrayLike | None, count: int) -> npt.NDArray[np.int64]:
-    """Links as distinct pairs of distinct satellites' indices, of shape (links, 2)."""
-    if links is None:
-        return np.zeros((0, 2), dtype=np.int64)
-    links = np.asarray(links)
-    if links.size == 0:
-        return np.zeros((0, 2), dtype=np.int64)
-    if links.ndim != 2 or links.shape[1] != 2:
-        raise ValueError("links must have the shape (links, 2)")
-    if not np.issubdtype(links.dtype, np.integer):
-        raise ValueError("links must be indices of satellites")
-    if links.min() < 0 or links.max() >= count:
-        raise ValueError(f"links must be indices of the {count} satellites")
-    if np.any(links[:, 0] == links[:, 1]):
-        raise ValueError("a link must join two different satellites")
-    if len(np.unique(np.sort(links, axis=1), axis=0)) < len(links):
-        raise ValueError("each link must be given once (in either order)")
-    return links.astype(np.int64)
-
-
 def _top_sum(values: npt.NDArray, count: int | None, axis: int) -> npt.NDArray:
     """The sum of the largest `count` values along an axis (all if `None`)."""
     if count is None or count >= values.shape[axis]:
@@ -901,7 +882,7 @@ def compute_network_throughput(
     if not (np.isfinite(demand).all() and np.isfinite(station_rates).all()):
         raise ValueError("demand and station_rates must be finite")
     times, count = demand.shape
-    links = _check_links(links, count)
+    links = check_links(links, count)
     if len(links) and (link_rate is None or not np.isfinite(link_rate)):
         raise ValueError("inter-satellite links require a finite link_rate")
     stations = station_rates.shape[2]

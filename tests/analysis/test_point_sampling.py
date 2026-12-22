@@ -28,7 +28,7 @@ from tatc.analysis.point_sampling import (
     _get_screening_angle,
 )
 from tatc._core.frames import compute_nadir_axes
-from tatc.analysis.sampling import _find_crossings, _refine_access_periods
+from tatc.analysis._access import find_crossings, refine_access_periods
 from tatc._core.computation import run
 from tatc.constants import timescale
 from tatc.schemas import (
@@ -1296,7 +1296,7 @@ class TestCollectObservationsGeometry(IssConstellationTestCase):
             return np.cos(2 * np.pi * np.asarray(seconds) / 600)
 
         periods = run(
-            _refine_access_periods(
+            refine_access_periods(
                 residual,
                 self.orbit,
                 [pd.Interval(start, start + pd.Timedelta(seconds=1200))],
@@ -1675,7 +1675,7 @@ class TestBatchObservations(unittest.TestCase):
 
 class TestFindCrossings(unittest.TestCase):
     """
-    Unit tests for `_find_crossings`.
+    Unit tests for `find_crossings`.
     """
 
     def test_exact_zeros(self):
@@ -1692,7 +1692,7 @@ class TestFindCrossings(unittest.TestCase):
             yield  # pylint: disable=unreachable
 
         crossing, bracketed = run(
-            _find_crossings(residual, np.zeros(4), np.full(4, 10.0))
+            find_crossings(residual, np.zeros(4), np.full(4, 10.0))
         )
         np.testing.assert_allclose(crossing[:3], zeros[:3], atol=1e-3)
         self.assertListEqual(list(bracketed), [True, True, True, False])
