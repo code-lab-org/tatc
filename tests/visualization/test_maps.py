@@ -8,6 +8,7 @@ import io
 import json
 import unittest
 import unittest.mock
+import urllib.error
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
@@ -274,6 +275,50 @@ class TestCreateMap(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "busy"),
         ):
             create_map((-89.1, 42.95, -88.9, 43.1), ax=_map(), rivers="usgs")
+
+    def test_usgs_hydrography_retries(self):
+        """
+        Test that the USGS hydrography is read again after the service is busy
+        or times out, at most twice, and not after other errors.
+        """
+
+        def status(code):
+            return urllib.error.HTTPError("url", code, "status", None, None)
+
+        def body(page):
+            return io.BytesIO(json.dumps(page).encode())
+
+        busy = {"error": {"code": 503, "message": "busy"}}
+        lake = {
+            "type": "Feature",
+            "geometry": shapely.geometry.mapping(shapely.box(-88, 43, -87.99, 43.01)),
+            "properties": {"featuretype": 3},
+        }
+        cases = [
+            # (responses, expected sleeps, features read or error raised)
+            ([status(504), body(busy), body({"features": [lake]})], [2.0, 4.0], 1),
+            ([urllib.error.URLError(TimeoutError()), body({"features": []})], [2.0], 0),
+            ([TimeoutError(), body({"features": []})], [2.0], 0),
+            ([status(504)] * 3, [2.0, 4.0], urllib.error.HTTPError),
+            ([body(busy) for _ in range(3)], [2.0, 4.0], RuntimeError),
+            ([status(404)], [], urllib.error.HTTPError),
+            ([urllib.error.URLError("no host")], [], urllib.error.URLError),
+        ]
+        for responses, sleeps, outcome in cases:
+            _read_hydrography.cache_clear()
+            with (
+                self.subTest(responses=responses),
+                unittest.mock.patch("urllib.request.urlopen", side_effect=responses),
+                unittest.mock.patch("time.sleep") as sleep,
+            ):
+                if isinstance(outcome, int):
+                    frame = _read_hydrography(60, (-88.1, 42.95, -87.9, 43.1), "1=1")
+                    self.assertEqual(len(frame), outcome)
+                else:
+                    with self.assertRaises(outcome):
+                        _read_hydrography(60, (-88.1, 42.95, -87.9, 43.1), "1=1")
+                self.assertEqual([c.args[0] for c in sleep.call_args_list], sleeps)
+        _read_hydrography.cache_clear()
 
     def test_gridlines(self):
         """

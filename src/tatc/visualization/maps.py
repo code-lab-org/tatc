@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import functools
 import json
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
@@ -509,6 +511,41 @@ def _add_usgs_hydrography(
         )
 
 
+_TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
+_RETRY_DELAYS = (2.0, 4.0)
+
+
+def _read_service(url: str) -> dict:
+    """
+    Reads the JSON response of the USGS hydrography service, trying again
+    (after 2 s, then 4 s) when the service is busy or times out, as it does at
+    times: an HTTP status of 429 or 5xx, the same code in the error of a JSON
+    response, or no response before the timeout.
+    """
+    for delay in (*_RETRY_DELAYS, None):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response:
+                data = json.load(response)
+        except urllib.error.HTTPError as error:
+            if delay is None or error.code not in _TRANSIENT_STATUSES:
+                raise
+        except (TimeoutError, urllib.error.URLError) as error:
+            # a timeout while connecting is wrapped in a URLError
+            timed_out = isinstance(getattr(error, "reason", error), TimeoutError)
+            if delay is None or not timed_out:
+                raise
+        else:
+            if "error" not in data:
+                return data
+            if delay is None or data["error"].get("code") not in _TRANSIENT_STATUSES:
+                raise RuntimeError(
+                    "the USGS hydrography service failed: "
+                    f"{data['error'].get('message', data['error'])}"
+                )
+        time.sleep(delay)
+    raise AssertionError("unreachable")
+
+
 @functools.lru_cache(maxsize=32)
 def _read_hydrography(
     layer: int, bounds: tuple[float, float, float, float], where: str
@@ -535,15 +572,7 @@ def _read_hydrography(
     features: list[dict] = []
     while True:
         query = urllib.parse.urlencode({**params, "resultOffset": len(features)})
-        with urllib.request.urlopen(
-            f"{_HYDROGRAPHY}{layer}/query?{query}", timeout=120
-        ) as response:
-            data = json.load(response)
-        if "error" in data:
-            raise RuntimeError(
-                "the USGS hydrography service failed: "
-                f"{data['error'].get('message', data['error'])}"
-            )
+        data = _read_service(f"{_HYDROGRAPHY}{layer}/query?{query}")
         features += data["features"]
         if not (data.get("exceededTransferLimit") and data["features"]):
             break
