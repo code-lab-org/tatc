@@ -304,16 +304,8 @@ EXPECTED_STATUS = {
     "iasi_ng": (
         "partial",
         {
-            "swath": ("validated", 47, []),
-            "fields_of_regard": (
-                "partial",
-                17,
-                [
-                    "sample_size_within_3pct",
-                    "fitted values are not tested on data at least 30 days from "
-                    "their fitting data",
-                ],
-            ),
+            "swath": ("validated", 63, []),
+            "fields_of_regard": ("partial", 33, ["sample_size_within_3pct"]),
         },
         [],
     ),
@@ -387,17 +379,10 @@ EXPECTED_STATUS = {
         [],
     ),
     "mws": (
-        "partial",
+        "validated",
         {
-            "swath": ("validated", 47, []),
-            "beams": (
-                "partial",
-                17,
-                [
-                    "fitted values are not tested on data at least 30 days from "
-                    "their fitting data"
-                ],
-            ),
+            "swath": ("validated", 63, []),
+            "beams": ("validated", 33, []),
         },
         [],
     ),

@@ -168,6 +168,7 @@ Fixed:
  - A network of ground stations built within a `region` no longer warns of the stations of its configuration outside of it, only of `members` given.
  - `SatelliteSystem.build` rejects a `payload` with the same reference twice, as `build_payload` does, rather than ignoring the second.
  - The catalog's ASOS network (`asos`) no longer has four of its stations twice (AFN, AKR, PGA, and SPG), which NCEI's table repeats as stations of the Cooperative Observer Program (`WBAN10100287`, `WBAN20015530`, `WBAN20001333`, and `WBAN20004395`). It has 935 stations, and is validated on data 31 days after its table.
+ - The sample size configurations of the catalog's MWS (`beams`) and IASI-NG (`fields_of_regard`) entries are tested on data 33 days after their fits (2026-12-21), where they had been tested only 17 days after, with their swaths on the same day. MWS is now validated; IASI-NG remains partial, as its only published pixel is not gated. The AWOS and USCRN networks are tested on data 31 days after their tables, with the same results, and remain partial.
  - `SatelliteSystem.build` gives the `attitude` to satellites that carry no cataloged instruments. It was ignored.
  - `get_transmitters` builds the satellites of a constellation once if it is given by several names (`["gps", "GPS"]`), and raises a `ValueError` for a network of stations rather than an `AttributeError`.
  - Configurations of the catalog that schedule their tilt by day reject a naive `start` or `end`, which they took as local time, and an `end` before the `start` on the same day.

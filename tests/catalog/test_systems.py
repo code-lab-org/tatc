@@ -82,13 +82,8 @@ EXPECTED_SYSTEM_STATUS = {
         {
             "stations": (
                 "partial",
-                1,
-                [
-                    "horizontal_error_p95",
-                    "reference_matched",
-                    "membership_precision",
-                    "fitted values are not tested on data at least 30 days from their fitting data",
-                ],
+                31,
+                ["horizontal_error_p95", "reference_matched", "membership_precision"],
             ),
         },
         [],
@@ -643,14 +638,7 @@ EXPECTED_SYSTEM_STATUS = {
     "uscrn": (
         "partial",
         {
-            "stations": (
-                "partial",
-                1,
-                [
-                    "membership_precision",
-                    "fitted values are not tested on data at least 30 days from their fitting data",
-                ],
-            ),
+            "stations": ("partial", 31, ["membership_precision"]),
         },
         [],
     ),

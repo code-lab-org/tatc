@@ -3,11 +3,11 @@
   "configurations": {
     "swath": {
       "digest": "c60d7e9bc6823291d316da572a770f35f06dcbcbf0af2e650f01aa1fd3cee1fc",
-      "standard_version": 11,
-      "tatc_version": "3.9.1",
+      "standard_version": 12,
+      "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_catalog_iasi_ng.py",
       "reference": "IASI-NG Level 1c (EO:EUM:DAT:0892, BUFR), centers of the fields of regard, first 3.5 hours of the day",
-      "period": "2026-12-05",
+      "period": "2026-12-21",
       "platforms": [
         "metop-sga1"
       ],
@@ -19,34 +19,34 @@
         },
         {
           "name": "pass_precision",
-          "value": 99.63636363636364
+          "value": 99.7560975609756
         },
         {
           "name": "epoch_p95",
-          "value": 0.4440453217499999
+          "value": 0.472781573
         },
         {
           "name": "swath_width_median",
-          "value": 1.7294580500976882
+          "value": 1.6125866515579401
         },
         {
           "name": "footprint_iou_median",
-          "value": 0.996470676621793
+          "value": 0.9963456550324928
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "passes_found": 100.0,
-        "epoch_p95": 0.43837916749999994
+        "epoch_p95": 0.46701045924999995
       }
     },
     "fields_of_regard": {
       "digest": "f01962749f1233bdc6997e52b11889a177a1a413e92b1940f7ec4692fb74944d",
-      "standard_version": 11,
-      "tatc_version": "3.9.1",
+      "standard_version": 12,
+      "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_catalog_iasi_ng.py",
       "reference": "Nadir pixel of the IASI-NG Science Plan (not gated); pixel positions of the IASI-NG Level 1c (EO:EUM:DAT:0892, BUFR), first 3.5 hours of the day",
-      "period": "2026-12-05",
+      "period": "2026-12-21",
       "platforms": [
         "metop-sga1"
       ],
@@ -54,31 +54,31 @@
       "metrics": [
         {
           "name": "sample_size_largest_error",
-          "value": 0.2962199668609222
+          "value": 0.2962199668601895
         },
         {
           "name": "pixel_position_median",
-          "value": 2.6489836297769465
+          "value": 2.8346134126574
         },
         {
           "name": "pixel_position_p95",
-          "value": 3.7734683459078684
+          "value": 3.9504904649311428
         },
         {
           "name": "spacing_along_ratio_median",
-          "value": 1.001228303912884
+          "value": 1.0012778481920215
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9869130726270054
+          "value": 0.987208461042881
         }
       ],
       "transfers": {},
       "fixture_metrics": {
-        "sample_size_largest_error": 0.2962199668609222,
-        "pixel_position_median": 2.619428102732856,
-        "spacing_along_ratio_median": 1.0014582356524906,
-        "spacing_cross_ratio_median": 0.9857458974653903
+        "sample_size_largest_error": 0.2962199668601895,
+        "pixel_position_median": 2.885794335799831,
+        "spacing_along_ratio_median": 1.0023231428461457,
+        "spacing_cross_ratio_median": 0.985105066263384
       }
     }
   }
