@@ -31,10 +31,19 @@ def _parse_day(text: str) -> date:
     try:
         return date.fromisoformat(text)
     except ValueError:
-        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        if moment.tzinfo is None:
-            raise ValueError(f"the time {text!r} needs a time zone") from None
-        return moment.astimezone(timezone.utc).date()
+        return _get_utc_day(datetime.fromisoformat(text.replace("Z", "+00:00")))
+
+
+def _get_utc_day(day: date) -> date:
+    """
+    Gets a date, or the UTC date of a time (a `datetime`, which is also a
+    `date`) with a zone.
+    """
+    if not isinstance(day, datetime):
+        return day
+    if day.tzinfo is None:
+        raise ValueError(f"the time {day.isoformat()!r} needs a time zone")
+    return day.astimezone(timezone.utc).date()
 
 
 def get_period_days(period: str) -> tuple[tuple[date, date], ...]:
@@ -70,18 +79,19 @@ def format_period(days: Iterable[date | str]) -> str:
     consecutive days as ranges, such as `2026-10-02, 2026-10-05 to 2026-10-07`.
 
     Args:
-        days (Iterable[datetime.date | str]): The days, as dates or in ISO 8601,
-            in any order and with any repeats.
+        days (Iterable[datetime.date | str]): The days, as dates, times with a
+            zone (whose days are those in UTC), or either in ISO 8601, in any
+            order and with any repeats.
 
     Returns:
         str: The period.
 
     Raises:
-        ValueError: If there are no days.
+        ValueError: If there are no days, or a time has no zone.
     """
     runs: list[list[date]] = []
     for day in sorted(
-        {d if isinstance(d, date) else date.fromisoformat(d) for d in days}
+        {_parse_day(d) if isinstance(d, str) else _get_utc_day(d) for d in days}
     ):
         if runs and day - runs[-1][-1] == timedelta(days=1):
             runs[-1].append(day)

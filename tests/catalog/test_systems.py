@@ -847,6 +847,23 @@ class TestLoading(unittest.TestCase):
         with self.assertRaises(KeyError):
             uscrn.get_member_id("nowhere")
 
+    def test_ambiguous_and_repeated_members(self):
+        """
+        Test that a name of several stations is an error that gives their
+        identifiers, and that members are built once.
+        """
+        nexrad = get_system("nexrad")
+        with self.assertRaisesRegex(ValueError, "KGYX.*KRTX|KRTX.*KGYX"):
+            nexrad.get_member_id("Portland")
+        with self.assertRaisesRegex(ValueError, "several members"):
+            nexrad.build(members=["KTLX", "Portland"])
+        with self.assertRaisesRegex(ValueError, "more than once"):
+            nexrad.build(members=["KTLX", "ktlx"])
+        with self.assertRaisesRegex(ValueError, "more than once"):
+            get_system("jpss").build(
+                epoch=EPOCH, payload=False, members=["noaa-20", "NOAA-20"]
+            )
+
     def test_clear_cache(self):
         """
         Test that clearing the cache empties the caches of entries, systems,
@@ -1373,8 +1390,14 @@ class TestBuild(unittest.TestCase):
         self.assertEqual([s.name for s in tracked], [s.name for s in receiver])
         self.assertEqual([s.name for s in tracked], [s.name for s in names])
         self.assertEqual([s.name for s in tracked[: len(gps)]], [s.name for s in gps])
-        with self.assertRaisesRegex(ValueError, "not a navigation system"):
-            get_transmitters("metop", EPOCH)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            # (each constellation once, by any of its names or receivers)
+            every = get_transmitters([cosmic, cosmic.instruments[0], "GPS"], EPOCH)
+        self.assertEqual([s.name for s in every], [s.name for s in tracked])
+        for system in ("metop", "nexrad"):
+            with self.assertRaisesRegex(ValueError, "not a navigation system"):
+                get_transmitters(system, EPOCH)
         with self.assertRaisesRegex(ValueError, "no constellations"):
             get_transmitters(OccultationReceiver(), EPOCH)
         with self.assertRaises(KeyError):
@@ -1430,6 +1453,32 @@ class TestBuild(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "carries"):
             get_system("eos").build(epoch=EPOCH, payload=["viirs"], time_step=10)
+
+    def test_payload_configuration_given(self):
+        """
+        Test that a reference may name a configuration, selected for each
+        satellite.
+        """
+        satellites = get_system("jpss").build(
+            epoch=EPOCH, payload=["atms:beams"], time_step=10
+        )
+        beams = get_entry("atms").configurations["beams_noaa_20"]
+        self.assertEqual([s.name for s in satellites], ["NOAA-20", "NOAA-21"])
+        self.assertEqual(
+            [i.name for i in satellites[0].instruments],
+            [beams.instruments[beams.instrument_index].parameters["name"]],
+        )
+
+    def test_attitude_without_instruments(self):
+        """
+        Test that satellites without cataloged instruments have the attitude
+        given.
+        """
+        attitude = Attitude(roll_angle=10)
+        satellites = get_system("jpss").build(
+            epoch=EPOCH, payload=False, attitude=attitude
+        )
+        self.assertEqual([s.attitude for s in satellites], [attitude] * 2)
 
     def test_payload_warnings(self):
         """
@@ -1734,6 +1783,17 @@ class TestBuild(unittest.TestCase):
             get_system("gps").build(element_sets={40294: gps})
         self.assertEqual(os.path.normcase(caught.filename), os.path.normcase(__file__))
         self.assertEqual(transmitter.name, "GPS BIIF-8")
+        sounding = get_entry("tgrs").configurations["occultations"].sounding
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with self.assertRaisesRegex(ValueError, "glonass.*has element sets"):
+                sounding.get_transmitters(element_sets={40294: gps})
+        # a relay, by the element sets of its satellites
+        tdrs = get_system("tdrs")
+        norad_id = tdrs.get_spacecraft("tdrs-13").norad_id
+        with self.assertWarnsRegex(UserWarning, "no element sets"):
+            relay = tdrs.build_relay(element_sets={norad_id: other})
+        self.assertEqual([s.name for s in relay.satellites], ["TDRS 13"])
         self.assertEqual(transmitter.orbit, GeneralPerturbationsOrbit.from_tle(gps))
         with self.assertRaisesRegex(ValueError, "not both"):
             get_transmitters("gps")

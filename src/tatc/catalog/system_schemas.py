@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import io
 import pathlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, ClassVar, Literal
 
@@ -25,6 +26,7 @@ from pydantic import Field, TypeAdapter, model_validator
 from shapely.geometry.base import BaseGeometry
 
 from .._core.warnings import warn
+from ..analysis import collect_downlinks, schedule_contacts
 from ..schemas import (
     AttitudeSchedule,
     GeneralPerturbationsOrbit,
@@ -49,6 +51,7 @@ from .schemas import (
     SpacecraftResourceSpecification,
     StationCommunicationsSpecification,
     _check_provenance,
+    _loader,
 )
 from .standard import EntryValidation, Grade, Tier, _TieredEntry
 from .system_orbits import (
@@ -114,6 +117,11 @@ class Spacecraft(_CatalogModel):
 def _as_list(values: str | Sequence[str]) -> list[str]:
     """Gets identifiers given as one string or a sequence of strings."""
     return [values] if isinstance(values, str) else list(values)
+
+
+def _get_measured(provenances: Iterable[Provenance]) -> list[Provenance]:
+    """Gets the provenance of the values fitted to reference data."""
+    return [p for p in provenances if p.kind == "measured"]
 
 
 class _SystemConfiguration(_CatalogModel):
@@ -212,7 +220,7 @@ class _SystemConfiguration(_CatalogModel):
             for platform, test_period in periods.items()
             for provenance in self.get_fitted(platform)
         ]
-        fitted += [(p, period) for p in others if p.kind == "measured"]
+        fitted += [(p, period) for p in _get_measured(others)]
         if not fitted:
             return None
         return min(_get_days_apart(p.period, test) for p, test in fitted)
@@ -336,7 +344,7 @@ class OrbitConfiguration(_SystemConfiguration):
             if platform is None
             else [self.provenance.get(platform, {})]
         )
-        return [p for value in values for p in value.values() if p.kind == "measured"]
+        return _get_measured(p for value in values for p in value.values())
 
     def get_content(self) -> dict[str, Any]:
         return {
@@ -396,7 +404,7 @@ class RadarConfiguration(_SystemConfiguration):
 
     def get_fitted(self, platform: str | None = None) -> list[Provenance]:
         del platform
-        return [p for p in self.provenance.values() if p.kind == "measured"]
+        return _get_measured(self.provenance.values())
 
     def get_content(self) -> dict[str, Any]:
         return {
@@ -432,7 +440,7 @@ class SurfaceConfiguration(_SystemConfiguration):
             for instrument in self.instruments
             for provenance in instrument.provenance.values()
         ]
-        return [p for p in provenances if p.kind == "measured"]
+        return _get_measured(provenances)
 
     def get_content(self) -> dict[str, Any]:
         return {
@@ -486,7 +494,7 @@ class GroundConfiguration(_SystemConfiguration):
 
     def get_fitted(self, platform: str | None = None) -> list[Provenance]:
         del platform
-        return [p for p in self.provenance.values() if p.kind == "measured"]
+        return _get_measured(self.provenance.values())
 
     def get_content(self) -> dict[str, Any]:
         content: dict[str, Any] = {
@@ -506,7 +514,9 @@ def _read_table(file: str) -> tuple[pd.DataFrame, str]:
     normalized, as git may check the file out with either).
     """
     content = (_TABLES / file).read_bytes().replace(b"\r\n", b"\n")
-    table = pd.read_csv(_TABLES / file, dtype={"id": str, "name": str, "wban": str})
+    table = pd.read_csv(
+        io.BytesIO(content), dtype={"id": str, "name": str, "wban": str}
+    )
     return table, hashlib.sha256(content).hexdigest()
 
 
@@ -735,15 +745,52 @@ class SystemEntry(_TieredEntry, _CatalogModel):
 
         Raises:
             KeyError: If the system has no such member.
+            ValueError: If several members have the name (such as the radars of
+                Portland, Maine, and Portland, Oregon).
+        """
+        (identifier,) = self._find_members([member])
+        if identifier is None:
+            raise KeyError(f"{self.id} has no member {member!r}")
+        return identifier
+
+    def _find_members(self, members: Iterable[str]) -> list[str | None]:
+        """
+        Finds the identifiers of members given by their identifiers or names
+        (ignoring case), or `None` for each that the system does not have.
+
+        Raises:
+            ValueError: If several members have a name.
         """
         names = self.get_member_names()
-        if member in names:
-            return member
-        wanted = member.casefold()
+        identifiers = {identifier.casefold(): identifier for identifier in names}
+        named: dict[str, list[str]] = {}
         for identifier, name in names.items():
-            if wanted in (identifier.casefold(), str(name).casefold()):
-                return identifier
-        raise KeyError(f"{self.id} has no member {member!r}")
+            named.setdefault(str(name).casefold(), []).append(identifier)
+        found: list[str | None] = []
+        for member in members:
+            wanted = member.casefold()
+            matches = (
+                [identifiers[wanted]]
+                if wanted in identifiers
+                else named.get(wanted, [None])
+            )
+            if len(matches) > 1:
+                raise ValueError(
+                    f"{self.id} has several members named {member!r}: give the "
+                    f"identifier, one of {matches}"
+                )
+            found.append(matches[0])
+        return found
+
+    def _check_distinct(self, members: Sequence[str]) -> None:
+        """
+        Checks that members to build, by their identifiers, are given once.
+        """
+        if len(set(members)) != len(members):
+            repeated = sorted({m for m in members if members.count(m) > 1})
+            raise ValueError(
+                f"members of {self.id} are given more than once: {repeated}"
+            )
 
     def _select(
         self, configuration: str | None, grade: SystemGrade | str | None
@@ -774,7 +821,7 @@ class SystemEntry(_TieredEntry, _CatalogModel):
     def get_default_members(self) -> list[str]:
         """
         Gets the identifiers of the members built by default: the spacecraft
-        that are not retired, or every station.
+        that are neither retired nor in storage, or every station.
 
         Returns:
             list[str]: The identifiers.
@@ -972,7 +1019,7 @@ class SatelliteSystem(SystemEntry):
             list[str]: The identifiers of the entries.
         """
         spacecraft_id = self.get_spacecraft(spacecraft).id
-        return [entry.id for entry in _loader().list_entries(platform=spacecraft_id)]
+        return [entry.id for entry in _loader().find_entries(platform=spacecraft_id)]
 
     def _get_references(
         self, payload: bool | str | Sequence[str], members: list[str]
@@ -985,15 +1032,19 @@ class SatelliteSystem(SystemEntry):
             return {member: [] for member in members}
         if payload is True:
             return {member: self.get_payload_references(member) for member in members}
-        given = {
-            reference: _loader().get_entry(reference) for reference in _as_list(payload)
+        # (a reference may name a configuration after a colon)
+        platforms = {
+            reference: _loader().find_reference(reference)[0].platforms
+            for reference in _as_list(payload)
         }
         carried = {
-            member: [ref for ref, entry in given.items() if member in entry.platforms]
+            member: [ref for ref, listed in platforms.items() if member in listed]
             for member in members
         }
         uncarried = [
-            ref for ref in given if not any(ref in refs for refs in carried.values())
+            ref
+            for ref in platforms
+            if not any(ref in references for references in carried.values())
         ]
         if uncarried:
             raise ValueError(
@@ -1113,10 +1164,10 @@ class SatelliteSystem(SystemEntry):
                 schedule their tilt by day.
             payload (bool | str | Sequence[str] | None): Whether satellites
                 carry their cataloged instruments, or the references of the
-                instrument catalog to carry (such as `["viirs", "atms"]`), each
-                on the satellites it lists. By default, their cataloged
-                instruments if a `time_step` is given, or else none (with a
-                warning).
+                instrument catalog to carry (such as `["viirs", "atms:swath"]`,
+                see `tatc.catalog.build_payload`), each on the satellites its
+                entry lists. By default, their cataloged instruments if a
+                `time_step` is given, or else none (with a warning).
             time_step (float | None): The analysis time step (seconds), for
                 instruments that tailor a field of view to it (most imagers and
                 sounders that scan across track).
@@ -1124,7 +1175,7 @@ class SatelliteSystem(SystemEntry):
                 configurations, if any (see `tatc.catalog.build_payload`).
             attitude (AllAttitudes | AttitudeSchedule | None): The attitude of
                 the satellites, if not their instruments' (see
-                `tatc.catalog.build_payload`).
+                `tatc.catalog.build_payload`), also of those that carry none.
             element_sets (Mapping[int, Sequence[str]] | None): The lines of
                 the element sets of satellites, by NORAD catalog number, whose
                 orbits the satellites built have instead of a configuration's;
@@ -1137,11 +1188,12 @@ class SatelliteSystem(SystemEntry):
 
         Raises:
             ValueError: If a member has no orbit in the configuration (or no
-                element sets), an orbit needs an epoch, every spacecraft of the
-                configuration is retired or in storage (or none that is not has
-                element sets) and no members are given, a given reference is
-                carried by no satellite built, an instrument needs a time step,
-                or element sets are given with a configuration, grade, or epoch.
+                element sets) or is given more than once, an orbit needs an
+                epoch, every spacecraft of the configuration is retired or in
+                storage (or none that is not has element sets) and no members
+                are given, a given reference is carried by no satellite built,
+                an instrument needs a time step, or element sets are given with
+                a configuration, grade, or epoch.
             KeyError: If a member is not a spacecraft of the system.
         """
         if element_sets is not None and (
@@ -1170,6 +1222,7 @@ class SatelliteSystem(SystemEntry):
             members = self._get_built_members(key, element_sets)
         spacecraft = [self.get_spacecraft(member) for member in _as_list(members)]
         ids = [s.id for s in spacecraft]
+        self._check_distinct(ids)
         references = self._get_references(payload, ids)
         orbits = (
             self.configurations[key].build_orbits(ids, epoch or start)
@@ -1201,6 +1254,7 @@ class SatelliteSystem(SystemEntry):
                     Satellite(
                         name=member.name,
                         orbit=orbit,
+                        attitude=attitude,
                         resources=resources,
                         communications=communications,
                     )
@@ -1247,6 +1301,7 @@ class SatelliteSystem(SystemEntry):
         max_range: float | None = None,
         min_access_time: timedelta = timedelta(0),
         service: str | None = None,
+        element_sets: Mapping[int, Sequence[str]] | None = None,
     ) -> Relay:
         """
         Builds the relay of a system whose `role` is `relaying` (see
@@ -1276,6 +1331,10 @@ class SatelliteSystem(SystemEntry):
                 and receivers the relay's satellites have (see
                 `tatc.schemas.RelayCommunications`), or `None` for none (any
                 number of antennas, without a link budget).
+            element_sets (Mapping[int, Sequence[str]] | None): The lines of
+                the element sets of the relay satellites, by NORAD catalog
+                number, if their orbits are not a configuration's (see
+                `build`).
 
         Returns:
             Relay: The relay.
@@ -1294,7 +1353,12 @@ class SatelliteSystem(SystemEntry):
                 + f"{sorted(self.services)}"
             )
         satellites = self.build(
-            configuration, grade=grade, members=members, epoch=epoch, payload=False
+            configuration,
+            grade=grade,
+            members=members,
+            epoch=epoch,
+            payload=False,
+            element_sets=element_sets,
         )
         return Relay(
             name=self.id if name is None else name,
@@ -1369,14 +1433,12 @@ class _NetworkSystem(SystemEntry):
         """
         table = self.stations.load()
         if members is not None:
-            identifiers, unknown = [], []
-            for member in _as_list(members):
-                try:
-                    identifiers.append(self.get_member_id(member))
-                except KeyError:
-                    unknown.append(member)
+            members = _as_list(members)
+            identifiers = self._find_members(members)
+            unknown = [m for m, i in zip(members, identifiers) if i is None]
             if unknown:
                 raise ValueError(f"{self.id} has no stations {sorted(unknown)}")
+            self._check_distinct(identifiers)
             # in the order of the members
             table = table.set_index("id", drop=False).loc[identifiers]
         if region is not None:
@@ -1445,7 +1507,8 @@ class RadarNetwork(_NetworkSystem):
             list[RadarStation]: The stations.
 
         Raises:
-            ValueError: If a member is unknown.
+            ValueError: If a member is unknown, given more than once, or a name
+                that several stations have.
         """
         selected = self.configurations[self._select(configuration, grade)]
         table, ground = self._select_stations(members, region)
@@ -1503,7 +1566,8 @@ class SurfaceNetwork(_NetworkSystem):
             list[SurfacePlatform]: The stations.
 
         Raises:
-            ValueError: If a member is unknown.
+            ValueError: If a member is unknown, given more than once, or a name
+                that several stations have.
         """
         selected = self.configurations[self._select(configuration, grade)]
         table, ground = self._select_stations(members, region)
@@ -1600,7 +1664,8 @@ class GroundNetwork(_NetworkSystem):
             list[GroundStation]: The stations.
 
         Raises:
-            ValueError: If a member is unknown.
+            ValueError: If a member is unknown, given more than once, or a name
+                that several stations have.
         """
         selected = self.configurations[self._select(configuration, grade)]
         if members is None and selected.members:
@@ -1662,12 +1727,6 @@ class GroundNetwork(_NetworkSystem):
             pandas.DataFrame: The contacts (see
                 `tatc.analysis.collect_downlinks`), sorted by start.
         """
-        # (imported here: the analysis package imports the catalog's schemas)
-        from ..analysis import (  # pylint: disable=import-outside-toplevel
-            collect_downlinks,
-            schedule_contacts,
-        )
-
         # (build warns if the configuration is not validated)
         key = self.select_configuration(configuration, grade=grade)
         selected = self.configurations[key]
@@ -1712,17 +1771,6 @@ def parse_system(data: Mapping[str, Any]) -> SystemEntry:
         pydantic.ValidationError: If the data are not of a valid system.
     """
     return _SYSTEM_ADAPTER.validate_python(data)
-
-
-def _loader() -> Any:
-    """
-    Gets the catalog's loader, whose entries satellites carry; deferred, as the
-    loader imports this module.
-    """
-    # pylint: disable-next=import-outside-toplevel,cyclic-import
-    from . import loader
-
-    return loader
 
 
 def _build_radar(

@@ -1,6 +1,6 @@
 id: tdrs
 name: Tracking and Data Relay Satellite System
-aliases: [TDRSS, TDRS, Space Network]
+aliases: [TDRSS, TDRS]
 system_class: geostationary
 role: relaying
 selection: NASA's geostationary data relay satellites, which relay the data of satellites in low Earth orbit (such as the ISS and Hubble) to ground terminals.

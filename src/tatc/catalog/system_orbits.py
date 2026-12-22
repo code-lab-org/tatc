@@ -14,6 +14,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
+from .._core.time import check_aware
 from ..schemas import (
     CircularOrbit,
     GeosynchronousOrbit,
@@ -110,7 +111,7 @@ class SunSynchronousPlane(_CatalogModel):
             SunSynchronousOrbit | CircularOrbit: The orbit.
 
         Raises:
-            ValueError: If no epoch is given.
+            ValueError: If no epoch is given, or it is not timezone-aware.
         """
         del right_ascension_ascending_node
         epoch = _require_epoch(epoch)
@@ -227,7 +228,7 @@ class InclinedPlane(_CatalogModel):
             CircularOrbit: The orbit.
 
         Raises:
-            ValueError: If no epoch is given.
+            ValueError: If no epoch is given, or it is not timezone-aware.
         """
         epoch = _require_epoch(epoch)
         return CircularOrbit(
@@ -372,10 +373,12 @@ def describe_orbit(orbit: CatalogOrbit) -> str:
 
 def _require_epoch(epoch: datetime | None) -> datetime:
     """
-    Gets the epoch of an orbit at the plane grade, which needs one.
+    Gets the epoch of an orbit at the plane grade, which needs one (with a time
+    zone).
     """
     if epoch is None:
         raise ValueError("an orbit at the plane grade is built at an epoch")
+    check_aware("the epoch", epoch)
     return epoch
 
 
