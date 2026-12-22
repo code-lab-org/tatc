@@ -36,6 +36,12 @@ jobs:
       run: |
         pip install -e ".[preprocess,tradespace,airborne,visualization]" pytest pytest-xdist spiceypy xarray netcdf4 h5py
 
+    # The maps' coastlines download on first use; downloaded by parallel
+    # tests at once, one could read another's partial file.
+    - name: Download the coastlines of maps
+      run: |
+        python -c "from cartopy.io.shapereader import natural_earth; natural_earth(resolution='110m', category='physical', name='coastline')"
+
     - name: Run unit tests
       run: python -m pytest -n auto
 
