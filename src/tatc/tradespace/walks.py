@@ -420,6 +420,12 @@ def _walk_items(
     if publish is not None:
         publish(result)
     decisions, ranks = [], []
+
+    def place(value: Any) -> None:
+        """Puts the value of the current item, which an item that is a
+        repetition publishes again once its own items are sorted."""
+        result.items[len(decisions) :] = [value]
+
     # with an odometer, permutations of unordered items give the same design:
     # enumerate only the first, whose items are in the order of their levels
     odometer = ctx.odometer if prescribed is _ABSENT and not node.ordered else None
@@ -439,16 +445,14 @@ def _walk_items(
                 scope.push({}, k),
                 ctx,
                 _ABSENT if sub is None else sub,
-                result.items.append,
+                place,
             )
         finally:
             if odometer is not None and previous is not None:
                 odometer.floors.pop()
             if ranked:
                 ctx.ranks.pop()
-        if len(result.items) == k:
-            # a value that is not a container is not published
-            result.items.append(value)
+        place(value)  # a value that is not a container is not published
         decisions.append(None if decision is _ABSENT else decision)
         ranks.append(item_ranks)
         if odometer is not None:
@@ -648,6 +652,8 @@ def _decided(values: Mapping[str, Any], path: str, domain: _Domain) -> Any:
     value = values.get(path)
     if domain.kind == "subset" and not _missing(value):
         return 1.0 if domain.option in list(value) else 0.0
+    if path in values and _missing(value) and None in (domain.levels or ()):
+        return None  # an option, which a data frame may have as `NaN`
     if _missing(value):
         raise ValueError(
             f"no value of {path}: rebuild designs from the results of a study, or "

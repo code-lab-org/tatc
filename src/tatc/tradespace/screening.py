@@ -180,7 +180,8 @@ def screen(
             count = (
                 min(int(amount), len(summary))
                 if isinstance(amount, numbers.Integral)
-                else math.ceil(amount * len(summary))
+                # (but for rounding: 7% of 100 designs are 7)
+                else math.ceil(amount * len(summary) - 1e-9)
             )
             ranks = summary["pareto_rank"].sort_values(kind="stable")
             last = ranks.iloc[count - 1] if count > 0 else -1

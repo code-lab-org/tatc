@@ -113,6 +113,27 @@ def check_summary(
         raise ValueError(f"the data frame has several rows of a design: {hint}")
 
 
+def _count_distinct(
+    results: pd.DataFrame, keys: Sequence[str], columns: Sequence[str]
+) -> pd.DataFrame:
+    """
+    Counts the distinct values of columns in each group of results by keys,
+    but of the columns with values that cannot be compared so (unhashable,
+    such as the lists or arrays of a metric), which are left out.
+    """
+    grouped = results.groupby(list(keys))
+    try:
+        return grouped[list(columns)].nunique(dropna=False)
+    except TypeError:
+        counts = {}
+        for column in columns:
+            try:
+                counts[column] = grouped[column].nunique(dropna=False)
+            except TypeError:
+                continue
+        return pd.DataFrame(counts)
+
+
 def check_records(
     results: pd.DataFrame,
     keys: Sequence[str] = ("design", "replicate"),
@@ -145,7 +166,7 @@ def check_records(
     ]
     varying: list[str] = []
     if candidates:
-        counts = results.groupby(keys)[candidates].nunique(dropna=False).max()
+        counts = _count_distinct(results, keys, candidates).max()
         varying = list(counts.index[counts > 1])
     raise ValueError(
         "the results have several records of an evaluation (a design in a "
@@ -220,6 +241,31 @@ def feasible_records(results: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
     return results[status], results[~status]
 
 
+def attributed_records(
+    infeasible: pd.DataFrame, by: Sequence[str], key: Sequence[Any]
+) -> pd.DataFrame:
+    """
+    Gets the infeasible records of a group: those of its values, or without a
+    value (such as a sensor, which an infeasible evaluation does not give),
+    which are of every group.
+
+    Args:
+        infeasible (pandas.DataFrame): The infeasible records.
+        by (Sequence[str]): The columns of groups.
+        key (Sequence[Any]): The values of the columns of the group.
+
+    Returns:
+        pandas.DataFrame: the records of the group
+    """
+    if not by or infeasible.empty:
+        return infeasible
+    mask = np.ones(len(infeasible), dtype=bool)
+    for column, value in zip(by, key):
+        values = infeasible[column]
+        mask &= ((values == value) | values.isna()).to_numpy()
+    return infeasible[mask]
+
+
 def _constant_columns(results: pd.DataFrame, excluded: set[str]) -> list[str]:
     """
     Gets the columns (other than `excluded`) that are the same in every
@@ -228,8 +274,8 @@ def _constant_columns(results: pd.DataFrame, excluded: set[str]) -> list[str]:
     candidates = [column for column in results.columns if column not in excluded]
     if not candidates or len(results) == 0:
         return []
-    constant = results.groupby("design")[candidates].nunique(dropna=False)
-    return [column for column in candidates if (constant[column] <= 1).all()]
+    counts = _count_distinct(results, ["design"], candidates).max()
+    return list(counts.index[counts <= 1])
 
 
 def value_columns(

@@ -32,6 +32,13 @@ Changed:
  - `Deployment.simulate` warns if it is given a failure model without a seed, as nothing fails without one.
  - The satellites of the planes of a deployment need distinct names, and `optimal_path` needs at least one stage. Both raise a `ValueError` otherwise.
  - The phases of missions with many satellites are found for all of the satellites at once, and exact expectations and the costs of production repeat less of their work.
+ - Studies with a store add quick evaluations to it together, about every second, rather than each in a transaction of its own: 2,000 evaluations of a simple function take a fraction of a second rather than about 8 s. Evaluations completed before an interruption are kept, as before.
+ - `Study(n_jobs=-1)` uses the processors that the process may use (as `joblib.cpu_count` counts them, such as in a container or with `LOKY_MAX_CPU_COUNT`), rather than all of those of the computer.
+ - Searches with `optimize_pymoo` decode each proposal once rather than each time they look for its duplicates, and `hypervolume` of three or more objectives is faster (a millisecond rather than a second for a front of 1,000 designs of three objectives).
+ - The step of an `Integer` must be a positive integer, and that of a `Real` positive, or they raise a `ValueError` when they are made. `Categorical` options may be `None`.
+ - The definitions of studies (`get_definition`) include what their functions import themselves (`from tatc.analysis import collect_observations` within a function): the modules of TAT-C and those of the study's own. Changes to them went unnoticed, so that stored results of the earlier code were used. Results stored by such studies are computed again.
+ - `value_of_flexibility` raises a `ValueError` for several records of a design in a pair, which it counted as several pairs, and gives `NaN` relative to a baseline with a mean of zero.
+ - `plot_shares` takes the name of one metric.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -89,6 +96,18 @@ Fixed:
  - Lives drawn with a `stress` below one no longer raise an error for some seeds, and their weights no longer underflow.
  - Histories and scenarios of zero weight are left out of weighted means, quantiles, and statistics. An infinite value of one gave a mean of `NaN`.
  - A choice (`ChoiceValues`) of repeated layouts, a description of a sun-synchronous layout with an uncertain crossing time, and expected discounts without decisions before the end no longer raise an error.
+ - An unordered repetition that is itself an item of a repetition gives each of its values once in sampled and rebuilt designs. They had additional copies.
+ - Bounds of an `Integer` that are not integers (such as half of another variable) are those of the integers within them. A lower bound of 1.5 gave 1.
+ - The ends of a logarithmic `Real` are within its bounds. Rounding could give a design just beyond them, which could not be rebuilt from results.
+ - Lists, tuples, sets, and dictionaries of more than 1,000 items, and arrays of objects, are told apart by their items in the fingerprints of studies, rather than by their length or shape alone, as are the coordinate reference systems of geometries. Data frames with a column of geometries and `numpy.longdouble` values no longer raise an error, and numpy's floats are described as Python's.
+ - Stores of results keep `numpy.datetime64` and `timedelta64` values of nanoseconds, which they gave back as integers.
+ - Designs with an infinite objective are dominated by those with better finite ones in Pareto fronts with tolerances, as without.
+ - `summarize` takes results with metrics that are lists or arrays, which it leaves out of the values of designs.
+ - `value_of_flexibility` and `target_curves` keep the types of the values of their groups, and records without a group are a group of their own. With groups of several columns, numbers became strings.
+ - Infeasible records without a group (such as a sensor) are of every group of `exceedance`, as in summaries, rather than a group of their own.
+ - `optimize_optuna` and `optimize_pymoo` return an empty search if every proposal violates a constraint of the design space, rather than raising an error about the names of the criteria.
+ - Overrides of `configure` replace the values of a design of the same fields, rather than raising a `TypeError`.
+ - `screen` keeps a share of designs without one more by rounding (7% of 100 designs were 8).
 
 ## 3.11.0
 

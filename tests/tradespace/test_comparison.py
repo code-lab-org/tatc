@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from tatc.tradespace import exceedance
+from tatc.tradespace import exceedance, target_curves, value_of_flexibility
 
 
 def _results(values, feasible=None, **columns):
@@ -122,3 +122,90 @@ class TestExceedance(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _records(values, **columns):
+    """Records of a metric of designs in each replicate."""
+    return pd.DataFrame(
+        [
+            {"design": design, "replicate": r, "npv": value, **columns}
+            for design, series in values.items()
+            for r, value in enumerate(series)
+        ]
+    )
+
+
+class TestInfeasibleGroups(unittest.TestCase):
+    """
+    Unit tests for infeasible records without a group.
+    """
+
+    def test_every_group(self):
+        """An infeasible record without a group is of every group."""
+        frames = [
+            _results({"a": [1.0, 2.0], "b": [3.0, 4.0]}, sensor=sensor)
+            for sensor in ("x", "y")
+        ]
+        failed = pd.DataFrame([{"design": "c", "replicate": 0, "feasible": False}])
+        results = pd.concat([*frames, failed], ignore_index=True)
+        results["feasible"] = results["feasible"].fillna(True).astype(bool)
+        compared = exceedance(results, "cost", by="sensor")
+        self.assertEqual(list(compared["sensor"].unique()), ["x", "y"])
+        for _, group in compared.groupby("sensor"):
+            self.assertEqual(list(group["design"].unique()), ["a", "b", "c"])
+
+
+class TestValueOfFlexibility(unittest.TestCase):
+    """
+    Unit tests for the value of flexibility and target curves of records.
+    """
+
+    def test_value(self):
+        """The value is the mean improvement of the pairs, and its standard
+        error that of their differences."""
+        records = _records({"rigid": [10.0, 20.0, 30.0], "staged": [8.0, 15.0, 28.0]})
+        found = value_of_flexibility(records, "npv", "rigid").set_index("design")
+        self.assertAlmostEqual(found.loc["staged", "value of flexibility"], 0.15)
+        self.assertEqual(found.loc["rigid", "value of flexibility"], 0.0)
+        found = value_of_flexibility(
+            records, "npv", "rigid", ["staged"], sense="max", relative=False
+        ).iloc[0]
+        self.assertAlmostEqual(found["value of flexibility"], -3.0)
+        self.assertAlmostEqual(found["value of flexibility se"], 1.0)
+        self.assertEqual(found["pairs"], 3)
+
+    def test_groups(self):
+        """The values of groups keep their types, and records without a group
+        are a group of their own."""
+        records = pd.concat(
+            [
+                _records({"a": [1.0, 2.0], "b": [2.0, 3.0]}, region="x", year=1),
+                _records({"a": [1.0, 2.0], "b": [3.0, 4.0]}, region=None, year=2),
+            ],
+            ignore_index=True,
+        )
+        for frame in (
+            value_of_flexibility(records, "npv", "a", by=["region", "year"]),
+            target_curves(records, "npv", by=["region", "year"]),
+        ):
+            self.assertEqual(sorted(frame["year"].unique()), [1, 2])
+            self.assertTrue(pd.api.types.is_integer_dtype(frame["year"]))
+            self.assertEqual(frame["region"].isna().sum(), (frame["year"] == 2).sum())
+
+    def test_zero_baseline(self):
+        """The value relative to a mean of zero is missing."""
+        records = _records({"a": [0.0, 0.0], "b": [1.0, 2.0]})
+        found = value_of_flexibility(records, "npv", "a", ["b"]).iloc[0]
+        self.assertTrue(np.isnan(found["value of flexibility"]))
+        self.assertEqual(found["npv"], 1.5)
+
+    def test_invalid(self):
+        """Pairs have one record of each design."""
+        records = _records({"a": [1.0, 2.0], "b": [2.0, 3.0]})
+        twice = pd.concat([records, records[records["design"] == "b"]])
+        with self.assertRaisesRegex(ValueError, "several records of design 'b'"):
+            value_of_flexibility(twice, "npv", "a")
+        with self.assertRaisesRegex(ValueError, "pair_on"):
+            value_of_flexibility(records, "npv", "a", pair_on=())
+        with self.assertRaisesRegex(ValueError, "lack the columns"):
+            target_curves(records, "cost")

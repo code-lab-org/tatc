@@ -6,6 +6,7 @@ Unit tests for searches of design spaces with optimizers.
 
 import importlib.util
 import unittest
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -872,3 +873,50 @@ class TestOptunaSearch(unittest.TestCase):
         with self.assertRaises(ValueError):
             Evaluations(study, {"f": "min"}).evaluate(study.space.enumerate())
         self.assertEqual(len(calls), 1)
+
+
+class TestInfeasibleSearches(unittest.TestCase):
+    """
+    Unit tests for searches that find no design of the design space.
+    """
+
+    def setUp(self):
+        space = DesignSpace(n=Integer(0, 9), constraints=[lambda d: 20 - d.n])
+        self.study = Study(space, lambda d: d, lambda d: {"m": d.n})
+
+    def _check(self, search):
+        self.assertTrue(search.results.empty)
+        self.assertIn("design", search.results.columns)
+        self.assertTrue(search.summary.empty)
+        self.assertEqual(search.designs, [])
+
+    @unittest.skipUnless(HAS_OPTUNA, "optuna is not installed")
+    def test_optuna(self):
+        """A search without a proposal that meets the constraints is empty."""
+        self._check(optimize_optuna(self.study, {"m": "max"}, n_trials=5))
+
+    @unittest.skipUnless(HAS_PYMOO, "pymoo is not installed")
+    def test_pymoo(self):
+        """A search without a proposal that meets the constraints is empty."""
+        self._check(optimize_pymoo(self.study, {"m": "max"}, termination=("n_gen", 2)))
+
+    @unittest.skipUnless(HAS_PYMOO, "pymoo is not installed")
+    def test_decoded_once(self):
+        """A search decodes each proposal once, however often it looks for its
+        duplicates."""
+        study = _study()
+        points = []
+        decoder = study.space._decoder
+
+        def counted():
+            decode = decoder()
+
+            def counting(point):
+                points.append(point.tobytes())
+                return decode(point)
+
+            return counting
+
+        with mock.patch.object(study.space, "_decoder", counted):
+            optimize_pymoo(study, OBJECTIVES, termination=("n_gen", 4))
+        self.assertEqual(len(points), len(set(points)))
