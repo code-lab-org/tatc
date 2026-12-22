@@ -5,6 +5,7 @@ antimeridian.
 """
 
 import importlib.util
+import os
 import unittest
 import warnings
 from datetime import datetime, timedelta, timezone
@@ -314,7 +315,7 @@ class TestWidePolygons(unittest.TestCase):
         """
         with self.assertWarnsRegex(UserWarning, "from -?150 to -?150 degrees") as found:
             wide = collect(self.WIDE)
-        self.assertEqual(found.filename, __file__)
+        self.assertEqual(os.path.normcase(found.filename), os.path.normcase(__file__))
         with warnings.catch_warnings():
             warnings.simplefilter("error", UserWarning)
             divided = collect(self.DIVIDED)

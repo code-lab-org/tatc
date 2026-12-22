@@ -666,7 +666,8 @@ class TestEvaluateArchitecture(unittest.TestCase):
         # a window from the middle of one contact to the middle of a later one
         first, last = contacts.iloc[1], contacts.iloc[4]
         window = ActiveWindow(
-            start=first.epoch.to_pydatetime(), end=last.epoch.to_pydatetime()
+            start=first.epoch.floor("us").to_pydatetime(),
+            end=last.epoch.floor("us").to_pydatetime(),
         )
         clipped = (
             architecture.model_copy(update={"windows": {"svalbard": window}})

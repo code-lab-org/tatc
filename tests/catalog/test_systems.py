@@ -798,7 +798,8 @@ class TestLoading(unittest.TestCase):
         """
         for system_id in get_system_ids():
             with self.subTest(system_id):
-                parse_system(get_system(system_id).model_dump(mode="json"))
+                system = get_system(system_id)
+                self.assertEqual(parse_system(system.model_dump(mode="json")), system)
 
     def test_spacecraft_belong_to_one_system(self):
         """
