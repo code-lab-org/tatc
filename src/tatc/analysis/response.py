@@ -31,7 +31,7 @@ from .._core.geometry import hash_geometries
 from .._core.time import check_time_window
 from .._core.results import get_observation_times
 from .communications.commanding import compute_command_times
-from ._inputs import get_chances, get_quantile_names
+from ._inputs import get_chances, get_quantile_names, to_geographic
 from .coverage_metrics import _get_targets
 from .communications._downlinks import _check_durations, _downlink_data
 from .communications._during_contact import (
@@ -206,7 +206,7 @@ def compute_event_responses(
     places = pd.DataFrame(
         {
             "event": np.arange(len(events)),
-            "target_hash": hash_geometries(events.geometry),
+            "target_hash": hash_geometries(to_geographic(events.geometry)),
             "onset": onset.array,
             "expires": expires.array,
         }

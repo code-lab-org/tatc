@@ -21,7 +21,7 @@ from shapely.geometry import (
 )
 from shapely.ops import split
 
-from .._core.ellipsoid import get_surface_directions
+from .._core.ellipsoid import get_surface_directions, get_surface_normal
 
 
 def project_equal_area(geometry: Any, segment: float = 0.5) -> Any:
@@ -157,6 +157,40 @@ def wrap_polygon_over_pole(
     return MultiPolygon(
         flatten_polygons([wrap_polygon_over_pole(p, pole) for p in polygon.geoms])
     )
+
+
+def get_centers(geometry: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray]:
+    """
+    Gets the longitudes and latitudes (degrees) of the centers of geometries:
+    their centroids, or, of those of several parts spanning more than 180
+    degrees of longitude (as regions split at the antimeridian, see
+    `tatc.utils.geometry.split_polygon`), the mean of the Earth-centered unit
+    vectors of the centroids of their parts, weighted by their areas.
+    """
+    centroid = shapely.centroid(geometry)
+    longitude = shapely.get_x(centroid).astype(float)
+    latitude = shapely.get_y(centroid).astype(float)
+    bounds = shapely.bounds(geometry)
+    split = np.flatnonzero(
+        (shapely.get_num_geometries(geometry) > 1) & (bounds[:, 2] - bounds[:, 0] > 180)
+    )
+    if len(split):
+        parts, owner = shapely.get_parts(geometry[split], return_index=True)
+        weight = shapely.area(parts)
+        total = np.bincount(owner, weights=weight, minlength=len(split))
+        # parts without area (of geometries without area) weigh equally
+        weight = np.where(total[owner] > 0, weight, 1.0)
+        part_centroid = shapely.centroid(parts)
+        vectors = get_surface_normal(
+            shapely.get_x(part_centroid), shapely.get_y(part_centroid)
+        ).T
+        summed = np.zeros((len(split), 3))
+        np.add.at(summed, owner, vectors * weight[:, None])
+        longitude[split] = np.degrees(np.arctan2(summed[:, 1], summed[:, 0]))
+        latitude[split] = np.degrees(
+            np.arctan2(summed[:, 2], np.hypot(summed[:, 0], summed[:, 1]))
+        )
+    return longitude, latitude
 
 
 def split_polygon_over_pole(

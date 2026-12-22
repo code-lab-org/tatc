@@ -774,3 +774,26 @@ class TestGridOfTime(unittest.TestCase):
         found = _find(result, "a", [10, 10.2, 10.4])
         self.assertTrue((found["downlinked"] <= end).all())
         self.assertEqual(found["downlinked"][1], START + timedelta(seconds=102))
+
+    def test_contact_past_end(self):
+        """
+        Test that a contact that lasts past the end of the period, within a
+        shorter last cell, delivers only until the end.
+        """
+        satellite = _satellite("a", generation=1e8, downlink=1e6)
+        # cells 9 and 10, each of 10 s of contact, of which the last has 4 s
+        # in the period, and a contact that starts after the end
+        samples = _samples([("a", "g", 9, 10), ("a", "h", 10, 10)])
+        samples.loc[2, "fraction"] = 0.2
+        samples.loc[2, "time"] = START + timedelta(seconds=108)
+        result = analyze_data_flow(
+            pd.DataFrame(),
+            [satellite],
+            [_station("g"), _station("h")],
+            start=START,
+            end=START + timedelta(seconds=104),
+            model=DataFlow(step=STEP),
+            samples=samples,
+        )
+        self.assertListEqual(list(result.schedule["ground_station"]), ["g"])
+        self.assertAlmostEqual(result.schedule["volume"].sum(), 14e6)

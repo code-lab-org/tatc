@@ -201,14 +201,10 @@ def _find_ro_arcs(
             and in time order.
     """
     pairs = [(r, k) for r in range(len(receivers)) for k in range(len(transmitters))]
-    if len(pairs) == 0:
+    if len(pairs) == 0 or end <= start:
         return []
     t_start, t_end = to_time(start), to_time(end)
     jd0, jd1 = t_start.tt, t_end.tt
-    if jd0 >= jd1:
-        raise ValueError(
-            f"your start_time {t_start} is later than your end_time {t_end}"
-        )
     everything = [(p, None) for p in range(len(pairs))]
     # validity at the start of the first segment, from the start time itself
     initial = _get_ro_validity(

@@ -851,6 +851,14 @@ def analyze_data_flow(
         )
     elif len(samples):
         samples = samples[samples["satellite"].isin(names)]
+    if len(samples):
+        # the contacts end with the period, within a shorter last cell
+        after = pd.to_datetime(samples["time"], utc=True) - _to_utc(end)
+        excess = after / step + samples["fraction"] / 2
+        samples = samples.assign(
+            fraction=samples["fraction"] - excess.clip(0, samples["fraction"])
+        )
+        samples = samples[samples["fraction"] > 0]
     rates = _compute_indexed_rates(samples, modeled, ground_stations, relays)
     generation = np.zeros((len(modeled), n_cells))
     for i, satellite in enumerate(modeled):

@@ -21,6 +21,8 @@ from skyfield.api import wgs84
 
 from .._core.warnings import warn
 from ..schemas import AllPlatforms
+from ..utils._polygons import get_centers
+from ..utils.geometry import split_polygon
 from ._tracks import _get_viewing_geometry
 from ._frames import (
     FLOAT,
@@ -34,7 +36,7 @@ from ._frames import (
     get_platform_lookup,
     get_platforms,
 )
-from ._inputs import group_platforms
+from ._inputs import group_platforms, to_geographic
 from .._core.time import check_times
 from ._platforms import PlatformKind, SATELLITE
 from .footprints import (
@@ -100,9 +102,7 @@ def _check_features(features: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
             raise ValueError(f"features must have a '{column}' column")
         if not isinstance(features[column].dtype, pd.DatetimeTZDtype):
             raise ValueError(f"features '{column}' must be timezone-aware times")
-    if features.crs is not None and not features.crs.equals("EPSG:4326"):
-        features = features.to_crs("EPSG:4326")
-    return features
+    return to_geographic(features)
 
 
 def _get_feature_elevations(features: gpd.GeoDataFrame) -> np.ndarray:
@@ -165,6 +165,24 @@ def _get_group_elevation(
     }
 
 
+def _get_bounds(shapes: np.ndarray) -> shapely.Geometry:
+    """
+    Gets the bounds of shapes within -180 to 180 degrees of longitude: a box
+    of those that start west of the prime meridian, and one of the others (as
+    of the parts of a shape split at the anti-meridian). Their edges are
+    divided, as one of more than 180 degrees of longitude would be taken to
+    cross the anti-meridian (see `tatc.utils.geometry.split_polygon`).
+    """
+    parts = shapely.get_parts(shapes)
+    west = shapely.bounds(parts)[:, 0] < 0
+    boxes = [
+        shapely.box(*shapely.total_bounds(parts[side]))
+        for side in (west, ~west)
+        if np.any(side)
+    ]
+    return shapely.segmentize(shapely.union_all(boxes), 90)
+
+
 def _get_feature_pieces(
     rows: np.ndarray,
     shapes: np.ndarray,
@@ -196,8 +214,10 @@ def _get_feature_pieces(
             (`height`), geometry, and area (square degrees), or `None`
             without any
     """
+    if np.all(shapely.is_empty(shapes[rows])):
+        return None
     # the footprints, clipped to the bounds of the features
-    mask = shapely.box(*shapely.total_bounds(shapes[rows]))
+    mask = _get_bounds(shapes[rows])
     track = collect_footprints(platforms, times, instrument_index, elevation, mask)
     track = track[track["valid_obs"].eq(True).to_numpy()].reset_index(drop=True)
     if len(track) == 0:
@@ -350,7 +370,9 @@ def collect_feature_observations(
             f"elevation is required to collect the footprints of {missing.label}s, "
             "unless each feature has an elevation (its z-coordinate)"
         )
-    shapes = shapely.force_2d(features.geometry.to_numpy())
+    # split along the anti-meridian and poles, as the footprints are
+    shapes = np.empty(len(features), dtype=object)
+    shapes[:] = [split_polygon(s) for s in shapely.force_2d(features.geometry)]
     starts = pd.DatetimeIndex(features["start"])
     ends = pd.DatetimeIndex(features["end"])
     # the pieces of the features at each elevation (or without one), whose
@@ -411,8 +433,7 @@ def collect_feature_observations(
         observations[column] = np.nan
     # the viewing geometry from the centroid of the viewed part, at the
     # elevation of the footprints
-    centroid = shapely.centroid(viewed)
-    longitude, latitude = shapely.get_x(centroid), shapely.get_y(centroid)
+    longitude, latitude = get_centers(viewed)
     for platform, group in observations.groupby("platform"):
         index = group.index.to_numpy()
         geometry = _get_viewing_geometry(

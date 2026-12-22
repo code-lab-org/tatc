@@ -22,6 +22,7 @@ Changed:
  - `collect_downlinks` finds the contacts of all of the stations of a satellite together: about 3 times faster for nine stations over a week, with the same contacts within a millisecond.
  - `find_coincident_observations` matches observations to coincident periods by sorted search. Its time and memory grew with the square of the observations of a target, so that a year of observations by many satellites could exhaust the memory.
  - `aggregate_observations` is faster for observations of points, as are the solar angles of `collect_observations` (`omit_solar=False`), and quasi-symmetric constellation patterns with large requirements.
+ - `collect_sounding_observations` matches soundings to many targets at once: about six times faster for 200 points and a day of limb scans.
  - `collect_region_observations` takes the regions of a GeoDataFrame or GeoSeries, as the other functions of targets do.
  - The columns of quantiles of `compute_revisit_statistics` and of response statistics are named by the exact quantile (`revisit p99.5` for 0.995, rather than rounded to a whole percentage). Quantiles that are repeated or not from 0 to 1 raise a `ValueError`.
  - `compute_local_time_coverage` takes at most 1440 `bins` (a minute each).
@@ -51,6 +52,11 @@ Fixed:
  - `generate_points_random` with weights samples a raster cell across the antimeridian on both sides of it in a mask that spans the Earth.
  - Distances and spacings that are not positive, unknown `strips`, and empty masks no longer give an unexplained error, no cells, or a different grid.
  - Points, regions, and targets given as a GeoDataFrame or GeoSeries of another coordinate reference system are converted to longitudes and latitudes. Their projected coordinates were taken as degrees.
+ - The same holds for the requests of `collect_imaging_opportunities` and `schedule_tasks`, the events of `compute_event_responses`, the cells of `grid_observations`, `grid_latencies`, and `compare_binned_means`, the masks of tracks and footprints, and the places at which `sample_field`, `sample_profiles`, and `sample_climatology` sample fields. They matched nothing, everything, or the wrong places.
+ - Regions of `collect_sounding_observations`, features of `collect_feature_observations`, and masks of `collect_orbit_track` that are drawn beyond 180 degrees of longitude include the part across the antimeridian.
+ - An empty GeoDataFrame or GeoSeries as the mask of footprints gives an empty frame, rather than raising an error.
+ - `collect_feature_observations` views features spread over more than 180 degrees of longitude. The box that bounds them was taken to cross the antimeridian, so that they had no observations.
+ - The viewing geometry of features and the sizes of samples (`compute_sample_sizes`) of observed regions split at the antimeridian are at their centers rather than near the opposite side of the Earth.
  - `collect_observations` returns an empty frame for an empty list of points, rather than raising an error.
  - `compute_revisit_statistics`, `estimate_sampling_error`, and `compare_sampled_means` leave out samples before or after the period. They counted toward the statistics of the period.
  - Targets of coverage statistics keep their active geometry if another column is named `geometry`.
@@ -60,7 +66,11 @@ Fixed:
  - `sample_profiles` gives a point at the height of the only valid level its value rather than `NaN`, and samples observations that share an index.
  - `compute_latencies` keeps observations without an end, with no downlink, rather than raising an error.
  - Observations before or after the period of a data flow are neither downlinked nor lost. They were delivered as if made in its first or last step.
- - Data flows over a period that is not a whole number of steps: deliveries in the shorter last step, and the ends of the links of the schedule, are within the period.
+ - Data flows over a period that is not a whole number of steps: deliveries in the shorter last step, and the ends of the links of the schedule, are within the period, and a contact that lasts past the end delivers only until it.
+ - `compare_sampled_means` takes fields whose times are descending or unordered. The true means of the former were `NaN`, and the latter raised an error, as they did for the nearest values of `sample_field`.
+ - `schedule_contacts` with a number of antennas for every station does not limit contacts without a station, such as those of relays, which shared the antennas of one.
+ - `count_observations` leaves out observations that start after the period, within its last step.
+ - `collect_ro_observations` and `collect_occultations` return an empty frame for a period without a duration, as the other analyses do, rather than raising an error.
  - `is_rising` of radio occultations is a boolean column also if there are no occultations.
 
 ## 3.11.0

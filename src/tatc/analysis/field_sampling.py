@@ -23,11 +23,12 @@ from ..utils._grids import (
     FieldGrid,
     continuous_longitudes,
     median_step,
-    unit_vectors,
     wrap_longitudes,
 )
+from ..utils._polygons import get_centers
 from .._core.results import get_observation_times
 from .._core.time import get_local_solar_hours
+from ._inputs import to_geographic
 
 
 def _get_points(geometries: gpd.GeoSeries) -> tuple[np.ndarray, np.ndarray]:
@@ -359,6 +360,9 @@ def _sample_values(
         return values
     if grid.kind == "regular":
         lat_dim, lon_dim = grid.dims
+        steps = pd.Index(field[time_dim].to_numpy())
+        if not (steps.is_monotonic_increasing or steps.is_monotonic_decreasing):
+            field = field.sortby(time_dim)
         indexed, where = _regular_indexers(
             field, lat_dim, lon_dim, longitude, latitude, method, "sample"
         )
@@ -539,40 +543,6 @@ _EDGE_POINTS = 10
 of a region) at which to find the share of it within the extent of a grid."""
 
 
-def _get_centers(geometry: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Gets the longitudes and latitudes (degrees) of the centers of geometries:
-    their centroids, or, of those of several parts spanning more than 180
-    degrees of longitude (as regions split at the antimeridian, see
-    `tatc.utils.geometry.split_polygon`), the mean of the Earth-centered unit
-    vectors of the centroids of their parts, weighted by their areas.
-    """
-    centroid = shapely.centroid(geometry)
-    longitude = shapely.get_x(centroid).astype(float)
-    latitude = shapely.get_y(centroid).astype(float)
-    bounds = shapely.bounds(geometry)
-    split = np.flatnonzero(
-        (shapely.get_num_geometries(geometry) > 1) & (bounds[:, 2] - bounds[:, 0] > 180)
-    )
-    if len(split):
-        parts, owner = shapely.get_parts(geometry[split], return_index=True)
-        weight = shapely.area(parts)
-        total = np.bincount(owner, weights=weight, minlength=len(split))
-        # parts without area (of geometries without area) weigh equally
-        weight = np.where(total[owner] > 0, weight, 1.0)
-        part_centroid = shapely.centroid(parts)
-        vectors = unit_vectors(
-            shapely.get_x(part_centroid), shapely.get_y(part_centroid)
-        )
-        summed = np.zeros((len(split), 3))
-        np.add.at(summed, owner, vectors * weight[:, None])
-        longitude[split] = np.degrees(np.arctan2(summed[:, 1], summed[:, 0]))
-        latitude[split] = np.degrees(
-            np.arctan2(summed[:, 2], np.hypot(summed[:, 0], summed[:, 1]))
-        )
-    return longitude, latitude
-
-
 def _destinations(
     longitude: np.ndarray, latitude: np.ndarray, east: np.ndarray, north: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -622,7 +592,7 @@ class _Weights:
         self.method = method
         self.footprint = footprint
         geometry = observations.geometry.to_numpy()
-        self.longitude, self.latitude = _get_centers(geometry)
+        self.longitude, self.latitude = get_centers(geometry)
         if method == "footprint":
             (
                 self.along,
@@ -848,7 +818,7 @@ def _get_regions(
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Gets the distance (meters) from the center of each region (see
-    `_get_centers`) within which to find its cells (to the farthest corner of
+    `get_centers`) within which to find its cells (to the farthest corner of
     the bounds of any of its parts), and its geodesic area (square meters,
     zero for points and lines).
     """
@@ -1292,6 +1262,7 @@ def sample_field(
             field_of_view,
         )
         return result
+    observations = to_geographic(observations)
     if weighted:
         result[name], result[f"{name}_valid_fraction"] = _sample_weighted(
             observations,
@@ -1418,6 +1389,7 @@ def sample_profiles(
         raise ValueError("profiles need a field with a vertical dimension")
     levels = field[vertical].to_numpy()
     times = get_observation_times(observations, time_column).reset_index(drop=True)
+    observations = to_geographic(observations)
     geometry = observations.geometry.to_numpy()
     # the vertices of points and multipoints, at heights or not
     pointed = np.isin(
@@ -1689,7 +1661,7 @@ def sample_climatology(
     if len(observations) == 0 or not has_hours:
         return at(month_index)
     count = len(centers)
-    longitude, _ = _get_points(observations.geometry)
+    longitude, _ = _get_points(to_geographic(observations.geometry))
     hours = get_local_solar_hours(times, longitude)
     # the time of the climatology at or before each hour, around the day
     before = (np.searchsorted(centers, hours, side="right") - 1) % count

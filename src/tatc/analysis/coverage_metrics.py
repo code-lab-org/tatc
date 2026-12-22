@@ -200,7 +200,9 @@ def _sum_by_cell(
     """
     place = shapely.point_on_surface(points.geometry.to_numpy())
     index = find_cells(
-        cells.geometry.to_numpy(), shapely.get_x(place), shapely.get_y(place)
+        to_geographic(cells.geometry).to_numpy(),
+        shapely.get_x(place),
+        shapely.get_y(place),
     )
     inside = index >= 0
     return pd.DataFrame(
@@ -487,8 +489,8 @@ def grid_observations(
     revisit is averaged over the points with a revisit (at least two
     samples), and is undefined (NaT) for a cell with none. A point on the
     boundary of several cells (on an edge or a corner between them) is in
-    one of them. Every cell is gridded: a cell that contains no observed point has no samples (zero)
-    and undefined (NaT) access and revisit.
+    one of them. Every cell is gridded: a cell that contains no observed
+    point has no samples (zero) and undefined (NaT) access and revisit.
 
     Args:
         reduced_observations (geopandas.GeoDataFrame): The reduced observations.
@@ -551,7 +553,8 @@ def count_observations(
     last = np.floor(
         (pd.to_datetime(observations["end"], utc=True) - origin) / pd.Timedelta(step)
     ).to_numpy()
-    inside = (last >= 0) & (first < count)
+    begun = (pd.to_datetime(observations["start"], utc=True) < pd.Timestamp(end)).array
+    inside = (last >= 0) & (first < count) & begun
     first = np.clip(first[inside], 0, count - 1).astype(int)
     last = np.clip(last[inside], 0, count - 1).astype(int)
     if columns:

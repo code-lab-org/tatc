@@ -121,8 +121,9 @@ def collect_footprints(
                 and latitude (as by `find_coincident_ground_track`), and a
                 view off nadir is offset between elevations.
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries | None):
-                An optional mask, always interpreted in WGS84 (lon/lat)
-                coordinates, to constrain results.
+                An optional mask to constrain results, in WGS84 (lon/lat)
+                coordinates (to which a data frame or series of another
+                coordinate reference system is converted).
         platform_altaz (bool): `True` to include the altitude/azimuth angles
                 of each platform seen from the footprint center
                 (`platform_alt` and `platform_az`; `NaN` for radar

@@ -165,3 +165,11 @@ class TestScheduleContacts(unittest.TestCase):
             schedule_contacts(contacts, turnaround=timedelta(minutes=-1))
         with self.assertRaises(ValueError):
             schedule_contacts(contacts.assign(end=contacts["start"] - timedelta(1)))
+
+    def test_contacts_without_station(self):
+        """Contacts without a station (of relays) share no antenna."""
+        contacts = _contacts([(name, None, 0, 10) for name in "abc"])
+        for missing in (None, np.nan):
+            with self.subTest(missing=missing):
+                contacts["ground_station"] = pd.Series([missing] * 3, dtype=object)
+                self.assertEqual(len(schedule_contacts(contacts, 1)), 3)

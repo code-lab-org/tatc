@@ -48,6 +48,7 @@ from ._frames import (
     combine_results,
 )
 from ._inputs import (
+    to_geographic,
     check_distinct_names,
     check_platforms,
     get_instrument_indices,
@@ -150,7 +151,7 @@ def _get_empty_track(
     return build_empty_frame(columns)
 
 
-def _get_mask_geometry(mask: Mask) -> Polygon | MultiPolygon:
+def _get_mask_geometry(mask: Mask, straight: bool = False) -> Polygon | MultiPolygon:
     """
     Gets a mask as a single geometry, split along the anti-meridian and
     poles (see `tatc.utils.geometry.split_polygon`) so that it compares
@@ -158,18 +159,20 @@ def _get_mask_geometry(mask: Mask) -> Polygon | MultiPolygon:
 
     Args:
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries):
-                The mask, in WGS84 (lon/lat) coordinates.
+                The mask, in WGS84 (lon/lat) coordinates unless it is a data
+                frame or series of another coordinate reference system.
+        straight (bool): `True` for edges of more than 180 degrees of
+                longitude to be as drawn, or `False` (default) for them to
+                cross the anti-meridian (as from 170 to -170 degrees).
 
     Returns:
         shapely.geometry.Polygon | shapely.geometry.MultiPolygon: the mask geometry
     """
-    if isinstance(mask, (Polygon, MultiPolygon)):
-        geometry = mask
-    elif isinstance(mask, gpd.GeoDataFrame):
-        geometry = mask.dissolve().iloc[0].geometry
-    else:
-        geometry = mask.union_all()
-    return split_polygon(geometry)
+    if isinstance(mask, (gpd.GeoDataFrame, gpd.GeoSeries)):
+        mask = to_geographic(mask.geometry).union_all()
+    if straight:
+        mask = shapely.segmentize(mask, 90)
+    return Polygon() if mask.is_empty else split_polygon(mask)
 
 
 PIXEL_FOOTPRINT = "footprint"

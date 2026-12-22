@@ -752,9 +752,9 @@ def compare_sampled_means(
     interpolated, at every time of the field in the period): the number of
     `samples`, the `sampled_mean`, the `true_mean`, and the `error` (sampled
     less true), which measures the sampling error against a simulation of
-    the field. Samples outside the period are left out. Targets without samples have no sampled mean (`NaN`), and
-    targets outside the extent of the field (see `sample_field`) no true
-    mean. Requires xarray.
+    the field. Samples outside the period are left out. Targets without
+    samples have no sampled mean (`NaN`), and targets outside the extent of
+    the field (see `sample_field`) no true mean. Requires xarray.
 
     Args:
         sampled (geopandas.GeoDataFrame): The observations with sampled
@@ -796,7 +796,8 @@ def compare_sampled_means(
     time_dim = _get_dimension(field, ["time"], dimensions.get("time"))
     result = _get_targets(sampled, targets)
     window = _field_times(field, time_dim, pd.Series([start, end]))
-    period = field.sel({time_dim: slice(window[0], window[1])})
+    times = field[time_dim].to_numpy()
+    period = field.isel({time_dim: (times >= window[0]) & (times <= window[1])})
     longitude, latitude = _get_points(result.geometry)
     at_targets, outside = _select_places(
         period, longitude, latitude, method, dimensions, time_dim, "target"

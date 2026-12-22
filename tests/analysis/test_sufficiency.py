@@ -589,6 +589,39 @@ class TestSampleField(unittest.TestCase):
         )
         self.assertAlmostEqual(later.sampled_mean[0], 12 + 20 + 1.0)
 
+    def test_unordered_times(self):
+        """
+        Test that the order of the times of the field does not matter.
+        """
+        observations = gpd.GeoDataFrame(
+            {"epoch": [START + timedelta(hours=h) for h in (2, 5)]},
+            geometry=[Point(10, 2)] * 2,
+            crs="EPSG:4326",
+        )
+        observations["target_hash"] = hash_geometry(Point(10, 2))
+        count = self.field.sizes["time"]
+        orders = {
+            "ascending": np.arange(count),
+            "descending": np.arange(count)[::-1],
+            "shuffled": np.random.default_rng(0).permutation(count),
+        }
+        results = {
+            name: compare_sampled_means(
+                sample_field(observations, self.field.isel(time=order)),
+                self.field.isel(time=order),
+                START,
+                START + DAY / 2,
+            )
+            for name, order in orders.items()
+        }
+        self.assertTrue(np.isfinite(results["ascending"].error[0]))
+        for name in ("descending", "shuffled"):
+            for column in ("true_mean", "sampled_mean"):
+                with self.subTest(name=name, column=column):
+                    self.assertAlmostEqual(
+                        results[name][column][0], results["ascending"][column][0]
+                    )
+
 
 class TestSampleInterval(unittest.TestCase):
     """

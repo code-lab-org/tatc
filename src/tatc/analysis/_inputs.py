@@ -9,6 +9,7 @@ uses, and the chances of success of observations.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import TypeVar
 
 import geopandas as gpd
 import numpy as np
@@ -26,6 +27,8 @@ from ..schemas import (
 )
 from ..schemas.space.base_constellation import BaseConstellation
 from ._platforms import PLATFORM_KINDS, SATELLITE, PlatformKind, get_platform_kind
+
+_Geometries = TypeVar("_Geometries", gpd.GeoDataFrame, gpd.GeoSeries)
 
 _MIN_PERIGEE_ALTITUDE = 100e3
 """
@@ -278,7 +281,7 @@ def list_targets(targets: object) -> object:
     return targets
 
 
-def to_geographic(geometries: gpd.GeoSeries) -> gpd.GeoSeries:
+def to_geographic(geometries: _Geometries) -> _Geometries:
     """
     Gets geometries in longitude/latitude coordinates (EPSG:4326, taken as
     their coordinates if they have no coordinate reference system).

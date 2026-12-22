@@ -36,7 +36,7 @@ from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
 from ..schemas.surface.point import Point
 from .._core.geometry import hash_geometries
-from ._inputs import get_instrument_indices
+from ._inputs import get_instrument_indices, to_geographic
 from .._core.time import (
     check_time_window,
     to_time,
@@ -210,8 +210,9 @@ def collect_imaging_opportunities(
     if not requests.index.is_unique:
         raise ValueError("the labels of the requests (their index) must be unique")
     first, last = _get_window(requests, start, end)
-    hashes = pd.Series(hash_geometries(requests.geometry), index=requests.index)
-    places = requests.geometry[~hashes.duplicated().to_numpy()]
+    targets = to_geographic(requests.geometry)
+    hashes = pd.Series(hash_geometries(targets), index=requests.index)
+    places = targets[~hashes.duplicated().to_numpy()]
     frames = []
     for satellite in _get_members(satellites):
         # a sounder (which views no targets) cannot be pointed at one
@@ -258,7 +259,7 @@ def collect_imaging_opportunities(
     if not frames:
         return build_empty_frame(_OPPORTUNITY_TYPES)
     found = pd.concat(frames, ignore_index=True)
-    found["geometry"] = requests.geometry.loc[found["request"]].to_numpy()
+    found["geometry"] = targets.loc[found["request"]].to_numpy()
     found = found.sort_values(["start", "satellite"], kind="stable").reset_index(
         drop=True
     )
