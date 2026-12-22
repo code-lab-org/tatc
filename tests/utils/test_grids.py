@@ -151,3 +151,22 @@ class TestFieldGrid(unittest.TestCase):
                     <= reach
                 )
                 self.assertEqual(set(within) - set(found), set())
+
+    def test_one_cell(self):
+        """
+        Test that a grid of one value of a coordinate is one cell, nearest to
+        every place along it.
+        """
+        grid = _get_regular([45.0], [10.0, 11.0])
+        index, outside = grid.nearest([10.2, 11.3, 10.2], [45.4, 44.7, 60.0])
+        np.testing.assert_array_equal(index, [0, 1, 0])
+        self.assertFalse(outside.any())
+
+    def test_no_places(self):
+        """
+        Test that no places have no nearest cells or candidates.
+        """
+        grid = _get_regular(np.arange(-90, 91.0), np.arange(-180, 180.0))
+        index, outside = grid.nearest([], [])
+        self.assertEqual((len(index), len(outside)), (0, 0))
+        self.assertEqual(grid.candidates([], [], 1.0).shape[0], 0)

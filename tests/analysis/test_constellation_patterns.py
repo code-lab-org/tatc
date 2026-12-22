@@ -328,3 +328,26 @@ class TestDesignConstellationPattern(unittest.TestCase):
                     np.roll(profile, step, axis=1).astype(int) for step in steps
                 )
                 self.assertLess(views.min(), requirement)
+
+    def test_solver_stopped_early(self):
+        """A pattern found before the solver stopped is completed, and the bound
+        of the solver (rounded up to whole satellites) is kept."""
+        best = design_constellation_pattern(self.profile, 2)
+        found = np.zeros(self.profile.shape[1])
+        found[list(best.patterns[0][:1])] = 1.0
+        result = mock.Mock(status=1, x=found, mip_dual_bound=2.2)
+        with mock.patch("scipy.optimize.milp", return_value=result):
+            design = design_constellation_pattern(self.profile, 2, time_limit=60)
+        self.assertFalse(design.optimal)
+        self.assertEqual(design.lower_bound, 3)
+        self.assertIn(best.patterns[0][0], design.patterns[0])
+        self.assertTrue(np.all(compute_coverage_timeline(self.profile, design) >= 2))
+
+    def test_solver_stopped_without_pattern(self):
+        """Without a pattern of the solver, one is still found."""
+        result = mock.Mock(status=1, x=None, mip_dual_bound=None)
+        with mock.patch("scipy.optimize.milp", return_value=result):
+            design = design_constellation_pattern(self.profile, 1, time_limit=60)
+        self.assertFalse(design.optimal)
+        self.assertEqual(design.lower_bound, 1)
+        self.assertTrue(np.all(compute_coverage_timeline(self.profile, design) >= 1))

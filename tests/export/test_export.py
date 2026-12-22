@@ -71,7 +71,7 @@ class TestCFNetCDF(unittest.TestCase):
                 attributes={"temperature": {"units": "K"}},
                 global_attributes={"title": "test"},
             )
-            with xr.open_dataset(path) as read:
+            with xr.open_dataset(path, engine="netcdf4") as read:
                 self.assertEqual(read.attrs["featureType"], "point")
                 self.assertEqual(read.attrs["title"], "test")
                 np.testing.assert_allclose(read.lat[:2], [20, -5])
@@ -105,7 +105,7 @@ class TestCFNetCDF(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "profiles.nc"
             dataset = to_cf_netcdf(observations, path)
-            with xr.open_dataset(path) as read:
+            with xr.open_dataset(path, engine="netcdf4") as read:
                 np.testing.assert_allclose(read.height[0], 1500)
                 self.assertTrue(np.isnan(read.height[1]))
         self.assertIn("height", dataset.coords)
@@ -160,7 +160,7 @@ class TestCFNetCDF(unittest.TestCase):
             path = Path(directory) / "observations.nc"
             dataset = to_cf_netcdf(observations, path)
             self.assertTrue(np.isnat(dataset.time.values[1]))
-            with xr.open_dataset(path) as read:
+            with xr.open_dataset(path, engine="netcdf4") as read:
                 self.assertTrue(np.isnat(read.time.values[1]))
                 np.testing.assert_array_equal(
                     read.time.values[[0, 2]], dataset.time.values[[0, 2]]

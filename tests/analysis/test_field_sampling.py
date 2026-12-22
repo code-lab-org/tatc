@@ -4,6 +4,7 @@ Tests for sampling fields on grids.
 
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import geopandas as gpd
 import numpy as np
@@ -309,6 +310,21 @@ class TestGrids(unittest.TestCase):
             np.testing.assert_allclose(result.true_mean, results[0].true_mean)
             self.assertTrue(np.isnan(result.true_mean[2]))
 
+    def test_area_means_in_chunks(self):
+        """Means over areas do not depend on how many cells are read at once."""
+        areas = self.observations.set_geometry(
+            self.observations.geometry.to_crs("EPSG:3857")
+            .buffer(150e3)
+            .to_crs("EPSG:4326")
+        )
+        for field in (self.field, _unstructured(self.field)):
+            expected = sample_field(areas, field, method="area")
+            self.assertFalse(expected.temperature.isna().any())
+            for chunk in (1, 500):
+                with mock.patch("tatc.analysis.field_sampling._CHUNK", chunk):
+                    sampled = sample_field(areas, field, method="area")
+                np.testing.assert_allclose(sampled.temperature, expected.temperature)
+
 
 def _climatology(hours=None):
     """
@@ -455,3 +471,16 @@ class TestTimeInterpolation(unittest.TestCase):
                     self.assertAlmostEqual(
                         sampled.temperature[0], 3.25 + 10 * 35 - 0.1 * 102
                     )
+
+    def test_one_time(self):
+        """
+        Test that a field of one time has its values at that time alone when
+        interpolated in time.
+        """
+        field = _regular().isel(time=[3])
+        observations = _observations([(-102.0, 35.0)] * 3, [2.9, 3, 3.1])
+        for other in (field, _unstructured(field)):
+            sampled = sample_field(observations, other, time_method="linear")
+            np.testing.assert_allclose(
+                sampled.temperature, [np.nan, 3 + 350 - 10.2, np.nan]
+            )

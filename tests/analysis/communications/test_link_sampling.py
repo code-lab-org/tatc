@@ -21,6 +21,7 @@ from tatc.schemas import (
     Relay,
     RelayCommunications,
     Satellite,
+    ShannonModem,
     SpacecraftCommunications,
     SpacecraftResources,
     StationCommunications,
@@ -225,3 +226,42 @@ class TestLinkSampling(unittest.TestCase):
         """
         with self.assertRaises(ValueError):
             sample_link_geometry(self.contacts, [self.satellite], start=START)
+
+    def test_no_known_rate(self):
+        """
+        Tests that links have no rates if no transmitter has a known rate (as
+        with a modem without a maximum, to a receiver without a link budget) or
+        a receiver in its band.
+        """
+        for transmitter, receiver in (
+            (Transmitter(band="X", modem=ShannonModem(bandwidth=1e6)), None),
+            (Transmitter(band="X", max_data_rate=1e6), Receiver(band="S")),
+        ):
+            satellite = self.satellite.model_copy(
+                update={
+                    "communications": SpacecraftCommunications(
+                        transmitters=[transmitter]
+                    )
+                }
+            )
+            station = self.station.model_copy(
+                update={
+                    "communications": receiver
+                    and StationCommunications(receivers=[receiver])
+                }
+            )
+            rates = compute_link_rates(
+                self.samples, [satellite], [station], [self.relay]
+            )
+            self.assertTrue(rates.empty)
+            self.assertIn("rate", rates.columns)
+
+    def test_contacts_without_duration(self):
+        """
+        Tests that contacts that end as they start have no samples.
+        """
+        contacts = self.contacts.assign(end=self.contacts["start"])
+        samples = sample_link_geometry(
+            contacts, [self.satellite], [self.station], [self.relay], start=START
+        )
+        self.assertTrue(samples.empty)

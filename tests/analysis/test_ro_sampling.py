@@ -494,6 +494,44 @@ class TestCollectRoObservations(unittest.TestCase):
         self.assertEqual(len(observations), 1)
         self.assertEqual(len(observations[0]["points"]), 11)
 
+    def test_grazing_occultation_is_split_where_it_turns(self):
+        """
+        Test that an occultation whose tangent point turns twice within the
+        elevation range is three observations, alternately rising and setting,
+        each of which starts at the sample at which the previous one ends.
+        """
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        receiver, transmitter = (
+            Satellite(
+                name=name,
+                orbit=CircularOrbit(
+                    altitude=altitude,
+                    inclination=inclination,
+                    right_ascension_ascending_node=node,
+                    epoch=start,
+                ),
+            )
+            for name, altitude, inclination, node in (
+                ("rx", 500e3, 60, 0),
+                ("tx", 20200e3, 55, 100),
+            )
+        )
+        results = collect_ro_observations(
+            receiver,
+            transmitter,
+            start + timedelta(hours=4, minutes=30),
+            start + timedelta(hours=5, minutes=30),
+            max_yaw=90,
+        ).sort_values("start")
+        self.assertEqual(list(results.is_rising), [True, False, True])
+        self.assertEqual(list(results.start[1:]), list(results.end[:-1]))
+        profiles = [np.array([p.z for p in g.geoms]) for g in results.geometry]
+        for profile, rising in zip(profiles, results.is_rising):
+            steps = np.diff(profile)
+            self.assertTrue(np.all(steps >= 0 if rising else steps <= 0))
+        for before, after in zip(profiles[:-1], profiles[1:]):
+            self.assertEqual(before[-1], after[0])
+
 
 class TestCollectOccultations(unittest.TestCase):
     """

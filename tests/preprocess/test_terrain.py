@@ -990,3 +990,14 @@ class TestDemSources(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 compute_terrain_mask(self.path, -104, 40, 0, **ranges)
+
+    def test_scaled_dem(self):
+        """
+        Test that the scale and offset of a DEM of integers are applied.
+        """
+        path = Path(self.directory) / "scaled.tif"
+        _write_dem(path, (self.ridge / 10).astype(np.int16), -106, 42, 0.01)
+        with rasterio.open(path, "r+") as dataset:
+            dataset.scales, dataset.offsets = (10.0,), (5.0,)
+        self.assertAlmostEqual(sample_dem_elevation(str(path), -103.75, 40), 3005)
+        self.assertAlmostEqual(sample_dem_elevation(str(path), -104, 40), 5)

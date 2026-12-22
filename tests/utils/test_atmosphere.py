@@ -561,3 +561,12 @@ class TestSolarActivityHistory(unittest.TestCase):
             SolarActivityHistory(
                 times=[start, start + timedelta(days=1)], indices=[0, 1], then=1.5
             )
+
+    def test_history_differs_from_others(self):
+        """
+        Test that a history equals itself but not an object of another type.
+        """
+        history = self.make_history("moderate")
+        self.assertIn(history, [history])
+        self.assertTrue(history == history)  # pylint: disable=comparison-with-itself
+        self.assertNotEqual(history, "moderate")

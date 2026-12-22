@@ -6,42 +6,46 @@ Unit tests for the tatc.schemas.orbit.base_molniya_tundra module.
 
 import unittest
 
-from tatc.constants import EARTH_J2_CRITICAL_INCLINATION
+from skyfield.api import wgs84
+
+from tatc.schemas import MolniyaOrbit, TundraOrbit
 from tatc.schemas.orbit.base_molniya_tundra import MolniyaTundraOrbitBase
 
 
 class TestMolniyaTundraOrbitBase(unittest.TestCase):
     """
-    Unit tests for the
-    tatc.schemas.orbit.base_molniya_tundra.MolniyaTundraOrbitBase schema.
+    Unit tests for what Molniya and Tundra orbits share.
     """
 
-    def test_get_inclination_is_the_j2_critical_inclination(self):
+    def test_apogee_over_hemisphere_of_coverage(self):
         """
-        Test that get_inclination returns Earth's J2 critical inclination
-        (~63.4 degrees), the inclination at which J2 perturbation of the
-        argument of perigee vanishes -- the defining property of a frozen
-        Molniya/Tundra orbit.
+        Test that the apogee is at the critical inclination (63.4 degrees) of
+        latitude, over the hemisphere of coverage (by default, the northern).
         """
-        o = MolniyaTundraOrbitBase(perigee_altitude=1000000)
-        self.assertEqual(o.get_inclination(), EARTH_J2_CRITICAL_INCLINATION)
+        for orbit_type, perigee_altitude in ((MolniyaOrbit, 1e6), (TundraOrbit, 24e6)):
+            for coverage, latitude in (
+                ({}, 63.4),
+                ({"northern_coverage": True}, 63.4),
+                ({"northern_coverage": False}, -63.4),
+            ):
+                with self.subTest(orbit_type.__name__, **coverage):
+                    orbit = orbit_type(
+                        perigee_altitude=perigee_altitude, true_anomaly=180, **coverage
+                    )
+                    track = orbit.to_gp_orbit().get_orbit_track(orbit.epoch)
+                    # (the geodetic latitude is up to 0.2 degrees above)
+                    self.assertAlmostEqual(
+                        wgs84.subpoint_of(track).latitude.degrees, latitude, delta=0.3
+                    )
 
-    def test_get_perigee_argument_northern_coverage_true(self):
+    def test_base_has_no_period(self):
         """
-        Test that get_perigee_argument returns 270 degrees (apogee over
-        the northern hemisphere) when northern_coverage is True (the
-        default).
+        Test that the shared base, whose subclasses define the period, validates
+        without the eccentricity that the period implies.
         """
-        o = MolniyaTundraOrbitBase(perigee_altitude=1000000, northern_coverage=True)
-        self.assertEqual(o.get_perigee_argument(), 270)
-
-    def test_get_perigee_argument_northern_coverage_false(self):
-        """
-        Test that get_perigee_argument returns 90 degrees (apogee over the
-        southern hemisphere) when northern_coverage is False.
-        """
-        o = MolniyaTundraOrbitBase(perigee_altitude=1000000, northern_coverage=False)
-        self.assertEqual(o.get_perigee_argument(), 90)
+        orbit = MolniyaTundraOrbitBase(perigee_altitude=1e6)
+        with self.assertRaises(NotImplementedError):
+            orbit.get_orbit_period()
 
 
 if __name__ == "__main__":

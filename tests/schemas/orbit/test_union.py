@@ -99,6 +99,39 @@ class TestUnions(unittest.TestCase):
                     Satellite(name="s", orbit=orbit)
                 self.assertEqual(len(caught.exception.errors()), 1)
 
+    def test_derived_orbits(self):
+        """
+        Test that a derived orbit has the mean anomaly and right ascension of
+        ascending node of its orbit advanced by the changes given (within a
+        turn), and the other fields of its orbit. (A repeat ground track is
+        placed by the time of a node instead: see its own tests.)
+        """
+        places = {
+            "true_anomaly",
+            "right_ascension_ascending_node",
+            "longitude",
+            "equator_crossing_time",
+            "elements",
+            "tle",
+        }
+        for orbit in ORBITS:
+            if isinstance(orbit, RepeatGroundTrackOrbit):
+                continue
+            for anomaly, node in ((20, 10), (350, 355), (-30, -45)):
+                with self.subTest(orbit.type, anomaly=anomaly, node=node):
+                    derived = orbit.get_derived_orbit(anomaly, node)
+                    for getter, change in (
+                        ("get_mean_anomaly", anomaly),
+                        ("get_right_ascension_ascending_node", node),
+                    ):
+                        moved = getattr(derived, getter)() - getattr(orbit, getter)()
+                        error = (moved - change + 180) % 360 - 180
+                        self.assertAlmostEqual(error, 0, delta=0.01, msg=getter)
+                    self.assertEqual(
+                        derived.model_dump(exclude=places),
+                        orbit.model_dump(exclude=places),
+                    )
+
     def test_derived_orbits_wrap(self):
         """
         Test that the angles of derived orbits stay below 360 degrees, where a

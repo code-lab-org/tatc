@@ -105,6 +105,8 @@ def _get_imports(path: Path) -> list[tuple[str, str | None, int, bool]]:
 
     def visit(node: ast.AST, deferred: bool) -> None:
         for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.expr):
+                continue  # expressions hold no statements
             if isinstance(child, ast.If) and _is_type_checking(child):
                 for other in child.orelse:
                     visit_statement(other, deferred)
@@ -164,8 +166,9 @@ class TestStructure(unittest.TestCase):
     Unit tests for the structure of the library.
     """
 
-    def setUp(self):
-        self.modules = {
+    @classmethod
+    def setUpClass(cls):
+        cls.modules = {
             _get_module_name(path)[0]: _get_imports(path)
             for path in sorted(PACKAGE.rglob("*.py"))
         }

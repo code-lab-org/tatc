@@ -50,12 +50,18 @@ DEPRECATED = {
 """What is deprecated, by the module and function that warns of it."""
 
 
+def _parse_mentions(name: str) -> dict[pathlib.Path, ast.Module]:
+    """The syntax trees of the modules of the package whose text has a name."""
+    texts = {path: path.read_text(encoding="utf-8") for path in SOURCE.rglob("*.py")}
+    return {path: ast.parse(text) for path, text in texts.items() if name in text}
+
+
 def _find_calls(name: str) -> set[tuple[str, str]]:
     """The module and function of each call of a name in the package."""
     found = set()
-    for path in SOURCE.rglob("*.py"):
+    for path, tree in _parse_mentions(name).items():
         module = ".".join(("tatc", *path.relative_to(SOURCE).with_suffix("").parts))
-        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        for function in ast.walk(tree):
             if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             for node in ast.walk(function):
@@ -99,10 +105,10 @@ class TestDeprecation(unittest.TestCase):
     def test_only_by_deprecate(self):
         """No other code warns with a `DeprecationWarning`."""
         found = []
-        for path in SOURCE.rglob("*.py"):
+        for path, tree in _parse_mentions("DeprecationWarning").items():
             if path == SOURCE / "_core" / "deprecation.py":
                 continue
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            for node in ast.walk(tree):
                 if isinstance(node, ast.Name) and node.id == "DeprecationWarning":
                     found.append(f"{path.relative_to(SOURCE)}:{node.lineno}")
         self.assertEqual(found, [])

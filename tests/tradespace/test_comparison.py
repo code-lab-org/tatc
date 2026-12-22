@@ -209,3 +209,22 @@ class TestValueOfFlexibility(unittest.TestCase):
             value_of_flexibility(records, "npv", "a", pair_on=())
         with self.assertRaisesRegex(ValueError, "lack the columns"):
             target_curves(records, "cost")
+
+    def test_undefined(self):
+        """The value is unknown relative to a mean of 0 or without pairs, and its
+        standard error with one pair."""
+        records = _records({"rigid": [-1.0, 1.0], "staged": [0.0, 1.0]})
+        found = value_of_flexibility(records, "npv", "rigid", ["staged"]).iloc[0]
+        self.assertTrue(np.isnan(found["value of flexibility"]))
+        records = _records({"rigid": [2.0], "staged": [1.0]})
+        found = value_of_flexibility(records, "npv", "rigid", ["staged"]).iloc[0]
+        self.assertAlmostEqual(found["value of flexibility"], 0.5)
+        self.assertTrue(np.isnan(found["value of flexibility se"]))
+
+    def test_curves_of_no_records(self):
+        """The curves of no records have their columns."""
+        records = _records({"a": [1.0, 2.0]})
+        curves = target_curves(records, "npv")
+        empty = target_curves(records.iloc[:0], "npv")
+        self.assertEqual(list(empty.columns), list(curves.columns))
+        self.assertEqual(len(empty), 0)
