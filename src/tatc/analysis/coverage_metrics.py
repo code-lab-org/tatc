@@ -547,13 +547,12 @@ def count_observations(
     # the steps that each observation overlaps (from the step of its start to
     # that of its end), within the period
     origin = pd.Timestamp(start).tz_convert("UTC")
-    first = np.floor(
-        (pd.to_datetime(observations["start"], utc=True) - origin) / pd.Timedelta(step)
-    ).to_numpy()
+    starts = pd.to_datetime(observations["start"], utc=True)
+    first = np.floor((starts - origin) / pd.Timedelta(step)).to_numpy()
     last = np.floor(
         (pd.to_datetime(observations["end"], utc=True) - origin) / pd.Timedelta(step)
     ).to_numpy()
-    begun = (pd.to_datetime(observations["start"], utc=True) < pd.Timestamp(end)).array
+    begun = (starts < pd.Timestamp(end)).to_numpy()
     inside = (last >= 0) & (first < count) & begun
     first = np.clip(first[inside], 0, count - 1).astype(int)
     last = np.clip(last[inside], 0, count - 1).astype(int)

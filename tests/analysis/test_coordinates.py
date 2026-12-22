@@ -4,6 +4,7 @@ reference systems other than longitude and latitude, and across the
 antimeridian.
 """
 
+import importlib.util
 import unittest
 import warnings
 from datetime import datetime, timedelta, timezone
@@ -12,7 +13,6 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import shapely
-import xarray as xr
 from shapely.geometry import MultiPolygon, Point, Polygon, box
 
 from tatc.analysis import (
@@ -37,6 +37,7 @@ from tatc.schemas import CircularOrbit, LimbSounder, PointedInstrument, Satellit
 from tatc.utils import split_polygon
 from tatc.utils._polygons import split_drawn_polygon
 
+HAS_XARRAY = importlib.util.find_spec("xarray") is not None
 START = datetime(2024, 1, 1, tzinfo=timezone.utc)
 END = START + timedelta(days=1)
 MERCATOR = "EPSG:3857"
@@ -73,6 +74,8 @@ SPLIT = MultiPolygon([box(170, -20, 180, 20), box(-180, -20, -170, 20)])
 
 def _field():
     """A field that is the latitude plus a tenth of the level."""
+    import xarray as xr  # pylint: disable=import-outside-toplevel
+
     latitude = np.arange(-90.0, 91.0, 5.0)
     longitude = np.arange(-180.0, 180.0, 5.0)
     level = np.array([0.0, 10.0])
@@ -124,24 +127,29 @@ class TestProjectedInputs(unittest.TestCase):
         self.assertListEqual(list(found["looks"]), list(expected["looks"]))
 
     def test_cells(self):
-        """The cells of gridded observations and binned means are converted."""
+        """The cells of gridded observations are converted."""
         reduced = reduce_observations(aggregate_observations(self.observations))
+        self._compare_cells(lambda cells: grid_observations(reduced, cells))
+
+    @unittest.skipUnless(HAS_XARRAY, "requires xarray")
+    def test_binned_cells(self):
+        """The cells of binned means are converted."""
         samples = PLACES.assign(value=[1.0, 2.0, 3.0], time=pd.Timestamp(START))
-        for name, analyze in {
-            "grid": lambda cells: grid_observations(reduced, cells),
-            "binned": lambda cells: compare_binned_means(
-                samples, _field().isel(level=0), cells, START, END
-            ),
-        }.items():
-            with self.subTest(name=name):
-                expected = analyze(CELLS)
-                found = analyze(CELLS.to_crs(MERCATOR))
-                self.assertTrue((expected["samples"] > 0).all())
-                self.assertEqual(found.crs, MERCATOR)
-                self.assertListEqual(list(found.samples), list(expected.samples))
-                if name == "binned":
-                    for column in ("true_mean", "cell_area"):
-                        np.testing.assert_allclose(found[column], expected[column])
+        field = _field().isel(level=0)
+        found, expected = self._compare_cells(
+            lambda cells: compare_binned_means(samples, field, cells, START, END)
+        )
+        for column in ("true_mean", "cell_area"):
+            np.testing.assert_allclose(found[column], expected[column])
+
+    def _compare_cells(self, analyze):
+        """Tests that projected cells have the samples of the cells in degrees."""
+        expected = analyze(CELLS)
+        found = analyze(CELLS.to_crs(MERCATOR))
+        self.assertTrue((expected["samples"] > 0).all())
+        self.assertEqual(found.crs, MERCATOR)
+        self.assertListEqual(list(found.samples), list(expected.samples))
+        return found, expected
 
     def test_masks(self):
         """The masks of tracks are converted."""
@@ -167,6 +175,7 @@ class TestProjectedInputs(unittest.TestCase):
                 with self.subTest(collect=collect.__name__, mask=type(mask)):
                     self.assertEqual(len(collect(SATELLITE, TIMES[:60], mask=mask)), 0)
 
+    @unittest.skipUnless(HAS_XARRAY, "requires xarray")
     def test_samples(self):
         """Fields are sampled at converted places, which are kept as given."""
         field = _field()
