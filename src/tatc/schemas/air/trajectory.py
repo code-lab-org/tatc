@@ -19,7 +19,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    PrivateAttr,
     model_validator,
 )
 from shapely.geometry import LineString
@@ -27,6 +26,7 @@ from skyfield.constants import DAY_S
 from skyfield.positionlib import Geocentric
 from skyfield.timelib import Time
 
+from ..._core.cache import get_cached
 from ..._core.geometry import WGS84_GEOD
 from ..._core.ellipsoid import geodetic_to_rectangular, rectangular_to_geodetic
 from ...utils._rays import earth_fixed_to_geocentric
@@ -211,8 +211,6 @@ class Trajectory(BaseModel):
         + "over missing data) separates the parts of the trajectory, and the "
         + "times within it are not part of the trajectory. `None` for no gaps.",
     )
-    # the states as arrays (see `_get_states`)
-    _states: dict[str, npt.NDArray] | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def check_states(self) -> Trajectory:
@@ -220,8 +218,7 @@ class Trajectory(BaseModel):
         Checks that every state has each given quantity, that the times
         increase, that the maximum gap is positive, and that a state whose
         track or ground speed is estimated has a neighbor within the maximum
-        gap. Clears the states computed from the fields (see `_get_states`),
-        which are computed again after a field is assigned.
+        gap.
         """
         for name in _REQUIRED_COLUMNS[1:] + _MOTION_COLUMNS + _ATTITUDE_COLUMNS:
             values = getattr(self, name)
@@ -241,7 +238,6 @@ class Trajectory(BaseModel):
                         "cannot be estimated without a neighboring state within "
                         "max_gap: give track and ground_speed"
                     )
-        self._states = None
         return self
 
     @classmethod
@@ -334,9 +330,13 @@ class Trajectory(BaseModel):
             waypoints.coords if isinstance(waypoints, LineString) else waypoints,
             dtype=float,
         )[:, :2]
+        if not np.all(np.isfinite(points)):
+            raise ValueError("waypoints must have finite coordinates")
         altitudes = np.broadcast_to(np.asarray(altitude, dtype=float), len(points))
-        # omit repeated waypoints, which do not move the aircraft
-        distinct = np.r_[True, np.any(points[1:] != points[:-1], axis=1)]
+        # omit repeated waypoints (also those written differently, as on the
+        # antimeridian or at a pole), which do not move the aircraft
+        length = WGS84_GEOD.inv(*points[:-1].T, *points[1:].T)[2]
+        distinct = np.r_[True, length != 0]
         points, altitudes = points[distinct], altitudes[distinct]
         if len(points) < 2:
             raise ValueError("waypoints must include at least two distinct points")
@@ -428,78 +428,84 @@ class Trajectory(BaseModel):
         per second), and the altitudes, unit vectors along the track, and
         attitude angles (degrees, the heading relative to the track), and the
         first and last seconds of each part of the trajectory between gaps
-        (within a small tolerance that absorbs the rounding of times).
+        (within a small tolerance that absorbs the rounding of times). They are
+        cached, and computed again for a copy with other fields or after a field
+        is assigned.
         """
-        if self._states is None:
-            t = to_time(self.time)
-            seconds = np.atleast_1d(
-                (t.whole - t.whole[0]) * DAY_S
-                + (t.tt_fraction - t.tt_fraction[0]) * DAY_S
-            )
-            longitude = np.asarray(self.longitude, dtype=float)
-            latitude = np.asarray(self.latitude, dtype=float)
-            position = geodetic_to_rectangular(longitude, latitude, self.altitude)
-            east, north = _get_local_axes(longitude, latitude)
-            parts = self._get_parts()
-            track = None if self.track is None else np.radians(self.track)
-            speed = (
-                None
-                if self.ground_speed is None
-                else np.asarray(self.ground_speed, dtype=float)
-            )
-            if track is None or speed is None:
-                # the horizontal velocity, by finite differences of the
-                # positions within each part of the trajectory
-                velocity = np.zeros_like(position)
-                for part in parts:
-                    velocity[:, part] = np.gradient(
-                        position[:, part], seconds[part], axis=1
-                    )
-                v_east = np.sum(velocity * east, axis=0)
-                v_north = np.sum(velocity * north, axis=0)
-                if track is None:
-                    track = np.arctan2(v_east, v_north)
-                if speed is None:
-                    speed = np.hypot(v_east, v_north)
-            direction = np.sin(track) * east + np.cos(track) * north
-            # the heading relative to the track, continuous in time
-            crab = (
-                np.zeros(len(self.time))
-                if self.heading is None
-                else np.degrees(
-                    np.unwrap(
-                        np.radians(
-                            np.mod(
-                                np.subtract(self.heading, np.degrees(track)) + 180, 360
-                            )
-                            - 180
-                        )
+        # (comparing the key to itself is quick, as its lists are the same)
+        # pylint: disable-next=not-an-iterable
+        key = tuple(getattr(self, name) for name in type(self).model_fields)
+        return get_cached(self, "states", key, self._compute_states)
+
+    def _compute_states(self) -> dict[str, npt.NDArray]:
+        """
+        Computes the states as arrays (see `_get_states`), without caching.
+        """
+        t = to_time(self.time)
+        seconds = np.atleast_1d(
+            (t.whole - t.whole[0]) * DAY_S + (t.tt_fraction - t.tt_fraction[0]) * DAY_S
+        )
+        longitude = np.asarray(self.longitude, dtype=float)
+        latitude = np.asarray(self.latitude, dtype=float)
+        position = geodetic_to_rectangular(longitude, latitude, self.altitude)
+        east, north = _get_local_axes(longitude, latitude)
+        parts = self._get_parts()
+        track = None if self.track is None else np.radians(self.track)
+        speed = (
+            None
+            if self.ground_speed is None
+            else np.asarray(self.ground_speed, dtype=float)
+        )
+        if track is None or speed is None:
+            # the horizontal velocity, by finite differences of the
+            # positions within each part of the trajectory
+            velocity = np.zeros_like(position)
+            for part in parts:
+                velocity[:, part] = np.gradient(
+                    position[:, part], seconds[part], axis=1
+                )
+            v_east = np.sum(velocity * east, axis=0)
+            v_north = np.sum(velocity * north, axis=0)
+            if track is None:
+                track = np.arctan2(v_east, v_north)
+            if speed is None:
+                speed = np.hypot(v_east, v_north)
+        direction = np.sin(track) * east + np.cos(track) * north
+        # the heading relative to the track, continuous in time
+        crab = (
+            np.zeros(len(self.time))
+            if self.heading is None
+            else np.degrees(
+                np.unwrap(
+                    np.radians(
+                        np.mod(np.subtract(self.heading, np.degrees(track)) + 180, 360)
+                        - 180
                     )
                 )
             )
-            self._states = {
-                # the first time (TT), from which seconds are counted
-                "start": np.array([t.whole[0], t.tt_fraction[0]]),
-                "seconds": seconds,
-                "part_first": np.array([seconds[p[0]] for p in parts]) - TIME_TOLERANCE,
-                "part_last": np.array([seconds[p[-1]] for p in parts]) + TIME_TOLERANCE,
-                "position": position,
-                "velocity": direction * speed,
-                "direction": direction,
-                "altitude": np.asarray(self.altitude, dtype=float),
-                "crab": crab,
-                "roll": (
-                    np.zeros(len(self.time))
-                    if self.roll is None
-                    else np.asarray(self.roll, dtype=float)
-                ),
-                "pitch": (
-                    np.zeros(len(self.time))
-                    if self.pitch is None
-                    else np.asarray(self.pitch, dtype=float)
-                ),
-            }
-        return self._states
+        )
+        return {
+            # the first time (TT), from which seconds are counted
+            "start": np.array([t.whole[0], t.tt_fraction[0]]),
+            "seconds": seconds,
+            "part_first": np.array([seconds[p[0]] for p in parts]) - TIME_TOLERANCE,
+            "part_last": np.array([seconds[p[-1]] for p in parts]) + TIME_TOLERANCE,
+            "position": position,
+            "velocity": direction * speed,
+            "direction": direction,
+            "altitude": np.asarray(self.altitude, dtype=float),
+            "crab": crab,
+            "roll": (
+                np.zeros(len(self.time))
+                if self.roll is None
+                else np.asarray(self.roll, dtype=float)
+            ),
+            "pitch": (
+                np.zeros(len(self.time))
+                if self.pitch is None
+                else np.asarray(self.pitch, dtype=float)
+            ),
+        }
 
     def _get_seconds(self, t: Time) -> npt.NDArray:
         """

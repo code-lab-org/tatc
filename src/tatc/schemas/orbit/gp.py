@@ -24,6 +24,7 @@ from skyfield.toposlib import GeographicPosition
 
 from ... import config, constants, utils
 from ..._core.warnings import warn
+from ..._core.angles import wrap_degrees
 from ..._core.cache import get_cached
 from ..._core.computation import TimeRequest, run
 from ..._core.earth_orientation import interpolate_earth_orientation
@@ -463,16 +464,17 @@ class GeneralPerturbationsOrbit(BaseModel):
         Returns:
             GeneralPerturbationsOrbit: the derived orbit
         """
-        derived_elements = []
-        for original_el in self.elements:
-            derived_el = original_el.model_copy(deep=True)
-            derived_el.mean_anomaly = np.mod(
-                derived_el.mean_anomaly + delta_mean_anomaly, 360
+        derived_elements = [
+            element.model_copy(
+                update={
+                    "mean_anomaly": wrap_degrees(
+                        element.mean_anomaly + delta_mean_anomaly
+                    ),
+                    "ra_of_asc_node": wrap_degrees(element.ra_of_asc_node + delta_raan),
+                }
             )
-            derived_el.ra_of_asc_node = np.mod(
-                derived_el.ra_of_asc_node + delta_raan, 360
-            )
-            derived_elements.append(derived_el)
+            for element in self.elements
+        ]
         return GeneralPerturbationsOrbit(
             elements=derived_elements,
             remove_drag=self.remove_drag,

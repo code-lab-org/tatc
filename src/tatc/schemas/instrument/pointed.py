@@ -7,7 +7,7 @@ Object schemas for off-nadir pointing instruments.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -15,10 +15,12 @@ import shapely
 from pydantic import Field, ValidationInfo, field_validator
 from shapely import MultiPolygon, Polygon
 from shapely.geometry import MultiPoint
+from skyfield.api import wgs84
 from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
 from ...utils._profiles import check_angle_profile, interpolate_angle_profile
+from ...utils._rays import compute_projected_rays
 from ...utils.projection import (
     VelocityFrame,
     ViewGeometry,
@@ -43,6 +45,23 @@ The shape of a pixel's instantaneous field of view (see
 a scanning radiometer or a sounder's field of view, or `rectangular`, as a
 detector of an imager.
 """
+
+_MAX_PROJECTED_RAYS = 20_000
+"""The most rays of pixels projected together (see
+`PointedInstrument.compute_footprint_pixel_array`)."""
+
+
+def _get_cone_and_clock_angle(
+    cross_track_offset: npt.ArrayLike, along_track_offset: npt.ArrayLike
+) -> tuple[Any, Any]:
+    """
+    Gets the cone and clock angles (degrees) of pixels from their angular
+    offsets (see `PointedInstrument.get_pixel_cone_and_clock_angle`).
+    """
+    return (
+        np.hypot(cross_track_offset, along_track_offset),
+        np.degrees(np.arctan2(along_track_offset, cross_track_offset)),
+    )
 
 
 class PointedInstrument(Instrument):
@@ -833,44 +852,68 @@ class PointedInstrument(Instrument):
         Returns:
             (skyfield.toposlib.GeographicPosition): the geographic position of the projected pixel
         """
+        geos = self._project_pixels(
+            orbit_track,
+            [(cross_track_index, along_track_index)],
+            elevation,
+            ground_elevation,
+        )[:, 0]
+        return wgs84.latlon(geos[1], geos[0], geos[2])
+
+    def _project_pixels(
+        self,
+        orbit_track: Geocentric,
+        pixels: Sequence[tuple[int, int]],
+        elevation: float = 0,
+        ground_elevation: float = 0,
+    ) -> npt.NDArray:
+        """
+        Gets the locations of projected pixels, together.
+
+        Args:
+            orbit_track (skyfield.positionlib.Geocentric): the satellite orbit track.
+            pixels (Sequence[tuple[int, int]]): the cross-track and along-track
+                indices of each pixel (see `compute_projected_pixel_position`).
+            elevation (float): The elevation (meters) at which project the pixels.
+            ground_elevation (float): The elevation (meters) of the ground,
+                which blocks rays toward an elevation above the instrument.
+
+        Returns:
+            numpy.typing.NDArray: the geodetic longitudes (degrees), latitudes
+                (degrees), and altitudes (meters) of the pixels, with shape
+                (3, K, N), or (3, K) for a single time
+        """
+        # the angles of each pixel, with shape (K, 1) to broadcast against times
+        offsets = np.array([self._get_pixel_offsets(i, j) for i, j in pixels])
+        cross_offset, along_offset = offsets.T[:, :, np.newaxis]
+        roll_angle = self.get_roll_angle(orbit_track)
+        pitch_angle = self.get_pitch_angle(orbit_track)
+        view: dict[str, Any]
         if ViewGeometry(self.view_geometry).is_scan:
-            cross_offset, along_offset = self._get_pixel_offsets(
-                cross_track_index, along_track_index
-            )
             # along track first, the along-track offset tilts with the pitch
             along_first = self.view_geometry == ViewGeometry.SCAN_ALONG_FIRST
-            return compute_projected_ray_position(
-                orbit_track=orbit_track,
-                cross_track_field_of_view=0,
-                along_track_field_of_view=0,
-                roll_angle=self.get_roll_angle(orbit_track) + cross_offset,
-                pitch_angle=0 if along_first else along_offset,
-                elevation=elevation,
-                velocity_frame=self.velocity_frame,
-                nadir_reference=self.nadir_reference,
-                tilt_angle=self.get_pitch_angle(orbit_track)
-                + (along_offset if along_first else 0),
-                ground_elevation=ground_elevation,
-                attitude=self._attitude,
-                yaw_angle=self.yaw_angle,
-            )
-        cone, clock = self.get_pixel_cone_and_clock_angle(
-            cross_track_index, along_track_index
-        )
-
-        return compute_projected_ray_position(
-            orbit_track=orbit_track,
-            # `cone` is the pixel's angular offset from boresight (not a
-            # field of view), but compute_projected_ray_position's
-            # elliptical ray offsets by half of the field of view it is
-            # given; doubling `cone` here cancels that halving so the
-            # pixel lands at its true cone-angle offset.
-            cross_track_field_of_view=2 * cone,
-            along_track_field_of_view=2 * cone,
-            roll_angle=self.get_roll_angle(orbit_track),
-            pitch_angle=self.get_pitch_angle(orbit_track),
-            is_rectangular=False,
-            angle=clock,
+            view = {
+                "cross_track_field_of_view": 0,
+                "along_track_field_of_view": 0,
+                "roll_angle": roll_angle + cross_offset,
+                "pitch_angle": 0 if along_first else along_offset,
+                "tilt_angle": pitch_angle + (along_offset if along_first else 0),
+                "angles": np.zeros(len(pixels)),
+            }
+        else:
+            cone, clock = _get_cone_and_clock_angle(cross_offset, along_offset)
+            view = {
+                # the elliptical rays are offset by half of the field of view:
+                # double the cone angle, each pixel's offset from the boresight
+                "cross_track_field_of_view": 2 * cone,
+                "along_track_field_of_view": 2 * cone,
+                "roll_angle": roll_angle,
+                "pitch_angle": pitch_angle,
+                "angles": clock,
+            }
+        return compute_projected_rays(
+            orbit_track,
+            **view,
             elevation=elevation,
             velocity_frame=self.velocity_frame,
             nadir_reference=self.nadir_reference,
@@ -1012,12 +1055,8 @@ class PointedInstrument(Instrument):
                 from the cross-track axis on the left of the direction of
                 motion toward the along-track axis forward) angles (degrees).
         """
-        cross_track_offset, along_track_offset = self._get_pixel_offsets(
-            cross_track_index, along_track_index
-        )
-        return (
-            np.sqrt(cross_track_offset**2 + along_track_offset**2),
-            np.degrees(np.arctan2(along_track_offset, cross_track_offset)),
+        return _get_cone_and_clock_angle(
+            *self._get_pixel_offsets(cross_track_index, along_track_index)
         )
 
     def compute_footprint_pixel_array(
@@ -1046,32 +1085,27 @@ class PointedInstrument(Instrument):
         Returns:
             list[shapely.geometry.MultiPoint]: The instrument pixel array(s).
         """
-        points = [
-            self.compute_projected_pixel_position(
-                orbit_track=self._get_pixel_track(orbit_track, group_tracks, i),
-                cross_track_index=i,
-                along_track_index=j,
-                elevation=elevation,
-                ground_elevation=ground_elevation,
-            )
-            for i in range(self.cross_track_pixels)
-            for j in range(self.along_track_pixels)
-        ]
+        # the pixels of each track (a group's, if given), projected together in
+        # parts of a limited number of rays (and so, of memory)
+        size = self.cross_track_pixels
+        if group_tracks is not None:
+            size //= self.cross_track_pixel_groups
+        number_times = max(np.size(orbit_track.t.tt), 1)
+        step = max(_MAX_PROJECTED_RAYS // (number_times * self.along_track_pixels), 1)
+        parts = []
+        for start in range(0, self.cross_track_pixels, size):
+            track = self._get_pixel_track(orbit_track, group_tracks, start)
+            for first in range(start, start + size, step):
+                last = min(first + step, start + size)
+                pixels = [
+                    (i, j)
+                    for i in range(first, last)
+                    for j in range(self.along_track_pixels)
+                ]
+                geos = self._project_pixels(track, pixels, elevation, ground_elevation)
+                parts.append(np.reshape(geos, (3, len(pixels), -1)))
         # coordinates of each pixel at each time, with shape (times, pixels, 3)
-        coordinates = np.stack(
-            [
-                np.stack(
-                    [
-                        np.atleast_1d(point.longitude.degrees),
-                        np.atleast_1d(point.latitude.degrees),
-                        np.atleast_1d(point.elevation.m),
-                    ],
-                    axis=-1,
-                )
-                for point in points
-            ],
-            axis=1,
-        )
+        coordinates = np.transpose(np.concatenate(parts, axis=1))
         return list(shapely.multipoints(coordinates))
 
     def compute_pixel_footprints(

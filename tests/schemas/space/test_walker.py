@@ -363,3 +363,54 @@ class TestWalkerConstellation(unittest.TestCase):
             180.0,
             delta=0.001,
         )
+
+    def test_generate_members_fills_every_plane(self):
+        """
+        Test that satellites that do not divide evenly among the planes are
+        in every plane, with one more in the first planes, for both
+        configurations. Filling planes to the maximum in turn left 5
+        satellites in only 3 of 4 planes, and 10 as 3 + 3 + 3 + 1.
+        """
+        for configuration in ("delta", "star"):
+            for satellites, planes, expected in (
+                (5, 4, [2, 1, 1, 1]),
+                (10, 4, [3, 3, 2, 2]),
+                (7, 5, [2, 2, 1, 1, 1]),
+                (5, 5, [1, 1, 1, 1, 1]),
+                (8, 4, [2, 2, 2, 2]),
+            ):
+                with self.subTest(configuration, satellites=satellites, planes=planes):
+                    con = WalkerConstellation(
+                        **{
+                            **self.d420_data,
+                            "configuration": configuration,
+                            "number_satellites": satellites,
+                            "number_planes": planes,
+                            "relative_spacing": 1,
+                        }
+                    )
+                    members = con.generate_members()
+                    self.assertEqual(len({m.name for m in members}), satellites)
+                    lead = con.orbit
+                    slots = [
+                        (plane, index)
+                        for plane, count in enumerate(expected)
+                        for index in range(count)
+                    ]
+                    self.assertEqual(len(members), len(slots))
+                    for member, (plane, index) in zip(members, slots):
+                        node = member.orbit.right_ascension_ascending_node
+                        self.assertAlmostEqual(
+                            self.normalize_angle(
+                                node - lead.right_ascension_ascending_node
+                            ),
+                            plane * con.get_delta_raan_between_planes(),
+                            places=6,
+                        )
+                        shift = (
+                            member.orbit.get_mean_anomaly()
+                            - lead.get_mean_anomaly()
+                            - index * con.get_delta_mean_anomaly_within_planes()
+                            - plane * con.get_delta_mean_anomaly_between_planes()
+                        )
+                        self.assertAlmostEqual((shift + 180) % 360 - 180, 0, places=6)

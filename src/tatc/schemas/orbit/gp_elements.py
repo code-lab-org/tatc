@@ -18,6 +18,7 @@ from sgp4.conveniences import sat_epoch_datetime
 from skyfield.api import EarthSatellite
 
 from ... import constants, utils
+from ..._core.angles import wrap_degrees
 from ..._core.cache import get_cached
 from ...utils._propagation import (
     RepeatCycleSearch,
@@ -28,6 +29,9 @@ from ...utils._propagation import (
 SUN_SYNCHRONOUS_NODAL_DAY_TOLERANCE_S = 10
 """Maximum difference (seconds) between the nodal day of a sun-synchronous orbit and a mean solar day."""
 
+
+_MAX_SGP4_CATALOG_NUMBER = 339999
+"""The largest catalog number of an SGP4 record (Z9999 in a two-line element set)."""
 
 _SGP4_EPOCH = datetime(1949, 12, 31, tzinfo=timezone.utc)
 """The origin of SGP4's epochs (which it counts in days)."""
@@ -176,9 +180,9 @@ class GeneralPerturbationsElements(BaseModel):
             mean_motion=np.degrees(satrec.no_kozai) / 60,
             eccentricity=satrec.ecco,
             inclination=np.degrees(satrec.inclo),
-            ra_of_asc_node=np.degrees(satrec.nodeo),
-            arg_of_pericenter=np.degrees(satrec.argpo),
-            mean_anomaly=np.degrees(satrec.mo),
+            ra_of_asc_node=wrap_degrees(np.degrees(satrec.nodeo)),
+            arg_of_pericenter=wrap_degrees(np.degrees(satrec.argpo)),
+            mean_anomaly=wrap_degrees(np.degrees(satrec.mo)),
             norad_cat_id=satrec.satnum,
             bstar=satrec.bstar,
             mean_motion_dot=np.degrees(satrec.ndot) / 60**2,
@@ -192,7 +196,9 @@ class GeneralPerturbationsElements(BaseModel):
 
     def to_satrec(self) -> Satrec:
         """
-        Converts this GP elements object to a Satrec object.
+        Converts this GP elements object to a Satrec object. A catalog number
+        beyond those of two-line element sets (above 339999), which a Satrec
+        object cannot hold, is replaced by 0.
 
         Returns:
             Satrec: the Satrec object
@@ -205,7 +211,11 @@ class GeneralPerturbationsElements(BaseModel):
         satrec.revnum = self.revolution_num
         return _init_satrec(
             self.epoch,
-            catalog_number=self.norad_cat_id,
+            catalog_number=(
+                self.norad_cat_id
+                if self.norad_cat_id <= _MAX_SGP4_CATALOG_NUMBER
+                else 0
+            ),
             bstar=self.bstar,
             mean_motion_dot=np.radians(self.mean_motion_dot) * 60**2,
             mean_motion_ddot=np.radians(self.mean_motion_ddot) * 60**3,
@@ -281,6 +291,11 @@ class GeneralPerturbationsElements(BaseModel):
         Returns:
             tuple[str, str]: the two line elements
         """
+        if self.norad_cat_id > _MAX_SGP4_CATALOG_NUMBER:
+            raise ValueError(
+                f"catalog number {self.norad_cat_id} does not fit in a two-line "
+                f"element set (at most {_MAX_SGP4_CATALOG_NUMBER}): use an OMM"
+            )
         return exporter.export_tle(self.to_satrec())
 
     @classmethod
@@ -295,11 +310,17 @@ class GeneralPerturbationsElements(BaseModel):
             GeneralPerturbationsElements: the GP elements
         """
         satrec = Satrec()
-        omm.initialize(satrec, omm_dict)
+        # the name and any catalog number above those of two-line element sets
+        # have no equivalent on Satrec: take them from the OMM dictionary
+        catalog_number = int(omm_dict["NORAD_CAT_ID"])
+        omm.initialize(satrec, {**omm_dict, "NORAD_CAT_ID": 0})
         elements = GeneralPerturbationsElements.from_satrec(satrec)
-        # object_name has no equivalent on Satrec, so from_satrec can never
-        # recover it; restore it directly from the OMM dictionary
-        return elements.model_copy(update={"object_name": omm_dict.get("OBJECT_NAME")})
+        return elements.model_copy(
+            update={
+                "object_name": omm_dict.get("OBJECT_NAME"),
+                "norad_cat_id": catalog_number,
+            }
+        )
 
     def to_omm_dict(self) -> dict:
         """
@@ -308,7 +329,10 @@ class GeneralPerturbationsElements(BaseModel):
         Returns:
             dict: the OMM dictionary
         """
-        return exporter.export_omm(self.to_satrec(), self.object_name)
+        return {
+            **exporter.export_omm(self.to_satrec(), self.object_name),
+            "NORAD_CAT_ID": self.norad_cat_id,
+        }
 
     @classmethod
     def from_omm_csv(cls, omm_csv: list[str]) -> GeneralPerturbationsElements:
@@ -361,7 +385,10 @@ class GeneralPerturbationsElements(BaseModel):
             self,
             "skyfield_without_drag" if remove_drag else "skyfield",
             self._get_key(),
-            lambda: EarthSatellite.from_omm(constants.timescale, element.to_omm_dict()),
+            lambda: EarthSatellite.from_omm(
+                constants.timescale,
+                exporter.export_omm(element.to_satrec(), element.object_name),
+            ),
         )
 
     def get_nodal_period_and_day(self) -> tuple[float, float]:
@@ -549,11 +576,9 @@ class GeneralPerturbationsElements(BaseModel):
         Returns:
             timedelta: the refined repeat cycle
         """
-        _, nodal_day = self.get_nodal_period_and_day()
-        if (
-            abs(nodal_day - constants.EARTH_SOLAR_DAY_S)
-            < SUN_SYNCHRONOUS_NODAL_DAY_TOLERANCE_S
-        ):
+        if self.is_sun_synchronous():
             nodal_day = constants.EARTH_SOLAR_DAY_S
+        else:
+            _, nodal_day = self.get_nodal_period_and_day()
         days = max(1, round(repeat_cycle.total_seconds() / nodal_day))
         return timedelta(seconds=days * nodal_day)

@@ -136,6 +136,10 @@ class TestArchitecture(unittest.TestCase):
         self.assertEqual(
             [s.name for s in architecture.satellites], ["w 1", "w 2", "w 3", "w 4"]
         )
+        # given alone, or added
+        self.assertEqual(Architecture(satellites=walker), architecture)
+        for members in (walker, [walker]):
+            self.assertEqual(Architecture().with_members(members), architecture)
 
     def test_stations_deprecated(self):
         with warnings.catch_warnings(record=True) as caught:
