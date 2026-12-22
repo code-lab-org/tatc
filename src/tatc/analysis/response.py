@@ -32,7 +32,7 @@ from .._core.time import check_time_window
 from .._core.results import get_observation_times
 from .communications.commanding import compute_command_times
 from ._inputs import get_chances, get_quantile_names, to_geographic
-from .coverage_metrics import _get_targets
+from ._targets import get_targets
 from .communications._downlinks import _check_durations, _downlink_data
 from .communications._during_contact import (
     DuringContactOptions,
@@ -687,7 +687,7 @@ def compute_response_statistics(
     if delivered and "downlinked" not in observations.columns:
         raise ValueError("delivered responses require downlinked times")
     breaks, rates = _get_onset_density(onset_density, start, end)
-    result = _get_targets(observations, targets)
+    result = get_targets(observations, targets)
     times = get_observation_times(observations, time_column)
     seconds = np.asarray((times - start).dt.total_seconds(), dtype=float)
     if delivered:

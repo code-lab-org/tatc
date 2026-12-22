@@ -20,14 +20,14 @@ import shapely
 from .. import constants
 from .._core.ellipsoid import geodetic_to_rectangular
 from ..utils._grids import FieldGrid, unit_vectors
-from .field_sampling import (
-    _check_dimensions,
-    _coordinate_extent,
-    _field_times,
-    _get_dimension,
-    _get_grid,
-    _get_slice,
-    _get_time_steps,
+from ._fields import (
+    check_dimensions,
+    coordinate_extent,
+    field_times,
+    get_dimension,
+    get_grid,
+    get_slice,
+    get_time_steps,
 )
 
 _LATITUDE_MARGIN = 1.0
@@ -91,8 +91,8 @@ def _is_global(grid: FieldGrid, areas: np.ndarray) -> bool:
     or another whose cells cover nearly all the Earth's surface.
     """
     if grid.kind == "regular":
-        low, high = _coordinate_extent(grid.latitude)
-        west, east = _coordinate_extent(grid.longitude)
+        low, high = coordinate_extent(grid.latitude)
+        west, east = coordinate_extent(grid.longitude)
         return low <= -90 + 1e-9 and high >= 90 - 1e-9 and east - west >= 360 - 1e-9
     return float(np.nansum(areas)) >= _GLOBAL_AREA * constants.EARTH_SURFACE_AREA
 
@@ -214,7 +214,7 @@ class _View:  # pylint: disable=too-many-instance-attributes,too-few-public-meth
         )
 
 
-def _sample_radiometer(  # pylint: disable=too-many-locals,too-many-positional-arguments
+def sample_radiometer(  # pylint: disable=too-many-locals,too-many-positional-arguments
     observations: gpd.GeoDataFrame,
     field: Any,
     times: pd.Series,
@@ -245,9 +245,9 @@ def _sample_radiometer(  # pylint: disable=too-many-locals,too-many-positional-a
         tuple[numpy.ndarray, numpy.ndarray]: the values, and the share of
             each sample's weight on cells with values
     """
-    time_dim = _get_dimension(field, ["time"], dimensions.get("time"))
-    grid = _get_grid(field, dimensions, time_dim)
-    _check_dimensions(field, grid, time_dim)
+    time_dim = get_dimension(field, ["time"], dimensions.get("time"))
+    grid = get_grid(field, dimensions, time_dim)
+    check_dimensions(field, grid, time_dim)
     longitude, latitude, altitude = _get_satellites(observations)
     satellite = np.ascontiguousarray(
         geodetic_to_rectangular(longitude, latitude, altitude).T
@@ -258,18 +258,18 @@ def _sample_radiometer(  # pylint: disable=too-many-locals,too-many-positional-a
     areas = grid.cell_areas(field)
     cos_limit = 0.0 if field_of_view is None else np.cos(np.radians(field_of_view / 2))
     view = _View(grid, areas, longitude, latitude, reach)
-    step, following, fraction, outside = _get_time_steps(
-        field, time_dim, _field_times(field, time_dim, times), time_method
+    step, following, fraction, outside = get_time_steps(
+        field, time_dim, field_times(field, time_dim, times), time_method
     )
     count = len(observations)
     total, weight_sum, cell_sum = np.zeros(count), np.zeros(count), np.zeros(count)
     for first_step in np.unique(step[~outside]):
         group = np.flatnonzero((step == first_step) & ~outside)
-        slices = [_get_slice(field, grid, time_dim, first_step)[view.order]]
+        slices = [get_slice(field, grid, time_dim, first_step)[view.order]]
         shares = [1 - fraction[group]]
         if np.any(fraction[group] > 0):
             slices.append(
-                _get_slice(field, grid, time_dim, following[group[0]])[view.order]
+                get_slice(field, grid, time_dim, following[group[0]])[view.order]
             )
             shares.append(fraction[group])
         total[group], weight_sum[group], cell_sum[group] = view.sums(

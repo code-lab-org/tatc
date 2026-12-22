@@ -31,7 +31,7 @@ from .._frames import (
 from .._inputs import check_satellites
 from ..._core.time import as_aware, check_time_window
 from ..._core.results import get_observation_times
-from ..coverage_metrics import _grid_means, _reduce_by_target
+from .._targets import grid_means, reduce_by_target
 from ..point_sampling import _compute_access_periods
 from ..space_sampling import collect_space_observations
 from ._downlinks import _check_durations, _downlink_data
@@ -681,7 +681,7 @@ def reduce_latencies(
 ) -> gpd.GeoDataFrame:
     """
     Reduce observation latencies: for each unique target (`target_hash`,
-    see `tatc.analysis.coverage_metrics._get_target_keys`) in
+    see `tatc.analysis._targets.get_target_keys`) in
     `latency_observations`, computes the mean latency and the total number
     of samples (observation/downlink pairs). An observation with no
     matching downlink has an undefined (NaT) latency (see
@@ -700,7 +700,7 @@ def reduce_latencies(
     Returns:
         geopandas.GeoDataFrame: The data frame with reduced latencies.
     """
-    return _reduce_by_target(latency_observations, targets, ["latency"])
+    return reduce_by_target(latency_observations, targets, ["latency"])
 
 
 def grid_latencies(
@@ -723,4 +723,4 @@ def grid_latencies(
         geopandas.GeoDataFrame: The cells, with the `samples` and `latency`
             of each.
     """
-    return _grid_means(reduced_latencies, cells, ["latency"])
+    return grid_means(reduced_latencies, cells, ["latency"])

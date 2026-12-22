@@ -26,8 +26,8 @@ from tatc.analysis import (
     collect_contact_gaps,
 )
 from tatc.analysis.communications import _downlinks as downlinks_module
-from tatc.analysis.communications import crosslinks as crosslinks_module
-from tatc.analysis.communications.crosslinks import _get_crosslink_windows
+from tatc.analysis.communications import _routes as routes_module
+from tatc.analysis.communications._routes import get_crosslink_windows
 from tatc.schemas import (
     CircularOrbit,
     GroundStation,
@@ -1010,7 +1010,7 @@ class TestCrosslinkLatencies(unittest.TestCase):
         whole = compute_latencies(
             self.observations, self.downlinks, "immediate", crosslinks=crosslinks
         )
-        with unittest.mock.patch.object(crosslinks_module, "_ROUTED_CELLS", 3):
+        with unittest.mock.patch.object(routes_module, "_ROUTED_CELLS", 3):
             chunked = compute_latencies(
                 self.observations, self.downlinks, "immediate", crosslinks=crosslinks
             )
@@ -1029,7 +1029,7 @@ class TestCrosslinkLatencies(unittest.TestCase):
             [("A", "B", 0, 10), ("B", "C", 15, 25), ("A", "C", 32, 36)]
         )
         never = np.iinfo(np.int64).min
-        route = downlinks_module._route_data
+        route = downlinks_module.route_data
         for option in ["end", "next", "immediate", {"A": "next", "C": "end"}]:
             pruned = compute_latencies(
                 self.observations, self.downlinks, option, crosslinks=crosslinks
@@ -1042,7 +1042,7 @@ class TestCrosslinkLatencies(unittest.TestCase):
                 ),
                 unittest.mock.patch.object(
                     downlinks_module,
-                    "_route_data",
+                    "route_data",
                     lambda *a, deadline=None, **k: route(*a, **k),
                 ),
             ):
@@ -1098,7 +1098,7 @@ class TestCrosslinkLatencies(unittest.TestCase):
         kept in both directions, with overlapping windows of a pair merged
         before those too short are dropped.
         """
-        windows = _get_crosslink_windows(
+        windows = get_crosslink_windows(
             self._crosslinks(
                 [
                     ("A", "B", 20, 30),

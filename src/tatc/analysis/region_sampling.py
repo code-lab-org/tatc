@@ -68,7 +68,7 @@ from ._inputs import (
     list_targets,
     warn_low_perigees,
 )
-from .sampling import _refine_access_periods
+from ._access import refine_access_periods
 
 
 def _get_visible_polygon_interval_series(
@@ -867,7 +867,7 @@ def _collect_region_observations(
             )
             return np.maximum(angle - half_angle, -sat_elevation)
 
-        periods = yield from _refine_access_periods(
+        periods = yield from refine_access_periods(
             residual, orbit, windows, max_step=timedelta(seconds=10)
         )
     periods = [

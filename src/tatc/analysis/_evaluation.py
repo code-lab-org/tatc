@@ -40,7 +40,8 @@ from .communications.data_flow import (
 )
 from .communications._downlinks import _downlink_data
 from .communications._during_contact import DuringContact, _check_option
-from .communications.crosslinks import _as_nanoseconds, collect_crosslinks
+from .communications.crosslinks import collect_crosslinks
+from .communications._routes import as_nanoseconds
 from .communications.latency_sampling import collect_downlinks, collect_relay_contacts
 from ._frames import (
     get_empty_crosslinks_frame,
@@ -373,8 +374,8 @@ class ArchitectureParts:
             last < pd.Timestamp(self.end).value
         )
         if clipped.any():
-            start = np.maximum(_as_nanoseconds(crosslinks["start"]), first)
-            end = np.minimum(_as_nanoseconds(crosslinks["end"]), last)
+            start = np.maximum(as_nanoseconds(crosslinks["start"]), first)
+            end = np.minimum(as_nanoseconds(crosslinks["end"]), last)
             kept = ~clipped | (end > start)
             crosslinks = crosslinks.assign(
                 start=pd.to_datetime(start, utc=True), end=pd.to_datetime(end, utc=True)
