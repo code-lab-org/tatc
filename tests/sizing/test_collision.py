@@ -76,6 +76,12 @@ class TestDebrisFlux(unittest.TestCase):
         """
         with self.assertRaisesRegex(ValidationError, "ascend"):
             DebrisFlux(altitudes=[300e3, 250e3], inclinations=[0, 180], flux=[[1]])
+        with self.assertRaisesRegex(ValidationError, "ascend"):
+            DebrisFlux(
+                altitudes=[250e3, float("nan"), 300e3],
+                inclinations=[0, 180],
+                flux=[[1, 1]],
+            )
         with self.assertRaisesRegex(ValidationError, "rows"):
             DebrisFlux(altitudes=[250e3, 300e3], inclinations=[0, 180], flux=[[1, 2]])
         with self.assertRaisesRegex(ValidationError, "negative"):

@@ -8,19 +8,23 @@ eclipse, over the beta angles of their orbits over their lives.
 
 from __future__ import annotations
 
+import dataclasses
 import math
+from collections.abc import Iterable
 from datetime import datetime
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 import numpy as np
 import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .._core.time import as_aware
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.orbit import AllOrbits
+from ..utils._arrays import broadcast_floats, to_float
 from ..utils.orbital import compute_j2_raan_rate
-from .._core.time import as_aware
+from .orbits import OrbitError, get_mean_altitude
 
 SOLAR_IRRADIANCE = 1361.0
 """float: The mean total solar irradiance (W/m^2) at 1 au (Kopp and Lean,
@@ -91,7 +95,7 @@ def compute_orientation_factor(
             f"unknown orientation of arrays {orientation!r}; "
             + "expected 'horizontal' or 'rolling'"
         )
-    return float(factor) if np.ndim(factor) == 0 else factor
+    return to_float(factor)
 
 
 def _check_beta_angle(
@@ -145,7 +149,7 @@ class PowerSystem(BaseModel):
         description="The specific energy (Wh/kg) of the battery: its capacity "
         + "over its mass.",
     )
-    orientation_factor: float | ArrayOrientation = Field(
+    orientation_factor: Annotated[float, Field(gt=0, le=1)] | ArrayOrientation = Field(
         1.0,
         description="The mean factor of the arrays' power in daylight for their "
         + "orientation to the sun: 1 for arrays that track the sun, less for "
@@ -292,7 +296,7 @@ class PowerSystem(BaseModel):
             )
             / daylight
         )
-        return float(power) if np.ndim(power) == 0 else power
+        return to_float(power)
 
     def get_area_per_power(
         self, altitude: float, beta_angle: float | npt.ArrayLike, life: float
@@ -323,7 +327,7 @@ class PowerSystem(BaseModel):
             area = np.where(
                 collected > 0, self.get_array_power(1.0, fraction) / collected, np.inf
             )
-        return float(area) if np.ndim(area) == 0 else area
+        return to_float(area)
 
     def get_worst_beta_angle(
         self, altitude: float, beta_angles: tuple[float, float], life: float
@@ -396,6 +400,7 @@ class SizedPowerSystem(BaseModel):
         return self.array_mass + self.battery_mass + self.distribution_mass
 
 
+@broadcast_floats
 def compute_eclipse_fraction(
     altitude: float | npt.ArrayLike, beta_angle: float | npt.ArrayLike
 ) -> float | npt.NDArray:
@@ -414,16 +419,21 @@ def compute_eclipse_fraction(
 
     Returns:
         float | numpy.typing.NDArray: The fraction of the orbit in eclipse.
+
+    Raises:
+        ValueError: If an altitude is negative or a beta angle is not from
+            -90 to 90 degrees.
     """
-    radius = EARTH_MEAN_RADIUS + np.asarray(altitude, dtype=float)
-    beta = np.radians(np.asarray(beta_angle, dtype=float))
+    if np.any(altitude < 0):
+        raise ValueError("the altitude must not be negative")
+    if np.any(np.abs(beta_angle) > 90):
+        raise ValueError("the beta angle must be from -90 to 90 degrees")
+    radius = EARTH_MEAN_RADIUS + altitude
+    beta = np.radians(beta_angle)
     # the cosine of half the orbit's arc in shadow
     with np.errstate(divide="ignore", invalid="ignore"):
         ratio = np.sqrt(radius**2 - EARTH_MEAN_RADIUS**2) / (radius * np.cos(beta))
-    fraction = np.where(
-        np.abs(ratio) < 1, np.arccos(np.clip(ratio, -1, 1)) / np.pi, 0.0
-    )
-    return float(fraction) if np.ndim(fraction) == 0 else fraction
+    return np.where(ratio < 1, np.arccos(np.clip(ratio, -1, 1)) / np.pi, 0.0)
 
 
 def _get_sun_directions(start: datetime, days: int) -> npt.NDArray:
@@ -499,12 +509,13 @@ def _compute_beta_angle_range(
     share orbits.
     """
     # pylint: disable=too-many-positional-arguments
-    magnitudes = np.abs(
-        _compute_beta_angles(
-            semimajor_axis, eccentricity, inclination, node, epoch, start, duration
-        )
+    angles = _compute_beta_angles(
+        semimajor_axis, eccentricity, inclination, node, epoch, start, duration
     )
-    return float(np.min(magnitudes)), float(np.max(magnitudes))
+    magnitudes = np.abs(angles)
+    # angles of both signs pass 0 between days
+    crosses = np.min(angles) < 0 < np.max(angles)
+    return 0.0 if crosses else float(np.min(magnitudes)), float(np.max(magnitudes))
 
 
 def compute_beta_angle_range(
@@ -512,9 +523,9 @@ def compute_beta_angle_range(
 ) -> tuple[float, float]:
     """
     Computes the least and greatest magnitudes of the beta angle of a
-    near-circular orbit over a duration, at least a year (sampled each day),
-    as the sun moves and the orbit's node drifts by the Earth's oblateness
-    (J2).
+    near-circular orbit over a duration, at least a year (sampled each day,
+    the least 0 if the angle changes sign), as the sun moves and the orbit's
+    node drifts by the Earth's oblateness (J2).
 
     Args:
         orbit (AllOrbits): The orbit.
@@ -556,28 +567,52 @@ def compute_longest_eclipse_fraction(
         float: The fraction of the orbit in eclipse.
     """
     least, _ = compute_beta_angle_range(orbit, duration, start)
-    altitude = float(orbit.get_semimajor_axis()) - EARTH_MEAN_RADIUS
-    return float(compute_eclipse_fraction(altitude, least))
+    return float(compute_eclipse_fraction(get_mean_altitude(orbit), least))
 
 
-def _get_array_sizing(
+@dataclasses.dataclass(frozen=True)
+class _WorstCase:
+    """
+    The worst cases, over the beta angles of a life, for which to size a
+    power system.
+    """
+
+    eclipse_fraction: float
+    """The longest fraction of the orbit in eclipse, at the least beta angle."""
+    beta_angle: float
+    """The beta angle (degrees) at which the arrays need the largest area."""
+    area_per_power: float
+    """That area (square meters) per watt of load."""
+
+
+def _get_worst_case(
     power_system: PowerSystem,
     orbit: AllOrbits,
     life: float,
-    start: datetime | None,
-) -> tuple[tuple[float, float], float, float]:
+    ranges: Iterable[tuple[float, float]],
+) -> _WorstCase:
     """
-    Gets the least and greatest magnitudes of the beta angle for which to
-    size a power system, the beta angle at which its arrays need the largest
-    area per watt of load, and that area (infinite if they collect no power).
+    Gets the worst cases for which to size a power system, over ranges of
+    the magnitudes of the beta angle (one, or those of the members of a
+    constellation), raising an `OrbitError` if its arrays collect no power.
     """
-    beta_angles = power_system.get_beta_angles(orbit, life, start)
-    altitude = float(orbit.get_semimajor_axis()) - EARTH_MEAN_RADIUS
-    beta = power_system.get_worst_beta_angle(altitude, beta_angles, life)
-    return (
-        beta_angles,
-        beta,
-        float(power_system.get_area_per_power(altitude, beta, life)),
+    altitude = get_mean_altitude(orbit)
+    ranges = sorted(set(ranges))
+    angles = [
+        power_system.get_worst_beta_angle(altitude, beta_angles, life)
+        for beta_angles in ranges
+    ]
+    areas = power_system.get_area_per_power(altitude, angles, life)
+    worst = int(np.argmax(areas))
+    if not math.isfinite(areas[worst]):
+        raise OrbitError(
+            f"the solar arrays collect no power at a beta angle of "
+            f"{angles[worst]:.4g} degrees"
+        )
+    return _WorstCase(
+        eclipse_fraction=float(compute_eclipse_fraction(altitude, ranges[0][0])),
+        beta_angle=angles[worst],
+        area_per_power=float(areas[worst]),
     )
 
 
@@ -616,35 +651,38 @@ def size_power_system(
         SizedPowerSystem: The sized power system.
 
     Raises:
-        ValueError: If the load is negative, or the arrays collect no power
-            at a beta angle of the life (arrays fixed in the local
-            horizontal plane at 90 degrees).
+        ValueError: If the load is negative.
+        OrbitError: If the arrays collect no power at a beta angle of the
+            life (arrays fixed in the local horizontal plane at 90 degrees).
+    """
+    beta_angles = power_system.get_beta_angles(orbit, life, start)
+    worst = _get_worst_case(power_system, orbit, life, [beta_angles])
+    return _build_power_system(power_system, load, orbit, worst)
+
+
+def _build_power_system(
+    power_system: PowerSystem, load: float, orbit: AllOrbits, worst: _WorstCase
+) -> SizedPowerSystem:
+    """
+    Sizes an electrical power system for a load (see `size_power_system`)
+    in the worst cases of its life.
     """
     if load < 0:
         raise ValueError("the load must not be negative")
-    (least, _), beta, area_per_power = _get_array_sizing(
-        power_system, orbit, life, start
-    )
-    if not math.isfinite(area_per_power):
-        raise ValueError(
-            f"the arrays collect no power at a beta angle of {beta:.4g} degrees"
-        )
-    altitude = float(orbit.get_semimajor_axis()) - EARTH_MEAN_RADIUS
-    fraction = float(compute_eclipse_fraction(altitude, least))
-    area = load * area_per_power
+    area = load * worst.area_per_power
     rated = area * power_system.irradiance * power_system.efficiency
     period = orbit.get_orbit_period().total_seconds()
     capacity = (
         load
-        * fraction
+        * worst.eclipse_fraction
         * period
         / 3600
         / (power_system.depth_of_discharge * power_system.discharge_efficiency)
     )
     return SizedPowerSystem(
         load=load,
-        eclipse_fraction=fraction,
-        beta_angle=beta,
+        eclipse_fraction=worst.eclipse_fraction,
+        beta_angle=worst.beta_angle,
         array_area=area,
         array_mass=rated / power_system.specific_power,
         battery_capacity=capacity,

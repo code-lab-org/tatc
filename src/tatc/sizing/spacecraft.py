@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from collections import Counter
 from datetime import datetime
-from functools import lru_cache
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .._core.time import as_aware
 from ..constants import EARTH_MEAN_RADIUS, STANDARD_GRAVITY
 from ..schemas.orbit import AllOrbits
 from ..schemas.resources import InstrumentResources, SpacecraftResources
@@ -26,15 +27,9 @@ from ..utils.atmosphere import (
     MIN_DENSITY_ALTITUDE,
     SolarActivity,
     SolarActivityHistory,
-    varies_over_time,
 )
-from ..utils.decay import (
-    DEFAULT_DRAG_COEFFICIENT,
-    compute_drag_acceleration,
-    compute_orbit_lifetime,
-)
+from ..utils.decay import DEFAULT_DRAG_COEFFICIENT, compute_drag_acceleration
 from .budget import (
-    MAX_ECCENTRICITY,
     DeltaVBudget,
     DisposalRule,
     _split_budget,
@@ -45,32 +40,23 @@ from .collision import (
     compute_collision_probability,
     compute_fragment_count,
 )
+from .orbits import (
+    LIFETIME_HORIZON,
+    OrbitError,
+    check_near_circular,
+    compute_lifetime,
+    get_mean_altitude,
+)
 from .power import (
     PowerSystem,
     SizedPowerSystem,
-    _get_array_sizing,
-    compute_beta_angle_range,
-    size_power_system,
+    _build_power_system,
+    _get_worst_case,
 )
-
-LIFETIME_HORIZON = 200.0
-"""float: The longest orbit lifetime (years) that sizing computes; longer
-lifetimes are infinite (unless a disposal rule needs a longer horizon, see
-`size_spacecraft`)."""
 
 _MAX_MASS_ITERATIONS = 20
 """The most iterations of the dry mass of a spacecraft whose tanks' mass
 grows with its propellant, whose disposal changes with its dry mass."""
-
-
-class OrbitError(ValueError):
-    """
-    Raised when sizing a spacecraft in an orbit that sizing does not model:
-    a perigee below 100 km (see `tatc.utils.MIN_DENSITY_ALTITUDE`), or, with
-    propulsion, an orbit that is not near-circular (an eccentricity above
-    0.01, see `tatc.sizing.budget.MAX_ECCENTRICITY`). A trade study records
-    designs in such orbits as infeasible (see `tatc.tradespace.MissionPlan`).
-    """
 
 
 class SpacecraftSizing(BaseModel):
@@ -253,7 +239,7 @@ class SizedSpacecraft(BaseModel):
         ge=0,
         description="The lifetime (years) of its orbit without propulsion, from "
         + "the start of its life (infinite beyond 200 years, or beyond its "
-        + "life and twice its disposal limit, if longer).",
+        + "life, and twice its disposal limit, if longer).",
     )
     budget: DeltaVBudget | None = Field(
         ..., description="Its velocity budget, or `None` without propulsion."
@@ -336,32 +322,6 @@ def _first(*values: float | None) -> float | None:
     return next((value for value in values if value is not None), None)
 
 
-@lru_cache(maxsize=4096)
-def _compute_lifetime(
-    semimajor_axis: float,
-    eccentricity: float,
-    inclination: float,
-    ballistic_coefficient: float,
-    activity: SolarActivity,
-    start: datetime | None,
-    horizon: float,
-) -> float:
-    """
-    Computes the lifetime of an orbit (see `compute_orbit_lifetime`), cached
-    for the many spacecraft that share orbits and properties.
-    """
-    # pylint: disable=too-many-positional-arguments
-    return compute_orbit_lifetime(
-        semimajor_axis,
-        eccentricity,
-        inclination,
-        ballistic_coefficient,
-        activity=activity,
-        start=start,
-        horizon=horizon,
-    )
-
-
 def size_spacecraft(
     spacecraft: Satellite | BaseConstellation,
     sizing: SpacecraftSizing | None = None,
@@ -427,7 +387,8 @@ def size_spacecraft(
     Raises:
         ValueError: If a value it needs is not given: the dry mass (or the
             payload mass and its fraction), the design life, or the drag
-            area (or ballistic coefficient).
+            area (or ballistic coefficient); or if the payload's mass or
+            power, by which to size the spacecraft's, is 0.
         ValueError: If a power system has no power to size: neither the
             power, nor the payload's power and fraction of it.
         ValueError: If a thruster efficiency is given without a specific
@@ -447,11 +408,10 @@ def size_spacecraft(
     )
     values = _get_values(given, sizing, spacecraft.get_payload_resources(), design_life)
     orbit = spacecraft.orbit
-    start = orbit.get_epoch() if start is None else start
+    start = orbit.get_epoch() if start is None else as_aware(start, "start")
     perigee = _check_orbit(orbit, values.specific_impulse is not None)
-    if isinstance(spacecraft, BaseConstellation):
-        sizing = _get_member_beta_angles(sizing, spacecraft, values.life, start)
-    power = _size_power(values, sizing, orbit, start)
+    members = _get_member_orbits(spacecraft, sizing)
+    power = _size_power(values, sizing, orbit, members, start)
 
     dry_mass, budget, propellant = _size_mass(values, sizing, power, orbit, start)
     lifetime = _get_lifetime(orbit, dry_mass / power.drag, values.life, sizing, start)
@@ -472,7 +432,7 @@ def size_spacecraft(
     if power.power is not None and power.use > power.power:
         violations["power"] = power.use / power.power - 1
     probability, fragments = _get_collision_risk(
-        spacecraft, sizing, values, power, launch_mass
+        members, sizing, values, power, launch_mass
     )
     return SizedSpacecraft(
         resources=SpacecraftResources(
@@ -550,6 +510,12 @@ def _get_values(
         and sizing.payload_power_fraction is not None
         and payload.power is not None
     ):
+        if payload.power == 0:
+            raise ValueError(
+                "sizing the power by the payload's fraction requires instruments "
+                + "that use power: give the power (in the spacecraft's resources "
+                + "or the sizing)"
+            )
         bus_power = payload.power / sizing.payload_power_fraction
     life = _first(design_life, given.design_life, sizing.design_life)
     if life is None:
@@ -604,41 +570,31 @@ def _get_base_mass(
             "the dry mass is not given: give it (in the spacecraft's resources or "
             + "the sizing), or the payload's fraction of it"
         )
-    if payload_mass is None:
+    if not payload_mass:
         raise ValueError(
             "sizing the dry mass by the payload's fraction requires the "
-            + "masses of its instruments (InstrumentResources.mass)"
+            + "masses of its instruments (InstrumentResources.mass), more than 0"
         )
     return payload_mass / sizing.payload_mass_fraction, True
 
 
-def _get_member_beta_angles(
-    sizing: SpacecraftSizing,
-    constellation: BaseConstellation,
-    life: float,
-    start: datetime,
-) -> SpacecraftSizing:
+def _get_member_orbits(
+    spacecraft: Satellite | BaseConstellation, sizing: SpacecraftSizing
+) -> list[AllOrbits]:
     """
-    Gets the sizing of the members of a constellation, whose power system
-    (without its own beta angles) is sized between the least and greatest
-    magnitudes of the beta angles of any member over the life: the members'
-    nodes differ, and so do their beta angles (as of the planes of a
-    sun-synchronous constellation, which cross the equator at different local
-    times).
+    Gets the orbits over which to size a spacecraft: its own, or those of
+    the members of a constellation, if its sizing depends on them. The
+    members' nodes differ, and so do their beta angles (as of the planes of
+    a sun-synchronous constellation, which cross the equator at different
+    local times), and each may collide with debris.
     """
     power_system = sizing.power_system
-    if power_system is None or power_system.beta_angle is not None:
-        return sizing
-    ranges = [
-        compute_beta_angle_range(member.orbit, life, start)
-        for member in constellation.generate_members()
-    ]
-    beta_angles = (min(r[0] for r in ranges), max(r[1] for r in ranges))
-    return sizing.model_copy(
-        update={
-            "power_system": power_system.model_copy(update={"beta_angle": beta_angles})
-        }
-    )
+    if isinstance(spacecraft, BaseConstellation) and (
+        sizing.debris_flux is not None
+        or (power_system is not None and power_system.beta_angle is None)
+    ):
+        return [member.orbit for member in spacecraft.generate_members()]
+    return [spacecraft.orbit]
 
 
 def _check_orbit(orbit: AllOrbits, propulsion: bool) -> float:
@@ -653,11 +609,8 @@ def _check_orbit(orbit: AllOrbits, propulsion: bool) -> float:
             f"the perigee ({perigee / 1e3:.4g} km) is below "
             + f"{MIN_DENSITY_ALTITUDE / 1e3:.4g} km, where an orbit reenters"
         )
-    if propulsion and eccentricity > MAX_ECCENTRICITY:
-        raise OrbitError(
-            "the velocity budgets of propulsion are of near-circular orbits "
-            + f"(eccentricity at most {MAX_ECCENTRICITY}), not {eccentricity:.4f}"
-        )
+    if propulsion:
+        check_near_circular(orbit)
     return float(perigee)
 
 
@@ -681,11 +634,16 @@ class _Power:
 
 
 def _size_power(
-    values: _Values, sizing: SpacecraftSizing, orbit: AllOrbits, start: datetime
+    values: _Values,
+    sizing: SpacecraftSizing,
+    orbit: AllOrbits,
+    members: list[AllOrbits],
+    start: datetime,
 ) -> _Power:
     """
     Sizes the power of a spacecraft: of its electric thrusters, at the
-    largest drag over its life, and its arrays and battery, whose drag adds
+    largest drag over its life, and its arrays and battery (over the beta
+    angles of the orbits of each member of a constellation), whose drag adds
     to its body's.
     """
     # the power (watts) of the thrusters per drag area (times its coefficient)
@@ -693,7 +651,7 @@ def _size_power(
     if values.specific_impulse is not None and sizing.thruster_efficiency is not None:
         per_drag = (
             compute_drag_acceleration(
-                orbit.get_semimajor_axis() - EARTH_MEAN_RADIUS,
+                get_mean_altitude(orbit),
                 orbit.get_inclination(),
                 1.0,
                 duration=values.life,
@@ -712,7 +670,7 @@ def _size_power(
             growth = per_drag or 0.0
             load = values.bus_power + growth * drag
         system = _size_power_system(
-            sizing.power_system, orbit, values.life, start, load, growth
+            sizing.power_system, orbit, members, values.life, start, load, growth
         )
         drag += sizing.power_system.drag_coefficient * system.array_area
     propulsion = None if per_drag is None else per_drag * drag
@@ -725,14 +683,10 @@ def _size_power(
 
 def _get_horizon(life: float, rule: DisposalRule | None) -> float:
     """
-    Gets the horizon (years) of the lifetime of an orbit: beyond the
-    disposal limit, so that an infinite lifetime exceeds it.
+    Gets the horizon (years) of the lifetime of an orbit: beyond the life
+    and the disposal limit, so that an infinite lifetime exceeds them.
     """
-    return (
-        LIFETIME_HORIZON
-        if rule is None
-        else max(LIFETIME_HORIZON, life + 2 * rule.limit)
-    )
+    return max(LIFETIME_HORIZON, life + (0 if rule is None else 2 * rule.limit))
 
 
 def _get_lifetime(
@@ -746,15 +700,14 @@ def _get_lifetime(
     Gets the lifetime (years) of the orbit of a spacecraft without
     propulsion, from the start of its life.
     """
-    activity = sizing.activity
-    return _compute_lifetime(
-        float(orbit.get_semimajor_axis()),
-        float(orbit.get_eccentricity()),
-        float(orbit.get_inclination()),
-        float(ballistic_coefficient),
-        activity,
-        start if varies_over_time(activity) else None,
-        _get_horizon(life, sizing.disposal),
+    return compute_lifetime(
+        orbit.get_semimajor_axis(),
+        orbit.get_eccentricity(),
+        orbit.get_inclination(),
+        ballistic_coefficient,
+        activity=sizing.activity,
+        start=start,
+        horizon=_get_horizon(life, sizing.disposal),
     )
 
 
@@ -843,6 +796,7 @@ def _size_mass(
 def _size_power_system(
     power_system: PowerSystem,
     orbit: AllOrbits,
+    members: list[AllOrbits],
     life: float,
     start: datetime,
     load: float | None,
@@ -861,23 +815,19 @@ def _size_power_system(
             "sizing a power system requires the power: give it (in the "
             + "spacecraft's resources or the sizing), or the payload's fraction of it"
         )
-    _, beta, area_per_power = _get_array_sizing(power_system, orbit, life, start)
-    if not math.isfinite(area_per_power):
-        raise OrbitError(
-            f"the solar arrays collect no power at a beta angle of {beta:.4g} "
-            + "degrees"
-        )
-    gain = power_per_drag * power_system.drag_coefficient * area_per_power
+    ranges = [power_system.get_beta_angles(member, life, start) for member in members]
+    worst = _get_worst_case(power_system, orbit, life, ranges)
+    gain = power_per_drag * power_system.drag_coefficient * worst.area_per_power
     if gain >= 1:
         raise OrbitError(
             "the drag of the solar arrays needs more power of the thrusters "
             + "than the arrays give"
         )
-    return size_power_system(power_system, load / (1 - gain), orbit, life, start)
+    return _build_power_system(power_system, load / (1 - gain), orbit, worst)
 
 
 def _get_collision_risk(
-    spacecraft: Satellite | BaseConstellation,
+    members: list[AllOrbits],
     sizing: SpacecraftSizing,
     values: _Values,
     power: _Power,
@@ -900,13 +850,23 @@ def _get_collision_risk(
         )
         if power.system is not None:
             area += power.system.array_area / 2
-    members = (
-        spacecraft.generate_members()
-        if isinstance(spacecraft, BaseConstellation)
-        else [spacecraft]
-    )
+    # members' orbits mostly differ only in their nodes and anomalies, which
+    # their fluxes do not depend on
+    orbits: dict[tuple[float, float, float], AllOrbits] = {}
+    counts: Counter[tuple[float, float, float]] = Counter()
+    for orbit in members:
+        elements = (
+            orbit.get_semimajor_axis(),
+            orbit.get_eccentricity(),
+            orbit.get_inclination(),
+        )
+        orbits.setdefault(elements, orbit)
+        counts[elements] += 1
     try:
-        total = sum(flux.get_orbit_flux(member.orbit) for member in members)
+        total = sum(
+            count * flux.get_orbit_flux(orbits[elements])
+            for elements, count in counts.items()
+        )
     except ValueError as error:
         raise OrbitError(
             f"the flux of debris does not model the orbit: {error}"
