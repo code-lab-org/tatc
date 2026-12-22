@@ -47,6 +47,9 @@ values).
 LAND = "#efeeea"
 """The color of land, when it is drawn."""
 
+WATER = "#d3dfe8"
+"""The color of rivers and lakes, when they are drawn."""
+
 MISSING = "#c9c8c3"
 """The color of targets without a value (such as a revisit, if unobserved)."""
 

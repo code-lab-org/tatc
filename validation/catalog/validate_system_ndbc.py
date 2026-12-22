@@ -11,9 +11,9 @@ independent DEM and the buoys reporting data, as of the day of the run (UTC).
   the metadata of OceanOPS round them to 0.1 and 0.01 degrees), and a moored
   buoy moves about its anchor by up to a few kilometers, so the positions are
   not tested.
-* Membership: the buoys of the day's list that have reported standard
+* Membership: the buoys of the day's list with an observation of standard
   meteorological data in the `REPORTING_DAYS` days before the day of the run
-  (as NDBC's real-time files show), compared with the table's buoys. As the
+  (in NDBC's real-time files), compared with the table's buoys. As the
   table is built from a list of the same kind, recall measures the buoys added
   to the network since the table's snapshot, and precision the table's buoys
   that no longer report (or not at the time: adrift, awaiting service, or
@@ -148,11 +148,26 @@ def build_table(directory: pathlib.Path) -> pd.DataFrame:
     return table.sort_values("id")
 
 
+def read_latest_observation(buoy: str, directory: pathlib.Path) -> datetime | None:
+    """
+    Reads the time (UTC) of the latest observation in a buoy's real-time file
+    of standard meteorological data, which lists the latest first.
+    """
+    text = cached_download(
+        f"{REAL_TIME}{buoy}.txt", directory / "realtime2" / f"{buoy}.txt"
+    ).decode()
+    for line in text.splitlines():
+        if line.strip() and not line.startswith("#"):
+            return datetime(*(int(field) for field in line.split()[:5]))
+    return None
+
+
 def get_reporting(directory: pathlib.Path) -> set[str]:
     """
-    Gets the buoys of the day's list whose real-time file of standard
-    meteorological data changed in the `REPORTING_DAYS` days before the day of
-    the run.
+    Gets the buoys of the day's list whose latest observation of standard
+    meteorological data is in the `REPORTING_DAYS` days before the day of the
+    run. NDBC keeps changing a buoy's real-time file for several days after its
+    last observation, so the files that changed are only the candidates.
     """
     listing = cached_download(REAL_TIME, directory / "realtime2.html").decode()
     since = datetime.combine(
@@ -166,7 +181,11 @@ def get_reporting(directory: pathlib.Path) -> set[str]:
         )
         if datetime.strptime(time, "%Y-%m-%d %H:%M") >= since
     }
-    return changed & set(read_active(directory).index)
+    latest = {
+        buoy: read_latest_observation(buoy, directory)
+        for buoy in sorted(changed & set(read_active(directory).index))
+    }
+    return {buoy for buoy, time in latest.items() if time and time >= since}
 
 
 def test(table: pd.DataFrame, directory: pathlib.Path) -> list[dict]:

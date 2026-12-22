@@ -4,8 +4,12 @@ Unit tests for maps of TAT-C results.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import io
+import json
 import unittest
 import unittest.mock
+import urllib.error
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
@@ -30,6 +34,7 @@ if plt is not None:
     from tatc.visualization import (
         COLORS,
         MISSING,
+        WATER,
         create_map,
         get_projection,
         plot_azimuths,
@@ -41,7 +46,7 @@ if plt is not None:
     )
     from tatc.visualization._common import _positions
     from tatc.visualization._layers import _project_geometries, _project_polygons
-    from tatc.visualization.maps import _split_track
+    from tatc.visualization.maps import _read_hydrography, _split_track
 
 START = datetime(2022, 7, 14, 12, tzinfo=timezone.utc)
 
@@ -190,15 +195,153 @@ class TestCreateMap(unittest.TestCase):
         Test that a map has only the features asked for (without drawing them,
         which downloads their data).
         """
-        names = {"land": "land", "borders": "admin_0_boundary_lines_land"}
-        for option, name in names.items():
-            ax = create_map(coastlines=False, **{option: True})
+        names = {
+            "land": ["land"],
+            "borders": ["admin_0_boundary_lines_land"],
+            "rivers": ["lakes", "rivers_lake_centerlines"],
+        }
+        for option, expected in names.items():
+            ax = _map()
             with unittest.mock.patch.object(type(ax), "add_feature") as add_feature:
                 create_map(ax=ax, coastlines=False)
                 add_feature.assert_not_called()
                 create_map(ax=ax, coastlines=False, **{option: True})
-            (feature,), _ = add_feature.call_args
-            self.assertEqual(feature.name, name)
+            features = [call.args[0] for call in add_feature.call_args_list]
+            self.assertEqual([feature.name for feature in features], expected)
+        # lakes are filled and rivers drawn in the color of water
+        self.assertEqual(add_feature.call_args_list[0].kwargs["facecolor"], WATER)
+        self.assertEqual(add_feature.call_args_list[1].kwargs["edgecolor"], WATER)
+        # below the results drawn on the map
+        for call in add_feature.call_args_list:
+            self.assertEqual(call.kwargs["zorder"], 0)
+
+    def test_usgs_hydrography_extent(self):
+        """
+        Test that the USGS hydrography is drawn for maps 1 degree across,
+        whatever the rounding of their padded bounds, and not for larger ones.
+        """
+        empty = gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
+        with unittest.mock.patch(
+            "tatc.visualization.maps._read_hydrography", return_value=empty
+        ) as read:
+            # 1.0000000000000142 degrees across when padded
+            extent = (-124.9, 33.5, -124.1, 34.3)
+            create_map(extent, pad=0.1, ax=_map(), rivers="usgs")
+            self.assertEqual(read.call_count, 2)
+            with self.assertRaisesRegex(ValueError, "at most 1 degree across"):
+                create_map((-125, 33.5, -123.999, 34), ax=_map(), rivers="usgs")
+            self.assertEqual(read.call_count, 2)
+
+    def test_usgs_hydrography(self):
+        """
+        Test that the USGS hydrography of a local map is read (without
+        connecting to the service, following its pages) and drawn as water,
+        and that it is refused for a large map, an unknown source, or an error
+        of the service.
+        """
+
+        def line(i):
+            coordinates = [[-88.0 + i / 100, 43.0], [-88.0 + i / 100, 43.01]]
+            return {
+                "type": "Feature",
+                "geometry": {"type": "LineString", "coordinates": coordinates},
+                "properties": {"featuretype": 1},
+            }
+
+        lake = {
+            "type": "Feature",
+            "geometry": shapely.geometry.mapping(shapely.box(-88, 43, -87.99, 43.01)),
+            "properties": {"featuretype": 3},
+        }
+
+        def respond(url, timeout):
+            del timeout
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            if "/60/" in url:
+                page = {"features": [lake]}
+            elif query["resultOffset"] == ["0"]:
+                self.assertEqual(query["where"], ["featuretype IN (1, 2, 4)"])
+                page = {"features": [line(0), line(1)], "exceededTransferLimit": True}
+            else:
+                self.assertEqual(query["resultOffset"], ["2"])
+                page = {"features": [line(2)]}
+            return io.BytesIO(json.dumps(page).encode())
+
+        _read_hydrography.cache_clear()
+        self.addCleanup(_read_hydrography.cache_clear)
+        ax = _map()
+        with (
+            unittest.mock.patch("urllib.request.urlopen", side_effect=respond) as get,
+            unittest.mock.patch.object(type(ax), "add_geometries") as add,
+        ):
+            create_map((-88.1, 42.95, -87.9, 43.1), ax=ax, rivers="usgs")
+            self.assertEqual(get.call_count, 3)
+            # the hydrography of an extent is read once
+            create_map((-88.1, 42.95, -87.9, 43.1), ax=ax, rivers="usgs")
+            self.assertEqual(get.call_count, 3)
+        bodies, lines = (call.args[0] for call in add.call_args_list[:2])
+        self.assertEqual((len(bodies), len(lines)), (1, 3))
+        self.assertEqual(add.call_args_list[0].kwargs["facecolor"], WATER)
+        self.assertEqual(add.call_args_list[1].kwargs["edgecolor"], WATER)
+        # below the results drawn on the map
+        for call in add.call_args_list:
+            self.assertEqual(call.kwargs["zorder"], 0)
+        with self.assertRaisesRegex(ValueError, "at most 1 degree across"):
+            create_map((-90, 40, -88, 42), ax=_map(), rivers="usgs")
+        with self.assertRaisesRegex(ValueError, "needs an extent"):
+            create_map(ax=_map(), rivers="usgs")
+        with self.assertRaisesRegex(ValueError, "rivers must be"):
+            create_map(ax=_map(), rivers="nhd")
+        error = io.BytesIO(json.dumps({"error": {"message": "busy"}}).encode())
+        with (
+            unittest.mock.patch("urllib.request.urlopen", return_value=error),
+            self.assertRaisesRegex(RuntimeError, "busy"),
+        ):
+            create_map((-89.1, 42.95, -88.9, 43.1), ax=_map(), rivers="usgs")
+
+    def test_usgs_hydrography_retries(self):
+        """
+        Test that the USGS hydrography is read again after the service is busy
+        or times out, at most twice, and not after other errors.
+        """
+
+        def status(code):
+            return urllib.error.HTTPError("url", code, "status", None, None)
+
+        def body(page):
+            return io.BytesIO(json.dumps(page).encode())
+
+        busy = {"error": {"code": 503, "message": "busy"}}
+        lake = {
+            "type": "Feature",
+            "geometry": shapely.geometry.mapping(shapely.box(-88, 43, -87.99, 43.01)),
+            "properties": {"featuretype": 3},
+        }
+        cases = [
+            # (responses, expected sleeps, features read or error raised)
+            ([status(504), body(busy), body({"features": [lake]})], [2.0, 4.0], 1),
+            ([urllib.error.URLError(TimeoutError()), body({"features": []})], [2.0], 0),
+            ([TimeoutError(), body({"features": []})], [2.0], 0),
+            ([status(504)] * 3, [2.0, 4.0], urllib.error.HTTPError),
+            ([body(busy) for _ in range(3)], [2.0, 4.0], RuntimeError),
+            ([status(404)], [], urllib.error.HTTPError),
+            ([urllib.error.URLError("no host")], [], urllib.error.URLError),
+        ]
+        for responses, sleeps, outcome in cases:
+            _read_hydrography.cache_clear()
+            with (
+                self.subTest(responses=responses),
+                unittest.mock.patch("urllib.request.urlopen", side_effect=responses),
+                unittest.mock.patch("time.sleep") as sleep,
+            ):
+                if isinstance(outcome, int):
+                    frame = _read_hydrography(60, (-88.1, 42.95, -87.9, 43.1), "1=1")
+                    self.assertEqual(len(frame), outcome)
+                else:
+                    with self.assertRaises(outcome):
+                        _read_hydrography(60, (-88.1, 42.95, -87.9, 43.1), "1=1")
+                self.assertEqual([c.args[0] for c in sleep.call_args_list], sleeps)
+        _read_hydrography.cache_clear()
 
     def test_gridlines(self):
         """

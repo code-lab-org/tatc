@@ -10,13 +10,15 @@ stations reporting data, as of the day of the run (UTC).
   1 km (NCEI's GHCN-Daily inventory rounds them to 0.01 degrees, and HADS
   does not list the stations, which report by meteor burst or cellular modem
   rather than GOES), so the positions are not tested.
-* Membership: the stations of the network with a daily value of its defining
-  measurement (snow water equivalent for SNOTEL, soil moisture at 2 inches for
-  SCAN) in the `REPORTING_DAYS` days before the day of the run, compared with
-  the table's stations. As the table is built from the NRCS's listing of the
-  same day, recall measures the stations added to the network since the
-  table's snapshot, and precision the table's stations that no longer report,
-  so a test is held out from the snapshot by `MIN_HOLDOUT_GAP_DAYS`.
+* Membership: the stations of the network with a daily value of any of its
+  main measurements (snow water equivalent, snow depth, precipitation, or air
+  temperature for SNOTEL, some of whose stations have no snow pillow; soil
+  moisture at any of the standard depths for SCAN) in the `REPORTING_DAYS` days
+  before the day of the run, compared with the table's stations. As the table
+  is built from the NRCS's listing of the same day, recall measures the
+  stations added to the network since the table's snapshot, and precision the
+  table's stations that no longer report, so a test is held out from the
+  snapshot by `MIN_HOLDOUT_GAP_DAYS`.
 
 With `--fit`, it builds the table instead (`resources/systems/tables/<id>.csv`)
 from the NRCS's Air and Water Database (AWDB) REST API: each active station of
@@ -58,13 +60,14 @@ from validation_io.stations import (
 
 TABLES = REPOSITORY / "src" / "tatc" / "resources" / "systems" / "tables"
 AWDB = "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/"
-# each system's network code and the element (code and height or depth, in
-# inches) of its defining measurement
+# each system's network code and the elements (codes and heights or depths, in
+# inches) of its main measurements, any of which shows that a station reports
 NETWORKS = {
-    # snow water equivalent
-    "snotel": ("SNTL", "WTEQ"),
-    # soil moisture (percent volume) at a depth of 2 inches
-    "scan": ("SCAN", "SMS:-2"),
+    # snow water equivalent (which about 3% of the stations do not measure),
+    # snow depth, accumulated precipitation, and average air temperature
+    "snotel": ("SNTL", ("WTEQ", "SNWD", "PREC", "TAVG")),
+    # soil moisture (percent volume) at the standard depths
+    "scan": ("SCAN", ("SMS:-2", "SMS:-4", "SMS:-8", "SMS:-20", "SMS:-40")),
 }
 # the days before the day of the run within which a station is reporting
 REPORTING_DAYS = 7
@@ -72,7 +75,10 @@ REFERENCE = (
     "the ground elevations of the USGS 3DEP 1/3 arc-second DEM, and the stations "
     "reporting {} to the NRCS's Air and Water Database"
 )
-MEASUREMENTS = {"snotel": "snow water equivalent", "scan": "soil moisture"}
+MEASUREMENTS = {
+    "snotel": "snow water equivalent, snow depth, precipitation, or air temperature",
+    "scan": "soil moisture at any standard depth",
+}
 
 
 def today() -> date:
@@ -113,7 +119,9 @@ def build_table(system: str, directory: pathlib.Path) -> pd.DataFrame:
     return pd.DataFrame(
         {
             "id": stations.stationTriplet,
-            "name": stations.name.str.strip() + ", " + stations.stateCode,
+            "name": stations.name.str.strip().str.replace(r"\s+", " ", regex=True)
+            + ", "
+            + stations.stateCode,
             "latitude": stations.latitude,
             "longitude": stations.longitude,
             "ground": (stations.elevation * FEET).round(1),
@@ -123,30 +131,34 @@ def build_table(system: str, directory: pathlib.Path) -> pd.DataFrame:
 
 def get_reporting(system: str, directory: pathlib.Path) -> set[str]:
     """
-    Gets the stations of a network with a daily value of its defining
-    measurement in the `REPORTING_DAYS` days before the day of the run.
+    Gets the stations of a network with a daily value of any of its main
+    measurements in the `REPORTING_DAYS` days before the day of the run.
     """
-    network, element = NETWORKS[system]
-    data = json.loads(
-        cached_download(
-            AWDB + "data",
-            directory / f"{system}-data.json",
-            stationTriplets=f"*:*:{network}",
-            elements=element,
-            duration="DAILY",
-            beginDate=f"{today() - timedelta(days=REPORTING_DAYS)}",
-            endDate=f"{today()}",
+    network, elements = NETWORKS[system]
+    reporting = set()
+    # one element at a time: the API limits the station elements of a request
+    for element in elements:
+        data = json.loads(
+            cached_download(
+                AWDB + "data",
+                directory / f"{system}-data-{element.replace(':', '')}.json",
+                stationTriplets=f"*:*:{network}",
+                elements=element,
+                duration="DAILY",
+                beginDate=f"{today() - timedelta(days=REPORTING_DAYS)}",
+                endDate=f"{today()}",
+            )
         )
-    )
-    return {
-        station["stationTriplet"]
-        for station in data
-        if any(
-            value.get("value") is not None
-            for series in station["data"]
-            for value in series.get("values", [])
-        )
-    }
+        reporting |= {
+            station["stationTriplet"]
+            for station in data
+            if any(
+                value.get("value") is not None
+                for series in station["data"]
+                for value in series.get("values", [])
+            )
+        }
+    return reporting
 
 
 def test(system: str, table: pd.DataFrame, directory: pathlib.Path) -> list[dict]:

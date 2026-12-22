@@ -6,7 +6,7 @@
       "standard_version": 3,
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_nrcs.py",
-      "reference": "the ground elevations of the USGS 3DEP 1/3 arc-second DEM, and the stations reporting soil moisture to the NRCS's Air and Water Database",
+      "reference": "the ground elevations of the USGS 3DEP 1/3 arc-second DEM, and the stations reporting soil moisture at any standard depth to the NRCS's Air and Water Database",
       "period": "2026-12-22",
       "platforms": [
         "scan"
@@ -22,7 +22,7 @@
         },
         {
           "name": "membership_precision",
-          "value": 94.2857
+          "value": 97.619
         }
       ]
     }

@@ -18,7 +18,7 @@ shown in notebooks (`show_animation`) or saved (`save_animation`) as compact
 animated images.
 """
 
-from ._common import COLORS, GRAY, INK, LAND, MISSING
+from ._common import COLORS, GRAY, INK, LAND, MISSING, WATER
 from .animation import animate_map, animate_results, save_animation, show_animation
 from .fields import plot_density, plot_field
 from .maps import (
@@ -37,6 +37,7 @@ __all__ = [
     "INK",
     "LAND",
     "MISSING",
+    "WATER",
     "Statistic",
     "animate_map",
     "animate_results",
