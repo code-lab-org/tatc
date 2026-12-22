@@ -78,6 +78,20 @@ class PointedInstrument(Instrument):
     its pitch angle about the rolled cross-track axis. The body's attitude
     is shared by the instruments it carries, while these angles orient
     each instrument on the body, as its mounting does.
+
+    Example:
+        A camera that looks 30 degrees to the left of the direction of
+        motion::
+
+            from tatc.schemas import PointedInstrument
+
+            instrument = PointedInstrument(
+                name="Camera",
+                cross_track_field_of_view=10,
+                along_track_field_of_view=5,
+                roll_angle=30,
+                is_rectangular=True,
+            )
     """
 
     type: Literal["pointed"] = Field(

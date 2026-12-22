@@ -255,9 +255,8 @@ def compute_surface_track(
                 beyond 180 degrees or is split at it.
 
     Returns:
-        geopandas.GeoDataFrame: The data frame of the aggregated surface
-            track: one row with the observed area, or none if no observation
-            is valid.
+        geopandas.GeoDataFrame: One row with the observed area, in the column
+        `geometry`, or none if no observation is valid.
     """
     return dissolve_frame(
         collect_surface_track(

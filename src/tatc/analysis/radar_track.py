@@ -142,8 +142,7 @@ def compute_radar_track(
                 beyond 180 degrees or is split at it.
 
     Returns:
-        geopandas.GeoDataFrame: The data frame of the aggregated radar
-            track: one row with the observed area, or none if no
-            observation is valid.
+        geopandas.GeoDataFrame: One row with the observed area, in the column
+        `geometry`, or none if no observation is valid.
     """
     return dissolve_frame(collect_radar_track(stations, elevation, mask))

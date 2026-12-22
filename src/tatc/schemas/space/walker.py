@@ -20,7 +20,8 @@ from .satellite import Satellite
 
 class WalkerConfiguration(str, Enum):
     """
-    Enumeration of different Walker constellation configurations.
+    Whether the orbit planes of a Walker constellation are spread over 360
+    degrees of right ascension (`DELTA`) or 180 degrees (`STAR`).
     """
 
     DELTA = "delta"
@@ -42,7 +43,22 @@ class WalkerDistribution(str, Enum):
 
 class WalkerConstellation(BaseConstellation):
     """
-    A constellation that arranges member satellites following the Walker pattern.
+    Constellation whose satellites are spread evenly over orbit planes (a
+    Walker pattern).
+
+    Example:
+        Twelve satellites in three planes, whose members the analyses accept::
+
+            from tatc.schemas import CircularOrbit, WalkerConstellation
+
+            constellation = WalkerConstellation(
+                name="Constellation",
+                orbit=CircularOrbit(mean_altitude=700e3, inclination=60),
+                number_satellites=12,
+                number_planes=3,
+                relative_spacing=1,
+            )
+            satellites = constellation.generate_members()
     """
 
     type: Literal["walker"] = Field(

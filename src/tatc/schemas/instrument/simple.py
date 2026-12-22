@@ -33,7 +33,25 @@ from ..resources import InstrumentPerformance, InstrumentResources
 
 class Instrument(BaseModel):
     """
-    Remote sensing instrument.
+    Remote sensing instrument that can observe anywhere within a cone about
+    nadir (its field of regard), under conditions such as a sunlit target.
+
+    See `tatc.schemas.PointedInstrument` for the view of an instrument at a
+    fixed angle and its pixels, and `tatc.schemas.ConicalInstrument` for
+    conical scanners.
+
+    Example:
+        An imager with a swath of 185 km from an altitude of 705 km, which
+        observes sunlit targets::
+
+            from tatc.schemas import Instrument
+            from tatc.utils import swath_width_to_field_of_regard
+
+            instrument = Instrument(
+                name="Imager",
+                field_of_regard=swath_width_to_field_of_regard(705e3, 185e3),
+                req_target_sunlit=True,
+            )
     """
 
     # unknown fields are errors: a misspelled field must not silently fall back

@@ -45,7 +45,8 @@ _LAST_REPEAT = -2
 
 class GeneralPerturbationsOrbit(BaseModel):
     """
-    Orbit defined with general perturbations (GP) elements.
+    Orbit of a real satellite, by its published general perturbations (GP)
+    elements, such as two-line element sets (TLEs).
 
     The orbit is propagated with SGP4, using whichever element's epoch is
     closest to each time, or, if `element_switch_times` are given, the
@@ -58,6 +59,18 @@ class GeneralPerturbationsOrbit(BaseModel):
     instead propagated with that element maintained on its repeat ground
     track and repeated with its repeat cycle (see `get_repeat_element`). For
     an orbit with a single element, this applies to all times.
+
+    Example:
+        The orbit of the International Space Station in June 2022::
+
+            from tatc.schemas import GeneralPerturbationsOrbit
+
+            orbit = GeneralPerturbationsOrbit.from_tle(
+                [
+                    "1 25544U 98067A   22171.11255782  .00008307  00000+0  15444-3 0  9992",
+                    "2 25544  51.6448 322.0970 0003980 282.3738 231.6559 15.49798078345636",
+                ]
+            )
     """
 
     type: Literal["gp"] = Field(default="gp", description="Orbit type discriminator.")

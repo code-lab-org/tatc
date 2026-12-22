@@ -401,6 +401,27 @@ def size_spacecraft(
             thrusters than the arrays give, tanks whose mass grows
             without bound with their propellant, or, with a flux of debris,
             altitudes or an inclination outside its table.
+
+    Example:
+        A spacecraft of 150 kg held at 500 km for 5 years::
+
+            from tatc.schemas import CircularOrbit, Satellite
+            from tatc.sizing import SpacecraftSizing, size_spacecraft
+
+            sized = size_spacecraft(
+                Satellite(
+                    name="Imager",
+                    orbit=CircularOrbit(mean_altitude=500e3, inclination=97.4),
+                ),
+                SpacecraftSizing(
+                    dry_mass=150,  # kg
+                    power=200,  # W
+                    design_life=5,  # years
+                    drag_area=1,  # square meters
+                    specific_impulse=220,  # seconds
+                ),
+            )
+            print(sized.propellant_mass, sized.feasible)
     """
     sizing = SpacecraftSizing() if sizing is None else sizing
     given = (

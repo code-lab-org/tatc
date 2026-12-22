@@ -1,5 +1,5 @@
 """
-Methods to analyze dilusion of precision.
+Methods to analyze dilution of precision.
 
 @author: Michael P. Jones <mpj@mit.edu>
 @author: Paul T. Grogan <paul.grogan@asu.edu>
@@ -28,14 +28,15 @@ from .._core.time import (
 
 class DopMethod(str, Enum):
     """
-    Enumeration of Dilusion of Precision (DOP) calculation methods.
+    The dilution of precision (DOP) to compute, which may be geometric,
+    position (3D), horizontal, vertical, or time.
     """
 
-    GDOP = "gdop"  # Geometric Dilusion of Precision
-    PDOP = "pdop"  # Position (3D) Dilusion of Precision
-    HDOP = "hdop"  # Horizontal Dilusion of Precision
-    VDOP = "vdop"  # Vertical Dilusion of Precision
-    TDOP = "tdop"  # Time Dilusion of Precision
+    GDOP = "gdop"  # Geometric Dilution of Precision
+    PDOP = "pdop"  # Position (3D) Dilution of Precision
+    HDOP = "hdop"  # Horizontal Dilution of Precision
+    VDOP = "vdop"  # Vertical Dilution of Precision
+    TDOP = "tdop"  # Time Dilution of Precision
 
 
 def compute_dop(
@@ -48,7 +49,9 @@ def compute_dop(
     systems: list[str] | None = None,
 ) -> gpd.GeoDataFrame:
     """
-    Calculate the specified dilusion of precision value based on inputs.
+    Computes the dilution of precision (DOP) of a receiver at a point over
+    time: how the geometry of the navigation satellites in view scales the
+    errors of its position and time.
 
     By default, the receiver estimates a single clock bias common to all
     satellites. If `systems` labels each satellite with its navigation
@@ -61,12 +64,12 @@ def compute_dop(
     satellite of the reference system is visible.
 
     Args:
-        times: a vector of datetimes at which to measure dilusion of precision
+        times: a vector of datetimes at which to measure dilution of precision
         point: a ground point intended to view satellites: a TAT-C point or a
                 shapely point (longitude, latitude, and optional elevation in meters)
         satellites: the list of satellites to be viewed by the ground point
         min_elevation: the minimum elevation angle (deg) to consider a satellite visible
-        dop_method: dilusion of precision calculation method, or None
+        dop_method: dilution of precision calculation method, or None
                 (default) for every method at once
         min_count_visible: minimum number of visible satellites, inclusive,
                 required for a valid measurement (must be at least 4, since
@@ -83,7 +86,36 @@ def compute_dop(
         satellites: with a `dop_method`, its value at each time (`dop`, indexed
         by time in UTC); without one, a row for each time with its `time`, the
         value of every method (`gdop`, `pdop`, `hdop`, `vdop`, and `tdop`), and
-        the number of visible satellites (`visible`), computed together.
+        the number of visible satellites (`visible`), computed together. Both have the
+        `geometry` of the point.
+
+    Example:
+        The dilution of precision of 24 navigation satellites over an hour::
+
+            from datetime import datetime, timedelta, timezone
+
+            from shapely.geometry import Point
+            from tatc.analysis import compute_dop
+            from tatc.schemas import CircularOrbit, WalkerConstellation
+
+            start = datetime(2026, 7, 1, tzinfo=timezone.utc)
+            constellation = WalkerConstellation(
+                name="Navigation",
+                orbit=CircularOrbit(
+                    mean_altitude=20180e3, inclination=55, epoch=start
+                ),
+                number_satellites=24,
+                number_planes=6,
+                relative_spacing=2,
+            )
+            times = [start + timedelta(minutes=10 * i) for i in range(7)]
+            dop = compute_dop(
+                times,
+                Point(-112.07, 33.45),
+                constellation.generate_members(),
+                min_elevation=5,
+            )
+            print(dop[["time", "pdop", "visible"]])
     """
     check_satellites(satellites, allow_single=False)
     check_times(times)

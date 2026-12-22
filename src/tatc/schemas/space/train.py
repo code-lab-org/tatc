@@ -56,7 +56,23 @@ def get_trailing_offsets(orbit: AllOrbits, delay: timedelta) -> tuple[float, flo
 
 class TrainConstellation(BaseConstellation):
     """
-    A constellation that arranges member satellites in sequence.
+    Constellation whose satellites follow one another at an interval of time,
+    along the same ground track or in the same orbit plane.
+
+    Example:
+        Three satellites that follow the same ground track 10 minutes apart::
+
+            from datetime import timedelta
+
+            from tatc.schemas import CircularOrbit, TrainConstellation
+
+            train = TrainConstellation(
+                name="Train",
+                orbit=CircularOrbit(mean_altitude=700e3, inclination=98.2),
+                number_satellites=3,
+                interval=timedelta(minutes=10),
+            )
+            satellites = train.generate_members()
     """
 
     type: Literal["train"] = Field(

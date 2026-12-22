@@ -74,6 +74,13 @@ class RadarStation(Point):
     conditions, and reports a 2-D ground-range profile bounding where a
     target at a given height is observable, not a full 3-D reconstruction
     of the scanned volume.
+
+    Example:
+        The weather radar near Phoenix, Arizona::
+
+            from tatc.schemas import RadarStation
+
+            radar = RadarStation(name="KIWA", latitude=33.29, longitude=-111.67)
     """
 
     name: str = Field(..., description="Radar station name", examples=["KOUN"])

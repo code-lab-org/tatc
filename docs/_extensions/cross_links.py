@@ -152,7 +152,7 @@ def _add_notebooks(app, what, name, obj, options, lines):
         return
     links = ", ".join(f":doc:`/{document}`" for document in documents[:_MAX_NOTEBOOKS])
     more = len(documents) - _MAX_NOTEBOOKS
-    kind = "Validated in" if documents[0].startswith("validation") else "Examples"
+    kind = "Validated in" if documents[0].startswith("validation") else "Used in"
     if lines and lines[-1].strip():
         lines.append("")
     lines.extend([f"**{kind}:** {links}{f', and {more} more' if more > 0 else ''}", ""])

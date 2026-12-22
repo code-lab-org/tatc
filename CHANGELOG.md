@@ -12,6 +12,7 @@ Added:
  - `tatc.preprocess`, `tatc.sizing`, `tatc.tradespace`, and `tatc.visualization` are available after `import tatc`, each imported when first used, as the other packages are. They raised an `AttributeError` unless imported by name.
  - The documentation has pages of the configuration (`tatc.config`), the constants (`tatc.constants`), and this change log, and links the names in docstrings to their documentation.
  - The documentation has a user guide, which lists the functions that answer common questions and explains the conventions of inputs and results, a quickstart, and tables that summarize the pages of the API reference. The functions name the notebooks that use them, and the notebooks the functions that they use.
+ - The docstrings of the analysis functions name the columns of their results, with their meanings and units, and those of the most used functions and object schemas have an example, which the tests run.
 
 Changed:
  - Times that are sparse over many days (such as daily for a year) compute and cache the Earth's orientation only at the steps they use rather than for whole days: an orbit track at daily times for three years takes about 60 ms rather than 2.7 s when first computed, with a peak of about 30 MB of memory rather than 2.3 GB. Memory is also bounded for dense times over many days.

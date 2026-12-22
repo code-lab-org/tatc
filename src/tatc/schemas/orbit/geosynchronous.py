@@ -33,8 +33,8 @@ _NODE_ITERATIONS, _NODE_TOLERANCE = 5, 1e-9
 
 class GeosynchronousOrbit(CircularOrbitBase):
     """
-    Orbit defined by geosynchronous parameters: a fixed longitude rather
-    than a right ascension of ascending node.
+    Orbit with the period of the Earth's rotation, by its longitude (rather
+    than a right ascension of ascending node), such as a geostationary orbit.
 
     The orbit is propagated as maintained at its longitude (as by
     station-keeping), on a repeat ground track with a repeat cycle of one
