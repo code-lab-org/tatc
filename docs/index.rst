@@ -10,6 +10,7 @@ TAT-C Documentation
     examples/index.rst
     validation/index.rst
     api_reference/index.rst
+    changelog.md
 
 .. include:: ../README.md
    :parser: myst_parser.sphinx_

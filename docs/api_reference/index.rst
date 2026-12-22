@@ -17,3 +17,5 @@ The following provide documentation on the Python API to TAT-C.
   sizing/index
   visualization
   utils/index
+  config
+  constants

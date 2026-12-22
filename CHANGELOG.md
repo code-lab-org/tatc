@@ -9,6 +9,8 @@ Added:
  - `utils.compute_cell_areas`: the exact areas of the cells of a regular latitude-longitude grid on the mean sphere (with longitudes contiguous across the antimeridian).
  - Instruments have a `view_frame`: the velocity frame, nadir reference, attitude, and yaw angle from which their views are rotated, whose `arguments` give them to the functions of views in `tatc.utils`.
  - Criteria (`tradespace.Criteria`) have methods by which to judge designs in code of one's own: `of` (criteria from a mapping of objectives), `statistic_of`, `resolved_statistics`, `signs`, `tolerance_values`, `costs_of`, `violation_of`, and `combiners`, and `Across` has `weights_of`.
+ - `tatc.preprocess`, `tatc.sizing`, `tatc.tradespace`, and `tatc.visualization` are available after `import tatc`, each imported when first used, as the other packages are. They raised an `AttributeError` unless imported by name.
+ - The documentation has pages of the configuration (`tatc.config`), the constants (`tatc.constants`), and this change log, and links the names in docstrings to their documentation.
 
 Changed:
  - Times that are sparse over many days (such as daily for a year) compute and cache the Earth's orientation only at the steps they use rather than for whole days: an orbit track at daily times for three years takes about 60 ms rather than 2.7 s when first computed, with a peak of about 30 MB of memory rather than 2.3 GB. Memory is also bounded for dense times over many days.
