@@ -1,6 +1,8 @@
 Space System Models
 ===================
 
+.. api-summary::
+
 Instrument
 ----------
 

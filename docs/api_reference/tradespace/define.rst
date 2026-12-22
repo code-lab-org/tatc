@@ -5,6 +5,8 @@ Design Spaces
 .. automodule:: tatc.tradespace.space
    :no-members:
 
+.. api-summary::
+
 Design Spaces and Designs
 =========================
 

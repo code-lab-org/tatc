@@ -1,6 +1,8 @@
 Architectures
 =============
 
+.. api-summary::
+
 Evaluate Architecture
 ---------------------
 .. autofunction:: tatc.analysis.evaluate_architecture

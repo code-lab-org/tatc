@@ -11,6 +11,8 @@ through a `MissionPlan` and `Failures`; the rest are for analyses of their
 own. Their modules are in the subpackage `tatc.tradespace.missions` (their
 former paths, such as `tatc.tradespace.cost`, are deprecated).
 
+.. api-summary::
+
 Constellations
 ==============
 

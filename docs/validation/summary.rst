@@ -683,6 +683,8 @@ Trade Studies
        of 12 h over the number of satellites, depending on their planes, and agree with it that two satisfy the refresh
        of global NWP (:doc:`trade_studies/ValidateBenefitASPEN`)
 
+.. _modeling-guidance:
+
 Modeling Guidance
 =================
 
@@ -918,6 +920,8 @@ numerical error in TAT-C:
   coverage) for those. Judge alternatives by the efficient frontier with
   extended dominance, as cost-effectiveness analysis does; without it,
   alternatives that a mix of two others beats stay on the frontier.
+
+.. _not-modeled:
 
 Not Modeled
 ===========

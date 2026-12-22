@@ -21,6 +21,8 @@ example shows each plot. Each map layer draws on map axes (from
 
 Layers given a ``name`` (or colored by group) add entries to one legend.
 
+.. api-summary::
+
 Maps
 ----
 

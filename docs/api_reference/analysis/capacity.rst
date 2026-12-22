@@ -10,6 +10,8 @@ capacity rather than coverage.
 .. automodule:: tatc.analysis.communications.capacity
    :no-members:
 
+.. api-summary::
+
 Compute Satellite Capacity
 --------------------------
 .. autofunction:: tatc.analysis.compute_satellite_capacity
