@@ -38,7 +38,8 @@ if plt is not None:
         plot_track,
     )
     from tatc.visualization._common import _positions
-    from tatc.visualization.maps import _project_geometries, _split_track
+    from tatc.visualization._layers import _project_geometries, _project_polygons
+    from tatc.visualization.maps import _split_track
 
 START = datetime(2022, 7, 14, 12, tzinfo=timezone.utc)
 
@@ -856,6 +857,200 @@ class TestStylesAndCoordinates(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "besides"):
             plot_field(curvilinear.expand_dims(time=[0, 1]), ax=_map())
+
+
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestGeometriesOnMaps(unittest.TestCase):
+    """
+    Unit tests for the geometries of layers on maps: beyond 180 degrees of
+    longitude, with holes, and projected at once or one at a time.
+    """
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_geometries_beyond_180(self):
+        source = ccrs.PlateCarree()
+        drawn = [
+            shapely.box(170, -10, 190, 10),
+            shapely.box(-200, -10, -170, 10),
+            shapely.LineString([(170, 0), (190, 10)]),
+            shapely.Point(200, 5),
+            shapely.box(0, 0, 10, 10),
+        ]
+        projected = _project_geometries(drawn, source)
+        self.assertTrue(
+            projected[0].equals(
+                shapely.MultiPolygon(
+                    [shapely.box(170, -10, 180, 10), shapely.box(-180, -10, -170, 10)]
+                )
+            )
+        )
+        self.assertAlmostEqual(projected[1].area, 600)
+        self.assertEqual(projected[2].bounds, (-180, 0, 180, 10))
+        self.assertAlmostEqual(projected[2].length, drawn[2].length)
+        self.assertEqual(projected[3], shapely.Point(-160, 5))
+        self.assertEqual(projected[4], drawn[4])
+
+    def test_hole_wound_as_exterior(self):
+        ring = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
+        polygon = shapely.Polygon(
+            [(170 * x, 60 * y) for x, y in ring], [[(20 * x, 20 * y) for x, y in ring]]
+        )
+        # within the map, and cut at its edge
+        for center in ((0, 0), (90, 0)):
+            projection = get_projection("robinson", center)
+            shown = shapely.Point(
+                *projection.transform_point(0, 0, ccrs.PlateCarree())[:2]
+            )
+            projected = _project_geometries([polygon], projection)[0]
+            self.assertGreater(projected.area, 0)
+            self.assertFalse(projected.contains(shown))
+
+    def test_projected_at_once(self):
+        polygons = np.array(
+            [
+                shapely.box(west, south, west + 2, south + 2)
+                for west in range(-180, 179, 20)
+                for south in range(-80, 80, 20)
+            ]
+        )
+        for name, center in (
+            ("plate_carree", (150, 0)),
+            ("robinson", (-110, 0)),
+            ("equal_earth", None),
+            ("mollweide", (30, 0)),
+            ("orthographic", (-100, 40)),
+            ("north_polar", None),
+            ("south_polar", (45, 0)),
+        ):
+            with self.subTest(projection=name):
+                projection = get_projection(name, center)
+                done, projected = _project_polygons(polygons, projection)
+                self.assertGreater(done.sum(), len(polygons) / 4)
+                for polygon, once in zip(polygons[done][::7], projected[::7]):
+                    # its edges by points 0.01 degrees apart
+                    dense = shapely.get_coordinates(shapely.segmentize(polygon, 0.01))
+                    exact = shapely.Polygon(
+                        projection.transform_points(ccrs.PlateCarree(), *dense.T)[:, :2]
+                    )
+                    one = projection.project_geometry(polygon, ccrs.PlateCarree())
+                    error, error_of_one = (
+                        shape.symmetric_difference(exact).area / exact.area
+                        for shape in (once, one)
+                    )
+                    self.assertLess(error, 0.06)
+                    self.assertLessEqual(error, error_of_one + 1e-9)
+
+    def test_order_of_bounds(self):
+        for extent in ((0, 30, 20, 10), (0, np.nan, 20, 10)):
+            with self.assertRaisesRegex(ValueError, "west, south, east"):
+                _map(extent=extent)
+
+
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestValues(unittest.TestCase):
+    """
+    Unit tests for the values, groups, and names of layers.
+    """
+
+    def setUp(self):
+        self.results = gpd.GeoDataFrame(
+            {"x": [1.0, 100.0], "size": [4.0, 9.0]},
+            geometry=shapely.points([(0, 0), (1, 1)]),
+        )
+
+    def tearDown(self):
+        plt.close("all")
+
+    def test_durations_as_objects(self):
+        self.results["revisit"] = pd.Series([timedelta(hours=2), None], dtype=object)
+        ax = plot_map(self.results, "revisit", ax=_map())
+        self.assertEqual(ax.figure.axes[1].get_xlabel(), "Revisit (hr)")
+
+    def test_names_of_columns(self):
+        ax = plot_map(self.results.rename(columns={"x": 0}), 0, ax=_map())
+        self.assertEqual(ax.figure.axes[1].get_xlabel(), "0")
+
+    def test_sizes_by_column(self):
+        ax = plot_map(self.results, markersize="size", ax=_map())
+        np.testing.assert_allclose(ax.collections[0].get_sizes(), [4, 9])
+
+    def test_order_of_categories(self):
+        levels = pd.Categorical(["low", "high"], ["low", "mid", "high"], ordered=True)
+        ax = plot_map(self.results.assign(level=levels), by="level", ax=_map())
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        self.assertEqual(labels, ["low", "high"])
+
+    def test_no_map_for_invalid_colors(self):
+        results = self.results.assign(time=START, satellite="A", azimuth=0.0)
+        figures = plt.get_fignums()
+        for plot, arguments in (
+            (plot_map, {"column": "x", "color": "r"}),
+            (plot_map, {"by": "x", "colors": {5.0: "r"}}),
+            (plot_track, {"colors": {"B": "r"}}),
+            (plot_azimuths, {"column": "azimuth", "by": "x", "color": "r"}),
+            (plot_azimuths, {"column": "azimuth", "by": "x", "colors": {5.0: "r"}}),
+        ):
+            with self.assertRaisesRegex(ValueError, "color"):
+                plot(results, **arguments)
+        self.assertEqual(plt.get_fignums(), figures)
+
+    def test_stations_named_by_number(self):
+        ax = plot_stations(self.results.assign(name=[1.0, np.nan]), ax=_map())
+        self.assertEqual([text.get_text() for text in ax.texts], ["1.0", ""])
+
+
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestFieldsWithin(unittest.TestCase):
+    """
+    Unit tests for fields within geometries.
+    """
+
+    def tearDown(self):
+        plt.close("all")
+
+    def _count(self, longitudes, latitudes, within) -> int:
+        """The number of cells of a field shown within geometries."""
+        ax = plot_field(
+            np.ones((len(latitudes), len(longitudes))),
+            longitudes,
+            latitudes,
+            within=within,
+            colorbar=False,
+            ax=_map(),
+        )
+        return ax.collections[0].get_array().count()
+
+    def test_centers_on_boundaries(self):
+        # a grid with nodes at the poles and the antimeridian
+        longitudes, latitudes = np.arange(-180, 180, 45), np.linspace(-90, 90, 5)
+        self.assertEqual(
+            self._count(longitudes, latitudes, shapely.box(-180, -90, 180, 90)), 40
+        )
+        # at -180 degrees, within a part that ends at 180 degrees
+        self.assertEqual(
+            self._count(longitudes, latitudes, shapely.box(170, -10, 180, 10)), 1
+        )
+
+    def test_geometries_beyond_180(self):
+        for longitudes in (np.arange(-175, 180, 10), np.arange(5, 360, 10)):
+            for within in (
+                shapely.box(160, -10, 200, 10),
+                shapely.box(-200, -10, -160, 10),
+            ):
+                self.assertEqual(self._count(longitudes, [-5, 0, 5], within), 12)
+        self.assertEqual(self._count([0, 10], [0, 10], shapely.Polygon()), 0)
+
+    def test_fields_without_coordinates(self):
+        with self.assertRaisesRegex(ValueError, "each latitude"):
+            plot_field(np.ones((3, 4)), np.ones((4, 3)), np.ones((4, 3)), ax=_map())
+        try:
+            import xarray as xr  # pylint: disable=import-outside-toplevel
+        except ImportError:  # pragma: no cover
+            self.skipTest("requires xarray")
+        with self.assertRaisesRegex(ValueError, "no coordinate"):
+            plot_field(xr.DataArray(np.ones((3, 4)), dims=("lat", "lon")), ax=_map())
 
 
 if __name__ == "__main__":

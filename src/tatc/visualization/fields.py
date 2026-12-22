@@ -20,7 +20,8 @@ import shapely
 from shapely.geometry.base import BaseGeometry
 
 from ._common import _crs, _geographic, _positions
-from .maps import _add_colorbar, _norm, create_map
+from ._layers import _add_colorbar, _norm
+from .maps import create_map
 
 _LONGITUDES = ("lon", "longitude")
 """The names of the longitude coordinates of fields (degrees)."""
@@ -29,17 +30,37 @@ _LATITUDES = ("lat", "latitude")
 """The names of the latitude coordinates of fields (degrees)."""
 
 
-def _coordinate(field: Any, names: Sequence[str], given: str | None) -> str:
-    """Gets the name of a coordinate of a field (such as a longitude)."""
-    if given is not None:
-        return given
+def _coordinate(field: Any, names: Sequence[str]) -> str:
+    """Gets the name of a coordinate of a data array (such as a longitude)."""
     for name in names:
-        if name in field.dims or name in getattr(field, "coords", {}):
+        # (a dimension without coordinates has none, of which xarray counts)
+        if name in field.coords:
             return name
     raise ValueError(
         f"the field has no coordinate named any of {list(names)} (in degrees; "
         "give the longitudes and latitudes of other coordinates)"
     )
+
+
+def _is_within(
+    region: BaseGeometry, longitudes: np.ndarray, latitudes: np.ndarray
+) -> np.ndarray:
+    """
+    Finds the places (longitudes and latitudes, degrees) in a region or on its
+    boundary (such as at a pole, or the antimeridian where it is split),
+    whatever the turn of the longitudes of either.
+    """
+    longitudes = (longitudes + 180) % 360 - 180
+    within = np.zeros(longitudes.shape, dtype=bool)
+    if region.is_empty:
+        return within
+    shapely.prepare(region)
+    west, _, east, _ = region.bounds
+    for turn in range(
+        int(np.floor((west - 180) / 360)) + 1, int(np.floor((east + 180) / 360)) + 1
+    ):
+        within |= shapely.intersects_xy(region, longitudes + 360 * turn, latitudes)
+    return within
 
 
 def _field_grid(
@@ -53,8 +74,8 @@ def _field_grid(
     with given coordinates.
     """
     if hasattr(field, "dims") and longitudes is None and latitudes is None:
-        lon = _coordinate(field, _LONGITUDES, None)
-        lat = _coordinate(field, _LATITUDES, None)
+        lon = _coordinate(field, _LONGITUDES)
+        lat = _coordinate(field, _LATITUDES)
         if field[lon].ndim == 2:
             # a curvilinear grid: coordinates of the dimensions of the field
             if field.ndim != 2 or set(field[lon].dims) != set(field.dims):
@@ -84,9 +105,14 @@ def _field_grid(
     values = np.asarray(field, dtype=float)
     lon = np.asarray(longitudes, dtype=float)
     lat = np.asarray(latitudes, dtype=float)
-    if values.ndim != 2 or (lon.ndim == 1 and values.shape != (len(lat), len(lon))):
+    if lon.ndim == 1 and lat.ndim == 1:
+        shape = (len(lat), len(lon))
+    else:  # of a curvilinear grid
+        shape = lon.shape if lon.shape == lat.shape else None
+    if values.ndim != 2 or values.shape != shape:
         raise ValueError(
-            "a field needs a value of each latitude (rows) and longitude (columns)"
+            "a field needs a value of each latitude (rows) and longitude (columns), "
+            "or two-dimensional longitudes and latitudes of its shape"
         )
     return values, lon, lat
 
@@ -126,9 +152,10 @@ def plot_field(
             (degrees) of the rows of values, or `None` for those of a data
             array.
         within (shapely.Geometry | Sequence | geopandas.GeoDataFrame | None):
-            The geometries within which (by the centers of its cells) the
-            field is shown (in longitude and latitude, or a projected
-            coordinate system of a data frame), or `None` for all of it.
+            The geometries within which (by the centers of its cells, also
+            on their boundaries) the field is shown (in longitude and
+            latitude, or a projected coordinate system of a data frame), or
+            `None` for all of it.
         cmap (str | matplotlib.colors.Colormap): The colors of values.
         vmin (float | None): The value of the first color, or `None` for the
             least value.
@@ -162,12 +189,7 @@ def plot_field(
             else shapely.union_all(shapely.force_2d(np.asarray(within, dtype=object)))
         )
         grid_lon, grid_lat = (lon, lat) if lon.ndim == 2 else np.meshgrid(lon, lat)
-        # the longitudes of the geometries, of [-180, 180]
-        grid_lon = (grid_lon + 180) % 360 - 180
-        shapely.prepare(region)
-        values = np.where(
-            shapely.contains_xy(region, grid_lon, grid_lat), values, np.nan
-        )
+        values = np.where(_is_within(region, grid_lon, grid_lat), values, np.nan)
     values = np.ma.masked_invalid(values)
     if norm is None:
         norm = _norm(values.filled(np.nan), vmin, vmax, None)

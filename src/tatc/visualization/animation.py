@@ -29,30 +29,10 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from ._common import (
-    COLORS,
-    MISSING,
-    _add_legend,
-    distinct_values,
-    _first_color,
-    _group_colors,
-    _label,
-    group_name,
-    _pyplot,
-    _style,
-    _times,
-    _values,
-)
-from .maps import (
-    _add_colorbar,
-    _draw,
-    _handle,
-    _kind,
-    _norm,
-    _project_frame,
-    create_map,
-)
 from .._core.time import as_aware
+from ._common import COLORS, _pyplot, _times
+from ._layers import ResultLayer
+from .maps import create_map
 
 
 def _utc(time: datetime) -> pd.Timestamp:
@@ -98,7 +78,9 @@ def animate_map(
         title (str | Callable | None): The title of each frame: a format of
             its time in UTC (see `datetime.datetime.strftime`), a function of
             it, or `None` for none.
-        interval (float): The time (milliseconds) between frames.
+        interval (float): The time (milliseconds) between frames, as
+            matplotlib shows it (`show_animation` and `save_animation` take
+            the frames per second, `fps`).
         ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
             new ones (see `create_map`).
         **kwargs: The options of new map axes (see `create_map`).
@@ -194,6 +176,8 @@ def animate_results(
     colors: Sequence[str] | Mapping[Any, str] = COLORS,
     names: Mapping[Any, str] | Callable[[Any], str] | None = None,
     label: str | None = None,
+    missing: str | None = "No value",
+    name: str | None = None,
     legend: str | None = "lower left",
     colorbar: bool = True,
     draw: Callable[[Any, datetime], None] | None = None,
@@ -247,15 +231,21 @@ def animate_results(
             legend, or `None` for their values.
         label (str | None): The label of the colorbar, or `None` for the
             name of the column (with the unit of durations).
-        legend (str | None): The location of the legend of groups, or `None`
-            for none.
+        missing (str | None): The label in the legend of results without a
+            value (or group, shown in a neutral color), or `None` for none.
+        name (str | None): The label in the legend of results of one color
+            (neither by a column nor by group), or `None` for none.
+        legend (str | None): The location of the legend of groups (or of
+            results without values, or named), or `None` for none.
         colorbar (bool): `True` to add a colorbar of values.
         draw (Callable | None): A function that draws other layers of a time
             beneath the results (such as a field, see `plot_field`), given
             the map axes and the time, or `None`.
         title (str | Callable | None): The title of each frame: a format of
             its time in UTC, a function of it, or `None` for none.
-        interval (float): The time (milliseconds) between frames.
+        interval (float): The time (milliseconds) between frames, as
+            matplotlib shows it (`show_animation` and `save_animation` take
+            the frames per second, `fps`).
         ax (cartopy.mpl.geoaxes.GeoAxes | None): The map axes, or `None` for
             new ones.
         map_options (Mapping | None): The options of new map axes (see
@@ -266,20 +256,8 @@ def animate_results(
     Returns:
         matplotlib.animation.FuncAnimation: the animation
     """
-    if column is not None and by is not None:
-        raise ValueError("results are colored by a column or by a group, not both")
-    for required in (column, by):
-        if required is not None and required not in results.columns:
-            raise ValueError(f"the results have no column {required!r}")
     if trail < timedelta(0):
         raise ValueError(f"trail must not be negative, not {trail}")
-    kwargs = _style(kwargs)
-    fill = [key for key in ("color", "facecolor") if key in kwargs]
-    if fill and (column is not None or by is not None):
-        raise ValueError(
-            f"{fill[0]} gives every result one color, so it cannot color them "
-            "by a column or by group (see colors and cmap)"
-        )
     times = list(times)
     if not times:
         raise ValueError("an animation needs at least one time")
@@ -291,47 +269,35 @@ def animate_results(
             f"window must not be negative, not {window} (the times decrease, "
             "so give a window)"
         )
+    layer = ResultLayer(
+        results,
+        column,
+        by,
+        unit=unit,
+        cmap=cmap,
+        vmin=vmin,
+        vmax=vmax,
+        norm=norm,
+        colors=colors,
+        style=kwargs,
+    )
     starts, ends = _times(results, period)
-    values = None if column is None else _values(results[column], unit)
     ax = create_map(**dict(map_options or {})) if ax is None else ax
-    projected = _project_frame(results, ax.projection)
-    kind = _kind(projected.geometry)
-    groups = None if by is None else results[by]
-    if column is not None:
-        norm = _norm(values, vmin, vmax, norm)
-        group_colors = {}
-        if colorbar:
-            _add_colorbar(ax, cmap, norm, _label(label, column, results[column], unit))
-    elif by is not None:
-        group_colors = _group_colors(distinct_values(results[by]), colors)
-        handles = [
-            _handle(kind, color, group_name(names, group), kwargs)
-            for group, color in group_colors.items()
-        ]
-        if results[by].isna().any():
-            handles.append(_handle(kind, MISSING, "No value", kwargs))
-        if legend is not None and handles:
-            _add_legend(ax, handles, legend)
-    else:
-        group_colors = {None: kwargs.get("color", _first_color(colors))}
+    layer.project(ax.projection)
+    layer.add_key(
+        ax,
+        label=label,
+        colorbar=colorbar,
+        names=names,
+        missing=missing,
+        name=name,
+        legend=legend,
+    )
 
     def draw_frame(axes: Any, time: datetime) -> None:
         if draw is not None:
             draw(axes, time)
-        rows = _window(starts, ends, _utc(time), window, pd.Timedelta(trail))
-        if not rows.any():
-            return
-        _draw(
-            projected[rows],
-            axes,
-            values=None if values is None else values[rows],
-            groups=None if groups is None else groups[rows],
-            colors=group_colors,
-            cmap=cmap,
-            norm=norm,
-            missing=MISSING,
-            style=kwargs,
-        )
+        layer.draw(axes, _window(starts, ends, _utc(time), window, pd.Timedelta(trail)))
 
     return animate_map(draw_frame, times, title=title, interval=interval, ax=ax)
 
@@ -378,7 +344,8 @@ def _encode(frames: list, image_format: str, fps: float, quality: int) -> bytes:
     buffer = BytesIO()
     options = {"duration": 1000 / fps, "loop": 0}
     if image_format == "WEBP":
-        options.update(quality=quality, method=6)  # the smallest encoding
+        # (the slowest method, 6, takes over ten times as long to save 2%)
+        options.update(quality=quality, method=4)
     elif image_format == "PNG":
         options.update(optimize=True)
     frames[0].save(

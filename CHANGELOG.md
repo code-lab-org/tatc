@@ -49,6 +49,11 @@ Changed:
  - The least beta angle of `sizing.compute_beta_angle_range` is exactly 0 for an orbit whose plane the sun passes through, rather than that of the nearest day sampled. The areas of solar arrays sized over a life change by about 0.001%.
  - The errors of an orbit that is not near-circular (`compute_delta_v_budget`) and of arrays that collect no power (`size_power_system`) are `sizing.OrbitError`, which is a `ValueError` as before. `sizing.MAX_ECCENTRICITY` is exported.
  - The sizing functions `size_spacecraft`, `compute_delta_v_budget`, and `compute_disposal_delta_v` take a naive `start` as UTC with a `DeprecationWarning`, as `compute_beta_angle_range` does, until TAT-C 4.0 rejects it.
+ - Polygons that do not reach the edge of a map (`tatc.visualization`) are projected onto it together: about 20 times faster for thousands of cells or footprints on a Robinson map, and 2 to 3 times on polar and orthographic ones. Their long edges are curved more accurately, which closes the gaps between cells near the poles of a Mollweide map.
+ - Animations are encoded as WebP images (`show_animation` and `save_animation`) over ten times faster, about 2% larger.
+ - `animate_results` takes the labels of results without a value (`missing`) and of results of one color (`name`), as `plot_map` does, and by default its legend explains the results without a value.
+ - Groups of an ordered categorical column (such as `by="level"`) are in the order of its categories in the plots of results and trade studies.
+ - `create_map` raises a `ValueError` for bounds that are not finite, or with a south beyond the north.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -128,6 +133,13 @@ Fixed:
  - The solar arrays of a constellation are sized at the worst beta angle of its members. Arrays fixed in the local horizontal plane could be sized at a worse angle between those of its planes, which no member has.
  - `PowerSystem` rejects an `orientation_factor` that is not more than 0 and at most 1, `compute_eclipse_fraction` a negative altitude or a beta angle beyond 90 degrees, `DebrisFlux` edges that are not numbers, and `compute_delta_v_budget` a negative injection altitude, each of which gave wrong results.
  - `size_spacecraft` explains that it cannot size a spacecraft by the fraction of a payload whose mass or power is 0.
+ - Geometries drawn beyond 180 degrees of longitude (such as `box(170, -10, 190, 10)`, or points of longitudes from 0 to 360) are shown on both sides of the default map, whose edge cut them off.
+ - Polygons with a hole wound as their exterior is are shown with the hole on projected maps, which filled it.
+ - `plot_field` shows the cells of a field `within` geometries whose centers are on their boundaries. The cells of a grid with nodes at the poles and the antimeridian (such as of MERRA-2) were missing there within the whole globe or footprints split at the antimeridian, as were all of those beyond 180 degrees within geometries drawn beyond them. A data array without coordinates raises a `ValueError`, rather than being drawn at the indices of its cells.
+ - The weighted median of `plot_statistic_map` counts no targets of zero weight, and finds halves of the weight that are equal but for rounding (in a test of random symmetric weights, about 9% were wrong). Its bars are above the colors of their bins when values are beyond them, and its title keeps acronyms (`Mean GDOP`) and gives less than 1% of targets without a value as such, rather than 0%.
+ - `animate_results` with a `norm` without limits (such as `LogNorm()`) takes those of the values, as `plot_map` does, rather than raising an error or showing the wrong colors.
+ - Durations held as objects (such as with `None`) and columns whose names are not text can be plotted, and `plot_stations` takes names that are numbers with some missing.
+ - Invalid colors or styles no longer leave an empty figure.
 
 ## 3.11.0
 

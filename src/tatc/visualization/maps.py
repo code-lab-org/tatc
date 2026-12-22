@@ -31,19 +31,18 @@ from ._common import (
     INK,
     LAND,
     MISSING,
-    _crs,
     _add_legend,
-    distinct_values,
+    _crs,
     _first_color,
     _geographic,
     _group_colors,
-    _label,
-    group_name,
     _positions,
     _pyplot,
     _style,
-    _values,
+    distinct_values,
+    group_name,
 )
+from ._layers import ResultLayer, _handle, _project_geometries
 
 _PROJECTIONS = (
     "plate_carree",
@@ -55,11 +54,6 @@ _PROJECTIONS = (
     "south_polar",
 )
 """The names of the projections of `create_map`."""
-
-
-_NO_GROUP = object()
-"""The group of the points of tracks without a value of the column that
-groups them."""
 
 
 def get_projection(
@@ -200,6 +194,11 @@ def _bounds(extent: Any, pad: float) -> tuple[float, float, float, float]:
         west, east = _longitude_bounds(coordinates[:, 0], index)
         bounds = (west, coordinates[:, 1].min(), east, coordinates[:, 1].max())
     west, south, east, north = (float(value) for value in bounds)
+    if not np.isfinite([west, south, east, north]).all() or south > north:
+        raise ValueError(
+            "extent needs finite bounds in the order of west, south, east, and "
+            f"north, not {(west, south, east, north)}"
+        )
     # a west beyond the east crosses the antimeridian
     span = east - west if east >= west else (east - west) % 360
     span += 2 * pad
@@ -442,222 +441,6 @@ def _is_polar(projection: Any) -> bool:
     return isinstance(projection, (ccrs.NorthPolarStereo, ccrs.SouthPolarStereo))
 
 
-def _is_source(projection: Any) -> bool:
-    """`True` if a projection is that of longitudes and latitudes."""
-    return projection == _crs().PlateCarree()
-
-
-def _polygons(geometry: BaseGeometry) -> np.ndarray:
-    """
-    Gets the polygons of a geometry: of its parts, and of the parts of
-    collections of parts (as a repaired invalid polygon may be), without
-    other kinds of parts (such as lines).
-    """
-    parts = shapely.get_parts(geometry)
-    while np.isin(shapely.get_type_id(parts), (4, 5, 6, 7)).any():
-        parts = shapely.get_parts(parts)
-    return parts[shapely.get_type_id(parts) == 3]
-
-
-def _project_geometries(geometries: Sequence, projection: Any) -> np.ndarray:
-    """
-    Projects geometries (longitude and latitude, degrees) onto a map: points
-    at once, and other geometries one at a time, cut where they cross the
-    edge of the map (or the horizon of an orthographic one), without the
-    parts of polygons of no area (whose rings cartopy cannot orient). The
-    parts not on the map are empty.
-    """
-    source = _crs().PlateCarree()
-    geometries = shapely.force_2d(np.asarray(geometries, dtype=object))
-    if _is_source(projection):
-        return geometries
-    projected = np.empty(len(geometries), dtype=object)
-    missing = shapely.is_missing(geometries) | shapely.is_empty(geometries)
-    projected[missing] = shapely.Point()
-    is_point = ~missing & (shapely.get_type_id(geometries) == 0)
-    if is_point.any():
-        xy = projection.transform_points(
-            source,
-            shapely.get_x(geometries[is_point]),
-            shapely.get_y(geometries[is_point]),
-        )
-        points = shapely.points(xy[:, :2])
-        points[~np.isfinite(xy[:, :2]).all(axis=1)] = shapely.Point()
-        projected[is_point] = points
-    for k in np.nonzero(~missing & ~is_point)[0]:
-        geometry = geometries[k]
-        if shapely.get_type_id(geometry) in (3, 6):
-            # the parts of polygons of no area, or invalid ones
-            parts = _polygons(shapely.make_valid(geometry))
-            parts = parts[shapely.area(parts) > 0]
-            geometry = shapely.multipolygons(parts) if len(parts) else shapely.Point()
-            if geometry.is_empty:
-                projected[k] = geometry
-                continue
-        try:
-            projected[k] = projection.project_geometry(geometry, source)
-        except (ValueError, shapely.errors.GEOSException):
-            projected[k] = shapely.Point()
-    return projected
-
-
-def _project_frame(frame: gpd.GeoDataFrame | gpd.GeoSeries, projection: Any):
-    """Gets results with their geometries projected onto a map."""
-    if isinstance(frame, gpd.GeoSeries):
-        frame = gpd.GeoDataFrame(geometry=frame)
-    if not isinstance(frame, gpd.GeoDataFrame):
-        raise ValueError("results must be a geopandas GeoDataFrame or GeoSeries")
-    frame = _geographic(frame)
-    geometries = _project_geometries(frame.geometry.to_numpy(), projection)
-    # without other columns of geometries (such as of profiles, after
-    # set_geometry("position")), whose coordinate system would be the map's
-    others = [
-        column
-        for column in frame.columns
-        if isinstance(frame[column].dtype, gpd.array.GeometryDtype)
-    ]
-    projected = pd.DataFrame(frame.drop(columns=others))
-    return gpd.GeoDataFrame(
-        projected, geometry=gpd.GeoSeries(geometries, index=frame.index)
-    )
-
-
-def _kind(geometries: gpd.GeoSeries) -> str:
-    """Gets the kind of geometries: `"point"`, `"line"`, or `"polygon"`."""
-    geometries = geometries.to_numpy()
-    types = shapely.get_type_id(geometries[~shapely.is_empty(geometries)])
-    types = types[types >= 0]
-    if len(types) and np.isin(types, (0, 4)).all():
-        return "point"
-    if len(types) and np.isin(types, (1, 2, 5)).all():
-        return "line"
-    return "polygon"
-
-
-def _handle(kind: str, color: str, label: str, style: Mapping[str, Any]) -> Any:
-    """Gets a handle of a legend for a group of geometries of a kind."""
-    # pylint: disable-next=import-outside-toplevel
-    from matplotlib.lines import Line2D
-
-    # pylint: disable-next=import-outside-toplevel
-    from matplotlib.patches import Patch
-
-    # legible, even of faint geometries (such as overlapping footprints)
-    alpha = style.get("alpha")
-    alpha = None if alpha is None else max(alpha, 0.6)
-    if kind == "point":
-        return Line2D(
-            [],
-            [],
-            marker=style.get("marker", "o"),
-            linestyle="none",
-            color=color,
-            alpha=alpha,
-            label=label,
-        )
-    if kind == "line":
-        return Line2D(
-            [],
-            [],
-            color=color,
-            alpha=alpha,
-            linestyle=style.get("linestyle", "-"),
-            linewidth=style.get("linewidth"),
-            label=label,
-        )
-    return Patch(
-        facecolor=style.get("facecolor", color),
-        edgecolor=style.get("edgecolor", "none"),
-        alpha=alpha,
-        linestyle=style.get("linestyle", "-"),
-        linewidth=style.get("linewidth"),
-        hatch=style.get("hatch"),
-        label=label,
-    )
-
-
-def _norm(values: np.ndarray, vmin: float | None, vmax: float | None, norm: Any) -> Any:
-    """Gets the normalization of values to colors: given, or of their range."""
-    if norm is not None:
-        return norm
-    # pylint: disable-next=import-outside-toplevel
-    from matplotlib.colors import Normalize
-
-    finite = values[np.isfinite(values)]
-    low = vmin if vmin is not None else (finite.min() if len(finite) else 0.0)
-    high = vmax if vmax is not None else (finite.max() if len(finite) else 1.0)
-    return Normalize(vmin=low, vmax=high)
-
-
-def _add_colorbar(ax: Any, cmap: Any, norm: Any, label: str | None, **kwargs) -> Any:
-    """Adds a horizontal colorbar of a scale of colors beneath map axes."""
-    plt = _pyplot()
-    mappable = plt.cm.ScalarMappable(norm=norm, cmap=cmap)
-    options = {"orientation": "horizontal", "shrink": 0.6, "pad": 0.04, "aspect": 40}
-    options.update(kwargs)
-    colorbar = ax.figure.colorbar(mappable, ax=ax, **options)
-    if label is not None:
-        colorbar.set_label(label)
-    return colorbar
-
-
-def _draw(
-    projected: gpd.GeoDataFrame,
-    ax: Any,
-    *,
-    values: np.ndarray | None,
-    groups: pd.Series | None,
-    colors: Mapping[Any, str],
-    cmap: Any,
-    norm: Any,
-    missing: str,
-    style: Mapping[str, Any],
-) -> None:
-    """
-    Draws results projected onto a map: colored by values (with those
-    missing in a neutral color), by group, or in one color.
-    """
-    plt = _pyplot()
-    fill = [key for key in ("color", "facecolor") if key in style]
-    if fill and (values is not None or groups is not None):
-        raise ValueError(
-            f"{fill[0]} gives every result one color, so it cannot color them "
-            "by a column or by group (see colors and cmap)"
-        )
-    kind = _kind(projected.geometry)
-    options = dict(style)
-    if kind == "polygon":
-        options.setdefault("edgecolor", "none")
-    if kind == "point":
-        options.setdefault("markersize", 6)
-    geometries = projected.geometry.to_numpy()
-    shown = pd.Series(
-        ~shapely.is_missing(geometries) & ~shapely.is_empty(geometries),
-        index=projected.index,
-    )
-    if values is not None:
-        has_value = shown & np.isfinite(values)
-        if (shown & ~has_value).any():
-            projected[shown & ~has_value].plot(ax=ax, color=missing, **options)
-        if has_value.any():
-            colormap = plt.get_cmap(cmap)
-            projected[has_value].plot(
-                ax=ax, color=colormap(norm(values[has_value.to_numpy()])), **options
-            )
-    elif groups is not None:
-        for group, color in colors.items():
-            rows = shown & (groups == group)
-            if rows.any():
-                projected[rows].plot(ax=ax, color=color, **options)
-        rows = shown & groups.isna()
-        if rows.any():
-            projected[rows].plot(ax=ax, color=missing, **options)
-    elif shown.any():
-        if "facecolor" not in options:
-            options.setdefault("color", colors.get(None, COLORS[0]))
-        projected[shown].plot(ax=ax, **options)
-
-
 def plot_map(
     results: gpd.GeoDataFrame | gpd.GeoSeries,
     column: str | None = None,
@@ -728,79 +511,55 @@ def plot_map(
     Returns:
         cartopy.mpl.geoaxes.GeoAxes: the map axes
     """
-    if column is not None and by is not None:
-        raise ValueError("results are colored by a column or by a group, not both")
-    kwargs = _style(kwargs)
     if ax is not None and not hasattr(ax, "projection"):
         raise ValueError("ax must be map axes (with a cartopy projection)")
-    if isinstance(results, gpd.GeoSeries):
-        results = gpd.GeoDataFrame(geometry=results)
-    if not isinstance(results, gpd.GeoDataFrame):
-        raise ValueError("results must be a geopandas GeoDataFrame or GeoSeries")
-    for required in (column, by):
-        if required is not None and required not in results.columns:
-            raise ValueError(f"the results have no column {required!r}")
-    values = None if column is None else _values(results[column], unit)
+    layer = ResultLayer(
+        results,
+        column,
+        by,
+        unit=unit,
+        cmap=cmap,
+        vmin=vmin,
+        vmax=vmax,
+        norm=norm,
+        colors=colors,
+        style=kwargs,
+    )
     ax = create_map() if ax is None else ax
-    projected = _project_frame(results, ax.projection)
-    kind = _kind(projected.geometry)
-    geometries = projected.geometry.to_numpy()
-    shown = ~shapely.is_missing(geometries) & ~shapely.is_empty(geometries)
-    handles = []
-    if column is not None:
-        norm = _norm(values, vmin, vmax, norm)
-        _draw(
-            projected,
-            ax,
-            values=values,
-            groups=None,
-            colors={},
-            cmap=cmap,
-            norm=norm,
-            missing=MISSING,
-            style=kwargs,
-        )
-        if colorbar:
-            _add_colorbar(ax, cmap, norm, _label(label, column, results[column], unit))
-        if missing is not None and (shown & ~np.isfinite(values)).any():
-            handles.append(_handle(kind, MISSING, missing, kwargs))
-    elif by is not None:
-        group_colors = _group_colors(distinct_values(results[by]), colors)
-        _draw(
-            projected,
-            ax,
-            values=None,
-            groups=results[by],
-            colors=group_colors,
-            cmap=None,
-            norm=None,
-            missing=MISSING,
-            style=kwargs,
-        )
-        handles.extend(
-            _handle(kind, color, group_name(names, group), kwargs)
-            for group, color in group_colors.items()
-        )
-        if missing is not None and (shown & results[by].isna().to_numpy()).any():
-            handles.append(_handle(kind, MISSING, missing, kwargs))
-    else:
-        first = kwargs.get("color", _first_color(colors))
-        if name is not None:
-            handles.append(_handle(kind, first, name, kwargs))
-        _draw(
-            projected,
-            ax,
-            values=None,
-            groups=None,
-            colors={None: first},
-            cmap=None,
-            norm=None,
-            missing=MISSING,
-            style=kwargs,
-        )
-    if legend is not None and handles:
-        _add_legend(ax, handles, legend)
+    layer.project(ax.projection)
+    layer.draw(ax)
+    layer.add_key(
+        ax,
+        label=label,
+        colorbar=colorbar,
+        names=names,
+        missing=missing,
+        name=name,
+        legend=legend,
+    )
     return ax
+
+
+def _group_rows(
+    frame: pd.DataFrame,
+    by: str | None,
+    colors: Mapping[Any, str],
+    names: Mapping[Any, str] | Callable[[Any], str] | None,
+) -> list[tuple[np.ndarray, str, str | None]]:
+    """
+    Gets the rows, color, and label of each group of results by a column (with
+    those of no group last, in a neutral color), or of all of them, unlabeled.
+    """
+    if by is None:
+        return [(np.ones(len(frame), dtype=bool), colors[None], None)]
+    groups = [
+        ((frame[by] == group).to_numpy(), color, group_name(names, group))
+        for group, color in colors.items()
+    ]
+    without = frame[by].isna().to_numpy()
+    if without.any():
+        groups.append((without, MISSING, "No value"))
+    return groups
 
 
 def _split_track(
@@ -885,31 +644,21 @@ def plot_track(
     if by is not None and by not in track.columns:
         raise ValueError(f"the track has no column {by!r}")
     track = _geographic(track)
-    ax = create_map() if ax is None else ax
     options = {"linewidth": 1.0, **_style(kwargs)}
-    color = options.pop("color", None)
-    fixed = color is not None
-    groups = [None] if by is None else distinct_values(track[by])
-    group_colors = (
-        {group: color or INK for group in groups}
-        if by is None or color is not None
-        else _group_colors(groups, colors)
-    )
-    if by is not None and track[by].isna().any():
-        # the points of no platform, as one track in a neutral color
-        groups.append(_NO_GROUP)
-        group_colors[_NO_GROUP] = color or MISSING
+    one_color = options.pop("color", INK if by is None else None)
+    if by is None:
+        group_colors = {None: one_color}
+    elif one_color is not None:
+        group_colors = {group: one_color for group in distinct_values(track[by])}
+    else:
+        group_colors = _group_colors(distinct_values(track[by]), colors)
+    ax = create_map() if ax is None else ax
     handles = []
     geometries = track.geometry.to_numpy()
     track = track[~shapely.is_missing(geometries) & ~shapely.is_empty(geometries)]
-    for group in groups:
-        if group is None:
-            rows = track
-        elif group is _NO_GROUP:
-            rows = track[track[by].isna()]
-        else:
-            rows = track[track[by] == group]
-        rows = rows.sort_values("time")
+    for selected, color, group_label in _group_rows(track, by, group_colors, names):
+        color = color if one_color is None else one_color
+        rows = track[selected].sort_values("time")
         if rows.empty:
             continue
         times = pd.to_datetime(rows["time"], utc=True)
@@ -928,25 +677,17 @@ def plot_track(
         geometries = _project_geometries(
             [shapely.LineString(line) for line in lines], ax.projection
         )
-        color = group_colors[group]
         for geometry in geometries:
             for part in shapely.get_parts(geometry):
                 if part.is_empty or shapely.get_type_id(part) != 1:
                     continue
                 xy = shapely.get_coordinates(part)
                 ax.plot(xy[:, 0], xy[:, 1], color=color, **options)
-        if group is _NO_GROUP:
-            handles.append(_handle("line", color, "No value", options))
-        elif group is not None:
-            handles.append(_handle("line", color, group_name(names, group), options))
-    one_color = by is None or fixed
-    if one_color:
-        handles = (
-            []
-            if name is None
-            else [_handle("line", next(iter(group_colors.values())), name, options)]
-        )
-    if legend is not None and handles and (one_color or len(handles) > 1):
+        if one_color is None:
+            handles.append(_handle("line", color, group_label, options))
+    if one_color is not None and name is not None:
+        handles = [_handle("line", one_color, name, options)]
+    if legend is not None and len(handles) > (0 if one_color is not None else 1):
         _add_legend(ax, handles, legend)
     return ax
 
@@ -987,7 +728,7 @@ def plot_stations(
     if isinstance(stations, gpd.GeoDataFrame):
         longitudes, latitudes = _positions(stations)
         names = (
-            stations["name"].fillna("").astype(str).tolist()
+            ["" if pd.isna(value) else str(value) for value in stations["name"]]
             if "name" in stations.columns
             else [""] * len(stations)
         )
@@ -1012,10 +753,10 @@ def plot_stations(
         zorder=5,
     )
     if labels:
-        for (x, y), name in zip(xy[shown, :2], np.asarray(names, dtype=object)[shown]):
+        for k in np.flatnonzero(shown):
             ax.annotate(
-                name,
-                (x, y),
+                names[k],
+                xy[k, :2],
                 xytext=(0, 5),
                 textcoords="offset points",
                 ha="center",
@@ -1078,7 +819,6 @@ def plot_azimuths(
     for required in (column, by):
         if required is not None and required not in observations.columns:
             raise ValueError(f"the observations have no column {required!r}")
-    ax = create_map() if ax is None else ax
     longitudes, latitudes = _positions(observations)
     azimuths = np.radians(observations[column].to_numpy(dtype=float))
     # the components of a unit vector toward each azimuth on the ground, in
@@ -1100,27 +840,17 @@ def plot_azimuths(
             "color gives every observation one color, so it cannot color them "
             "by group (see colors)"
         )
-    groups = [None] if by is None else distinct_values(observations[by])
     group_colors = (
         {None: color or _first_color(colors)}
         if by is None
-        else _group_colors(groups, colors)
+        else _group_colors(distinct_values(observations[by]), colors)
     )
-    if by is not None and observations[by].isna().any():
-        # the observations of no group, in a neutral color
-        groups.append(_NO_GROUP)
-        group_colors[_NO_GROUP] = MISSING
+    ax = create_map() if ax is None else ax
     handles = []
-    for group in groups:
-        rows = np.ones(len(observations), dtype=bool)
-        if group is _NO_GROUP:
-            rows = observations[by].isna().to_numpy()
-        elif group is not None:
-            rows = (observations[by] == group).to_numpy()
+    for rows, color, group_label in _group_rows(observations, by, group_colors, names):
         rows = rows & np.isfinite(longitudes) & np.isfinite(east)
         if not rows.any():
             continue
-        color = group_colors[group]
         ax.quiver(
             longitudes[rows],
             latitudes[rows],
@@ -1130,12 +860,9 @@ def plot_azimuths(
             transform=_crs().PlateCarree(),
             **options,
         )
-        if group is _NO_GROUP:
-            handles.append(_handle("line", color, "No value", {}))
-        elif group is not None:
-            handles.append(_handle("line", color, group_name(names, group), {}))
-        elif name is not None:
-            handles.append(_handle("line", color, name, {}))
+        group_label = name if by is None else group_label
+        if group_label is not None:
+            handles.append(_handle("line", color, group_label, {}))
     if legend is not None and handles:
         _add_legend(ax, handles, legend)
     return ax
