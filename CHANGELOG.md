@@ -69,6 +69,8 @@ Changed:
  - `create_map` raises a `ValueError` for bounds that are not finite, or with a south beyond the north.
  - `plot_map` no longer renders the figure once for each group or color of its results: maps are drawn once, when they are shown or saved.
  - `plot_stations` takes one station, or a GeoSeries of points, and the `colors` of plots may be one color. Results without positions (`plot_density` and `plot_local_times`), and `plot_cdf` of sets of durations and of other numbers, raise a `ValueError` rather than being drawn empty or without a unit.
+ - `export.to_ioda` writes the `metadata` of integer columns (such as identifiers) and booleans as int32, or int64 if they need it, rather than float32, which rounded integers over 16,777,216. An error no longer leaves a partial file in place of an earlier one. It raises a `ValueError` for `errors` or `qc` of columns that are not `variables` and for `units` of missing columns, which it ignored, for two variables of the same name, for names with a group (`ObsValue/airTemperature`), which it wrote in a group within the group, and for quality flags that are not int32 integers, which it changed.
+ - `export.to_cf_netcdf` takes the name of one column as its `variables`, and raises a `ValueError` for `attributes` of missing columns, which it ignored. Both exports are about twice as fast for observations of points, and name the column that is not of numbers.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -182,6 +184,9 @@ Fixed:
  - `plot_field` does not show the masked values of a masked array (as of a netCDF variable), whose fill values (such as 1e20) were drawn and set the colors of the others. It takes curvilinear grids with missing coordinates (such as beyond the disk viewed from a geostationary orbit), and invalid geometries `within` which it is shown.
  - Values that a `norm` does not show (such as 0 with `LogNorm()`) are drawn as results without a value, rather than invisible, and `LogNorm()` without any positive values does not raise an error.
  - An orthographic map of all longitudes between latitudes (such as `extent=(-180, 60, 180, 90)`, centered on the pole) shows all that is seen of them, rather than half of the cap.
+ - `export.to_cf_netcdf` and `export.to_ioda` convert observations of another coordinate reference system to longitudes and latitudes. Their projected coordinates were written as degrees.
+ - Durations exported by `to_cf_netcdf` and `to_ioda` are in seconds, and missing if unknown. They were in the units in which pandas stored them (such as microseconds), and unknown durations were large negative numbers.
+ - Observations with an empty geometry are exported with a missing place, rather than raising an error, and those without an `observation` have a missing `sequenceNumber` in IODA files, rather than that of one more profile.
 
 ## 3.11.0
 
