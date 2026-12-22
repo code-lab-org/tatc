@@ -9,6 +9,7 @@ import unittest
 from skyfield.api import wgs84
 
 from tatc.schemas import MolniyaOrbit, TundraOrbit
+from tatc.schemas.orbit.base_molniya_tundra import MolniyaTundraOrbitBase
 
 
 class TestMolniyaTundraOrbitBase(unittest.TestCase):
@@ -36,6 +37,15 @@ class TestMolniyaTundraOrbitBase(unittest.TestCase):
                     self.assertAlmostEqual(
                         wgs84.subpoint_of(track).latitude.degrees, latitude, delta=0.3
                     )
+
+    def test_base_has_no_period(self):
+        """
+        Test that the shared base, whose subclasses define the period, validates
+        without the eccentricity that the period implies.
+        """
+        orbit = MolniyaTundraOrbitBase(perigee_altitude=1e6)
+        with self.assertRaises(NotImplementedError):
+            orbit.get_orbit_period()
 
 
 if __name__ == "__main__":
