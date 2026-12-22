@@ -26,15 +26,7 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
-from .criteria import (
-    Criteria,
-    Objectives,
-    _as_criteria,
-    _costs,
-    _signs,
-    _tolerances,
-    _violation,
-)
+from .criteria import Criteria, Objectives
 from .dominance import dominated, efficient
 from .summary import _summarize
 from .tables import check_summary, groups
@@ -43,12 +35,12 @@ from .tables import check_summary, groups
 def _get_costs(frame: pd.DataFrame, criteria: Criteria) -> np.ndarray:
     """
     Gets the objectives of criteria of a data frame (of their columns) as
-    costs (to minimize, see `Criteria._costs`).
+    costs (to minimize, see `Criteria.costs_of`).
     """
     missing = [column for column in criteria.objectives if column not in frame]
     if missing:
         raise ValueError(f"no columns of the objectives {missing}")
-    return _costs(criteria, frame)
+    return criteria.costs_of(frame)
 
 
 def _get_violation(frame: pd.DataFrame, criteria: Criteria) -> np.ndarray:
@@ -63,7 +55,7 @@ def _get_violation(frame: pd.DataFrame, criteria: Criteria) -> np.ndarray:
             f"no columns of the statistics {missing} of requirements: summarize "
             + "the results with the criteria (see summarize)"
         )
-    violation = _violation(criteria, frame, len(frame))
+    violation = criteria.violation_of(frame, len(frame))
     return np.where(np.isnan(violation), np.inf, violation)
 
 
@@ -115,14 +107,14 @@ def pareto_front(
     """
     if ties not in ("all", "first"):
         raise ValueError(f"ties must be 'all' or 'first', not {ties!r}")
-    criteria = _as_criteria(criteria)
+    criteria = Criteria.of(criteria)
     check_summary(summary, criteria.by)
     front = np.zeros(len(summary), dtype=bool)
     for _, positions in groups(summary, criteria.by):
         group = summary.iloc[positions]
         meets = _get_violation(group, criteria) == 0
         costs = _get_costs(group, criteria)
-        found = efficient(costs, meets, _tolerances(criteria))
+        found = efficient(costs, meets, criteria.tolerance_values)
         if ties == "first" and found.any():
             # the first of each set of efficient rows with the same objectives
             rows = np.flatnonzero(found)
@@ -155,9 +147,9 @@ def pareto_ranks(summary: pd.DataFrame, criteria: Criteria | Objectives) -> pd.S
         ValueError: if the summary has several rows of a design (in a group
             of the criteria's `by`), as the results of a study do.
     """
-    criteria = _as_criteria(criteria)
+    criteria = Criteria.of(criteria)
     check_summary(summary, criteria.by)
-    tolerances = _tolerances(criteria)
+    tolerances = criteria.tolerance_values
     ranks = np.full(len(summary), -1, dtype=int)
     for _, positions in groups(summary, criteria.by):
         group = summary.iloc[positions]
@@ -276,7 +268,7 @@ def hypervolume(
             results of a study do (see `hypervolume_progress` for those of a
             search).
     """
-    criteria = _as_criteria(criteria)
+    criteria = Criteria.of(criteria)
     if criteria.by:
         raise ValueError(
             "a hypervolume is of the rows of one group: give criteria without `by`"
@@ -287,7 +279,7 @@ def hypervolume(
         reference = [reference[column] for column in objectives]
     if len(reference) != len(objectives):
         raise ValueError("the reference point needs a value for each objective")
-    bound = _signs(criteria) * np.asarray(reference, dtype=float)
+    bound = criteria.signs * np.asarray(reference, dtype=float)
     if len(summary) == 0:
         return 0.0
     summary = summary[_get_violation(summary, criteria) == 0]
@@ -324,7 +316,7 @@ def hypervolume_progress(
     """
     if step < 1:
         raise ValueError("step must be at least 1")
-    criteria = _as_criteria(criteria)
+    criteria = Criteria.of(criteria)
     summary = _summarize(results, criteria, design_values=False)
     summary = summary.set_index("design")
     order = results["design"].drop_duplicates().tolist()

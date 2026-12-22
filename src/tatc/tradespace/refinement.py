@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from .._core.warnings import warn as _warn
-from .criteria import Criteria, Objectives, _as_criteria, _tolerances
+from .criteria import Criteria, Objectives
 from .space import Design, _designs
 from .study import Study
 from .summary import pareto_probability
@@ -98,7 +98,7 @@ def _precise(
     precise = np.zeros(len(probability), dtype=bool)
     if precision is None or not criteria.tolerances:
         return precise
-    tolerances = _tolerances(criteria)
+    tolerances = criteria.tolerance_values
     precise[:] = True
     for i, name in enumerate(criteria.objectives):
         if f"{name} se" not in probability:
@@ -218,7 +218,7 @@ def refine(
         Refinement: the results, the final probabilities, the rounds, the
             efficient designs, and the candidates
     """
-    criteria = _as_criteria(criteria)
+    criteria = Criteria.of(criteria)
     low, high = bounds
     if not 0 <= low < high <= 1:
         raise ValueError("bounds must satisfy 0 <= low < high <= 1")

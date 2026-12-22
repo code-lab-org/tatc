@@ -21,19 +21,7 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
-from .criteria import (
-    Across,
-    Criteria,
-    Objectives,
-    _as_criteria,
-    _combiners,
-    _costs,
-    _resolved,
-    _statistic,
-    _tolerances,
-    _violation,
-    _weights_of,
-)
+from .criteria import Across, Criteria, Objectives
 from .dominance import efficient
 from .statistics import (
     Mean,
@@ -240,12 +228,12 @@ class _Statistics:
             parts, failures = [results], [infeasible]
             self.weights = np.ones(1)
         else:
-            column, self.combiners = across.column, _combiners(criteria)
+            column, self.combiners = across.column, criteria.combiners
             parts = [results[(results[column] == group).to_numpy()] for group in levels]
             failures = [
                 infeasible[(infeasible[column] == group).to_numpy()] for group in levels
             ]
-            self.weights = _weights_of(across, levels)
+            self.weights = across.weights_of(levels)
         designs = results["design"].drop_duplicates()
         if len(parts) > 1:
             # the designs with feasible results in every group
@@ -289,7 +277,7 @@ class _Statistics:
         """Gets the total violation of the requirements of the criteria."""
         if self.criteria is None:
             return np.zeros(len(self.designs))
-        return _violation(self.criteria, values, len(self.designs))
+        return self.criteria.violation_of(values, len(self.designs))
 
     def evaluate(
         self, columns: np.ndarray | None = None
@@ -429,7 +417,7 @@ def _criteria_of(
             "a mapping of criteria gives the directions of objectives ('min' or "
             + "'max'): give statistics by name as `statistics`"
         )
-    judged = _as_criteria(criteria)
+    judged = Criteria.of(criteria)
     if by:
         if isinstance(criteria, Criteria):
             raise ValueError(
@@ -440,12 +428,12 @@ def _criteria_of(
         clashes = sorted(
             name
             for name in extra
-            if name in judged.names and _statistic(judged, name) != extra[name]
+            if name in judged.names and judged.statistic_of(name) != extra[name]
         )
         if clashes:
             raise ValueError(f"statistics that the criteria name otherwise: {clashes}")
         judged = replace(judged, statistics={**judged.statistics, **extra})
-    return judged, _resolved(judged), judged.by
+    return judged, judged.resolved_statistics, judged.by
 
 
 def _with_feasibility(statistics: Mapping[str, Statistic]) -> dict[str, Statistic]:
@@ -585,7 +573,9 @@ def _judge(
     violations, requirements, front = JUDGMENT
     frame[violations] = violation
     frame[requirements] = meets
-    frame[front] = efficient(_costs(criteria, values), meets, _tolerances(criteria))
+    frame[front] = efficient(
+        criteria.costs_of(values), meets, criteria.tolerance_values
+    )
 
 
 def _assemble(
@@ -868,8 +858,8 @@ def pareto_probability(
             column's name, or the results have several records of an
             evaluation (in a group).
     """
-    criteria = _as_criteria(criteria)
-    statistics = _with_feasibility(_resolved(criteria))
+    criteria = Criteria.of(criteria)
+    statistics = _with_feasibility(criteria.resolved_statistics)
     spreads = _spreads(statistics)
     # the standard errors of the objectives that are not means, by the bootstrap
     booted = [
@@ -882,7 +872,7 @@ def pareto_probability(
     _check_metrics(statistics, results)
     _check_names(statistics, results, columns)
     order = _ordered(statistics, added)
-    tolerances = _tolerances(criteria)
+    tolerances = criteria.tolerance_values
     rng = np.random.default_rng(seed)
     frames = []
     for frame, table in _summary_groups(results, statistics, criteria.by, criteria):
@@ -904,7 +894,7 @@ def pareto_probability(
             sample_violation[undrawn] = violation[undrawn]
             judged = table.judged(drawn) | undrawn
             meets = (sample_violation == 0) & judged
-            counts += efficient(_costs(criteria, sample), meets, tolerances)
+            counts += efficient(criteria.costs_of(sample), meets, tolerances)
             met += meets
             for name in booted:
                 value = sample[name]
