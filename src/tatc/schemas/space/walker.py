@@ -30,14 +30,14 @@ class WalkerConfiguration(str, Enum):
 class WalkerDistribution(str, Enum):
     """
     Enumeration of the ways to distribute satellites among the planes of a
-    Walker constellation if they do not divide evenly. `SPREAD` has satellites
-    in every plane, with one more in the first planes (5 satellites in 4 planes
-    are 2 + 1 + 1 + 1). `FILL` fills each plane before the next, so that the
-    last planes may have fewer or none (2 + 2 + 1 + 0).
+    Walker constellation if they do not divide evenly. `FILL` fills
+    each plane before the next, so that the last planes may have fewer or none
+    (5 satellites in 4 planes are 2 + 2 + 1 + 0). `SPREAD` has satellites in
+    every plane, with one more in the first planes (2 + 1 + 1 + 1).
     """
 
-    SPREAD = "spread"
     FILL = "fill"
+    SPREAD = "spread"
 
 
 class WalkerConstellation(BaseConstellation):
@@ -62,12 +62,12 @@ class WalkerConstellation(BaseConstellation):
         ge=1,
     )
     distribution: WalkerDistribution = Field(
-        default=WalkerDistribution.SPREAD,
+        default=WalkerDistribution.FILL,
         description="Distribution of satellites among the planes if they do not "
-        + "divide evenly: `spread` (default) has satellites in every plane, with "
-        + "one more in the first planes (5 satellites in 4 planes are "
-        + "2 + 1 + 1 + 1), and `fill` fills each plane before the next, so that "
-        + "the last planes may have fewer or none (2 + 2 + 1 + 0). Satellites "
+        + "divide evenly: `fill` (default) fills each plane before the next, so "
+        + "that the last planes may have fewer or none (5 satellites in 4 planes "
+        + "are 2 + 2 + 1 + 0), and `spread` has satellites in every plane, with "
+        + "one more in the first planes (2 + 1 + 1 + 1). Satellites "
         + "have the same spacing in every plane, with gaps in place of those "
         + "missing.",
     )

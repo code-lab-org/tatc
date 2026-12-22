@@ -373,11 +373,11 @@ class TestWalkerConstellation(unittest.TestCase):
 
     def test_distribution_round_trip(self):
         """
-        Test that satellites are spread by default, and that the distribution
+        Test that satellites fill planes by default, and that the distribution
         is kept in serialized constellations.
         """
-        self.assertEqual(self.d420_con.distribution, WalkerDistribution.SPREAD)
-        con = WalkerConstellation(**{**self.d420_data, "distribution": "fill"})
+        self.assertEqual(self.d420_con.distribution, WalkerDistribution.FILL)
+        con = WalkerConstellation(**{**self.d420_data, "distribution": "spread"})
         self.assertEqual(
             WalkerConstellation.model_validate_json(con.model_dump_json()), con
         )
