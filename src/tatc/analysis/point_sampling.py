@@ -994,11 +994,48 @@ def collect_observations(
         omit_solar (bool): `True`, to omit solar angles to improve performance.
 
     Returns:
-        geopandas.GeoDataFrame: The data frame with recorded observations:
-            for a single point, satellite, and instrument (an integer
-            `instrument_index`), in time order; otherwise, those of each
-            point, satellite, and instrument, concatenated and sorted by
-            start time.
+        geopandas.GeoDataFrame: A row for each observation, with columns:
+
+        - `target_hash`: identifies the target, by the hash of its geometry
+          (the point), by which to group or join
+        - `geometry`: the point, with its elevation as its z coordinate
+        - `satellite` and `instrument`: their names
+        - `start` and `end`: when the observation starts and ends (UTC)
+        - `epoch`: the time that represents it (see above)
+        - `platform_alt` and `platform_az`: the elevation angle and azimuth
+          (degrees) of the satellite seen from the point at the epoch
+        - `sat_sunlit`, `solar_alt`, `solar_az`, `solar_time`, and
+          `glint_angle` (with `omit_solar=False`): whether the satellite is
+          sunlit, the elevation angle and azimuth (degrees) of the Sun, the
+          local solar time (hours), and the glint angle (degrees), at the
+          epoch
+
+        In time order for a single point, satellite, and instrument (an
+        integer `instrument_index`); otherwise, those of every point,
+        satellite, and instrument together, sorted by start time.
+
+    Example:
+        The observations of two cities by a satellite over a week::
+
+            from datetime import datetime, time, timedelta, timezone
+
+            from shapely.geometry import Point
+            from tatc.analysis import collect_observations
+            from tatc.schemas import Instrument, Satellite, SunSynchronousOrbit
+
+            start = datetime(2026, 7, 1, tzinfo=timezone.utc)
+            end = start + timedelta(days=7)
+            satellite = Satellite(
+                name="Imager",
+                orbit=SunSynchronousOrbit(
+                    mean_altitude=705e3,
+                    equator_crossing_time=time(10, 30),
+                    epoch=start,
+                ),
+                instruments=[Instrument(name="Camera", field_of_regard=60)],
+            )
+            points = [Point(-112.07, 33.45), Point(-71.06, 42.36)]
+            observations = collect_observations(points, satellite, start, end)
     """
     points = list_targets(points)
     single = is_single(points, satellites, instrument_index=instrument_index)

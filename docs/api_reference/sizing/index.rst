@@ -13,6 +13,8 @@ of the thermosphere and the decay of orbits are utility functions (see
 :func:`tatc.utils.compute_atmospheric_density` and
 :func:`tatc.utils.compute_orbit_lifetime`).
 
+.. api-summary::
+
 Spacecraft
 ----------
 

@@ -1,0 +1,12 @@
+{% extends "!layout.html" %}
+
+{#- a build on Read the Docs directs readers to the same page of the main site -#}
+{%- block document %}
+{%- if on_read_the_docs and pageurl %}
+<div class="admonition note">
+  <p class="admonition-title">The documentation has moved</p>
+  <p>The main site is now on GitHub Pages: read <a href="{{ pageurl|e }}">the latest version of this page</a> there.</p>
+</div>
+{%- endif %}
+{{ super() }}
+{%- endblock %}

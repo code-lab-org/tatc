@@ -3,26 +3,43 @@ Analysis Functions
 ==================
 
 Analysis functions simulate mission operation to compute key performance metrics.
+To start from a question rather than a name, see :doc:`/guide/find_a_function`.
 
 .. toctree::
-  :maxdepth: 1
+  :hidden:
 
-  architecture
   coverage
-  constellation_patterns
-  sufficiency
-  field_sampling
   track
-  coincidence
   feature_coverage
-  latency
-  response
-  tasking
-  data_flow
-  capacity
-  broadband
-  dop
+  coincidence
+  sufficiency
+  constellation_patterns
+  limb_coverage
   ro_coverage
   reflectometry_coverage
-  limb_coverage
   space_coverage
+  dop
+  latency
+  data_flow
+  response
+  tasking
+  capacity
+  broadband
+  field_sampling
+  architecture
+
+.. rubric:: Observations and Coverage
+
+.. api-summary:: coverage track feature_coverage coincidence sufficiency constellation_patterns
+
+.. rubric:: Views through the Atmosphere and Space
+
+.. api-summary:: limb_coverage ro_coverage reflectometry_coverage space_coverage dop
+
+.. rubric:: Data Delivery and Response
+
+.. api-summary:: latency data_flow response tasking capacity broadband
+
+.. rubric:: Simulated Observations and Architectures
+
+.. api-summary:: field_sampling architecture

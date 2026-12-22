@@ -1,0 +1,17 @@
+/* wrap the text of table cells, which the theme keeps on one line (so that
+   tables scroll sideways) */
+.rst-content .wy-table-responsive table.docutils td,
+.rst-content .wy-table-responsive table.docutils th {
+  white-space: normal;
+}
+
+/* keep each name in a table whole */
+.rst-content table.docutils td code {
+  white-space: nowrap;
+}
+
+/* show names that link to their documentation as links */
+.rst-content a code.xref,
+.rst-content a code.xref span {
+  color: #2980b9;
+}

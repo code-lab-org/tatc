@@ -90,7 +90,7 @@ def _get_empty_orbit_track() -> gpd.GeoDataFrame:
 
 class OrbitCoordinate(str, Enum):
     """
-    Enumeration of different orbit track coordinate systems.
+    The coordinate systems of an orbit track (see `collect_orbit_track`).
     """
 
     WGS84 = "wgs84"
@@ -100,7 +100,8 @@ class OrbitCoordinate(str, Enum):
 
 class OrbitOutput(str, Enum):
     """
-    Enumeration of different orbit output options.
+    Whether an orbit track gives only positions or also velocities (see
+    `collect_orbit_track`).
     """
 
     POSITION = "position"
@@ -161,10 +162,37 @@ def collect_orbit_track(
         solar_beta (bool): `True` to include solar beta angles.
 
     Returns:
-        geopandas.GeoDataFrame: The data frame of collected orbit track
-            results: for a single satellite and instrument (an integer
-            `instrument_index`), in the order of `times`; otherwise, those of
-            each satellite and instrument, concatenated and sorted by time.
+        geopandas.GeoDataFrame: A row for each time (of each satellite and
+        instrument), with columns:
+
+        - `time`: the time of the position (UTC)
+        - `satellite` and `instrument`: their names
+        - `swath_width`: the width of the instrument's field of regard on the
+          ground (meters)
+        - `valid_obs`: whether the instrument can observe then, by its
+          requirements
+        - `geometry`: the satellite's position (a point), in `coordinates`
+        - `velocity` (with `orbit_output` of `velocity`): its velocity (a
+          point of its components, meters per second)
+        - `sat_sunlit` (with `sat_sunlit`): whether the satellite is sunlit
+        - `solar_alt` and `solar_az` (with `solar_altaz`): the elevation angle
+          and azimuth (degrees) of the Sun seen from the satellite
+        - `solar_beta` (with `solar_beta`): the angle (degrees) of the Sun
+          from the orbit plane
+
+        In the order of `times` for a single satellite and instrument (an
+        integer `instrument_index`); otherwise, those of every satellite and
+        instrument together, sorted by time.
+
+    Example:
+        The positions of a satellite each minute for ten minutes, and whether
+        it is sunlit (see the example of `collect_observations` for the other
+        inputs)::
+
+            from tatc.analysis import collect_orbit_track
+
+            times = [start + timedelta(minutes=i) for i in range(10)]
+            track = collect_orbit_track(satellite, times, sat_sunlit=True)
     """
     single = is_single(satellites, instrument_index=instrument_index)
     satellites = check_satellites(satellites)

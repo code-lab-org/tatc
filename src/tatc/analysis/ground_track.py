@@ -182,10 +182,31 @@ def collect_ground_track(
                 angles were named `sat_alt` and `sat_az`).
 
     Returns:
-        geopandas.GeoDataFrame: The data frame of collected ground track results:
-            for a single satellite and instrument (an integer
-            `instrument_index`), sorted by time; otherwise, those of each
-            satellite and instrument, concatenated and sorted by time.
+        geopandas.GeoDataFrame: A row for each time (of each satellite and
+        instrument), with columns:
+
+        - `time`: the time of the footprint (UTC)
+        - `satellite` and `instrument`: their names
+        - `valid_obs`: whether the instrument can observe then, by its
+          requirements (such as a sunlit target)
+        - `geometry`: the footprint (a polygon, or polygons if it is split,
+          such as at the antimeridian)
+        - `platform_alt` and `platform_az` (with `platform_altaz`), and
+          `solar_alt`, `solar_az`, and `glint_angle` (with `solar_altaz`):
+          angles at the footprint's center (degrees)
+
+        In time order for a single satellite and instrument (an integer
+        `instrument_index`); otherwise, those of every satellite and
+        instrument together, sorted by time.
+
+    Example:
+        The footprints of a satellite each minute for ten minutes (see the
+        example of `collect_observations` for the other inputs)::
+
+            from tatc.analysis import collect_ground_track
+
+            times = [start + timedelta(minutes=i) for i in range(10)]
+            footprints = collect_ground_track(satellite, times)
     """
     return _collect_tracks(
         satellites,
@@ -375,6 +396,16 @@ def compute_ground_track(
             orbital periods since the first time), `start` and `end` (the
             first and last times of its valid footprints), and `geometry`,
             sorted by `start`.
+
+    Example:
+        The area a satellite observes in ten minutes, from footprints each 30
+        seconds (see the example of `collect_observations` for the other
+        inputs)::
+
+            from tatc.analysis import compute_ground_track
+
+            times = [start + timedelta(seconds=30 * i) for i in range(21)]
+            swath = compute_ground_track(satellite, times)
     """
     request = _FootprintRequest.create(
         times, instrument_index, elevation, mask, time_step=time_step
@@ -461,15 +492,25 @@ def collect_ground_pixels(
                 angles were named `sat_alt` and `sat_az`).
 
     Returns:
-        geopandas.GeoDataFrame: The data frame of collected ground pixels results:
-            for a single satellite and instrument (an integer
-            `instrument_index`), sorted by time; otherwise, those of each
-            satellite and instrument, concatenated and sorted by time. Each
-            pixel has the time of its sample (`time`) and that of its view
-            (`view_time`, the requested time), which differ for the pixel
-            groups of instruments that sample them at their own times (see
-            `PointedInstrument.pixel_group_interval`): the pixels of a view
-            (such as a scan) share its `view_time`.
+        geopandas.GeoDataFrame: A row for each pixel (of each time, satellite,
+        and instrument), with columns:
+
+        - `time`: the time of the pixel's sample (UTC)
+        - `view_time`: the time of its view (the requested time), which the
+          pixels of a view (such as a scan) share. The two differ for the
+          pixel groups of instruments that sample them at their own times (see
+          `PointedInstrument.pixel_group_interval`)
+        - `satellite` and `instrument`: their names
+        - `valid_obs`: whether the instrument can observe then, by its
+          requirements
+        - `geometry`: the center of the pixel (a point)
+        - `footprint` (with `footprints`): its field of view on the ground (a
+          polygon)
+        - `platform_alt` and `platform_az` (with `platform_altaz`), and
+          `solar_alt`, `solar_az`, and `glint_angle` (with `solar_altaz`):
+          angles at the pixel (degrees)
+
+        Sorted by time.
     """
     return _collect_tracks(
         satellites,

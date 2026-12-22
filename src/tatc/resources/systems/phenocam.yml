@@ -50,5 +50,6 @@ limitations:
   - Each view is clipped at an assumed range; a camera's regions of interest (as PhenoCam delineates them in its images) are not represented.
   - The heights of NEON's mid-tower and understory cameras, and of cameras on short masts over grassland and crops, are much less than the assumed height.
   - Positions are as PhenoCam lists them, which for some cameras are of their sites rather than of their towers (NEON's BLAN cameras are listed at the site, 3.9 km from the tower that carries them).
-  - Active cameras without a compass orientation or an elevation (about a sixth of them), or looking up, are not included.
+  - Active cameras without a compass orientation or an elevation (about a sixth of them), or looking up, are not included; nor are those that PhenoCam describes as listed away from their actual positions (haha and honouliuli, in Hawaii), or whose listed elevations differ from the USGS 3DEP DEM by more than 500 m (castlevalley, usdadfrc, and warrenwilson).
+  - Ground elevations are as PhenoCam lists them; about 20 cameras in the United States differ from 3DEP by 60 to 360 m, and elevations elsewhere are not tested.
   - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the cameras' half-hourly images.

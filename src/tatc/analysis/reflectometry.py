@@ -241,13 +241,23 @@ def collect_reflections(
         time_step (datetime.timedelta): The time step of the reflections.
 
     Returns:
-        geopandas.GeoDataFrame: The reflections, by time: the `receiver` (the
-            satellite), `instrument` (the receiver's name), `transmitter`,
-            and `antenna` of each, its specular point (`geometry`), its
-            `incidence_angle` (degrees), its `receiver_range` and
-            `transmitter_range` (meters), the direction of its specular point
-            in the receiver's body (`off_nadir_angle` and `azimuth`,
-            degrees), and its `gain` (dBi) and `range_corrected_gain`.
+        geopandas.GeoDataFrame: A row for each reflection, sorted by time,
+        with columns:
+
+        - `time`: the time of the reflection (UTC)
+        - `receiver` and `instrument`: the names of the receiving satellite
+          and of its receiver
+        - `transmitter`: the name of the transmitting satellite
+        - `antenna`: the antenna that receives it
+        - `geometry`: the specular point
+        - `incidence_angle`: the angle of incidence there (degrees)
+        - `receiver_range` and `transmitter_range`: the distances from it to
+          the two satellites (meters)
+        - `off_nadir_angle` and `azimuth`: its direction in the receiver's
+          body (degrees)
+        - `gain`: the antenna's gain toward the specular point (dBi)
+        - `range_corrected_gain`: the linear gain over the squares of the two
+          ranges, times 10^27
     """
     # pylint: disable=too-many-positional-arguments
     receivers = check_satellites(receivers, "receivers")

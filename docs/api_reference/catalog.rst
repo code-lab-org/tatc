@@ -6,6 +6,8 @@ Catalog
 The instrument entries and their results are listed in
 :doc:`/validation/catalog`, and the systems in :doc:`/validation/systems`.
 
+.. api-summary::
+
 Entries
 -------
 

@@ -28,8 +28,7 @@ Then, TAT-C is available for use in any Python script by importing :python:`impo
 
 Source Installation
 -------------------
-Alternatively, TAT-C can be installed from a local editable source, (e.g., for modifying TAT-C functionality). 
-This method is required to access run the web-based application.
+Alternatively, TAT-C can be installed from a local editable source, (e.g., for modifying TAT-C functionality).
 
 Clone the project repository using :console:`git clone https://github.com/code-lab-org/tatc.git`.
 

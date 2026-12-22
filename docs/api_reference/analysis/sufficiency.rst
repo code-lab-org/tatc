@@ -4,6 +4,8 @@ Statistical Sufficiency
 .. automodule:: tatc.analysis.sufficiency
    :no-members:
 
+.. api-summary::
+
 Estimate Sampling Errors
 ------------------------
 .. autofunction:: tatc.analysis.estimate_sampling_error

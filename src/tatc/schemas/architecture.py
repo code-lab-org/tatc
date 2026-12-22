@@ -299,6 +299,30 @@ class Architecture(BaseModel):
     the period within its window: a platform observes, and a satellite
     contacts ground stations and relays, only while active (and a contact
     with a ground station or a relay only while it is active, too).
+
+    Example:
+        A satellite and the station it downlinks to::
+
+            from tatc.schemas import (
+                Architecture,
+                CircularOrbit,
+                GroundStation,
+                Instrument,
+                Satellite,
+            )
+
+            architecture = Architecture(
+                satellites=[
+                    Satellite(
+                        name="Imager",
+                        orbit=CircularOrbit(mean_altitude=500e3, inclination=97.4),
+                        instruments=[Instrument(name="Camera", field_of_regard=45)],
+                    )
+                ],
+                ground_stations=[
+                    GroundStation(name="Svalbard", latitude=78.23, longitude=15.39)
+                ],
+            )
     """
 
     name: str = Field("architecture", description="Name of this architecture.")

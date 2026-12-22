@@ -29,7 +29,13 @@ from skyfield.toposlib import GeographicPosition
 from .. import config
 from .._core.deprecation import deprecate
 from ..constants import de421
-from ..schemas import AllInstruments, Instrument, PixelShape, PointedInstrument
+from ..schemas import (
+    AllInstruments,
+    Instrument,
+    PixelShape,
+    PointedInstrument,
+    SurfacePlatform,
+)
 from ..utils._polygons import split_drawn_polygon
 from ..utils.glint import compute_glint_angle
 from .._core.time import (
@@ -72,17 +78,6 @@ class _Platform(Protocol):
 
     def get_track(self, times: Any) -> Geocentric:
         """Gets the platform's track at times."""
-        ...
-
-
-class _InstrumentedPlatform(_Platform, Protocol):
-    """
-    An observing platform that carries instruments (a `Satellite`,
-    `Aircraft`, or `SurfacePlatform`).
-    """
-
-    def get_instrument(self, index: int = 0) -> Instrument:
-        """Gets an instrument, bound to the platform's attitude."""
         ...
 
 
@@ -715,6 +710,34 @@ def _assemble_track(
     return _clip_track(frame, request.mask)
 
 
+def _clip_to_region(
+    footprint: Polygon | MultiPolygon, region: Polygon | MultiPolygon, elevation: float
+) -> Polygon | MultiPolygon:
+    """
+    Clips a footprint to a region (such as the region visible over a terrain
+    mask), keeping only its polygonal parts.
+
+    Args:
+        footprint (shapely.geometry.Polygon | shapely.geometry.MultiPolygon): The footprint.
+        region (shapely.geometry.Polygon | shapely.geometry.MultiPolygon): The region.
+        elevation (float): The elevation (meters) of the footprint.
+
+    Returns:
+        shapely.geometry.Polygon | shapely.geometry.MultiPolygon: The clipped footprint.
+    """
+    clipped = shapely.intersection(shapely.force_2d(footprint), region)
+    parts = [
+        part
+        for part in shapely.get_parts(shapely.get_parts(clipped))
+        if isinstance(part, Polygon) and not part.is_empty
+    ]
+    if len(parts) == 0:
+        return Polygon()
+    return shapely.force_3d(
+        parts[0] if len(parts) == 1 else MultiPolygon(parts), elevation
+    )
+
+
 def _assemble_pixels(
     platform: _Platform,
     instrument: Instrument,
@@ -724,6 +747,7 @@ def _assemble_pixels(
     request: _FootprintRequest,
     ground_elevation: float = 0,
     region: Polygon | MultiPolygon | None = None,
+    max_range: float | None = None,
 ) -> gpd.GeoDataFrame | None:
     """
     Assembles the pixels of a platform's instrument (a satellite, an
@@ -754,7 +778,11 @@ def _assemble_pixels(
             blocks rays toward an elevation above the instrument.
         region (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | None):
             A region (such as that visible over a terrain mask) outside which
-            pixels are omitted.
+            pixels are omitted, and to which the footprints of the others are
+            clipped.
+        max_range (float | None): The greatest horizontal distance (meters) of
+            pixels' footprints toward an elevation below the instrument, or
+            `None` for no limit.
 
     Returns:
         geopandas.GeoDataFrame | None: the pixels, or `None` if there are none
@@ -789,24 +817,35 @@ def _assemble_pixels(
     )
     footprints = None
     if request.pixel_footprints is not None:
+        # those of a fixed platform do not change with time
+        fixed = isinstance(platform, SurfacePlatform)
+        by_step = instrument.compute_pixel_footprints(  # type: ignore
+            index_orbit_track(track, np.array([0])) if fixed else track,
+            request.pixel_footprints,
+            elevation=elevation,
+            ground_elevation=ground_elevation,
+            group_tracks=None if fixed else group_tracks,
+            max_range=max_range,
+        )
         # in the order of the points: by time, then by pixel
         footprints = np.empty(len(points), dtype=object)
         footprints[:] = [
             footprint
-            for step in instrument.compute_pixel_footprints(  # type: ignore
-                track,
-                request.pixel_footprints,
-                elevation=elevation,
-                ground_elevation=ground_elevation,
-                group_tracks=group_tracks,
-            )
+            for step in (by_step * len(arrays) if fixed else by_step)
             for footprint in step
         ]
     if region is not None:
         inside = shapely.intersects(region, shapely.force_2d(points))
         points, index, group = points[inside], index[inside], group[inside]
         if footprints is not None:
-            footprints = footprints[inside]
+            kept = footprints[inside]
+            # (the footprints of a fixed platform repeat at each time)
+            clipped = {
+                id(f): _clip_to_region(f, region, elevation)
+                for f in {id(f): f for f in kept}.values()
+            }
+            footprints = np.empty(len(kept), dtype=object)
+            footprints[:] = [clipped[id(f)] for f in kept]
     if len(points) == 0:
         return None
     height = shapely.get_z(points)
@@ -867,6 +906,7 @@ def _assemble(
     represent: list[datetime | None] | None = None,
     ground_elevation: float = 0,
     region: Polygon | MultiPolygon | None = None,
+    max_range: float | None = None,
 ) -> gpd.GeoDataFrame | None:
     """
     Assembles the pixels (see `_assemble_pixels`) of a platform's instrument
@@ -894,6 +934,9 @@ def _assemble(
         region (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | None):
             A region outside which pixels are omitted (footprints are
             clipped to it beforehand).
+        max_range (float | None): The greatest horizontal distance (meters) of
+            pixels' footprints toward an elevation below the instrument, or
+            `None` for no limit.
 
     Returns:
         geopandas.GeoDataFrame | None: the track, or the pixels (`None` if
@@ -909,6 +952,7 @@ def _assemble(
             request,
             ground_elevation=ground_elevation,
             region=region,
+            max_range=max_range,
         )
     return _assemble_track(
         platform,

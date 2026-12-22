@@ -9,7 +9,16 @@ from pydantic import BaseModel, Field, NonNegativeInt
 
 class Point(BaseModel):
     """
-    Surface point in the WGS 84 coordinate system.
+    Point to observe on (or above) the surface, by its latitude, longitude,
+    and elevation in the WGS 84 coordinate system. The analyses also accept
+    `shapely` points (longitude, latitude).
+
+    Example:
+        Phoenix, Arizona::
+
+            from tatc.schemas import Point
+
+            point = Point(latitude=33.45, longitude=-112.07, elevation=331)
     """
 
     id: NonNegativeInt = Field(

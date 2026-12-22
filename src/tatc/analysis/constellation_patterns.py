@@ -91,7 +91,7 @@ def compute_access_profiles(
     Args:
         orbit (AllOrbits): The orbit, with a repeat cycle (such as a
             `RepeatGroundTrackOrbit`).
-        points (Sequence[Any]): The points: TAT-C `Point`s or shapely points
+        points (Sequence[Any]): The points: TAT-C points or shapely points
             (longitude, latitude, and optional elevation in meters).
         steps (int): The number of time steps in the repeat cycle.
         min_elevation_angle (numpy.typing.ArrayLike): The minimum elevation

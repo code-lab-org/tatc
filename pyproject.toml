@@ -37,9 +37,9 @@ dependencies = [
 dynamic = ["version"]
 
 [project.urls]
-Homepage = "https://tatc.readthedocs.io"
+Homepage = "https://code-lab-org.github.io/tatc/"
 Repository = "https://github.com/code-lab-org/tatc"
-Documentation = "https://tatc.readthedocs.io"
+Documentation = "https://code-lab-org.github.io/tatc/"
 Issues = "https://github.com/code-lab-org/tatc/issues"
 
 [tool.setuptools.packages.find]

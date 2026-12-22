@@ -8,6 +8,8 @@ outcome (exported for type hints, such as `Refinement`) of its `results`, the
 takes, and its `criteria`, in that order (an `Attribution` gives the
 `shares` of the variance of each design, and their `summary`).
 
+.. api-summary::
+
 Adaptive Replication
 ====================
 

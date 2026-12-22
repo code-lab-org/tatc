@@ -192,6 +192,8 @@ def _get_activity_function(activity: SolarActivity, start: datetime | None):
     """
     if varies_over_time(activity) and start is None:
         raise ValueError("the decay under a solar cycle or a history requires a start")
+    if varies_over_time(activity):
+        check_aware("the start", start)
     if isinstance(activity, SolarCycle):
         offset = get_years_between(activity.minimum, start)
         cycle_step = activity.period / _STEPS_PER_CYCLE
@@ -200,7 +202,6 @@ def _get_activity_function(activity: SolarActivity, start: datetime | None):
             lambda years: cycle_step,
         )
     if isinstance(activity, SolarActivityHistory):
-        check_aware("the start", start)
         offset = get_years_between(activity.times[0], start)
         knots = activity.years - offset  # years from the start
         then_step = (
@@ -266,7 +267,8 @@ def compute_orbit_decay(
 
     Raises:
         ValueError: If the perigee is below 100 km, the ballistic coefficient
-            is not positive, or a solar cycle or a history has no start.
+            is not positive, or a solar cycle or a history has no start (or
+            one without a time zone).
     """
     if ballistic_coefficient <= 0:
         raise ValueError("the ballistic coefficient must be positive")
@@ -412,7 +414,7 @@ def compute_drag_delta_v(
     Raises:
         ValueError: If the altitude is below 100 km, the ballistic
             coefficient is not positive, the duration is negative, or a solar
-            cycle or a history has no start.
+            cycle or a history has no start (or one without a time zone).
     """
     _check_drag_arguments(altitude, ballistic_coefficient, duration)
     if duration == 0 or altitude > MAX_DENSITY_ALTITUDE:
@@ -484,6 +486,7 @@ def _get_peak_activity(
         return get_solar_activity(activity)
     if start is None:
         raise ValueError("the drag under a solar cycle or a history requires a start")
+    check_aware("the start", start)
     return activity.get_peak_activity(start, duration)
 
 
@@ -521,7 +524,7 @@ def compute_drag_acceleration(
     Raises:
         ValueError: If the altitude is below 100 km, the ballistic
             coefficient is not positive, the duration is negative, or a solar
-            cycle or a history has no start.
+            cycle or a history has no start (or one without a time zone).
     """
     _check_drag_arguments(altitude, ballistic_coefficient, duration)
     if altitude > MAX_DENSITY_ALTITUDE:

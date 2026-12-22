@@ -8,15 +8,17 @@ import unittest
 from datetime import datetime, timezone
 
 import numpy as np
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from pyproj import Geod
 from skyfield.api import wgs84
 from skyfield.framelib import itrs
 
 from tatc.schemas import (
+    AllPlatforms,
     ConicalInstrument,
     Instrument,
     PointedInstrument,
+    RadarStation,
     SurfacePlatform,
     TerrainMask,
 )
@@ -27,6 +29,29 @@ class TestSurfacePlatform(unittest.TestCase):
     """
     Unit tests for the SurfacePlatform schema.
     """
+
+    def test_all_platforms(self):
+        """
+        Test that data of surface platforms and radar stations, which share
+        fields, are read as of the type written, including without defaults.
+        """
+        adapter = TypeAdapter(AllPlatforms)
+        site = {"name": "K", "latitude": 33, "longitude": -111, "height": 19}
+        for platform in [
+            SurfacePlatform(**site),
+            SurfacePlatform(**site, max_range=500, heading=90),
+            SurfacePlatform(**site, max_range=500, instruments=[Instrument()]),
+            RadarStation(**site, max_range=230000),
+            RadarStation(**site, min_elevation_angle=0.2),
+        ]:
+            for exclude in (False, True):
+                data = platform.model_dump(exclude_unset=exclude)
+                with self.subTest(platform=type(platform).__name__, data=data):
+                    self.assertEqual(adapter.validate_python(data), platform)
+            self.assertEqual(
+                adapter.validate_json(adapter.dump_json(platform)), platform
+            )
+            self.assertIs(adapter.validate_python(platform), platform)
 
     def test_unsupported_instruments(self):
         """

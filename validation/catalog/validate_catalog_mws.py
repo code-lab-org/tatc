@@ -13,10 +13,10 @@ which the product does not give (see `scanner.fit_timing`); running on a day at 
 
 Needs the `validation` extra and a login to the EUMETSAT Data Store
 (`eumdac auth --interactive`). The swath's angles were fitted on 2026-10-19 and the
-interval of the fields of view on 2026-11-18, and both tested on 2026-12-05:
+interval of the fields of view on 2026-11-18, and both tested on 2026-12-21:
 
     python validation/catalog/validate_catalog_mws.py <data directory> 2026-11-18 --fit
-    python validation/catalog/validate_catalog_mws.py <data directory> 2026-12-05
+    python validation/catalog/validate_catalog_mws.py <data directory> 2026-12-21
 
 It also validates the entry's sample size configuration (`beams`), following
 `ValidateSampleSizes`: sizes are compared with the footprints published in the

@@ -2,6 +2,8 @@
 Criteria and Summaries
 =======================
 
+.. api-summary::
+
 Criteria, Statistics, and Requirements
 ======================================
 

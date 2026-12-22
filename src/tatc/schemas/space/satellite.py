@@ -20,7 +20,18 @@ from .base import SpaceSystem
 
 class Satellite(SpaceSystem):
     """
-    Single satellite.
+    Satellite in an orbit, with the instruments it carries.
+
+    Example:
+        A satellite in a circular orbit with an instrument::
+
+            from tatc.schemas import CircularOrbit, Instrument, Satellite
+
+            satellite = Satellite(
+                name="Imager",
+                orbit=CircularOrbit(mean_altitude=500e3, inclination=51.6),
+                instruments=[Instrument(name="Camera", field_of_regard=45)],
+            )
     """
 
     type: Literal["satellite"] = Field(

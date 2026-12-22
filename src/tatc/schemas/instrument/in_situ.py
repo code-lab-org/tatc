@@ -66,6 +66,7 @@ class InSituInstrument(Instrument):
         number_points: int | None = None,
         elevation: float = 0,
         ground_elevation: float = 0,
+        max_range: float | None = None,
     ) -> list[Polygon | MultiPolygon]:
         """
         Computes the footprint at each position of a track: a geodesic disk of
@@ -78,11 +79,12 @@ class InSituInstrument(Instrument):
                 (by default, 72).
             elevation (float): The elevation (meters) of the footprint.
             ground_elevation (float): Not used (the samples are not blocked).
+            max_range (float | None): Not used (the samples are at the platform).
 
         Returns:
             list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]: The footprints.
         """
-        del ground_elevation
+        del ground_elevation, max_range
         number = _NUMBER_POINTS if number_points is None else number_points
         position = wgs84.geographic_position_of(orbit_track)
         latitudes = np.atleast_1d(position.latitude.degrees)

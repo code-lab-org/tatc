@@ -10,6 +10,8 @@ constellation, and the total throughput of the network at each time.
 .. automodule:: tatc.analysis.communications.broadband
    :no-members:
 
+.. api-summary::
+
 Positions and Coverage
 ----------------------
 .. autofunction:: tatc.analysis.compute_earth_fixed_positions

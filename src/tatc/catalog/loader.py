@@ -176,6 +176,18 @@ def get_entry(entry_id: str) -> InstrumentEntry:
 
     Raises:
         KeyError: If there is no such entry.
+
+    Example:
+        The VIIRS imager, and a satellite that carries it::
+
+            from tatc.catalog import get_entry
+            from tatc.schemas import CircularOrbit
+
+            entry = get_entry("VIIRS")
+            print(entry.summarize())
+            satellite = entry.to_satellite(
+                CircularOrbit(mean_altitude=824e3, inclination=98.7), time_step=10
+            )
     """
     return find_entry(entry_id).model_copy(deep=True)
 
@@ -460,6 +472,19 @@ def get_system(system_id: str) -> SystemEntry:
 
     Raises:
         KeyError: If there is no such system.
+
+    Example:
+        The Landsat satellites::
+
+            from datetime import datetime, timezone
+
+            from tatc.catalog import get_system
+
+            system = get_system("landsat")
+            print(system.get_members())
+            satellites = system.build(
+                epoch=datetime(2026, 7, 1, tzinfo=timezone.utc)
+            )
     """
     return _find_system(system_id).model_copy(deep=True)
 

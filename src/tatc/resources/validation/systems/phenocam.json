@@ -2,7 +2,7 @@
   "entry_id": "phenocam",
   "configurations": {
     "camera": {
-      "digest": "c3665e2e49aa8e0d1c86687fc42506a28e3cf67617ab1e4742ee5203a0c5da18",
+      "digest": "1484ed690d8a09e2c84bdb19594ac4ef99844548017e1b108420aa48a6652e1e",
       "standard_version": 3,
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_phenocam.py",
@@ -14,23 +14,23 @@
       "metrics": [
         {
           "name": "horizontal_error_p95",
-          "value": 122.4818
+          "value": 123.5575
         },
         {
           "name": "ground_elevation_error_p95",
-          "value": 59.6718
+          "value": 59.3526
         },
         {
           "name": "membership_recall",
-          "value": 100.0
+          "value": 99.4253
         },
         {
           "name": "membership_precision",
-          "value": 81.3665
+          "value": 81.2207
         },
         {
           "name": "reference_matched",
-          "value": 28.1056
+          "value": 28.169
         }
       ]
     }

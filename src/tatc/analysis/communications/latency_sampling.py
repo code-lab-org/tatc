@@ -74,9 +74,25 @@ def collect_downlinks(
         end (datetime.datetime): End of analysis period.
 
     Returns:
-        geopandas.GeoDataFrame: The data frame of collected downlink results,
-            each naming its ground station in a `ground_station` column,
-            sorted by start time.
+        geopandas.GeoDataFrame: A row for each contact, sorted by start time,
+        with columns:
+
+        - `ground_station` and `satellite`: their names
+        - `geometry`: the position of the station
+        - `start` and `end`: when the contact starts and ends (UTC)
+        - `epoch`: its midpoint
+
+    Example:
+        The contacts of a satellite with a ground station (see the example of
+        `collect_observations` for the other inputs)::
+
+            from tatc.analysis import collect_downlinks
+            from tatc.schemas import GroundStation
+
+            station = GroundStation(
+                name="Svalbard", latitude=78.23, longitude=15.39, min_elevation_angle=5
+            )
+            downlinks = collect_downlinks(station, satellite, start, end)
     """
     satellites = check_satellites(satellites)
     check_time_window(start, end)
@@ -161,11 +177,17 @@ def collect_relay_contacts(
         end (datetime.datetime): End of analysis period.
 
     Returns:
-        geopandas.GeoDataFrame: The contacts, each naming its `relay`, the
-            `relay_satellite`, and the `ground_station` that receives its
-            data (missing for a relay without ground stations), with the
-            geometry of the lines of sight at the start and end of the line
-            of sight (see `collect_space_observations`), sorted by start time.
+        geopandas.GeoDataFrame: A row for each contact, sorted by start time,
+        with columns:
+
+        - `relay`, `relay_satellite`, and `satellite`: the names of the relay,
+          of its satellite, and of the satellite in contact with it
+        - `ground_station`: the station that receives its data (missing for a
+          relay without ground stations)
+        - `geometry`: the lines of sight at the start and end of the line of
+          sight (see `collect_space_observations`)
+        - `start` and `end`: when the contact starts and ends (UTC)
+        - `epoch`: its midpoint
     """
     satellites = check_satellites(satellites)
     check_time_window(start, end)
@@ -331,28 +353,39 @@ def compute_latencies(
             it receives over a crosslink before it can send it on.
 
     Returns:
-        geopandas.GeoDataFrame: The data frame of collected latency results, sorted by the 'observed'
-        column in ascending order. It includes the following columns, of
+        geopandas.GeoDataFrame: The data frame of collected latency results,
+        sorted by the `observed` column in ascending order. It includes the following columns, of
         those that the observations have (with every observation, `NaT`
         latency without a matching downlink, as without any downlinks), and
         the columns kept:
 
-        - 'target_hash' (str): Hash of the observation point (see
+        - `target_hash` (str): Hash of the observation point (see
           `tatc.utils.geometry.hash_geometry`).
-        - 'geometry' (geometry): Geometry representing the observation point.
-        - 'satellite' (object): Name or identifier of the satellite (and
+        - `geometry` (geometry): Geometry representing the observation point.
+        - `satellite` (object): Name or identifier of the satellite (and
           the other platform columns of the observations, if any).
-        - 'instrument' (object): Name or identifier of the instrument.
-        - 'platform_alt' (float64): Altitude of the satellite at the time of observation.
-        - 'platform_az' (float64): Azimuth of the satellite at the time of observation.
-        - 'ground_station' (object): Name or identifier of the ground station for downlink.
-        - 'downlink_satellite' (object) and 'hops' (Int64): With
+        - `instrument` (object): Name or identifier of the instrument.
+        - `platform_alt` (float64): Elevation angle (degrees) of the satellite at
+          the time of observation.
+        - `platform_az` (float64): Azimuth (degrees) of the satellite at the time
+          of observation.
+        - `ground_station` (object): Name or identifier of the ground station for downlink.
+        - `downlink_satellite` (object) and `hops` (Int64): With
           crosslinks, the satellite that downlinks the data and the number
           of crosslinks that carry it there (missing without a downlink).
-        - 'downlinked' (datetime64[ns, UTC]): Timestamp when the observation data was downlinked.
-        - 'latency' (timedelta64[ns]): Latency between observation and
+        - `downlinked` (datetime64[ns, UTC]): Timestamp when the observation data was downlinked.
+        - `latency` (timedelta64[ns]): Latency between observation and
           downlink, plus the processing time.
-        - 'observed' (datetime64[ns, UTC]): Timestamp when the observation was made.
+        - `observed` (datetime64[ns, UTC]): Timestamp when the observation was made.
+
+    Example:
+        From the observations of `collect_observations` and the contacts of
+        `collect_downlinks`::
+
+            from tatc.analysis import compute_latencies
+
+            latencies = compute_latencies(observations, downlinks)
+            print(latencies[["observed", "downlinked", "latency"]])
     """
     _check_during_contact(during_contact)
     if pd.Timedelta(processing) < pd.Timedelta(0):
@@ -626,7 +659,8 @@ def collect_contact_gaps(
 
     Returns:
         pandas.DataFrame: a row per gap of each group with contacts in the
-            period, in order (the columns of the groups, then `start`, `end`,
+            period, in order (the columns of the groups, such as
+            `ground_station` by default, then `start`, `end`,
             `duration` (a `timedelta`), and `edge` (`True` for a gap from the
             start of the period, or to its end))
 
@@ -680,7 +714,8 @@ def reduce_latencies(
     targets: gpd.GeoDataFrame | gpd.GeoSeries | None = None,
 ) -> gpd.GeoDataFrame:
     """
-    Reduce observation latencies: for each unique target (`target_hash`,
+    Computes the mean latency of each target, and its number of samples: for
+    each unique target (`target_hash`,
     see `tatc.analysis._targets.get_target_keys`) in
     `latency_observations`, computes the mean latency and the total number
     of samples (observation/downlink pairs). An observation with no
@@ -698,7 +733,18 @@ def reduce_latencies(
             a data frame of targets, or `None` for those observed.
 
     Returns:
-        geopandas.GeoDataFrame: The data frame with reduced latencies.
+        geopandas.GeoDataFrame: A row for each target, with columns
+        `target_hash`, `geometry`, `latency` (the mean, a duration), and
+        `samples` (and, with `targets`, their other columns).
+
+    Example:
+        From the observations of `collect_observations` and the contacts of
+        `collect_downlinks`::
+
+            from tatc.analysis import compute_latencies, reduce_latencies
+
+            latencies = reduce_latencies(compute_latencies(observations, downlinks))
+            print(latencies[["samples", "latency"]])
     """
     return reduce_by_target(latency_observations, targets, ["latency"])
 
@@ -707,7 +753,8 @@ def grid_latencies(
     reduced_latencies: gpd.GeoDataFrame, cells: gpd.GeoDataFrame
 ) -> gpd.GeoDataFrame:
     """
-    Grid reduced latencies to cells: for every cell, sums the number of
+    Combines the latencies and samples of the points in each cell of a grid:
+    for every cell, sums the number of
     samples across every point it contains, and combines those points'
     latency into a single sample-weighted arithmetic mean per cell. A point
     on the boundary of several cells (on an edge or a corner between them)

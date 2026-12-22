@@ -375,7 +375,7 @@ class InstrumentPayload:
     attitude: AllAttitudes | AttitudeSchedule | None
     instrument_index: int | None
     references: tuple[str, ...]
-    """The configurations, as `entry:configuration`."""
+    """The configurations, as ``entry:configuration``."""
     transferred: bool
     """Whether a configuration was not tested on the platform modeled."""
     limitations: tuple[str, ...]

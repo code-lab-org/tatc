@@ -78,6 +78,20 @@ class PointedInstrument(Instrument):
     its pitch angle about the rolled cross-track axis. The body's attitude
     is shared by the instruments it carries, while these angles orient
     each instrument on the body, as its mounting does.
+
+    Example:
+        A camera that looks 30 degrees to the left of the direction of
+        motion::
+
+            from tatc.schemas import PointedInstrument
+
+            instrument = PointedInstrument(
+                name="Camera",
+                cross_track_field_of_view=10,
+                along_track_field_of_view=5,
+                roll_angle=30,
+                is_rectangular=True,
+            )
     """
 
     type: Literal["pointed"] = Field(
@@ -576,6 +590,7 @@ class PointedInstrument(Instrument):
         number_points: int | None = None,
         elevation: float = 0,
         ground_elevation: float = 0,
+        max_range: float | None = None,
     ) -> list[Polygon | MultiPolygon]:
         """
         Compute the instanteous instrument footprint.
@@ -586,6 +601,9 @@ class PointedInstrument(Instrument):
             elevation (float): The elevation (meters) at which project the footprint.
             ground_elevation (float): The elevation (meters) of the ground,
                 which blocks rays toward an elevation above the instrument.
+            max_range (float | None): The greatest horizontal distance (meters)
+                of the footprint toward an elevation below the instrument (see
+                `tatc.utils.compute_footprint`), or `None` for no limit.
 
         Returns:
             list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]: The instrument footprint(s).
@@ -601,6 +619,7 @@ class PointedInstrument(Instrument):
             elevation=elevation,
             view_geometry=self.view_geometry,
             ground_elevation=ground_elevation,
+            max_range=max_range,
             **self.view_frame.arguments,
         )
 
@@ -1091,6 +1110,7 @@ class PointedInstrument(Instrument):
         elevation: float = 0,
         ground_elevation: float = 0,
         group_tracks: Sequence[Geocentric] | None = None,
+        max_range: float | None = None,
     ) -> list[list[Polygon | MultiPolygon]]:
         """
         Compute the footprint of each pixel: its instantaneous field of view
@@ -1119,6 +1139,9 @@ class PointedInstrument(Instrument):
                 (the times of `orbit_track` offset by `get_pixel_time_offset`),
                 in the order of the groups (from the right), or `None` to
                 project every pixel at `orbit_track`.
+            max_range (float | None): The greatest horizontal distance (meters)
+                of the footprints toward an elevation below the instrument (see
+                `tatc.utils.compute_footprint`), or `None` for no limit.
 
         Returns:
             list[list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]]:
@@ -1145,6 +1168,7 @@ class PointedInstrument(Instrument):
                     elevation=elevation,
                     view_geometry=self.view_geometry,
                     ground_elevation=ground_elevation,
+                    max_range=max_range,
                     pixel_offset=self._get_pixel_offsets(i, j),
                     **self.view_frame.arguments,
                 )

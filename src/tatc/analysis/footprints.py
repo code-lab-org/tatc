@@ -152,12 +152,27 @@ def collect_footprints(
                 `footprint`, see `collect_ground_pixels`), or `None`.
 
     Returns:
-        geopandas.GeoDataFrame: The data frame of footprints (or pixels):
-            for a single platform and instrument (an integer
-            `instrument_index`), those of its kind's analysis; otherwise,
-            those of each kind of platform, concatenated and sorted by time
-            (footprints without a time last, in the order of their
-            platforms).
+        geopandas.GeoDataFrame: The footprints (or pixels), with columns
+        `time` (`NaT` for a static footprint), the platform's name (in the
+        column of its kind: `satellite`, `aircraft`, `surface_platform`, or
+        `radar_station`), `instrument`, `valid_obs`, `geometry`, and the
+        others of its kind's results: for a single platform and instrument (an
+        integer `instrument_index`), those of its kind's analysis; otherwise,
+        those of each kind of platform, concatenated and sorted by time
+        (footprints without a time last, in the order of their platforms).
+
+    Example:
+        The footprints of a satellite and the coverage of a weather radar (see
+        the example of `collect_observations` for the other inputs)::
+
+            from tatc.analysis import collect_footprints
+            from tatc.schemas import RadarStation
+
+            radar = RadarStation(name="KIWA", latitude=33.29, longitude=-111.67)
+            times = [start + timedelta(minutes=i) for i in range(10)]
+            footprints = collect_footprints(
+                [satellite, radar], times, elevation={"radar_station": 3000}
+            )
     """
     single = is_single(platforms, instrument_index=instrument_index)
     groups = group_platforms(platforms)

@@ -154,7 +154,11 @@ def collect_platform_observations(
             `collect_footprints`): required for a radar station.
 
     Returns:
-        geopandas.GeoDataFrame: The observations, sorted by start time.
+        geopandas.GeoDataFrame: The observations, sorted by start time, with
+        columns `target_hash`, `geometry`, the platform's name (in the column
+        of its kind, such as `satellite`), `instrument`, `start`, `end`,
+        `epoch`, and, of points, `platform_alt` and `platform_az` (see
+        `collect_observations`).
     """
     kind = get_platform_kind(platform)
     if kind is None:
@@ -251,11 +255,6 @@ class _Direct:
         return collect_pair_crosslinks(satellites, pairs, crosslinks, start, end)
 
 
-def _content(model: Any) -> str:
-    """Gets a key of a model's content (its JSON)."""
-    return model.model_dump_json()
-
-
 def evaluate_architecture(
     architecture: Architecture,
     targets: Any,
@@ -317,6 +316,26 @@ def evaluate_architecture(
 
     Returns:
         ArchitectureEvaluation: the evaluation
+
+    Example:
+        The mean latency of a satellite with a ground station (see the example
+        of `collect_observations` for the other inputs)::
+
+            from tatc.analysis import evaluate_architecture
+            from tatc.schemas import Architecture, GroundStation
+
+            station = GroundStation(name="Svalbard", latitude=78.23, longitude=15.39)
+            evaluation = evaluate_architecture(
+                Architecture(satellites=[satellite], ground_stations=[station]),
+                points,
+                start,
+                end,
+                metrics=lambda observations: {
+                    "observations": len(observations),
+                    "latency": observations["latency"].mean(),
+                },
+            )
+            print(evaluation.metrics)
     """
     check_time_window(start, end)
     if not isinstance(architecture, Architecture):

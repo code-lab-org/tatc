@@ -209,9 +209,8 @@ def compute_airborne_ground_track(
             represents (see `collect_airborne_ground_track`).
 
     Returns:
-        geopandas.GeoDataFrame: The data frame of the aggregated airborne
-            track: one row with the observed area, or none if no observation
-            is valid.
+        geopandas.GeoDataFrame: One row with the observed area, in the column
+        `geometry`, or none if no observation is valid.
     """
     return dissolve_frame(
         collect_airborne_ground_track(

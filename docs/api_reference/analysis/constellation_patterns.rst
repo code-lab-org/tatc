@@ -4,6 +4,8 @@ Constellation Patterns
 .. automodule:: tatc.analysis.constellation_patterns
    :no-members:
 
+.. api-summary::
+
 Access Profiles and Coverage Timelines
 --------------------------------------
 .. autofunction:: tatc.analysis.compute_access_profiles

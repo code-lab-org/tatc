@@ -1,6 +1,8 @@
 Observation and Coverage
 ========================
 
+.. api-summary::
+
 Collect Observations
 --------------------
 .. autofunction:: tatc.analysis.collect_observations

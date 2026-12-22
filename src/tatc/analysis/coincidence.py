@@ -186,8 +186,32 @@ def find_coincident_observations(
                 rather than their periods.
 
     Returns:
-        geopandas.GeoDataFrame: The data frame of coincident observations,
-            sorted by start time.
+        geopandas.GeoDataFrame: A row for each coincident period, sorted by
+        start time, with columns `target_hash`, `geometry`, the platform
+        columns (such as `satellite`), `instrument`, `start`, `epoch`, and
+        `end`.
+
+    Example:
+        The periods when two satellites observe a point within an hour of each
+        other (see the example of `collect_observations` for the other
+        inputs)::
+
+            from tatc.analysis import collect_observations, find_coincident_observations
+            from tatc.schemas import TrainConstellation
+
+            pair = TrainConstellation(
+                name="Pair",
+                orbit=satellite.orbit,
+                instruments=satellite.instruments,
+                number_satellites=2,
+                interval=timedelta(minutes=30),
+            )
+            observations = collect_observations(
+                points, pair.generate_members(), start, end
+            )
+            coincidences = find_coincident_observations(
+                observations, max_time_difference=timedelta(hours=1)
+            )
     """
     if min_platforms < 2:
         raise ValueError(f"min_platforms must be at least 2, not {min_platforms}")
@@ -567,8 +591,16 @@ def find_coincident_ground_track(
                 footprints, or `None` for any platforms.
 
     Returns:
-        geopandas.GeoDataFrame: The data frame of coincident footprints,
-            sorted by `time_1` and `time_2` (static footprints last).
+        geopandas.GeoDataFrame: A row for each pair of footprints, sorted by
+        `time_1` and `time_2` (static footprints last), with columns:
+
+        - `time_1`, `satellite_1`, `instrument_1`, and `valid_obs_1`: those of
+          the first footprint (with its platform in the column of its kind)
+        - `time_2`, `satellite_2`, `instrument_2`, and `valid_obs_2`: those of
+          the second
+        - `time_difference`: `time_2` less `time_1`
+        - `valid_obs`: whether both are valid observations
+        - `geometry`: the overlap of the two footprints
     """
     max_time_difference = _check_max_time_difference(max_time_difference)
     between = _check_between(between)

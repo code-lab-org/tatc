@@ -3,7 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/tatc.svg)](https://pypi.org/project/tatc/)
 [![Python Versions](https://img.shields.io/pypi/pyversions/tatc.svg)](https://pypi.org/project/tatc/)
 [![Unit Tests](https://github.com/code-lab-org/tatc/actions/workflows/unit-test.yml/badge.svg?branch=main&event=push)](https://github.com/code-lab-org/tatc/actions/workflows/unit-test.yml)
-[![Documentation](https://readthedocs.org/projects/tatc/badge/?version=latest)](https://tatc.readthedocs.io)
+[![Documentation](https://github.com/code-lab-org/tatc/actions/workflows/docs.yml/badge.svg?branch=main&event=push)](https://code-lab-org.github.io/tatc/)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/code-lab-org/tatc/blob/main/LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.17363628.svg)](https://doi.org/10.5281/zenodo.17363628)
 
@@ -14,7 +14,7 @@ It models observing systems, from one satellite to architectures of platforms
 of every kind, analyzes what they observe and how quickly their data arrive,
 and searches trade spaces of mission designs.
 
-Documentation: [https://tatc.readthedocs.io](https://tatc.readthedocs.io)
+Documentation: [https://code-lab-org.github.io/tatc](https://code-lab-org.github.io/tatc/)
 
 Repository: [https://github.com/code-lab-org/tatc](https://github.com/code-lab-org/tatc)
 
@@ -36,7 +36,59 @@ TAT-C requires Python 3.10&ndash;3.14. Install the latest release from PyPI:
 pip install tatc
 ```
 
-### Development Installation
+## Quickstart
+
+<!-- quickstart -->
+
+How often would a satellite like Landsat see Phoenix, Arizona?
+
+```python
+from datetime import datetime, time, timedelta, timezone
+
+from shapely.geometry import Point
+from tatc.analysis import (
+    aggregate_observations,
+    collect_observations,
+    reduce_observations,
+)
+from tatc.schemas import Instrument, Satellite, SunSynchronousOrbit
+from tatc.utils import swath_width_to_field_of_regard
+
+start = datetime(2026, 7, 1, tzinfo=timezone.utc)
+satellite = Satellite(
+    name="Imager",
+    orbit=SunSynchronousOrbit(
+        mean_altitude=705e3,  # meters
+        equator_crossing_time=time(10, 30),
+        equator_crossing_ascending=False,
+        epoch=start,
+    ),
+    instruments=[
+        Instrument(field_of_regard=swath_width_to_field_of_regard(705e3, 185e3))
+    ],
+)
+phoenix = Point(-112.07, 33.45)  # longitude, latitude
+
+observations = collect_observations(
+    phoenix, satellite, start, start + timedelta(days=30)
+)
+statistics = reduce_observations(aggregate_observations(observations))
+print(statistics[["samples", "revisit"]])
+```
+
+```text
+   samples                   revisit
+0        5 6 days 02:48:42.426070575
+```
+
+It is in view 5 times in 30 days, by day and night, about 6 days apart on average.
+
+<!-- end quickstart -->
+
+The [user guide](https://code-lab-org.github.io/tatc/guide/index.html) lists the functions for other questions, and the [examples](https://code-lab-org.github.io/tatc/examples/index.html) show complete analyses.
+
+<!-- development -->
+## Development Installation
 
 To work with the source code, clone the repository and install the tatc library in "editable" mode:
 ```shell
@@ -111,6 +163,7 @@ Pull requests are also linted with pylint, which must score at least 9.0:
 pylint --rcfile=.pylintrc src/tatc
 ```
 
+<!-- end development -->
 ## License
 
 This project is licensed under the BSD 3-Clause License &mdash; see

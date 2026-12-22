@@ -23,8 +23,11 @@ With `--fit`, it builds the table instead
 (`resources/systems/tables/phenocam.csv`) from PhenoCam's API: each active camera
 with a compass orientation and an elevation, at its position and ground
 elevation (meters, as PhenoCam gives them, taken to be above mean sea level),
-with the azimuth of its orientation as its `heading`. Downloads are cached in a
-folder of the day.
+with the azimuth of its orientation as its `heading`. It leaves out cameras whose
+descriptions say that their positions are deliberately offset, and those whose
+elevations differ from 3DEP by more than `MAX_GROUND_ERROR` (which are errors,
+and count against the recall while they report). Downloads are cached in a folder
+of the day.
 
 Usage:
     python validate_system_phenocam.py phenocam DIRECTORY --fit
@@ -67,6 +70,10 @@ COMPASS = "N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW".split()
 HEADINGS = {point: 22.5 * i for i, point in enumerate(COMPASS)}
 # the days since a camera's latest image within which it is reporting
 REPORTING_DAYS = 7
+# the greatest difference (meters) of a camera's ground elevation from 3DEP
+MAX_GROUND_ERROR = 500
+# the description of a camera listed away from its actual position
+OFFSET_POSITION = re.compile(r"actual location offset", re.IGNORECASE)
 # NEON's tower cameras, named by site
 NEON_TOWER_CAMERA = re.compile(r"NEON\.D\d\d\.([A-Z]{4})\.DP1\.000(33|42)")
 REFERENCE = (
@@ -106,13 +113,15 @@ def read_cameras(directory: pathlib.Path) -> list[dict]:
 def is_listed(camera: dict) -> bool:
     """
     Checks that a camera is of the table: active, with a compass orientation
-    and an elevation.
+    and an elevation, and not described as listed away from its position.
     """
     orientation = camera["sitemetadata"].get("camera_orientation")
+    description = camera["sitemetadata"].get("site_description") or ""
     return (
         bool(camera["active"])
         and orientation in HEADINGS
         and camera["Elev"] is not None
+        and OFFSET_POSITION.search(description) is None
     )
 
 
@@ -122,7 +131,8 @@ def build_table(directory: pathlib.Path) -> pd.DataFrame:
     listed = [c for c in cameras if is_listed(c)]
     active = sum(bool(c["active"]) for c in cameras)
     print(
-        f"  {len(listed)} of {active} active cameras with orientations and elevations"
+        f"  {len(listed)} of {active} active cameras with orientations, elevations, "
+        "and positions"
     )
     rows = [
         {
@@ -136,7 +146,12 @@ def build_table(directory: pathlib.Path) -> pd.DataFrame:
         }
         for camera in listed
     ]
-    return pd.DataFrame(rows).sort_values("id")
+    table = pd.DataFrame(rows).sort_values("id")
+    errors = table.set_index("id").ground - read_3dep(table, directory)
+    wrong = errors[errors.abs() > MAX_GROUND_ERROR]
+    for camera, error in wrong.items():
+        print(f"  left out {camera}: its elevation is {error:+.0f} m from 3DEP")
+    return table[~table.id.isin(wrong.index)]
 
 
 def read_tower_positions(directory: pathlib.Path) -> pd.DataFrame:

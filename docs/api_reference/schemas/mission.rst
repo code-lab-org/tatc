@@ -1,6 +1,8 @@
 Mission Models
 ==============
 
+.. api-summary::
+
 Architecture
 ------------
 

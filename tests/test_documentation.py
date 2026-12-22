@@ -1,0 +1,150 @@
+"""
+Unit tests for the documentation: its code runs, and the names it gives exist.
+
+@author: Paul T. Grogan <paul.grogan@asu.edu>
+"""
+
+import ast
+import contextlib
+import importlib
+import inspect
+import io
+import re
+import textwrap
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+GUIDE = sorted((ROOT / "docs" / "guide").glob("*.rst"))
+SOURCE = ROOT / "src" / "tatc"
+
+
+def get_examples():
+    """
+    Gets the code of the example of each public function and class whose
+    docstring has one, by its module and name.
+    """
+    examples = {}
+    for path in sorted(SOURCE.rglob("*.py")):
+        module = ".".join(path.relative_to(ROOT / "src").with_suffix("").parts)
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if not isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                continue
+            _, _, example = (ast.get_docstring(node) or "").partition("\nExample:\n")
+            if example:
+                code = textwrap.dedent(example).split("::\n", 1)[1]
+                examples[module, node.name] = textwrap.dedent(code)
+    return examples
+
+
+def has_name(name):
+    """
+    Gets whether a module, or an attribute (or field) in one, has a full name.
+    """
+    parts = name.split(".")
+    for i in range(len(parts), 0, -1):
+        try:
+            value = importlib.import_module(".".join(parts[:i]))
+        except ImportError:
+            continue
+        for part in parts[i:]:
+            if part in getattr(value, "__annotations__", {}) or part in getattr(
+                value, "model_fields", {}
+            ):
+                return True
+            if not hasattr(value, part):
+                return False
+            value = getattr(value, part)
+        return True
+    return False
+
+
+class TestDocumentation(unittest.TestCase):
+    """
+    Unit tests for the documentation.
+    """
+
+    def test_quickstart(self):
+        """The quickstart of the README prints the output that it shows."""
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        text = text.split("<!-- quickstart -->")[1].split("<!-- end quickstart -->")[0]
+        code = re.search(r"```python\n(.*?)```", text, re.DOTALL)[1]
+        shown = re.search(r"```text\n(.*?)```", text, re.DOTALL)[1]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            exec(code, {})  # pylint: disable=exec-used
+
+        def get_words(printed):
+            # to the minute, as the last digits may depend on the platform
+            return re.sub(r"(\d+:\d+):[\d.]+", r"\1", printed).split()
+
+        self.assertEqual(get_words(output.getvalue()), get_words(shown))
+
+    def test_guide_code(self):
+        """The code of each page of the user guide runs, in order."""
+        for page in GUIDE:
+            blocks = re.findall(
+                r"^\.\. code-block:: python\n\n((?:   .*\n|\n)+)",
+                page.read_text(encoding="utf-8"),
+                re.MULTILINE,
+            )
+            with self.subTest(page=page.name):
+                exec(
+                    "\n".join(map(textwrap.dedent, blocks)), {}
+                )  # pylint: disable=exec-used
+
+    def test_guide_names(self):
+        """The functions and classes that the user guide names exist."""
+        for page in GUIDE:
+            text = page.read_text(encoding="utf-8")
+            for name in re.findall(r":py:obj:`~([\w.]+)`", text):
+                module, _, attribute = name.rpartition(".")
+                with self.subTest(page=page.name, name=name):
+                    self.assertTrue(hasattr(importlib.import_module(module), attribute))
+
+    def test_docstring_names(self):
+        """The full names of TAT-C in docstrings, which link, exist."""
+        names = set()
+        for path in SOURCE.rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(
+                    node, (ast.Module, ast.ClassDef, ast.FunctionDef)
+                ) and ast.get_docstring(node):
+                    text = " ".join(ast.get_docstring(node).split())
+                    names.update(re.findall(r"`(tatc(?:\.\w+)+)(?:\(\))?`", text))
+        self.assertGreater(len(names), 50)
+        for name in sorted(names):
+            with self.subTest(name=name):
+                self.assertTrue(has_name(name))
+
+    def test_docstring_examples(self):
+        """
+        The example of each docstring runs. Those of the analysis functions
+        may use the inputs and results of the examples they refer to.
+        """
+        examples = get_examples()
+        self.assertGreater(len(examples), 30)
+        shared = {}
+        collect = [
+            ("tatc.analysis.point_sampling", "collect_observations"),
+            (
+                "tatc.analysis.communications.latency_sampling",
+                "collect_downlinks",
+            ),
+        ]
+        for key in collect + [key for key in examples if key not in collect]:
+            module, name = key
+            values = dict(shared) if module.startswith("tatc.analysis") else {}
+            with self.subTest(module=module, name=name):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    exec(examples[key], values)  # pylint: disable=exec-used
+                results = [v for k, v in values.items() if k not in shared]
+                for value in results:
+                    if hasattr(value, "columns"):
+                        self.assertGreater(len(value), 0)
+            if key in collect:
+                shared = values
+
+
+if __name__ == "__main__":
+    unittest.main()

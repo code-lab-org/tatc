@@ -90,8 +90,21 @@ def compute_observation_quality(
                 instrument's name, or `None` for the observing instruments.
 
     Returns:
-        geopandas.GeoDataFrame: the observations, with the sample sizes (see
-            `compute_sample_sizes`), resolutions, and scaled performance.
+        geopandas.GeoDataFrame: The observations, with the columns:
+
+        - `platform_range`: the slant range to the target (meters)
+        - `scan_angle`: the angle of the view of the target (degrees)
+        - `sample_along` and `sample_cross`: the size of a sample on the
+          ground, along and across track (meters)
+        - `spacing_along` and `spacing_cross`: the distance between the
+          centers of samples (meters)
+        - `sample_azimuth`: the direction of the along-track size (degrees
+          clockwise from north)
+        - `resolution_along` and `resolution_cross`: the finest detail
+          resolved (meters)
+        - `ground_sample_distance`, `noise_scale`, and
+          `signal_to_noise_ratio`: the performance at the slant range (see
+          above)
     """
     result = compute_sample_sizes(observations, platforms, instrument)
     for column in _QUALITY_COLUMNS:

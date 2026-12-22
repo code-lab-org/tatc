@@ -17,10 +17,25 @@ from .base_local_time import LocalTimeOrbitBase
 
 class SunSynchronousOrbit(LocalTimeOrbitBase):
     """
-    Orbit defined by sun synchronous parameters: a circular orbit whose
+    Sun-synchronous orbit, by its mean altitude and the local time at which
+    it crosses the equator: a circular orbit whose
     plane precesses at the rate of the mean Sun (360 degrees per tropical
     year), so that the local mean solar time of its equator crossings stays
     constant.
+
+    Example:
+        An orbit that crosses the equator southward at 10:30 local time::
+
+            from datetime import datetime, time, timezone
+
+            from tatc.schemas import SunSynchronousOrbit
+
+            orbit = SunSynchronousOrbit(
+                mean_altitude=705e3,
+                equator_crossing_time=time(10, 30),
+                equator_crossing_ascending=False,
+                epoch=datetime(2026, 7, 1, tzinfo=timezone.utc),
+            )
     """
 
     type: Literal["sso"] = Field(default="sso", description="Orbit type discriminator.")

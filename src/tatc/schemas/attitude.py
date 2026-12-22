@@ -68,6 +68,17 @@ class Attitude(BaseModel):
     measured from nadir. The attitude is that of the body, shared by every
     instrument it carries; an instrument's own angles (see
     `PointedInstrument`) orient it on the body, after the body's rotation.
+
+    Example:
+        A satellite that flies backward::
+
+            from tatc.schemas import Attitude, CircularOrbit, Satellite
+
+            satellite = Satellite(
+                name="Backward",
+                orbit=CircularOrbit(mean_altitude=400e3, inclination=65),
+                attitude=Attitude(yaw_angle=180),
+            )
     """
 
     type: Literal["attitude"] = Field(

@@ -66,6 +66,23 @@ class RepeatGroundTrackOrbit(_GeneralPerturbationsGetters, BaseModel):
     second per year recently, and up to about a second per year
     historically) and delays or advances the crossings far from the node by
     that much, on the same ground track.
+
+    Example:
+        A sun-synchronous orbit that repeats its ground track every 16 days,
+        after 233 orbits::
+
+            from datetime import datetime, timezone
+
+            from tatc.schemas import RepeatGroundTrackOrbit
+
+            orbit = RepeatGroundTrackOrbit(
+                revolutions=233,
+                days=16,
+                ascending_node={
+                    "time": datetime(2026, 7, 1, 5, tzinfo=timezone.utc),
+                    "longitude": -112,
+                },
+            )
     """
 
     model_config = ConfigDict(extra="forbid")

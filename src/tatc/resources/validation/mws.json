@@ -3,11 +3,11 @@
   "configurations": {
     "swath": {
       "digest": "ad45bae6831f1e95baa1e950bcb99850cb769541def346c8aa47d6e05375d91d",
-      "standard_version": 11,
-      "tatc_version": "3.9.1",
+      "standard_version": 12,
+      "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_catalog_mws.py",
       "reference": "MWS Level 1b (EO:EUM:DAT:0892, BUFR), positions of the fields of view",
-      "period": "2026-12-05",
+      "period": "2026-12-21",
       "platforms": [
         "metop-sga1"
       ],
@@ -15,38 +15,38 @@
       "metrics": [
         {
           "name": "pass_recall",
-          "value": 99.98401023345059
+          "value": 99.9521607399139
         },
         {
           "name": "pass_precision",
-          "value": 99.96802557953637
+          "value": 99.98404849258255
         },
         {
           "name": "epoch_p95",
-          "value": 1.7472318459999998
+          "value": 1.7569722466
         },
         {
           "name": "swath_width_median",
-          "value": 0.7240026326498482
+          "value": 0.7377890276566613
         },
         {
           "name": "footprint_iou_median",
-          "value": 0.9989433101469595
+          "value": 0.9989558452487697
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "passes_found": 100.0,
-        "epoch_p95": 1.805822072
+        "epoch_p95": 1.7396960247999997
       }
     },
     "beams": {
       "digest": "25c19115c21ed78463e9d48a55eed48799035c01b2b73461561d8bede6be18cf",
-      "standard_version": 11,
-      "tatc_version": "3.9.1",
+      "standard_version": 12,
+      "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_catalog_mws.py",
       "reference": "Footprints of the EPS-SG MWS Science Plan; positions of the fields of view of the MWS Level 1b (EO:EUM:DAT:0892, BUFR)",
-      "period": "2026-12-05",
+      "period": "2026-12-21",
       "platforms": [
         "metop-sga1"
       ],
@@ -58,31 +58,31 @@
         },
         {
           "name": "sample_size_largest_error",
-          "value": 2.1396204070691205
+          "value": 2.139620392824393
         },
         {
           "name": "pixel_position_median",
-          "value": 0.48402051733618157
+          "value": 0.5421366057620999
         },
         {
           "name": "pixel_position_p95",
-          "value": 0.8478732388440763
+          "value": 0.8413773551447381
         },
         {
           "name": "spacing_along_ratio_median",
-          "value": 0.9999023150539832
+          "value": 0.9999229199388869
         },
         {
           "name": "spacing_cross_ratio_median",
-          "value": 0.9999432354770296
+          "value": 0.9999460426135913
         }
       ],
       "transfers": {},
       "fixture_metrics": {
         "sample_size_within_3pct": 100.0,
-        "pixel_position_median": 0.49702987338210947,
-        "spacing_along_ratio_median": 0.9996891395553715,
-        "spacing_cross_ratio_median": 0.9999237176968896
+        "pixel_position_median": 0.5665338254365568,
+        "spacing_along_ratio_median": 1.0000289570485565,
+        "spacing_cross_ratio_median": 0.9999269436070218
       }
     }
   }

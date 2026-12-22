@@ -18,7 +18,7 @@ from .gp_elements import GeneralPerturbationsElements
 
 class KeplerianOrbit(OrbitBase):
     """
-    Orbit specification using Keplerian elements for elliptical motion.
+    Elliptical orbit, by its Keplerian elements.
     """
 
     type: Literal["keplerian"] = Field(

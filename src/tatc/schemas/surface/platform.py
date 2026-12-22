@@ -90,9 +90,9 @@ class SurfacePlatform(Point):
         + "platform at which its instruments observe (such as that within which "
         + "a camera's images resolve their targets): footprints are clipped to a "
         + "geodesic disk of this radius about the platform, at the target "
-        + "elevation, and pixels beyond it are omitted (see "
-        + "`compute_range_region`). Without it, views that miss the ground "
-        + "extend to the horizon.",
+        + "elevation, pixels beyond it are omitted, and the footprints of "
+        + "others are clipped to it (see `compute_range_region`). Without it, "
+        + "views that miss the ground extend to the horizon.",
     )
 
     @model_validator(mode="after")

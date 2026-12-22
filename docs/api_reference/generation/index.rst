@@ -4,6 +4,8 @@ Generation Functions
 
 Generation functions create distributions of points or cells for spatial analysis.
 
+.. api-summary::
+
 Points
 ======
 

@@ -33,9 +33,9 @@ from ._targets import (
 
 def aggregate_observations(observations: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """
-    Aggregate constellation observations. Interleaves observations by multiple
-    platforms to compute aggregate performance metrics including access
-    (observation duration) and revisit (duration between observations).
+    Combines the observations of each target by every satellite (or other
+    platform) into its periods of coverage, each with its access (duration)
+    and revisit (the time since the previous period).
     Overlapping (including fully nested) observations of the same target
     (the same `target_hash`, see `get_target_keys`), possibly from different
     platforms/instruments, are merged into a single continuous coverage
@@ -64,6 +64,14 @@ def aggregate_observations(observations: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
             `target_hash`, `geometry`, the platform columns, `instrument`,
             `start`, `epoch`, `end`, `access`, and `revisit` (also when
             empty).
+
+    Example:
+        From the observations of `collect_observations`::
+
+            from tatc.analysis import aggregate_observations
+
+            periods = aggregate_observations(observations)
+            print(periods[["start", "end", "access", "revisit"]])
     """
     platform_columns = get_platform_columns(observations)
     if observations.empty:
@@ -141,7 +149,8 @@ def reduce_observations(
     targets: gpd.GeoDataFrame | gpd.GeoSeries | None = None,
 ) -> gpd.GeoDataFrame:
     """
-    Reduce constellation observations: for each unique target (the same
+    Computes the mean access and revisit of each target, and its number of
+    samples: for each unique target (the same
     `target_hash`, see `get_target_keys`) in `aggregated_observations`,
     computes the mean
     access period, the mean revisit period, and the total number of samples
@@ -171,7 +180,28 @@ def reduce_observations(
             other columns, or `None` for those observed.
 
     Returns:
-        geopandas.GeoDataFrame: The data frame with reduced observations.
+        geopandas.GeoDataFrame: A row for each target, with columns:
+
+        - `target_hash`: identifies the target, by the hash of its geometry
+        - `geometry`: the target
+        - `access`: the mean duration of its aggregated periods
+        - `revisit`: the mean time between them
+        - `samples`: their number
+
+        With `targets`, their other columns come after the geometry.
+
+    Example:
+        From the observations of `collect_observations`, with every point,
+        observed or not::
+
+            import geopandas as gpd
+            from tatc.analysis import aggregate_observations, reduce_observations
+
+            targets = gpd.GeoSeries(points, crs="EPSG:4326")
+            statistics = reduce_observations(
+                aggregate_observations(observations), targets
+            )
+            print(statistics[["samples", "access", "revisit"]])
     """
     return reduce_by_target(aggregated_observations, targets, ["access", "revisit"])
 
@@ -180,7 +210,8 @@ def grid_observations(
     reduced_observations: gpd.GeoDataFrame, cells: gpd.GeoDataFrame
 ) -> gpd.GeoDataFrame:
     """
-    Grid reduced observations to cells: for every cell, sums the number of
+    Combines the access, revisit, and samples of the points in each cell of
+    a grid: for every cell, sums the number of
     samples across every point it contains, and combines those points'
     access/revisit statistics into a single representative value per cell.
     Both access (a per-event duration) and revisit (a time-between-events
@@ -201,6 +232,27 @@ def grid_observations(
     Returns:
         geopandas.GeoDataFrame: The cells, with the `samples`, `access`, and
             `revisit` of each.
+
+    Example:
+        A map of the revisit of a satellite (see the example of
+        `collect_observations` for the other inputs)::
+
+            from tatc.analysis import (
+                aggregate_observations,
+                collect_observations,
+                grid_observations,
+                reduce_observations,
+            )
+            from tatc.generation import (
+                generate_cells_uniform_spacing,
+                generate_points_uniform_spacing,
+            )
+
+            points = generate_points_uniform_spacing(2000e3)  # meters
+            cells = generate_cells_uniform_spacing(4000e3)
+            observations = collect_observations(points, satellite, start, end)
+            statistics = reduce_observations(aggregate_observations(observations))
+            revisit = grid_observations(statistics, cells)
     """
     return grid_means(reduced_observations, cells, ["access"], ["revisit"])
 
