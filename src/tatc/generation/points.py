@@ -19,16 +19,22 @@ from ._grid import (
     Bounds,
     Mask,
     build_points,
+    clip_to_mask,
     find_columns,
+    find_longitudes,
     get_angular_spacing,
     get_uniform_edges,
     resolve_mask,
-    shift_longitudes,
 )
 
 # limits on the rounds and size of random draws to sample points in a mask
 _MAX_SAMPLE_ROUNDS = 100
 _MAX_SAMPLE_SIZE = 10_000_000
+
+# the inverse of the golden ratio, in units of the last place of 64-bit integers
+_INVERSE_GOLDEN_RATIO = 0x9E3779B97F4A7C16
+# the most points of a lattice whose longitudes are precise in floating point
+_MAX_FLOAT_SAMPLES = 100_000_000
 
 
 def generate_points_fibonacci_lattice(
@@ -112,7 +118,7 @@ def generate_points_fibonacci_lattice(
         samples = count if mask is None else int(round(count / _share_of(mask)))
     rotation = _random_rotation(np.random.default_rng(seed)) if rotate else np.eye(3)
     if mask is None:
-        index = np.arange(samples)
+        index = np.arange(samples, dtype=np.int64)
     else:
         # the lattice is ordered by latitude about its axis, so only a range of
         # it can be in the mask
@@ -121,6 +127,11 @@ def generate_points_fibonacci_lattice(
     # placing the first and last points half a step from the poles
     sin_latitude = (2 * index + 1) / samples - 1
     phi = (1 + np.sqrt(5)) / 2  # golden ratio
+    if samples > _MAX_FLOAT_SAMPLES:
+        # leave out the whole turns of the longitudes of a fine lattice, which would
+        # take the precision of their fractions (integers overflow by whole turns)
+        turns = index.astype(np.uint64) * np.uint64(_INVERSE_GOLDEN_RATIO)
+        index = turns / 2.0**64 * phi
     if rotate:
         longitude = 2 * np.pi * index / phi
         cos_latitude = np.sqrt(1 - sin_latitude**2)
@@ -140,7 +151,9 @@ def generate_points_fibonacci_lattice(
         longitudes = np.mod(360 * index / phi, 360)
         longitudes = np.where(longitudes > 180, longitudes - 360, longitudes)
     if mask is not None:
-        longitudes = shift_longitudes(longitudes, mask.bounds)
+        # (at each whole turn of the Earth, for masks beyond 180 degrees)
+        found, longitudes = find_longitudes(longitudes, mask.bounds)
+        latitudes = latitudes[found]
     return build_points(longitudes, latitudes, elevation, mask)
 
 
@@ -154,7 +167,7 @@ def _get_lattice_range(
     at the axis's own poles if they are in the mask.
     """
     if mask.is_empty:
-        return np.arange(0)
+        return np.arange(0, dtype=np.int64)
     west, south, east, north = mask.bounds
     # divide the boundary into short segments, whose points are within half a
     # segment of a vertex
@@ -176,7 +189,11 @@ def _get_lattice_range(
             limits[i] = 2 * i - 1
     # invert the sine of latitude of each index, (2 * index + 1) / samples - 1
     first, last = ((np.array(limits) + 1) * samples - 1) / 2
-    return np.arange(max(0, int(np.floor(first))), min(samples, int(np.ceil(last)) + 1))
+    return np.arange(
+        max(0, int(np.floor(first))),
+        min(samples, int(np.ceil(last)) + 1),
+        dtype=np.int64,
+    )
 
 
 def _random_rotation(rng: np.random.Generator) -> np.ndarray:
@@ -252,8 +269,9 @@ def generate_points_uniform_angular_distance(
     mask: Mask | None = None,
 ) -> gpd.GeoDataFrame:
     """
-    Generates geodetic points following a regular equally spaced grid, those
-    in a mask being the points of the global grid that are in it. A mask
+    Generates geodetic points at the centers of the cells of
+    `generate_cells_uniform_angular_spacing` (without a mask), those in a
+    mask being the points of the global grid that are in it. A mask
     across the antimeridian has longitudes beyond 180 degrees (such as from
     170 to 190 degrees), as do its points.
 
@@ -283,12 +301,13 @@ def generate_points_uniform_angular_distance(
     """
     mask = resolve_mask(mask)
     bounds = GLOBAL_BOUNDS if mask is None else mask.bounds
-    # place points half a spacing from the edges of each column and row
-    west, south = (
-        edges[:-1] for edges in get_uniform_edges(theta_longitude, theta_latitude)
-    )
-    longitudes = -180 + (np.arange(len(west)) + 0.5) * theta_longitude
-    latitudes = -90 + (np.arange(len(south)) + 0.5) * theta_latitude
+    # place points at the centers of columns and rows: half a spacing from their
+    # edges, except in the last, which may be narrower or wider
+    west, south = get_uniform_edges(theta_longitude, theta_latitude)
+    longitudes = -180 + (np.arange(len(west) - 1) + 0.5) * theta_longitude
+    latitudes = -90 + (np.arange(len(south) - 1) + 0.5) * theta_latitude
+    longitudes[-1] = (west[-2] + west[-1]) / 2
+    latitudes[-1] = (south[-2] + south[-1]) / 2
     # (at each whole turn of the Earth, for masks beyond 180 degrees)
     longitudes = np.concatenate([longitudes + turn for turn in (-360, 0, 360)])
     longitudes = longitudes[(longitudes >= bounds[0]) & (longitudes <= bounds[2])]
@@ -300,6 +319,36 @@ def generate_points_uniform_angular_distance(
         elevation,
         mask,
     )
+
+
+def _get_areas(
+    west: npt.NDArray[np.float64],
+    south: npt.NDArray[np.float64],
+    east: npt.NDArray[np.float64],
+    north: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    """
+    Gets the areas on a unit sphere of cells between longitudes and latitudes
+    (degrees).
+    """
+    return np.radians(east - west) * (
+        np.sin(np.radians(north)) - np.sin(np.radians(south))
+    )
+
+
+def _clip_weighted_cells(
+    cells: tuple[npt.NDArray[np.float64], ...], mask: Polygon | MultiPolygon
+) -> tuple[npt.NDArray[np.float64], ...]:
+    """
+    Shrinks weighted cells (see `_get_weighted_cells`) to the bounds of their
+    parts in a mask, with their probabilities in proportion to area, so that
+    few points drawn in them are outside a mask much smaller than they are.
+    """
+    clipped = clip_to_mask(shapely.box(*cells[:4]), mask)
+    inside = ~shapely.is_empty(clipped)
+    areas = _get_areas(*cells[:4])[inside]
+    bounds = shapely.bounds(clipped[inside]).T
+    return *bounds, cells[4][inside] * _get_areas(*bounds) / areas
 
 
 def _get_weighted_cells(
@@ -328,7 +377,8 @@ def _get_weighted_cells(
         tuple[numpy.ndarray, ...]: The west, south, east, and north bounds
             (degrees) and the probability of each cell.
     """
-    values = np.asarray(weights, dtype=np.float64)
+    # (cells without data in a masked array have no weight)
+    values = np.ma.filled(np.ma.asarray(weights, dtype=np.float64), np.nan)
     if values.ndim != 2:
         raise ValueError("Weights must be a two-dimensional array.")
     if np.isinf(values).any():
@@ -363,9 +413,8 @@ def _get_weighted_cells(
     probability = values[row, column]
     if density:
         # scale by the cell area (on a unit sphere)
-        probability = probability * (
-            np.radians(cell_east - cell_west)
-            * (np.sin(np.radians(cell_north)) - np.sin(np.radians(cell_south)))
+        probability = probability * _get_areas(
+            cell_west, cell_south, cell_east, cell_north
         )
     return cell_west, cell_south, cell_east, cell_north, probability
 
@@ -401,7 +450,8 @@ def generate_points_random(
         weights (numpy.typing.ArrayLike | None): An optional two-dimensional
             raster of non-negative weights in WGS84 (EPSG:4326) geodetic
             coordinates, with rows from north to south and columns from west
-            to east (as in a GeoTIFF). Not-a-number values have zero weight.
+            to east (as in a GeoTIFF). Not-a-number values, and those masked
+            in a masked array, have zero weight.
         weights_bounds (tuple[float, float, float, float]): The bounds (west,
             south, east, north) of the weights raster in degrees.
         density (bool): True, if weights are per unit area (for example,
@@ -431,9 +481,7 @@ def generate_points_random(
             weights, weights_bounds, density, None if mask is None else mask.bounds
         )
         if mask is not None:
-            # discard cells outside the mask
-            inside = shapely.intersects(mask, shapely.box(*cells[:4]))
-            cells = tuple(values[inside] for values in cells)
+            cells = _clip_weighted_cells(cells, mask)
             regions = np.full(len(cells[0]), mask)
         cell_west, cell_south, cell_east, cell_north, probability = cells
     else:
@@ -444,9 +492,7 @@ def generate_points_random(
         cell_west, cell_south, cell_east, cell_north = (
             np.array([GLOBAL_BOUNDS]) if regions is None else shapely.bounds(regions)
         ).T
-        probability = (cell_east - cell_west) * (
-            np.sin(np.radians(cell_north)) - np.sin(np.radians(cell_south))
-        )
+        probability = _get_areas(cell_west, cell_south, cell_east, cell_north)
     cumulative = np.cumsum(probability)
     if len(cumulative) == 0 or not cumulative[-1] > 0:
         raise ValueError(
