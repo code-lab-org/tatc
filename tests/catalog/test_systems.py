@@ -703,6 +703,21 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "usgs_streamgages": (
+        "partial",
+        {
+            "gauge": (
+                "partial",
+                0,
+                [
+                    "ground_elevation_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
 }
 
 EPOCH = datetime(2026, 11, 1, tzinfo=timezone.utc)
@@ -1715,11 +1730,13 @@ class TestBuild(unittest.TestCase):
         """
         Test that no two stations of a surface network are at the same position,
         as repeated records of a station are, except in networks of cameras
-        (whose tables give headings), several of which may share a mount.
+        (whose tables give headings), several of which may share a mount, and of
+        streamgages, which may be above and below a dam or structure at one
+        position.
         """
         for system in list_systems(system_class="surface_network"):
             table = system.stations.load()
-            if "heading" in table.columns:
+            if "heading" in table.columns or system.id == "usgs_streamgages":
                 continue
             # about 100 m
             points = MultiPoint(table[["longitude", "latitude"]].to_numpy())
