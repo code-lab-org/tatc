@@ -54,7 +54,8 @@ _load_page_script("catalog_page").write_catalog_page(_VALIDATION / "catalog.rst"
 _load_page_script("systems_page").write_systems_page(_VALIDATION / "systems.rst")
 
 
-# the extension of the links between the API reference and the notebooks
+# the extensions of the links between the API reference and the notebooks, and
+# of the links of names in docstrings
 sys.path.insert(0, str(pathlib.Path(__file__).parent / "_extensions"))
 
 # -- General configuration ---------------------------------------------------
@@ -76,6 +77,7 @@ extensions = [
     "sphinx.ext.napoleon",
     "sphinxcontrib.autodoc_pydantic",
     "cross_links",
+    "name_links",
 ]
 
 napoleon_google_docstring = True
@@ -98,6 +100,10 @@ intersphinx_mapping = {
     "shapely": ("https://shapely.readthedocs.io/en/stable/", None),
     "geopandas": ("https://geopandas.org/en/stable/", None),
     "pandas": ("https://pandas.pydata.org/docs/", None),
+    "numpy": ("https://numpy.org/doc/stable/", None),
+    "scipy": ("https://docs.scipy.org/doc/scipy/", None),
+    "matplotlib": ("https://matplotlib.org/stable/", None),
+    "xarray": ("https://docs.xarray.dev/en/stable/", None),
 }
 myst_enable_extensions = ["amsmath", "dollarmath", "html_image"]
 nb_execution_mode = "off"

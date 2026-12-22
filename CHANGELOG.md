@@ -10,7 +10,7 @@ Added:
  - Instruments have a `view_frame`: the velocity frame, nadir reference, attitude, and yaw angle from which their views are rotated, whose `arguments` give them to the functions of views in `tatc.utils`.
  - Criteria (`tradespace.Criteria`) have methods by which to judge designs in code of one's own: `of` (criteria from a mapping of objectives), `statistic_of`, `resolved_statistics`, `signs`, `tolerance_values`, `costs_of`, `violation_of`, and `combiners`, and `Across` has `weights_of`.
  - `tatc.preprocess`, `tatc.sizing`, `tatc.tradespace`, and `tatc.visualization` are available after `import tatc`, each imported when first used, as the other packages are. They raised an `AttributeError` unless imported by name.
- - The documentation has pages of the configuration (`tatc.config`), the constants (`tatc.constants`), and this change log, and links the names in docstrings to their documentation.
+ - The documentation has pages of the configuration (`tatc.config`), the constants (`tatc.constants`), and this change log, and links the names in docstrings to their documentation, including those of other packages, by the modules that define them (shown by the name to import), and of NumPy, SciPy, Matplotlib, and xarray.
  - The documentation has a user guide, which lists the functions that answer common questions and explains the conventions of inputs and results, a quickstart, and tables that summarize the pages of the API reference. The functions name the notebooks that use them, and the notebooks the functions that they use.
  - The docstrings of the analysis functions name the columns of their results, with their meanings and units, and those of the most used functions and object schemas have an example, which the tests run.
 

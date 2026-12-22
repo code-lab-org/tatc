@@ -37,6 +37,28 @@ def get_examples():
     return examples
 
 
+def has_name(name):
+    """
+    Gets whether a module, or an attribute (or field) in one, has a full name.
+    """
+    parts = name.split(".")
+    for i in range(len(parts), 0, -1):
+        try:
+            value = importlib.import_module(".".join(parts[:i]))
+        except ImportError:
+            continue
+        for part in parts[i:]:
+            if part in getattr(value, "__annotations__", {}) or part in getattr(
+                value, "model_fields", {}
+            ):
+                return True
+            if not hasattr(value, part):
+                return False
+            value = getattr(value, part)
+        return True
+    return False
+
+
 class TestDocumentation(unittest.TestCase):
     """
     Unit tests for the documentation.
@@ -79,6 +101,21 @@ class TestDocumentation(unittest.TestCase):
                 module, _, attribute = name.rpartition(".")
                 with self.subTest(page=page.name, name=name):
                     self.assertTrue(hasattr(importlib.import_module(module), attribute))
+
+    def test_docstring_names(self):
+        """The full names of TAT-C in docstrings, which link, exist."""
+        names = set()
+        for path in SOURCE.rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(
+                    node, (ast.Module, ast.ClassDef, ast.FunctionDef)
+                ) and ast.get_docstring(node):
+                    text = " ".join(ast.get_docstring(node).split())
+                    names.update(re.findall(r"`(tatc(?:\.\w+)+)(?:\(\))?`", text))
+        self.assertGreater(len(names), 50)
+        for name in sorted(names):
+            with self.subTest(name=name):
+                self.assertTrue(has_name(name))
 
     def test_docstring_examples(self):
         """
