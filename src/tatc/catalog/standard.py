@@ -20,7 +20,7 @@ import pandas as pd
 
 if TYPE_CHECKING:
     from .records import ConfigurationRecord
-    from .schemas import InstrumentEntry
+    from .entries import InstrumentEntry
 
 STANDARD_VERSION = 12
 """The version of the thresholds in `get_gates`."""

@@ -85,31 +85,31 @@ See :doc:`/validation/standard`.
 Schemas
 -------
 
-The schemas of the files of entries.
+The schemas of the files of entries, which ``tatc.catalog.schemas`` gathers.
 
-.. autopydantic_model:: tatc.catalog.schemas.Configuration
+.. autopydantic_model:: tatc.catalog.entries.Configuration
 
-.. autopydantic_model:: tatc.catalog.schemas.InstrumentSpecification
+.. autopydantic_model:: tatc.catalog.specifications.InstrumentSpecification
 
-.. autopydantic_model:: tatc.catalog.schemas.Provenance
+.. autopydantic_model:: tatc.catalog.specifications.Provenance
 
-.. autopydantic_model:: tatc.catalog.schemas.TiltSchedule
+.. autopydantic_model:: tatc.catalog.tilt_schedules.TiltSchedule
 
-.. autopydantic_model:: tatc.catalog.schemas.LimbScan
+.. autopydantic_model:: tatc.catalog.soundings.LimbScan
 
-.. autopydantic_model:: tatc.catalog.schemas.ScanStart
+.. autopydantic_model:: tatc.catalog.soundings.ScanStart
 
-.. autopydantic_model:: tatc.catalog.schemas.Occultation
+.. autopydantic_model:: tatc.catalog.soundings.Occultation
 
-.. autopydantic_model:: tatc.catalog.schemas.Reflection
+.. autopydantic_model:: tatc.catalog.soundings.Reflection
 
-The schemas of the files of systems.
+The schemas of the files of systems, which ``tatc.catalog.system_schemas`` gathers.
 
-.. autopydantic_model:: tatc.catalog.system_schemas.OrbitConfiguration
+.. autopydantic_model:: tatc.catalog.system_configurations.OrbitConfiguration
 
-.. autopydantic_model:: tatc.catalog.system_schemas.RadarConfiguration
+.. autopydantic_model:: tatc.catalog.system_configurations.RadarConfiguration
 
-.. autopydantic_model:: tatc.catalog.system_schemas.SurfaceConfiguration
+.. autopydantic_model:: tatc.catalog.system_configurations.SurfaceConfiguration
 
 .. autopydantic_model:: tatc.catalog.system_orbits.SunSynchronousPlane
 
@@ -117,7 +117,7 @@ The schemas of the files of systems.
 
 .. autopydantic_model:: tatc.catalog.system_orbits.GeostationarySlot
 
-.. autopydantic_model:: tatc.catalog.system_schemas.StationTable
+.. autopydantic_model:: tatc.catalog.networks.StationTable
 
 Records
 -------
