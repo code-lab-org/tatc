@@ -19,6 +19,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, ClassVar, Literal
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
 import shapely
@@ -839,7 +840,8 @@ class SystemEntry(_TieredEntry, _CatalogModel):
             `members` (spacecraft or stations), number of those built by
             default (`active`: spacecraft neither retired nor in storage, or
             every station), and `role` (`observing`, `transmitting` for
-            navigation satellites, or `relaying` for data relay satellites).
+            navigation satellites, `relaying` for data relay satellites, or
+            `receiving` for ground stations).
         """
         return {
             "system": self.id,
@@ -1032,18 +1034,19 @@ class SatelliteSystem(SystemEntry):
             return {member: [] for member in members}
         if payload is True:
             return {member: self.get_payload_references(member) for member in members}
-        # (a reference may name a configuration after a colon)
-        platforms = {
-            reference: _loader().find_reference(reference)[0].platforms
+        # (a reference may name a configuration after a colon; one given twice
+        # is kept, for `build_payload` to reject)
+        platforms = [
+            (reference, _loader().find_reference(reference)[0].platforms)
             for reference in _as_list(payload)
-        }
+        ]
         carried = {
-            member: [ref for ref, listed in platforms.items() if member in listed]
+            member: [ref for ref, listed in platforms if member in listed]
             for member in members
         }
         uncarried = [
             ref
-            for ref in platforms
+            for ref, _ in platforms
             if not any(ref in references for references in carried.values())
         ]
         if uncarried:
@@ -1425,14 +1428,20 @@ class _NetworkSystem(SystemEntry):
         return [self.stations.provenance]
 
     def _select_stations(
-        self, members: str | Sequence[str] | None, region: BaseGeometry | None
+        self,
+        members: str | Sequence[str] | None,
+        region: BaseGeometry | gpd.GeoSeries | gpd.GeoDataFrame | None,
+        defaults: Sequence[str] = (),
     ) -> tuple[pd.DataFrame, np.ndarray]:
         """
         Selects the rows of stations to build, with the elevations (meters) of
-        their ground above the WGS 84 ellipsoid.
+        their ground above the WGS 84 ellipsoid: the members given, or else the
+        `defaults` of a configuration, or else every station.
         """
         table = self.stations.load()
-        if members is not None:
+        if members is None and defaults:
+            table = table.set_index("id", drop=False).loc[list(defaults)]
+        elif members is not None:
             members = _as_list(members)
             identifiers = self._find_members(members)
             unknown = [m for m, i in zip(members, identifiers) if i is None]
@@ -1442,7 +1451,7 @@ class _NetworkSystem(SystemEntry):
             # in the order of the members
             table = table.set_index("id", drop=False).loc[identifiers]
         if region is not None:
-            within = shapely.intersects_xy(
+            within = _is_within(
                 region, table.longitude.to_numpy(), table.latitude.to_numpy()
             )
             if members is not None and not within.all():
@@ -1483,7 +1492,7 @@ class RadarNetwork(_NetworkSystem):
         *,
         grade: SystemGrade | str | None = None,
         members: str | Sequence[str] | None = None,
-        region: BaseGeometry | None = None,
+        region: BaseGeometry | gpd.GeoSeries | gpd.GeoDataFrame | None = None,
     ) -> list[RadarStation]:
         """
         Builds the radar stations of a configuration (see
@@ -1500,8 +1509,11 @@ class RadarNetwork(_NetworkSystem):
             members (str | Sequence[str] | None): The identifiers (or names)
                 of the stations to build, in the order of the stations. By
                 default, every station (in the order of the table).
-            region (shapely.geometry.base.BaseGeometry | None): A region
-                (longitude and latitude) within which to build stations.
+            region (shapely.geometry.base.BaseGeometry | geopandas.GeoSeries | geopandas.GeoDataFrame | None):
+                A region (longitude and latitude, unless it is a series or data
+                frame of another coordinate reference system) within which to
+                build stations. A region across the antimeridian has longitudes
+                beyond 180 degrees (such as from 170 to 190), or is split there.
 
         Returns:
             list[RadarStation]: The stations.
@@ -1539,7 +1551,7 @@ class SurfaceNetwork(_NetworkSystem):
         *,
         grade: SystemGrade | str | None = None,
         members: str | Sequence[str] | None = None,
-        region: BaseGeometry | None = None,
+        region: BaseGeometry | gpd.GeoSeries | gpd.GeoDataFrame | None = None,
         radius: float | None = None,
     ) -> list[SurfacePlatform]:
         """
@@ -1556,8 +1568,11 @@ class SurfaceNetwork(_NetworkSystem):
             members (str | Sequence[str] | None): The identifiers (or names)
                 of the stations to build, in the order of the stations. By
                 default, every station (in the order of the table).
-            region (shapely.geometry.base.BaseGeometry | None): A region
-                (longitude and latitude) within which to build stations.
+            region (shapely.geometry.base.BaseGeometry | geopandas.GeoSeries | geopandas.GeoDataFrame | None):
+                A region (longitude and latitude, unless it is a series or data
+                frame of another coordinate reference system) within which to
+                build stations. A region across the antimeridian has longitudes
+                beyond 180 degrees (such as from 170 to 190), or is split there.
             radius (float | None): The radius (meters) of the area that the
                 in-situ instruments represent, for the variable of a study,
                 instead of the cataloged assumption.
@@ -1633,7 +1648,7 @@ class GroundNetwork(_NetworkSystem):
         *,
         grade: SystemGrade | str | None = None,
         members: str | Sequence[str] | None = None,
-        region: BaseGeometry | None = None,
+        region: BaseGeometry | gpd.GeoSeries | gpd.GeoDataFrame | None = None,
         min_elevation_angle: float | None = None,
         communications: bool = True,
     ) -> list[GroundStation]:
@@ -1653,8 +1668,11 @@ class GroundNetwork(_NetworkSystem):
                 of the stations to build, in the order of the stations. By
                 default, those of the configuration (or every station, in the
                 order of the table).
-            region (shapely.geometry.base.BaseGeometry | None): A region
-                (longitude and latitude) within which to build stations.
+            region (shapely.geometry.base.BaseGeometry | geopandas.GeoSeries | geopandas.GeoDataFrame | None):
+                A region (longitude and latitude, unless it is a series or data
+                frame of another coordinate reference system) within which to
+                build stations. A region across the antimeridian has longitudes
+                beyond 180 degrees (such as from 170 to 190), or is split there.
             min_elevation_angle (float | None): The minimum elevation angle
                 (degrees) of a contact, instead of the configuration's.
             communications (bool): Whether the stations have their antennas
@@ -1668,9 +1686,7 @@ class GroundNetwork(_NetworkSystem):
                 that several stations have.
         """
         selected = self.configurations[self._select(configuration, grade)]
-        if members is None and selected.members:
-            members = list(selected.members)
-        table, ground = self._select_stations(members, region)
+        table, ground = self._select_stations(members, region, selected.members)
         angle = (
             selected.min_elevation_angle
             if min_elevation_angle is None
@@ -1771,6 +1787,29 @@ def parse_system(data: Mapping[str, Any]) -> SystemEntry:
         pydantic.ValidationError: If the data are not of a valid system.
     """
     return _SYSTEM_ADAPTER.validate_python(data)
+
+
+def _is_within(
+    region: BaseGeometry | gpd.GeoSeries | gpd.GeoDataFrame,
+    longitude: np.ndarray,
+    latitude: np.ndarray,
+) -> np.ndarray:
+    """
+    Checks whether positions are within a region as drawn, whose longitudes may
+    be beyond 180 degrees (as of one across the antimeridian).
+    """
+    if isinstance(region, (gpd.GeoSeries, gpd.GeoDataFrame)):
+        shapes = region.geometry
+        if shapes.crs is not None:
+            shapes = shapes.to_crs("EPSG:4326")
+        region = shapes.union_all()
+    return np.any(
+        [
+            shapely.intersects_xy(region, longitude + turn, latitude)
+            for turn in (-360, 0, 360)
+        ],
+        axis=0,
+    )
 
 
 def _build_radar(

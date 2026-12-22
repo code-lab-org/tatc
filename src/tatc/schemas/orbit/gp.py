@@ -966,32 +966,43 @@ class GeneralPerturbationsOrbit(BaseModel):
                 (`longitude`, decimal degrees)
         """
         start_time, end_time = to_time(start), to_time(end)
+        # times are in days from the start, as a Julian date in one number
+        # resolves only 40 microseconds
+        duration = (end_time.whole - start_time.whole) + (
+            end_time.tt_fraction - start_time.tt_fraction
+        )
+
+        def get_time(days: npt.NDArray) -> Time:
+            return constants.timescale.tt_jd(
+                start_time.whole, start_time.tt_fraction + days
+            )
+
         step = (
             min(self.get_orbit_period(i) for i in range(len(self.elements)))
             / 40
             / timedelta(days=1)
         )
-        tt = np.append(np.arange(start_time.tt, end_time.tt, step), end_time.tt)
+        days = np.append(np.arange(0, duration, step), duration)
         position, _ = self.get_orbit_track_at_time(
-            constants.timescale.tt_jd(tt)
+            get_time(days)
         ).frame_xyz_and_velocity(itrs)
         z = position.m[2]
         index = np.flatnonzero((z[:-1] < 0) & (z[1:] >= 0))
         # linear interpolation between the bracketing samples
-        guess = tt[index] + (tt[index + 1] - tt[index]) * (
+        guess = days[index] + (days[index + 1] - days[index]) * (
             -z[index] / (z[index + 1] - z[index])
         )
         for _ in range(10):
             if len(guess) == 0:
                 break
             position, velocity = self.get_orbit_track_at_time(
-                constants.timescale.tt_jd(guess)
+                get_time(guess)
             ).frame_xyz_and_velocity(itrs)
             correction_s = position.m[2] / velocity.m_per_s[2]
             guess = guess - correction_s / 86400
             if np.max(np.abs(correction_s)) < 1e-6:
                 break
-        guess = guess[(guess >= start_time.tt) & (guess < end_time.tt)]
+        guess = guess[(guess >= 0) & (guess < duration)]
         if len(guess) == 0:
             return pd.DataFrame(
                 {
@@ -999,7 +1010,7 @@ class GeneralPerturbationsOrbit(BaseModel):
                     "longitude": pd.Series([], dtype=float),
                 }
             )
-        nodes = constants.timescale.tt_jd(guess)
+        nodes = get_time(guess)
         position, _ = self.get_orbit_track_at_time(nodes).frame_xyz_and_velocity(itrs)
         return pd.DataFrame(
             {

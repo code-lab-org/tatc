@@ -45,8 +45,10 @@ from tatc.catalog.system_standard import (
     get_system_gates,
     serves_system,
 )
+import geopandas as gpd
+import shapely
 from shapely import STRtree
-from shapely.geometry import MultiPoint, box
+from shapely.geometry import MultiPoint, MultiPolygon, box
 
 from tatc.schemas import (
     Attitude,
@@ -1585,6 +1587,63 @@ class TestBuild(unittest.TestCase):
         self.assertEqual(ktlx.name, "KTLX")
         with self.assertWarnsRegex(UserWarning, "region"):
             self.assertEqual(get_system("nexrad").build(region=box(0, 0, 1, 1)), [])
+
+    def test_region_across_antimeridian(self):
+        """
+        Test that a region drawn across the antimeridian, with longitudes beyond
+        180 degrees on either side, has the stations of one split there.
+        """
+        system = get_system("asos")
+        split = MultiPolygon([box(170, 50, 180, 60), box(-180, 50, -160, 60)])
+        expected = [s.name for s in system.build(region=split)]
+        self.assertIn("CDB", expected)
+        for region in (box(170, 50, 200, 60), box(-190, 50, -160, 60)):
+            with self.subTest(bounds=region.bounds):
+                self.assertEqual(
+                    [s.name for s in system.build(region=region)], expected
+                )
+
+    def test_region_of_series(self):
+        """
+        Test that a region may be a series or data frame, in any coordinate
+        reference system.
+        """
+        system = get_system("uscrn")
+        # (a densified edge, as straight lines differ between the projections)
+        region = shapely.segmentize(box(-105, 30, -90, 45), 0.1)
+        expected = [s.name for s in system.build(region=region)]
+        self.assertGreater(len(expected), 1)
+        series = gpd.GeoSeries([region], crs="EPSG:4326")
+        for given in (
+            series,
+            gpd.GeoSeries([region]),
+            series.to_crs("EPSG:5070"),
+            gpd.GeoDataFrame(geometry=series),
+        ):
+            self.assertEqual([s.name for s in system.build(region=given)], expected)
+
+    def test_region_warnings(self):
+        """
+        Test that stations outside a region warn if they are given, but not if
+        they are those of the configuration.
+        """
+        system, region = get_system("noaa_ground_stations"), box(0, 60, 40, 90)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            stations = system.build("jpss", region=region)
+        self.assertEqual([s.name for s in stations], ["SvalSat"])
+        self.assertFalse([w for w in caught if "region" in str(w.message)])
+        with self.assertWarnsRegex(UserWarning, "McMurdo.*not within the region"):
+            system.build("jpss", members=["SvalSat", "McMurdo"], region=region)
+
+    def test_repeated_references(self):
+        """
+        Test that a reference given twice is rejected, by either name.
+        """
+        for payload in (["atms", "atms"], ["atms", "ATMS"]):
+            with self.subTest(payload=payload):
+                with self.assertRaisesRegex(ValueError, "more than once"):
+                    get_system("jpss").build(epoch=EPOCH, time_step=10, payload=payload)
 
     def test_surface_stations_are_distinct(self):
         """

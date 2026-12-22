@@ -26,7 +26,8 @@ from .records import _CatalogModel
 SLOT_EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
 """
 The epoch of a geostationary orbit built without one: as it is maintained at its
-longitude, any epoch gives the same subpoint.
+longitude, any epoch gives the same subpoint (but for the phase of its daily motion
+in latitude, if it is inclined, which is not cataloged).
 """
 
 # the optional values of orbits at the plane grade, which a configuration gives
@@ -282,7 +283,7 @@ class GeostationarySlot(_CatalogModel):
         Args:
             epoch (datetime | None): The epoch (by default, `SLOT_EPOCH`: as the
                 orbit is maintained at its longitude, any epoch gives the same
-                subpoint).
+                subpoint, but for the phase of an inclined orbit's daily motion).
             phase (float): Not used, as the longitude sets the position.
             right_ascension_ascending_node (float): Not used.
 
