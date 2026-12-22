@@ -9,7 +9,8 @@ one color, with the colorbar and the entries of the legend that explain them.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 
@@ -44,8 +45,12 @@ def _wrap(geometry: BaseGeometry) -> BaseGeometry:
     Gets a geometry drawn beyond 180 degrees of longitude (such as from 170
     to 190 degrees) in -180 to 180 degrees, split at the antimeridian.
     """
-    if shapely.get_type_id(geometry) in (3, 6, 7):
+    if shapely.get_type_id(geometry) in (3, 6):
         geometry = shapely.make_valid(geometry)
+    if shapely.get_type_id(geometry) == 7:
+        return shapely.geometrycollections(
+            [_wrap(part) for part in shapely.get_parts(geometry) if not part.is_empty]
+        )
     west, south, east, north = shapely.bounds(geometry)
     parts = []
     for turn in range(
@@ -254,13 +259,16 @@ def _norm(values: np.ndarray, vmin: float | None, vmax: float | None, norm: Any)
     Gets the normalization of values to colors: given (with the limits that it
     lacks set to those of the values, as matplotlib does), or of their range.
     """
+    # pylint: disable-next=import-outside-toplevel
+    from matplotlib.colors import LogNorm, Normalize
+
     finite = values[np.isfinite(values)]
     if norm is not None:
+        if isinstance(norm, LogNorm) and not norm.scaled() and not (finite > 0).any():
+            # any limits, as of values it cannot show (not those of the given one)
+            return LogNorm(vmin=1.0, vmax=10.0)
         norm.autoscale_None(finite)
         return norm
-    # pylint: disable-next=import-outside-toplevel
-    from matplotlib.colors import Normalize
-
     low = vmin if vmin is not None else (finite.min() if len(finite) else 0.0)
     high = vmax if vmax is not None else (finite.max() if len(finite) else 1.0)
     return Normalize(vmin=low, vmax=high)
@@ -275,6 +283,25 @@ def _add_colorbar(ax: Any, cmap: Any, norm: Any, label: str | None) -> Any:
     if label is not None:
         colorbar.set_label(label)
     return colorbar
+
+
+@contextmanager
+def _without_rendering(figure: Any) -> Iterator[None]:
+    """
+    Keeps geopandas from rendering a figure each time it plots on it (as it
+    does without a window), but for one of a window, once.
+    """
+    canvas = figure.canvas
+    # pylint: disable-next=import-outside-toplevel
+    from matplotlib.backend_bases import FigureCanvasBase
+
+    canvas.draw_idle = lambda *args, **kwargs: None
+    try:
+        yield
+    finally:
+        del canvas.draw_idle
+        if type(canvas).draw_idle is not FigureCanvasBase.draw_idle:
+            canvas.draw_idle()
 
 
 class ResultLayer:
@@ -339,9 +366,15 @@ class ResultLayer:
 
     @property
     def without(self) -> np.ndarray:
-        """Whether each result is without a value (or a group)."""
+        """
+        Whether each result is without a value (or one that the normalization
+        does not show, such as 0 of a logarithmic one), or without a group.
+        """
         if self.values is not None:
-            return ~np.isfinite(self.values)
+            finite = np.isfinite(self.values)
+            shown = np.zeros(len(finite), dtype=bool)
+            shown[finite] = ~np.ma.getmaskarray(self.norm(self.values[finite]))
+            return ~shown
         if self.groups is not None:
             return self.groups.isna().to_numpy()
         return np.zeros(len(self.shown), dtype=bool)
@@ -366,6 +399,11 @@ class ResultLayer:
             if selected.any():
                 self.projected[selected].plot(ax=ax, **{**options, **colors})
 
+        with _without_rendering(ax.figure):
+            self._plot(shown, plot)
+
+    def _plot(self, shown: np.ndarray, plot: Callable) -> None:
+        """Plots the results shown by their colors."""
         without = self.without
         if self.values is not None:
             plot(shown & without, color=MISSING)
@@ -375,7 +413,7 @@ class ResultLayer:
             for group, color in self.colors.items():
                 plot(shown & (self.groups == group).to_numpy(), color=color)
             plot(shown & without, color=MISSING)
-        elif "facecolor" in options:
+        elif "facecolor" in self.style:
             plot(shown)
         else:
             plot(shown, color=self.colors[None])

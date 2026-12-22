@@ -184,8 +184,10 @@ def _style(style: Mapping[str, Any]) -> dict[str, Any]:
     return styles
 
 
-def _first_color(colors: Sequence[str] | Mapping[Any, str]) -> str:
-    """Gets the first of colors (in order, or by group)."""
+def _first_color(colors: str | Sequence[str] | Mapping[Any, str]) -> str:
+    """Gets the first of colors (one, in order, or by group)."""
+    if isinstance(colors, str):
+        return colors
     if len(colors) == 0:
         raise ValueError("colors needs at least one color")
     if isinstance(colors, Mapping):
@@ -194,9 +196,11 @@ def _first_color(colors: Sequence[str] | Mapping[Any, str]) -> str:
 
 
 def _group_colors(
-    groups: Sequence, colors: Sequence[str] | Mapping[Any, str]
+    groups: Sequence, colors: str | Sequence[str] | Mapping[Any, str]
 ) -> dict[Any, str]:
-    """Gets the color of each group: given by group, or in order."""
+    """Gets the color of each group: given by group, in order, or one of all."""
+    if isinstance(colors, str):
+        colors = (colors,)
     if len(colors) == 0:
         raise ValueError("colors needs at least one color")
     if isinstance(colors, Mapping):
@@ -323,6 +327,8 @@ def _positions(frame: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     results of different kinds, concatenated, each have their own), in
     longitude and latitude (positions are given in them).
     """
+    if "position" not in frame.columns and not isinstance(frame, gpd.GeoDataFrame):
+        raise ValueError("the results have no positions (a GeoDataFrame, or position)")
     frame = _geographic(frame)
     longitudes = np.full(len(frame), np.nan)
     latitudes = np.full(len(frame), np.nan)

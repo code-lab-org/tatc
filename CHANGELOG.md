@@ -54,6 +54,8 @@ Changed:
  - `animate_results` takes the labels of results without a value (`missing`) and of results of one color (`name`), as `plot_map` does, and by default its legend explains the results without a value.
  - Groups of an ordered categorical column (such as `by="level"`) are in the order of its categories in the plots of results and trade studies.
  - `create_map` raises a `ValueError` for bounds that are not finite, or with a south beyond the north.
+ - `plot_map` no longer renders the figure once for each group or color of its results: maps are drawn once, when they are shown or saved.
+ - `plot_stations` takes one station, or a GeoSeries of points, and the `colors` of plots may be one color. Results without positions (`plot_density` and `plot_local_times`), and `plot_cdf` of sets of durations and of other numbers, raise a `ValueError` rather than being drawn empty or without a unit.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -140,6 +142,9 @@ Fixed:
  - `animate_results` with a `norm` without limits (such as `LogNorm()`) takes those of the values, as `plot_map` does, rather than raising an error or showing the wrong colors.
  - Durations held as objects (such as with `None`) and columns whose names are not text can be plotted, and `plot_stations` takes names that are numbers with some missing.
  - Invalid colors or styles no longer leave an empty figure.
+ - `plot_field` does not show the masked values of a masked array (as of a netCDF variable), whose fill values (such as 1e20) were drawn and set the colors of the others. It takes curvilinear grids with missing coordinates (such as beyond the disk viewed from a geostationary orbit), and invalid geometries `within` which it is shown.
+ - Values that a `norm` does not show (such as 0 with `LogNorm()`) are drawn as results without a value, rather than invisible, and `LogNorm()` without any positive values does not raise an error.
+ - An orthographic map of all longitudes between latitudes (such as `extent=(-180, 60, 180, 90)`, centered on the pole) shows all that is seen of them, rather than half of the cap.
 
 ## 3.11.0
 

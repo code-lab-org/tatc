@@ -276,11 +276,18 @@ class TestSummaries(unittest.TestCase):
                         delta=0.5,
                     )
 
+    def test_sets_of_durations_and_numbers(self):
+        durations = pd.Series(pd.to_timedelta([1, 2], unit="h"))
+        with self.assertRaisesRegex(ValueError, "durations"):
+            plot_cdf({"A": durations, "B": [1, 2]})
+
     def test_invalid_bins_and_colors(self):
         results = gpd.GeoDataFrame({"x": [1.0]}, geometry=[shapely.Point(0, 0)])
         figures = plt.get_fignums()
         with self.assertRaisesRegex(ValueError, "bins"):
             plot_statistic_map(results, "x", bins=0)
+        with self.assertRaisesRegex(ValueError, "bins"):
+            plot_statistic_map(results, "x", bins=[0, np.nan, 2])
         with self.assertRaisesRegex(ValueError, "color"):
             plot_statistic_map(results, "x", color="r")
         self.assertEqual(plt.get_fignums(), figures)

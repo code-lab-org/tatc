@@ -5,6 +5,7 @@ Unit tests for maps of TAT-C results.
 """
 
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
@@ -20,6 +21,7 @@ try:
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.colors import LogNorm, to_rgba
     import cartopy.crs as ccrs
 except ImportError:  # pragma: no cover
     plt = None
@@ -892,6 +894,16 @@ class TestGeometriesOnMaps(unittest.TestCase):
         self.assertEqual(projected[3], shapely.Point(-160, 5))
         self.assertEqual(projected[4], drawn[4])
 
+    def test_collection_beyond_180(self):
+        line = shapely.LineString([(181, 0), (185, 5)])
+        projected = _project_geometries(
+            [shapely.GeometryCollection([shapely.box(170, 0, 175, 5), line])],
+            ccrs.PlateCarree(),
+        )[0]
+        self.assertEqual(projected.area, 25)
+        self.assertEqual([part.geom_type for part in projected.geoms][1], "LineString")
+        self.assertEqual(projected.geoms[1].bounds, (-179, 0, -175, 5))
+
     def test_hole_wound_as_exterior(self):
         ring = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
         polygon = shapely.Polygon(
@@ -941,6 +953,12 @@ class TestGeometriesOnMaps(unittest.TestCase):
                     )
                     self.assertLess(error, 0.06)
                     self.assertLessEqual(error, error_of_one + 1e-9)
+
+    def test_orthographic_cap(self):
+        ax = _map(extent=(-180, 60, 180, 90), projection="orthographic", center=(0, 90))
+        radius = 6378137 * np.cos(np.radians(60))
+        for low, high in (ax.get_xlim(), ax.get_ylim()):
+            np.testing.assert_allclose((low, high), (-radius, radius), rtol=0.01)
 
     def test_order_of_bounds(self):
         for extent in ((0, 30, 20, 10), (0, np.nan, 20, 10)):
@@ -996,6 +1014,46 @@ class TestValues(unittest.TestCase):
                 plot(results, **arguments)
         self.assertEqual(plt.get_fignums(), figures)
 
+    def test_values_not_on_a_logarithmic_scale(self):
+        norm = LogNorm()
+        ax = plot_map(self.results.assign(x=[0.0, 5.0]), "x", norm=norm, ax=_map())
+        labels = [text.get_text() for text in ax.get_legend().get_texts()]
+        self.assertEqual(labels, ["No value"])
+        self.assertGreater(norm.vmin, 0)
+        for value in (0.0, np.nan):
+            norm = LogNorm()
+            ax = plot_map(self.results.assign(x=value), "x", norm=norm, ax=_map())
+            ax.figure.canvas.draw()
+            self.assertFalse(norm.scaled())
+
+    def test_one_color_of_groups(self):
+        for by in (None, "x"):
+            ax = plot_map(self.results, by=by, colors="tab:blue", ax=_map())
+            for collection in ax.collections:
+                np.testing.assert_allclose(
+                    collection.get_facecolor()[0], to_rgba("tab:blue")
+                )
+
+    def test_not_rendered_by_layers(self):
+        ax = _map()
+        with unittest.mock.patch.object(
+            type(ax.figure.canvas), "draw", autospec=True
+        ) as draw:
+            plot_map(self.results, by="x", ax=ax)
+        draw.assert_not_called()
+        self.assertNotIn("draw_idle", vars(ax.figure.canvas))
+
+    def test_other_stations(self):
+        for stations in (
+            self.results.geometry,
+            GroundStation(name="A", latitude=0, longitude=0),
+        ):
+            self.assertEqual(len(plot_stations(stations, ax=_map()).lines), 1)
+
+    def test_results_without_positions(self):
+        with self.assertRaisesRegex(ValueError, "no positions"):
+            plot_density(pd.DataFrame({"x": [1]}), ax=_map())
+
     def test_stations_named_by_number(self):
         ax = plot_stations(self.results.assign(name=[1.0, np.nan]), ax=_map())
         self.assertEqual([text.get_text() for text in ax.texts], ["1.0", ""])
@@ -1041,6 +1099,28 @@ class TestFieldsWithin(unittest.TestCase):
             ):
                 self.assertEqual(self._count(longitudes, [-5, 0, 5], within), 12)
         self.assertEqual(self._count([0, 10], [0, 10], shapely.Polygon()), 0)
+
+    def test_masked_values(self):
+        values = np.ma.masked_equal([[1.0, 1e20], [2.0, 3.0]], 1e20)
+        ax = plot_field(values, [0, 1], [0, 1], ax=_map())
+        self.assertEqual(ax.collections[0].get_array().count(), 3)
+        self.assertEqual(ax.figure.axes[1].get_xlim(), (1, 3))
+        with self.assertRaisesRegex(ValueError, "durations"):
+            plot_field(np.ones((2, 2), "timedelta64[s]"), [0, 1], [0, 1], ax=_map())
+
+    def test_missing_coordinates(self):
+        # as beyond the disk of the Earth viewed from a geostationary orbit
+        longitudes, latitudes = np.meshgrid(np.arange(5.0), np.arange(4.0))
+        longitudes[0, :] = longitudes[2, 3:] = latitudes[3, 0] = np.nan
+        ax = plot_field(np.ones((4, 5)), longitudes, latitudes, ax=_map())
+        self.assertEqual(ax.collections[0].get_array().count(), 20 - 5 - 2 - 1)
+        with self.assertRaisesRegex(ValueError, "no longitudes"):
+            plot_field(np.ones((4, 5)), longitudes * np.nan, latitudes, ax=_map())
+
+    def test_invalid_geometries(self):
+        bow_tie = shapely.Polygon([(0, 0), (10, 10), (10, 0), (0, 10)])
+        within = [bow_tie, shapely.box(3, 3, 8, 12), None]
+        self.assertEqual(self._count([1, 5, 9], [2, 5], within), 5)
 
     def test_fields_without_coordinates(self):
         with self.assertRaisesRegex(ValueError, "each latitude"):

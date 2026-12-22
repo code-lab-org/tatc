@@ -256,16 +256,21 @@ def _limit_latitudes(ax: Any, south: float, north: float) -> None:
         ax.set_ylim(max(low, xy[0, 1]), min(high, xy[1, 1]))
 
 
-def _set_polar_extent(ax: Any, south: float, north: float) -> None:
+def _set_azimuthal_extent(ax: Any, south: float, north: float) -> None:
     """
-    Sets the extent of polar map axes to all longitudes between latitudes
-    (degrees): around the pole, to the latitude farthest from it.
+    Sets the extent of polar or orthographic map axes to all longitudes
+    between latitudes (degrees): around the pole, to the latitude farthest
+    from it, or to those seen of the globe.
     """
     ccrs = _crs()
-    latitude = south if isinstance(ax.projection, ccrs.NorthPolarStereo) else north
-    longitudes = np.linspace(-180.0, 180.0, 361)
+    if isinstance(ax.projection, ccrs.Orthographic):
+        latitudes = np.linspace(south, north, 91)
+    else:
+        is_north = isinstance(ax.projection, ccrs.NorthPolarStereo)
+        latitudes = np.array([south if is_north else north])
+    grid = np.meshgrid(np.linspace(-180.0, 180.0, 361), latitudes)
     xy = ax.projection.transform_points(
-        ccrs.PlateCarree(), longitudes, np.full(len(longitudes), latitude)
+        ccrs.PlateCarree(), grid[0].ravel(), grid[1].ravel()
     )
     xy = xy[np.isfinite(xy[:, :2]).all(axis=1)]
     if len(xy) == 0 or np.ptp(xy[:, 0]) <= 0 or np.ptp(xy[:, 1]) <= 0:
@@ -306,8 +311,9 @@ def _set_extent(
             west = (center + start + 180) % 360 - 180
             east = west + end - start
     if east - west >= 360:
-        if polar:
-            _set_polar_extent(ax, south, north)
+        bounded = south > -90 or north < 90
+        if polar or (bounded and isinstance(ax.projection, ccrs.Orthographic)):
+            _set_azimuthal_extent(ax, south, north)
         else:
             ax.set_global()
             _limit_latitudes(ax, south, north)
@@ -405,7 +411,7 @@ def create_map(
     if extent is None and _is_polar(ax.projection):
         # the hemisphere of a polar map
         north = isinstance(ax.projection, ccrs.NorthPolarStereo)
-        _set_polar_extent(ax, *((0.0, 90.0) if north else (-90.0, 0.0)))
+        _set_azimuthal_extent(ax, *((0.0, 90.0) if north else (-90.0, 0.0)))
     elif extent is None:
         ax.set_global()
     else:
@@ -451,7 +457,7 @@ def plot_map(
     vmin: float | None = None,
     vmax: float | None = None,
     norm: Any = None,
-    colors: Sequence[str] | Mapping[Any, str] = COLORS,
+    colors: str | Sequence[str] | Mapping[Any, str] = COLORS,
     names: Mapping[Any, str] | Callable[[Any], str] | None = None,
     label: str | None = None,
     missing: str | None = "No value",
@@ -485,7 +491,7 @@ def plot_map(
         norm (matplotlib.colors.Normalize | None): The normalization of
             values to colors (such as logarithmic), instead of `vmin` and
             `vmax`.
-        colors (Sequence[str] | Mapping): The colors of groups, in order (or
+        colors (str | Sequence[str] | Mapping): The colors of groups, in order (or
             by group); the first is the color of results without groups.
         names (Mapping | Callable | None): The names of groups in the
             legend, by value (or a function of it), or `None` for their
@@ -493,7 +499,8 @@ def plot_map(
         label (str | None): The label of the colorbar, or `None` for the
             name of the column (with the unit of durations).
         missing (str | None): The label in the legend of results without a
-            value (or group, shown in a neutral color), or `None` for none.
+            value (or group), or with one that `norm` does not show (such as 0
+            on a logarithmic scale), in a neutral color, or `None` for none.
         name (str | None): The label in the legend of results of one color
             (neither by a column nor by group), or `None` for none.
         legend (str | None): The location of the legend of groups (or of
@@ -598,7 +605,7 @@ def plot_track(
     *,
     by: str | None = "satellite",
     max_gap: timedelta | None = None,
-    colors: Sequence[str] | Mapping[Any, str] = COLORS,
+    colors: str | Sequence[str] | Mapping[Any, str] = COLORS,
     names: Mapping[Any, str] | Callable[[Any], str] | None = None,
     name: str | None = None,
     legend: str | None = "lower left",
@@ -620,7 +627,7 @@ def plot_track(
         max_gap (datetime.timedelta | None): The longest time between
             consecutive points of a line, or `None` for twice the most common
             time between them (of points at distinct times).
-        colors (Sequence[str] | Mapping): The colors of the platforms, in
+        colors (str | Sequence[str] | Mapping): The colors of the platforms, in
             order (or by platform).
         names (Mapping | Callable | None): The names of the platforms in the
             legend, or `None` for their values.
@@ -693,7 +700,7 @@ def plot_track(
 
 
 def plot_stations(
-    stations: Sequence[Any] | gpd.GeoDataFrame,
+    stations: Any | Sequence[Any] | gpd.GeoDataFrame | gpd.GeoSeries,
     *,
     labels: bool = True,
     color: str = INK,
@@ -708,9 +715,10 @@ def plot_stations(
     radars): a marker at each, labeled with its name.
 
     Args:
-        stations (Sequence | geopandas.GeoDataFrame): The stations: with a
-            `latitude`, `longitude`, and `name` each (such as
-            `tatc.schemas.GroundStation`), or points with a `name` column.
+        stations (Sequence | geopandas.GeoDataFrame | geopandas.GeoSeries):
+            The stations (or one): with a `latitude`, `longitude`, and `name`
+            each (such as `tatc.schemas.GroundStation`), or points (with a
+            `name` column, if labeled).
         labels (bool): `True` to label the stations with their names.
         color (str): The color of the markers and labels.
         marker (str): The marker of the stations.
@@ -725,6 +733,10 @@ def plot_stations(
     Returns:
         cartopy.mpl.geoaxes.GeoAxes: the map axes
     """
+    if isinstance(stations, gpd.GeoSeries):
+        stations = gpd.GeoDataFrame(geometry=stations)
+    elif hasattr(stations, "latitude") and hasattr(stations, "longitude"):
+        stations = [stations]
     if isinstance(stations, gpd.GeoDataFrame):
         longitudes, latitudes = _positions(stations)
         names = (
@@ -778,7 +790,7 @@ def plot_azimuths(
     column: str = "tp_tx_azimuth",
     *,
     by: str | None = "is_rising",
-    colors: Sequence[str] | Mapping[Any, str] = COLORS,
+    colors: str | Sequence[str] | Mapping[Any, str] = COLORS,
     names: Mapping[Any, str] | Callable[[Any], str] | None = None,
     name: str | None = None,
     legend: str | None = "lower left",
@@ -798,7 +810,7 @@ def plot_azimuths(
         column (str): The column of the azimuths (degrees).
         by (str | None): The column whose values group the observations
             (those of no group in a neutral color), or `None` for one group.
-        colors (Sequence[str] | Mapping): The colors of the groups, in order
+        colors (str | Sequence[str] | Mapping): The colors of the groups, in order
             (or by group).
         names (Mapping | Callable | None): The names of the groups in the
             legend, or `None` for their values (rising and setting, by

@@ -90,7 +90,7 @@ def _bins(values: np.ndarray, bins: int | Sequence[float]) -> np.ndarray:
             raise ValueError(f"bins must be positive, not {bins}")
     else:
         edges = np.asarray(bins, dtype=float)
-        if edges.ndim != 1 or len(edges) < 2 or np.any(np.diff(edges) <= 0):
+        if edges.ndim != 1 or len(edges) < 2 or not np.all(np.diff(edges) > 0):
             raise ValueError("bins needs at least 2 increasing edges")
         return edges
     # pylint: disable-next=import-outside-toplevel
@@ -297,7 +297,9 @@ def _series(values: Any | Mapping[str, Any]) -> dict[Any, pd.Series]:
     return {_UNNAMED: pd.Series(values)}
 
 
-def _colors_of_sets(names: list, colors: Sequence[str] | Mapping[Any, str]) -> dict:
+def _colors_of_sets(
+    names: list, colors: str | Sequence[str] | Mapping[Any, str]
+) -> dict:
     """Gets the colors of sets, by name: the first color of one unnamed set."""
     if names == [_UNNAMED]:
         return {_UNNAMED: _first_color(colors)}
@@ -315,7 +317,7 @@ def plot_cdf(
     unit: timedelta = timedelta(hours=1),
     quantiles: Sequence[float] = (),
     label: str | None = None,
-    colors: Sequence[str] | Mapping[str, str] = COLORS,
+    colors: str | Sequence[str] | Mapping[str, str] = COLORS,
     legend: str | None = "lower right",
     ax: Any = None,
 ) -> Any:
@@ -334,7 +336,7 @@ def plot_cdf(
             each distribution.
         label (str | None): The label of the values, or `None` for the name
             of a series (with the unit of durations).
-        colors (Sequence[str] | Mapping): The colors of the distributions, in
+        colors (str | Sequence[str] | Mapping): The colors of the distributions, in
             order (or by name).
         legend (str | None): The location of the legend of several
             distributions, or `None` for none.
@@ -344,10 +346,13 @@ def plot_cdf(
     Returns:
         matplotlib.axes.Axes: the axes
     """
+    series = _series(values)
+    durations = {_is_duration(value) for value in series.values() if len(value)}
+    if len(durations) > 1:
+        raise ValueError("the sets of values are durations and other numbers")
+    group_colors = _colors_of_sets(list(series), colors)
     if ax is None:
         _, ax = _pyplot().subplots(figsize=(7, 3.5), layout="constrained")
-    series = _series(values)
-    group_colors = _colors_of_sets(list(series), colors)
     for name, value in series.items():
         numbers = np.sort(_values(value, unit))
         numbers = numbers[np.isfinite(numbers)]
@@ -403,7 +408,7 @@ def plot_local_times(
     *,
     bins: int = 24,
     time_column: str | None = None,
-    colors: Sequence[str] | Mapping[str, str] = COLORS,
+    colors: str | Sequence[str] | Mapping[str, str] = COLORS,
     legend: str | None = "upper right",
     ax: Any = None,
 ) -> Any:
@@ -423,7 +428,7 @@ def plot_local_times(
         time_column (str | None): The column of the times of the
             observations, or `None` for the first of `epoch`, `time`, or
             `closest_time`, or else the midpoint of `start` and `end`.
-        colors (Sequence[str] | Mapping): The colors of the sets of
+        colors (str | Sequence[str] | Mapping): The colors of the sets of
             observations, in order (or by name).
         legend (str | None): The location of the legend of several sets, or
             `None` for none.

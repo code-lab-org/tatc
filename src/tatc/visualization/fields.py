@@ -16,6 +16,7 @@ from typing import Any
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import shapely
 from shapely.geometry.base import BaseGeometry
 
@@ -28,6 +29,40 @@ _LONGITUDES = ("lon", "longitude")
 
 _LATITUDES = ("lat", "latitude")
 """The names of the latitude coordinates of fields (degrees)."""
+
+
+def _numbers(values: Any) -> np.ndarray:
+    """
+    Gets numbers of an array, without those masked (as of a variable of a
+    netCDF file, whose masked values are a large number).
+    """
+    values = np.ma.asarray(values)
+    if values.dtype.kind in "mM":
+        raise ValueError("a field of durations or times needs numbers of a unit")
+    return values.astype(float).filled(np.nan)
+
+
+def _fill_coordinates(
+    longitudes: np.ndarray, latitudes: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Fills the missing coordinates of a curvilinear grid (as beyond the disk of
+    the Earth that a geostationary satellite views) with those of the last
+    cell along its row, or else its column, that has them.
+    """
+    missing = ~(np.isfinite(longitudes) & np.isfinite(latitudes))
+    if missing.all():
+        raise ValueError("the field has no longitudes and latitudes")
+    filled = (
+        pd.DataFrame(np.where(missing, np.nan, coordinates))
+        .ffill(axis=1)
+        .bfill(axis=1)
+        .ffill()
+        .bfill()
+        .to_numpy()
+        for coordinates in (longitudes, latitudes)
+    )
+    return tuple(filled)
 
 
 def _coordinate(field: Any, names: Sequence[str]) -> str:
@@ -84,9 +119,9 @@ def _field_grid(
                     "of its longitudes and latitudes (select one value of each)"
                 )
             return (
-                np.asarray(field.values, dtype=float),
-                np.asarray(field[lon].transpose(*field.dims).values, dtype=float),
-                np.asarray(field[lat].transpose(*field.dims).values, dtype=float),
+                _numbers(field.values),
+                _numbers(field[lon].transpose(*field.dims).values),
+                _numbers(field[lat].transpose(*field.dims).values),
             )
         extra = [dim for dim in field.dims if dim not in (lon, lat)]
         if extra:
@@ -96,15 +131,13 @@ def _field_grid(
             )
         field = field.transpose(lat, lon)
         return (
-            np.asarray(field.values, dtype=float),
-            np.asarray(field[lon].values, dtype=float),
-            np.asarray(field[lat].values, dtype=float),
+            _numbers(field.values),
+            _numbers(field[lon].values),
+            _numbers(field[lat].values),
         )
     if longitudes is None or latitudes is None:
         raise ValueError("a field of values needs its longitudes and latitudes")
-    values = np.asarray(field, dtype=float)
-    lon = np.asarray(longitudes, dtype=float)
-    lat = np.asarray(latitudes, dtype=float)
+    values, lon, lat = _numbers(field), _numbers(longitudes), _numbers(latitudes)
     if lon.ndim == 1 and lat.ndim == 1:
         shape = (len(lat), len(lon))
     else:  # of a curvilinear grid
@@ -138,7 +171,8 @@ def plot_field(
     observations of a period, to show what they observe).
 
     Args:
-        field (xarray.DataArray | numpy.ndarray): The field: a data array
+        field (xarray.DataArray | numpy.ndarray): The field (its missing or
+            masked values are not shown): a data array
             with coordinates of longitude and latitude in degrees (named
             `lon` or `longitude`, and `lat` or `latitude`; of its two
             dimensions, or two-dimensional, of a curvilinear grid) and no
@@ -177,19 +211,25 @@ def plot_field(
     if label is None and getattr(field, "name", None) is not None:
         label = str(field.name)
     values, lon, lat = _field_grid(field, longitudes, latitudes)
-    ax = create_map() if ax is None else ax
-    # longitudes are drawn as given (cartopy draws those beyond 180 degrees,
-    # such as of [0, 360), in place)
+    if lon.ndim == 2:
+        located = np.isfinite(lon) & np.isfinite(lat)
+        if not located.all():
+            values = np.where(located, values, np.nan)
+            lon, lat = _fill_coordinates(lon, lat)
     if within is not None:
         if isinstance(within, (gpd.GeoDataFrame, gpd.GeoSeries)):
             within = _geographic(within).geometry.to_numpy()
-        region = (
-            within
-            if isinstance(within, BaseGeometry)
-            else shapely.union_all(shapely.force_2d(np.asarray(within, dtype=object)))
-        )
+        elif isinstance(within, BaseGeometry):
+            within = [within]
+        within = shapely.force_2d(np.asarray(within, dtype=object))
+        invalid = ~shapely.is_valid(within) & ~shapely.is_missing(within)
+        within[invalid] = shapely.make_valid(within[invalid])
+        region = shapely.union_all(within)
         grid_lon, grid_lat = (lon, lat) if lon.ndim == 2 else np.meshgrid(lon, lat)
         values = np.where(_is_within(region, grid_lon, grid_lat), values, np.nan)
+    ax = create_map() if ax is None else ax
+    # longitudes are drawn as given (cartopy draws those beyond 180 degrees,
+    # such as of [0, 360), in place)
     values = np.ma.masked_invalid(values)
     if norm is None:
         norm = _norm(values.filled(np.nan), vmin, vmax, None)

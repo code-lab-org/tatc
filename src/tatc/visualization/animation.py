@@ -173,7 +173,7 @@ def animate_results(
     vmin: float | None = None,
     vmax: float | None = None,
     norm: Any = None,
-    colors: Sequence[str] | Mapping[Any, str] = COLORS,
+    colors: str | Sequence[str] | Mapping[Any, str] = COLORS,
     names: Mapping[Any, str] | Callable[[Any], str] | None = None,
     label: str | None = None,
     missing: str | None = "No value",
@@ -225,14 +225,15 @@ def animate_results(
             greatest value of all results.
         norm (matplotlib.colors.Normalize | None): The normalization of
             values to colors, instead of `vmin` and `vmax`.
-        colors (Sequence[str] | Mapping): The colors of groups, in order (or
+        colors (str | Sequence[str] | Mapping): The colors of groups, in order (or
             by group); the first is the color of results without groups.
         names (Mapping | Callable | None): The names of groups in the
             legend, or `None` for their values.
         label (str | None): The label of the colorbar, or `None` for the
             name of the column (with the unit of durations).
         missing (str | None): The label in the legend of results without a
-            value (or group, shown in a neutral color), or `None` for none.
+            value (or group), or with one that `norm` does not show (such as 0
+            on a logarithmic scale), in a neutral color, or `None` for none.
         name (str | None): The label in the legend of results of one color
             (neither by a column nor by group), or `None` for none.
         legend (str | None): The location of the legend of groups (or of
