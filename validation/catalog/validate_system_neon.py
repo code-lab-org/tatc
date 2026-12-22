@@ -1,34 +1,48 @@
 """
-Validates the catalog's NEON network (system `neon_terrestrial`) against
-independent station metadata and the towers reporting data, as of the day of
-the run (UTC).
+Validates the catalog's NEON networks (systems `neon_terrestrial` and
+`neon_aquatic`) against independent station metadata and the stations reporting
+data, as of the day of the run (UTC).
 
-* Siting: the table's tower positions compared with those of the AmeriFlux
-  network's NEON sites (a separate product, compiled from NEON's metadata, so
-  that it tests the table's transcription and drift more than its accuracy), and
-  their ground elevations with the USGS 3D Elevation Program (3DEP), through its
-  Elevation Point Query Service (bare-earth elevations of an independent survey,
-  above NAVD 88 or the local vertical datum). AmeriFlux's elevations are not
-  compared: some are of the site rather than the tower, kilometers off. The
-  percent of the table's towers found in AmeriFlux is `reference_matched`.
-* Membership: the sites with towers whose data of NEON's triple aspirated air
-  temperature (DP1.00003.001, at the top of each tower) include the latest month
-  that NEON's sites have published, compared with the table's towers. As the
-  table is built from the same sites, recall measures the towers added to the
-  network since the table's snapshot, and precision the table's towers that no
+* Siting: the ground elevations of the table's stations compared with the USGS
+  3D Elevation Program (3DEP), through its Elevation Point Query Service
+  (bare-earth elevations of an independent survey, above NAVD 88 or the local
+  vertical datum; over water, the surface of hydro-flattened water bodies). The
+  positions of `neon_terrestrial`'s towers are compared with those of the
+  AmeriFlux network's NEON sites (a separate product, compiled from NEON's
+  metadata, so that it tests the table's transcription and drift more than its
+  accuracy); AmeriFlux's elevations are not compared, as some are of the site
+  rather than the tower, kilometers off. The percent of the table's towers found
+  in AmeriFlux is `reference_matched`. No independent source gives the positions
+  of `neon_aquatic`'s sensors, so its positions are not tested.
+* Membership: the sites whose data of the network's product (the triple
+  aspirated air temperature DP1.00003.001 at the top of each tower, or the water
+  quality DP1.20288.001 of each aquatic site's sondes) include the latest month
+  that NEON's sites have published, compared with the table's stations. As the
+  table is built from the same sites, recall measures the stations added to the
+  network since the table's snapshot, and precision the table's stations that no
   longer report, so a test is held out from the snapshot by
   `MIN_HOLDOUT_GAP_DAYS`.
 
-With `--fit`, it builds the table instead
-(`resources/systems/tables/neon_terrestrial.csv`) from NEON's Data Portal API:
-each site with a tower, at the tower's surveyed position and ground elevation
-(meters above mean sea level), with the height above the ground of its top
-measurement level (`height`), where its eddy covariance and top-of-tower
-meteorological sensors are. Downloads are cached in a folder of the day.
+With `--fit`, it builds the table instead (`resources/systems/tables/<id>.csv`)
+from NEON's Data Portal API, at surveyed positions and elevations (meters above
+mean sea level):
+
+* `neon_terrestrial`: each site with a tower, at the tower's position and ground
+  elevation, with the height above the ground of its top measurement level
+  (`height`), where its eddy covariance and top-of-tower meteorological sensors
+  are.
+* `neon_aquatic`: each site with a water body (a wadeable stream, a lake, or a
+  river), at its primary water-quality sensors: the buoy of a lake or river, or
+  the downstream sensor station (S2) of a stream, the latest activated where it
+  has moved.
+
+Downloads are cached in a folder of the day.
 
 Usage:
     python validate_system_neon.py neon_terrestrial DIRECTORY --fit
     python validate_system_neon.py neon_terrestrial DIRECTORY [--write]
+    python validate_system_neon.py neon_aquatic DIRECTORY --fit
+    python validate_system_neon.py neon_aquatic DIRECTORY [--write]
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -58,13 +72,26 @@ AMERIFLUX = "https://amfcdn.lbl.gov/api/v1/site_display/AmeriFlux"
 EPQS = "https://epqs.nationalmap.gov/v1/json"
 # the elevations of EPQS below which a point has no data
 EPQS_MISSING = -1e5
-# NEON's triple aspirated air temperature, measured at the top of each tower
-MEMBERSHIP_PRODUCT = "DP1.00003.001"
-REFERENCE = (
-    "AmeriFlux's NEON sites (tower positions), the USGS 3DEP Elevation Point Query "
-    "Service (ground elevations), and the towers whose data NEON publishes for its "
-    "latest month"
-)
+# the data product whose latest month gives the stations reporting
+MEMBERSHIP_PRODUCTS = {
+    # triple aspirated air temperature, measured at the top of each tower
+    "neon_terrestrial": "DP1.00003.001",
+    # water quality, measured by each aquatic site's sondes
+    "neon_aquatic": "DP1.20288.001",
+}
+REFERENCES = {
+    "neon_terrestrial": (
+        "AmeriFlux's NEON sites (tower positions), the USGS 3DEP Elevation Point "
+        "Query Service (ground elevations), and the towers whose data NEON "
+        "publishes for its latest month"
+    ),
+    "neon_aquatic": (
+        "The USGS 3DEP Elevation Point Query Service (ground elevations) and the "
+        "aquatic sites whose water quality NEON publishes for its latest month"
+    ),
+}
+# the sensors of each type of water body
+WATER_BODIES = {"STREAM": "S2LOC", "LAKE": "BUOY", "RIVER": "BUOY"}
 
 
 def today() -> date:
@@ -73,7 +100,7 @@ def today() -> date:
 
 
 def default_days(entry: SystemEntry, fitting: bool) -> list[date]:
-    """Gets the day of a run: today, as the towers reporting are those of now."""
+    """Gets the day of a run: today, as the stations reporting are those of now."""
     del entry, fitting
     return [today()]
 
@@ -98,10 +125,15 @@ def read_location(name: str, directory: pathlib.Path) -> dict:
     return location
 
 
+def get_period(location: dict) -> dict:
+    """Gets the latest active period of a location (empty if it gives none)."""
+    periods = location.get("activePeriods") or [{}]
+    return periods[-1]
+
+
 def is_active(location: dict) -> bool:
     """Checks that a location has not been deactivated."""
-    periods = location.get("activePeriods") or [{}]
-    return periods[-1].get("deactivatedDate") is None
+    return get_period(location).get("deactivatedDate") is None
 
 
 def read_tower(site: dict, directory: pathlib.Path) -> dict | None:
@@ -143,13 +175,55 @@ def read_tower(site: dict, directory: pathlib.Path) -> dict | None:
     }
 
 
-def build_table(directory: pathlib.Path) -> pd.DataFrame:
-    """Builds the table of the network's towers (see `--fit`)."""
+def read_sensors(site: dict, directory: pathlib.Path) -> dict | None:
+    """
+    Reads the primary water-quality sensors of a site, if it has a water body:
+    the active buoy of a lake or river, or the active downstream sensor station
+    of a stream (the latest activated, where it has moved).
+    """
+    children = read_location(site["siteCode"], directory)["locationChildren"]
+    bodies = [
+        read_location(name, directory)
+        for name in children
+        if name.startswith(tuple(WATER_BODIES))
+    ]
+    if not bodies:
+        return None
+    if len(bodies) > 1:
+        raise ValueError(f"{site['siteCode']} has {len(bodies)} water bodies")
+    (body,) = bodies
+    prefix = WATER_BODIES[body["locationType"]]
+    sensors = [
+        sensor
+        for sensor in (
+            read_location(name, directory)
+            for name in body["locationChildren"]
+            if name.startswith(prefix)
+        )
+        if is_active(sensor) and sensor.get("locationDecimalLatitude") is not None
+    ]
+    if not sensors:
+        raise ValueError(f"{site['siteCode']} has no active {prefix} with a position")
+    sensor = max(sensors, key=lambda s: get_period(s).get("activatedDate") or "")
+    return {
+        "id": site["siteCode"],
+        "name": site["siteName"],
+        "latitude": sensor["locationDecimalLatitude"],
+        "longitude": sensor["locationDecimalLongitude"],
+        "ground": round(sensor["locationElevation"], 2),
+    }
+
+
+STATIONS = {"neon_terrestrial": read_tower, "neon_aquatic": read_sensors}
+
+
+def build_table(system: str, directory: pathlib.Path) -> pd.DataFrame:
+    """Builds the table of a network's stations (see `--fit`)."""
     rows = []
     for site in read_sites(directory):
-        tower = read_tower(site, directory)
-        if tower is not None:
-            rows.append(tower)
+        station = STATIONS[system](site, directory)
+        if station is not None:
+            rows.append(station)
     return pd.DataFrame(rows).sort_values("id")
 
 
@@ -193,56 +267,64 @@ def read_3dep(station: pd.Series, directory: pathlib.Path) -> float:
     return np.nan if elevation < EPQS_MISSING else elevation
 
 
-def get_reporting(directory: pathlib.Path) -> set[str]:
+def get_reporting(system: str, directory: pathlib.Path) -> set[str]:
     """
-    Gets the sites whose data of `MEMBERSHIP_PRODUCT` include the latest month
+    Gets the sites whose data of the network's product include the latest month
     of any site's.
     """
+    product = MEMBERSHIP_PRODUCTS[system]
     months = {
-        site["siteCode"]: product["availableMonths"]
+        site["siteCode"]: p["availableMonths"]
         for site in read_sites(directory)
-        for product in site["dataProducts"]
-        if product["dataProductCode"] == MEMBERSHIP_PRODUCT
+        for p in site["dataProducts"]
+        if p["dataProductCode"] == product
     }
     latest = max(max(m) for m in months.values() if m)
-    print(f"  latest month of {MEMBERSHIP_PRODUCT}: {latest}")
+    print(f"  latest month of {product}: {latest}")
     return {site for site, m in months.items() if latest in m}
 
 
-def test(table: pd.DataFrame, directory: pathlib.Path) -> list[dict]:
-    """Tests the siting and membership of the network's table."""
-    indexed = table.set_index("id")
-    ameriflux = read_ameriflux(directory)
-    matched = indexed.index.isin(ameriflux.index)
-    horizontal = horizontal_errors(indexed[matched], ameriflux)
-    print(f"  {matched.sum()} of {len(table)} towers in AmeriFlux")
+def test(system: str, table: pd.DataFrame, directory: pathlib.Path) -> list[dict]:
+    """Tests the siting and membership of a network's table."""
+    positions, matched = [], []
+    if system == "neon_terrestrial":
+        indexed = table.set_index("id")
+        ameriflux = read_ameriflux(directory)
+        found = indexed.index.isin(ameriflux.index)
+        print(f"  {found.sum()} of {len(table)} towers in AmeriFlux")
+        positions = [
+            p95_metric(
+                "horizontal_error_p95", horizontal_errors(indexed[found], ameriflux)
+            )
+        ]
+        # the percent of the table's towers whose positions are compared, which
+        # no gate tests beyond its threshold
+        matched = [value_metric("reference_matched", 100 * found.mean())]
     dem = np.array([read_3dep(row, directory) for _, row in table.iterrows()])
-    vertical = (table.ground.to_numpy() - dem)[np.isfinite(dem)]
-    for row, error in zip(table.itertuples(), table.ground.to_numpy() - dem):
+    errors = table.ground.to_numpy() - dem
+    for row, error in zip(table.itertuples(), errors):
         if not abs(error) <= 5:
             print(f"  {row.id}: ground {row.ground} m, 3DEP {row.ground - error:.2f} m")
-    reporting = get_reporting(directory)
+    reporting = get_reporting(system, directory)
     recall, precision = membership(set(table.id), reporting)
     print(f"  missing from the table: {sorted(reporting - set(table.id))}")
     print(f"  not reporting: {sorted(set(table.id) - reporting)}")
     return [
-        p95_metric("horizontal_error_p95", horizontal),
-        p95_metric("ground_elevation_error_p95", vertical),
+        *positions,
+        p95_metric("ground_elevation_error_p95", errors[np.isfinite(dem)]),
         value_metric("membership_recall", recall),
         value_metric("membership_precision", precision),
-        # the percent of the table's towers whose positions are compared, which
-        # no gate tests beyond its threshold
-        value_metric("reference_matched", 100 * matched.mean()),
+        *matched,
     ]
 
 
 def fit(run: SystemRun, directory: pathlib.Path) -> None:
-    """Builds the table of the network's towers."""
-    table = build_table(directory)
+    """Builds the table of a network's stations."""
+    table = build_table(run.entry.id, directory)
     path = TABLES / run.entry.stations.file
     table.to_csv(path, index=False, lineterminator="\n")
     print(
-        f"wrote {len(table)} towers to {path}; set the table's as_of and the "
+        f"wrote {len(table)} stations to {path}; set the table's as_of and the "
         f"period of its provenance to {today()} in {run.entry.id}.yml"
     )
 
@@ -253,15 +335,15 @@ def main():
         system_classes=[SystemClass.SURFACE_NETWORK],
         default_days=default_days,
     )
-    if run.entry.id != "neon_terrestrial":
-        raise SystemExit("this script validates neon_terrestrial")
+    if run.entry.id not in STATIONS:
+        raise SystemExit(f"this script validates {' and '.join(STATIONS)}")
     if run.days != [today()]:
-        raise SystemExit("the towers reporting are those of today; give no days")
+        raise SystemExit("the stations reporting are those of today; give no days")
     directory = run.directory / f"{today()}"
     if run.fit:
         fit(run, directory)
         return
-    metrics = test(run.entry.stations.load(), directory)
+    metrics = test(run.entry.id, run.entry.stations.load(), directory)
     for metric in metrics:
         print(f"  {metric['name']}: {metric['value']}")
     results = {}
@@ -272,7 +354,7 @@ def main():
             run.entry,
             key,
             source=run.source,
-            reference=REFERENCE,
+            reference=REFERENCES[run.entry.id],
             period=run.period,
             platforms=[run.entry.id],
             metrics=metrics,

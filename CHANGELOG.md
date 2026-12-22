@@ -4,6 +4,7 @@
 
 Added:
  - Catalog system `neon_terrestrial`: the towers of the National Ecological Observatory Network's 47 terrestrial sites, with an in-situ instrument at each tower's top measurement level. A surface network's configuration may leave out its `height`, to build each station at the height of the table's new optional `height` column.
+ - Catalog system `neon_aquatic`: the primary water-quality sondes of NEON's 34 aquatic sites (the buoys of lakes and rivers, the downstream sensor stations of wadeable streams), with an in-situ instrument at each.
  - Catalog system `phenocam`: the PhenoCam Network's active cameras, each with a nominal oblique view of the canopy toward its own compass orientation (the table's new optional `heading` column) and within a greatest range (`SurfaceConfiguration.max_range`).
  - Example notebooks `MapNEONTowers` and `MapPhenoCamCameras`: the stations of the catalog's NEON and PhenoCam networks on maps, the heights of NEON's towers, the orientations of PhenoCam's cameras, and the footprints of their instruments.
  - `SurfacePlatform.max_range`: the greatest horizontal distance at which a platform's instruments observe. `collect_surface_track` and `collect_footprints` clip its footprints to a disk of that radius and omit its pixels beyond it, rather than projecting views that miss the ground to the horizon. `SurfacePlatform.compute_range_region` gives the disk.

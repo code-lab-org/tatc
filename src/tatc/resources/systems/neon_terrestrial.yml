@@ -29,4 +29,4 @@ configurations:
 limitations:
   - The footprint of each tower's in-situ instrument is a disk of an assumed radius; its samples represent an area that depends on the variable, the wind, the canopy, and the time scale (a flux footprint lies upwind of the tower, not about it).
   - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the towers' sampling intervals.
-  - Only the instruments at the top of each tower are represented, not those of its lower levels, its soil plots, or its phenology cameras, nor NEON's aquatic sites or airborne observation platform.
+  - Only the instruments at the top of each tower are represented, not those of its lower levels, its soil plots, or its phenology cameras, nor NEON's airborne observation platform (its aquatic sites are neon_aquatic).
