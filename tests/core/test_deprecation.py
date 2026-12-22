@@ -50,7 +50,7 @@ DEPRECATED = {
 """What is deprecated, by the module and function that warns of it."""
 
 
-def _parse_mentions(name: str) -> dict[Path, ast.Module]:
+def _parse_mentions(name: str) -> dict[pathlib.Path, ast.Module]:
     """The syntax trees of the modules of the package whose text has a name."""
     texts = {path: path.read_text(encoding="utf-8") for path in SOURCE.rglob("*.py")}
     return {path: ast.parse(text) for path, text in texts.items() if name in text}
