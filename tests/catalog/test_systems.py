@@ -107,6 +107,21 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "coops_water_levels": (
+        "partial",
+        {
+            "gauge": (
+                "partial",
+                0,
+                [
+                    "horizontal_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
     "cosmic_2": (
         "nominal",
         {
