@@ -679,7 +679,6 @@ EXPECTED_SYSTEM_STATUS = {
                 0,
                 [
                     "ground_elevation_error_p95",
-                    "membership_precision",
                     "horizontal_error_p95",
                     "reference_matched",
                     "fitted values are not tested on data at least 30 days from their fitting data",
