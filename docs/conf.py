@@ -24,6 +24,7 @@ author = "Paul T. Grogan"
 # The full version, including alpha/beta/rc tags
 
 import importlib.util
+import os
 import pathlib
 import re
 import sys
@@ -142,6 +143,14 @@ exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
 # a list of builtin themes.
 #
 html_theme = "sphinx_rtd_theme"
+
+# the main site, on GitHub Pages: each page names its address there as the
+# original, in builds elsewhere too, so that search engines list that one
+html_baseurl = "https://code-lab-org.github.io/tatc/"
+
+# Read the Docs keeps a copy (for the links to it of past releases), each page of
+# which directs readers to the main site (see _templates/layout.html)
+html_context = {"on_read_the_docs": os.environ.get("READTHEDOCS") == "True"}
 
 # Add any paths that contain custom static files (such as style sheets) here,
 # relative to this directory. They are copied after the builtin static files,

@@ -1,5 +1,7 @@
 # .readthedocs.yaml
-# Read the Docs configuration file
+# Read the Docs configuration file: a copy of the documentation, kept for the
+# links to it of past releases (the main site is GitHub Pages, see
+# .github/workflows/docs.yml)
 # See https://docs.readthedocs.io/en/stable/config-file/v2.html for details
 
 # Required
