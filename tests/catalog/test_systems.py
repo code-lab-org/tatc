@@ -45,7 +45,8 @@ from tatc.catalog.system_standard import (
     get_system_gates,
     serves_system,
 )
-from shapely.geometry import box
+from shapely import STRtree
+from shapely.geometry import MultiPoint, box
 
 from tatc.schemas import (
     Attitude,
@@ -71,16 +72,7 @@ from tatc.utils import compute_geoid_height
 EXPECTED_SYSTEM_STATUS = {
     "asos": (
         "partial",
-        {
-            "stations": (
-                "partial",
-                1,
-                [
-                    "membership_precision",
-                    "fitted values are not tested on data at least 30 days from their fitting data",
-                ],
-            ),
-        },
+        {"stations": ("partial", 31, ["membership_precision"])},
         [],
     ),
     "awos": (
@@ -1593,6 +1585,22 @@ class TestBuild(unittest.TestCase):
         self.assertEqual(ktlx.name, "KTLX")
         with self.assertWarnsRegex(UserWarning, "region"):
             self.assertEqual(get_system("nexrad").build(region=box(0, 0, 1, 1)), [])
+
+    def test_surface_stations_are_distinct(self):
+        """
+        Test that no two stations of a surface network are at the same position,
+        as repeated records of a station are.
+        """
+        for system in list_systems(system_class="surface_network"):
+            table = system.stations.load()
+            # about 100 m
+            points = MultiPoint(table[["longitude", "latitude"]].to_numpy())
+            with self.subTest(system=system.id):
+                tree = STRtree(points.geoms)
+                pairs = tree.query(points.geoms, "dwithin", distance=0.001)
+                self.assertEqual(
+                    [(table.id[i], table.id[j]) for i, j in pairs.T if i < j], []
+                )
 
     def test_surface_stations(self):
         """

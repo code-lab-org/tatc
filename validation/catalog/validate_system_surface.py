@@ -24,8 +24,8 @@ from HOMR: for USCRN, the operational stations of NCEI's USCRN list (with a WBAN
 identifier), at their HOMR positions and ground elevations; for ASOS and AWOS,
 the stations of the United States and its territories in HOMR's tables, with
 known elevations (AWOS without the stations of ASOS's table, which HOMR lists in
-both). Elevations are meters above mean sea level. Downloads are
-cached in a folder of the day.
+both), without HOMR's repeated records of the same stations. Elevations are
+meters above mean sea level. Downloads are cached in a folder of the day.
 
 Usage:
     python validate_system_surface.py uscrn DIRECTORY --fit
@@ -54,6 +54,7 @@ from validation_io.records import (
 )
 from validation_io.stations import (
     FEET,
+    GEOD,
     cached_download,
     horizontal_errors,
     membership,
@@ -68,6 +69,8 @@ GHCND = "https://www.ncei.noaa.gov/pub/data/ghcn/daily/ghcnd-stations.txt"
 GHCND_MISSING = -999.9
 IEM_NETWORKS = "https://mesonet.agron.iastate.edu/api/1/networks.json"
 IEM_NETWORK = "https://mesonet.agron.iastate.edu/geojson/network/{}.geojson"
+# the largest distance between records of the same station (m)
+SAME_STATION_DISTANCE = 100
 # the countries of HOMR's tables in the United States and its territories
 UNITED_STATES = {
     "UNITED STATES",
@@ -128,11 +131,35 @@ def read_uscrn_listing(directory: pathlib.Path) -> pd.DataFrame:
     return listing[~without]
 
 
+def find_repeated_records(table: pd.DataFrame) -> pd.Series:
+    """
+    Finds the records of HOMR's table that repeat another station's: HOMR keeps
+    a separate record of a station that also reports to the Cooperative Observer
+    Program (COOP), at the same position but with neither a call sign nor a WBAN
+    identifier.
+    """
+    unidentified = table.CALL.isna() & table.WBAN.isna()
+    identified = table[~unidentified]
+    longitudes = identified.LON.astype(float).to_numpy()
+    latitudes = identified.LAT.astype(float).to_numpy()
+    repeated = unidentified.copy()
+    for station in table[unidentified].itertuples():
+        distances = GEOD.inv(
+            np.full(len(identified), float(station.LON)),
+            np.full(len(identified), float(station.LAT)),
+            longitudes,
+            latitudes,
+        )[2]
+        repeated[station.Index] = (distances < SAME_STATION_DISTANCE).any()
+    return repeated
+
+
 def read_homr_stations(system: str, directory: pathlib.Path) -> pd.DataFrame:
     """
     Reads HOMR's table of ASOS or AWOS stations: those of the United States and
     its territories with known elevations, identified by their call signs (or
-    WBAN or NCDC identifiers, if they have none).
+    WBAN or NCDC identifiers, if they have none), without the repeated records
+    of the same stations (see `find_repeated_records`).
     """
     table = read_homr_table(system, directory)
     table = table[table.COUNTRY.isin(UNITED_STATES)].copy()
@@ -144,6 +171,9 @@ def read_homr_stations(system: str, directory: pathlib.Path) -> pd.DataFrame:
     table = table[~unknown]
     table["id"] = table.CALL.fillna("WBAN" + table.WBAN.fillna(table.NCDCID))
     table = table.drop_duplicates("id")
+    repeated = find_repeated_records(table)
+    print(f"  {repeated.sum()} repeated records of other stations, not included")
+    table = table[~repeated]
     if system == "awos":
         # a station of both of HOMR's tables is an ASOS station
         both = table.id.isin(read_homr_stations("asos", directory).id)

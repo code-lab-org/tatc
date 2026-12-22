@@ -136,6 +136,7 @@ Fixed:
  - `PowerSystem` rejects an `orientation_factor` that is not more than 0 and at most 1, `compute_eclipse_fraction` a negative altitude or a beta angle beyond 90 degrees, `DebrisFlux` edges that are not numbers, and `compute_delta_v_budget` a negative injection altitude, each of which gave wrong results.
  - `size_spacecraft` explains that it cannot size a spacecraft by the fraction of a payload whose mass or power is 0.
  - `SatelliteSystem.build` takes references of a payload that name a configuration (such as `payload=["atms:swath"]`), which raised a `KeyError`.
+ - The catalog's ASOS network (`asos`) no longer has four of its stations twice (AFN, AKR, PGA, and SPG), which NCEI's table repeats as stations of the Cooperative Observer Program (`WBAN10100287`, `WBAN20015530`, `WBAN20001333`, and `WBAN20004395`). It has 935 stations, and is validated on data 31 days after its table.
  - `SatelliteSystem.build` gives the `attitude` to satellites that carry no cataloged instruments. It was ignored.
  - `get_transmitters` builds the satellites of a constellation once if it is given by several names (`["gps", "GPS"]`), and raises a `ValueError` for a network of stations rather than an `AttributeError`.
  - Configurations of the catalog that schedule their tilt by day reject a naive `start` or `end`, which they took as local time, and an `end` before the `start` on the same day.
