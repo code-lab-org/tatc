@@ -4,6 +4,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: pylint-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,4 +28,5 @@ jobs:
         pip install -e ".[dev,preprocess]"
 
     - name: Run pylint
-      run: pylint --rcfile=.pylintrc --fail-under=9.7 src/tatc
+      # one process for each of the runner's processors
+      run: pylint --jobs=0 --rcfile=.pylintrc --fail-under=9.7 src/tatc
