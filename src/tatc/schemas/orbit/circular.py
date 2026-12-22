@@ -15,7 +15,21 @@ from .base_circular import CircularOrbitBase
 
 class CircularOrbit(CircularOrbitBase):
     """
-    Orbit specification using Keplerian elements for elliptical motion -- circular motion case.
+    Circular orbit, by its mean altitude, inclination, right ascension of
+    ascending node, and true anomaly.
+
+    Example:
+        An orbit at an altitude of 500 km::
+
+            from datetime import datetime, timezone
+
+            from tatc.schemas import CircularOrbit
+
+            orbit = CircularOrbit(
+                mean_altitude=500e3,
+                inclination=51.6,
+                epoch=datetime(2026, 7, 1, tzinfo=timezone.utc),
+            )
     """
 
     type: Literal["circular"] = Field(

@@ -997,6 +997,16 @@ def collect_region_observations(
             integer `instrument_index`), in time order; otherwise, those of
             each region, satellite, and instrument, concatenated and sorted
             by start time.
+
+    Example:
+        The observations of a region of 5 by 5 degrees (see the example of
+        `collect_observations` for the other inputs)::
+
+            from shapely.geometry import box
+            from tatc.analysis import collect_region_observations
+
+            region = box(-115, 31, -110, 36)  # west, south, east, north
+            observations = collect_region_observations(region, satellite, start, end)
     """
     regions = list_targets(regions)
     single = is_single(regions, satellites, instrument_index=instrument_index)

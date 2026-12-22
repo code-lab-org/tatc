@@ -16,7 +16,8 @@ from .base_molniya_tundra import MolniyaTundraOrbitBase
 
 class MolniyaOrbit(MolniyaTundraOrbitBase):
     """
-    Orbit defined by Molniya parameters.
+    Highly elliptical orbit with a period of half a day, which dwells over
+    high latitudes (a Molniya orbit).
     """
 
     type: Literal["molniya"] = Field(

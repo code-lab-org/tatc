@@ -194,9 +194,13 @@ def collect_imaging_opportunities(
             to when its command may be sent.
 
     Returns:
-        geopandas.GeoDataFrame: a row per opportunity (see
-            `OPPORTUNITY_COLUMNS`), with the label of its request (the index
-            of the requests), in order of start
+        geopandas.GeoDataFrame: A row for each opportunity, sorted by start
+        time, with columns (`OPPORTUNITY_COLUMNS`):
+
+        - `request`: the label of its request (from the index of the requests)
+        - `target_hash` and `geometry`: the target
+        - `satellite`: the name of the satellite
+        - `start` and `end`: when the opportunity starts and ends (UTC)
 
     Raises:
         ValueError: If the times of the period are not timezone-aware, or
@@ -680,6 +684,27 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             times of the period are not timezone-aware, the
             labels of the requests are not unique, or a satellite has no
             agility.
+
+    Example:
+        The images of two cities by an agile satellite, that of the first with
+        priority (see the example of `collect_observations` for the other
+        inputs)::
+
+            import geopandas as gpd
+            from tatc.analysis import schedule_tasks
+            from tatc.schemas import Agility
+
+            requests = gpd.GeoDataFrame(
+                {"priority": [2, 1]}, geometry=points, crs="EPSG:4326"
+            )
+            plan = schedule_tasks(
+                satellite,
+                requests,
+                start,
+                end,
+                Agility(max_rate=1),  # degrees per second
+                dwell=timedelta(seconds=10),
+            )
     """
     dwells = _get_dwells(requests, dwell)
     if max_images_per_orbit is not None and max_images_per_orbit < 1:

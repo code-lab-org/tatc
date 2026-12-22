@@ -87,6 +87,13 @@ def swath_width_to_field_of_regard(
         float | numpy.ndarray: The field of regard (degrees): the full angular width,
             centered on nadir, that the instrument must be able to point across to
             observe the swath.
+
+    Example:
+        The field of regard of a swath of 185 km from an altitude of 705 km::
+
+            from tatc.utils import swath_width_to_field_of_regard
+
+            field_of_regard = swath_width_to_field_of_regard(705e3, 185e3)  # degrees
     """
     angle = swath_width / 2 / (constants.EARTH_MEAN_RADIUS + elevation)
     return np.degrees(2 * _nadir_angle(_sin_rho(altitude, elevation), angle))

@@ -289,7 +289,9 @@ def collect_limb_observations(
     sample_elevation: float | None = None,
 ) -> gpd.GeoDataFrame:
     """
-    Collects limb sounding observations.
+    Collects the vertical scans of the atmosphere at the Earth's limb by a
+    limb sounder, from its viewing azimuth and scan elevations (see
+    `collect_limb_soundings` for the sounders of satellites).
 
     The tangent point (the geometric basis for every reported position and
     elevation) is the point along the sensor's look direction with minimum
@@ -332,6 +334,18 @@ def collect_limb_observations(
             at which to interpolate a single representative point/time for
             each scan. Defaults to the midpoint of `scan_elevations`
             (`(min + max) / 2`) when `None`.
+
+    Returns:
+        geopandas.GeoDataFrame: A row for each scan, sorted by time, with
+        columns:
+
+        - `satellite`: the name of the satellite
+        - `geometry`: the tangent points of the scan (points of longitude,
+          latitude, and elevation in meters)
+        - `position`: the tangent point that represents it, at the sample
+          elevation
+        - `start` and `end`: when the scan starts and ends (UTC)
+        - `time`: the time of `position` (UTC)
     """
     satellites = check_satellites(satellites)
     check_times(times)
@@ -409,8 +423,17 @@ def collect_limb_soundings(
             carries.
 
     Returns:
-        geopandas.GeoDataFrame: The observations of the scans, by time, with
-            the `satellite` and `instrument` (the sounder's name) of each.
+        geopandas.GeoDataFrame: A row for each scan, sorted by time, with
+        columns:
+
+        - `satellite` and `instrument`: the names of the satellite and of its
+          sounder
+        - `geometry`: the tangent points of the scan (points of longitude,
+          latitude, and elevation in meters)
+        - `position`: the tangent point that represents it, at the sample
+          elevation
+        - `start` and `end`: when the scan starts and ends (UTC)
+        - `time`: the time of `position` (UTC)
     """
     satellites = check_satellites(satellites)
     check_time_window(start, end)

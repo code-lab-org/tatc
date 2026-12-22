@@ -176,8 +176,16 @@ def compute_sample_sizes(
                 name, or `None` for the observing instruments.
 
     Returns:
-        geopandas.GeoDataFrame: the observations, with the sample sizes,
-            spacings, azimuths, slant ranges, and scan angles.
+        geopandas.GeoDataFrame: The observations, with the columns:
+
+        - `platform_range`: the slant range to the target (meters)
+        - `scan_angle`: the angle of the view of the target (degrees)
+        - `sample_along` and `sample_cross`: the size of a sample on the
+          ground, along and across track (meters)
+        - `spacing_along` and `spacing_cross`: the distance between the
+          centers of samples (meters)
+        - `sample_azimuth`: the direction of the along-track size (degrees
+          clockwise from north)
     """
     lookup = get_platform_lookup(platforms)
     result = observations.copy()

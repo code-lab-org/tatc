@@ -14,7 +14,18 @@ from .point import Point
 
 class GroundStation(Point):
     """
-    Ground station in the WGS 84 coordinate system.
+    Ground station that satellites contact (such as to downlink their data)
+    while they are above its minimum elevation angle.
+
+    Example:
+        A station that contacts satellites at least 5 degrees above its
+        horizon::
+
+            from tatc.schemas import GroundStation
+
+            station = GroundStation(
+                name="Svalbard", latitude=78.23, longitude=15.39, min_elevation_angle=5
+            )
     """
 
     name: str = Field(..., description="Ground station name", examples=["station 1"])

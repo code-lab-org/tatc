@@ -332,7 +332,29 @@ def collect_space_observations(
             (each direction), `False` to analyze each pair once.
 
     Returns:
-        geopandas.GeoDataFrame: The observation periods, sorted by start.
+        geopandas.GeoDataFrame: A row for each period, sorted by start time,
+        with columns:
+
+        - `target_hash`: identifies the period, by the hash of its geometry
+        - `geometry`: the lines of sight at its start and end
+        - `from_satellite` and `to_satellite`: the names of the observing and
+          the observed satellites
+        - `start` and `end`: when it starts and ends (UTC)
+        - `closest_time` and `closest_range`: the time (UTC) and slant range
+          (meters) of the closest approach
+
+    Example:
+        The periods when a geostationary satellite has a satellite in low
+        Earth orbit in view (see the example of `collect_observations` for the
+        other inputs)::
+
+            from tatc.analysis import collect_space_observations
+            from tatc.schemas import GeosynchronousOrbit
+
+            relay = Satellite(
+                name="Relay", orbit=GeosynchronousOrbit(longitude=-100, epoch=start)
+            )
+            periods = collect_space_observations(relay, start, end, satellite)
     """
     from_satellites = check_satellites(from_satellites, "from_satellites")
     to_satellites = (

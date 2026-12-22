@@ -61,6 +61,19 @@ class ConicalInstrument(Instrument):
     as the satellite moves along track by the distance subtended at nadir by
     the along-track field of view, which stands in for the motion of the arc
     over an integration time.
+
+    Example:
+        A radiometer that scans 70 degrees to each side of the direction of
+        motion::
+
+            from tatc.schemas import ConicalInstrument
+
+            instrument = ConicalInstrument(
+                name="Radiometer",
+                cone_angle=48,
+                along_track_field_of_view=1,
+                scan_half_width=70,
+            )
     """
 
     type: Literal["conical"] = Field(

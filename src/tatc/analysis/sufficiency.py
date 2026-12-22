@@ -386,7 +386,21 @@ def estimate_sampling_error(
             per observation (or merged observations), however long.
 
     Returns:
-        geopandas.GeoDataFrame: a row per target
+        geopandas.GeoDataFrame: A row for each target, with columns
+        `target_hash`, `geometry`, `samples`, `relative_error`,
+        `sampling_error`, and `effective_samples`.
+
+    Example:
+        The error of the weekly mean of a field that decorrelates in 6 hours,
+        relative to its standard deviation, from the observations of
+        `collect_observations`::
+
+            from tatc.analysis import estimate_sampling_error
+
+            errors = estimate_sampling_error(
+                observations, start, end, decorrelation_time=timedelta(hours=6)
+            )
+            print(errors[["samples", "relative_error"]])
     """
     length = (end - start).total_seconds()
     result = get_targets(observations, targets)
@@ -490,7 +504,19 @@ def compute_revisit_statistics(
             per observation (or merged observations), however long.
 
     Returns:
-        geopandas.GeoDataFrame: a row per target
+        geopandas.GeoDataFrame: A row for each target, with columns
+        `target_hash`, `geometry`, `samples`, `revisit` (the mean), a column
+        for each quantile (such as `revisit p50` and `revisit p90`), and
+        `max_gap`. The revisits and gaps are durations.
+
+    Example:
+        The median and 90th percentile revisit of the observations of
+        `collect_observations`::
+
+            from tatc.analysis import compute_revisit_statistics
+
+            statistics = compute_revisit_statistics(observations, start, end)
+            print(statistics[["revisit p50", "revisit p90", "max_gap"]])
     """
     names = get_quantile_names("revisit", quantiles)
     length = (end - start).total_seconds()
@@ -600,7 +626,10 @@ def compute_local_time_coverage(
             per observation (or merged observations), however long.
 
     Returns:
-        geopandas.GeoDataFrame: a row per target
+        geopandas.GeoDataFrame: A row for each target, with columns
+        `target_hash`, `geometry`, the samples in each interval of the day
+        (named by its start, such as `local 00:00`), `local_bins_sampled`, and
+        `local_time_coverage` (from 0 to 1).
     """
     if not 1 <= bins <= 1440:
         raise ValueError("bins must be from 1 to 1440")
@@ -661,8 +690,10 @@ def compute_local_time_trajectories(
             `closest_time`, or else the midpoint of `start` and `end`.
 
     Returns:
-        pandas.DataFrame: a row per satellite, side, and interval with
-            samples (by the `start` of the interval)
+        pandas.DataFrame: A row for each satellite, side of its orbit, and
+        interval with samples, with columns `satellite`, `side` (`ascending`
+        or `descending`), `start` (of the interval), `samples`, `local_time`,
+        and `local_time_std` (hours).
     """
     if interval <= timedelta(0):
         raise ValueError(f"interval must be positive, not {interval}")
@@ -789,7 +820,9 @@ def compare_sampled_means(
             sample (the sampled value) of each observation.
 
     Returns:
-        geopandas.GeoDataFrame: a row per target
+        geopandas.GeoDataFrame: A row for each target, with columns
+        `target_hash`, `geometry`, `samples`, `sampled_mean`, `true_mean`, and
+        `error`.
     """
     name = name or field.name or "value"
     dimensions = dict(dimensions or {})

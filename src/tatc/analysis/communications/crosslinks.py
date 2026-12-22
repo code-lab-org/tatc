@@ -94,10 +94,15 @@ def collect_crosslinks(
             orbit normals of satellites of one plane.
 
     Returns:
-        geopandas.GeoDataFrame: The crosslinks, each naming its two
-            satellites (`satellite` and `crosslink_satellite`), with the
-            geometry of the lines of sight at its start and end (see
-            `collect_space_observations`), sorted by start time.
+        geopandas.GeoDataFrame: A row for each crosslink, sorted by start
+        time, with columns:
+
+        - `satellite` and `crosslink_satellite`: the names of its two
+          satellites
+        - `geometry`: the lines of sight at its start and end (see
+          `collect_space_observations`)
+        - `start` and `end`: when it starts and ends (UTC)
+        - `epoch`: its midpoint
 
     Raises:
         ValueError: if `links` is not one of the above, the tolerance is

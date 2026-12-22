@@ -575,7 +575,9 @@ def collect_ro_observations(
     min_profile_duration: timedelta = timedelta(seconds=30),
 ) -> gpd.GeoDataFrame:
     """
-    Collects Radio Occultation (RO) observations.
+    Collects the radio occultations (RO) of transmitting satellites by
+    receiving satellites, from the receiver's yaw and elevation limits (see
+    `collect_occultations` for the receivers of satellites).
 
     The tangent point (the geometric basis for every reported position and
     elevation) is the point on the straight receiver-transmitter line with
@@ -605,7 +607,7 @@ def collect_ro_observations(
             tracks within each observation period, once its bounds are found.
         sample_elevation: (float): the elevation (m) at which to interpolate observation attributes.
         max_yaw (float): the maximum transmitter yaw angle (from receiver body-fixed frame)
-            for a valid obsevation.
+            for a valid observation.
         range_elevation: (tuple[float, float]): the lower and upper bound on tangent
             point elevation (m) for a valid observation.
         min_profile_duration (datetime.timedelta): the shortest RO observation period
@@ -614,6 +616,26 @@ def collect_ro_observations(
             independent of `time_step` and of the overall analysis duration. Set this
             no larger than the shortest profile you expect; a smaller value costs more
             computation but guards against silently skipping brief observation periods.
+
+    Returns:
+        geopandas.GeoDataFrame: A row for each occultation, sorted by time,
+        with columns:
+
+        - `receiver`: the name of the receiving satellite
+        - `transmitter`: the name of the transmitting satellite
+        - `is_rising`: whether it is rising (`True`) or setting
+        - `geometry`: the tangent points of the profile (points of longitude,
+          latitude, and elevation in meters)
+        - `position`: the tangent point that represents it, at the sample
+          elevation (or the nearest to it)
+        - `rx_tx_pitch` and `rx_tx_yaw`: the direction (degrees) of the
+          transmitter from the receiver, in the plane of its orbit (0 forward,
+          -90 down) and in its local horizontal plane (0 forward, positive to
+          the left)
+        - `tp_tx_azimuth`: the azimuth (degrees) of the transmitter from the
+          tangent point
+        - `start` and `end`: when the profile starts and ends (UTC)
+        - `time`: the time of `position` (UTC)
     """
     receivers = check_satellites(receivers, "receivers")
     transmitters = check_satellites(transmitters, "transmitters")
@@ -883,12 +905,54 @@ def collect_occultations(
             receivers whose recording yield is less than 1.
 
     Returns:
-        geopandas.GeoDataFrame: The occultations, by time, with the `receiver`
-            (the satellite) and `instrument` (the receiver's name) of each.
+        geopandas.GeoDataFrame: A row for each occultation, sorted by time,
+        with columns:
+
+        - `receiver` and `instrument`: the names of the receiving satellite
+          and of its receiver
+        - `transmitter`: the name of the transmitting satellite
+        - `is_rising`: whether it is rising (`True`) or setting
+        - `geometry`: the tangent points of the profile (points of longitude,
+          latitude, and elevation in meters)
+        - `position`: the tangent point that represents it, at the sample
+          elevation (or the nearest to it)
+        - `rx_tx_pitch` and `rx_tx_yaw`: the direction (degrees) of the
+          transmitter from the receiver, in the plane of its orbit (0 forward,
+          -90 down) and in its local horizontal plane (0 forward, positive to
+          the left)
+        - `tp_tx_azimuth`: the azimuth (degrees) of the transmitter from the
+          tangent point
+        - `start` and `end`: when the profile starts and ends (UTC)
+        - `time`: the time of `position` (UTC)
 
     Raises:
         ValueError: If a receiver's recording yield is given by constellation
             and one of them is not a catalog navigation system.
+
+    Example:
+        The occultations of a navigation satellite by a receiver over six
+        hours::
+
+            from datetime import datetime, timedelta, timezone
+
+            from tatc.analysis import collect_occultations
+            from tatc.schemas import CircularOrbit, OccultationReceiver, Satellite
+
+            start = datetime(2026, 7, 1, tzinfo=timezone.utc)
+            receiver = Satellite(
+                name="Receiver",
+                orbit=CircularOrbit(mean_altitude=550e3, inclination=24, epoch=start),
+                instruments=[OccultationReceiver(name="RO")],
+            )
+            transmitter = Satellite(
+                name="Transmitter",
+                orbit=CircularOrbit(
+                    mean_altitude=20180e3, inclination=55, epoch=start
+                ),
+            )
+            occultations = collect_occultations(
+                receiver, transmitter, start, start + timedelta(hours=6)
+            )
     """
     receivers = check_satellites(receivers, "receivers")
     transmitters = check_satellites(transmitters, "transmitters")

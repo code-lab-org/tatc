@@ -148,7 +148,9 @@ def collect_sounding_observations(
             occultation is sampled.
 
     Returns:
-        geopandas.GeoDataFrame: The observations, sorted by start time.
+        geopandas.GeoDataFrame: The observations, sorted by start time, with
+        columns `target_hash`, `geometry`, `satellite`, `instrument`, `start`,
+        `end`, `epoch`, `platform_alt`, and `platform_az` (see above).
     """
     if radius <= 0:
         raise ValueError("radius must be positive")
