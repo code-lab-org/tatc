@@ -62,8 +62,10 @@ def collect_downlinks(
 ) -> gpd.GeoDataFrame:
     """
     Collect satellite downlink opportunities to ground station(s) of
-    interest. The access periods of every station and satellite are
-    computed together (see `tatc._core.computation.run_together`).
+    interest. The access periods of every station by each satellite are
+    computed together, as the observations of points are (see
+    `collect_observations`), sharing the costly Earth orientation quantities
+    of the satellites' times (see `tatc._core.computation.run_together`).
 
     Args:
         stations (GroundStation | list[GroundStation]): The ground stations.
@@ -78,42 +80,54 @@ def collect_downlinks(
     """
     satellites = check_satellites(satellites)
     check_time_window(start, end)
-    stations = [stations] if isinstance(stations, GroundStation) else stations
-    pairs = [(station, satellite) for satellite in satellites for station in stations]
+    stations = [stations] if isinstance(stations, GroundStation) else list(stations)
+    if len(stations) == 0 or len(satellites) == 0:
+        return _get_empty_downlinks_frame()
     access_periods = run_together(
         [
             _compute_access_periods(
-                station, satellite, start, end, station.min_elevation_angle
+                stations,
+                satellite,
+                start,
+                end,
+                [station.min_elevation_angle for station in stations],
             )
-            for station, satellite in pairs
+            for satellite in satellites
         ]
     )
-    # collect the records of ground station overpasses
-    records = [
-        {
-            "ground_station": station.name,
-            "geometry": geo.Point(
-                station.longitude, station.latitude, station.elevation
-            ),
-            "satellite": satellite.name,
-            "start": period.left,
-            "end": period.right,
-            "epoch": period.mid,
-        }
-        for (station, satellite), periods in zip(pairs, access_periods)
-        for period in periods
-        if (station.min_access_time <= period.right - period.left)
-    ]
-    # build the dataframe
-    if len(records) > 0:
-        gdf = gpd.GeoDataFrame(records, crs="EPSG:4326")
-        # times in nanoseconds (as in the empty frame and the observations)
-        for column in ["start", "end", "epoch"]:
-            gdf[column] = gdf[column].dt.as_unit("ns")
-        gdf = gdf.sort_values("start").reset_index(drop=True)
-    else:
-        gdf = _get_empty_downlinks_frame()
-    return gdf
+    names = np.array([station.name for station in stations], dtype=object)
+    places = np.array(
+        [
+            geo.Point(station.longitude, station.latitude, station.elevation)
+            for station in stations
+        ],
+        dtype=object,
+    )
+    least = pd.TimedeltaIndex([station.min_access_time for station in stations])
+    # the ground station overpasses of each satellite
+    frames = []
+    for satellite, (index, left, right) in zip(satellites, access_periods):
+        kept = right - left >= least[index]
+        index, left, right = index[kept], left[kept], right[kept]
+        if len(index) > 0:
+            frames.append(
+                pd.DataFrame(
+                    {
+                        "ground_station": names[index],
+                        "geometry": places[index],
+                        "satellite": satellite.name,
+                        "start": left,
+                        "end": right,
+                        "epoch": left + (right - left) / 2,
+                    }
+                )
+            )
+    if not frames:
+        return _get_empty_downlinks_frame()
+    gdf = gpd.GeoDataFrame(
+        pd.concat(frames, ignore_index=True), geometry="geometry", crs="EPSG:4326"
+    )
+    return gdf.sort_values("start").reset_index(drop=True)
 
 
 _RELAY_SEARCH = timedelta(seconds=60)
@@ -516,7 +530,8 @@ def summarize_contacts(
     such as those of a satellite with several stations. The minutes are
     those of every contact, as antennas are used (or leased, see
     `tatc.tradespace.lease_rate`), whether or not the contacts of a group
-    overlap.
+    overlap. Contacts without a value of a group's column (such as those
+    through a relay, without a ground station) are in no group.
 
     Args:
         contacts (pandas.DataFrame): The contacts: the `start` and `end` of
@@ -595,8 +610,10 @@ def collect_contact_gaps(
     quantiles, or the share of time in gaps longer than a limit) measures
     how often a group is in contact (see `summarize_contacts`). The gaps at
     the edges of the period (`edge`) are cut short by it, so that
-    statistics of gaps between contacts omit them. Without groups and
-    without contacts, the period is one gap.
+    statistics of gaps between contacts omit them. Contacts without a value
+    of a group's column (such as those through a relay, without a ground
+    station) are in no group. Without groups and without contacts, the
+    period is one gap.
 
     Args:
         contacts (pandas.DataFrame): The contacts: the `start` and `end` of

@@ -32,7 +32,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from pyproj import Geod
 
 from .. import constants
-from .._core.geometry import unwrap_longitudes
 from .._core.warnings import warn
 from ..utils._grids import FieldGrid, unit_vectors
 from .features import _get_time_dimension
@@ -816,7 +815,8 @@ def _get_boundary_lines(grid: FieldGrid) -> tuple[list[int], list[int]]:
     ]
     if grid.goes_around:
         return edge_rows, []
-    longitude = unwrap_longitudes(grid.longitude)
+    # (of a regular grid, on one arc across the antimeridian)
+    longitude = grid.longitude
     return edge_rows, sorted({int(np.argmin(longitude)), int(np.argmax(longitude))})
 
 

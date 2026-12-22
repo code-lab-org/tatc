@@ -188,6 +188,34 @@ class TestGPOrbit(unittest.TestCase):
         self.assertEqual(epochs[0], self.test_orbit.elements[0].epoch)
         self.assertEqual(epochs[1], self.second_element.epoch)
 
+    def test_elements_replaced_in_place(self):
+        """
+        Test that replacing or changing an element in place changes the epochs
+        by which the elements are chosen, even if the new element has the `id`
+        of the one it replaces.
+        """
+        start = self.test_orbit.elements[0].epoch
+        fields = self.test_orbit.elements[0].model_dump()
+
+        def element(days):
+            return type(self.test_orbit.elements[0])(
+                **{**fields, "epoch": start + timedelta(days=days)}
+            )
+
+        # nearest the first element's epoch, or the second's before it is replaced
+        time = start + timedelta(days=80)
+        for _ in range(50):
+            orbit = GeneralPerturbationsOrbit(elements=[element(0), element(30)])
+            self.assertEqual(orbit.get_closest_element_index(time), 1)
+            orbit.elements.pop()
+            orbit.elements.append(element(180))
+            self.assertEqual(orbit.get_closest_element_index(time), 0)
+            self.assertEqual(
+                orbit.get_element_epochs(), [start, start + timedelta(days=180)]
+            )
+        orbit.elements[1].epoch = start + timedelta(days=90)
+        self.assertEqual(orbit.get_closest_element_index(time), 1)
+
     def test_get_derived_orbit(self):
         """
         Test that a derived orbit can be created from the GeneralPerturbationsOrbit object.

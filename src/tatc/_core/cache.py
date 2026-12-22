@@ -4,6 +4,7 @@ Methods to cache computed values on objects.
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import weakref
 from collections.abc import Callable, Hashable
 from typing import Any, TypeVar
 
@@ -27,15 +28,29 @@ class _Cache(dict):
 
     __hash__ = None  # type: ignore[assignment]
 
-    def __init__(self, owner: int | None = None):
+    def __init__(self, owner: Any = None):
         """
         Initializes a cache.
 
         Args:
-            owner (int | None): The identity (`id`) of the object that owns the cache.
+            owner (Any): The object that owns the cache, or `None`. It is held
+                by a weak reference, not its `id`, which Python reuses for
+                another object once the owner is deleted.
         """
         super().__init__()
-        self.owner = owner
+        self._owner = None if owner is None else weakref.ref(owner)
+
+    def is_owned_by(self, obj: Any) -> bool:
+        """
+        Checks whether an object owns the cache.
+
+        Args:
+            obj (Any): The object.
+
+        Returns:
+            bool: True, if it does
+        """
+        return self._owner is not None and self._owner() is obj
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, _Cache)
@@ -64,13 +79,15 @@ def get_cached(
     cached with the same key.
 
     The value is stored alongside the key, which identifies the inputs from
-    which it is computed (such as the object's field values), in a cache in
+    which it is computed (such as the object's field values, but not the `id`
+    of an object, which another may reuse), in a cache in
     the object's `__dict__` that is neither copied nor pickled with the
     object. A shallow copy of a pydantic model (from `model_copy`) shares its
     `__dict__` values, so a cache owned by another object is replaced.
 
     Args:
-        obj (Any): The object on which the value is cached.
+        obj (Any): The object on which the value is cached (which must support
+            weak references, as pydantic models do).
         name (str): The name of the cached value.
         key (Hashable): The key of the inputs from which the value is computed.
         compute (Callable[[], T]): Computes the value.
@@ -79,8 +96,8 @@ def get_cached(
         T: the value
     """
     cache = obj.__dict__.get(_CACHE)
-    if not isinstance(cache, _Cache) or cache.owner != id(obj):
-        cache = _Cache(id(obj))
+    if not isinstance(cache, _Cache) or not cache.is_owned_by(obj):
+        cache = _Cache(obj)
         obj.__dict__[_CACHE] = cache
     cached = cache.get(name)
     if cached is None or cached[0] != key:

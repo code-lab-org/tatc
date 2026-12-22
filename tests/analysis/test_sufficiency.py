@@ -589,6 +589,39 @@ class TestSampleField(unittest.TestCase):
         )
         self.assertAlmostEqual(later.sampled_mean[0], 12 + 20 + 1.0)
 
+    def test_unordered_times(self):
+        """
+        Test that the order of the times of the field does not matter.
+        """
+        observations = gpd.GeoDataFrame(
+            {"epoch": [START + timedelta(hours=h) for h in (2, 5)]},
+            geometry=[Point(10, 2)] * 2,
+            crs="EPSG:4326",
+        )
+        observations["target_hash"] = hash_geometry(Point(10, 2))
+        count = self.field.sizes["time"]
+        orders = {
+            "ascending": np.arange(count),
+            "descending": np.arange(count)[::-1],
+            "shuffled": np.random.default_rng(0).permutation(count),
+        }
+        results = {
+            name: compare_sampled_means(
+                sample_field(observations, self.field.isel(time=order)),
+                self.field.isel(time=order),
+                START,
+                START + DAY / 2,
+            )
+            for name, order in orders.items()
+        }
+        self.assertTrue(np.isfinite(results["ascending"].error[0]))
+        for name in ("descending", "shuffled"):
+            for column in ("true_mean", "sampled_mean"):
+                with self.subTest(name=name, column=column):
+                    self.assertAlmostEqual(
+                        results[name][column][0], results["ascending"][column][0]
+                    )
+
 
 class TestSampleInterval(unittest.TestCase):
     """
@@ -669,3 +702,104 @@ class TestSampleInterval(unittest.TestCase):
         # every hour from the midpoint of the epochs (09:01:15) within the day
         self.assertEqual(merged.samples[0], 24)
         self.assertLessEqual(merged.max_gap[0], timedelta(hours=1))
+
+
+class TestPeriods(unittest.TestCase):
+    """
+    Unit tests for the period, quantiles, and targets of the statistics.
+    """
+
+    def setUp(self):
+        self.end = START + timedelta(hours=4)
+        self.within = _observations({(0, 0): [0, 1, 3]})
+        # also observed before the period and after it
+        self.around = _observations({(0, 0): [-12, 0, 1, 3, 48]})
+
+    def test_samples_outside_period(self):
+        """
+        Test that samples outside the period are left out of the statistics.
+        """
+        for function, args in (
+            (compute_revisit_statistics, ()),
+            (estimate_sampling_error, (timedelta(hours=1),)),
+        ):
+            pd.testing.assert_frame_equal(
+                pd.DataFrame(function(self.around, START, self.end, *args)),
+                pd.DataFrame(function(self.within, START, self.end, *args)),
+            )
+
+    @unittest.skipUnless(HAS_XARRAY, "requires xarray")
+    def test_sampled_means_outside_period(self):
+        """
+        Test that the mean of samples is that of those within the period, as
+        the mean of the field is.
+        """
+        import xarray as xr
+
+        field = xr.DataArray(
+            np.arange(5.0)[:, None, None] * np.ones((5, 3, 3)),
+            dims=("time", "lat", "lon"),
+            coords={
+                "time": pd.date_range("2026-01-01", periods=5, freq="h"),
+                "lat": [-1.0, 0.0, 1.0],
+                "lon": [-1.0, 0.0, 1.0],
+            },
+            name="v",
+        )
+        around, within = (
+            compare_sampled_means(
+                frame.assign(v=np.where(frame.epoch > self.end, 100.0, 1.0)),
+                field,
+                START,
+                self.end,
+            )
+            for frame in (self.around, self.within)
+        )
+        pd.testing.assert_frame_equal(pd.DataFrame(around), pd.DataFrame(within))
+
+    def test_quantiles(self):
+        """
+        Test that close quantiles have columns of their own, and that those
+        repeated or not from 0 to 1 raise a `ValueError`.
+        """
+        result = compute_revisit_statistics(
+            self.within, START, self.end, quantiles=(0.5, 0.995, 1)
+        )
+        self.assertLessEqual(
+            {"revisit p50", "revisit p99.5", "revisit p100"}, set(result.columns)
+        )
+        for quantiles in ((0.5, 0.5), (0.5, 1.5)):
+            with self.assertRaises(ValueError):
+                compute_revisit_statistics(
+                    self.within, START, self.end, quantiles=quantiles
+                )
+
+    def test_targets(self):
+        """
+        Test that targets are those of the active geometry, in any coordinate
+        reference system.
+        """
+        expected = compute_revisit_statistics(
+            self.within, START, self.end, targets=UNOBSERVED
+        )
+        named = gpd.GeoDataFrame(
+            {"geometry": ["a", "b"], "place": UNOBSERVED},
+            geometry="place",
+            crs="EPSG:4326",
+        )
+        for targets in (named, UNOBSERVED.to_crs("EPSG:3857")):
+            result = compute_revisit_statistics(
+                self.within, START, self.end, targets=targets
+            )
+            self.assertEqual(len(result), len(expected))
+            self.assertListEqual(list(result.samples), list(expected.samples))
+
+    def test_local_time_labels(self):
+        """
+        Test that the bins of local time that do not start on a whole minute
+        have labels of distinct times of day.
+        """
+        result = compute_local_time_coverage(self.within, bins=121)
+        labels = [c for c in result.columns if str(c).startswith("local")]
+        self.assertFalse(any(":60" in label for label in labels))
+        self.assertEqual(len(set(labels)), len(labels))

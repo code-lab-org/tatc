@@ -42,6 +42,10 @@ _RENAMED = {
 """The former names of the distributions of lives, which are deprecated."""
 
 
+_BELOW_ONE = math.nextafter(1.0, 0.0)
+"""The largest uniform number (in [0, 1)), at which every life is finite."""
+
+
 def _renamed(name: str, module: str) -> Any:
     """
     Gets the distribution of lives of a former name (see `_RENAMED`), with a
@@ -163,17 +167,19 @@ class Lifetime:
             tuple[float, float]: the life and the logarithm of its ratio
         """
         life = self._stressed_life(uniform, factor)
-        if life > horizon:
-            survival = float(self.survival(np.array([horizon]))[0])
-            return life, (1.0 - factor) * math.log(survival) if survival > 0 else 0.0
-        survival = float(self.survival(np.array([life]))[0])
-        if survival <= 0:
-            return life, -math.inf
-        return life, (1.0 - factor) * math.log(survival) - math.log(factor)
+        # (the logarithm of the survival is the hazard's, without underflow)
+        hazard = float(self.cumulative_hazard(np.array([min(life, horizon)]))[0])
+        if math.isinf(hazard):
+            # beyond a bounded support: a failure of no weight, or a horizon
+            # neither distribution outlasts
+            return life, 0.0 if life > horizon else -math.inf
+        log_ratio = (factor - 1.0) * hazard
+        return life, log_ratio if life > horizon else log_ratio - math.log(factor)
 
     def _stressed_life(self, uniform: Sequence[float], factor: float) -> float:
         """Gets a life from the stressed distribution (see `stressed`)."""
-        return self.from_uniform([1.0 - (1.0 - float(uniform[0])) ** (1.0 / factor)])
+        stressed = -math.expm1(math.log1p(-float(uniform[0])) / factor)
+        return self.from_uniform([min(stressed, _BELOW_ONE)])
 
 
 @dataclass(frozen=True)
@@ -405,7 +411,10 @@ class RestorationPolicy:
     after waiting `batch_years` for others. With `replenish`, a spare that
     is used is produced again (and, in orbit, launched to its plane),
     procured and produced as a satellite produced when needed, which shares
-    the production line with restorations.
+    the production line with restorations. As with planned replacements, a
+    satellite that could not be launched (or stocked as a spare on the
+    ground) before the end of the mission is not produced, but for a
+    sustained constellation (see `DeploymentSchedule`).
 
     A deployment has one policy (see `DeploymentSchedule.plan`), with which
     it simulates its missions (see `Deployment.simulate`).

@@ -21,6 +21,7 @@ from tatc.sizing import (
     compute_propellant_mass,
     compute_transfer_delta_v,
 )
+from tatc.sizing.orbits import compute_lifetime
 from tatc.utils import (
     SolarActivityHistory,
     SolarCycle,
@@ -240,6 +241,42 @@ class TestDisposal(unittest.TestCase):
         self.assertLessEqual(lifetime(perigee_radius), rule.limit)
         self.assertGreater(lifetime(perigee_radius + 2e3), rule.limit)
 
+    def test_shared_lifetimes(self):
+        """
+        Tests that lifetimes shared by spacecraft of every ballistic
+        coefficient are those computed for each, for any horizon.
+        """
+        radius = EARTH_MEAN_RADIUS + 600e3
+        for coefficient in (5.0, 72.7, 900.0):
+            for eccentricity in (0, 0.02):
+                orbit = (radius, eccentricity, 97, coefficient)
+                expected = compute_orbit_lifetime(*orbit, horizon=1000)
+                options = {"activity": "moderate", "start": None}
+                self.assertAlmostEqual(
+                    compute_lifetime(*orbit, **options, horizon=1000) / expected, 1
+                )
+                self.assertEqual(
+                    compute_lifetime(*orbit, **options, horizon=expected / 2), math.inf
+                )
+        with self.assertRaisesRegex(ValueError, "ballistic"):
+            compute_lifetime(radius, 0, 97, 0, **options, horizon=25)
+
+    def test_naive_start(self):
+        """
+        Tests that a naive start is in UTC (deprecated).
+        """
+        orbit = CircularOrbit(altitude=700e3, inclination=97, epoch=EPOCH)
+        naive, aware = datetime(2030, 1, 1), datetime(2030, 1, 1, tzinfo=timezone.utc)
+        options = {"activity": SolarCycle(), "rule": DisposalRule(limit=5)}
+        with self.assertWarnsRegex(DeprecationWarning, "naive"):
+            disposal = compute_disposal_delta_v(700e3, 97, 70, start=naive, **options)
+        self.assertEqual(
+            disposal, compute_disposal_delta_v(700e3, 97, 70, start=aware, **options)
+        )
+        with self.assertWarnsRegex(DeprecationWarning, "naive"):
+            budget = compute_delta_v_budget(orbit, 70, 5, start=naive)
+        self.assertEqual(budget, compute_delta_v_budget(orbit, 70, 5, start=aware))
+
     def test_controlled_reentry(self):
         """
         Tests that a controlled reentry lowers the perigee to its altitude,
@@ -344,5 +381,7 @@ class TestDeltaVBudget(unittest.TestCase):
         circular = CircularOrbit(altitude=500e3, inclination=60, epoch=EPOCH)
         with self.assertRaises(ValueError):
             compute_delta_v_budget(circular, 100, -1)
+        with self.assertRaisesRegex(ValueError, "injection"):
+            compute_delta_v_budget(circular, 100, 5, injection_altitude=-1)
         with self.assertRaises(ValidationError):
             DeltaVBudget(drag=-1)

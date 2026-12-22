@@ -14,6 +14,7 @@ import numpy as np
 import numpy.typing as npt
 
 from ..constants import resources_dir
+from ._arrays import to_float
 
 _GEOID_FILE = os.path.join(resources_dir, "egm2008_15.npz")
 """
@@ -88,4 +89,4 @@ def compute_geoid_height(
         + u * v * heights[i + 1, j + 1]
     )
     result = np.where(unknown, np.nan, result)
-    return float(result) if result.ndim == 0 else result
+    return to_float(result)

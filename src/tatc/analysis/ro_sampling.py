@@ -21,7 +21,7 @@ from skyfield.timelib import Time
 from .._core.warnings import warn
 from ..constants import timescale
 from ..schemas import OccultationReceiver, Satellite
-from .._core.ellipsoid import ellipsoidal_tangent_point, itrs_rotation
+from .._core.ellipsoid import compute_inertial_tangent_point, itrs_rotation
 from ..utils.orbital import compute_vnb_frame
 from .._core.time import (
     check_time_window,
@@ -33,6 +33,7 @@ from .._core.time import (
 from ._inputs import check_satellites, get_sounder_indices
 from .sampling import _interpolate_profile_point
 from ._frames import (
+    BOOL,
     FLOAT,
     OBJECT,
     STRING,
@@ -66,7 +67,7 @@ def _tangent_point_geometry(
     rx_p_m = np.array(rx_pv.position.m)
     tx_p_m = np.array(tx_pv.position.m)
     # tangent point position (m)
-    tp_p = ellipsoidal_tangent_point(rx_p_m, rx_tx_p_m, rx_pv.t)
+    tp_p = compute_inertial_tangent_point(rx_p_m, rx_tx_p_m, rx_pv.t)
     # intersecting (-1) or parallel (+1) view of tangent point
     tp_sign = np.sign(np.einsum("ij,ij->j", tp_p - tx_p_m, tp_p - rx_p_m))
     # relative transmitter position from receiver in plane normal to receiver orbit
@@ -166,10 +167,10 @@ def _get_ro_validity(
         _, tp_sign, _, rx_tx_yaw = _tangent_point_geometry(
             tx_pv, rx_pv, rx_v_u, rx_n_u, rx_b_u
         )
-        # valid if tangent point intersects and yaw angle below maximum
-        valid = np.logical_and(
-            tp_sign < 0, np.abs(rx_tx_yaw) % (180 - max_yaw) < max_yaw
-        )
+        # valid if tangent point intersects and yaw angle (from the velocity or
+        # the anti-velocity) below maximum
+        yaw = np.abs(rx_tx_yaw)
+        valid = np.logical_and(tp_sign < 0, np.minimum(yaw, 180 - yaw) < max_yaw)
         values.append(valid.astype(int))
     return values
 
@@ -200,14 +201,10 @@ def _find_ro_arcs(
             and in time order.
     """
     pairs = [(r, k) for r in range(len(receivers)) for k in range(len(transmitters))]
-    if len(pairs) == 0:
+    if len(pairs) == 0 or end <= start:
         return []
     t_start, t_end = to_time(start), to_time(end)
     jd0, jd1 = t_start.tt, t_end.tt
-    if jd0 >= jd1:
-        raise ValueError(
-            f"your start_time {t_start} is later than your end_time {t_end}"
-        )
     everything = [(p, None) for p in range(len(pairs))]
     # validity at the start of the first segment, from the start time itself
     initial = _get_ro_validity(
@@ -557,7 +554,7 @@ def _get_empty_ro_frame(instrument: bool = False) -> gpd.GeoDataFrame:
             "receiver": STRING,
             **({"instrument": STRING} if instrument else {}),
             "transmitter": STRING,
-            "is_rising": FLOAT,
+            "is_rising": BOOL,
             "geometry": OBJECT,
             "position": OBJECT,
             **dict.fromkeys(["rx_tx_pitch", "rx_tx_yaw", "tp_tx_azimuth"], FLOAT),

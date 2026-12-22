@@ -22,6 +22,7 @@ from ..schemas import (
     ConicalInstrument,
     PointedInstrument,
 )
+from ..utils._polygons import get_centers
 from ..utils.projection import VelocityFrame, compute_view_angles
 from ._tracks import _get_viewing_geometry
 from ._frames import (
@@ -187,8 +188,7 @@ def compute_sample_sizes(
     # the targets: observed points, or the centroids of observed regions
     geometry = observations.geometry.to_numpy()
     is_point = shapely.get_type_id(geometry) == shapely.GeometryType.POINT
-    centroid = shapely.centroid(geometry)
-    longitude, latitude = shapely.get_x(centroid), shapely.get_y(centroid)
+    longitude, latitude = get_centers(geometry)
     # at the elevation of the target: its z-coordinate (as of the footprints
     # that observed a region, see `collect_feature_observations`), or zero
     elevation = np.nan_to_num(

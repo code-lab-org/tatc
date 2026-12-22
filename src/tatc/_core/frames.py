@@ -13,12 +13,12 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
-from skyfield.api import wgs84
 from skyfield.framelib import itrs
 from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
 from .. import constants
+from .ellipsoid import get_surface_normal, rectangular_to_geodetic
 
 
 class VelocityFrame(str, Enum):
@@ -109,64 +109,6 @@ class ViewGeometry(str, Enum):
         Whether the view is defined in angles (`SCAN` or `SCAN_ALONG_FIRST`).
         """
         return self in (ViewGeometry.SCAN, ViewGeometry.SCAN_ALONG_FIRST)
-
-
-def compute_instrument_frame(
-    orbit_track: Geocentric,
-    velocity_frame: VelocityFrame = VelocityFrame.EARTH_FIXED,
-    nadir_reference: NadirReference = NadirReference.GEODETIC,
-) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray]:
-    """
-    Compute the Earth-fixed position and the unit vectors that orient an
-    instrument's view: nadir, velocity (along-track), and cross-track
-    (velocity cross nadir, which points to the left of the direction of
-    motion).
-
-    Args:
-        orbit_track (skyfield.positionlib.Geocentric): the satellite orbit track.
-        velocity_frame (VelocityFrame): The reference frame of the velocity
-            vector that defines the along-track direction.
-        nadir_reference (NadirReference): The definition of the nadir
-            direction.
-
-    Returns:
-        tuple[numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray]:
-            the position (meters) and the nadir, velocity, and cross-track unit
-            vectors, each with shape (3,) or (3, N) in Earth-fixed coordinates.
-    """
-    # extract earth-fixed position and velocity
-    position, velocity = orbit_track.frame_xyz_and_velocity(itrs)
-    v_m_per_s = np.array(velocity.m_per_s)
-    p_m = np.array(position.m)
-    if velocity_frame == VelocityFrame.INERTIAL:
-        # add the velocity of the rotating frame (omega x r, with omega along
-        # the Earth-fixed z-axis) to express the inertial velocity in
-        # Earth-fixed coordinates
-        v_m_per_s = v_m_per_s + constants.EARTH_ROTATION_RATE * np.array(
-            [-p_m[1], p_m[0], np.zeros_like(p_m[2])]
-        )
-    # velocity unit vector
-    v = np.divide(v_m_per_s, np.linalg.norm(v_m_per_s, axis=0))
-    if nadir_reference == NadirReference.GEOCENTRIC:
-        # nadir unit vector: toward the Earth's center
-        n = -np.divide(p_m, np.linalg.norm(p_m, axis=0))
-    else:
-        # nadir unit vector: the geodetic vertical, i.e. the WGS 84
-        # ellipsoid surface normal at the sub-satellite point, pointed inward
-        # (toward the Earth). This is NOT simply the geocentric direction
-        # (-position, toward the Earth's center): the two coincide only at the
-        # equator and poles, and otherwise differ by up to the WGS 84
-        # geodetic/geocentric latitude discrepancy (~0.19 degrees), which can
-        # shift a projected nadir point by kilometers at typical LEO altitudes.
-        subpoint = wgs84.geographic_position_of(orbit_track)
-        lat = np.array(subpoint.latitude.radians)
-        lon = np.array(subpoint.longitude.radians)
-        n = -np.array(
-            [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]
-        )
-    # cross-track unit vector
-    c = np.cross(v, n, axis=0)
-    return p_m, v, n, c
 
 
 def compute_line_of_sight(
@@ -281,27 +223,64 @@ def compute_nadir_axes(
             cross-track unit vectors, each with shape (3,) or (3, N) in
             Earth-fixed coordinates.
     """
+    position, velocity = orbit_track.frame_xyz_and_velocity(itrs)
+    p_m, v_m_per_s = np.array(position.m), np.array(velocity.m_per_s)
+    if nadir_reference == NadirReference.GEOCENTRIC:
+        # toward the Earth's center
+        n = -p_m / np.linalg.norm(p_m, axis=0)
+    else:
+        # the WGS 84 ellipsoid surface normal at the sub-satellite point,
+        # pointed inward (toward the Earth). This is NOT simply the geocentric
+        # direction (toward the Earth's center): the two coincide only at the
+        # equator and poles, and otherwise differ by up to the WGS 84
+        # geodetic/geocentric latitude discrepancy (~0.19 degrees), which can
+        # shift a projected nadir point by kilometers at typical LEO altitudes.
+        longitude, latitude, _ = rectangular_to_geodetic(p_m)
+        n = -get_surface_normal(longitude, latitude)
     if attitude is None:
-        p_m, _, n, c = compute_instrument_frame(
-            orbit_track, velocity_frame, nadir_reference
-        )
-        # orthonormal cross-track (left) and along-track (forward) axes at nadir
-        c = c / np.linalg.norm(c, axis=0)
-        return p_m, n, np.cross(n, c, axis=0), c
+        return (p_m, n, *_compute_track_axes(p_m, v_m_per_s, n, velocity_frame))
     yaw, roll, pitch, inertial = attitude.get_body_angles(orbit_track)
-    p_m, n, a, c = compute_nadir_axes(
-        orbit_track, VelocityFrame.EARTH_FIXED, nadir_reference
-    )
+    a, c = _compute_track_axes(p_m, v_m_per_s, n, VelocityFrame.EARTH_FIXED)
     if np.any(inertial):
-        _, _, a_inertial, c_inertial = compute_nadir_axes(
-            orbit_track, VelocityFrame.INERTIAL, nadir_reference
+        a_inertial, c_inertial = _compute_track_axes(
+            p_m, v_m_per_s, n, VelocityFrame.INERTIAL
         )
         a = np.where(inertial, a_inertial, a)
         c = np.where(inertial, c_inertial, c)
-    # yaw about the nadir axis, turning the along-track axis to the left
-    yaw = np.radians(yaw)
-    a, c = np.cos(yaw) * a + np.sin(yaw) * c, np.cos(yaw) * c - np.sin(yaw) * a
-    return (p_m, *rotate_view_axes(n, a, c, roll, pitch))
+    return (p_m, *rotate_view_axes(n, a, c, roll, pitch, yaw_angle=yaw))
+
+
+def _compute_track_axes(
+    p_m: npt.NDArray,
+    v_m_per_s: npt.NDArray,
+    n: npt.NDArray,
+    velocity_frame: VelocityFrame,
+) -> tuple[npt.NDArray, npt.NDArray]:
+    """
+    Compute the unit vectors orthogonal to nadir along and across the track.
+
+    Args:
+        p_m (numpy.typing.NDArray): the position(s) (meters, Earth-fixed).
+        v_m_per_s (numpy.typing.NDArray): the velocity(ies) (meters per
+            second) relative to the rotating Earth, in Earth-fixed coordinates.
+        n (numpy.typing.NDArray): the nadir unit vector(s).
+        velocity_frame (VelocityFrame): The reference frame of the velocity
+            vector that defines the along-track direction.
+
+    Returns:
+        tuple[numpy.typing.NDArray, numpy.typing.NDArray]: the along-track
+            (forward) and cross-track (left) unit vectors
+    """
+    if velocity_frame == VelocityFrame.INERTIAL:
+        # add the velocity of the rotating frame (omega x r, with omega along
+        # the Earth-fixed z-axis) to express the inertial velocity in
+        # Earth-fixed coordinates
+        v_m_per_s = v_m_per_s + constants.EARTH_ROTATION_RATE * np.array(
+            [-p_m[1], p_m[0], np.zeros_like(p_m[2])]
+        )
+    c = np.cross(v_m_per_s, n, axis=0)
+    c = c / np.linalg.norm(c, axis=0)
+    return np.cross(n, c, axis=0), c
 
 
 def rotate_view_axes(
@@ -331,8 +310,7 @@ def rotate_view_axes(
         tuple[numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray]:
             the boresight, along-track, and cross-track unit vectors.
     """
-    # yaw about the nadir axis, turning the along-track axis to the left (as
-    # the body's yaw, see `compute_nadir_axes`)
+    # yaw about the nadir axis, turning the along-track axis to the left
     if np.any(np.asarray(yaw_angle) != 0):
         yaw = np.radians(yaw_angle)
         a, c = np.cos(yaw) * a + np.sin(yaw) * c, np.cos(yaw) * c - np.sin(yaw) * a

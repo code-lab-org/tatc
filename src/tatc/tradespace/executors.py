@@ -7,6 +7,7 @@ Executors of worker processes for parallel trade studies.
 from __future__ import annotations
 
 import atexit
+import os
 import threading
 from concurrent.futures import Executor
 from typing import Any
@@ -29,6 +30,22 @@ _EXECUTORS: dict[int, Any] = {}
 
 _EXECUTORS_LOCK = threading.Lock()
 """A lock of `_EXECUTORS`, for studies run from several threads."""
+
+
+def _count_processors() -> int:
+    """
+    Counts the processors that this process may use, by joblib's loky (if
+    installed), which respects limits that `os.cpu_count` does not (such as
+    of a container, of a job on a shared computer, of the environment
+    variable `LOKY_MAX_CPU_COUNT`, or of the processes of an executor on
+    Windows).
+    """
+    try:
+        # pylint: disable=import-outside-toplevel
+        from joblib.externals.loky import cpu_count
+    except ImportError:
+        return os.cpu_count() or 1
+    return max(cpu_count(), 1)
 
 
 def _get_executor(n_jobs: int) -> Executor:

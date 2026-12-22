@@ -156,8 +156,11 @@ def collect_ground_track(
                 ellipsoid at which to compute footprints, or `None` for the
                 ellipsoid (zero).
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries | None):
-                An optional mask, always interpreted in WGS84 (lon/lat)
-                coordinates, to constrain results. Providing a mask limits
+                An optional mask to constrain results, in WGS84 (lon/lat)
+                coordinates (to which a data frame or series of another
+                coordinate reference system is converted), with its edges as
+                drawn: a mask across the antimeridian has longitudes
+                beyond 180 degrees or is split at it. Providing a mask limits
                 the propagated orbit to the periods when the instrument may
                 observe the mask (see `compute_region_access_periods`),
                 improving performance for small areas.
@@ -350,8 +353,11 @@ def compute_ground_track(
                 ellipsoid at which to compute footprints, or `None` for the
                 ellipsoid (zero).
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries | None):
-                An optional mask, always interpreted in WGS84 (lon/lat)
-                coordinates, to constrain results.
+                An optional mask to constrain results, in WGS84 (lon/lat)
+                coordinates (to which a data frame or series of another
+                coordinate reference system is converted), with its edges as
+                drawn: a mask across the antimeridian has longitudes
+                beyond 180 degrees or is split at it.
         dissolve_orbits (bool): `True` to dissolve the coverage of every orbit,
                 satellite, and instrument into one geometry; `False` for
                 one geometry for each orbit of each satellite's instrument.
@@ -426,8 +432,11 @@ def collect_ground_pixels(
                 ellipsoid at which to compute pixels, or `None` for the
                 ellipsoid (zero).
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries | None):
-                An optional mask, always interpreted in WGS84 (lon/lat)
-                coordinates, to constrain results. Providing a mask limits
+                An optional mask to constrain results, in WGS84 (lon/lat)
+                coordinates (to which a data frame or series of another
+                coordinate reference system is converted), with its edges as
+                drawn: a mask across the antimeridian has longitudes
+                beyond 180 degrees or is split at it. Providing a mask limits
                 the propagated orbit to the periods when the instrument may
                 observe the mask (see `compute_region_access_periods`),
                 improving performance for small areas.

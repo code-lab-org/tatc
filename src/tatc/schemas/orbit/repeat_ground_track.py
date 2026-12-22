@@ -13,7 +13,7 @@ import numpy as np
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from ... import constants, utils
-from ..._core.cache import get_cached
+from ..._core.angles import wrap_degrees
 from .base import _GeneralPerturbationsGetters
 from .gp import GeneralPerturbationsOrbit
 from .gp_elements import GeneralPerturbationsElements
@@ -131,28 +131,16 @@ class RepeatGroundTrackOrbit(_GeneralPerturbationsGetters, BaseModel):
         """
         return self.inclination is None
 
-    def to_gp_orbit(self) -> GeneralPerturbationsOrbit:
+    def _compute_gp_orbit(self) -> GeneralPerturbationsOrbit:
         """
-        Converts this orbit to a general perturbations orbit representation:
+        Computes the general perturbations orbit representation of this orbit:
         one circular element without drag at the time of the ascending node,
         with a mean motion (and, for a sun-synchronous orbit, inclination)
         for which `revolutions` nodal periods span `days` nodal (or mean
         solar) days, and a mean anomaly and right ascension of ascending node
         for which the satellite crosses the ascending node, as propagated,
         at its time and longitude; maintained on its repeat ground track
-        with a repeat cycle of `days`. The conversion is cached.
-
-        Returns:
-            GeneralPerturbationsOrbit: the general perturbations orbit
-        """
-        return get_cached(
-            self, "gp_orbit", self.model_dump_json(), self._compute_gp_orbit
-        )
-
-    def _compute_gp_orbit(self) -> GeneralPerturbationsOrbit:
-        """
-        Computes the general perturbations orbit, without caching (see
-        `to_gp_orbit`).
+        with a repeat cycle of `days`.
 
         Returns:
             GeneralPerturbationsOrbit: the general perturbations orbit
@@ -193,19 +181,13 @@ class RepeatGroundTrackOrbit(_GeneralPerturbationsGetters, BaseModel):
             # ascending node moves it east
             element = element.model_copy(
                 update={
-                    "mean_anomaly": float(
-                        np.mod(
-                            element.mean_anomaly + 360 * delta_time / nodal_period,
-                            360,
-                        )
+                    "mean_anomaly": wrap_degrees(
+                        element.mean_anomaly + 360 * delta_time / nodal_period
                     ),
-                    "ra_of_asc_node": float(
-                        np.mod(
-                            element.ra_of_asc_node
-                            + delta_longitude
-                            - np.degrees(constants.EARTH_ROTATION_RATE) * delta_time,
-                            360,
-                        )
+                    "ra_of_asc_node": wrap_degrees(
+                        element.ra_of_asc_node
+                        + delta_longitude
+                        - np.degrees(constants.EARTH_ROTATION_RATE) * delta_time
                     ),
                 }
             )
@@ -237,8 +219,8 @@ class RepeatGroundTrackOrbit(_GeneralPerturbationsGetters, BaseModel):
             mean_motion=mean_motion,
             eccentricity=0,
             inclination=inclination,
-            ra_of_asc_node=float(
-                np.mod(epoch_time.gmst * 15 + self.ascending_node.longitude, 360)
+            ra_of_asc_node=wrap_degrees(
+                epoch_time.gmst * 15 + self.ascending_node.longitude
             ),
             arg_of_pericenter=0,
             mean_anomaly=0,

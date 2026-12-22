@@ -23,6 +23,7 @@ from .._core.ellipsoid import (
     compute_ellipsoid_intersection,
     geodetic_to_rectangular,
     get_axes,
+    get_local_axes,
     intersect_limb,
     rectangular_to_geodetic,
 )
@@ -57,61 +58,33 @@ def shift_along_track(orbit_track: Geocentric, seconds: npt.ArrayLike) -> Geocen
 
 
 def get_rectangular_ray_coefficients(
-    angle: float, tan_a_2: float, tan_c_2: float
-) -> tuple[float, float]:
+    angle: npt.ArrayLike, tan_a_2: float, tan_c_2: float
+) -> tuple[npt.NDArray, npt.NDArray]:
     """
-    Gets the along-track and cross-track coefficients of a ray on the
-    boundary of a rectangular view (see `compute_projected_ray_position`).
+    Gets the along-track and cross-track coefficients of rays on the
+    boundary of a rectangular view (see `compute_projected_ray_position`): of
+    the points where rays from the center of the rectangle reach its nearer
+    edge.
 
     Args:
-        angle (float): ray angle (radians) about the view center, of any
-            value (wrapped to [0, 2*pi)).
+        angle (numpy.typing.ArrayLike): the ray angles (radians) about the
+            view center.
         tan_a_2 (float): the tangent of the along-track half field of view.
         tan_c_2 (float): the tangent of the cross-track half field of view.
 
     Returns:
-        tuple[float, float]: the along-track and cross-track coefficients.
+        tuple[numpy.typing.NDArray, numpy.typing.NDArray]: the along-track and
+            cross-track coefficients (with the shape of the angles).
     """
-    angle = np.mod(angle, 2 * np.pi)
-    # find orientation of rectangle corner (the ratio of the half-width
-    # tangents, not of the fields of view, which differ for wide views)
-    theta = np.arctan2(tan_a_2, tan_c_2)
-    # a ray at a corner lies on two edges; it is assigned to the edge whose
-    # formula stays finite there: the left or right edge, unless the view
-    # has no cross-track extent (theta = pi/2), and otherwise the top or
-    # bottom edge, which fails if the view has no along-track extent
-    # (theta = 0), as for a line across track
-    on_sides = tan_a_2 <= tan_c_2
-    # compose the ray by walking around the rectangle boundary: the (v, c)
-    # coefficients are determined together, one segment at a time, rather
-    # than by two independently re-derived branch chains. Corners are at
-    # theta, pi - theta, pi + theta, and 2*pi - theta; the pi/2, pi, and
-    # 3*pi/2 splits are just internal subdivisions of a single flat edge
-    # (each formula is continuous across them) chosen to keep every
-    # tan() argument close to zero.
-    if angle < theta or (angle == theta and on_sides):
-        # right edge, upper half
-        return tan_c_2 * np.tan(angle), tan_c_2
-    if angle < np.pi / 2:
-        # top edge, right half
-        return tan_a_2, tan_a_2 * np.tan(np.pi / 2 - angle)
-    if angle < np.pi - theta or (angle == np.pi - theta and not on_sides):
-        # top edge, left half
-        return tan_a_2, -tan_a_2 * np.tan(angle - np.pi / 2)
-    if angle < np.pi:
-        # left edge, upper half
-        return tan_c_2 * np.tan(np.pi - angle), -tan_c_2
-    if angle < np.pi + theta or (angle == np.pi + theta and on_sides):
-        # left edge, lower half
-        return -tan_c_2 * np.tan(angle - np.pi), -tan_c_2
-    if angle < 3 * np.pi / 2:
-        # bottom edge, right half
-        return -tan_a_2, -tan_a_2 * np.tan(3 * np.pi / 2 - angle)
-    if angle < 2 * np.pi - theta or (angle == 2 * np.pi - theta and not on_sides):
-        # bottom edge, left half
-        return -tan_a_2, tan_a_2 * np.tan(angle - 3 * np.pi / 2)
-    # right edge, lower half
-    return -tan_c_2 * np.tan(2 * np.pi - angle), tan_c_2
+    sine, cosine = np.sin(angle), np.cos(angle)
+    # exactly along an axis, but for rounding: such a ray reaches the end of a
+    # view without extent along the other axis (a line)
+    sine = np.where(np.abs(sine) < 1e-15, 0, sine)
+    cosine = np.where(np.abs(cosine) < 1e-15, 0, cosine)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        # (0 / 0, along such a line, is ignored)
+        scale = np.fmin(tan_a_2 / np.abs(sine), tan_c_2 / np.abs(cosine))
+    return scale * sine, scale * cosine
 
 
 def is_looking_up(
@@ -248,13 +221,7 @@ def compute_rays(
         tan_a_2 = np.tan(np.radians(along_track_field_of_view / 2))
         # cross track half width
         tan_c_2 = np.tan(np.radians(cross_track_field_of_view / 2))
-        v_coef, c_coef = np.reshape(
-            [
-                get_rectangular_ray_coefficients(x, tan_a_2, tan_c_2)
-                for x in angle[:, 0]
-            ],
-            (-1, 2, 1),
-        ).transpose(1, 0, 2)
+        v_coef, c_coef = get_rectangular_ray_coefficients(angle, tan_a_2, tan_c_2)
         ray = base_ray + v * v_coef + u * c_coef
     else:
         ray = (
@@ -365,10 +332,7 @@ def compute_horizon_region(
     Returns:
         shapely.geometry.Polygon | shapely.geometry.MultiPolygon: The region.
     """
-    lon, lat = np.radians(longitude), np.radians(latitude)
-    up = np.array([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
-    east = np.array([-np.sin(lon), np.cos(lon), 0])
-    north = np.cross(up, east)
+    east, north, up = get_local_axes(longitude, latitude)
     azimuth = np.radians(np.asarray(azimuths, dtype=float))
     angle = np.radians(np.clip(np.asarray(min_elevation_angles, dtype=float), -89, 89))
     direction = (

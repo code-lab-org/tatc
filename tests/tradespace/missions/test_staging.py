@@ -153,6 +153,20 @@ class TestOptimalPath(unittest.TestCase):
             self.assertAlmostEqual(found.cost, cheapest)
             self.assertEqual(len(found), n if math.isfinite(cheapest) else 0)
 
+    def test_no_decisions(self):
+        """Without decisions before the end, no level is met."""
+        found = expected_discounts(DEMAND, LEVELS, RATE, times=[], end=5)
+        np.testing.assert_array_equal(found.reached, np.zeros(len(LEVELS)))
+        np.testing.assert_array_equal(found.paid, np.zeros(len(LEVELS)))
+        np.testing.assert_allclose(found.operated, found.total)
+        late = expected_discounts(DEMAND, LEVELS, RATE, times=[5, 6], end=5)
+        np.testing.assert_array_equal(late.reached, found.reached)
+
+    def test_limit_of_stages(self):
+        """The most stages of a path are at least one."""
+        with self.assertRaisesRegex(ValueError, "max_stages"):
+            optimal_path([1.0], np.array([[math.inf]]), [0.0], max_stages=0)
+
     def test_impossible(self):
         """Without an allowed start, no path is found."""
         found = optimal_path(np.full(3, np.inf), np.zeros((3, 3)), np.zeros(3))

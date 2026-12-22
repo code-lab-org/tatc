@@ -28,7 +28,7 @@ from pydantic import (
 
 from .._core.time import check_aware, check_times, to_utc_timestamp
 from ..constants import JULIAN_YEAR_S, STANDARD_GRAVITY, resources_dir
-from ._arrays import broadcast_floats
+from ._arrays import broadcast_floats, to_float
 
 # U.S. Standard Atmosphere (1976) layer definitions, valid from 0 to 86 km
 # geopotential altitude: for each of the seven layers, the base altitude
@@ -225,7 +225,7 @@ class SolarCycle(BaseModel):
             * (1 - np.cos(2 * np.pi * np.asarray(years) / self.period))
             / 2
         )
-        return float(activity) if np.ndim(activity) == 0 else activity
+        return to_float(activity)
 
     def get_peak_activity(self, start: datetime, duration: float) -> float:
         """
@@ -360,7 +360,7 @@ def compute_activity_index(
         float | numpy.typing.NDArray: The index of activity.
     """
     index = _compute_activity_index(f107, f107_mean, ap)
-    return float(index) if np.ndim(index) == 0 else index
+    return to_float(index)
 
 
 def read_space_weather(
@@ -601,7 +601,7 @@ class SolarActivityHistory(BaseModel):
         activity = np.interp(years, knots, values)
         if np.any(after):
             activity = np.where(after, self._get_then(years), activity)
-        return float(activity) if np.ndim(activity) == 0 else activity
+        return to_float(activity)
 
     def _get_then(self, years: npt.NDArray) -> npt.NDArray:
         """
@@ -702,7 +702,7 @@ def get_years_between(
     origin = to_utc_timestamp(start)
     times = pd.to_datetime(time, utc=True)
     years = np.asarray((times - origin) / pd.Timedelta(seconds=1)) / YEAR_S
-    return float(years) if np.ndim(years) == 0 else years
+    return to_float(years)
 
 
 def get_solar_activity(
@@ -781,19 +781,30 @@ def interpolate_density(
         numpy.typing.NDArray: The density (kg/m^3).
     """
     altitudes, log_densities = _load_densities()
-    altitude, activity = np.broadcast_arrays(
-        np.asarray(altitude, dtype=float), np.asarray(activity, dtype=float)
-    )
-    levels = [
-        np.interp(altitude, altitudes, log_densities[:, k])
-        for k in range(log_densities.shape[1])
-    ]
+    altitude = np.asarray(altitude, dtype=float)
     # piecewise linear in the index of activity: low (0), moderate (0.5),
     # high (1)
-    upper_half = activity > 0.5
-    lower = np.where(upper_half, levels[1], levels[0])
-    upper = np.where(upper_half, levels[2], levels[1])
-    fraction = np.where(upper_half, activity - 0.5, activity) / 0.5
+    if np.ndim(activity) == 0:
+        # one index (as of each step of a decay) needs only the levels about it
+        index = float(activity)
+        k = 1 if index > 0.5 else 0
+        lower, upper = (
+            np.interp(altitude, altitudes, log_densities[:, level])
+            for level in (k, k + 1)
+        )
+        fraction = (index - 0.5 * k) / 0.5
+    else:
+        altitude, activity = np.broadcast_arrays(
+            altitude, np.asarray(activity, dtype=float)
+        )
+        levels = [
+            np.interp(altitude, altitudes, log_densities[:, k])
+            for k in range(log_densities.shape[1])
+        ]
+        upper_half = activity > 0.5
+        lower = np.where(upper_half, levels[1], levels[0])
+        upper = np.where(upper_half, levels[2], levels[1])
+        fraction = np.where(upper_half, activity - 0.5, activity) / 0.5
     density = np.exp(lower + fraction * (upper - lower))
     density = np.where(altitude > MAX_DENSITY_ALTITUDE, 0.0, density)
     return np.where(altitude < MIN_DENSITY_ALTITUDE, np.nan, density)
@@ -834,4 +845,4 @@ def compute_atmospheric_density(
     """
     index = get_solar_activity(activity, time)
     density = interpolate_density(altitude, index)
-    return float(density) if np.ndim(density) == 0 else density
+    return to_float(density)

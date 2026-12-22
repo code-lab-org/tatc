@@ -20,6 +20,7 @@ try:
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.colors import LogNorm
     import cartopy  # pylint: disable=unused-import
 except ImportError:  # pragma: no cover
     plt = None
@@ -348,6 +349,42 @@ class TestAnimation(unittest.TestCase):
                 self.times,
                 map_options={"coastlines": False},
             )
+
+
+@unittest.skipIf(plt is None, "requires matplotlib and cartopy")
+class TestKeys(unittest.TestCase):
+    """
+    Unit tests for the colorbars and legends of animations.
+    """
+
+    def setUp(self):
+        self.times = [START + timedelta(minutes=10 * k) for k in range(3)]
+        self.results = gpd.GeoDataFrame(
+            {"time": self.times, "x": [1.0, 100.0, np.nan]},
+            geometry=shapely.points([(0, 0), (1, 1), (2, 2)]),
+        )
+        self.ax = create_map(coastlines=False)
+
+    def tearDown(self):
+        plt.close("all")
+
+    def _labels(self) -> list[str]:
+        return [text.get_text() for text in self.ax.get_legend().get_texts()]
+
+    def test_logarithmic_colors(self):
+        norm = LogNorm()
+        _rendered(animate_results(self.results, self.times, "x", norm=norm, ax=self.ax))
+        self.assertEqual((norm.vmin, norm.vmax), (1, 100))
+
+    def test_missing_values(self):
+        _rendered(
+            animate_results(self.results, self.times, "x", missing="None", ax=self.ax)
+        )
+        self.assertEqual(self._labels(), ["None"])
+
+    def test_named_results(self):
+        _rendered(animate_results(self.results, self.times, name="Pass", ax=self.ax))
+        self.assertEqual(self._labels(), ["Pass"])
 
 
 if __name__ == "__main__":

@@ -89,7 +89,7 @@ def _find_downlinks(
     `compute_latencies`): its `ground_station` (and `relay`, if the downlinks
     name relays, see `collect_relay_contacts`) and the time it is
     `downlinked` (missing without one, as for the observations of other
-    platforms): the earliest through any endpoint (a ground station, or a
+    platforms, or without an end): the earliest through any endpoint (a ground station, or a
     relay satellite and its ground station), whose contacts may overlap
     those of others.
 
@@ -135,7 +135,8 @@ def _find_downlinks(
             "_row": np.arange(len(observations)),
         }
     )
-    obs = obs.sort_values(by="end").reset_index(drop=True)
+    # (an observation without an end is not downlinked)
+    obs = obs[obs["end"].notna()].sort_values(by="end").reset_index(drop=True)
     found = pd.DataFrame(
         {
             **{
@@ -175,7 +176,7 @@ def _find_downlinks(
         for column in named:
             found.loc[earlier, column] = candidate.loc[earlier, column]
         found.loc[earlier, "downlinked"] = candidate.loc[earlier, "downlinked"]
-    found = found.iloc[np.argsort(obs["_row"].to_numpy(), kind="stable")]
+    found = found.set_axis(obs["_row"]).reindex(range(len(observations)))
     return pd.DataFrame(
         {column: found[column].array for column in [*named, "downlinked"]},
         index=observations.index,

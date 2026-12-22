@@ -13,11 +13,12 @@ from pyproj import Geod, Transformer
 from shapely.geometry import Point
 from skyfield.api import EarthSatellite, wgs84
 from skyfield.framelib import itrs
+from spiceypy.spiceypy import edlimb
 
 from tatc import config, constants
 from tatc.constants import timescale
 from tatc.schemas import CircularOrbit
-from tatc.utils import geodesic_distance
+from tatc.utils import geodesic_distance, geodetic_to_rectangular
 from tatc.utils.observation import (
     compute_field_of_regard,
     field_of_regard_to_swath_width,
@@ -694,6 +695,69 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         vector_limb = compute_limb(vector_track)
         self.assertTrue(scalar_limb[0].equals(vector_limb[0]))
 
+    def test_compute_limb_on_spice_limb(self):
+        """
+        Test that the vertices of a limb are distinct, and are on the limb
+        plane of SPICE's `edlimb`, at its ellipse's distances.
+        """
+        elevation = 10e3
+        limb = compute_limb(self.orbit_track, 12, elevation)[0]
+        points = np.array(limb.exterior.coords)[:-1]
+        self.assertEqual(len(np.unique(points.round(9), axis=0)), 12)
+        ellipse = edlimb(
+            constants.EARTH_EQUATORIAL_RADIUS + elevation,
+            constants.EARTH_EQUATORIAL_RADIUS + elevation,
+            constants.EARTH_POLAR_RADIUS + elevation,
+            np.array(self.orbit_track.frame_xyz(itrs).m),
+        )
+        major, minor = np.array(ellipse.semi_major), np.array(ellipse.semi_minor)
+        offsets = geodetic_to_rectangular(*points.T).T - np.array(ellipse.center)
+        normal = np.cross(major, minor)
+        normal /= np.linalg.norm(normal)
+        # (the elevation above the ellipsoid approximates the extended axes)
+        np.testing.assert_allclose(offsets @ normal, 0, atol=100)
+        np.testing.assert_allclose(
+            (offsets @ major / (major @ major)) ** 2
+            + (offsets @ minor / (minor @ minor)) ** 2,
+            1,
+            atol=1e-4,
+        )
+
+    def test_compute_limb_from_below_elevation(self):
+        """
+        Test that a limb is rejected from below its elevation.
+        """
+        with self.assertRaises(ValueError):
+            compute_limb(self.orbit_track, elevation=1000e3)
+
+    def test_compute_footprint_of_line(self):
+        """
+        Test that the footprint of a view without a width is a line.
+        """
+        footprint = compute_footprint(self.orbit_track, 10, 0, 0, 0, True)[0]
+        self.assertEqual(footprint.geom_type, "LineString")
+        self.assertFalse(footprint.is_empty)
+
+    def test_compute_footprint_annulus_at_antimeridian(self):
+        """
+        Test that the footprint of a view that reaches above the horizon, an
+        annulus, is split across the antimeridian.
+        """
+        footprints = [
+            compute_footprint(
+                compute_static_track(longitude, 10, 1000),
+                179.99,
+                179.99,
+                elevation=10000,
+            )[0]
+            for longitude in (20, 179.99)
+        ]
+        self.assertEqual(footprints[0].geom_type, "Polygon")
+        self.assertEqual(len(footprints[0].interiors), 1)
+        self.assertEqual(footprints[1].geom_type, "MultiPolygon")
+        self.assertTrue(footprints[1].is_valid)
+        self.assertAlmostEqual(footprints[0].area, footprints[1].area, places=2)
+
     def test_compute_limb_vectorized_multiple_times(self):
         """
         Test that a vectorized orbit_track produces one valid limb per time.
@@ -704,6 +768,12 @@ class TestProjection(unittest.TestCase):  # pylint: disable=too-many-public-meth
         self.assertEqual(len(limbs), 3)
         for limb in limbs:
             self.assertTrue(limb.is_valid)
+        # a time of unknown position has an empty limb, and the others theirs
+        orbit_track.position.au[:, 1] = np.nan
+        unknown = compute_limb(orbit_track)
+        self.assertTrue(unknown[1].is_empty)
+        for i in (0, 2):
+            self.assertTrue(unknown[i].equals(limbs[i]))
 
     def test_compute_limb_matches_expected_horizon_angle(self):
         """

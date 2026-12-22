@@ -21,12 +21,13 @@ def _get_antennas(
     contacts: pd.DataFrame, antennas: int | Mapping[str, int] | None, station: str
 ) -> dict[Any, int]:
     """Gets the antennas of each station with contacts (without those of
-    stations with antennas for any number of contacts)."""
+    stations with antennas for any number of contacts, and contacts without a
+    station, such as those of relays)."""
     if antennas is None:
         return {}
     if station not in contacts.columns:
         raise ValueError(f"the contacts have no column {station!r}")
-    names = contacts[station].unique()
+    names = contacts[station].dropna().unique()
     if isinstance(antennas, Mapping):
         limits = {name: antennas[name] for name in names if name in antennas}
     else:

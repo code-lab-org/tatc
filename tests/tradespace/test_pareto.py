@@ -388,3 +388,22 @@ class TestMissingObjectives(unittest.TestCase):
         self.assertEqual(list(pareto_front(summary, objectives)), [True, False, True])
         self.assertEqual(list(pareto_ranks(summary, objectives)), [0, 1, 0])
         self.assertAlmostEqual(hypervolume(summary, objectives, {"x": 3, "y": 2}), 3.0)
+
+
+class TestInfiniteObjectives(unittest.TestCase):
+    """
+    Unit tests for designs with infinite objectives.
+    """
+
+    def test_dominated(self):
+        """A design with an infinite cost is dominated by a better one of a
+        finite cost, with tolerances or without."""
+        summary = pd.DataFrame(
+            {"design": list("abc"), "x": [np.inf, 1.0, np.inf], "y": [2.0, 1.0, 0.5]}
+        )
+        objectives = {"x": "min", "y": "min"}
+        for tolerances in ({}, {"y": 0.1}, {"x": "5%"}, {"x": 1.0, "y": "5%"}):
+            criteria = Criteria(objectives, tolerances=tolerances)
+            self.assertEqual(
+                list(pareto_front(summary, criteria)), [False, True, True], tolerances
+            )

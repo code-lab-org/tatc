@@ -67,6 +67,7 @@ from .space import (
     TrainConstellation,
     WalkerConfiguration,
     WalkerConstellation,
+    WalkerDistribution,
 )
 from .surface import (
     AllSurfaceObjects,
@@ -155,4 +156,5 @@ __all__ = [
     "TwoLineElements",
     "WalkerConfiguration",
     "WalkerConstellation",
+    "WalkerDistribution",
 ]

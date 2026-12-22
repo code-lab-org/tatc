@@ -85,6 +85,17 @@ class TestMoved(unittest.TestCase):
         with self.assertRaises(AttributeError):
             projection.nothing  # pylint: disable=pointless-statement
 
+    def test_internal_module(self):
+        """
+        The warning of a module that moved into TAT-C's internals does not
+        advise importing them.
+        """
+        sys.modules.pop("tatc.utils.cache", None)
+        vars(tatc.utils).pop("cache", None)
+        with self.assertWarnsRegex(DeprecationWarning, "internal") as caught:
+            importlib.import_module("tatc.utils.cache")
+        self.assertNotIn("_core", str(caught.warning))
+
 
 if __name__ == "__main__":
     unittest.main()

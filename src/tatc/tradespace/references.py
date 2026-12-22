@@ -149,7 +149,8 @@ def configure(base: Any, values: Any = None, **overrides: Any) -> Any:
         values (Any): The values of a design: a `Design`, the `Values` of
             a group, a mapping, or the `ChoiceValues` of a choice (whose
             branch is a group, or a fixed `None`), or `None`.
-        **overrides (Any): Other values of fields.
+        **overrides (Any): Other values of fields, which replace those of
+            the design.
 
     Returns:
         Any: a copy of `base` with the values of its fields
@@ -178,7 +179,7 @@ def configure(base: Any, values: Any = None, **overrides: Any) -> Any:
     unknown = set(overrides) - names
     if unknown:
         raise ValueError(f"no fields named {sorted(unknown)}")
-    return dataclasses.replace(base, **changes, **overrides)
+    return dataclasses.replace(base, **{**changes, **overrides})
 
 
 def _takes_design(function: Callable[..., Any]) -> bool:

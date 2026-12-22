@@ -784,21 +784,34 @@ class DesignSpace(Group):
         """
         return _paths_of_units(self, "")
 
-    def _decode(self, unit: Sequence[float]) -> Design:
+    def _decoder(self) -> Callable[[Sequence[float]], Design]:
         """
-        Decodes a design from a point of the unit hypercube (a value in
-        [0, 1] for each of `_unit_paths`): each decision maps the value of
-        its path to a level (each level spans an equal part of [0, 1]) or to
-        a point of its interval. Values of the paths of inactive nodes (such
-        as the branches not chosen) are ignored. Raises `Infeasible` if the
-        design violates a constraint.
+        Gets a function that decodes a design from a point of the unit
+        hypercube (a value in [0, 1] for each of `_unit_paths`): each
+        decision maps the value of its path to a level (each level spans an
+        equal part of [0, 1]) or to a point of its interval. Values of the
+        paths of inactive nodes (such as the branches not chosen) are
+        ignored. The function raises `Infeasible` if the design violates a
+        constraint.
         """
         index = {path: i for i, path in enumerate(self._unit_paths())}
-        if len(unit) != len(index):
-            raise ValueError(f"expected {len(index)} values, not {len(unit)}")
-        return self._design(
-            _Context(choose=lambda path, domain: domain.from_unit(unit[index[path]]))
-        )
+
+        def decode(unit: Sequence[float]) -> Design:
+            if len(unit) != len(index):
+                raise ValueError(f"expected {len(index)} values, not {len(unit)}")
+            return self._design(
+                _Context(
+                    choose=lambda path, domain: domain.from_unit(unit[index[path]])
+                )
+            )
+
+        return decode
+
+    def _decode(self, unit: Sequence[float]) -> Design:
+        """
+        Decodes a design from a point of the unit hypercube (see `_decoder`).
+        """
+        return self._decoder()(unit)
 
     def _suggest(self, trial: Any) -> Design:
         """

@@ -11,8 +11,9 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
-from tatc.utils.formatting import zero_pad
-
+from ..._core.angles import wrap_degrees
+from ...utils.formatting import zero_pad
+from ...utils.orbital import mean_anomaly_to_true_anomaly
 from ..orbit import CircularOrbit, KeplerianOrbit
 from .base_constellation import BaseConstellation
 from .satellite import Satellite
@@ -120,7 +121,7 @@ class MOGConstellation(BaseConstellation):
                 s * np.dot(t, np.cross(l_0, np.array([1, 0, 0]))),
             )
 
-            # mean anomaly (radians) of the mutual orbiter at the reference
+            # mean anomaly (degrees) of the mutual orbiter at the reference
             # orbit's actual epoch. `n` above [Eq. (31)] is only the mutual
             # orbiter's mean anomaly at the instant the reference orbiter
             # crosses its ascending node; since both orbits share the same
@@ -128,26 +129,19 @@ class MOGConstellation(BaseConstellation):
             # eccentricity), advancing by the reference orbiter's own mean
             # anomaly at epoch gives the mutual orbiter's mean anomaly at
             # that same epoch.
-            m = n + np.radians(self.orbit.get_mean_anomaly())
+            m = np.degrees(n) + self.orbit.get_mean_anomaly()
 
-            # eccentric anomaly (radians) implicit equation [Eq. (32) in Leroy et al. (2020)]
-            psi_ = 0
-            psi = 0.1  # initial guess
-            while np.abs(psi - psi_) > 1e-6:  # convergence criterion
-                psi_ = psi
-                psi = m + e * np.sin(psi_)
-
-            # true anomaly (radians) [Eq. (33a) in Leroy et al. (2020)]
-            nu = np.arctan2(np.sin(psi) * np.sqrt(1 - e**2), np.cos(psi) - e)
+            # true anomaly (degrees) [Eqs. (32) and (33a) in Leroy et al. (2020)]
+            nu = mean_anomaly_to_true_anomaly(m, e)
 
             orbits.append(
                 KeplerianOrbit(
                     semimajor_axis=self.orbit.get_semimajor_axis(),
-                    inclination=(360 + np.degrees(i)) % 360,
+                    inclination=np.degrees(i),
                     eccentricity=e,
-                    right_ascension_ascending_node=(360 + np.degrees(omega)) % 360,
-                    perigee_argument=(360 + np.degrees(w)) % 360,
-                    true_anomaly=(360 + np.degrees(nu)) % 360,
+                    right_ascension_ascending_node=wrap_degrees(np.degrees(omega)),
+                    perigee_argument=wrap_degrees(np.degrees(w)),
+                    true_anomaly=wrap_degrees(nu),
                     epoch=self.orbit.epoch,
                 )
             )

@@ -6,6 +6,7 @@ Unit tests for the RepeatGroundTrackOrbit schema.
 
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import numpy as np
 from pydantic import TypeAdapter, ValidationError
@@ -106,6 +107,25 @@ class TestRepeatGroundTrackOrbit(unittest.TestCase):
             (node.time - NOAA_20_NODE.time).total_seconds(), 0, delta=1e-3
         )
         self.assertAlmostEqual(node.longitude, NOAA_20_NODE.longitude, delta=1e-6)
+
+    def test_fit_converges(self):
+        """
+        Test that the orbit is fitted to its node to a microsecond, in a few
+        passes, as the times of nodes resolve it.
+        """
+        with patch.object(
+            GeneralPerturbationsOrbit,
+            "get_ascending_nodes",
+            autospec=True,
+            side_effect=GeneralPerturbationsOrbit.get_ascending_nodes,
+        ) as search:
+            orbit = RepeatGroundTrackOrbit(
+                revolutions=227, days=16, ascending_node=NOAA_20_NODE
+            ).to_gp_orbit()
+        self.assertLessEqual(search.call_count, 5)
+        node = _nearest_node(orbit, NOAA_20_NODE.time)
+        self.assertLessEqual(abs((node.time - NOAA_20_NODE.time).total_seconds()), 1e-6)
+        self.assertAlmostEqual(node.longitude, NOAA_20_NODE.longitude, delta=1e-8)
 
     def test_agrees_with_element_set_near_node(self):
         """

@@ -16,13 +16,14 @@ import numpy as np
 import pandas as pd
 
 from .. import __version__
-from ._common import get_places, get_times
+from .._core.results import get_observation_times
+from ._common import check_columns, get_places, get_values, is_duration
 
 
 def to_cf_netcdf(
     observations: gpd.GeoDataFrame,
     path: str | PathLike | None = None,
-    variables: Sequence[str] | None = None,
+    variables: str | Sequence[str] | None = None,
     attributes: Mapping[str, Mapping[str, Any]] | None = None,
     global_attributes: Mapping[str, Any] | None = None,
     time_column: str | None = None,
@@ -34,17 +35,21 @@ def to_cf_netcdf(
     observations, their `time` (UTC), `lat` and `lon` (degrees, of each point,
     or a point on the surface of each region), `height` (meters above the
     WGS 84 ellipsoid, if any observation is a point with a z-coordinate), and
-    the values of their columns. Missing values are `NaN`. Requires xarray
-    (and a netCDF engine, such as netCDF4, to write a file).
+    the values of their columns. Missing values are `NaN`, and geometries of
+    other coordinate reference systems are converted to longitudes and
+    latitudes. Requires xarray (and a netCDF engine, such as netCDF4, to write
+    a file).
 
     Args:
         observations (geopandas.GeoDataFrame): The observations.
         path (str | os.PathLike | None): The file to write, or `None` to
             only return the dataset.
-        variables (Sequence[str] | None): The columns to export, or `None`
-            for every numeric column but those named as the coordinates
-            written (such as the `height` of `tatc.analysis.sample_profiles`,
-            whose points at heights give the `height` coordinate).
+        variables (str | Sequence[str] | None): The column or columns to
+            export, of numbers, booleans, or durations (in seconds), or `None`
+            for every numeric column (but not booleans or durations) except
+            those named as the coordinates written (such as the `height` of
+            `tatc.analysis.sample_profiles`, whose points at heights give the
+            `height` coordinate).
         attributes (Mapping[str, Mapping[str, Any]] | None): The attributes
             (such as `units`, `long_name`, or `standard_name`) of each
             exported column, by name.
@@ -57,10 +62,17 @@ def to_cf_netcdf(
 
     Returns:
         xarray.Dataset: the dataset (written to `path`, if given)
+
+    Raises:
+        ValueError: If the observations do not have the columns named, or
+            those exported are not of numbers or durations or have the names of
+            the coordinates.
     """
     # pylint: disable=import-outside-toplevel
     import xarray as xr
 
+    attributes = attributes or {}
+    check_columns(observations, attributes)
     longitude, latitude, height = get_places(observations)
     # the coordinates written, whose names columns may not take
     names = ("time", "lat", "lon") + (
@@ -75,13 +87,13 @@ def to_cf_netcdf(
             and pd.api.types.is_numeric_dtype(observations[column])
             and not pd.api.types.is_bool_dtype(observations[column])
         ]
-    missing = [column for column in variables if column not in observations.columns]
-    if missing:
-        raise ValueError(f"the observations have no columns {missing}")
+    elif isinstance(variables, str):
+        variables = [variables]
+    check_columns(observations, variables)
     reserved = [column for column in variables if column in names]
     if reserved:
         raise ValueError(f"columns {reserved} are reserved for the coordinates")
-    times = get_times(observations, time_column).tz_convert("UTC").tz_localize(None)
+    times = get_observation_times(observations, time_column).dt.tz_localize(None)
     coordinates: dict[str, Any] = {
         "time": (
             "obs",
@@ -110,12 +122,14 @@ def to_cf_netcdf(
                 "axis": "Z",
             },
         )
-    attributes = attributes or {}
     data = {
         column: (
             "obs",
-            np.asarray(observations[column].to_numpy(), dtype=float),
-            dict(attributes.get(column, {})),
+            get_values(observations, column),
+            {
+                **({"units": "s"} if is_duration(observations, column) else {}),
+                **attributes.get(column, {}),
+            },
         )
         for column in variables
     }
@@ -126,7 +140,7 @@ def to_cf_netcdf(
             "Conventions": "CF-1.8",
             "featureType": "point",
             "source": f"TAT-C {__version__}",
-            **dict(global_attributes or {}),
+            **(global_attributes or {}),
         },
     )
     if path is not None:

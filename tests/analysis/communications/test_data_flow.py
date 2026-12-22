@@ -501,6 +501,25 @@ class TestContention(unittest.TestCase):
 
 
 class TestGeneration(unittest.TestCase):
+    def test_naive_period(self):
+        """
+        Tests that a start or end without a time zone raises.
+        """
+        satellite = Satellite(
+            name="s",
+            orbit=SunSynchronousOrbit(altitude=600e3, equator_crossing_time="10:30"),
+        )
+        end = START + timedelta(hours=1)
+        for start, stop, name in (
+            (START.replace(tzinfo=None), end, "start"),
+            (START, end.replace(tzinfo=None), "end"),
+        ):
+            message = f"{name} must be a timezone-aware"
+            with self.assertRaisesRegex(ValueError, message):
+                compute_generation(satellite, start, stop)
+            with self.assertRaisesRegex(ValueError, message):
+                analyze_data_flow(pd.DataFrame(), [satellite], start=start, end=stop)
+
     def test_activity(self):
         """
         Tests generation while always active, sunlit, or over daylight.
@@ -704,3 +723,77 @@ class TestComputeDataFlow(unittest.TestCase):
         )
         self.assertTrue(latencies.empty)
         self.assertIn("lost", latencies.columns)
+
+
+class TestGridOfTime(unittest.TestCase):
+    """
+    Unit tests for the grid of time of a data flow, whose last cell may be
+    shorter than the others.
+    """
+
+    def test_observations_outside_period(self):
+        """
+        Test that observations before the period, after it, or without an end
+        are neither downlinked nor lost.
+        """
+        result = _analyze([("a", "g", 50, 59)], [_satellite("a")], [_station("g")])
+        found = _find(result, "a", [-5, 10, 105])
+        self.assertTrue(pd.isna(found["downlinked"][0]))
+        self.assertEqual(found["downlinked"][1], START + timedelta(seconds=510))
+        self.assertTrue(pd.isna(found["downlinked"][2]))
+        self.assertFalse(found["lost"].any())
+        found = result.find(
+            pd.DataFrame(
+                {"satellite": "a", "end": pd.to_datetime([None, START], utc=True)}
+            )
+        )
+        self.assertTrue(pd.isna(found["downlinked"][0]))
+
+    def test_shorter_last_cell(self):
+        """
+        Test that deliveries in a last cell shorter than the step are within
+        it, as are the links of the schedule.
+        """
+        # 10 cells of 10 s, and one of 4 s, with a contact in the last two
+        end = START + timedelta(seconds=104)
+        samples = _samples([("a", "g", 9, 10)])
+        samples["fraction"] = [1.0, 0.4]
+        result = analyze_data_flow(
+            pd.DataFrame(),
+            [_satellite("a")],
+            [_station("g")],
+            start=START,
+            end=end,
+            model=DataFlow(step=STEP),
+            samples=samples,
+        )
+        self.assertEqual(result.schedule["end"].iloc[-1], end)
+        self.assertAlmostEqual(result.summary["generated"].iloc[0], 1.04e8)
+        # the 100 Mbit made by 100 s are delivered by it, and those of the
+        # last cell as they are made
+        found = _find(result, "a", [10, 10.2, 10.4])
+        self.assertTrue((found["downlinked"] <= end).all())
+        self.assertEqual(found["downlinked"][1], START + timedelta(seconds=102))
+
+    def test_contact_past_end(self):
+        """
+        Test that a contact that lasts past the end of the period, within a
+        shorter last cell, delivers only until the end.
+        """
+        satellite = _satellite("a", generation=1e8, downlink=1e6)
+        # cells 9 and 10, each of 10 s of contact, of which the last has 4 s
+        # in the period, and a contact that starts after the end
+        samples = _samples([("a", "g", 9, 10), ("a", "h", 10, 10)])
+        samples.loc[2, "fraction"] = 0.2
+        samples.loc[2, "time"] = START + timedelta(seconds=108)
+        result = analyze_data_flow(
+            pd.DataFrame(),
+            [satellite],
+            [_station("g"), _station("h")],
+            start=START,
+            end=START + timedelta(seconds=104),
+            model=DataFlow(step=STEP),
+            samples=samples,
+        )
+        self.assertListEqual(list(result.schedule["ground_station"]), ["g"])
+        self.assertAlmostEqual(result.schedule["volume"].sum(), 14e6)

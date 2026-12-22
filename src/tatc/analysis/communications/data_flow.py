@@ -25,7 +25,7 @@ from ..._core.warnings import warn
 from ...constants import de421
 from ...schemas import GroundStation, Relay, Satellite
 from ...schemas.communication import DataFlow
-from ..._core.time import to_time_from_offsets, to_utc_timestamp
+from ..._core.time import check_aware, to_time_from_offsets, to_utc_timestamp
 from .._frames import get_platform_columns
 from ..._core.results import get_observation_times
 from .._frames import get_empty_latency_frame
@@ -77,6 +77,8 @@ def compute_generation(
     Returns:
         numpy.ndarray: The volume (bits) of each cell (zeros without a rate).
     """
+    check_aware("start", start)
+    check_aware("end", end)
     lengths = _get_cell_lengths(start, end, step)
     rate = get_generation_rate(satellite)
     if rate is None or len(lengths) == 0:
@@ -503,7 +505,13 @@ class DataFlowResult:
         downlinked = np.full(n, np.nan)
         lost = np.zeros(n, dtype=bool)
         if n and "satellite" in observations.columns and self._storages:
-            step_s = self.step.total_seconds()
+            # the edges of the cells of the grid of time
+            edges = np.r_[
+                0.0,
+                (self.storage["time"].drop_duplicates() - to_utc_timestamp(self.start))
+                .dt.total_seconds()
+                .to_numpy(dtype=float),
+            ]
             ends = (
                 (
                     pd.to_datetime(observations["end"], utc=True)
@@ -516,7 +524,7 @@ class DataFlowResult:
             for name, storage in self._storages.items():
                 rows = np.flatnonzero(names == name)
                 if len(rows) and len(storage.generated):
-                    found = _find_deliveries(storage, ends[rows], step_s)
+                    found = _find_deliveries(storage, ends[rows], edges)
                     downlinked[rows], lost[rows], cell = found
                     endpoints = self._endpoints[name]
                     delivered = ~np.isnan(downlinked[rows])
@@ -535,22 +543,27 @@ class DataFlowResult:
 
 
 def _find_deliveries(
-    storage: _Storage, ends: np.ndarray, step_s: float
+    storage: _Storage, ends: np.ndarray, edges: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Finds the delivery of the data generated up to times (seconds from the
     start of the grid of time) through storage: the time (seconds, `NaN` if
-    lost, not delivered, or in a cell without generation), whether it is
-    lost, and the cell of its delivery. Volumes are linear within each cell.
+    lost, not delivered, outside the grid, or in a cell without generation),
+    whether it is lost, and the cell of its delivery. Volumes are linear
+    within each cell (between its `edges`, in seconds).
     """
     n_cells = len(storage.generated)
+    # (within a microsecond of the ends of the grid)
+    known = (ends >= edges[0] - 1e-6) & (ends <= edges[-1] + 1e-6)
+    ends = np.where(known, ends, edges[0])
     # the cell in which the data up to each time was generated
-    cell = np.clip(np.ceil(ends / step_s).astype(int) - 1, 0, n_cells - 1)
-    within = np.clip(ends / step_s - cell, 0, 1)
+    cell = np.clip(np.searchsorted(edges, ends, side="left") - 1, 0, n_cells - 1)
+    lengths = np.diff(edges)
+    within = np.clip((ends - edges[cell]) / lengths[cell], 0, 1)
     # data generated after the storage fills within a cell is lost (tail drop)
     kept = storage.generated[cell] - storage.lost[cell]
     produced = storage.generated[cell] * within
-    lost = (storage.lost[cell] > 0) & (produced > kept)
+    lost = known & (storage.lost[cell] > 0) & (produced > kept)
     accepted = np.r_[0, np.cumsum(storage.generated - storage.lost)]
     delivered = np.r_[0, np.cumsum(storage.delivered)]
     position = storage.initial_backlog + accepted[cell] + np.minimum(produced, kept)
@@ -558,21 +571,24 @@ def _find_deliveries(
     index = np.clip(np.searchsorted(delivered, position, side="left"), 1, n_cells)
     low, high = delivered[index - 1], delivered[index]
     share = np.clip((position - low) / np.where(high > low, high - low, 1), 0, 1)
-    time = np.maximum((index - 1 + share) * step_s, ends)
+    time = np.maximum(edges[index - 1] + share * lengths[index - 1], ends)
     # data made while the satellite generates none (inactive) is never delivered
     done = (
-        (storage.generated[cell] > 0)
+        known
+        & (storage.generated[cell] > 0)
         & ~lost
         & (position <= delivered[-1] * (1 + 1e-12))
     )
     return np.where(done, time, np.nan), lost, index - 1
 
 
-def _get_runs(schedule: pd.DataFrame, start: datetime, step: timedelta) -> pd.DataFrame:
+def _get_runs(
+    schedule: pd.DataFrame, start: datetime, end: datetime, step: timedelta
+) -> pd.DataFrame:
     """
     Gets the runs of a schedule of links (see `_simulate`): consecutive
-    cells of a contact and transmitter, with their `start`, `end`, `volume`,
-    and `mean_rate`.
+    cells of a contact and transmitter, with their `start`, `end` (at most
+    that of the grid of time), `volume`, and `mean_rate`.
     """
     columns = ["satellite", "transmitter", *_ENDPOINT_COLUMNS]
     if schedule.empty:
@@ -609,9 +625,12 @@ def _get_runs(schedule: pd.DataFrame, start: datetime, step: timedelta) -> pd.Da
     runs["start"] = pd.DatetimeIndex(
         reference + runs["_first"].to_numpy() * step
     ).as_unit("ns")
-    runs["end"] = pd.DatetimeIndex(
-        reference + (runs["_last"].to_numpy() + 1) * step
-    ).as_unit("ns")
+    runs["end"] = np.minimum(
+        pd.DatetimeIndex(reference + (runs["_last"].to_numpy() + 1) * step).as_unit(
+            "ns"
+        ),
+        to_utc_timestamp(end).as_unit("ns"),
+    )
     runs["mean_rate"] = runs["_capacity"] / runs["_seconds"]
     runs = runs.sort_values(["start", "satellite"], kind="stable").reset_index(
         drop=True
@@ -807,8 +826,10 @@ def analyze_data_flow(
 
     Raises:
         ValueError: If the data flow of a satellite cannot be modeled and the
-            model is `strict`.
+            model is `strict`, or if `start` or `end` has no time zone.
     """
+    check_aware("start", start)
+    check_aware("end", end)
     modeled = [s for s in satellites if is_data_flow_modeled(s)]
     others = [s.name for s in satellites if not is_data_flow_modeled(s)]
     if others:
@@ -832,6 +853,14 @@ def analyze_data_flow(
         )
     elif len(samples):
         samples = samples[samples["satellite"].isin(names)]
+    if len(samples):
+        # the contacts end with the period, within a shorter last cell
+        after = pd.to_datetime(samples["time"], utc=True) - to_utc_timestamp(end)
+        excess = after / step + samples["fraction"] / 2
+        samples = samples.assign(
+            fraction=samples["fraction"] - excess.clip(0, samples["fraction"])
+        )
+        samples = samples[samples["fraction"] > 0]
     rates = _compute_indexed_rates(samples, modeled, ground_stations, relays)
     generation = np.zeros((len(modeled), n_cells))
     for i, satellite in enumerate(modeled):
@@ -891,7 +920,7 @@ def analyze_data_flow(
         )
     storage_columns = ["satellite", "time", "backlog", "generated", "delivered", "lost"]
     return DataFlowResult(
-        schedule=_get_runs(schedule, start, step),
+        schedule=_get_runs(schedule, start, end, step),
         storage=(
             pd.concat(series, ignore_index=True)
             if series

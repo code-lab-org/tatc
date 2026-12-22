@@ -1115,3 +1115,63 @@ class TestPathHelpers(unittest.TestCase):
             self.assertTrue(is_number(value), value)
         for value in (True, np.bool_(False), "1", None):
             self.assertFalse(is_number(value), value)
+
+
+class TestDecisionsRebuilt(unittest.TestCase):
+    """
+    Unit tests for designs at the edges of their domains.
+    """
+
+    def test_nested_unordered_repetitions(self):
+        """An unordered repetition that is an item of a repetition gives each
+        item once, sampled as it is enumerated."""
+        for ordered in (True, False):
+            space = DesignSpace(
+                a=Repeat(Repeat(Integer(0, 3), 2, ordered=False), 2, ordered=ordered)
+            )
+            designs = space.enumerate()
+            self.assertEqual(len(designs), space.size())
+            keys = {design.key for design in designs}
+            for design in space.sample(50, seed=1):
+                self.assertEqual([len(item) for item in design.a], [2, 2])
+                self.assertIn(design.key, keys)
+                self.assertEqual(space.design(design).key, design.key)
+
+    def test_integer_bounds(self):
+        """The levels of an integer are within its bounds."""
+        for low, high, step, levels in (
+            (1.5, 4.7, 1, [2, 3, 4]),
+            (-3.7, -1.5, 1, [-3, -2]),
+            (0, 5, 2, [0, 2, 4]),
+        ):
+            space = DesignSpace(n=Integer(low, high, step=step))
+            self.assertEqual([design.n for design in space.enumerate()], levels)
+
+    def test_steps(self):
+        """Steps are positive, and those of integers whole."""
+        for step in (0, -1, 0.5):
+            with self.assertRaises(ValueError):
+                Integer(0, 3, step=step)
+        for step in (0, -0.5):
+            with self.assertRaises(ValueError):
+                Real(0, 3, step=step)
+
+    def test_ends_of_intervals(self):
+        """The ends of the unit interval decode to values within the bounds of
+        a (logarithmic) interval, whose designs can be rebuilt."""
+        for high in (3, 7, 10, 1000, 1e6):
+            space = DesignSpace(x=Real(0.1, high, log=True))
+            for unit in (0.0, 1.0):
+                design = space._decode([unit])  # pylint: disable=protected-access
+                self.assertGreaterEqual(design.x, 0.1)
+                self.assertLessEqual(design.x, high)
+                self.assertEqual(space.design(design).key, design.key)
+
+    def test_none_option(self):
+        """Designs with `None` as an option are rebuilt from results."""
+        for options in ([None, "a"], [None, 2]):
+            space = DesignSpace(x=Categorical(options))
+            designs = space.enumerate()
+            rows = pd.DataFrame([{"design": d.key, **d.flat()} for d in designs])
+            rebuilt = space.designs_of(rows)
+            self.assertEqual([d.key for d in rebuilt], [d.key for d in designs])

@@ -36,8 +36,10 @@ from tatc.sizing import (
     size_power_system,
     size_spacecraft,
 )
+from tatc.sizing.power import _get_worst_case
 from tatc.utils import (
     SolarActivityHistory,
+    SolarCycle,
     compute_drag_acceleration,
     compute_orbit_lifetime,
 )
@@ -275,6 +277,52 @@ class TestSizeSpacecraft(unittest.TestCase):
         sized = size_spacecraft(get_satellite(1200e3), sizing, design_life=10)
         self.assertGreater(sized.violations["disposal"], 0)
 
+    def test_decay_within_long_life(self):
+        """
+        Tests that an orbit that decays within a life beyond the horizon of
+        lifetimes violates it, with and without a disposal rule.
+        """
+        for disposal in (None, DisposalRule()):
+            sizing = SIZING.model_copy(
+                update={"specific_impulse": None, "disposal": disposal}
+            )
+            sized = size_spacecraft(get_satellite(780e3), sizing, design_life=1000)
+            self.assertGreater(sized.lifetime, 200)
+            self.assertLess(sized.lifetime, 1000)
+            self.assertAlmostEqual(sized.violations["decay"], 1 - sized.lifetime / 1000)
+
+    def test_payload_without_mass_or_power(self):
+        """
+        Tests that a payload of no mass or power, by which nothing can be
+        sized, raises an error that says so, unless they are given.
+        """
+        for mass, power, message in ((0, 60, "dry mass"), (40, 0, "power")):
+            payload = Instrument(
+                name="imager",
+                field_of_regard=30,
+                resources=InstrumentResources(mass=mass, power=power),
+            )
+            satellite = get_satellite(500e3, instruments=[payload])
+            with self.assertRaisesRegex(ValueError, f"sizing the {message}"):
+                size_spacecraft(satellite, SIZING)
+            given = SIZING.model_copy(update={"dry_mass": 160.0, "power": 150.0})
+            self.assertTrue(size_spacecraft(satellite, given).feasible)
+
+    def test_naive_start(self):
+        """
+        Tests that a naive start is in UTC (deprecated).
+        """
+        sizing = SIZING.model_copy(update={"activity": SolarCycle()})
+        start = datetime(2030, 1, 1)
+        with self.assertWarnsRegex(DeprecationWarning, "naive"):
+            naive = size_spacecraft(get_satellite(500e3), sizing, start=start)
+        self.assertEqual(
+            naive,
+            size_spacecraft(
+                get_satellite(500e3), sizing, start=start.replace(tzinfo=timezone.utc)
+            ),
+        )
+
     def test_constellation(self):
         """
         Tests that a constellation is sized as each of its members.
@@ -472,6 +520,32 @@ class TestElectricPropulsion(unittest.TestCase):
             size_spacecraft(constellation, fixed).power_system.eclipse_fraction,
             compute_eclipse_fraction(600e3, 0),
         )
+
+    def test_constellation_worst_beta_angle(self):
+        """
+        Tests that the arrays of a constellation are sized at the worst beta
+        angle of its members, not at one between those of their planes, where
+        arrays fixed in the local horizontal plane may need more area.
+        """
+        orbit = CircularOrbit(altitude=800e3, inclination=97, epoch=EPOCH)
+        system = POWER_SYSTEM.model_copy(update={"orientation_factor": "horizontal"})
+        ranges = [(0, 30), (62, 64)]
+        # the peak of the area per watt is between the ranges
+        self.assertAlmostEqual(
+            system.get_worst_beta_angle(800e3, (0, 64), 5), 56.5, delta=0.5
+        )
+        worst = _get_worst_case(system, orbit, 5, ranges)
+        angles = [system.get_worst_beta_angle(800e3, r, 5) for r in ranges]
+        areas = [system.get_area_per_power(800e3, angle, 5) for angle in angles]
+        self.assertAlmostEqual(worst.area_per_power, max(areas))
+        self.assertEqual(worst.beta_angle, angles[areas.index(max(areas))])
+        self.assertLess(
+            worst.area_per_power,
+            system.get_area_per_power(
+                800e3, system.get_worst_beta_angle(800e3, (0, 64), 5), 5
+            ),
+        )
+        self.assertEqual(worst.eclipse_fraction, compute_eclipse_fraction(800e3, 0))
 
     def test_power_margin(self):
         """

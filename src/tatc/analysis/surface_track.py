@@ -122,8 +122,11 @@ def collect_surface_track(
                 platform's instruments. Defaults to each platform's ground
                 elevation.
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries | None):
-                An optional mask, always interpreted in WGS84 (lon/lat)
-                coordinates, to constrain results.
+                An optional mask to constrain results, in WGS84 (lon/lat)
+                coordinates (to which a data frame or series of another
+                coordinate reference system is converted), with its edges as
+                drawn: a mask across the antimeridian has longitudes
+                beyond 180 degrees or is split at it.
         platform_altaz (bool): `True` to include the altitude/azimuth
                 angles (`platform_alt` and `platform_az`) of the instruments
                 seen from the center of their view at the target elevation
@@ -245,8 +248,11 @@ def compute_surface_track(
                 platform's instruments. Defaults to each platform's ground
                 elevation.
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | geopandas.GeoDataFrame | geopandas.GeoSeries | None):
-                An optional mask, always interpreted in WGS84 (lon/lat)
-                coordinates, to constrain results.
+                An optional mask to constrain results, in WGS84 (lon/lat)
+                coordinates (to which a data frame or series of another
+                coordinate reference system is converted), with its edges as
+                drawn: a mask across the antimeridian has longitudes
+                beyond 180 degrees or is split at it.
 
     Returns:
         geopandas.GeoDataFrame: The data frame of the aggregated surface

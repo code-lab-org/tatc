@@ -8,7 +8,7 @@ import numpy as np
 import numpy.typing as npt
 
 from .. import constants
-from .._core.geometry import unwrap_longitudes
+from ._grids import continuous_longitudes
 
 
 def compute_number_samples(distance: float) -> int:
@@ -91,7 +91,7 @@ def compute_cell_areas(latitude: npt.ArrayLike, longitude: npt.ArrayLike) -> np.
         np.radians(np.clip(edge, -90, 90))
         for edge in _coordinate_edges(np.ravel(latitude))
     )
-    lon_lower, lon_upper = _coordinate_edges(unwrap_longitudes(longitude))
+    lon_lower, lon_upper = _coordinate_edges(continuous_longitudes(np.ravel(longitude)))
     band = np.abs(np.sin(lat_upper) - np.sin(lat_lower))
     width = np.radians(np.abs(lon_upper - lon_lower))
     return constants.EARTH_MEAN_RADIUS**2 * band[:, None] * width[None, :]

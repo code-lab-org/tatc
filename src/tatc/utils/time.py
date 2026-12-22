@@ -7,12 +7,16 @@ times that TAT-C shares are in `tatc._core.time`).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections.abc import Iterator
+from datetime import datetime
 from typing import overload
 
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 from skyfield.timelib import Time
+
+from .._core.time import check_times
 
 
 @overload
@@ -33,10 +37,9 @@ def to_datetime64_ns(
     value: datetime | list[datetime] | npt.NDArray[np.datetime64] | Time,
 ) -> np.datetime64 | npt.NDArray[np.datetime64]:
     """
-    Converts a datetime (or a list/array of datetimes, or a Skyfield time)
-    to numpy datetime64[ns]. Timezone-aware datetimes are normalized to
-    naive UTC first because numpy deprecates implicit timezone-aware
-    conversion.
+    Converts a datetime (or a list, an array of any shape, or an iterator of
+    datetimes, or a Skyfield time) to numpy datetime64[ns], in UTC. Raises a `ValueError` for a datetime
+    without a time zone, which would otherwise be taken as local time.
 
     A Skyfield `Time` is converted from its UTC calendar fields in
     vectorized form, which is much faster for large arrays than converting
@@ -63,18 +66,24 @@ def to_datetime64_ns(
             + np.round(np.asarray(second) * 1e9).astype("timedelta64[ns]")
         )
         return result[()] if result.ndim == 0 else result
-    if isinstance(value, datetime):
-        return np.datetime64(value.astimezone(timezone.utc).replace(tzinfo=None), "ns")
     if isinstance(value, np.ndarray) and np.issubdtype(value.dtype, np.datetime64):
         return value.astype("datetime64[ns]")
-    return np.array(
-        [
-            (
-                v.astimezone(timezone.utc).replace(tzinfo=None)
-                if isinstance(v, datetime)
-                else v
-            )
-            for v in value
-        ],
-        dtype="datetime64[ns]",
+    if isinstance(value, Iterator):
+        value = list(value)
+    check_times(value)
+    if isinstance(value, datetime):
+        return (
+            pd.Timestamp(value)
+            .tz_convert("UTC")
+            .tz_localize(None)
+            .as_unit("ns")
+            .to_datetime64()
+        )
+    values = np.asarray(value, dtype=object)
+    times = pd.to_datetime(values.ravel(), utc=True)
+    return (
+        times.tz_localize(None)
+        .to_numpy()
+        .astype("datetime64[ns]")
+        .reshape(values.shape)
     )

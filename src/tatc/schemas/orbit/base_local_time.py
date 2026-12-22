@@ -8,11 +8,10 @@ their equator crossings.
 from __future__ import annotations
 
 from datetime import time
+from typing import Any
 
-import numpy as np
 from pydantic import Field
 
-from ... import utils
 from ..._core.cache import get_cached
 from ._precession import (
     _crossing_right_ascension,
@@ -87,29 +86,13 @@ class LocalTimeOrbitBase(CircularOrbitBase):  # pylint: disable=abstract-method
             self.epoch, self.equator_crossing_time, self.equator_crossing_ascending
         )
 
-    def get_derived_orbit(
-        self, delta_mean_anomaly: float, delta_raan: float
-    ) -> LocalTimeOrbitBase:
+    def _get_shifted_node(self, delta_raan: float) -> dict[str, Any]:
         """
-        Gets a derived orbit (of the same kind) with perturbations to the
-        mean anomaly and right ascension of ascending node, which shifts the
-        equator crossing time by an hour for every 15 degrees.
-
-        Args:
-            delta_mean_anomaly (float):  Delta mean anomaly (degrees).
-            delta_raan (float):  Delta right ascension of ascending node (degrees).
-
-        Returns:
-            LocalTimeOrbitBase: the derived orbit
+        Gets the equator crossing time shifted by a change in the right
+        ascension of ascending node: by an hour for every 15 degrees.
         """
-        true_anomaly = utils.orbital.mean_anomaly_to_true_anomaly(
-            np.mod(self.get_mean_anomaly() + delta_mean_anomaly, 360)
-        )
-        return self.model_copy(
-            update={
-                "equator_crossing_time": _shift_crossing_time(
-                    self.equator_crossing_time, delta_raan
-                ),
-                "true_anomaly": true_anomaly,
-            }
-        )
+        return {
+            "equator_crossing_time": _shift_crossing_time(
+                self.equator_crossing_time, delta_raan
+            )
+        }

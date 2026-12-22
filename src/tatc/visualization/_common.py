@@ -88,8 +88,18 @@ def _unit_name(unit: timedelta) -> str:
     return f"{unit.total_seconds():g} s"
 
 
-def _is_duration(values: pd.Series) -> bool:
-    return pd.api.types.is_timedelta64_dtype(values)
+def _as_series(values: Any) -> pd.Series:
+    """
+    Gets values as a series, those held as objects (such as durations after a
+    concatenation) in the type they are of.
+    """
+    series = values if isinstance(values, pd.Series) else pd.Series(values)
+    return series.infer_objects() if series.dtype == object else series
+
+
+def _is_duration(values: Any) -> bool:
+    """`True` if values are durations."""
+    return pd.api.types.is_timedelta64_dtype(_as_series(values))
 
 
 def _values(values: Any, unit: timedelta) -> np.ndarray:
@@ -97,7 +107,7 @@ def _values(values: Any, unit: timedelta) -> np.ndarray:
     Gets numbers of values: durations in a unit (missing as `NaN`), or other
     numbers as they are.
     """
-    series = pd.Series(values) if not isinstance(values, pd.Series) else values
+    series = _as_series(values)
     if _is_duration(series):
         return (series / pd.Timedelta(unit)).to_numpy(dtype=float)
     if pd.api.types.is_datetime64_any_dtype(series):
@@ -123,15 +133,21 @@ def _label(
         return label
     if column is None:
         return None
-    text = column.replace("_", " ")
+    text = str(column).replace("_", " ")
     text = text[:1].upper() + text[1:]
-    if _is_duration(pd.Series(values) if not isinstance(values, pd.Series) else values):
+    if _is_duration(values):
         return f"{text} ({_unit_name(unit)})"
     return text
 
 
 def distinct_values(values: pd.Series) -> list:
-    """Gets the distinct values of a column, sorted if they can be."""
+    """
+    Gets the distinct values of a column, sorted if they can be (those of an
+    ordered categorical column, in the order of its categories).
+    """
+    if isinstance(values.dtype, pd.CategoricalDtype) and values.dtype.ordered:
+        present = set(values.dropna())
+        return [value for value in values.dtype.categories if value in present]
     distinct = list(pd.unique(values.dropna()))
     try:
         return sorted(distinct)
@@ -168,8 +184,10 @@ def _style(style: Mapping[str, Any]) -> dict[str, Any]:
     return styles
 
 
-def _first_color(colors: Sequence[str] | Mapping[Any, str]) -> str:
-    """Gets the first of colors (in order, or by group)."""
+def _first_color(colors: str | Sequence[str] | Mapping[Any, str]) -> str:
+    """Gets the first of colors (one, in order, or by group)."""
+    if isinstance(colors, str):
+        return colors
     if len(colors) == 0:
         raise ValueError("colors needs at least one color")
     if isinstance(colors, Mapping):
@@ -178,9 +196,11 @@ def _first_color(colors: Sequence[str] | Mapping[Any, str]) -> str:
 
 
 def _group_colors(
-    groups: Sequence, colors: Sequence[str] | Mapping[Any, str]
+    groups: Sequence, colors: str | Sequence[str] | Mapping[Any, str]
 ) -> dict[Any, str]:
-    """Gets the color of each group: given by group, or in order."""
+    """Gets the color of each group: given by group, in order, or one of all."""
+    if isinstance(colors, str):
+        colors = (colors,)
     if len(colors) == 0:
         raise ValueError("colors needs at least one color")
     if isinstance(colors, Mapping):
@@ -307,6 +327,8 @@ def _positions(frame: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     results of different kinds, concatenated, each have their own), in
     longitude and latitude (positions are given in them).
     """
+    if "position" not in frame.columns and not isinstance(frame, gpd.GeoDataFrame):
+        raise ValueError("the results have no positions (a GeoDataFrame, or position)")
     frame = _geographic(frame)
     longitudes = np.full(len(frame), np.nan)
     latitudes = np.full(len(frame), np.nan)

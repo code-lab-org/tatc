@@ -504,7 +504,7 @@ class TestAddCensoring(unittest.TestCase):
         on_boundary = dict(zip(censored["lon"].round(), censored["on_boundary"]))
         self.assertEqual(
             on_boundary,
-            {170.0: True, -180.0: False, 179.0: False, -171.0: True, 173.0: False},
+            {170.0: True, 180.0: False, 179.0: False, -171.0: True, 173.0: False},
         )
 
     def test_frames_without_features(self):

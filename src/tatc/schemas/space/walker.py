@@ -10,11 +10,9 @@ import math
 from enum import Enum
 from typing import Literal
 
-import numpy as np
 from pydantic import Field, model_validator
 
-from tatc.utils.formatting import zero_pad
-
+from ...utils.formatting import zero_pad
 from ..orbit import AllOrbits
 from .base_constellation import BaseConstellation
 from .satellite import Satellite
@@ -27,6 +25,19 @@ class WalkerConfiguration(str, Enum):
 
     DELTA = "delta"
     STAR = "star"
+
+
+class WalkerDistribution(str, Enum):
+    """
+    Enumeration of the ways to distribute satellites among the planes of a
+    Walker constellation if they do not divide evenly. `FILL` fills
+    each plane before the next, so that the last planes may have fewer or none
+    (5 satellites in 4 planes are 2 + 2 + 1 + 0). `SPREAD` has satellites in
+    every plane, with one more in the first planes (2 + 1 + 1 + 1).
+    """
+
+    FILL = "fill"
+    SPREAD = "spread"
 
 
 class WalkerConstellation(BaseConstellation):
@@ -49,6 +60,16 @@ class WalkerConstellation(BaseConstellation):
         description="The number of equally-spaced planes in a Walker Delta "
         + "constellation. Ranges from 1 to (number of satellites).",
         ge=1,
+    )
+    distribution: WalkerDistribution = Field(
+        default=WalkerDistribution.FILL,
+        description="Distribution of satellites among the planes if they do not "
+        + "divide evenly: `fill` (default) fills each plane before the next, so "
+        + "that the last planes may have fewer or none (5 satellites in 4 planes "
+        + "are 2 + 2 + 1 + 0), and `spread` has satellites in every plane, with "
+        + "one more in the first planes (2 + 1 + 1 + 1). Satellites "
+        + "have the same spacing in every plane, with gaps in place of those "
+        + "missing.",
     )
     relative_spacing: int = Field(
         default=0,
@@ -116,17 +137,37 @@ class WalkerConstellation(BaseConstellation):
 
     def get_satellites_per_plane(self) -> int:
         """
-        Gets the (max) number of satellites per plane.
+        Gets the (max) number of satellites per plane. If the satellites do
+        not divide evenly among the planes, some have fewer (see
+        `get_plane_sizes`).
 
         Returns:
             int: number of satellites per plane
         """
         return math.ceil(self.number_satellites / self.number_planes)
 
+    def get_plane_sizes(self) -> list[int]:
+        """
+        Gets the number of satellites in each plane, following the
+        `distribution` if they do not divide evenly among the planes.
+
+        Returns:
+            list[int]: number of satellites in each plane
+        """
+        if self.distribution == WalkerDistribution.FILL:
+            most = self.get_satellites_per_plane()
+            return [
+                min(most, max(0, self.number_satellites - plane * most))
+                for plane in range(self.number_planes)
+            ]
+        fewest, extra = divmod(self.number_satellites, self.number_planes)
+        return [fewest + (plane < extra) for plane in range(self.number_planes)]
+
     def get_delta_mean_anomaly_within_planes(self) -> float:
         """
         Gets the difference in mean anomaly (decimal degrees) for adjacent
-        member satellites within a single plane.
+        member satellites within a single plane. Planes with fewer
+        satellites have the same spacing, with gaps in place of the last.
 
         Returns:
             float: difference in mean anomaly
@@ -179,18 +220,22 @@ class WalkerConstellation(BaseConstellation):
         Returns:
             list[Satellite]: the member satellites
         """
+        within_planes = self.get_delta_mean_anomaly_within_planes()
+        between_planes = self.get_delta_mean_anomaly_between_planes()
+        delta_raan = self.get_delta_raan_between_planes()
+        slots = [
+            (plane, index)
+            for plane, size in enumerate(self.get_plane_sizes())
+            for index in range(size)
+        ]
         return [
             Satellite(
                 name=zero_pad(self.name, self.number_satellites, i + 1),
                 orbit=self.orbit.get_derived_orbit(
-                    np.mod(i, self.get_satellites_per_plane())
-                    * self.get_delta_mean_anomaly_within_planes()
-                    + (i // self.get_satellites_per_plane())
-                    * self.get_delta_mean_anomaly_between_planes(),
-                    (i // self.get_satellites_per_plane())
-                    * self.get_delta_raan_between_planes(),
+                    index * within_planes + plane * between_planes,
+                    plane * delta_raan,
                 ),
                 **self._member_fields(),
             )
-            for i in range(self.number_satellites)
+            for i, (plane, index) in enumerate(slots)
         ]

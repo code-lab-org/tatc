@@ -65,6 +65,32 @@ class TestDopAnalysis(unittest.TestCase):
         np.testing.assert_array_equal(actual.dop.values, expected.dop.values)
         self.assertTrue(actual.geometry.equals(expected.geometry))
 
+    def test_compute_dop_times_in_utc(self):
+        """
+        Test that the times of the results are in UTC, whether given as
+        datetimes (of any time zone) or as numpy `datetime64` values, with the
+        same values.
+        """
+        satellites = self.gps_constellation.generate_members()
+        expected = compute_dop(
+            self.times, self.null_island, satellites, 10, DopMethod.PDOP
+        )
+        eastern = timezone(timedelta(hours=-5))
+        for times in (
+            [t.astimezone(eastern) for t in self.times],
+            np.array([t.replace(tzinfo=None) for t in self.times], "datetime64[ns]"),
+        ):
+            with self.subTest(times=type(times).__name__):
+                one = compute_dop(
+                    times, self.null_island, satellites, 10, DopMethod.PDOP
+                )
+                every = compute_dop(times, self.null_island, satellites, 10)
+                for index in (one.index, pd.DatetimeIndex(every["time"])):
+                    self.assertEqual(str(index.tz), "UTC")
+                    self.assertEqual(list(index), self.times)
+                np.testing.assert_array_equal(one.dop, expected.dop)
+                np.testing.assert_array_equal(every["pdop"], expected.dop)
+
     def test_compute_every_dop(self):
         """
         Test that, without a method, every method is computed at once, equal

@@ -6,6 +6,7 @@ Unit tests for the PointedInstrument schema.
 
 import unittest
 import warnings
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -1116,6 +1117,68 @@ class TestScanViewGeometry(unittest.TestCase):
             self.assertAlmostEqual(
                 pixel.longitude.degrees, ray.longitude.degrees, places=8
             )
+
+
+class TestPixelArray(unittest.TestCase):
+    """
+    Unit tests for the pixels projected together.
+    """
+
+    def test_matches_each_pixel(self):
+        """
+        Test that the pixels projected together, in any parts, are those
+        projected alone, in order, at a time or at times.
+        """
+        start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        orbit = CircularOrbit(altitude=800e3, inclination=98).to_gp_orbit()
+        times = [start + timedelta(minutes=i) for i in range(3)]
+        tracks = [
+            orbit.get_orbit_track([time + timedelta(seconds=s) for time in times])
+            for s in (0, 1)
+        ]
+        for geometry in ViewGeometry:
+            instrument = PointedInstrument(
+                cross_track_field_of_view=40,
+                along_track_field_of_view=3,
+                cross_track_pixels=6,
+                along_track_pixels=2,
+                cross_track_pixel_groups=2,
+                pixel_group_rotation=0.5,
+                view_geometry=geometry,
+                roll_angle_profile=[(0, 0), (180, 20)],
+                pitch_angle=10,
+            )
+            for track, groups in (
+                (orbit.get_orbit_track(start), None),
+                (tracks[0], None),
+                (tracks[0], tracks),
+            ):
+                expected = [
+                    instrument.compute_projected_pixel_position(
+                        track if groups is None else groups[i // 3], i, j
+                    )
+                    for i in range(6)
+                    for j in range(2)
+                ]
+                for rays in (1, 13, 20_000):
+                    with self.subTest(geometry, rays=rays):
+                        with mock.patch(
+                            "tatc.schemas.instrument.pointed._MAX_PROJECTED_RAYS", rays
+                        ):
+                            arrays = instrument.compute_footprint_pixel_array(
+                                track, group_tracks=groups
+                            )
+                        for k, pixel in enumerate(expected):
+                            np.testing.assert_allclose(
+                                [array.geoms[k].x for array in arrays],
+                                np.atleast_1d(pixel.longitude.degrees),
+                                atol=1e-10,
+                            )
+                            np.testing.assert_allclose(
+                                [array.geoms[k].y for array in arrays],
+                                np.atleast_1d(pixel.latitude.degrees),
+                                atol=1e-10,
+                            )
 
 
 class TestScanAlongFirst(unittest.TestCase):

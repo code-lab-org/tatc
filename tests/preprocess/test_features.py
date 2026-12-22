@@ -8,6 +8,7 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 import pytest
+import shapely
 from pyproj import Geod
 
 from tatc import constants
@@ -160,6 +161,108 @@ class TestFindFeatures(unittest.TestCase):
         geodesic = [abs(GEOD.geometry_area_perimeter(g)[0]) for g in features.geometry]
         np.testing.assert_allclose(geodesic, features.area_m2, rtol=0.02)
         self.assertEqual(features.geometry[1].geom_type, "MultiPolygon")
+
+    def _check_areas(self, features):
+        """Checks that the polygons of features are valid and have their areas."""
+        self.assertTrue(features.geometry.is_valid.all())
+        geodesic = [
+            abs(GEOD.geometry_area_perimeter(g)[0])
+            for g in features.geometry.segmentize(1.0)
+        ]
+        np.testing.assert_allclose(geodesic, features.area_m2, rtol=0.02)
+
+    def test_wide_features(self):
+        """Features wide in longitude, or around the globe, keep all of their cells."""
+        lat = np.arange(-89.5, 90.0)
+        for lon in (np.arange(-179.5, 180.0), np.arange(0.0, 360.0)):
+            for west, east, rows in (
+                (0, 360, slice(100, 105)),
+                (20, 340, slice(100, 105)),
+                (0, 360, slice(175, 180)),
+            ):
+                data = np.zeros((1, 180, 360), dtype=bool)
+                data[0, rows, west:east] = True
+                # (off the center of the band)
+                data[0, 105:175, 250:290] = True
+                mask = xr.DataArray(
+                    data,
+                    dims=("time", "lat", "lon"),
+                    coords={
+                        "time": pd.date_range("2026-01-01", periods=1),
+                        "lat": lat,
+                        "lon": lon,
+                    },
+                )
+                features = find_features(mask, frame_duration=timedelta(hours=1))
+                self.assertEqual(len(features), 1)
+                self._check_areas(features)
+
+    def test_curvilinear_over_pole(self):
+        """A feature over a pole of a curvilinear grid has a polygon over it."""
+        x, y = np.meshgrid(np.arange(-30, 31) * 5e4, np.arange(-30, 31) * 5e4)
+        radius = np.hypot(x, y)
+        mask = xr.DataArray(
+            (np.hypot(x - 2e5, y) < 8e5)[np.newaxis],
+            dims=("time", "y", "x"),
+            coords={
+                "time": pd.date_range("2026-01-01", periods=1),
+                "lat": (("y", "x"), 90 - np.degrees(radius / RADIUS)),
+                "lon": (("y", "x"), np.degrees(np.arctan2(x, -y))),
+            },
+        )
+        features = find_features(mask, frame_duration=timedelta(hours=1))
+        self.assertEqual(len(features), 1)
+        self._check_areas(features)
+
+    def test_curvilinear_without_coordinates(self):
+        """
+        Cells without coordinates (as beyond the edge of a swath) are in no
+        feature, and the cells beside them keep their areas and corners.
+        """
+        lon, lat = np.meshgrid(self.lon, self.lat)
+        full = np.broadcast_to(lat, self.mask.shape) > 5
+        missing = (lat > 7) & (lon > 12)
+        lon[missing] = lat[missing] = np.nan
+        coordinates = {"time": self.mask.time.values}
+        coordinates |= {"lat": (("y", "x"), lat), "lon": (("y", "x"), lon)}
+        mask = xr.DataArray(full, dims=("time", "y", "x"), coords=coordinates)
+        features = find_features(mask)
+        self.assertEqual(len(features), 2)
+        np.testing.assert_array_equal(features.n_cells, np.sum(full[0] & ~missing))
+        self._check_areas(features)
+        # the corner of the hole in the feature
+        self.assertFalse(features.geometry[0].contains(shapely.Point(12.2, 7.2)))
+        self.assertTrue(features.geometry[0].contains(shapely.Point(11.9, 6.9)))
+
+    def test_curvilinear_variables(self):
+        """Variables in another order on a curvilinear grid are rejected."""
+        lon, lat = np.meshgrid(self.lon, self.lat)
+        mask = xr.DataArray(
+            self.mask.values,
+            dims=("time", "y", "x"),
+            coords={
+                "time": self.mask.time.values,
+                "lat": (("y", "x"), lat),
+                "lon": (("y", "x"), lon),
+            },
+        )
+        self.assertIn("mean_v", find_features(mask, {"v": mask * 1.0}))
+        for dim in ("y", "x"):
+            with self.assertRaisesRegex(ValueError, "coordinates"):
+                find_features(
+                    mask, {"v": (mask * 1.0).isel({dim: slice(None, None, -1)})}
+                )
+
+    def test_variables_of_other_coordinates(self):
+        """Variables in another order than the mask's are rejected."""
+        variable = self.mask * 1.0
+        features = find_features(self.mask, {"v": variable}, reductions="mean")
+        np.testing.assert_allclose(features.mean_v, 1)
+        for dim in ("time", "lat", "lon"):
+            with self.assertRaisesRegex(ValueError, "coordinates"):
+                find_features(
+                    self.mask, {"v": variable.isel({dim: slice(None, None, -1)})}
+                )
 
     def test_alignment(self):
         """Frames may be centered on their times."""

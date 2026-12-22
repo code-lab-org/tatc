@@ -196,3 +196,15 @@ class TestGivenDesign(unittest.TestCase):
             return x
 
         self.assertIs(_given_design(alone, design), alone)
+
+
+class TestConfigureOverrides(unittest.TestCase):
+    """
+    Unit tests for the overrides of configurations.
+    """
+
+    def test_override_of_a_value(self):
+        """An override replaces the value of a design of the same field."""
+        base, values = _Policy(spares=1), {"spares": 2, "years": 4.0}
+        self.assertEqual(configure(base, values), _Policy(2, 4.0))
+        self.assertEqual(configure(base, values, spares=3), _Policy(3, 4.0))

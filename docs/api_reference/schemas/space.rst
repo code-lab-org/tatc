@@ -127,6 +127,13 @@ Walker Configuration
   :members:
   :undoc-members:
 
+Walker Distribution
+-------------------
+
+.. autoclass:: tatc.schemas.WalkerDistribution
+  :members:
+  :undoc-members:
+
 Walker Constellation
 --------------------
 

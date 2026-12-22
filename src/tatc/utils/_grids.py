@@ -11,13 +11,14 @@ with latitude and longitude coordinates (as of a model on a mesh).
 from __future__ import annotations
 
 from collections.abc import Sequence
+from functools import cached_property
 from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
 
 from .. import constants
-from .surface import compute_cell_areas
+from .._core.ellipsoid import get_surface_normal
 
 LATITUDE_NAMES = ("lat", "latitude", "XLAT", "latCell", "nav_lat")
 """The usual names of the latitudes of a field's grid."""
@@ -48,10 +49,8 @@ def unit_vectors(
     Returns:
         numpy.typing.NDArray: the unit vectors, of shape (n, 3)
     """
-    lon = np.radians(np.ravel(np.asarray(longitude, dtype=float)))
-    lat = np.radians(np.ravel(np.asarray(latitude, dtype=float)))
-    return np.column_stack(
-        [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)]
+    return np.ascontiguousarray(
+        get_surface_normal(np.ravel(longitude), np.ravel(latitude)).T
     )
 
 
@@ -90,6 +89,59 @@ def great_circle_distances(
     return (
         2 * constants.EARTH_MEAN_RADIUS * np.arcsin(np.sqrt(np.clip(haversine, 0, 1)))
     )
+
+
+def continuous_longitudes(coordinate: npt.ArrayLike) -> npt.NDArray[np.float64]:
+    """
+    Shifts the longitudes of a regular grid by whole turns so that they span
+    one arc without a jump: of a regional grid across the ends of its
+    convention (as 170 to 180 degrees, then -179 to -170 degrees), those
+    after the jump (to 181 to 190 degrees; a meridian at both ends, as -180
+    and 180 degrees, is then repeated). Longitudes that go around the
+    globe (as many as fit in 360 degrees at their median spacing) or that
+    already span one arc are unchanged.
+
+    Args:
+        coordinate (numpy.typing.ArrayLike): The longitudes (degrees) of the
+            grid, along its longitude dimension.
+
+    Returns:
+        numpy.typing.NDArray: the longitudes (degrees)
+    """
+    values = np.asarray(coordinate, dtype=float)
+    ordered = np.unique(values[np.isfinite(values)])
+    if values.ndim != 1 or len(ordered) < 2:
+        return values
+    gaps = np.diff(ordered)
+    widest = int(np.argmax(gaps))
+    # the gap across the ends of the longitudes, around the globe
+    end_gap = 360 - (ordered[-1] - ordered[0])
+    if longitudes_go_around(ordered) or gaps[widest] <= end_gap + 1e-6:
+        return values
+    return np.where(values <= ordered[widest], values + 360, values)
+
+
+def wrap_longitudes(
+    longitude: npt.ArrayLike, coordinate: npt.ArrayLike
+) -> npt.NDArray[np.float64]:
+    """
+    Shifts longitudes by whole turns to those of a grid: to within half a turn
+    of the middle of its longitudes (of the arc they span, see
+    `continuous_longitudes`), whatever their convention (within -180 to 180
+    degrees, 0 to 360 degrees, or across either's ends).
+
+    Args:
+        longitude (numpy.typing.ArrayLike): The longitudes (degrees).
+        coordinate (numpy.typing.ArrayLike): The longitudes (degrees) of the
+            grid.
+
+    Returns:
+        numpy.typing.NDArray: the longitudes (degrees)
+    """
+    longitude = np.asarray(longitude, dtype=float)
+    coordinate = continuous_longitudes(coordinate)
+    west = (np.nanmin(coordinate) + np.nanmax(coordinate)) / 2 - 180
+    return longitude - 360 * np.floor((longitude - west) / 360)
 
 
 def _find_name(
@@ -152,7 +204,8 @@ class FieldGrid:
             cells: of the latitude dimension (regular), or of each cell
             (others).
         longitude (numpy.typing.NDArray): The longitudes (degrees) of the
-            cells, as the latitudes.
+            cells, as the latitudes; of a regular grid, those of one arc (see
+            `continuous_longitudes`).
     """
 
     def __init__(
@@ -165,10 +218,9 @@ class FieldGrid:
         self.kind = kind
         self.dims = dims
         self.latitude = latitude
-        self.longitude = longitude
-        self._tree: Any = None
-        self._reach: npt.NDArray[np.float64] | None = None
-        self._valid: npt.NDArray[np.intp] | None = None
+        self.longitude = (
+            continuous_longitudes(longitude) if kind == "regular" else longitude
+        )
 
     @classmethod
     def from_field(
@@ -278,16 +330,19 @@ class FieldGrid:
                 diagonal = np.fmax(diagonal, distance)
         return diagonal.ravel() / 2
 
-    def _build(self) -> None:
+    @cached_property
+    def _index(
+        self,
+    ) -> tuple[Any, npt.NDArray[np.float64], npt.NDArray[np.intp]]:
         """
-        Builds the tree of the cells with finite coordinates and the reach of
-        each: about half its diagonal. Of a curvilinear grid, it is half the
-        distance to its farthest diagonal neighbor (see `_diagonal_reach`);
-        of other cells (as of a mesh), it is half the hypotenuse of the
-        distances to its nearest distinct neighbor and to its third.
+        The tree of the cells with finite coordinates, the reach of each, and
+        their flat indices, built when first used. The reach of a cell is
+        about half its diagonal. Of a curvilinear grid, it is half the distance
+        to its farthest diagonal neighbor (see `_diagonal_reach`); of other
+        cells (as of a mesh), it is half the hypotenuse of the distances to its
+        nearest distinct neighbor and to its third.
         """
-        # pylint: disable=import-outside-toplevel
-        from scipy.spatial import cKDTree
+        from scipy.spatial import cKDTree  # pylint: disable=import-outside-toplevel
 
         latitude, longitude = self.cells()
         valid = np.flatnonzero(np.isfinite(latitude) & np.isfinite(longitude))
@@ -307,32 +362,26 @@ class FieldGrid:
         if self.kind == "curvilinear":
             diagonal = self._diagonal_reach()[valid]
             reach = np.where(np.isfinite(diagonal) & (diagonal > 0), diagonal, reach)
-        self._tree, self._reach, self._valid = tree, reach, valid
+        return tree, reach, valid
 
     @property
     def tree(self) -> Any:
         """scipy.spatial.cKDTree: The tree of the unit vectors of the cells
-        with coordinates (see `valid`), built when first used."""
-        if self._tree is None:
-            self._build()
-        return self._tree
+        with coordinates (see `valid`)."""
+        return self._index[0]
 
     @property
     def reach(self) -> npt.NDArray[np.float64]:
         """numpy.typing.NDArray: The chord distance (on the unit sphere) from
         each cell with coordinates to its corners, about half its diagonal
-        (see `_build`)."""
-        if self._reach is None:
-            self._build()
-        return self._reach  # type: ignore[return-value]
+        (see `_index`)."""
+        return self._index[1]
 
     @property
     def valid(self) -> npt.NDArray[np.intp]:
         """numpy.typing.NDArray: The flat indices of the cells with
         coordinates, in the order of the tree."""
-        if self._valid is None:
-            self._build()
-        return self._valid  # type: ignore[return-value]
+        return self._index[2]
 
     def nearest(
         self, longitude: npt.ArrayLike, latitude: npt.ArrayLike
@@ -346,7 +395,8 @@ class FieldGrid:
         sphere, and a place is outside if farther from it than about half the
         diagonal of the cell (its `reach`, with a tolerance for cells that
         vary in size, `_REACH_TOLERANCE`), as beyond the edge of a regional
-        grid by more than about half a cell.
+        grid by more than about half a cell. An unknown place (`NaN`) is
+        outside.
 
         Args:
             longitude (numpy.typing.ArrayLike): The longitudes (degrees).
@@ -367,14 +417,21 @@ class FieldGrid:
                 self.longitude, self.to_field_longitudes(longitude), True
             )
             return rows * len(self.longitude) + columns, row_outside | column_outside
-        distance, index = self.tree.query(unit_vectors(longitude, latitude))
-        outside = distance > _REACH_TOLERANCE * self.reach[index]
-        return self.valid[index], outside
+        known = np.isfinite(longitude) & np.isfinite(latitude)
+        # (an unknown place takes any cell, and is outside)
+        nearest = np.full(len(longitude), self.valid[0])
+        outside = ~known
+        distance, index = self.tree.query(
+            unit_vectors(longitude[known], latitude[known])
+        )
+        nearest[known] = self.valid[index]
+        outside[known] = distance > _REACH_TOLERANCE * self.reach[index]
+        return nearest, outside
 
     def to_field_longitudes(self, longitude: npt.ArrayLike) -> npt.NDArray[np.float64]:
         """
-        Converts longitudes to the convention of the grid: [0, 360) if its
-        longitudes exceed 180 degrees, else [-180, 180).
+        Converts longitudes to the convention of the grid (see
+        `wrap_longitudes`).
 
         Args:
             longitude (numpy.typing.ArrayLike): The longitudes (degrees).
@@ -382,10 +439,7 @@ class FieldGrid:
         Returns:
             numpy.typing.NDArray: the longitudes (degrees)
         """
-        longitude = np.asarray(longitude, dtype=float)
-        if np.nanmax(self.longitude) > 180:
-            return np.mod(longitude, 360)
-        return (longitude + 180) % 360 - 180
+        return wrap_longitudes(longitude, self.longitude)
 
     def unravel(self, index: npt.ArrayLike) -> tuple[npt.NDArray[np.intp], ...]:
         """
@@ -433,9 +487,8 @@ class FieldGrid:
         the horizontal dimensions: that of a coordinate of the field over the
         grid's dimensions named `cell_area`, `area`, or `areaCell` (as of an
         MPAS mesh), if given (see `_area_scale` for its units); or else, of a
-        regular grid, the area between
-        the midpoints of neighboring latitudes and longitudes (exactly, on
-        the mean sphere, see `tatc.utils.compute_cell_areas`); of a
+        regular grid, the area between the midpoints of neighboring latitudes
+        (to the poles at most) and longitudes (around the globe at most); of a
         curvilinear grid, the area spanned by the steps to neighboring cells
         along each dimension; and of an unstructured grid, a square of the
         cell's diagonal (twice its reach squared).
@@ -458,7 +511,17 @@ class FieldGrid:
                     ).astype(float)
         radius = constants.EARTH_MEAN_RADIUS
         if self.kind == "regular":
-            return compute_cell_areas(self.latitude, self.longitude).ravel()
+            south, north = _coordinate_bounds(self.latitude)
+            south, north = np.clip([south, north], -90, 90)
+            west, east = _coordinate_bounds(self.longitude)
+            if np.ptp(self.longitude) >= 360 - 1e-6:
+                # the first and last longitudes are the same meridian, whose
+                # cell they halve
+                west = np.maximum(west, self.longitude.min())
+                east = np.minimum(east, self.longitude.max())
+            height = np.sin(np.radians(north)) - np.sin(np.radians(south))
+            return radius**2 * np.outer(height, np.radians(east - west)).ravel()
+        areas = np.full(int(np.prod(self.shape)), np.nan)
         if self.kind == "curvilinear":
             vectors = unit_vectors(self.longitude, self.latitude).reshape(
                 self.shape + (3,)
@@ -468,11 +531,14 @@ class FieldGrid:
                 for axis in (0, 1)
             ]
             if steps[0] is not None and steps[1] is not None:
-                return (
+                areas = (
                     radius**2 * np.linalg.norm(np.cross(steps[0], steps[1]), axis=-1)
                 ).ravel()
-        areas = np.full(int(np.prod(self.shape)), np.nan)
-        areas[self.valid] = 2 * (self.reach * radius) ** 2
+                # (unknown beside cells without coordinates)
+                if not np.isnan(areas[self.valid]).any():
+                    return areas
+        rest = np.isnan(areas[self.valid])
+        areas[self.valid[rest]] = 2 * (self.reach[rest] * radius) ** 2
         return areas
 
     def candidates(
@@ -532,15 +598,21 @@ class FieldGrid:
         )
         row_width = np.ceil(angle / row_step).astype(int)
         # columns narrow toward the poles, at the farthest latitude reached
-        farthest = np.minimum(np.abs(latitude) + angle, 89.9)
-        column_width = np.ceil(
-            angle / (column_step * np.cos(np.radians(farthest)))
-        ).astype(int)
-        column_width = np.minimum(
-            column_width, (column_count - 1) // 2 if around else column_count
+        # (every column, within reach of a pole)
+        limit = column_count // 2 if around else column_count
+        farthest = np.abs(latitude) + angle
+        with np.errstate(divide="ignore", invalid="ignore"):
+            width = np.ceil(angle / (column_step * np.cos(np.radians(farthest))))
+        column_width = np.where((farthest < 90) & (width < limit), width, limit).astype(
+            int
         )
         rows_offset = np.arange(-row_width.max(), row_width.max() + 1)
-        columns_offset = np.arange(-column_width.max(), column_width.max() + 1)
+        # (each column once: of an even number around the globe, the opposite
+        # column is on one side only)
+        widest = column_width.max()
+        columns_offset = np.arange(
+            -min(widest, (column_count - 1) // 2) if around else -widest, widest + 1
+        )
         rows = row[:, None] + rows_offset[None, :]
         row_valid = (
             (rows >= 0)
@@ -588,6 +660,21 @@ class FieldGrid:
             count = min(total, 2 * count)
         found = np.isfinite(distance) & (distance <= chord[:, None])
         return np.where(found, self.valid[np.minimum(index, total - 1)], -1)
+
+
+def _coordinate_bounds(
+    values: npt.NDArray[np.float64],
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Gets the lower and upper bounds of the cells of a coordinate: the
+    midpoints between its (sorted) values, and as far beyond its outer values
+    (or half a degree about a single value)."""
+    order = np.argsort(values, kind="stable")
+    ordered = values[order]
+    half = np.diff(ordered) / 2 if len(values) > 1 else np.array([0.5])
+    lower, upper = np.empty(len(values)), np.empty(len(values))
+    lower[order] = ordered - np.append(half[:1], half)[: len(values)]
+    upper[order] = ordered + np.append(half, half[-1:])[: len(values)]
+    return lower, upper
 
 
 def median_step(values: npt.NDArray[np.float64]) -> float:
@@ -643,14 +730,14 @@ def _nearest_coordinate(
     Gets the index of the nearest value of a coordinate of a regular grid to
     each value, and whether each is outside the coordinate's extent: half a
     spacing beyond its outer values (unless, of longitudes, they go around
-    the globe).
+    the globe). An unknown value (`NaN`) is outside.
     """
     order = np.argsort(coordinate, kind="stable")
     ordered = coordinate[order]
     around = longitude and longitudes_go_around(ordered)
     nearest = _nearer(ordered, values, np.searchsorted(ordered, values), around)
     if around or len(ordered) < 2:
-        return order[nearest], np.zeros(len(values), dtype=bool)
+        return order[nearest], np.isnan(values)
     low = ordered[0] - (ordered[1] - ordered[0]) / 2
     high = ordered[-1] + (ordered[-1] - ordered[-2]) / 2
-    return order[nearest], (values < low) | (values > high)
+    return order[nearest], ~((values >= low) & (values <= high))

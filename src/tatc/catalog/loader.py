@@ -12,8 +12,10 @@ from __future__ import annotations
 import functools
 import json
 import pathlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import datetime
+from enum import Enum
+from typing import Any, TypeVar
 
 import yaml
 
@@ -45,6 +47,83 @@ _SYSTEM_RECORDS = _RECORDS / "systems"
 _RECEIVERS = (OccultationReceiver, ReflectometryReceiver)
 """The receivers of signals of navigation satellites (of constellations)."""
 
+_SafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+"""
+The safe loader of YAML files: that of LibYAML, about ten times faster, if PyYAML
+is built with it (as its wheels are).
+"""
+
+_AnyEntry = TypeVar("_AnyEntry", InstrumentEntry, SystemEntry)
+
+
+def _read_entry(
+    entry_id: str, entries: pathlib.Path, records: pathlib.Path, kind: str
+) -> dict[str, Any]:
+    """
+    Reads the fields of an entry (of an instrument or a system) and of its
+    validation record, if any, from files.
+
+    Args:
+        entry_id (str): The identifier of the entry.
+        entries (pathlib.Path): The directory of the files of entries.
+        records (pathlib.Path): The directory of the files of records.
+        kind (str): What the entry is, for the error message.
+
+    Returns:
+        dict[str, Any]: The fields.
+    """
+    with open(entries / f"{entry_id}.yml", "r", encoding="utf-8") as f:
+        data = yaml.load(f, _SafeLoader)  # (a safe loader)
+    if data.get("id") != entry_id:
+        raise ValueError(f"the file of {kind} {entry_id!r} has id {data.get('id')!r}")
+    record_path = records / f"{entry_id}.json"
+    if record_path.exists():
+        with open(record_path, "r", encoding="utf-8") as f:
+            data["record"] = json.load(f)
+    return data
+
+
+def _find(
+    name: str, ids: list[str], load: Callable[[str], _AnyEntry], kind: str
+) -> _AnyEntry:
+    """
+    Finds an entry (of an instrument or a system) by its identifier, name, or
+    one of its aliases, ignoring case. Only a name or alias loads other entries.
+
+    Args:
+        name (str): The identifier, name, or alias.
+        ids (list[str]): The identifiers of the entries.
+        load (Callable[[str], InstrumentEntry | SystemEntry]): Loads an entry.
+        kind (str): What the entry is, for the error message.
+
+    Returns:
+        InstrumentEntry | SystemEntry: The cached entry, which callers must not
+        modify.
+
+    Raises:
+        KeyError: If there is no such entry.
+    """
+    wanted = name.casefold()
+    if wanted in ids:
+        return load(wanted)
+    for entry in map(load, ids):
+        if wanted in (alias.casefold() for alias in (entry.name, *entry.aliases)):
+            return entry
+    raise KeyError(f"no catalog {kind} {name!r}: {ids}")
+
+
+def _has_tier(
+    entry: InstrumentEntry | SystemEntry, tier: Tier | None, grade: Enum | None
+) -> bool:
+    """
+    Checks whether an entry has a configuration for a grade, if any, and a
+    tier, if any: its own, or, with a grade, its tier for the grade.
+    """
+    if tier is None and grade is None:
+        return True
+    entry_tier = entry.get_tier(grade)
+    return entry_tier is not None and tier in (None, entry_tier)
+
 
 def get_entry_ids() -> list[str]:
     """
@@ -67,23 +146,33 @@ def _load_entry(entry_id: str) -> InstrumentEntry:
     Returns:
         InstrumentEntry: The entry, which callers must not modify.
     """
-    with open(_ENTRIES / f"{entry_id}.yml", "r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    if data.get("id") != entry_id:
-        raise ValueError(f"the file of entry {entry_id!r} has id {data.get('id')!r}")
-    record_path = _RECORDS / f"{entry_id}.json"
-    if record_path.exists():
-        with open(record_path, "r", encoding="utf-8") as f:
-            data["record"] = json.load(f)
-    return InstrumentEntry(**data)
+    return InstrumentEntry(**_read_entry(entry_id, _ENTRIES, _RECORDS, "entry"))
+
+
+def find_entry(entry_id: str) -> InstrumentEntry:
+    """
+    Finds a catalog entry as `get_entry` does, without copying it, for the
+    catalog's own use.
+
+    Args:
+        entry_id (str): The identifier, name, or alias.
+
+    Returns:
+        InstrumentEntry: The cached entry, which callers must not modify.
+
+    Raises:
+        KeyError: If there is no such entry.
+    """
+    return _find(entry_id, get_entry_ids(), _load_entry, "entry")
 
 
 def get_entry(entry_id: str) -> InstrumentEntry:
     """
-    Gets a catalog entry by its identifier or one of its aliases (ignoring case).
+    Gets a catalog entry by its identifier, name, or one of its aliases (ignoring
+    case).
 
     Args:
-        entry_id (str): The identifier or alias.
+        entry_id (str): The identifier, name, or alias.
 
     Returns:
         InstrumentEntry: A copy of the entry.
@@ -91,16 +180,7 @@ def get_entry(entry_id: str) -> InstrumentEntry:
     Raises:
         KeyError: If there is no such entry.
     """
-    wanted = entry_id.casefold()
-    for candidate in get_entry_ids():
-        if wanted == candidate:
-            return _load_entry(candidate).model_copy(deep=True)
-    for candidate in get_entry_ids():
-        entry = _load_entry(candidate)
-        names = (entry.name, *entry.aliases)
-        if wanted in (name.casefold() for name in names):
-            return entry.model_copy(deep=True)
-    raise KeyError(f"no catalog entry {entry_id!r}: {get_entry_ids()}")
+    return find_entry(entry_id).model_copy(deep=True)
 
 
 def list_entries(
@@ -122,33 +202,72 @@ def list_entries(
         instrument_class (InstrumentClass | str | None): The class, if any.
         tier (Tier | str | None): The validation tier, if any: the entry's, or,
             with a grade, the entry's for the grade.
-        platform (str | None): The identifier of a spacecraft of the catalog's
-            systems (see `get_spacecraft`) that the entries list, if any.
+        platform (str | None): The identifier or name of a spacecraft of the
+            catalog's systems (see `get_spacecraft`) that the entries list, if
+            any.
         grade (Grade | str | None): The grade of a use that the entries have a
             configuration for, if any.
 
     Returns:
         list[InstrumentEntry]: Copies of the entries, sorted by identifier.
     """
-    wanted_class = (
-        None if instrument_class is None else InstrumentClass(instrument_class)
-    )
-    wanted_tier = None if tier is None else Tier(tier)
-    wanted_grade = None if grade is None else Grade(grade)
-    selected = []
+    return [
+        entry.model_copy(deep=True)
+        for entry in find_entries(instrument_class, tier, platform, grade)
+    ]
+
+
+def find_entries(
+    instrument_class: InstrumentClass | str | None = None,
+    tier: Tier | str | None = None,
+    platform: str | None = None,
+    grade: Grade | str | None = None,
+) -> Iterator[InstrumentEntry]:
+    """
+    Finds catalog entries as `list_entries` does, without copying them, for the
+    catalog's own use.
+
+    Args:
+        instrument_class (InstrumentClass | str | None): The class, if any.
+        tier (Tier | str | None): The validation tier, if any.
+        platform (str | None): The identifier or name of a spacecraft, if any.
+        grade (Grade | str | None): The grade of a use, if any.
+
+    Yields:
+        InstrumentEntry: Each cached entry, which callers must not modify.
+    """
+    if instrument_class is not None:
+        instrument_class = InstrumentClass(instrument_class)
+    tier = None if tier is None else Tier(tier)
+    grade = None if grade is None else Grade(grade)
+    if platform is not None:
+        platform = find_platform(platform)
     for entry in map(_load_entry, get_entry_ids()):
-        if wanted_class is not None and entry.instrument_class != wanted_class:
-            continue
-        if platform is not None and platform not in entry.platforms:
-            continue
-        if wanted_grade is not None or wanted_tier is not None:
-            entry_tier = entry.get_tier(wanted_grade)
-            if entry_tier is None or (
-                wanted_tier is not None and entry_tier != wanted_tier
-            ):
-                continue
-        selected.append(entry.model_copy(deep=True))
-    return selected
+        if (
+            instrument_class in (None, entry.instrument_class)
+            and (platform is None or platform in entry.platforms)
+            and _has_tier(entry, tier, grade)
+        ):
+            yield entry
+
+
+def find_reference(reference: str) -> tuple[InstrumentEntry, str | None]:
+    """
+    Finds the entry of a reference of a payload (see `build_payload`), and the
+    name of the configuration that it gives after a colon, if any.
+
+    Args:
+        reference (str): The reference, such as `"atms"` or `"atms:swath"`.
+
+    Returns:
+        tuple[InstrumentEntry, str | None]: The cached entry, which callers must
+        not modify, and the name of the configuration.
+
+    Raises:
+        KeyError: If there is no such entry.
+    """
+    entry_id, _, configuration = reference.partition(":")
+    return find_entry(entry_id), configuration or None
 
 
 def _select_reference(
@@ -158,10 +277,9 @@ def _select_reference(
     Gets the entry and the key of the configuration of a reference of a payload
     (see `build_payload`).
     """
-    entry_id, _, configuration = reference.partition(":")
-    entry = get_entry(entry_id)
+    entry, configuration = find_reference(reference)
     return entry, entry.select_configuration(
-        configuration or None, grade=grade, platform=platform
+        configuration, grade=grade, platform=platform
     )
 
 
@@ -210,7 +328,8 @@ def build_payload(
             instead of the validated one, in the velocity frame of every
             configuration except those of sounders (or, without instruments
             that view targets, of the reflectometry receivers).
-        platform (str | None): The identifier of the platform modeled, if any.
+        platform (str | None): The identifier or name of the platform modeled,
+            if any.
         start (datetime.datetime | None): The start of the analysis, for
             configurations that schedule their tilt by day.
         end (datetime.datetime | None): The end of the analysis, for
@@ -223,8 +342,8 @@ def build_payload(
     Raises:
         KeyError: If an entry is unknown.
         ValueError: If there are no references, a configuration is unknown or
-            does not serve the grade, or the configurations have different
-            attitudes.
+            does not serve the grade, references select the same configuration,
+            or the configurations have different attitudes.
     """
     references = [references] if isinstance(references, str) else list(references)
     if not references:
@@ -232,6 +351,11 @@ def build_payload(
     selected = [
         _select_reference(reference, grade, platform) for reference in references
     ]
+    keys = [f"{entry.id}:{key}" for entry, key in selected]
+    if len(set(keys)) != len(keys):
+        raise ValueError(
+            f"references {references} select a configuration more than once: {keys}"
+        )
     soundings = [entry.configurations[key].sounding for entry, key in selected]
     # the attitude orients the instruments that view targets, if any, and
     # otherwise the antennas of reflectometry receivers; other sounders are
@@ -277,7 +401,7 @@ def build_payload(
         for instrument in (
             payload.instruments
             if payload.instrument_index is None
-            else payload.instruments[payload.instrument_index :][:1]
+            else [payload.instruments[payload.instrument_index]]
         )
     ]
     return InstrumentPayload(
@@ -313,24 +437,26 @@ def _load_system(system_id: str) -> SystemEntry:
     Returns:
         SystemEntry: The system, which callers must not modify.
     """
-    with open(_SYSTEMS / f"{system_id}.yml", "r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    if data.get("id") != system_id:
-        raise ValueError(f"the file of system {system_id!r} has id {data.get('id')!r}")
-    record_path = _SYSTEM_RECORDS / f"{system_id}.json"
-    if record_path.exists():
-        with open(record_path, "r", encoding="utf-8") as f:
-            data["record"] = json.load(f)
-    return parse_system(data)
+    return parse_system(_read_entry(system_id, _SYSTEMS, _SYSTEM_RECORDS, "system"))
+
+
+def _find_system(system_id: str) -> SystemEntry:
+    """
+    Finds a catalog system as `get_system` does, without copying it.
+
+    Returns:
+        SystemEntry: The cached system, which callers must not modify.
+    """
+    return _find(system_id, get_system_ids(), _load_system, "system")
 
 
 def get_system(system_id: str) -> SystemEntry:
     """
-    Gets a catalog system by its identifier or one of its aliases (ignoring
-    case).
+    Gets a catalog system by its identifier, name, or one of its aliases
+    (ignoring case).
 
     Args:
-        system_id (str): The identifier or alias.
+        system_id (str): The identifier, name, or alias.
 
     Returns:
         SystemEntry: A copy of the system.
@@ -338,20 +464,33 @@ def get_system(system_id: str) -> SystemEntry:
     Raises:
         KeyError: If there is no such system.
     """
-    wanted = system_id.casefold()
-    for candidate in get_system_ids():
-        if wanted == candidate:
-            return _load_system(candidate).model_copy(deep=True)
-    for candidate in get_system_ids():
-        entry = _load_system(candidate)
-        if wanted in (name.casefold() for name in (entry.name, *entry.aliases)):
-            return entry.model_copy(deep=True)
-    raise KeyError(f"no catalog system {system_id!r}: {get_system_ids()}")
+    return _find_system(system_id).model_copy(deep=True)
+
+
+def _get_constellations(
+    receiver: (
+        OccultationReceiver | ReflectometryReceiver | Satellite | str | Sequence[Any]
+    ),
+) -> list[str]:
+    """
+    Gets the constellations that receivers track (see `get_transmitters`).
+    """
+    if isinstance(receiver, str):
+        return [receiver]
+    if isinstance(receiver, _RECEIVERS):
+        return list(receiver.constellations)
+    if isinstance(receiver, Satellite):
+        receiver = [i for i in receiver.instruments if isinstance(i, _RECEIVERS)]
+    return [name for item in receiver for name in _get_constellations(item)]
 
 
 def get_transmitters(
     receiver: (
-        OccultationReceiver | ReflectometryReceiver | Satellite | str | Sequence[str]
+        OccultationReceiver
+        | ReflectometryReceiver
+        | Satellite
+        | str
+        | Sequence[OccultationReceiver | ReflectometryReceiver | Satellite | str]
     ),
     epoch: datetime | None = None,
     *,
@@ -373,10 +512,11 @@ def get_transmitters(
     each (as a receiver's `recording_yield` by constellation needs).
 
     Args:
-        receiver (OccultationReceiver | ReflectometryReceiver | Satellite | str | Sequence[str]):
+        receiver (OccultationReceiver | ReflectometryReceiver | Satellite | str | Sequence):
             The receiver, a satellite (whose receivers' constellations are
-            tracked), or the identifiers of the constellations (such as
-            `"gps"` or `["gps", "galileo"]`).
+            tracked), or the identifier (or alias) of a constellation (such as
+            `"gps"`), or a sequence of them (such as `["gps", "galileo"]`, or
+            the satellites of an analysis). Each constellation is built once.
         epoch (datetime.datetime | None): The epoch of the idealized orbits,
             without element sets.
         element_sets (Mapping[int, Sequence[str]] | None): The lines of the
@@ -395,33 +535,19 @@ def get_transmitters(
     """
     if (epoch is None) == (element_sets is None):
         raise ValueError("give an epoch or element sets (not both)")
-    if isinstance(receiver, str):
-        constellations = [receiver]
-    elif isinstance(receiver, _RECEIVERS):
-        constellations = list(receiver.constellations)
-    elif isinstance(receiver, Satellite):
-        constellations = [
-            constellation
-            for instrument in receiver.instruments
-            if isinstance(instrument, _RECEIVERS)
-            for constellation in instrument.constellations
-        ]
-    else:
-        constellations = list(receiver)
-    constellations = list(dict.fromkeys(constellations))
-    if not constellations:
-        raise ValueError("the receiver tracks no constellations")
-    systems = [get_system(constellation) for constellation in constellations]
-    for system in systems:
-        if system.role != "transmitting":
+    found = {}
+    for constellation in _get_constellations(receiver):
+        system = _find_system(constellation)
+        if getattr(system, "role", None) != "transmitting":
             raise ValueError(f"{system.id} is not a navigation system")
-    if element_sets is not None:
-        return [
-            satellite
-            for system in systems
-            for satellite in system.build(element_sets=element_sets)
-        ]
-    return [satellite for system in systems for satellite in system.build(epoch=epoch)]
+        found[system.id] = system
+    if not found:
+        raise ValueError("the receiver tracks no constellations")
+    return [
+        satellite
+        for system in found.values()
+        for satellite in system.build(epoch=epoch, element_sets=element_sets)
+    ]
 
 
 def list_systems(
@@ -452,65 +578,78 @@ def list_systems(
     Returns:
         list[SystemEntry]: Copies of the systems, sorted by identifier.
     """
-    wanted_class = None if system_class is None else SystemClass(system_class)
-    wanted_tier = None if tier is None else Tier(tier)
-    wanted_grade = None if grade is None else SystemGrade(grade)
-    selected = []
-    for entry in map(get_system, get_system_ids()):
-        if wanted_class is not None and entry.system_class != wanted_class:
-            continue
-        if satellite is not None and entry.system_class.is_satellite() != satellite:
-            continue
-        if wanted_grade is not None or wanted_tier is not None:
-            entry_tier = entry.get_tier(wanted_grade)
-            if entry_tier is None or (
-                wanted_tier is not None and entry_tier != wanted_tier
-            ):
-                continue
-        selected.append(entry)
-    return selected
+    if system_class is not None:
+        system_class = SystemClass(system_class)
+    tier = None if tier is None else Tier(tier)
+    grade = None if grade is None else SystemGrade(grade)
+    return [
+        entry.model_copy(deep=True)
+        for entry in map(_load_system, get_system_ids())
+        if system_class in (None, entry.system_class)
+        and satellite in (None, entry.system_class.is_satellite())
+        and _has_tier(entry, tier, grade)
+    ]
 
 
 @functools.lru_cache(maxsize=None)
-def _get_spacecraft_systems() -> dict[str, str]:
+def _get_spacecraft_systems() -> dict[str, tuple[Spacecraft, str]]:
     """
-    Gets the system of each spacecraft, by the spacecraft's identifier.
+    Gets each spacecraft with the identifier of its system, by the spacecraft's
+    identifier and name (in the case of `str.casefold`).
 
     Returns:
-        dict[str, str]: The identifiers of the systems.
+        dict[str, tuple[Spacecraft, str]]: The spacecraft, which callers must
+        not modify, and the identifiers of their systems.
 
     Raises:
         ValueError: If a spacecraft belongs to several systems.
     """
-    systems: dict[str, str] = {}
+    found: dict[str, tuple[Spacecraft, str]] = {}
     for system_id in get_system_ids():
         system = _load_system(system_id)
         if not isinstance(system, SatelliteSystem):
             continue
         for spacecraft in system.spacecraft:
-            if spacecraft.id in systems:
+            key = spacecraft.id.casefold()
+            if key in found:
                 raise ValueError(
                     f"spacecraft {spacecraft.id!r} belongs to systems "
-                    f"{systems[spacecraft.id]!r} and {system_id!r}"
+                    f"{found[key][1]!r} and {system_id!r}"
                 )
-            systems[spacecraft.id] = system_id
-    return systems
+            found[key] = (spacecraft, system_id)
+    # (an identifier takes precedence over another spacecraft's name)
+    for spacecraft, system_id in list(found.values()):
+        found.setdefault(spacecraft.name.casefold(), (spacecraft, system_id))
+    return found
 
 
-def _find_spacecraft(spacecraft: str) -> str:
+def _find_spacecraft(spacecraft: str) -> tuple[Spacecraft, str]:
     """
-    Gets the identifier of a spacecraft given by its identifier or name
-    (ignoring case).
+    Finds a spacecraft by its identifier or name (ignoring case), with the
+    identifier of its system.
     """
-    systems = _get_spacecraft_systems()
-    if spacecraft in systems:
-        return spacecraft
-    wanted = spacecraft.casefold()
-    for spacecraft_id, system_id in systems.items():
-        found = _load_system(system_id).get_spacecraft(spacecraft_id)
-        if wanted in (found.id.casefold(), found.name.casefold()):
-            return spacecraft_id
-    raise KeyError(f"no catalog spacecraft {spacecraft!r}")
+    try:
+        return _get_spacecraft_systems()[spacecraft.casefold()]
+    except KeyError:
+        raise KeyError(f"no catalog spacecraft {spacecraft!r}") from None
+
+
+def find_platform(platform: str) -> str:
+    """
+    Finds the identifier of a platform given by the identifier or name of a
+    spacecraft (ignoring case), for the catalog's own use.
+
+    Args:
+        platform (str): The identifier or name.
+
+    Returns:
+        str: The spacecraft's identifier, or the platform as given if it is not
+        a cataloged spacecraft (such as a proposed satellite).
+    """
+    try:
+        return _find_spacecraft(platform)[0].id
+    except KeyError:
+        return platform
 
 
 def get_spacecraft(spacecraft: str) -> Spacecraft:
@@ -523,15 +662,12 @@ def get_spacecraft(spacecraft: str) -> Spacecraft:
             `noaa-20` or `NOAA-20`).
 
     Returns:
-        Spacecraft: The spacecraft.
+        Spacecraft: A copy of the spacecraft.
 
     Raises:
         KeyError: If no system has such a spacecraft.
     """
-    spacecraft_id = _find_spacecraft(spacecraft)
-    return _load_system(_get_spacecraft_systems()[spacecraft_id]).get_spacecraft(
-        spacecraft_id
-    )
+    return _find_spacecraft(spacecraft)[0].model_copy(deep=True)
 
 
 def get_spacecraft_system(spacecraft: str) -> SystemEntry:
@@ -547,7 +683,7 @@ def get_spacecraft_system(spacecraft: str) -> SystemEntry:
     Raises:
         KeyError: If no system has such a spacecraft.
     """
-    return get_system(_get_spacecraft_systems()[_find_spacecraft(spacecraft)])
+    return _load_system(_find_spacecraft(spacecraft)[1]).model_copy(deep=True)
 
 
 def clear_cache() -> None:

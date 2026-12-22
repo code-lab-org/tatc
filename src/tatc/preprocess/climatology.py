@@ -29,33 +29,75 @@ LOCAL_HOUR_DIMENSION = "local_hour"
 interval of the day) of a climatology."""
 
 
-def _get_local_hours(
-    field: Any, time_dim: str, times: pd.DatetimeIndex, dimensions: Mapping[str, str]
-) -> Any:
+def _get_longitudes(grid: FieldGrid) -> np.ndarray:
     """
-    Gets the local solar time (hours, from 0 to 24) of each time and cell of
-    a field (see `get_local_solar_hours`).
+    Gets the longitudes (degrees) of the cells of a grid, over the last of its
+    dimensions along which they vary: that of the longitudes of a regular
+    grid, or every one of others.
     """
-    # pylint: disable-next=import-outside-toplevel
-    import xarray as xr
-
-    grid = FieldGrid.from_field(
-        field, dimensions.get("lat"), dimensions.get("lon"), time_dim
-    )
     if grid.kind == "regular":
-        dims = (grid.dims[1],)
-        longitude = np.asarray(grid.longitude, dtype=float)
+        return np.asarray(grid.longitude, dtype=float)
+    return np.reshape(np.asarray(grid.longitude, dtype=float), grid.shape)
+
+
+def _name_threshold(threshold: float) -> str:
+    """Names the fraction of values at most a threshold, exactly."""
+    short = f"{threshold:g}"
+    return f"at_most_{short if float(short) == threshold else repr(threshold)}"
+
+
+def _sum_intervals(
+    values: np.ndarray,
+    hours: np.ndarray,
+    longitude: np.ndarray | None,
+    slots: int,
+    thresholds: Sequence[float],
+) -> list[np.ndarray]:
+    """
+    Sums values over the times in each interval of the local solar time of day
+    of each cell.
+
+    Args:
+        values (numpy.ndarray): The values, by time and then cell.
+        hours (numpy.ndarray): The universal times of day (hours).
+        longitude (numpy.ndarray | None): The longitudes (degrees) of the
+            cells, over the last dimensions of the values, or `None` for one
+            interval of the whole day.
+        slots (int): The number of intervals of the day.
+        thresholds (Sequence[float]): The thresholds.
+
+    Returns:
+        list[numpy.ndarray]: The number of values (without those missing),
+            their sum, and the number at most each threshold, by interval and
+            then cell.
+    """
+    shape = (slots, *values.shape[1:])
+    results = [np.zeros(shape, dtype=np.int64), np.zeros(shape)]
+    results += [np.zeros(shape, dtype=np.int64) for _ in thresholds]
+    if longitude is None:
+        universal, group = np.zeros(1), np.zeros(len(hours), dtype=int)
     else:
-        dims = grid.dims
-        shape = tuple(field.sizes[d] for d in grid.dims)
-        longitude = np.reshape(grid.longitude, shape)
-    # universal times, one per row, against the longitudes of the cells
-    universal = times.tz_convert(None).to_numpy()
-    universal = np.reshape(universal, (-1,) + (1,) * longitude.ndim)
-    return xr.DataArray(
-        get_local_solar_hours(universal, longitude[np.newaxis]),
-        dims=(time_dim, *dims),
-    )
+        universal, group = np.unique(hours, return_inverse=True)
+    for index, hour in enumerate(universal):
+        # the values at a universal time of day are in one interval of each cell
+        block = values if len(universal) == 1 else values[group == index]
+        valid = ~pd.isnull(block)
+        sums = [
+            valid.sum(axis=0),
+            np.where(valid, block, 0).sum(axis=0, dtype=float),
+            *((block <= threshold).sum(axis=0) for threshold in thresholds),
+        ]
+        if longitude is None:
+            return [part[np.newaxis] for part in sums]
+        # (cells without a longitude are in no interval)
+        known = np.isfinite(longitude)
+        local = np.mod(hour + np.where(known, longitude, 0) / 15, 24)
+        interval = np.floor(local / (24 / slots)).astype(int) % slots
+        for slot in np.unique(interval[known]):
+            cells = known & (interval == slot)
+            for result, part in zip(results, sums):
+                result[slot][..., cells] += part[..., cells]
+    return results
 
 
 def build_climatology(
@@ -81,6 +123,8 @@ def build_climatology(
     The chance that a larger area (such as an image) is nearly clear is
     instead the fraction of the values of a cloud fraction over that area
     at most a threshold (`at_most`).
+
+    The values of the field are read one month of the year at a time.
 
     The local solar time of a value is the universal time plus the cell's
     longitude (15 degrees per hour), and the intervals of `local_hours`
@@ -120,50 +164,76 @@ def build_climatology(
         raise ValueError(f"local_hours must be positive, not {local_hours}")
     thresholds = [] if at_most is None else [float(x) for x in np.atleast_1d(at_most)]
     times = pd.DatetimeIndex(pd.to_datetime(field[time_dim].values, utc=True))
-    months = xr.DataArray(np.asarray(times.month), dims=(time_dim,))
-    if local_hours is None:
-        groups = months
-        labels = [(m,) for m in range(1, 13)]
-    else:
-        width = 24 / local_hours
-        local = _get_local_hours(field, time_dim, times, dimensions)
-        bins = np.floor(local / width).astype(int) % local_hours
-        groups = months * local_hours + bins
-        labels = [(m, b) for m in range(1, 13) for b in range(local_hours)]
-    slices = []
-    for label in labels:
-        key = label[0] if local_hours is None else label[0] * local_hours + label[1]
-        in_month = np.asarray(months == label[0])
-        if not np.any(in_month):
-            raise ValueError(f"the field has no times in month {label[0]}")
-        values = field.isel({time_dim: in_month})
-        values = values.where(groups.isel({time_dim: in_month}) == key)
-        valid = values.notnull()
-        count = valid.sum(time_dim)
-        if local_hours is not None and not bool(np.any(count > 0)):
-            raise ValueError(
-                f"the field has no times in month {label[0]} and the interval "
-                + f"of the day centered at {(label[1] + 0.5) * width:g} h"
-            )
-        variables = {"mean": values.mean(time_dim, skipna=True), "count": count}
-        for threshold in thresholds:
-            below = (values <= threshold).where(valid).sum(time_dim)
-            variables[f"at_most_{threshold:g}"] = below / count.where(count > 0)
-        slices.append(xr.Dataset(variables))
-    if local_hours is None:
-        climatology = xr.concat(slices, dim=MONTH_DIMENSION)
-        climatology[MONTH_DIMENSION] = np.arange(1, 13)
-    else:
-        climatology = xr.concat(slices, dim="slot")
-        index = pd.MultiIndex.from_tuples(
-            [(m, (b + 0.5) * width) for m, b in labels],
-            names=[MONTH_DIMENSION, LOCAL_HOUR_DIMENSION],
+    # the values by time, with the horizontal dimensions of the grid last
+    grid_dims: tuple[str, ...] = ()
+    longitude = None
+    if local_hours is not None:
+        grid = FieldGrid.from_field(
+            field, dimensions.get("lat"), dimensions.get("lon"), time_dim
         )
-        climatology = climatology.assign_coords(
-            xr.Coordinates.from_pandas_multiindex(index, "slot")
-        ).unstack("slot")
+        grid_dims, longitude = grid.dims, _get_longitudes(grid)
+    ordered = field.transpose(time_dim, ..., *grid_dims)
+    slots = local_hours or 1
+    width = 24 / slots
+    # by month: the number of values, their sum, and the numbers at most each
+    # threshold, of each interval of the day
+    sums = []
+    for month in range(1, 13):
+        in_month = np.flatnonzero(times.month == month)
+        if len(in_month) == 0:
+            raise ValueError(f"the field has no times in month {month}")
+        sums.append(
+            _sum_intervals(
+                np.asarray(ordered.isel({time_dim: in_month}).to_numpy()),
+                get_local_solar_hours(times[in_month], 0.0),
+                longitude,
+                slots,
+                thresholds,
+            )
+        )
+        for slot in range(slots) if local_hours is not None else ():
+            if not np.any(sums[-1][0][slot]):
+                raise ValueError(
+                    f"the field has no times in month {month} and the interval "
+                    + f"of the day centered at {(slot + 0.5) * width:g} h"
+                )
+    count, total, *below = (np.stack(parts) for parts in zip(*sums))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        mean, fractions = total / count, [part / count for part in below]
+    if np.issubdtype(field.dtype, np.floating):
+        mean = mean.astype(field.dtype)
+    dims = (MONTH_DIMENSION, LOCAL_HOUR_DIMENSION, *ordered.dims[1:])
+    variables = {
+        "mean": (dims, mean, field.attrs),
+        "count": (dims, count),
+        **{
+            _name_threshold(threshold): (dims, fraction)
+            for threshold, fraction in zip(thresholds, fractions)
+        },
+    }
+    # the coordinates of the field's grid (those that vary in time, as of a
+    # WRF run, at its first), and none of its times
+    coordinates = {
+        name: (
+            coordinate.isel({time_dim: 0}, drop=True)
+            if time_dim in coordinate.dims
+            else coordinate
+        )
+        for name, coordinate in field.coords.items()
+        if coordinate.dims != (time_dim,)
+    }
+    climatology = xr.Dataset(variables, coords=coordinates).assign_coords(
+        {
+            MONTH_DIMENSION: np.arange(1, 13),
+            LOCAL_HOUR_DIMENSION: (np.arange(slots) + 0.5) * width,
+        }
+    )
+    if local_hours is None:
+        climatology = climatology.isel({LOCAL_HOUR_DIMENSION: 0}, drop=True)
     climatology = climatology.transpose(
-        MONTH_DIMENSION, *([] if local_hours is None else [LOCAL_HOUR_DIMENSION]), ...
+        MONTH_DIMENSION,
+        *([] if local_hours is None else [LOCAL_HOUR_DIMENSION]),
+        *(dim for dim in field.dims if dim != time_dim),
     )
     climatology.attrs["source_times"] = f"{times.min()} to {times.max()}"
     return climatology

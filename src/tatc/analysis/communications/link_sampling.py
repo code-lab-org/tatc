@@ -21,6 +21,7 @@ from ...schemas import GroundStation, Relay, Satellite
 from ...schemas.communication import Receiver, Transmitter
 from ...utils.link_budget import compute_link_rate
 from ..._core.time import (
+    check_aware,
     index_orbit_track,
     to_time_from_offsets,
     to_utc_timestamp,
@@ -218,8 +219,10 @@ def sample_link_geometry(
             relay).
 
     Raises:
-        ValueError: If a contact names a member that is not given.
+        ValueError: If a contact names a member that is not given, or if
+            `start` has no time zone.
     """
+    check_aware("start", start)
     if contacts.empty:
         return _empty_samples()
     contacts = contacts.reset_index(drop=True)

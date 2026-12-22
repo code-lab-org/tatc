@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Literal
 
-import numpy as np
 from pydantic import Field
 
 from ... import utils
@@ -89,35 +88,6 @@ class KeplerianOrbit(OrbitBase):
         """
         return utils.orbital.true_anomaly_to_mean_anomaly(
             self.true_anomaly, self.eccentricity
-        )
-
-    def get_derived_orbit(
-        self, delta_mean_anomaly: float, delta_raan: float
-    ) -> KeplerianOrbit:
-        """
-        Gets a derived orbit with perturbations to the mean anomaly and right
-        ascension of ascending node.
-
-        Args:
-            delta_mean_anomaly (float):  Delta mean anomaly (degrees).
-            delta_raan (float):  Delta right ascension of ascending node (degrees).
-
-        Returns:
-            KeplerianOrbit: the derived orbit
-        """
-        true_anomaly = utils.orbital.mean_anomaly_to_true_anomaly(
-            np.mod(self.get_mean_anomaly() + delta_mean_anomaly, 360),
-            eccentricity=self.eccentricity,
-        )
-        raan = np.mod(self.right_ascension_ascending_node + delta_raan, 360)
-        return KeplerianOrbit(
-            semimajor_axis=self.semimajor_axis,
-            true_anomaly=true_anomaly,
-            epoch=self.epoch,
-            inclination=self.inclination,
-            right_ascension_ascending_node=raan,
-            eccentricity=self.eccentricity,
-            perigee_argument=self.perigee_argument,
         )
 
     def _compute_gp_orbit(self) -> GeneralPerturbationsOrbit:

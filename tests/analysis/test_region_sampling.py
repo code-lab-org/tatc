@@ -6,6 +6,7 @@ Unit tests for the region coverage analysis functions in tatc.analysis.
 
 from datetime import datetime, timedelta, timezone
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
 import shapely
@@ -373,3 +374,22 @@ class TestCollectRegionObservations(IssConstellationTestCase):
             collect_region_observations(
                 ShapelyPoint(0, 0), self.satellite, self.start, self.end
             )
+
+    def test_regions_of_geodataframe(self):
+        """
+        Test that regions may be those of a GeoDataFrame or GeoSeries, in any
+        coordinate reference system.
+        """
+        regions = [box(-10, -10, 10, 10), box(40, 10, 50, 20)]
+        expected = collect_region_observations(
+            regions, self.satellite, self.start, self.end
+        )
+        self.assertGreater(len(expected), 0)
+        series = gpd.GeoSeries(regions, crs="EPSG:4326")
+        for given in (series, series.to_frame("area"), series.to_crs("EPSG:3857")):
+            result = collect_region_observations(
+                given, self.satellite, self.start, self.end
+            )
+            self.assertEqual(len(result), len(expected))
+            difference = (result.epoch - expected.epoch).abs().max()
+            self.assertLess(difference, timedelta(milliseconds=5))

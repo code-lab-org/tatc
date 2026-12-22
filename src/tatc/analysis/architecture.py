@@ -38,6 +38,7 @@ from ._evaluation import (
     concat_frames,
     evaluate_parts,
 )
+from ._inputs import list_targets
 from ._platforms import PLATFORM_KINDS, get_platform_kind
 from .communications._during_contact import DuringContact
 from .._core.time import check_time_window
@@ -70,10 +71,7 @@ def _split_targets(targets: Any) -> tuple[list, list]:
     (shapely polygons and multipolygons), as `collect_observations` and
     `collect_region_observations` take them.
     """
-    if isinstance(targets, gpd.GeoDataFrame):
-        targets = targets.geometry
-    if isinstance(targets, gpd.GeoSeries):
-        targets = list(targets)
+    targets = list_targets(targets)
     targets = list(targets) if isinstance(targets, (list, tuple)) else [targets]
     points, regions = [], []
     for target in targets:

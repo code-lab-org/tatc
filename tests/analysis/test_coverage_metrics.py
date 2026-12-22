@@ -49,6 +49,14 @@ class TestCountObservations(unittest.TestCase):
         self.assertEqual(counts.index[0], pd.Timestamp(START))
         self.assertEqual(len(counts), 10)
         self.assertListEqual(list(counts.observations), [1, 1, 2, 1, 0, 0, 0, 0, 0, 1])
+        # none that start after the period, within the last whole step
+        counts = count_observations(
+            self.observations,
+            START + timedelta(minutes=5),
+            START + timedelta(minutes=8.5),
+            timedelta(minutes=3),
+        )
+        self.assertListEqual(list(counts.observations), [0, 0])
 
     def test_groups(self):
         """
