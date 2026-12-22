@@ -327,19 +327,34 @@ class SurfaceConfiguration(_SystemConfiguration):
     The instruments of a surface network's stations, as validated for a use.
     """
 
-    height: float = Field(
-        ..., gt=0, description="Height (meters) of the instruments above the ground."
+    height: float | None = Field(
+        default=None,
+        gt=0,
+        description="Height (meters) of the instruments above the ground, or "
+        + "`None` for each station's own, in the `height` column of the network's "
+        + "table (such as the top measurement level of each tower).",
+    )
+    max_range: float | None = Field(
+        default=None,
+        gt=0,
+        description="The greatest horizontal distance (meters) from each station "
+        + "at which its instruments observe (`SurfacePlatform.max_range`), if "
+        + "any.",
     )
     instruments: tuple[InstrumentSpecification, ...] = Field(
         ..., min_length=1, description="The instruments of each station."
     )
     provenance: dict[str, Provenance] = Field(
-        ..., description="The origin of the height (`height`)."
+        default={},
+        description="The origin of the height (`height`) and greatest range "
+        + "(`max_range`), if given (the heights of the table have the table's "
+        + "provenance).",
     )
 
     @model_validator(mode="after")
     def _check_values(self) -> SurfaceConfiguration:
-        check_provenance({"height"}, self.provenance)
+        given = {k for k in ("height", "max_range") if getattr(self, k) is not None}
+        check_provenance(given, self.provenance)
         return self
 
     def get_fitted(self, platform: str | None = None) -> list[Provenance]:
@@ -352,12 +367,15 @@ class SurfaceConfiguration(_SystemConfiguration):
         return _get_measured(provenances)
 
     def get_content(self) -> dict[str, Any]:
-        return {
+        content: dict[str, Any] = {
             "height": self.height,
             "instruments": [
                 {"type": i.type, "parameters": i.parameters} for i in self.instruments
             ],
         }
+        if self.max_range is not None:
+            content["max_range"] = self.max_range
+        return content
 
 
 class GroundConfiguration(_SystemConfiguration):

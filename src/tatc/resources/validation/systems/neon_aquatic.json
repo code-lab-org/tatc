@@ -1,0 +1,30 @@
+{
+  "entry_id": "neon_aquatic",
+  "configurations": {
+    "sensors": {
+      "digest": "1c0ecd7077b8de1499cad44dc1f05decc02a54122a3969c992e45841291ab001",
+      "standard_version": 3,
+      "tatc_version": "3.11.0",
+      "source": "validation/catalog/validate_system_neon.py",
+      "reference": "The USGS 3DEP Elevation Point Query Service (ground elevations) and the aquatic sites whose water quality NEON publishes for its latest month",
+      "period": "2026-12-22",
+      "platforms": [
+        "neon_aquatic"
+      ],
+      "metrics": [
+        {
+          "name": "ground_elevation_error_p95",
+          "value": 7.3014
+        },
+        {
+          "name": "membership_recall",
+          "value": 100.0
+        },
+        {
+          "name": "membership_precision",
+          "value": 94.1176
+        }
+      ]
+    }
+  }
+}

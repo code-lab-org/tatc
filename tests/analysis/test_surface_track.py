@@ -15,6 +15,7 @@ from skyfield.api import wgs84
 from skyfield.framelib import itrs
 
 from tatc.analysis import (
+    collect_footprints,
     collect_ground_track,
     collect_platform_track,
     collect_surface_track,
@@ -146,6 +147,148 @@ class TestPlatformAnalysis(IssConstellationTestCase):
         track = collect_surface_track(platform)
         distances = _distances(platform, track.geometry.iloc[0])
         np.testing.assert_allclose(distances, np.sqrt(2 * 6371e3 * 500), rtol=0.005)
+
+    def test_collect_surface_track_max_range(self):
+        """
+        Test that the views of a platform with a greatest range are clipped to
+        a disk of that radius about it (as a hemispheric view, which would
+        reach the horizon, is), and that its pixels beyond it are omitted.
+        """
+        platform = self.platform.model_copy(
+            update={"instruments": [Instrument(field_of_regard=180)], "max_range": 2000}
+        )
+        footprint = collect_surface_track(platform).geometry.iloc[0]
+        np.testing.assert_allclose(_distances(platform, footprint), 2000, rtol=0.001)
+        # pixels of a camera looking out from 1.9 to 5.7 km, every 0.5 deg
+        camera = PointedInstrument(
+            cross_track_field_of_view=10,
+            along_track_field_of_view=10,
+            pitch_angle=80,
+            is_rectangular=True,
+            cross_track_pixels=20,
+            along_track_pixels=20,
+        )
+        unlimited = platform.model_copy(
+            update={"instruments": [camera], "max_range": None}
+        )
+        pixels = collect_footprints(unlimited, pixels=True)
+        limited = collect_footprints(
+            unlimited.model_copy(update={"max_range": 3000}), pixels=True
+        )
+        self.assertEqual(len(pixels), 400)
+        self.assertGreater(len(limited), 0)
+        self.assertLess(len(limited), len(pixels))
+        distances = GEOD.inv(
+            np.full(len(limited), platform.longitude),
+            np.full(len(limited), platform.latitude),
+            limited.geometry.x,
+            limited.geometry.y,
+        )[2]
+        self.assertTrue((distances <= 3000).all())
+        footprint = collect_surface_track(
+            unlimited.model_copy(update={"max_range": 3000})
+        ).geometry.iloc[0]
+        self.assertLessEqual(max(_distances(platform, footprint)), 3000 * 1.001)
+
+    def test_collect_surface_track_max_range_of_sky(self):
+        """
+        Test that views of a platform with a greatest range cover the ground
+        that they see within it: none of a view entirely of the sky, and the
+        part below the horizon of a view partly of the sky, compared with the
+        points of the disk in the field of view.
+        """
+        azimuths, distances = (
+            x.ravel()
+            for x in np.meshgrid(
+                np.arange(1, 360, 4), 500 * np.sqrt((np.arange(30) + 0.5) / 30)
+            )
+        )
+        start = np.ones(len(azimuths))
+        longitudes, latitudes, _ = GEOD.fwd(
+            self.platform.longitude * start,
+            self.platform.latitude * start,
+            azimuths,
+            distances,
+        )
+        points = wgs84.latlon(latitudes, longitudes, self.platform.elevation)
+        platform = self.platform.model_copy(update={"height": 10, "max_range": 500})
+        time = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        for (cross, along), rectangular, roll, pitch in [
+            # entirely of the sky, including about and near the zenith
+            ((49.4, 37.6), True, 0, 180),
+            ((49.4, 37.6), True, 0, 162),
+            ((49.4, 37.6), True, 0, 130),
+            ((49.4, 37.6), True, 180, 0),
+            # with an edge through the zenith
+            ((120, 60), True, 0, 150),
+            ((120, 60), False, 120, 0),
+            ((20, 150), True, 0, 105),
+            # partly of the sky
+            ((49.4, 37.6), True, 0, 78.45),
+            ((49.4, 37.6), True, 0, 90),
+            ((49.4, 37.6), False, 60, 90),
+            ((170, 170), True, 0, 135),
+            # entirely of the ground
+            ((170, 170), True, 0, 0),
+        ]:
+            instrument = PointedInstrument(
+                cross_track_field_of_view=cross,
+                along_track_field_of_view=along,
+                is_rectangular=rectangular,
+                roll_angle=roll,
+                pitch_angle=pitch,
+            )
+            platform = platform.model_copy(update={"instruments": [instrument]})
+            seen = instrument.is_in_field_of_view(
+                platform.get_track([time] * len(azimuths)), points
+            ).mean()
+            track = collect_surface_track(platform)
+            footprint = track.geometry.iloc[0]
+            area = abs(GEOD.geometry_area_perimeter(footprint)[0])
+            with self.subTest(
+                view=(cross, along), rectangular=rectangular, roll=roll, pitch=pitch
+            ):
+                self.assertAlmostEqual(area / (np.pi * 500**2), seen, delta=0.02)
+                self.assertEqual(track["valid_obs"].iloc[0], seen > 0)
+                self.assertEqual(footprint.is_empty, seen == 0)
+
+    def test_collect_footprints_max_range_of_pixels(self):
+        """
+        Test that the footprints of the pixels of a platform with a greatest
+        range lie within it and about the pixels, at every time.
+        """
+        camera = PointedInstrument(
+            cross_track_field_of_view=49.4,
+            along_track_field_of_view=37.6,
+            pitch_angle=78.45,
+            is_rectangular=True,
+            cross_track_pixels=6,
+            along_track_pixels=6,
+        )
+        platform = self.platform.model_copy(
+            update={"height": 10, "instruments": [camera], "max_range": 500}
+        )
+        times = [
+            datetime(2020, 1, 1, tzinfo=timezone.utc) + timedelta(hours=i)
+            for i in range(3)
+        ]
+        for shape in ("rectangular", "elliptical"):
+            static = collect_footprints(platform, pixels=True, pixel_footprints=shape)
+            self.assertTrue(static["footprint"].contains(static.geometry).all())
+            for footprint in static["footprint"]:
+                self.assertLessEqual(max(_distances(platform, footprint)), 500.01)
+            timed = collect_footprints(
+                platform, times, pixels=True, pixel_footprints=shape
+            )
+            self.assertEqual(len(timed), 3 * len(static))
+            for _, group in timed.groupby("time"):
+                self.assertTrue(
+                    shapely.equals_exact(
+                        group["footprint"].to_numpy(),
+                        static["footprint"].to_numpy(),
+                        tolerance=1e-9,
+                    ).all()
+                )
 
     def test_collect_surface_track_oblique_footprint(self):
         """

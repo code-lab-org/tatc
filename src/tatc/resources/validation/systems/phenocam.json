@@ -1,0 +1,38 @@
+{
+  "entry_id": "phenocam",
+  "configurations": {
+    "camera": {
+      "digest": "1484ed690d8a09e2c84bdb19594ac4ef99844548017e1b108420aa48a6652e1e",
+      "standard_version": 3,
+      "tatc_version": "3.11.0",
+      "source": "validation/catalog/validate_system_phenocam.py",
+      "reference": "the NEON towers of the catalog and AmeriFlux's sites (positions of cameras on towers), the USGS 3DEP 1/3 arc-second DEM (ground elevations), and the cameras PhenoCam lists with recent images",
+      "period": "2026-12-22",
+      "platforms": [
+        "phenocam"
+      ],
+      "metrics": [
+        {
+          "name": "horizontal_error_p95",
+          "value": 123.5575
+        },
+        {
+          "name": "ground_elevation_error_p95",
+          "value": 59.3526
+        },
+        {
+          "name": "membership_recall",
+          "value": 99.4253
+        },
+        {
+          "name": "membership_precision",
+          "value": 81.2207
+        },
+        {
+          "name": "reference_matched",
+          "value": 28.169
+        }
+      ]
+    }
+  }
+}

@@ -433,6 +433,38 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "neon_aquatic": (
+        "partial",
+        {
+            "sensors": (
+                "partial",
+                0,
+                [
+                    "ground_elevation_error_p95",
+                    "membership_precision",
+                    "horizontal_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
+    "neon_terrestrial": (
+        "partial",
+        {
+            "tower": (
+                "partial",
+                0,
+                [
+                    "ground_elevation_error_p95",
+                    "membership_precision",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
     "nexrad": (
         "validated",
         {
@@ -502,6 +534,23 @@ EXPECTED_SYSTEM_STATUS = {
                     "test_sets",
                     "test_span_days",
                     "no comparison with reference data",
+                ],
+            ),
+        },
+        [],
+    ),
+    "phenocam": (
+        "partial",
+        {
+            "camera": (
+                "partial",
+                0,
+                [
+                    "horizontal_error_p95",
+                    "ground_elevation_error_p95",
+                    "reference_matched",
+                    "membership_precision",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
                 ],
             ),
         },
@@ -1118,6 +1167,22 @@ class TestStrictFiles(unittest.TestCase):
         del self.data["configurations"]["plane"]["orbits"]["aqua"]["reference_time"]
         self._assert_invalid("reference_time")
 
+    def test_surface_heights(self):
+        """
+        Test that a surface configuration without a height needs a table that
+        gives each station's, and that a height given needs its provenance.
+        """
+        self.data = _system_data("uscrn")
+        configuration = self.data["configurations"]["stations"]
+        del configuration["height"]
+        # (the provenance of a height not given)
+        self._assert_invalid("provenance: \\['height'\\]")
+        del configuration["provenance"]
+        self._assert_invalid("needs a positive height")
+        self.data = _system_data("uscrn")
+        del self.data["configurations"]["stations"]["provenance"]
+        self._assert_invalid("provenance: \\['height'\\]")
+
     def test_networks_have_stations(self):
         """
         Test that a satellite system has no stations, and a network no
@@ -1637,10 +1702,13 @@ class TestBuild(unittest.TestCase):
     def test_surface_stations_are_distinct(self):
         """
         Test that no two stations of a surface network are at the same position,
-        as repeated records of a station are.
+        as repeated records of a station are, except in networks of cameras
+        (whose tables give headings), several of which may share a mount.
         """
         for system in list_systems(system_class="surface_network"):
             table = system.stations.load()
+            if "heading" in table.columns:
+                continue
             # about 100 m
             points = MultiPoint(table[["longitude", "latitude"]].to_numpy())
             with self.subTest(system=system.id):
@@ -1665,6 +1733,50 @@ class TestBuild(unittest.TestCase):
             get_system("nexrad").build(
                 radius=1000
             )  # pylint: disable=unexpected-keyword-arg
+
+    def test_surface_station_heights(self):
+        """
+        Test that the stations of a configuration without a height are built
+        at the heights of the table, above their ground.
+        """
+        network = get_system("neon_terrestrial")
+        self.assertIsNone(network.configurations["tower"].height)
+        table = network.stations.load().set_index("id")
+        stations = network.build(members=["HARV", "CPER"])
+        self.assertEqual(
+            [s.height for s in stations], list(table.loc[["HARV", "CPER"], "height"])
+        )
+        self.assertGreater(stations[0].height, stations[1].height)
+        self.assertAlmostEqual(
+            stations[0].get_altitude() - stations[0].elevation, stations[0].height
+        )
+
+    def test_surface_station_views(self):
+        """
+        Test that stations are built with the headings of the table and the
+        greatest range of the configuration, which is part of its content only
+        if given, and needs its provenance.
+        """
+        network = get_system("phenocam")
+        table = network.stations.load().set_index("id")
+        east = table.index[table.heading == 90][0]
+        (station,) = network.build(members=east)
+        self.assertEqual(station.heading, 90)
+        self.assertEqual(station.max_range, 500)
+        self.assertEqual(
+            network.configurations["camera"].get_content()["max_range"], 500
+        )
+        self.assertNotIn(
+            "max_range", get_system("uscrn").configurations["stations"].get_content()
+        )
+        (station,) = get_system("uscrn").build(
+            members=get_system("uscrn").get_members()[0]
+        )
+        self.assertEqual((station.heading, station.max_range), (0, None))
+        data = _system_data("phenocam")
+        del data["configurations"]["camera"]["provenance"]["max_range"]
+        with self.assertRaisesRegex(ValidationError, "max_range"):
+            parse_system(data)
 
     def test_ground_stations(self):
         """

@@ -300,6 +300,7 @@ class Instrument(BaseModel):
         number_points: int | None = None,
         elevation: float = 0,
         ground_elevation: float = 0,
+        max_range: float | None = None,
     ) -> list[Polygon | MultiPolygon]:
         """
         Compute the instanteous instrument footprint.
@@ -310,6 +311,9 @@ class Instrument(BaseModel):
             elevation (float): The elevation (meters) at which project the footprint.
             ground_elevation (float): The elevation (meters) of the ground,
                 which blocks rays toward an elevation above the instrument.
+            max_range (float | None): The greatest horizontal distance (meters)
+                of the footprint toward an elevation below the instrument (see
+                `tatc.utils.compute_footprint`), or `None` for no limit.
 
         Returns:
             list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]: The instrument footprint(s).
@@ -325,6 +329,7 @@ class Instrument(BaseModel):
             elevation=elevation,
             nadir_reference=self.nadir_reference,
             ground_elevation=ground_elevation,
+            max_range=max_range,
         )
 
     def compute_footprint_center(

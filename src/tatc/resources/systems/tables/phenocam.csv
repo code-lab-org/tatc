@@ -1,0 +1,640 @@
+id,name,latitude,longitude,ground,heading
+NEON.D01.BART.DP1.00033,"NEON Site - D01 (Northeast) Bartlett Experimental Forest, New Hampshire - top-of-tower camera",44.063869,-71.287375,285.0,0.0
+NEON.D01.BART.DP1.00042,"NEON Site - D01 (Northeast) Bartlett Experimental Forest, New Hampshire - mid-tower",44.063869,-71.287375,285.0,0.0
+NEON.D01.HARV.DP1.00033,"NEON Site - D01 (Northeast) Harvard Forest, Massachusetts - tower top",42.536911,-72.17265,359.0,0.0
+NEON.D01.HARV.DP1.00042,"NEON Site - D01 (Northeast) Harvard Forest, Massachusetts - mid-tower",42.536911,-72.17265,359.0,0.0
+NEON.D02.BLAN.DP1.00033,"NEON Site - D02 (Mid-Atlantic) Blandy Experimental Farm, Virginia - tower top",39.033698,-78.041788,162.0,0.0
+NEON.D02.BLAN.DP1.00042,"NEON Site - D02 (Mid-Atlantic) Blandy Experimental Farm, Virginia - mid-tower",39.033698,-78.041788,162.0,0.0
+NEON.D02.SCBI.DP1.00033,"NEON Site - D02 (Mid-Atlantic) Smithsonian Conservation Biology Institute, Virginia - tower top",38.892925,-78.139494,364.0,0.0
+NEON.D02.SCBI.DP1.00042,"NEON Site - D02 (Mid-Atlantic) Smithsonian Conservation Biology Institute, Virginia - mid-tower",38.892925,-78.139494,364.0,0.0
+NEON.D02.SERC.DP1.00033,"NEON Site - D02 (Mid-Atlantic) Smithsonian Environmental Research Center , top",38.89008,-76.56001,30.0,0.0
+NEON.D02.SERC.DP1.00042,"NEON Site - D02 (Mid-Atlantic) Smithsonian Environmental Research Center ,  mid",38.89008,-76.56001,30.0,0.0
+NEON.D03.DSNY.DP1.00033,"NEON Site - D03 (Southeast) Disney Wilderness Preserve, Florida - tower top",28.12505,-81.43619,22.0,22.5
+NEON.D03.DSNY.DP1.00042,"NEON Site - D03 (Southeast) Disney Wilderness Preserve, Florida - mid-tower",28.12505,-81.43619,22.0,22.5
+NEON.D03.JERC.DP1.00033,"NEON Site - D03 (Southeast) Jones Ecological Research Center, Georgia - tower top",31.194839,-84.468623,58.0,0.0
+NEON.D03.JERC.DP1.00042,"NEON Site - D03 (Southeast) Jones Ecological Research Center, Georgia - mid-tower",31.194839,-84.468623,58.0,0.0
+NEON.D03.OSBS.DP1.00033,"NEON Site - D03 (Southeast) Ordway-Swisher Biological Station, Florida - tower top",29.689282,-81.993431,56.0,0.0
+NEON.D03.OSBS.DP1.00042,"NEON Site - D03 (Southeast) Ordway-Swisher Biological Station, Florida - mid-tower",29.689282,-81.993431,56.0,0.0
+NEON.D04.GUAN.DP1.00033,"NEON Site - D04 (Atlantic Neotropical) Guanica Forest, Puerto Rico - tower top",17.96955,-66.8687,136.0,0.0
+NEON.D04.GUAN.DP1.00042,"NEON Site - D04 (Atlantic Neotropical) Guanica Forest, Puerto Rico - mid-tower",17.96955,-66.8687,136.0,0.0
+NEON.D04.LAJA.DP1.00033,"NEON Site - D04 (Atlantic Neotropical) Lajas Experimental Station, Puerto Rico - tower top",18.021261,-67.076889,22.0,0.0
+NEON.D04.LAJA.DP1.00042,"NEON Site - D04 (Atlantic Neotropical) Lajas Experimental Station, Puerto Rico - mid-tower",18.021261,-67.076889,22.0,0.0
+NEON.D05.STEI.DP1.00033,"NEON Site - D05 (Great Lakes) Steigerwaldt Land Services, Wisconsin - top-of-tower camera",45.50894,-89.58637,476.0,0.0
+NEON.D05.STEI.DP1.00042,"NEON Site - D05 (Great Lakes) Steigerwaldt Land Services, Wisconsin - mid-tower camera",45.50894,-89.58637,476.0,0.0
+NEON.D05.TREE.DP1.00033,"NEON Site - D05 (Great Lakes) Treehaven, Wisconsin - tower top",45.49373,-89.58572,474.0,0.0
+NEON.D05.TREE.DP1.00042,"NEON Site - D05 (Great Lakes) Treehaven, Wisconsin - mid-tower",45.49373,-89.58572,474.0,0.0
+NEON.D05.UNDE.DP1.00033,"NEON Site - D05 (Great Lakes) UNDERC, Michigan - tower top",46.23391,-89.537254,529.0,0.0
+NEON.D05.UNDE.DP1.00042,"NEON Site - D05 (Great Lakes) UNDERC, Michigan - mid-tower",46.23391,-89.537254,529.0,0.0
+NEON.D06.KONA.DP1.00033,NEON Site - D06 (Prairie Peninsula) Konza Prairie Biological Station - top,39.110446,-96.612935,443.0,0.0
+NEON.D06.KONA.DP1.00042,NEON Site - D06 (Prairie Peninsula) Konza Prairie Biological Station - mid,39.110446,-96.612935,443.0,0.0
+NEON.D06.KONZ.DP1.00033,"NEON Site - D06 (Prairie Peninsula) Konza Prairie Biological Station, Kansas - top-of-tower camera",39.10077,-96.56309,415.0,0.0
+NEON.D06.KONZ.DP1.00042,"NEON Site - D06 (Prairie Peninsula) Konza Prairie Biological Station, Kansas - mid-tower camera",39.10077,-96.56309,415.0,0.0
+NEON.D06.UKFS.DP1.00033,"NEON Site - D06 (Prairie Peninsula) The University of Kansas Field Station, Kansas - tower top",39.040431,-95.19215,330.0,0.0
+NEON.D06.UKFS.DP1.00042,"NEON Site - D06 (Prairie Peninsula) The University of Kansas Field Station, Kansas - mid-tower",39.040431,-95.19215,330.0,0.0
+NEON.D07.GRSM.DP1.00033,"NEON Site - D07 (Appalachians and Cumberland Plateau) Great Smoky Mountains National Park, Tennessee - tower top",35.68896,-83.50195,589.0,0.0
+NEON.D07.GRSM.DP1.00042,"NEON Site - D07 (Appalachians and Cumberland Plateau) Great Smoky Mountains National Park, Tennessee - mid-tower",35.68896,-83.50195,589.0,0.0
+NEON.D07.MLBS.DP1.00033,"NEON Site - D07 (Appalachians and Cumberland Plateau) Mountain Lake Biological Station, Virginia - tower top",37.378314,-80.524847,1177.0,0.0
+NEON.D07.MLBS.DP1.00042,"NEON Site - D07 (Appalachians and Cumberland Plateau) Mountain Lake Biological Station, Virginia - mid-tower",37.378314,-80.524847,1177.0,0.0
+NEON.D07.ORNL.DP1.00033,"NEON Site - D07 (Appalachians and Cumberland Plateau) Oak Ridge, Tennessee - tower top",35.964128,-84.282588,351.0,270.0
+NEON.D07.ORNL.DP1.00042,"NEON Site - D07 (Appalachians and Cumberland Plateau) Oak Ridge, Tennessee - mid-tower",35.964128,-84.282588,351.0,270.0
+NEON.D08.LENO.DP1.00033,"NEON Site - D08 (Ozarks Complex) Lenoir Landing, AL - top of tower",31.85388,-88.16122,10.0,0.0
+NEON.D08.LENO.DP1.00042,"NEON Site - D08 (Ozarks Complex) Lenoir Landing, AL - mid tower",31.85388,-88.16122,10.0,0.0
+NEON.D08.TALL.DP1.00033,"NEON Site - D08 (Ozarks Complex) Talladega National Forest, Alabama - tower top",32.95047,-87.393259,167.0,0.0
+NEON.D08.TALL.DP1.00042,"NEON Site - D08 (Ozarks Complex) Talladega National Forest, Alabama - mid-tower",32.95047,-87.393259,167.0,0.0
+NEON.D09.DCFS.DP1.00033,"NEON Site - D09 (Northern Plains) Dakota Coteau Field School, North Dakota - top-of-tower camera",47.161647,-99.106556,574.0,0.0
+NEON.D09.DCFS.DP1.00042,"NEON Site - D09 (Northern Plains) Dakota Coteau Field School, North Dakota - mid-tower camera",47.161647,-99.106556,574.0,0.0
+NEON.D09.NOGP.DP1.00033,"NEON Site - D09 (Northern Plains) Northern Great Plains Research Laboratory, North Dakota - top-of-tower camera",46.76972,-100.91535,589.0,0.0
+NEON.D09.NOGP.DP1.00042,"NEON Site - D09 (Northern Plains) Northern Great Plains Research Laboratory, North Dakota - mid-tower camera",46.76972,-100.91535,589.0,0.0
+NEON.D09.WOOD.DP1.00033,"NEON Site - D09 (Northern Plains) Woodworth, North Dakota - tower top",47.1282,-99.241334,585.0,0.0
+NEON.D09.WOOD.DP1.00042,"NEON Site - D09 (Northern Plains) Woodworth, North Dakota - mid-tower",47.1282,-99.241334,585.0,0.0
+NEON.D10.CPER.DP1.00033,"NEON Site - D10 (Central Plains) Central Plains Experimental Range, Nunn, CO top",40.81553,-104.7456,1600.0,0.0
+NEON.D10.CPER.DP1.00042,"NEON Site - D10 (Central Plains) Central Plains Experimental Range, Nunn, CO mid",40.81553,-104.7456,1600.0,0.0
+NEON.D10.RMNP.DP1.00033,"NEON Site - D10 (Central Plains) Rocky Mountain National Park CASTNET, Colorado - tower top",40.275903,-105.545955,2751.0,0.0
+NEON.D10.RMNP.DP1.00042,"NEON Site - D10 (Central Plains) Rocky Mountain National Park CASTNET, Colorado - mid-tower",40.275903,-105.545955,2751.0,0.0
+NEON.D10.STER.DP1.00033,"NEON Site - D10 (Central Plains) Sterling, Colorado - tower top",40.461894,-103.02929,1366.0,0.0
+NEON.D10.STER.DP1.00042,"NEON Site - D10 (Central Plains) Sterling, Colorado - mid-tower",40.461894,-103.02929,1366.0,0.0
+NEON.D11.CLBJ.DP1.00033,"NEON Site - D11 (Southern Plains) LBJ National Grassland, Texas - tower top",33.40123,-97.57,279.0,0.0
+NEON.D11.CLBJ.DP1.00042,"NEON Site - D11 (Southern Plains) LBJ National Grassland, Texas - mid-tower",33.40123,-97.57,279.0,0.0
+NEON.D11.OAES.DP1.00033,"NEON Site - D11 (Southern Plains) Klemme Range Research Station, Oklahoma - top-of-tower camera",35.41059,-99.05879,520.0,0.0
+NEON.D11.OAES.DP1.00042,"NEON Site - D11 (Southern Plains) Klemme Range Research Station, Oklahoma - mid-tower camera",35.41059,-99.05879,520.0,0.0
+NEON.D13.MOAB.DP1.00033,"NEON Site - D13 (Southern Rockies and Colorado Plateau) Moab, Utah - top-of-tower camera",38.24833,-109.38827,1803.0,0.0
+NEON.D13.MOAB.DP1.00042,"NEON Site - D13 (Southern Rockies and Colorado Plateau) Moab, Utah - mid-tower camera",38.24833,-109.38827,1803.0,0.0
+NEON.D13.NIWO.DP1.00033,"NEON Site - D13 (Southern Rockies and Colorado Plateau) Niwot Ridge Mountain Research Station, Colorado - tower top",40.05425,-105.58237,3493.0,0.0
+NEON.D13.NIWO.DP1.00042,"NEON Site - D13 (Southern Rockies and Colorado Plateau) Niwot Ridge Mountain Research Station, Colorado - mid-tower",40.05425,-105.58237,3493.0,0.0
+NEON.D14.JORN.DP1.00033,"NEON Site - D14 (Desert Southwest) Jornada LTER, New Mexico - top-of-tower camera",32.59068,-106.84254,1321.0,0.0
+NEON.D14.JORN.DP1.00042,"NEON Site - D14 (Desert Southwest) Jornada LTER, New Mexico - mid-tower camera",32.59068,-106.84254,1321.0,0.0
+NEON.D14.SRER.DP1.00033,"NEON Site - D14 (Desert Southwest) Santa Rita Experimental Range, Arizona - tower top",31.91068,-110.83549,999.0,0.0
+NEON.D14.SRER.DP1.00042,"NEON Site - D14 (Desert Southwest) Santa Rita Experimental Range, Arizona - mid-tower",31.91068,-110.83549,999.0,0.0
+NEON.D15.ONAQ.DP1.00033,"NEON Site - D15 (Great Basin) Onaqui, Utah - top-of-tower camera",40.177599,-112.452452,1655.0,22.5
+NEON.D15.ONAQ.DP1.00042,"NEON Site - D15 (Great Basin) Onaqui, Utah - mid-tower camera",40.177599,-112.452452,1655.0,22.5
+NEON.D16.ABBY.DP1.00033,"NEON Site - D16 (Pacific Northwest) Abby Road, Washington - tower top",45.76243,-122.33033,390.0,0.0
+NEON.D16.ABBY.DP1.00042,"NEON Site - D16 (Pacific Northwest) Abby Road, Washington - mid-tower",45.76243,-122.33033,390.0,0.0
+NEON.D16.WREF.DP1.00033,"NEON Site - D16 (Pacific Northwest) Wind River Experimental Forest, Washington - top-of-tower camera",45.82049,-121.95191,368.0,0.0
+NEON.D16.WREF.DP1.00042,"NEON Site - D16 (Pacific Northwest) Wind River Experimental Forest, Washington - mid-tower camera",45.82049,-121.95191,368.0,0.0
+NEON.D17.SOAP.DP1.00033,"NEON Site - D17 (Pacific Southwest) Soaproot Saddle, California - top-of-tower camera",37.03337,-119.26219,1210.0,0.0
+NEON.D17.SOAP.DP1.00042,"NEON Site - D17 (Pacific Southwest) Soaproot Saddle, California - mid-tower camera",37.03337,-119.26219,1210.0,0.0
+NEON.D18.BARR.DP1.00033,"NEON Site - D18 (Tundra) Barrow Environmental Observatory, Alaska - tower top",71.28241,-156.61936,7.0,0.0
+NEON.D18.BARR.DP1.00042,"NEON Site - D18 (Tundra) Barrow Environmental Observatory, Alaska - mid-tower",71.28241,-156.61936,7.0,0.0
+NEON.D18.TOOL.DP1.00033,"NEON Site - D18 (Tundra) Toolik, Alaska - tower top",68.66109,-149.37047,827.0,0.0
+NEON.D18.TOOL.DP1.00042,"NEON Site - D18 (Tundra) Toolik, Alaska - mid-tower",68.66109,-149.37047,827.0,0.0
+NEON.D19.BONA.DP1.00033,"NEON Site - D19 (Taiga) Caribou Creek - Poker Flats Watershed, Alaska - top-of-tower camera",65.15401,-147.50258,233.0,0.0
+NEON.D19.BONA.DP1.00042,"NEON Site - D19 (Taiga) Caribou Creek - Poker Flats Watershed, Alaska - mid-tower camera",65.15401,-147.50258,233.0,0.0
+NEON.D19.DEJU.DP1.00033,"NEON Site - D19 (Taiga) Delta Junction, Alaska - tower top",63.88112,-145.75136,504.0,0.0
+NEON.D19.DEJU.DP1.00042,"NEON Site - D19 (Taiga) Delta Junction, Alaska - mid-tower",63.88112,-145.75136,504.0,0.0
+NEON.D19.HEAL.DP1.00033,NEON Site - D19 (Taiga) Healy - top of tower,63.87569,-149.21334,409.0,0.0
+NEON.D19.HEAL.DP1.00042,NEON Site - D19 (Taiga) Healy - mid-tower,63.87569,-149.21334,409.0,0.0
+aafcottawacfiaf14e,AAFC Site - Ottawa (On) - CFIA - Field F14 - East Flux Tower,45.2921,-75.7664,90.0,45.0
+aafcottawacfiaf14n,AAFC Site - Ottawa (On) - CFIA - Field F14 - North Section,45.2929,-75.767,90.0,337.5
+aafcottawacfiaf14w,AAFC Site - Ottawa (On) - CFIA - Field F14 - West Flux Tower,45.2921,-75.7664,90.0,292.5
+aguamarga,"Grassland, Balsa Blanca, Almería, Spain",36.94,-2.0332,200.0,0.0
+alercecosteroforest,Alerce Costero National Park Forest,-40.1726,-73.4439,840.0,180.0
+alfacada,"Alfacada Marsh, Ebro Delta, Spain",40.6823,0.8379,5.0,180.0
+almondifapa,Almond orchard in Cordoba (Spain),37.8545,-4.8064,106.0,0.0
+amoladeras7,"Arid Mediterranean Tall Shublands, Almería, Spain",36.8159,-2.2787,10.0,0.0
+amoladeras9,"Arid Mediterranean Tall Shrubland, Almería, Spain",36.8208,-2.2681,15.0,0.0
+amtsvenn,"EC tower, Amtsvenn peatland, Northrhein-Westphalia, Germany",52.176,6.955,44.0,22.5
+anisclo,"Río Bellos, Ermita de San Urbez (PNOMP) Spain",42.55940876,0.050894316,952.0,45.0
+apvcontrol,"Agrophotovoltaik (APV) field of IBG-2 in Morschenich-Alt, Forschungszentrum Juelich",50.8632,6.5311,169.0,270.0
+apvexperiment,"Agri-Photovoltaik Field of IBG-2 near Morschenich-Alt, Forschungszentrum Juelich",50.8634,6.5309,169.0,270.0
+arbutuslakeinlet,"Arbutus Lake Inlet Tower, Huntington Wildlife Forest, Newcomb, New York",43.99336,-74.24527,527.0,337.5
+archboldbahia,"Archbold Biological Station, Florida, USA",27.1656,-81.216112,8.0,0.0
+archboldimprovednorth,"Improved North (Pasture C), Bahiagrass dominant, Archbold, Buck Island Ranch, Lake Placid, Florida",27.188,-81.2,9.0,0.0
+arkansascornsoy,"Arkansas County, corn/soy rotation",34.416,-91.6723,61.0,0.0
+arkansaswhitaker,"Tower over rice field, near McGehee, AR",33.6216,-91.4306,41.0,180.0
+arscolesnorth,"Coles farm, north field, near Williams Iowa",42.4884,-93.5225,356.0,337.5
+arscolessouth,"Coles farm, south field, near Williams Iowa",42.4816,-93.5235,352.0,337.5
+arsgacp3,"Southeast Watershed Research Laboratory RG52 Tifton, GA",31.7563,-83.7516,139.0,22.5
+arsgacp4,"Southeast Watershed Research Laboratory EC2 Tifton, Georgia - row crops",31.7093,-83.7287,127.0,180.0
+arsgreatbasinltar098,"ARS, Great Basin LTAR, ARTRW8 community, Reynolds Creek, Idaho",43.1675,-116.7132,1426.0,0.0
+arsgreatbasinltar117,"ARS, Great Basin LTAR, ARAR8 community, Reynolds Creek, Idaho",43.1432,-116.7357,1625.0,0.0
+arsgreatbasinltar177,"ARS, Great Basin LTAR, ARTRV/SYORU community, Reynolds Creek, Idaho",43.0645,-116.7484,2114.0,0.0
+arsltarmdcr,"corn production - irrigated, private farm, Caroline Co., Maryland",39.0587,-75.8513,17.0,0.0
+arsltarmdcrnatw,"Natural Wetland, Caroline County, Maryland",39.0575,-75.7531,16.0,0.0
+arsltarmdcrprcw,"Prior Converted Wetland, corn/soybean rotation, Caroline County, Maryland",39.0667,-75.7609,17.0,0.0
+arsltarmdcrresw,"Restored Wetland, Caroline County, Maryland",39.0549,-75.7532,16.0,0.0
+arsltarucbec1,"West Tower Cooperative Farm, Central, PA",40.7537,-78.0057,400.0,270.0
+arsltarucbec2,"East Tower LTAR Farm Central, PA",40.7558,-77.9999,396.0,0.0
+arsmnswanlake1,"Swan Lake Research Farm, Minnesota",45.684508,-95.799703,370.0,337.5
+arsmorris1,ARS Morris. Minnesota LTAR South Tower - ARSMorrisFYN1,45.6167,-96.1269,341.0,0.0
+arsmorris2,ARS Morris. Minnesota LTAR North Tower - ARSMorrisFYN2,45.627,-96.127,338.0,0.0
+arsmorris3,"Upper Mississippi River Basin (UMRB_Morris), LTAR site arsMorris3, Morris, Minnesota",45.6091,-96.1265,342.0,0.0
+arsoljubljana,"ARSO vrt, Ljubljana, Slovenija",46.0656,14.5125,300.0,270.0
+arsope3ltar,"corn production, economic & environmental research, USDA, Beltsville, Maryland",39.0309,-76.8442,41.0,0.0
+arvam4,"M4/M13 Field, corn-soy, Arva, Humphrey, AR",34.4159,-91.6733,61.0,0.0
+asa2,"SITES Asa Research Station, Lammhult, Sweden",57.164458,14.782468,180.0,315.0
+ashburnham,"Ashburnham State Forest / Overlook Middle School, Ashburnham, Massachusetts",42.6029,-71.926,292.0,0.0
+asuhighlands,"Appalachian State University, Boone, NC",36.2076,-81.7032,1016.0,22.5
+baconcorn,"Corn field on Bacon Island, CA",37.9965,-121.5384,-7.0,315.0
+barrocolorado,"Smithsonian Tropical Research Institute, Barro Colorado Island, Panama",9.1582,-79.8475,150.0,0.0
+barrocolorado4,"Smithsonian Tropical Research Institute - Ava Tower (45 m high), Barro Colorado Island, Panama",9.1565,-79.8482,164.0,292.5
+baselklingelbergstrasse,The Basel Klingelbergstrasse urban site operated by the Atmopsheric Sciences research group at the Department of Environmental Science of the University of Basel with deciduous trees in the FOW that are partially managed,47.5617,7.5805,300.0,90.0
+basellangeerlen,The Basel Lange Erlen rural site operated by the Atmopsheric Sciences research group at the Department of Environmental Science of the University of Basel with managed perennial grassland and maybe deciduous forest in the FOW,47.5923,7.6492,277.0,45.0
+bbc1,"Hardwood Walk-up Tower, Harvard Forest, Petersham, Massachusetts",42.53508,-72.174359,362.0,45.0
+bbc7,"Bartlett Experimental Forest, Bartlett, New Hampshire",44.0646,-71.2881,289.0,0.0
+benamahomagrazalemafir,"Spanish fir (pinsapo) forest in Foyaga Pass, Sierra del Hinojal, Benamahoma-Grazalema, Sierra de Grazalema Natural Park, Andalusia (Spain)",36.7797,-5.4393,1138.0,0.0
+bezamahafaly,"Beza Mahafaly Special Reserve, Madagascar",-23.6558,44.6289,165.0,247.5
+biebrzakpt,Biebrza National Park Wetlands,53.5919,22.8923,109.0,0.0
+bigtraillake,"Flux raft, Big Trail Lake, Fairbanks, AK",64.9194,-147.822,190.0,22.5
+bitterbrush001,"Parcel 1 East at Midpoint (Shrub-Steppe - Post Wildfire ca. 2014), Methow, Washington",48.154,-119.9456,667.0,270.0
+blackrockforest,"Fire Tower, Black Rock Forest, New York",41.3974,-74.0239,427.0,45.0
+blackrockforestcenter,"Science Center, Black Rock Forest, Cornwall, New York",41.4139,-74.0118,290.0,202.5
+blueoakheadquarters,"Residence Meadow, Blue Oak Ranch Reserve, Santa Clara County, CA",37.3827,-121.7393,572.0,0.0
+blumberg,"Randowbruch rewetted peatland flux tower, Brandenburg, NE Germany",53.1975,14.1182,5.0,315.0
+bnzblackspruce,"Bonanza Creek LTER, APEX site, Black spruce flux tower",64.6963,-148.3235,102.0,0.0
+bnzoldbog,"Old thermokarst bog near APEX study, Bonanza Cr LTER, Fairbanks AK",64.6936,-148.33,100.0,0.0
+bnzrichfen,"Bonanza Cr LTER, APEX alpha, rich fen flux tower",64.70134,-148.31195,97.0,45.0
+bnzthermokarstbog,"Bonanza Creek, Thermokarst Bog, BNZ LTER, Alaska",64.6955,-148.3208,104.0,0.0
+boglakepeatland,Marcell Experimental Forest Bog Lake Peatland,47.5051,-93.4893,416.0,90.0
+borgocioffinorth,"Borgo Cioffi cropland, Battipaglia, Italy",40.5237,14.9574,10.0,0.0
+borgocioffisouth,"Borgo Cioffi cropland, Battipaglia, Italy",40.5237,14.9574,10.0,225.0
+bostoncommon,"Boston Common, Boston, Massachusetts",42.355912,-71.064145,10.0,315.0
+bostonu,"Boston University, Charles River Esplanade, Boston, Massachusetts",42.35041,-71.10438,10.0,0.0
+bouldinalfalfa,Alfalfa on peat soils in the SSJ river delta CA,38.0985,-121.4993,-5.0,315.0
+bouldincorn,Corn on peat SSJ River Delta Bouldin Island CA,38.109,-121.535,-5.0,292.5
+brackishimpoundment,Managed brackish waterfowl impoundment,33.2015,-79.2973,1.0,45.0
+bradleymeadow,"East River Watershed (mountain meadow) Gothic, CO",38.9882,-107.0049,2975.0,45.0
+brazosfarmwest,TAMU Brazos Cotton Farm,30.5309,-96.4311,64.0,180.0
+bristoluni,University of Bristol Engineering Building,51.4566,-2.6023,66.0,0.0
+bullshoals,"Bull Shoals Field Station, Missouri State University, Drury-Mincy Conservation Area, Missouri",36.562833,-93.06663,260.0,0.0
+butte,"Continental Divide, Butte, Montana",45.95304,-112.47964,1682.0,90.0
+caes,LTER Litchi Orchard,23.4848,120.4738,74.0,135.0
+cafcookeastltar01,"CAF-LTAR, Aspirational, Cook East; LTAR tower at Cook East, R. J. Cook Agronomy Farm, Pullman, Washington, USA",46.78152,-117.0821,794.0,202.5
+cafcookwestltar01,"CAF-LTAR Business as usual site, Cook West; LTAR tower at Cook West, R. J. Cook Agronomy Farm, Pullman, Washington, USA",46.784037,-117.09083,807.0,135.0
+canadaOBS,"BERMS Southern Old Black Spruce Site, Prince Albert National Park, Saskatchewan, Canada",53.98717,-105.11779,628.0,0.0
+caryinstitute2,"Cary Institute of Ecosystem Studies, Likens Lab Building Roof. Forest mixed oak and maple",41.7839,-73.7341,127.0,0.0
+cedarmesa,"Cedar Mesa Ameriflux site, Bears Ears National Monument, Utah",37.5241,-109.7471,1860.0,270.0
+chimba,"“Cruz de Chimba” tower, Monte La Sierra, Jaén, Spain. Pinus halepensis reforestation stand.",37.6504,-3.7245,1115.0,0.0
+clareviewconvpasture,Clareview ConvPasture SE,-43.7864,171.5953,200.0,135.0
+clareviewregenpasture,Clareview Regen Pasture NW,-43.7864,171.5953,200.0,315.0
+cmarshhighsaltmarsh,"High salt marsh, PIE-LTER, Rowley, MA",42.7423,-70.8301,2.0,337.5
+cmarshlowsaltmarsh,"Low salt marsh, PIE-LTER, Rowley, MA",42.7345,-70.8382,1.0,337.5
+cmarshtypha,"Typha angustifolia marsh, PIE-LTER, Newbury, MA",42.7496,-70.9157,2.0,337.5
+colchester1apn,"Acadian Phenocam Network Site COL1, Economy, Nova Scotia",45.5061,-63.9062,270.0,0.0
+columbusoholentangywetlandseast,The Wilma H. Schiermeier Olentangy River Wetland Research Park East Pond,40.021,-83.017,217.0,22.5
+columbusoholentangywetlandswest,The Wilma H. Schiermeier Olentangy River Wetland Research Park West Pond,40.021,-83.017,217.0,202.5
+congoflux,"Tower, Tropical Forest, DR Congo",0.8144,24.5024,357.0,180.0
+corona1,Mixed Shrub Grass,34.278,-105.2729,1800.0,225.0
+coweeta,"Coweeta Hydrologic Laboratory, USDA Forest Service, Southern Research Station, Otto, North Carolina",35.0592,-83.4275,680.0,45.0
+cperuvb,"Central Plains Experimental Range, Nunn, Colorado",40.8055764,-104.7558542,1641.0,0.0
+cropdiverifapa02,"Trial monitoring, Lower Guadalquivir, Andalusia, Spain",36.9494,-6.0932,4.0,22.5
+cs1afforestation,"Cotton Field to Loblolly Pine Stand, Lane, SC",33.5,-79.9454,18.0,0.0
+cs2afforestation,"Climate Smart 2: Ag to Afforestation Study (Sumter, SC)",34.0367,-80.5528,50.0,0.0
+cs4extendedrotation,"Loblolly Pine Mature Stand, Andrews, SC",33.4175,-79.7257,46.0,0.0
+cs5extendedrotation,"Loblolly Pine Mature Stand, Andrews, SC",33.4224,-79.7211,47.0,0.0
+cuny,"CUNY Advanced Science Research Center, New York City, New York",40.8162,-73.9507,42.0,22.5
+czdrylandkim,"Dryland critical zone, agricultural eddy covariance tower, south farm, Northwest Irrigation and Soils Research Laboratory, Kimberly, Idaho",42.5165,-114.3718,1220.0,337.5
+czdrylandpecan,"Commercially managed pecan orchard (5R Enterprise), eddy covariance tower, Tornillo, TX.",31.4123,-106.0787,1092.0,337.5
+czdryredlake,Jornada Experimental Range Red Lake Playa eddy covariance tower (Dryland Critical Zone),32.7122,-106.8303,1311.0,337.5
+dameswalde,"Möllmer Seewiesen rewetted fen flux tower, Brandenburg, Germany",52.8136,13.2728,5.0,315.0
+dangermondbunkerhill,"Bunker Hill, Dangermond Preserve, Lompoc California",34.4909,-120.4635,5.0,0.0
+dangermondjalama,"Jalama Headquarters, Dangermond Preserve, Lompoc, California",34.5163,-120.458,142.0,45.0
+derur,"DE-RuR, Rollesbroich, grasslands, north rhine westphalia, germany",50.6219,6.3041,514.0,0.0
+deruw,"DE-RuW, Wustebach, evergreen needleleaf forests, north rhine westphalia, germany",50.5049,6.3309,610.0,0.0
+distilleryfields,"Distillery Fields, University College Cork, Ireland",51.8996,-8.4881,12.0,337.5
+donanafuenteduque,"Doñana marshes from the Fuente Duque Eddy Tower installation, Doñana National Park, Spain",36.998553,-6.434595,1.0,0.0
+donanapajarera,"Cork oak old tree and poplars together with brackens and grasslands, Donana National Park, Spain",36.9962,-6.4432,2.0,0.0
+donanaresoliman,"Doñana marshes from resoliman installation, Spain",37.0733,-6.4334,1.0,0.0
+doverdesaltmarsh,"DNERR St. Jones Boardwalk, Salt Marsh, Dover, Delaware, Elevation TBD later",39.0888,-75.4368,0.0,90.0
+downerwoods,"UW-Milwaukee Field Station, Downer Woods Natural Area, Milwaukee, Wisconsin",43.07938,-87.88076,213.0,0.0
+dukehw,"Hardwood Stand, Duke Forest, North Carolina",35.973583,-79.100371,400.0,0.0
+eastend,"Twitchell Island, Antioch, California",38.10273,-121.641318,-5.0,270.0
+eastpond,"Twitchell Island, Antioch, California",38.1071,-121.6425,-3.0,247.5
+ecb1,"LTAR Eastern Corn Belt, Tower 1, Hamilton, IN",41.5348,-84.8068,275.0,45.0
+ecb2,"LTAR Eastern Corn Belt, Tower 2, Hamilton, IN",41.5321,-84.808,275.0,45.0
+ecb4,"Lowell, Ohio",41.1796,-83.0604,240.0,45.0
+egypt15n,"Main Tower at 15N (North sector, rice), Egypt, AR",35.9367,-90.9136,78.0,180.0
+egypt17n,"Site 17 N (North sector, rice) at Egypt, AR",35.9328,-90.9049,77.0,180.0
+elora1,"Plot 3, field crops, Elora Research Station, Ontario, Canada",43.6408,-80.4141,5.0,0.0
+elora3,"Plot 3, Elora Research Station, Elora, Ontario, Canada",43.6405,-80.4123,376.0,0.0
+elverde,"El Verde Field Station, El Yunque National Forest, North Eastern Puerto Rico",18.320654,-65.8199,312.0,22.5
+ericamera,"willows, river Lee, ERI, UCC",51.8951,-8.516,18.0,180.0
+esalb,"Albuera Dehesa, Spain",38.701839,-6.785881,279.0,0.0
+eshester,"Disturbed Wetland Setting in Elkhorn Slough Reserve, Moss Landing, California.",36.8098,-121.7523,4.0,270.0
+eslm2,"Majadas del Tietar (South), Spain",39.934592,-5.775881,269.0,22.5
+eslma,"Las Majadas del Tietar , Spain",39.9403,-5.7746,265.0,22.5
+esnorth,Elkhorn Slough North Marsh,36.8355,-121.7329,0.0,315.0
+esporter,"Undisturbed Wetland in Elkhorn Slough Reserve, Moss Landing, California",36.8558,-121.7487,4.0,270.0
+ettenheim1,"Eddy Covariance Tower (above Canopy), Ettenheim Forest, Ettenheim, Baden-Württemberg, Germany",48.2685,7.8782,482.0,180.0
+ettenheim2,"Eddy Covariance Tower (below Canopy), Ettenheim Forest, Ettenheim, Baden-Württemberg, Germany",48.2685,7.8782,482.0,135.0
+eucflux,"Eucalyptus plantation, Sao Paulo state, Brazil",-22.967875,-48.728009,750.0,225.0
+fairchild,"Fairchild Stand 25, I.D. Fairchild State Forest, Texas",31.7703,-95.3701,403.0,45.0
+fairmiemingaut1,"Main Tower, Pine Forest, FAIR site, Mieming, Austria",47.3165,10.9701,959.0,0.0
+fairmiemingaut2,"Understory, Pine Forest, FAIR site, Mieming, Austria",47.3166,10.9703,960.0,135.0
+flagstaffchimneysprings,"Thinned ponderosa pine forest near Flagstaff, AZ",35.257296,-111.678542,2250.0,0.0
+flanders,"Flanders moss, national nature reserve, large intact raised bog",56.1677,-4.193,20.0,247.5
+forthgr,FORTH Heraklion Greece,35.3045,25.0743,68.0,0.0
+fortvalleycontrol,"Fort Valley Experimetal Forest, G.A. Pearson Natural Area, Control plots, Flagstaff, Arizona",35.2698,-111.7436,2245.0,0.0
+fortvalleyfullrestoration,"Fort Valley Experimental Forest, G.A. Pearson Natural Area, Full restoration (thinned and burned) plots, Flagstaff, Arizona",35.2682,-111.7446,2245.0,0.0
+frchem,Freiburg Urban,48.0011,7.8486,324.0,315.0
+fsbcamera,"Native Trees, FSB, UCC",51.8928,-8.4954,10.0,180.0
+furmanpheno,"Paladin Stadium (roof access), Furman University, Greenville, South Carolina",34.9198,-82.4379,351.0,45.0
+gcejuncus,"GCE-LTER  Juncus (Juncus roemerianus/Spartina alterniflora marsh transition zone), Sapelo Island, Georgia",31.3868,-81.275,4.0,45.0
+gcesapelo,"Georgia Coastal Ecosystems LTER, Sapelo Island, Georgia",31.4440444,-81.283528,0.0,0.0
+gilberttract,"Dutch Slough restored tidal marsh, Oakley, California",38.0015,-121.6691,6.0,270.0
+gollwitz1,"Havel lowland drained fen flux tower, Brandenburg, Germany",52.415,12.684,40.0,315.0
+gollwitz2,"Havel lowland wet fen flux tower, Brandenburg, Germany",52.3975,12.658,40.0,315.0
+goodnow,"Goodnow Mountain Fire Tower, Huntington Wildlife Forest, Newcomb, New York",43.96018,-74.20994,820.0,337.5
+goodwater,"Goodwater Creek Experimental Watershed (LTAR-CMRB), Missouri",39.22848,-92.11936,264.0,22.5
+goodwaterbau,"Goodwater Creek Experimental Watershed BAU (LTAR-CMRB), Missouri",39.23115,-92.15216,274.0,45.0
+grandballon,mountain grassland,47.8986,7.1013,1336.0,45.0
+grca1pj,Grand Canyon NP Pinyon-Juniper South Rim,36.0241,-112.2211,1978.0,0.0
+greatsaltlake,"Great Salt Lake Phragmites, Farmington Bay, Utah",41.0604,-112.1013,1283.0,270.0
+greenfield11,Greenfield 11 Zero Grade,35.6529,-90.7218,74.0,180.0
+greenfield13,Greenfield 13 Zero Grade,35.6557,-90.7217,74.0,180.0
+gscheidegg,"tree line, forest line, alpine pasture",47.5144,14.6745,1690.0,22.5
+gumpenstein,"ClimGrass Project, Raumberg-Gumpenstein, Styria, Austria",47.4939,14.1008,710.0,225.0
+gumpenstein2,"ClimGrass Project, Raumberg-Gumpenstein, Styria, Austria",47.4938,14.1009,710.0,225.0
+hakenberg,"Rhinluch Fen Flux Tower, Brandenburg, Germany",52.8067,12.8404,40.0,315.0
+hanfordhn1,The site is an upland sagebrush-steppe ecosystem within the Hanford 300 Area.,46.4089,-119.275,119.0,22.5
+hartheim1,"Main Tower, DE-Har, Germany (Tower Top)",47.9338,7.5981,201.0,0.0
+hartheim2,"Main Tower, DE-Har, Germany (below canopy)",47.9338,7.5981,201.0,0.0
+hartheim3,"Secondary Tower (Clearcut 2018), Germany",47.9367,7.6006,201.0,0.0
+harvard,"EMS Tower, Harvard Forest, Petersham, Massachusetts",42.5378,-72.1715,340.0,0.0
+harvardbarn,"Barn Tower, Camera 1, Harvard Forest, Petersham, Massachusetts",42.53532,-72.1899,350.0,0.0
+harvardbarn2,"Barn Tower, Camera 2, Harvard Forest, Petersham, Massachusetts",42.53532,-72.1899,350.0,0.0
+harvardblo,"Below-canopy camera, EMS Tower, Harvard Forest, Petersham, Massachusetts",42.5378,-72.1715,340.0,315.0
+harvardems2,"EMS Tower, Harvard Forest, Petersham, Massachusetts - new camera",42.5378,-72.1715,340.0,0.0
+harvardfarmnorth,"Harvard Farm, Petersham, Massachusetts",42.520465,-72.182242,355.0,45.0
+harvardfarmnorth2,"Harvard Farm, Petersham, Massachusetts",42.520465,-72.182242,355.0,90.0
+harvardhemlock2,"Hemlock Tower, Harvard Forest, Petersham, MA, USA",42.539407,-72.177976,355.0,225.0
+hengchun,"taiwan, hengchun, litchi, phenological period",22.010861,120.725389,58.0,45.0
+heydenhof,"Agricultural site near Heydenhof, NE Germany",53.8682,13.2686,22.0,337.5
+hillslough,Hill Slough restored tidal marsh,38.2368,-122.0209,2.0,225.0
+hobcawclearcutlongleaf,Hobcaw Longleaf Pine Clearcut,33.3486,-79.232,4.0,0.0
+hobcawghostforest,Ghost Forest Near Salt Marsh Tidal Wetlands,33.3473,-79.1985,5.0,0.0
+hobcawlongleafunderstory,"Hobcaw Barony, HB2, Understory, Georgetown, South Carolina",33.3242,-79.244,5.0,0.0
+hobcawmaturelongleaf,Hobcaw Mature Longleaf Pine,33.3242,-79.2439,8.0,22.5
+hohneck1,mountain grassland,48.038,7.01191,1349.0,90.0
+hollandrice,TNC Rice 1 (Holland Tract),37.9832,-121.5838,-4.0,292.5
+howland1,"Main Tower (Mature stand), Howland Forest, Howland, Maine",45.2041,-68.7403,80.0,0.0
+hubbardbrook,"Hubbard Brook Experimental Forest, USDA Forest Service Headquarters, North Woodstock, New Hampshire",43.9438,-71.701,253.0,0.0
+humnokericea,"Alternate Wet/Dry Rice Field, Humnoke Farm, Arkansas",34.585192,-91.751684,61.0,180.0
+humnokericec,"Conventional Rice Field, Humnoke Farm, Arkansas",34.588853,-91.7516729,70.0,180.0
+hwmo1,"Kanehoa, South Kohala, Hawai‘i",20.0212,-155.7331,585.0,112.5
+hwmo5,"Kohala Ranch Firewise Community, North Kohala, Hawai‘i",20.1117,-155.8151,635.0,45.0
+ibp,"Jornada Experimental Range, New Mexico",32.589,-106.847,1325.0,0.0
+ileret,Turkana Basin Institute (Ileret),4.2888,36.2611,437.0,315.0
+imcrkfen,"Imnavait Creek Fen, AON IC_1523, Alaska",68.60583,-149.31101,900.0,0.0
+imcrkridge1,"Imnavait Creek Ridge, camera-1,  AON IC_1991, Alaska",68.60681,-149.2958,951.0,0.0
+imcrktussock,"Imnavait Creek Tussock,  AON IC_1993, Alaska",68.60633,-149.30408,918.0,0.0
+innsbruck,"Neustift Field Site, Stubai Valley, Tyrol, Austria",47.116171,11.320308,972.0,90.0
+institutekarnobat,Institute of Agriculture in Karnobat (selection fields),42.6558,26.9837,262.0,0.0
+it25matschb1p,LTSER IT25 - Matsch/Mazia - Pasture station B1p,46.6767,10.5773,1106.0,0.0
+it25matschb2,LTSER IT25 - Matsch/Mazia - Meadow station B2,46.6863,10.5798,1490.0,0.0
+it25matschb3,LTSER IT25 - Matsch/Mazia - Meadow station B3,46.6917,10.5919,1930.0,67.5
+it25matschp2,LTSER IT25 - Matsch/Mazia - Pasture station P2,46.6842,10.5851,1550.0,0.0
+it25matschs3,LTSER IT25 - Matsch/Mazia - Proglacial station S3,46.7667,10.7108,2680.0,45.0
+it25matschs4,LTSER IT25 - Matsch/Mazia - River catchment station S4,46.707,10.6023,2400.0,45.0
+jadraas,"Jädraås Experimental Forest, Sweden",60.8148,16.5063,173.0,45.0
+jasperridge,"Jasper Ridge Biological Preserve, Woodside, California",37.402028,-122.22104,197.0,0.0
+jerbajada,"Jornada Experimental Range, New Mexico",32.57992,-106.633793,1402.0,0.0
+jergrassland,Black grama grassland at Jornada Experimental Range,32.5833,-106.8333,1331.0,0.0
+jergrassland2,Black grama grassland at Jornada Experimental Range,32.5849,-106.8261,1328.0,0.0
+jeribp2,IBP grassland2 Jornada Experimental Range,32.589,-106.847,1325.0,0.0
+jernort,"Jornada Experimental Range, New Mexico",32.619,-106.788,1328.0,0.0
+jernovel,Grass-recovered shrubland on Jornada Experimental Range,32.6335,-106.8334,1324.0,0.0
+jernovel2,Grass-recovered shrubland on Jornada Experimental Range,32.6465,-106.8333,1330.0,0.0
+jernwern,"National Wind Erosion Research Network site, Jornada Experimental Range, New Mexico",32.6271,-106.7387,1325.0,0.0
+jersand,"Jornada Experimental Range, New Mexico",32.515,-106.798,1363.0,0.0
+jershrubland,Honey mesquite shrubland on Jornada Experimental Range,32.6502,-106.8334,1328.0,0.0
+jershrubland2,Honey mesquite shrubland on Jornada Experimental Range,32.6638,-106.831,1336.0,0.0
+juncabalejo,"Middle of Doñana marshes, Spain",36.936193,-6.378451,1.0,0.0
+jurong,"Jurong Observation Station (JROS), farmland, summer rice-winter wheat rotation, Jurong City, about 60 km southeast of Nanjing, China.",31.8068,119.2173,15.0,0.0
+kamuela2,"Parker Ranch, Waimea, Hawaii",20.014959,-155.661139,830.0,157.5
+karlstift,"EC tower Karlstift, Austria on forested peatland",48.567,14.7365,868.0,0.0
+kdais,"taiwan, kdais, pingtung, litchi",22.7097,120.5317,48.0,337.5
+kegonsasolar,"Array Tower, Kegonsa Solar Array (Perennial grasses), Stoughton, Wisconsin",42.9572,-89.2923,269.0,0.0
+kempnrs,"Kemp Natural Resources Station, Woodruff, WI",45.83992,-89.67755,539.0,337.5
+kendall,"Kendall Grassland, Arizona",31.73652,-109.94185,1529.0,0.0
+kirindymitea,"Ankoatsifaka Research Station, Kirindy Mitea National Park, Madagascar",-20.7863,44.1647,73.0,180.0
+koffler,"Rear of lab building (field and mature stand), Koffler Scientific Reserve, Ontario, Canada",44.030028,-79.533556,347.0,0.0
+laselva2,"Branch Chamber Tower, La Selva Biological Station, Costa Rica",10.4303,-84.0071,92.0,247.5
+latnaturalforestedbog,Lac-à-la-Tortue Natural Forested Bog,46.528,-72.6463,125.0,22.5
+latnaturalopenbog,Lac-à-la-Tortue Natural Open bog,46.5317,-72.6447,125.0,0.0
+laudernz01,"Low intensity grazed grassland, Lauder, Central Otago, New Zealand",-45.0383,169.6814,387.0,292.5
+laurentides,"Station de biologie des Laurentides, University of Montreal, St-Hippolyte, Quebec, Canada",45.9881,-74.0055,350.0,0.0
+ldeocam,"Located on the Lamont-Doherty Earth Observatory, Columbia University campus in Palisades, NY, U.S.A. South facing view of the Palisades Interstate Park. Forest vegetation is oak-maple dominated temperate broadleaf deciduous (e.g. Quercus rubra, Quercus alba, Acer rubrum and Acer platanoides).",41.0039,-73.9053,121.0,180.0
+litchidashu,"Litchi orchard in Kaohsiung City, Taiwan",22.7687,120.4414,110.0,247.5
+litchihengchun,"Litchi orchard in Pingtung County, Taiwan",21.9927,120.7295,30.0,135.0
+litchihengchun2,"Litchi orchard in Pingtung County, Taiwan",22.0211,120.7419,22.0,292.5
+llanojuanes,"Open Shrubland, Llano de los Juanes, Almería, Spain",36.927,-2.752,1615.0,0.0
+loscerritos1,"Los Cerritos Wetland Restoration site, Seal Beach, CA",33.7522,-118.0971,3.0,112.5
+lostcreek,"Lost Creek, Wisconsin",46.0827,-89.9792,480.0,0.0
+lsitkuk1apn,"Acadian Phenocam Network Site DIG1, Bear River, Nova Scotia",44.5167,-65.5727,146.0,0.0
+lspdisturbedmarsh,LSP-Disturbed Marsh Agricultural Site,46.165,-72.685,6.0,315.0
+lspnaturalmarsh,LSP-Natural Marsh,46.0886,-72.9117,20.0,247.5
+lsprestoredmarsh,LSP-Restored Marsh,46.1488,-72.7268,4.0,0.0
+luckyhills,"Walnut Gulch, Lucky Hills Shrubland, Arizona",31.743896,-110.052023,1366.0,0.0
+lwcwet,Lower Walnut Creek wetland,38.038,-122.0917,-1.0,0.0
+macordway,Macalester Ordway Field Station,44.8106,-93.0272,264.0,180.0
+mandanh5,"Dryland Cropping System, Mandan, North Dakota",46.775423,-100.95109,593.0,0.0
+mandani2,"Dryland Cropping System, Mandan, North Dakota",46.7614,-100.9257,590.0,0.0
+marcell,"Marcell Experimental Forest, Minnesota",47.5139,-93.46925,422.0,225.0
+marchegg,"EC tower Marchegg, Austria on floodplain grassland",48.2868,16.907,142.0,45.0
+mataflux,MataFlux restoration planting,-23.061,-48.6463,820.0,135.0
+matamulos,"“Matamulos” tower, Monte La Sierra, Jaén, Spain. Pinus halepensis reforestation and holm oak woodland.",37.6419,-3.7067,1195.0,0.0
+mayberry,"Mayberry Slough, Twitchell Island, Antioch, California",38.04977222,-121.7650694,-5.0,270.0
+mccastroville,"Eddy Covariance Tower at Castroville Treatment Wetland and Bioreactor in Moro Cojo Slough Wetlands, Moss Landing, California.",36.7831,-121.7688,3.0,225.0
+me4,"US-ME4, Main Tower, Camp Sherman, Oregon",44.4999,-121.6233,914.0,0.0
+me8,Metolius Regeneration US-ME8,44.4523,-121.5594,1260.0,0.0
+meadpasturese,"Platte River - High Plains Aquifer LTAR Pasture (BAU), southeast view",41.1447,-96.4616,356.0,135.0
+meadpasturesw,"Platte River - High Plains Aquifer LTAR Pasture (BAU), southwest view",41.1447,-96.4616,356.0,225.0
+merbleue,"Mer Bleue Conservation Area, Ottawa, Ontario",45.4094,-75.5187,69.0,0.0
+mexchurin,"El Churi Private Ranch, Sonoran Desert Subtropical Shrubland, La Colorada, Sonora, Mexico",28.6982,-110.5392,441.0,22.5
+millhaft06,"BIFoR, Millhaft, Area 6",52.8008,-2.2988,137.0,0.0
+millhaft07,"BIFoR, Millhaft, Area 7",52.8008,-2.2988,137.0,22.5
+millhaft2,Mixed plantation,52.8008,-2.2988,124.0,157.5
+millhaftmanormeadow,Mill Haft Manor Meadow,52.8029,-2.2975,115.0,45.0
+missouriozarks,"University of Missouri, Ashland Wildlife Research Area, Missouri",38.7441,-92.2,219.0,22.5
+monteblanco,Casa Control Reserva Biológica de Doñana matorral,37.0224,-6.5549,20.0,22.5
+montebondonegrass,"Monte Bondone grassland FLUXNET site, Monte Bondone, Italy",46.0147,11.0458,1550.0,0.0
+montebondonepeat,"Monte Bondone peatland site, Monte Bondone, Italy",46.0177,11.0409,1563.0,0.0
+montenegro,"Doñana, Spain",36.992313,-6.482561,12.0,0.0
+morganmonroe,"Morgan Monroe State Forest, Indiana",39.3231,-86.4131,275.0,0.0
+morganmonroe2,"Morgan Monroe State Forest, Indiana",39.3231,-86.4131,275.0,0.0
+murphy24,Mature bald cypress pond,36.7436,-88.8545,108.0,202.5
+mwk,"Rewetted forest peatland, Solling mountains, Germany",51.7346,9.4724,419.0,0.0
+nashvillewest,"Nashville West, suburban area",36.0913,-87.0048,80.0,90.0
+ncssm,"North Carolina School of Science and Mathematics, Durham, North Carolina",36.018446,-78.92075,175.0,0.0
+nevcansnk3a,"NevCAN Snake Range Subalpine East, Great Basin National Park, Nevada",39.0099,-114.3095,3063.0,292.5
+nevcanspg1a,"NevCAN Snake Range Sagebrush West, Long Now Foundation Property, Nevada",38.9253,-114.4082,1792.0,292.5
+nevcanspg2a,"NevCAN Snake Range Pinyon-Juniper West, BLM Property, Nevada",38.8921,-114.3521,2203.0,337.5
+nevcanspg3a,"NevCAN Snake Range Montane West, Long Now Foundation Property, Nevada",38.8898,-114.3314,2820.0,112.5
+nevcanspg4a,"NevCAN Snake Range Subalpine West, Long Now Foundation Property, Nevada",38.9061,-114.3089,3360.0,337.5
+nevconness1,"Whitebark krummholz, Mt. Conness east ridge, California",37.9688,-119.3028,3550.0,247.5
+newcastleuni,"Stephenson Building, Newcastle  University, Newcastle upon Tyne.",54.9824,-1.6144,55.0,337.5
+newdale,"Newdale Marsh Flux Tower, Emergent Cattail Marsh, Manitoba",50.3623,-100.2024,609.0,315.0
+newmanwetland,"Newman Restored Seasonal Wetland, Newman, CA",37.3091,-121.0044,24.0,337.5
+ninemileprairie,"Nine Mile Prairie, Univ. of Nebraska, Lancaster County, Nebraska",40.86801886,-96.822080664,381.0,0.0
+nist,National Institute of Standards and Technology (NIST) forest,39.139,-77.2125,100.0,315.0
+nistturf,"Managed turfgrass, National Institute of Standards and Technology (NIST), Gaithersburg, Maryland",39.1389,-77.2169,446.0,0.0
+niwot3,"Niwot Ridge Mountain Research Station, Roosevelt National Forest, Colorado",40.03286358,-105.54697017,3050.0,0.0
+niwot5,"Niwot Ridge, Colorado, USA",40.03286358,-105.54697017,2993.0,135.0
+norriepoint,"Norrie Point Environmental Center, Hudson River National Estuarine Research Reserve headquarters in Staatsburg, NY. SSE facing view of a Hudson River cove dominated by European water chestnut (Trapa natans).",41.8316,-73.9421,10.0,157.5
+northinletsaltmarsh,"North Inlet-Winyah Bay Salt Marsh, Georgetown, SC",33.3455,-79.1957,1.0,0.0
+nphtin,snow melt gradient,47.1111,12.4265,2350.0,157.5
+nsfascendenginefraserlivinglab,NSF ASCEND Engine Fraser Living Laboratory,39.9616,-105.8263,2586.0,315.0
+oakville,"Oakville Prairie, North Dakota",47.899334,-97.316139,268.0,0.0
+ohmcell2,"Oak Hammock Marsh Flux Tower, Emergent Cattail Marsh, Manitoba",50.1737,-97.1228,231.0,0.0
+olivardonana,olivartradicional,37.2166,-6.3416,32.0,0.0
+oliveifapa,"Olive grove in the world olive germplasm bank in Córdoba, Spain",37.8589,-4.8071,106.0,0.0
+omorapeatland,"2 meters high tripod on an Eddy Covariance System. Located in a peatland in the Omora Ethnobotanical Park, Puerto Williams, Cape Horn Biosphere Reserve, Chile",-54.9394,-67.6418,27.0,180.0
+oppenwehe,"EC tower, oppenwehe peatland, northrhein-westphalia, germany",52.504,8.514,34.0,247.5
+ordesa,"Casa Oliván (PNOMP), Spain",42.65105157,-0.068269393,1330.0,180.0
+oregonYP,"Metolius New Young Pine/US-Me6, near Sisters, Oregon",44.32384,-121.605993,977.0,0.0
+oregonYPbud,"ponderosa pine bud, Metolius New Young Pine/US-Me-6, near Sisters, OR",44.3238,-121.606,977.0,0.0
+othshardwood,"Old Town High School, Old Town Maine - Hardwood Site",44.934805,-68.6655,41.0,0.0
+othssoftwood,"Old Town High School, Old Town  Maine - Softwood Site",44.934527,-68.664888,41.0,0.0
+parkschoolbuffalo,"Park School of Buffalo, Snyder, New York 14226",42.9637,-78.7834,205.0,0.0
+pilonesfirjuniper,"Tower at Pilones Pass, Ronda-Tolox, Sierra de las Nieves National Park, Andalusia (Spain)",36.6912,-5.021,1784.0,0.0
+pinaresburned,"“Pinares de Jódar” wild fire area tower, Jódar (Jaén province), Spain. Pinus halepensis afforestation, stand affected by wildfire in August 2022.",37.7635,-3.3021,770.0,0.0
+pinaresunburned,"“Pinares de Jódar” forest tower, Jódar (Jaén province), Spain. Pinus halepensis afforested stand.",37.7673,-3.2925,725.0,0.0
+pineta,"Parador de Bielsa (Valle de Pineta), Spain",42.67967677,0.085065954,1297.0,45.0
+pistachiokermansacramento,"Pistachio Orchard Camera, Sacramento, California",38.7557,-121.6063,11.0,225.0
+pitsalu,"Abandoned peat extraction area, Estonia",58.5633,24.3688,3.0,225.0
+portal,"Portal Long-Term Desert Ecology Project, AZ",31.9385,-109.0823,1330.0,0.0
+proctor,"University of Vermont, Proctor Maple Research Center, Underhill, Vermont",44.525,-72.866,403.0,45.0
+proctor2,"Atmospheric monitoring station (landscape view of mixed northern hardwoods), Proctor Maple Research Center, Underhill, Vermont.",44.5284,-72.8683,399.0,247.5
+proctortower,"Canopy tower (Main sugarbush), Proctor Maple Research Center, Vermont.",44.5263,-72.8661,430.0,337.5
+queens,"Queen's University Biological Station, Lake Opinicon, Ontario, Canada",44.565,-76.324,126.0,67.5
+renon,"Renon, South-Tyrol, Italy",46.5868,11.4337,1730.0,0.0
+ricesevilla1,"Rice plot, Sevilla, Spain",37.1424,-6.3295,2.0,0.0
+ricesevilla2,"Rice plot, Sevilla, Spain",37.1312,-6.3369,2.0,0.0
+richmondbrackishmarsh,"Tidal brackish marsh, Richmond, British Columbia, Canada.",49.1312,-123.1963,6.0,225.0
+rmblaspen,"Rocky Mountain Biological Laboratory  Copper Creek, Colorado",38.9592,-106.9898,2980.0,90.0
+robinson,"Fire Tower, Robinson Forest, Kentucky",37.4671,-83.1576,483.0,0.0
+robinson2,"Fire Tower (Facing West), Robinson Forest, Kentucky",37.4671,-83.1576,483.0,45.0
+rockveratrum,"East River Watershed (rockveratrum) Gothic, CO",38.9795,-107.0377,3460.0,0.0
+rosalia,"Rosalia demonstration forest, Austria",47.7027,16.3015,678.0,315.0
+rosemountcons,"Rosemount Conservation Agriculture Site Rosemount, MN 55068",44.6946,-93.0578,283.0,0.0
+rosemountconv,"Rosemount Conventional Agricultural Management Site Rosemount, MN 55068",44.691,-93.0576,283.0,0.0
+rosemountnprs,"Native Prairie Restoration Site, Rosemount Agricultural Experiment Station, University of Minnesota, Rosemount, Minnesota",44.6781,-93.0723,274.0,0.0
+rothberurb,"Rothenburg Str, Urban Vegetation, Berlin.",52.457232,13.315827,46.0,0.0
+rothen,mountain grassland,47.993,6.9798,1270.0,337.5
+rullybgs,vineyard,46.8665,4.7456,280.0,45.0
+rumba,"Rumba drained peatland forest, Estonia",58.7179,24.134,19.0,315.0
+rushranch,Rush Ranch (Suisun Marsh),38.2006,-122.0264,8.0,270.0
+russellsage,"Russell Sage State Wildlife Management Area, near Monroe, Louisiana",32.456961,-91.974322,20.0,0.0
+sabinar,"Juniper woodlands in Doñana, Spain stabilized sand dunes",36.99555,-6.513228,20.0,0.0
+sagehen,Sagehen Creek Field Station,39.4315,-120.2398,1934.0,247.5
+sagehen2,"Sagehen Creek Field Station, Subcanopy",39.4307,-120.2407,1937.0,270.0
+sagehen3,"Sagehen Creek Field Station, Subcanopy",39.4311,-120.2405,1935.0,225.0
+saskatoon1,"NMA West, Saskatoon, Saskatchewan",52.1552,-106.6064,497.0,270.0
+saskatoon2,"NMA east, Saskatoon, Saskatchewan",52.1552,-106.6064,497.0,90.0
+schroeckalm,alpine pasture; grazed and non-grazed,47.5313,14.6684,1344.0,135.0
+sealbeach1,"Seal Beach National Wildlife Refuge, Eddy Covariance Tower near Seventh Street Pond",33.734,-118.0672,0.0,270.0
+sedgwick1,"Sedgwick Reserve, Santa Ynez CA",34.6969,-120.0484,381.0,0.0
+sedgwick2,"Sedgwick Reserve, Santa Ynez CA",34.7012,-120.037,356.0,45.0
+sedgwick3,"Lake Fire scrub recovery, Sedgwick Reserve, Santa Ynez, California",34.7031,-120.0348,384.0,0.0
+segaarboretummeadow,SEGA Arboretum at Flagstaff - Meadow Site,35.1621,-111.7316,2157.0,0.0
+segablackpoint,SEGA Black Point,35.6814,-111.4754,1566.0,0.0
+segabluechute,SEGA Blue Chute,35.5876,-111.9716,1930.0,0.0
+segabluechutepj1,SEGA Blue Chute PJ phenology project woodland camera,35.5876,-111.9712,1931.0,67.5
+segabluechutepj2,SEGA Blue Chute PJ phenology project juniper bud/branch camera,35.5876,-111.9712,1931.0,90.0
+segabluechutepj3,SEGA Blue Chute PJ phenology project pinyon bud/branch camera,35.5876,-111.9712,1931.0,67.5
+segabradshaw,SEGA Bradshaw Ranch,34.9109,-111.9285,1402.0,0.0
+segalcr,"Little Colorado River SEGA site, cameron, Arizona USA",35.7231,-111.321,1275.0,0.0
+segalcr2,"SEGA Little Colorado River view form Black Mesa radio relay site, includes Painted Desert and Pulliam Trust Cottonwood Project",35.7069,-111.36,1495.0,0.0
+segasoapcreek,"Soap Creek SEGA site, Vermillion Cliffs, Marble Canyon Arizona USA",36.751,-111.716,1233.0,0.0
+segawhitepockets,"SEGA White Pockets, Kaibab National Forest, Arizona",36.6081,-112.4082,2057.0,0.0
+sendadarwinforest,"Senda Darwin Forest, Chiloé, Chile",-41.8832,-73.676,30.0,180.0
+sendadarwinpeatland,"Senda Darwin Peatland, Chiloé, Chile",-41.8793,-73.6655,25.0,180.0
+sequoia1,"Mariposa Grove, Yosemite National Park",37.51,-119.63,2000.0,0.0
+sevMRME10L,"Plot 10 Large Treatment, Monsoon Rainfall Manipulation Experiment, Sevilleta National Wildlife Refuge, New Mexico",34.3438,-106.7269,1604.0,0.0
+sevMRME11C,"Plot 11 Control Treatment, Monsoon Rainfall Manipulation Experiment, Sevilleta National Wildlife Refuge, New Mexico",34.3438,-106.7268,1604.0,0.0
+sevMRME1S,"Plot 1 Small Treatment, Monsoon Rainfall Manipulation Experiment, Sevilleta National Wildlife Refuge, New Mexico",34.3442,-106.7272,1604.0,0.0
+sevcreogrowth,"Sevilleta LTER Mean-Variance Experiment Desert Shrubland Site Out-of-Plot Creosote Bush Growth Camera, La Joya, New Mexico",34.3384,-106.7385,1577.0,45.0
+sevilletagrass,"Grassland site, Sevilleta Long Term Ecological Research Site, New Mexico",34.360444,-106.700186,1600.0,0.0
+sevilletashrub,"Shrubland site, Sevilleta Long Term Ecological Research Site, New Mexico",34.334956,-106.744469,1603.0,0.0
+sevillettaecotone,Sevilleta blue/black gramma ecotone,34.3462,-106.6402,1644.0,0.0
+sevmetbrwl,"Bronco Well Meteorological Station (BRWL), Sevilleta National Wildlife Refuge, New Mexico",34.4056,-106.934,1550.0,0.0
+sevmetbuwl,"Burris Well Meteorological Station (BUWL), Sevilleta National Wildlife Refuge, New Mexico",34.3349,-106.632,1668.0,0.0
+sevmetcont,"Contreras Meteorological Station (CONT), Sevilleta National Wildlife Refuge, New Mexico",34.34,-106.7428,1599.0,0.0
+sevmetcrmt,"Cerro Montoso Meteorological Station (CRMT), Sevilleta National Wildlife Refuge, New Mexico",34.3685,-106.5354,1979.0,0.0
+sevmetdpwl,"Deep Well Meteorological Station (DPWL), Sevilleta National Wildlife Refuge, New Mexico",34.3592,-106.6911,1600.0,0.0
+sevmetfstn,"Sevilleta Field Station Meteorological Station (FSTN), Sevilleta National Wildlife Refuge, New Mexico",34.356,-106.8853,1476.0,0.0
+sevmetfvpt,"Five Points Meteorological Station (FVPT), Sevilleta National Wildlife Refuge, New Mexico",34.335,-106.7293,1613.0,0.0
+sevmetgtdr,"Goat Draw Meteorological Station (GTDR), Sevilleta National Wildlife Refuge, New Mexico",34.4147,-106.5234,1795.0,0.0
+sevmetrios,"Rio Salado Meteorological Station (RIOS), Sevilleta National Wildlife Refuge, New Mexico",34.2947,-106.9351,1531.0,0.0
+sevmetsepu,"Sepultura Meteorological Station (SEPU), Sevilleta National Wildlife Refuge, New Mexico",34.2688,-106.6248,1794.0,0.0
+sevmettswl,"Test Well Meteorological Station (TSWL), Sevilleta National Wildlife Refuge, New Mexico",34.3104,-106.6844,1651.0,0.0
+sevmettuwl,"Tule Well Meteorological Station (TUWL), Sevilleta National Wildlife Refuge, New Mexico",34.4187,-107.0006,1714.0,0.0
+sevmetwsms,"West Mesa Meteorological Station (WSMS), Sevilleta National Wildlife Refuge, New Mexico",34.2726,-107.0618,1769.0,0.0
+sevmveblack13redinc,"Black grama drought experiment camera 13, Sevilleta LTER, New Mexico",34.3357,-106.7275,1587.0,135.0
+sevmveblack14redinc,"Black grama drought experiment camera 14, Sevilleta LTER, New Mexico",34.3356,-106.7275,1587.0,135.0
+sevmveblack15redamb,"Black grama drought experiment camera 15, Sevilleta LTER, New Mexico",34.3356,-106.7274,1587.0,135.0
+sevmveblack16ambinc,"Black grama drought experiment camera 16, Sevilleta LTER, New Mexico",34.3355,-106.7276,1587.0,135.0
+sevmveblack17ambinc,"Black grama drought experiment camera 17, Sevilleta LTER, New Mexico",34.3355,-106.7275,1587.0,135.0
+sevmveblack18ambamb,"Black grama drought experiment camera 18, Sevilleta LTER, New Mexico",34.3355,-106.7273,1587.0,135.0
+sevmveblack19ambamb,"Black grama drought experiment camera 19, Sevilleta LTER, New Mexico",34.3356,-106.7272,1587.0,135.0
+sevmveblack20ambinc,"Black grama drought experiment camera 20, Sevilleta LTER, New Mexico",34.3356,-106.727,1587.0,135.0
+sevmveblack21ambinc,"Black grama drought experiment camera 21, Sevilleta LTER, New Mexico",34.3356,-106.7269,1587.0,135.0
+sevmveblack22redamb,"Black grama drought experiment camera 22, Sevilleta LTER, New Mexico",34.3355,-106.7272,1587.0,135.0
+sevmveblack23redinc,"Black grama drought experiment camera 23, Sevilleta LTER, New Mexico",34.3355,-106.7271,1587.0,135.0
+sevmveblack24redinc,"Black grama drought experiment camera 24, Sevilleta LTER, New Mexico",34.3354,-106.727,1587.0,135.0
+sevmveblack25redamb,"Black grama drought experiment camera 25, Sevilleta LTER, New Mexico",34.3354,-106.7275,1587.0,135.0
+sevmveblack26redinc,"Black grama drought experiment camera 26, Sevilleta LTER, New Mexico",34.3354,-106.7273,1587.0,135.0
+sevmveblack27redinc,"Black grama drought experiment camera 27, Sevilleta LTER, New Mexico",34.3353,-106.7272,1587.0,135.0
+sevmveblack28ambinc,"Black grama drought experiment camera 28, Sevilleta LTER, New Mexico",34.3353,-106.7275,1587.0,135.0
+sevmveblack29ambinc,"Black grama drought experiment camera 29, Sevilleta LTER, New Mexico",34.3352,-106.7274,1587.0,135.0
+sevmveblack30ambamb,"Black grama drought experiment camera 30, Sevilleta LTER, New Mexico",34.3352,-106.7272,1587.0,135.0
+sevmveblue10ambinc,"Blue grama drought experiment camera 10, Sevilleta LTER, New Mexico",34.3341,-106.6311,1646.0,135.0
+sevmveblue11ambinc,"Blue grama drought experiment camera 11, Sevilleta LTER, New Mexico",34.3341,-106.631,1646.0,135.0
+sevmveblue12ambamb,"Blue grama drought experiment camera 12, Sevilleta LTER, New Mexico",34.334,-106.6309,1646.0,135.0
+sevmveblue13ambamb,"Blue grama drought experiment camera 13, Sevilleta LTER, New Mexico",34.334,-106.6311,1646.0,135.0
+sevmveblue14ambinc,"Blue grama drought experiment camera 14, Sevilleta LTER, New Mexico",34.334,-106.6313,1646.0,135.0
+sevmveblue15ambinc,"Blue grama drought experiment camera 15, Sevilleta LTER, New Mexico",34.334,-106.6314,1646.0,135.0
+sevmveblue16redamb,"Blue grama drought experiment camera 16, Sevilleta LTER, New Mexico",34.3339,-106.6314,1646.0,135.0
+sevmveblue17redinc,"Blue grama drought experiment camera 17, Sevilleta LTER, New Mexico",34.3339,-106.6313,1646.0,135.0
+sevmveblue18redinc,"Blue grama drought experiment camera 18, Sevilleta LTER, New Mexico",34.3338,-106.6312,1646.0,135.0
+sevmveblue1ambinc,"Blue grama drought experiment camera 1, Sevilleta LTER, New Mexico",34.3344,-106.6307,1646.0,135.0
+sevmveblue2ambinc,"Blue grama drought experiment camera 2, Sevilleta LTER, New Mexico",34.3344,-106.6308,1646.0,135.0
+sevmveblue3ambamb,"Blue grama drought experiment camera 3, Sevilleta LTER, New Mexico",34.3345,-106.6309,1646.0,135.0
+sevmveblue4redinc,"Blue grama drought experiment camera 4, Sevilleta LTER, New Mexico",34.3344,-106.631,1646.0,135.0
+sevmveblue5redinc,"Blue grama drought experiment camera 5, Sevilleta LTER, New Mexico",34.3343,-106.6308,1646.0,135.0
+sevmveblue6redamb,"Blue grama drought experiment camera 6, Sevilleta LTER, New Mexico",34.3342,-106.6307,1646.0,135.0
+sevmveblue7redinc,"Blue grama drought experiment camera 7, Sevilleta LTER, New Mexico",34.3341,-106.6308,1646.0,135.0
+sevmveblue8redinc,"Blue grama drought experiment camera 8, Sevilleta LTER, New Mexico",34.3342,-106.631,1646.0,135.0
+sevmveblue9redamb,"Blue grama drought experiment camera 9, Sevilleta LTER, New Mexico",34.3342,-106.6311,1646.0,135.0
+sevmvecreo10redamb,"Creosote drought experiment camera 10, Sevilleta LTER, New Mexico",34.3382,-106.7388,1577.0,135.0
+sevmvecreo11redinc,"Creosote drought experiment camera 11, Sevilleta LTER, New Mexico",34.3383,-106.7386,1577.0,135.0
+sevmvecreo12redinc,"Creosote drought experiment camera 12, Sevilleta LTER, New Mexico",34.3382,-106.7385,1577.0,135.0
+sevmvecreo19redamb,"Creosote drought experiment camera 19, Sevilleta LTER, New Mexico",34.3386,-106.739,1577.0,135.0
+sevmvecreo1redinc,"Creosote drought experiment camera 1, Sevilleta LTER, New Mexico",34.3382,-106.7392,1577.0,135.0
+sevmvecreo20redinc,"Creosote drought experiment camera 20, Sevilleta LTER, New Mexico",34.3386,-106.739,1577.0,135.0
+sevmvecreo21redinc,"Creosote drought experiment camera 21, Sevilleta LTER, New Mexico",34.3386,-106.739,1577.0,135.0
+sevmvecreo22ambinc,"Creosote drought experiment camera 22, Sevilleta LTER, New Mexico",34.3386,-106.739,1577.0,135.0
+sevmvecreo23ambinc,"Creosote drought experiment camera 23, Sevilleta LTER, New Mexico",34.3386,-106.739,1577.0,135.0
+sevmvecreo24ambamb,"Creosote drought experiment camera 24, Sevilleta LTER, New Mexico",34.3386,-106.739,1577.0,135.0
+sevmvecreo2redinc,"Creosote drought experiment camera 2, Sevilleta LTER, New Mexico",34.3382,-106.7391,1577.0,135.0
+sevmvecreo3redamb,"Creosote drought experiment camera 3, Sevilleta LTER, New Mexico",34.3382,-106.7389,1577.0,135.0
+sevmvecreo4ambinc,"Creosote drought experiment camera 4, Sevilleta LTER, New Mexico",34.3384,-106.7392,1577.0,135.0
+sevmvecreo5ambinc,"Creosote drought experiment camera 5, Sevilleta LTER, New Mexico",34.3384,-106.739,1577.0,135.0
+sevmvecreo6ambamb,"Creosote drought experiment camera 6, Sevilleta LTER, New Mexico",34.3383,-106.7389,1577.0,135.0
+sevmvecreo7ambinc,"Creosote drought experiment camera 7, Sevilleta LTER, New Mexico",34.3381,-106.7388,1577.0,135.0
+sevmvecreo8ambinc,"Creosote drought experiment camera 8, Sevilleta LTER, New Mexico",34.3381,-106.7387,1577.0,135.0
+sevmvecreo9ambamb,"Creosote drought experiment camera 9, Sevilleta LTER, New Mexico",34.3381,-106.7385,1577.0,135.0
+sevmvepj10redinc,"PJ drought experiment camera 10, Sevilleta LTER, New Mexico",34.38789688,-106.5238533,1960.0,135.0
+sevmvepj11redinc,"PJ drought experiment camera 11, Sevilleta LTER, New Mexico",34.38791006,-106.524042,1960.0,135.0
+sevmvepj12ambamb,"PJ drought experiment camera 12, Sevilleta LTER, New Mexico",34.38797414,-106.5239625,1960.0,135.0
+sevmvepj13redinc,"PJ drought experiment camera 13, Sevilleta LTER, New Mexico",34.38780961,-106.52378,1960.0,135.0
+sevmvepj14redinc,"PJ drought experiment camera 14, Sevilleta LTER, New Mexico",34.38781264,-106.5238969,1960.0,135.0
+sevmvepj15ambamb,"PJ drought experiment camera 15, Sevilleta LTER, New Mexico",34.38782147,-106.5240016,1960.0,135.0
+sevmvepj16ambinc,"PJ drought experiment camera 16, Sevilleta LTER, New Mexico",34.38770671,-106.5237857,1960.0,135.0
+sevmvepj17ambinc,"PJ drought experiment camera 17, Sevilleta LTER, New Mexico",34.38770618,-106.523909,1960.0,135.0
+sevmvepj18redamb,"PJ drought experiment camera 18, Sevilleta LTER, New Mexico",34.38770515,-106.5240387,1960.0,135.0
+sevmvepj1ambamb,"PJ drought experiment camera 1, Sevilleta LTER, New Mexico",34.38822895,-106.5236311,1960.0,135.0
+sevmvepj2redamb,"PJ drought experiment camera 2, Sevilleta LTER, New Mexico",34.38807678,-106.523727,1960.0,135.0
+sevmvepj3ambinc,"PJ drought experiment camera 3, Sevilleta LTER, New Mexico",34.38806837,-106.5238414,1960.0,135.0
+sevmvepj4ambinc,"PJ drought experiment camera 4, Sevilleta LTER, New Mexico",34.38807059,-106.5239553,1960.0,135.0
+sevmvepj5redinc,"PJ drought experiment camera 5, Sevilleta LTER, New Mexico",34.38809039,-106.5240621,1960.0,135.0
+sevmvepj6redinc,"PJ drought experiment camera 6, Sevilleta LTER, New Mexico",34.38798939,-106.5237506,1960.0,135.0
+sevmvepj7ambinc,"PJ drought experiment camera 7, Sevilleta LTER, New Mexico",34.38798294,-106.5238585,1960.0,135.0
+sevmvepj8ambinc,"PJ drought experiment camera 8, Sevilleta LTER, New Mexico",34.38801424,-106.5240355,1960.0,135.0
+sevmvepj9redamb,"PJ drought experiment camera 9, Sevilleta LTER, New Mexico",34.38790394,-106.5237611,1960.0,135.0
+shalehillsczo,"Susquehanna Shale Hills Critical Zone Observatory (CZO), Pennsylvania",40.6658,-77.9041,310.0,45.0
+shangqiu,"Main Tower, maize and wheat, Henan, China",34.5155,115.595,55.0,0.0
+shenandoah,"Pinnacles Viewpoint,  Shenandoah National Park, Virginia",38.6167,-78.35,1037.0,0.0
+shoallake,"Shoal Lake Marsh Flux Tower, Emergent Bulrush Marsh, Manitoba",50.3705,-100.5339,553.0,315.0
+siljansfors3,"Siljansfors Research Station, Mora, Sweden",60.8812,14.3843,240.0,45.0
+silverplains,Silver Plains subalpine grassland,-42.0912,147.0871,868.0,180.0
+sirta,"SIRTA Atmospheric Observatory, Palaiseau, France",48.7173,2.2089,156.0,0.0
+slatefloodplain,"Slate River, Crested Butte, Colorado",38.9094,-107.0282,2725.0,337.5
+slovenia2karstsecforest,"Secondary woodland developed on abandoned grassland (>40 years out of use), SW Slovenia",45.5432,13.9162,436.0,22.5
+snodgrass1,"SNOD-LA, Snodgrass Mountain Lower Aspen",38.92619636,-106.97143762,3023.0,45.0
+snodgrass2,"SNOD-LA, Snodgrass Mountain Lower Aspen (understory)",38.92619636,-106.97143762,3023.0,0.0
+snodgrass3,"SNOD-MA, Snodgrass Mountain Middle Aspen",38.92839978,-106.97811962,3141.0,180.0
+snodgrass4,"SNOD-MA, Snodgrass Mountain Middle Aspen (understory)",38.92839978,-106.97811962,3141.0,0.0
+snodgrass5,"SNOD-MC, Snodgrass Mountain Middle Conifer",38.92744789,-106.97852093,3152.0,180.0
+snodgrass6,"SNOD-MC, Snodgrass Mountain Middle Conifer (meadow)",38.92744789,-106.97852093,3152.0,90.0
+snodgrass7,"SNOD-HC, Snodgrass Mountain High Conifer (understory)",38.93142134,-106.98523878,3363.0,45.0
+snodgrass8,"SNOD-HC, Snodgrass Mountain High Conifer",38.93142134,-106.98523878,3363.0,45.0
+somo,"near-natural forest peatland, Harz mountains",51.765,10.518,770.0,0.0
+southerngreatplains,"ARM Southern Great Plains Central Facility, Billings, Oklahoma, USA",36.6058,-97.4888,314.0,0.0
+srm,"Mesquite Savanna, Southern Arizona",31.8214,-110.8661,1116.0,0.0
+stanislausforage,"Main Tower (forage crop) in San Joaquin county, CA",37.6994,-121.1367,17.0,270.0
+statenrice1,"Rice field eddy covariance tower at Staten Island, CA",38.1235,-121.549,-5.0,270.0
+steenwijk,Paludiculture Reed,52.7859,6.0065,-2.0,0.0
+stevensonoaks001,"Northern Vineyard at Southwest Corner (Looking East), Ojai, California",34.4566,-119.2426,247.0,90.0
+stjones,"St. Jones Estuarine Research Reserve, Dover, Delaware",39.088222,-75.43725,2.0,90.0
+stmarys1apn,"Acadian Phenocam Network Site STM1, Nova Scotia",45.2771,-62.3036,87.0,0.0
+strdisturbedforestedpeatland,Montérégie Transformed Forested Peatland,45.2459,-73.6823,47.0,225.0
+summit1,"Summit Bechtel Reserve, WV, Sustainability Tree House",37.9167,-81.1221,548.0,337.5
+sunflowerjerez1,"Sun flower plot, Jerez, Spain",36.7455,-6.0033,56.0,0.0
+swisscanopycrane2e,"Swiss Canopy Crane II, Hölstein BL, Switzerland",47.4386,7.7762,538.0,90.0
+swisscanopycrane2n,"Swiss Canopy Crane II, Hölstein BL, Switzerland",47.4386,7.7762,538.0,0.0
+swisscanopycrane2s,"Swiss Canopy Crane II, Hölstein BL, Switzerland",47.4386,7.7762,538.0,180.0
+swisscanopycrane2w,"Swiss Canopy Crane II, Hölstein BL, Switzerland",47.4386,7.7762,538.0,270.0
+sylvania,"Sylvania Wilderness, Wisconsin",46.242,-89.348,540.0,0.0
+templefieldstation1,"Secondary Forest, Learning Center, Temple Ambler Field Station, Ambler, PA",40.1667,-75.1894,105.0,0.0
+templefieldstation2,"Temple Forest Obervatory overlook, Temple Ambler Field Station, Ambler, PA",40.1637,-75.1944,99.0,180.0
+thompsonfarmfluxtower,"University of New Hampshire, Thompson Farm Flux Tower, Durham, New Hampshire",43.1084,-70.9519,23.0,0.0
+tidewater,"Tidewater Flux Gradient Tower experiment, row crop, North Carolina State University",35.8504,-76.6501,5.0,0.0
+tidmarshplymouth,"Tidmarsh West (Cranberry bog/ Freshwater wetland), Beaver Dam Road, Plymouth, Massachusetts",41.9157,-70.5754,9.0,337.5
+tonnersjoheden2,"Tönnersjöheden Research Station, Simlångsdalen, Sweden",56.7142,13.1214,80.0,45.0
+tonzi,"Tonzi Ranch, Amador County, California",38.43091667,-120.9658861,177.0,315.0
+topaz2,"Topaz Solar Farm Under Plot, Santa Margarita, San Luis Obispo County, CA",35.3514,-120.0505,535.0,0.0
+topaz3,"Topaz Solar Farm Adjacent Plot, Santa Margarita, San Luis Obispo County, CA",35.3514,-120.0505,535.0,0.0
+torgnon-nd,"Torgnon Research Site (Alpine grassland site), Torgnon, Italy",45.8444,7.5781,2160.0,0.0
+torrepalacio,Doñana marshes from the survey tower located at El Palacio,36.9905,-6.4426,3.0,0.0
+townsenddemeadow,"Blackbird Creek Reserve MET Station, Meadow, Townsend, Delaware",39.3917,-75.6281,11.0,0.0
+tsubiology,"Harned Hall, TSU campus",36.1671,-86.8295,164.0,225.0
+tsubiology2,"Campus forest, site  2",36.1171,-86.8295,100.0,180.0
+tubberurb,"Technical University of Berlin, Urban Vegetation, Berlin.",52.512283,13.327855,34.0,45.0
+tuckerprairie,"Tucker Prairie Natural Area, Missouri",38.9491,-91.9952,274.0,157.5
+turkeypointdbf,"Mature Deciduous Site, Turkey Point Carbon Cycle Research Project, Ontario, Canada",42.6353,-80.5576,211.0,0.0
+turkeypointenf39,"1939 White Pine, Turkey Point Carbon Cycle Research Project, Ontario Canada",42.7102,-80.3573,232.0,0.0
+turkeypointenf74,"1974 White Pine, Turkey Point Carbon Cycle Research Project, Ontario Canada",42.70736,-80.3485,216.0,0.0
+turkeypointurban,"Turkey Point Observatory Urban Flux Station, Ontario, Canada",43.2466,-79.9486,137.0,0.0
+tworfpr,Remnant native prairie in otherwise agriculturally intensive area,31.4802,-96.8826,162.0,180.0
+ucnrsanzaborrego,"University of California, Irvine Natural Reserve System, Steele Burnand Anza-Borrego Desert Research Center",33.2401,-116.3886,214.0,0.0
+ufona,"Pine Flatwoods, Ona, Florida, USA",27.3836,-81.950856,25.0,22.5
+uiefmaize,"Maize/Soybean agroecosystem at the University of Illinois Energy Farm, Urbana, IL USA",40.0628222,-88.1961277,224.0,0.0
+uiefmaize2,"Maize/Soybean agroecosystem at the University of Illinois Energy Farm, Urbana, IL USA",40.0628,-88.1961,224.0,0.0
+uiefmiscanthus,"Miscanthus agroecosystem at the University of Illinois Energy Farm, Urbana, IL USA",40.06281,-88.198428,221.0,0.0
+uiefmiscanthus2,"Miscanthus agroecosystem at the University of Illinois Energy Farm, Urbana, IL USA",40.0628,-88.1984,221.0,0.0
+uiefprairie,"Restored prairie at the University of Illinois Energy Farm, Urbana, IL USA",40.064624,-88.198469,224.0,0.0
+uiefprairie2,"Restored prairie at the University of Illinois Energy Farm, Urbana, IL USA",40.0637,-88.1973,224.0,0.0
+uiefsorghum,University of Illinois Energy Farm sorghum,40.0065,-88.2032,224.0,0.0
+uiefswitchgrass2,"Switchgrass agroecosystem at the University of Illinois Energy Farm, Urbana, IL USA",40.0637,-88.1973,224.0,0.0
+umichbiological,"University of Michigan Biological Station, near Pellston, Michigan",45.55984,-84.71382,230.0,0.0
+umichbiological2,"FASET Tower, University of Michigan Biological Station, near Pellston, Michigan",45.5625,-84.6976,240.0,0.0
+usgseros,"Earth Resources Observation and Science Center, South Dakota",43.7343,-96.6234,448.0,0.0
+usme4flox,Metolius Ponderosa,44.4991,-121.6237,1000.0,337.5
+usmpj,"Heritage Land Conservancy, Pinyon-Juniper Site near Mountainair, NM",34.43845,-106.2543606,2126.0,0.0
+usrrcmarsh,"US-RRC Flux Tower (restored tidal freshwater marsh), Rice Rivers Center, Charles City, Virginia",37.3344,-77.2065,5.0,225.0
+utepgreenroof,"Green Roof, University of Texas at El Paso, Biology Building, El Paso, TX",31.7686,-106.5039,1190.0,90.0
+utwente1,"Campus of University of Twente, Building de Spiegel, (Enschede, Netherlands), mixed vegetation",52.240077,6.850103,25.0,337.5
+utwente2,"University of Twente, Building de Horst, Enschede, the Netherlands, mixed forest",52.237472,6.86078,30.0,112.5
+uwmfieldsta,"University of Wisconsin-Milwaukee Field Station, Saukville, Wisconsin",43.38709,-88.0229,265.0,0.0
+vaira,"Vaira Ranch, Amador County, California",38.41328056,-120.9506361,129.0,315.0
+valleyviewcl13,Valley View - CL13,35.7634,-90.762,77.0,180.0
+valleyviewcl14,Valley View - CL14,35.7635,-90.773,77.0,180.0
+vancouversaltmarsh,"Coastal tidal salt marsh, British Columbia, Canada.",49.0888,-122.8954,4.0,180.0
+vandy,"Peabody campus, Vanderbilt University",36.1429,-86.7973,169.0,0.0
+vejrumbro,"Peatland - Vejrumbro, Denmark",56.4374,9.5468,4.0,202.5
+vejrumbrowest,Vejrumbro West,56.4374,9.5431,4.0,202.5
+victoria1apn,"Acadian Phenocam Network Site VIC1 Victoria County, Nova Scotia",46.1393,-60.8556,283.0,0.0
+villamanrique,olivarsuperintensivo,37.2586,-6.3096,43.0,0.0
+vincennes,"Jardin d'agronomie Tropicale, Nogent sur Marne, France",48.8347,2.4663,62.0,270.0
+vindeln2,"SITES Svartberget Research Station, Vindeln, Sweden",64.2437,19.7673,224.0,0.0
+waahila,"Waahila Ridge, University of Hawaii at Manoa, Honolulu, Hawaii",21.3017,-157.8152,55.0,67.5
+webbrc,Webb Tract Rice,38.0766,-121.5958,-6.0,292.5
+webbwl,Webb Tract Wetland,38.0805,-121.6087,-5.0,292.5
+wedgetail,"Wedgetail EC tower, subalpine grassland, Silver Plains Reserve, Interlaken, Tasmania",-42.0923,147.080444,871.0,225.0
+weizmannpoplar,"Greenhouse experiment on poplar seedlings, Weizmann Institute of Science, Israel",31.9702,34.8002,70.0,180.0
+welldrainedloblolly,Georgetown Loblolly Pine Clearcut,33.4902,-79.4172,16.0,0.0
+wheatdryface2,Tower FACE_2 (Free Air CO2 Enrichment experiment) in a wheat field in Israel,31.9702,34.8002,70.0,202.5
+willowcreek,"Willow Creek, Chequamegon-Nicolet National Forest, Wisconsin",45.805986,-90.07912,521.0,0.0
+windriverunderstory,"Understory Camera, Thornton T. Munger Research Natural Area, Wind River Experimental Forest, Washington",45.8212833,-121.9520833,371.0,0.0
+wolfesneckfarm,"Pasture at Wolfes Neck Farm, Freeport, Maine",43.8305,-70.0715,16.0,337.5
+worcester,"Worcester State University, Worcester, Massachusetts",42.2697,-71.8428,185.0,315.0
+wuestebach2,"fenced clear cut 2013, Wuestebach, Monschau, North Rihne Westphalia, Germany",50.503,6.3359,666.0,45.0
+wvuarboretum,West Virginia University Arboretum,39.6456,-79.9858,244.0,45.0
+yakimabasin1,"Flux tower outside Evans Canyon Fire area (site A3), Yakima County, Washington",46.9216,-120.6585,892.0,0.0
+yakimabasin2,"Flux tower inside Evans Canyon Fire area (site A5), Yakima County, Washington",46.9045,-120.6241,832.0,0.0
+zarnekow1,"rewetted polder, Zarnekow, NE Germany",53.876,12.8891,10.0,0.0
+zoebelboden1,"LTER Zöbelboden Measuring Tower, Austria",47.8399,14.4419,900.0,0.0
+zoebelboden2,"LTER Zöbelboden Wildwiese, Austria",47.8381,14.4409,900.0,0.0
+zumwalt1,Tower #1 at Zumwalt Corn/Soy rotation farm,40.7975,-87.5355,200.0,0.0
+zumwalt2,Tower #2 at Zumwalt Corn/Soy rotation farm,40.7939,-87.5354,199.0,0.0

@@ -11,11 +11,16 @@ from datetime import datetime
 import geopandas as gpd
 import pandas as pd
 import shapely
-from shapely.geometry import MultiPolygon, Polygon
 
 from .._core.deprecation import deprecate
 from ..schemas import SurfacePlatform
-from ._tracks import Mask, _assemble, _collect_tracks, _FootprintRequest
+from ._tracks import (
+    Mask,
+    _assemble,
+    _clip_to_region,
+    _collect_tracks,
+    _FootprintRequest,
+)
 from ._frames import dissolve_frame
 from ._platforms import SURFACE_PLATFORM
 
@@ -46,34 +51,6 @@ def _get_target_elevation(
     return target
 
 
-def _clip_to_region(
-    footprint: Polygon | MultiPolygon, region: Polygon | MultiPolygon, elevation: float
-) -> Polygon | MultiPolygon:
-    """
-    Clips a footprint to a region (such as the region visible over a terrain
-    mask), keeping only its polygonal parts.
-
-    Args:
-        footprint (shapely.geometry.Polygon | shapely.geometry.MultiPolygon): The footprint.
-        region (shapely.geometry.Polygon | shapely.geometry.MultiPolygon): The region.
-        elevation (float): The elevation (meters) of the footprint.
-
-    Returns:
-        shapely.geometry.Polygon | shapely.geometry.MultiPolygon: The clipped footprint.
-    """
-    clipped = shapely.intersection(shapely.force_2d(footprint), region)
-    parts = [
-        part
-        for part in shapely.get_parts(shapely.get_parts(clipped))
-        if isinstance(part, Polygon) and not part.is_empty
-    ]
-    if len(parts) == 0:
-        return Polygon()
-    return shapely.force_3d(
-        parts[0] if len(parts) == 1 else MultiPolygon(parts), elevation
-    )
-
-
 def collect_surface_track(
     platforms: SurfacePlatform | list[SurfacePlatform],
     times: list[datetime] | None = None,
@@ -95,7 +72,11 @@ def collect_surface_track(
     lines of sight tangent to the ground, which blocks the rest (a view
     entirely below the horizon has an empty footprint), and to the
     platform's terrain mask, if any (see
-    `SurfacePlatform.compute_visible_region`). An empty footprint (as of a
+    `SurfacePlatform.compute_visible_region`). Views of a platform with a
+    `max_range` are clipped to that distance from it, rather than projected to
+    the horizon (pixels beyond it are omitted, and the footprints of the
+    others clipped to it), so that a view entirely of the sky has an empty
+    footprint. An empty footprint (as of a
     view entirely blocked by the ground or terrain) is not a valid
     observation (`valid_obs`), as for satellites and aircraft.
 
@@ -191,17 +172,24 @@ def _collect_surface_platform(
         [static.t.utc_datetime()] if times is None else times  # type: ignore
     )
     timestamps = None if times is None else pd.to_datetime(times, utc=True)
-    # the region visible over the terrain mask, toward a target above
+    # the region visible over the terrain mask, toward a target above, and
+    # within the platform's range
     region = (
         platform.compute_visible_region(target)
         if platform.terrain_mask is not None and target > platform.get_altitude()
         else None
     )
+    within = platform.compute_range_region(target)
+    if within is not None:
+        region = within if region is None else shapely.intersection(region, within)
     instrument = platform.get_instrument(instrument_index)
     geometries = None
     if not request.pixels:
         footprint = instrument.compute_footprint(
-            static, elevation=target, ground_elevation=platform.elevation
+            static,
+            elevation=target,
+            ground_elevation=platform.elevation,
+            max_range=platform.max_range,
         )[0]
         if region is not None:
             footprint = _clip_to_region(footprint, region, target)
@@ -216,6 +204,7 @@ def _collect_surface_platform(
         geometries,
         ground_elevation=platform.elevation,
         region=region,
+        max_range=platform.max_range,
     )
 
 

@@ -25,6 +25,7 @@ from skyfield.toposlib import GeographicPosition
 from .. import config, constants
 from .._core.ellipsoid import (
     geodetic_to_rectangular,
+    get_axes,
     get_limb_points,
     get_local_axes,
     intersect_limb,
@@ -32,6 +33,7 @@ from .._core.ellipsoid import (
 )
 from .._core.frames import NadirReference, VelocityFrame, ViewFrame, ViewGeometry
 from .._core.deprecation import deprecate
+from .._core.geometry import WGS84_GEOD
 from ._polygons import build_split_polygons
 from ._rays import (
     compute_projected_rays,
@@ -139,7 +141,113 @@ def compute_projected_ray_position(
     return wgs84.latlon(geos[1], geos[0], geos[2])
 
 
-def _clip_to_horizon(
+def _get_horizon_directions(
+    position: npt.NDArray, axes: npt.NDArray, ground_elevation: float
+) -> npt.NDArray:
+    """
+    Gets the directions of the horizon: the lines of sight from a position
+    tangent to the ground.
+
+    Args:
+        position (numpy.typing.NDArray): The position (meters, Earth-fixed, shape (3,)).
+        axes (numpy.typing.NDArray): The nadir, along-track, and cross-track
+            unit vectors (Earth-fixed, shape (3, 3)).
+        ground_elevation (float): The elevation (meters) of the ground.
+
+    Returns:
+        numpy.typing.NDArray: The directions, at each degree of azimuth
+            (Earth-fixed, shape (3, 360)).
+    """
+    nadir, along, cross = axes
+    azimuth = np.linspace(0, 2 * np.pi, 360, endpoint=False)
+    level = np.outer(along, np.cos(azimuth)) + np.outer(cross, np.sin(azimuth))
+    origin = np.repeat(position[:, np.newaxis], len(azimuth), axis=1)
+    limb = intersect_limb(
+        origin, level, np.cross(nadir[:, np.newaxis], level, axis=0), ground_elevation
+    )
+    return limb - origin
+
+
+def _get_range_directions(
+    position: npt.NDArray, axes: npt.NDArray, max_range: float, elevation: float
+) -> npt.NDArray:
+    """
+    Gets the directions of the boundary of the region that a position sees
+    within a horizontal distance, at an elevation below it: the points at that
+    distance or, in azimuths where they are beyond the horizon, the horizon.
+
+    Args:
+        position (numpy.typing.NDArray): The position (meters, Earth-fixed, shape (3,)).
+        axes (numpy.typing.NDArray): The nadir, along-track, and cross-track
+            unit vectors (Earth-fixed, shape (3, 3)).
+        max_range (float): The greatest horizontal (geodesic) distance (meters).
+        elevation (float): The elevation (meters) of the region.
+
+    Returns:
+        numpy.typing.NDArray: The directions, at each degree of azimuth
+            (Earth-fixed, shape (3, 360)).
+    """
+    longitude, latitude, _ = np.ravel(
+        rectangular_to_geodetic(position[:, np.newaxis])  # type: ignore
+    )
+    azimuth = np.arange(360.0)
+    longitudes, latitudes, _ = WGS84_GEOD.fwd(
+        np.full(360, longitude),
+        np.full(360, latitude),
+        azimuth,
+        np.full(360, max_range),
+    )
+    points = geodetic_to_rectangular(longitudes, latitudes, elevation)
+    origin = np.repeat(position[:, np.newaxis], 360, axis=1)
+    # a point of the ellipsoid is visible from a position above its tangent plane
+    scale = get_axes(elevation)
+    hidden = np.sum((points / scale) * (origin / scale), axis=0) < 1
+    if np.any(hidden):
+        toward = points[:, hidden] - origin[:, hidden]
+        points[:, hidden] = intersect_limb(
+            origin[:, hidden],
+            toward,
+            np.cross(axes[0][:, np.newaxis], toward, axis=0),
+            elevation,
+        )
+    return points - origin
+
+
+def _get_projection_axes(
+    direction: npt.NDArray, pole: npt.NDArray, along: npt.NDArray, cross: npt.NDArray
+) -> tuple[npt.NDArray, tuple[npt.NDArray, npt.NDArray]]:
+    """
+    Gets the axes of an azimuthal projection of directions about a pole, tilted
+    from it if the boundary of a view passes near the direction opposite the
+    pole, where the projection is singular.
+
+    Args:
+        direction (numpy.typing.NDArray): The directions along the boundary
+            of the view (Earth-fixed, shape (3, K)).
+        pole (numpy.typing.NDArray): The pole (a unit vector, shape (3,)).
+        along (numpy.typing.NDArray): A unit vector normal to the pole.
+        cross (numpy.typing.NDArray): The unit vector normal to both.
+
+    Returns:
+        tuple: the pole of the projection and two unit vectors normal to it
+            and to each other
+    """
+    unit = direction / np.linalg.norm(direction, axis=0)
+    if np.min(pole @ unit) > -np.cos(np.radians(5)):
+        return pole, (along, cross)
+    # of several tilts, the one whose opposite direction is farthest from the
+    # boundary
+    azimuths = np.radians(np.arange(0, 360, 45))
+    tilt = np.radians(15)
+    level = np.outer(np.cos(azimuths), along) + np.outer(np.sin(azimuths), cross)
+    poles = np.cos(tilt) * pole + np.sin(tilt) * level
+    tilted = poles[np.argmax(np.min(poles @ unit, axis=1))]
+    first = along - (along @ tilted) * tilted
+    first /= np.linalg.norm(first)
+    return tilted, (first, np.cross(tilted, first))
+
+
+def _clip_view(
     position: npt.NDArray,
     direction: npt.NDArray,
     center: npt.NDArray,
@@ -147,13 +255,16 @@ def _clip_to_horizon(
     along: npt.NDArray,
     elevation: float,
     ground_elevation: float,
+    max_range: float | None = None,
 ) -> Polygon | MultiPolygon | None:
     """
-    Compute the footprint of a view toward an elevation above the instrument
-    that is partly blocked by the ground: the part of the view above the
-    horizon. The view is clipped to the horizon (the lines of sight tangent
-    to the ground) in an azimuthal equidistant projection of directions about
-    zenith, which preserves the azimuth of each direction.
+    Compute the footprint of a view of which only a part observes the target
+    elevation: for an elevation above the instrument, the part of the view
+    above the horizon (the lines of sight tangent to the ground, which blocks
+    the rest); for one below it, given a `max_range`, the part within that
+    distance (and so, below the horizon). The view is clipped in an azimuthal
+    equidistant projection of directions about zenith (looking up) or nadir
+    (looking down), which preserves the azimuth of each direction.
 
     Args:
         position (numpy.typing.NDArray): The instrument position (meters, Earth-fixed, shape (3,)).
@@ -165,27 +276,36 @@ def _clip_to_horizon(
         along (numpy.typing.NDArray): The along-track unit vector (Earth-fixed, shape (3,)).
         elevation (float): The elevation (meters) at which project the footprint.
         ground_elevation (float): The elevation (meters) of the ground.
+        max_range (float | None): The greatest horizontal distance (meters)
+            of a view of an elevation below the instrument, or `None` for a
+            view of an elevation above it.
 
     Returns:
         shapely.geometry.Polygon | shapely.geometry.MultiPolygon | None: The
-            footprint (empty if the view is entirely below the horizon), or
-            None if the view cannot be projected about zenith (if it contains
-            nadir).
+            footprint (empty if no part of the view observes the elevation),
+            or None if the boundary of the view cannot be projected (if it
+            passes through the direction opposite the projection's center).
     """
     cross = np.cross(nadir, along)
+    axes = np.stack([nadir, along, cross])
+    # the center of the projection, and the axes from which azimuths are measured
+    pole = -nadir if max_range is None else nadir
+    level_axes = along, cross
 
     def to_plane(rays: npt.NDArray) -> npt.NDArray:
-        # zenith angles (degrees) and azimuths of the directions
+        # angles from the pole (degrees) and azimuths of the directions
         rays = rays / np.linalg.norm(rays, axis=0)
-        zenith = np.degrees(np.arccos(np.clip(-nadir @ rays, -1, 1)))
-        azimuth = np.arctan2(cross @ rays, along @ rays)
-        return np.stack([zenith * np.cos(azimuth), zenith * np.sin(azimuth)], axis=1)
+        angle = np.degrees(np.arccos(np.clip(pole @ rays, -1, 1)))
+        azimuth = np.arctan2(level_axes[1] @ rays, level_axes[0] @ rays)
+        return np.stack([angle * np.cos(azimuth), angle * np.sin(azimuth)], axis=1)
 
     def from_plane(xy: npt.NDArray) -> npt.NDArray:
-        zenith = np.radians(np.hypot(xy[:, 0], xy[:, 1]))
+        angle = np.radians(np.hypot(xy[:, 0], xy[:, 1]))
         azimuth = np.arctan2(xy[:, 1], xy[:, 0])
-        level = np.outer(along, np.cos(azimuth)) + np.outer(cross, np.sin(azimuth))
-        return np.sin(zenith) * level - np.cos(zenith) * nadir[:, np.newaxis]
+        level = np.outer(level_axes[0], np.cos(azimuth)) + np.outer(
+            level_axes[1], np.sin(azimuth)
+        )
+        return np.sin(angle) * level + np.cos(angle) * pole[:, np.newaxis]
 
     def project(xy: npt.NDArray) -> npt.NDArray:
         # longitudes and latitudes (degrees) of directions projected to the elevation
@@ -216,24 +336,27 @@ def _clip_to_horizon(
         count[index]
     )
     direction = unit[:, index] * (1 - fraction) + following[:, index] * fraction
+    if max_range is not None:
+        pole, level_axes = _get_projection_axes(direction, pole, along, cross)
     view = Polygon(to_plane(direction))
     if not view.is_valid:
         return None
-    # the horizon: lines of sight tangent to the ground, sampled in azimuth
-    azimuth = np.linspace(0, 2 * np.pi, 360, endpoint=False)
-    level = np.outer(along, np.cos(azimuth)) + np.outer(cross, np.sin(azimuth))
-    origin = np.repeat(position[:, np.newaxis], len(azimuth), axis=1)
-    limb = intersect_limb(
-        origin, level, np.cross(nadir[:, np.newaxis], level, axis=0), ground_elevation
+    # the limit of the directions that observe the elevation, about the pole
+    limit = Polygon(
+        to_plane(
+            _get_horizon_directions(position, axes, ground_elevation)
+            if max_range is None
+            else _get_range_directions(position, axes, max_range, elevation)
+        )
     )
-    horizon = Polygon(to_plane(limb - origin))
-    # a view whose center projects outside its boundary contains nadir, and
-    # lies outside its boundary; the mean direction of the boundary would not
-    # do, as it lies on the boundary of a view of 180 degrees about nadir
+    # a view whose center projects outside its boundary contains the direction
+    # opposite the pole, and lies outside its boundary; the mean direction of
+    # the boundary would not do, as it lies on the boundary of a view of 180
+    # degrees about that direction
     if view.contains(Point(to_plane(center[:, np.newaxis])[0])):
-        visible = shapely.intersection(view, horizon)
+        visible = shapely.intersection(view, limit)
     else:
-        visible = shapely.difference(horizon, view)
+        visible = shapely.difference(limit, view)
     parts = []
     for part in shapely.get_parts(visible):
         if not isinstance(part, Polygon) or part.is_empty:
@@ -289,6 +412,7 @@ def compute_footprint(
     attitude: Any = None,
     yaw_angle: float = 0,
     pixel_offset: tuple[float, float] | None = None,
+    max_range: float | None = None,
 ) -> list[Polygon | MultiPolygon]:
     """
     Compute the instantaneous instrument footprint. Supports both a scalar
@@ -298,7 +422,10 @@ def compute_footprint(
     from a surface platform), the footprint is the part of the view above
     the horizon, clipped to the lines of sight tangent to the ground: empty
     for a view entirely below the horizon, or an annulus for a view about
-    nadir that reaches above it.
+    nadir that reaches above it. Toward an elevation below the instrument,
+    rays that miss it are projected to the horizon or, with a `max_range`,
+    the footprint is the part of the view within that distance: empty for a
+    view entirely of the sky or beyond it.
 
     With a `pixel_offset`, the footprint is that of a pixel's view (whose
     fields of view are those of the pixel): about the pixel's line of
@@ -345,6 +472,10 @@ def compute_footprint(
             across track (positive left) and along track (positive forward),
             as of a `PointedInstrument`'s pixels, or `None` for the view
             itself.
+        max_range (float | None): The greatest horizontal distance (meters)
+            from the instrument of the footprint toward an elevation below it
+            (as of a `SurfacePlatform`), or `None` for no limit.
+
     Returns:
         list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]: The instrument footprint(s).
     """
@@ -419,10 +550,12 @@ def compute_footprint(
     looking_up = np.flatnonzero(
         is_looking_up(position[:, 0], elevation, ground_elevation)
     )
-    if len(looking_up) > 0:
+    clipped_steps = looking_up if max_range is None else np.arange(position.shape[-1])
+    if len(clipped_steps) > 0:
         # clip views toward a target above the instrument to the horizon
-        # (including views about nadir, whose boundaries may be visible),
-        # given the center of each view (its ray before adding its extent)
+        # (including views about nadir, whose boundaries may be visible), and
+        # those toward a target below it to the greatest range, given the
+        # center of each view (its ray before adding its extent)
         is_scan = view_geometry.is_scan
         _, center, *_ = compute_rays(
             orbit_track,
@@ -436,8 +569,8 @@ def compute_footprint(
             pitch_angle + (along_offset if along_first else 0) if is_scan else 0,
             frame_offset=None if is_scan else pixel_offset,
         )
-        for i in looking_up:
-            clipped = _clip_to_horizon(
+        for i in clipped_steps:
+            clipped = _clip_view(
                 position[:, 0, i],
                 direction[:, :, i],
                 center[:, 0, i],
@@ -445,6 +578,7 @@ def compute_footprint(
                 along[:, 0, i],
                 elevation,
                 ground_elevation,
+                max_range=None if i in looking_up else max_range,
             )
             if clipped is not None:
                 footprints[i] = clipped

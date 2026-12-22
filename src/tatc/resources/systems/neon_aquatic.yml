@@ -1,0 +1,39 @@
+id: neon_aquatic
+name: National Ecological Observatory Network aquatic sites
+aliases: [NEON aquatic, NEON water quality]
+system_class: surface_network
+selection: The NSF's continental network of standardized ecological observatories, whose aquatic sites (wadeable streams, lakes, and non-wadeable rivers) each have water-quality sondes that measure the temperature, conductance, dissolved oxygen, pH, turbidity, chlorophyll, and dissolved organic matter of the water, planned to operate for 30 years.
+operator: Battelle, for the U.S. National Science Foundation
+stations:
+  file: neon_aquatic.csv
+  as_of: 2026-12-22
+  provenance:
+    kind: measured
+    source: validate_system_neon.py --fit, the primary water-quality sensors of NEON's aquatic sites in its Data Portal API (the buoy of each lake or river, the active downstream sensor station of each stream), at their surveyed positions and elevations
+    platforms: [neon_aquatic]
+    period: "2026-12-22"
+default_configuration: sensors
+configurations:
+  sensors:
+    grade: siting
+    description: Each site's in-situ water-quality sondes, at the buoy of a lake or river or the downstream sensor station of a stream, representing a disk about the sensors.
+    height: 0.5
+    instruments:
+      - type: in_situ
+        parameters:
+          name: NEON water quality
+          radius: 1000
+        provenance:
+          radius:
+            kind: placeholder
+            source: An assumption of the area a site's samples represent (a radius of 1 km, about the length of a stream's sampling reach), not a property of the sensors; give the radius for the variable of a study when building stations (build(radius=...))
+    provenance:
+      height:
+        kind: placeholder
+        source: The sondes are submerged (below the surface of a lake or river, near the bed of a stream), but a station needs a positive height; a nominal 0.5 m above the table's elevation sets only the altitude of the in-situ instrument, whose footprint does not depend on it
+limitations:
+  - The footprint of each site's in-situ instrument is a disk of an assumed radius; the water's properties represent the stream's upstream watershed or the lake's mixed layer, not a disk about the sensors.
+  - Each site is at its primary water-quality sensors; a stream's upstream sensor station (S1), about 80 to 360 m away, and the sites' meteorological stations and groundwater wells are not represented.
+  - The positions of the sensors are not tested against an independent source.
+  - The sondes of the Arctic sites (OKSR and TOOK) measure only in the open-water season, about June to October; the table lists every site whatever the season.
+  - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the sondes' sampling intervals.

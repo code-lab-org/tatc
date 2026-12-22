@@ -1,0 +1,55 @@
+id: phenocam
+name: PhenoCam Network
+aliases: [PhenoCam]
+system_class: surface_network
+selection: A cooperative network of digital cameras, mostly in North America, that image vegetation canopies every 30 minutes through the day to track their phenology (the green chromatic coordinate of regions of interest), many at flux towers and NEON sites.
+operator: Northern Arizona University, with the institutions that host its cameras
+stations:
+  file: phenocam.csv
+  as_of: 2026-12-22
+  provenance:
+    kind: measured
+    source: validate_system_phenocam.py --fit, the active cameras of PhenoCam's API with a compass orientation and an elevation, at their positions and ground elevations, with the azimuths of their orientations as their headings
+    platforms: [phenocam]
+    period: "2026-12-22"
+default_configuration: camera
+configurations:
+  camera:
+    grade: siting
+    description: Each camera's oblique view of the canopy, toward its compass orientation and below the horizon, as PhenoCam's protocol mounts cameras, out to an assumed range.
+    height: 10
+    max_range: 500
+    provenance:
+      height:
+        kind: placeholder
+        source: PhenoCam's protocol mounts cameras 5 to 10 m above the canopy (PhenoCam Installation Instructions, revised August 2022), but neither the canopy heights of sites nor the heights of cameras are given; an assumption of 10 m above the ground
+      max_range:
+        kind: placeholder
+        source: An assumption of the distance within which a camera's images resolve the canopy of its regions of interest (500 m), not a property of the cameras; views beyond the horizon would otherwise extend to it
+    instruments:
+      - type: pointed
+        parameters:
+          name: PhenoCam
+          pitch_angle: 78.45
+          cross_track_field_of_view: 49.4
+          along_track_field_of_view: 37.6
+          is_rectangular: true
+        provenance:
+          pitch_angle:
+            kind: placeholder
+            source: The protocol's ideal image of about 80% canopy and 20% sky with the horizon in view (PhenoCam Installation Instructions, revised August 2022), for the field of view below; the horizon a fifth of the image below its top is 11.55 deg above the center of the view, which is 78.45 deg from nadir toward the heading
+          cross_track_field_of_view: &fov
+            kind: placeholder
+            source: The protocol's standard 6.2 mm lens on the StarDot NetCam SC 5MP's sensor of 2592 x 1920 pixels (PhenoCam Installation Instructions, revised August 2022), assuming pixels of 2.2 micrometers (a 1/2.5-inch sensor), so 49.4 deg across (horizontal) and 37.6 deg along (vertical); other lenses and cameras differ
+          along_track_field_of_view: *fov
+          is_rectangular:
+            kind: nominal
+            source: A camera's image is rectangular
+limitations:
+  - The views are nominal, not of each camera; heights, tilts, lenses, and fields of view vary among cameras and are not given; only the heading of each is its own, to the nearest of 16 compass points.
+  - Each view is clipped at an assumed range; a camera's regions of interest (as PhenoCam delineates them in its images) are not represented.
+  - The heights of NEON's mid-tower and understory cameras, and of cameras on short masts over grassland and crops, are much less than the assumed height.
+  - Positions are as PhenoCam lists them, which for some cameras are of their sites rather than of their towers (NEON's BLAN cameras are listed at the site, 3.9 km from the tower that carries them).
+  - Active cameras without a compass orientation or an elevation (about a sixth of them), or looking up, are not included; nor are those that PhenoCam describes as listed away from their actual positions (haha and honouliuli, in Hawaii), or whose listed elevations differ from the USGS 3DEP DEM by more than 500 m (castlevalley, usdadfrc, and warrenwilson).
+  - Ground elevations are as PhenoCam lists them; about 20 cameras in the United States differ from 3DEP by 60 to 360 m, and elevations elsewhere are not tested.
+  - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the cameras' half-hourly images.

@@ -73,10 +73,20 @@ def render_configuration(entry, key: str) -> str:
         )
     else:
         parts.append(
-            f"Instruments {configuration.height:g} m above the ground: "
+            (
+                "Instruments at each station's height above the ground (of the "
+                "table): "
+                if configuration.height is None
+                else f"Instruments {configuration.height:g} m above the ground: "
+            )
             + ", ".join(
                 f"{escape(spec.parameters['name'])} (``{spec.type}``)"
                 for spec in configuration.instruments
+            )
+            + (
+                ""
+                if configuration.max_range is None
+                else f", observing within {configuration.max_range:g} m"
             )
             + ".\n"
         )
