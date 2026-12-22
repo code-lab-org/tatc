@@ -14,7 +14,7 @@ from .mog import MOGConstellation
 from .satellite import Satellite
 from .soc import SOCConstellation
 from .train import TrainConstellation
-from .walker import WalkerConfiguration, WalkerConstellation
+from .walker import WalkerConfiguration, WalkerConstellation, WalkerDistribution
 
 _FIELD_TYPES = {
     "delays": "common_ground_track",
@@ -69,4 +69,5 @@ __all__ = [
     "TrainConstellation",
     "WalkerConfiguration",
     "WalkerConstellation",
+    "WalkerDistribution",
 ]

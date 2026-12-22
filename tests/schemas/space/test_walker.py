@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 from pydantic import ValidationError
 
-from tatc.schemas import CircularOrbit, WalkerConstellation
+from tatc.schemas import CircularOrbit, WalkerConstellation, WalkerDistribution
 
 
 class TestWalkerConstellation(unittest.TestCase):
@@ -364,22 +364,49 @@ class TestWalkerConstellation(unittest.TestCase):
             delta=0.001,
         )
 
-    def test_generate_members_fills_every_plane(self):
+    def test_invalid_distribution(self):
+        """
+        Test that an unknown distribution raises a ValidationError.
+        """
+        with self.assertRaises(ValidationError):
+            WalkerConstellation(**{**self.d420_data, "distribution": "even"})
+
+    def test_distribution_round_trip(self):
+        """
+        Test that satellites are spread by default, and that the distribution
+        is kept in serialized constellations.
+        """
+        self.assertEqual(self.d420_con.distribution, WalkerDistribution.SPREAD)
+        con = WalkerConstellation(**{**self.d420_data, "distribution": "fill"})
+        self.assertEqual(
+            WalkerConstellation.model_validate_json(con.model_dump_json()), con
+        )
+
+    def test_generate_members_distribution(self):
         """
         Test that satellites that do not divide evenly among the planes are
-        in every plane, with one more in the first planes, for both
-        configurations. Filling planes to the maximum in turn left 5
-        satellites in only 3 of 4 planes, and 10 as 3 + 3 + 3 + 1.
+        in every plane, with one more in the first planes, if spread, and fill
+        each plane before the next if not, for both configurations.
         """
         for configuration in ("delta", "star"):
-            for satellites, planes, expected in (
-                (5, 4, [2, 1, 1, 1]),
-                (10, 4, [3, 3, 2, 2]),
-                (7, 5, [2, 2, 1, 1, 1]),
-                (5, 5, [1, 1, 1, 1, 1]),
-                (8, 4, [2, 2, 2, 2]),
+            for satellites, planes, distribution, expected in (
+                (5, 4, "spread", [2, 1, 1, 1]),
+                (5, 4, "fill", [2, 2, 1, 0]),
+                (10, 4, "spread", [3, 3, 2, 2]),
+                (10, 4, "fill", [3, 3, 3, 1]),
+                (9, 7, "spread", [2, 2, 1, 1, 1, 1, 1]),
+                (9, 7, "fill", [2, 2, 2, 2, 1, 0, 0]),
+                (5, 5, "spread", [1, 1, 1, 1, 1]),
+                (5, 5, "fill", [1, 1, 1, 1, 1]),
+                (8, 4, "spread", [2, 2, 2, 2]),
+                (8, 4, "fill", [2, 2, 2, 2]),
             ):
-                with self.subTest(configuration, satellites=satellites, planes=planes):
+                with self.subTest(
+                    configuration,
+                    satellites=satellites,
+                    planes=planes,
+                    distribution=distribution,
+                ):
                     con = WalkerConstellation(
                         **{
                             **self.d420_data,
@@ -387,8 +414,10 @@ class TestWalkerConstellation(unittest.TestCase):
                             "number_satellites": satellites,
                             "number_planes": planes,
                             "relative_spacing": 1,
+                            "distribution": distribution,
                         }
                     )
+                    self.assertEqual(con.get_plane_sizes(), expected)
                     members = con.generate_members()
                     self.assertEqual(len({m.name for m in members}), satellites)
                     lead = con.orbit

@@ -44,7 +44,7 @@ Changed:
  - `Architecture.with_members` takes constellations, whose satellites it adds, and the `satellites` of an `Architecture` may be one constellation.
  - The pixels of a view (`PointedInstrument.compute_footprint_pixel_array`) are projected together: about 50 times faster for a view of 96 pixels at one time, and up to about twice as fast at many times.
  - Architectures of thousands of satellites are created faster (5,000 in 6 ms rather than 400 ms).
- - A `WalkerConstellation` whose satellites do not divide evenly among its planes has satellites in every plane, with one more in the first planes: 5 satellites in 4 planes are 2 + 1 + 1 + 1, rather than 2 + 2 + 1 with an empty plane, and 10 are 3 + 3 + 2 + 2, rather than 3 + 3 + 3 + 1. Even constellations are unchanged.
+ - A `WalkerConstellation` whose satellites do not divide evenly among its planes has satellites in every plane, with one more in the first planes: 5 satellites in 4 planes are 2 + 1 + 1 + 1. Its new field `distribution` is `"spread"` by default; `"fill"` fills each plane before the next, as before (2 + 2 + 1, with an empty plane). `get_plane_sizes` gives the number of satellites in each plane. Even constellations are unchanged.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.

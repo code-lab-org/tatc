@@ -27,6 +27,19 @@ class WalkerConfiguration(str, Enum):
     STAR = "star"
 
 
+class WalkerDistribution(str, Enum):
+    """
+    Enumeration of the ways to distribute satellites among the planes of a
+    Walker constellation if they do not divide evenly. `SPREAD` has satellites
+    in every plane, with one more in the first planes (5 satellites in 4 planes
+    are 2 + 1 + 1 + 1). `FILL` fills each plane before the next, so that the
+    last planes may have fewer or none (2 + 2 + 1 + 0).
+    """
+
+    SPREAD = "spread"
+    FILL = "fill"
+
+
 class WalkerConstellation(BaseConstellation):
     """
     A constellation that arranges member satellites following the Walker pattern.
@@ -45,10 +58,18 @@ class WalkerConstellation(BaseConstellation):
     number_planes: int = Field(
         default=1,
         description="The number of equally-spaced planes in a Walker Delta "
-        + "constellation. Ranges from 1 to (number of satellites). If the "
-        + "satellites do not divide evenly among the planes, the first planes "
-        + "have one more satellite than the others.",
+        + "constellation. Ranges from 1 to (number of satellites).",
         ge=1,
+    )
+    distribution: WalkerDistribution = Field(
+        default=WalkerDistribution.SPREAD,
+        description="Distribution of satellites among the planes if they do not "
+        + "divide evenly: `spread` (default) has satellites in every plane, with "
+        + "one more in the first planes (5 satellites in 4 planes are "
+        + "2 + 1 + 1 + 1), and `fill` fills each plane before the next, so that "
+        + "the last planes may have fewer or none (2 + 2 + 1 + 0). Satellites "
+        + "have the same spacing in every plane, with gaps in place of those "
+        + "missing.",
     )
     relative_spacing: int = Field(
         default=0,
@@ -117,19 +138,36 @@ class WalkerConstellation(BaseConstellation):
     def get_satellites_per_plane(self) -> int:
         """
         Gets the (max) number of satellites per plane. If the satellites do
-        not divide evenly among the planes, the first planes have this number
-        and the others one fewer.
+        not divide evenly among the planes, some have fewer (see
+        `get_plane_sizes`).
 
         Returns:
             int: number of satellites per plane
         """
         return math.ceil(self.number_satellites / self.number_planes)
 
+    def get_plane_sizes(self) -> list[int]:
+        """
+        Gets the number of satellites in each plane, following the
+        `distribution` if they do not divide evenly among the planes.
+
+        Returns:
+            list[int]: number of satellites in each plane
+        """
+        if self.distribution == WalkerDistribution.FILL:
+            most = self.get_satellites_per_plane()
+            return [
+                min(most, max(0, self.number_satellites - plane * most))
+                for plane in range(self.number_planes)
+            ]
+        fewest, extra = divmod(self.number_satellites, self.number_planes)
+        return [fewest + (plane < extra) for plane in range(self.number_planes)]
+
     def get_delta_mean_anomaly_within_planes(self) -> float:
         """
         Gets the difference in mean anomaly (decimal degrees) for adjacent
-        member satellites within a single plane. Planes with one fewer
-        satellite have the same spacing, with a gap in place of the last.
+        member satellites within a single plane. Planes with fewer
+        satellites have the same spacing, with gaps in place of the last.
 
         Returns:
             float: difference in mean anomaly
@@ -185,11 +223,10 @@ class WalkerConstellation(BaseConstellation):
         within_planes = self.get_delta_mean_anomaly_within_planes()
         between_planes = self.get_delta_mean_anomaly_between_planes()
         delta_raan = self.get_delta_raan_between_planes()
-        fewest, extra = divmod(self.number_satellites, self.number_planes)
         slots = [
             (plane, index)
-            for plane in range(self.number_planes)
-            for index in range(fewest + (plane < extra))
+            for plane, size in enumerate(self.get_plane_sizes())
+            for index in range(size)
         ]
         return [
             Satellite(
