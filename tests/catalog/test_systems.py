@@ -278,6 +278,21 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "hivis": (
+        "partial",
+        {
+            "camera": (
+                "partial",
+                0,
+                [
+                    "ground_elevation_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
     "icesat_2": (
         "validated",
         {
@@ -739,9 +754,27 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "usgs_streamgages": (
+        "partial",
+        {
+            "gauge": (
+                "partial",
+                0,
+                [
+                    "ground_elevation_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
 }
 
 EPOCH = datetime(2026, 11, 1, tzinfo=timezone.utc)
+# surface networks whose stations may share a position (see
+# `test_surface_stations_are_distinct`)
+SHARED_POSITIONS = {"hivis", "usgs_streamgages"}
 
 
 def _system_data(system_id: str) -> dict:
@@ -943,6 +976,28 @@ class TestLoading(unittest.TestCase):
             get_system("jpss").build(
                 epoch=EPOCH, payload=False, members=["noaa-20", "NOAA-20"]
             )
+
+    def test_members_differing_in_case(self):
+        """
+        Test that members whose identifiers differ only in case are each found
+        by their own, and by neither in another case.
+        """
+        hivis = get_system("hivis")
+        pair = [
+            "IN_Black_Creek_at_Darling_Road_near_Harlan",
+            "IN_Black_Creek_at_Darling_road_near_Harlan",
+        ]
+        for identifier in pair:
+            self.assertEqual(hivis.get_member_id(identifier), identifier)
+        # every member is built by its identifier, the pair among them
+        members = hivis.get_members()
+        self.assertTrue(set(pair) <= set(members))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            stations = hivis.build(members=members)
+        self.assertEqual([station.name for station in stations], members)
+        with self.assertRaisesRegex(ValueError, "several members"):
+            hivis.get_member_id(pair[0].lower())
 
     def test_clear_cache(self):
         """
@@ -1750,12 +1805,15 @@ class TestBuild(unittest.TestCase):
     def test_surface_stations_are_distinct(self):
         """
         Test that no two stations of a surface network are at the same position,
-        as repeated records of a station are, except in networks of cameras
-        (whose tables give headings), several of which may share a mount.
+        as repeated records of a station are, except in networks whose stations
+        may share a position: of cameras (whose tables give headings, or HIVIS's
+        cameras at a streamgage), several of which may share a mount, and of
+        streamgages, which may be above and below a dam or structure at one
+        position.
         """
         for system in list_systems(system_class="surface_network"):
             table = system.stations.load()
-            if "heading" in table.columns:
+            if "heading" in table.columns or system.id in SHARED_POSITIONS:
                 continue
             # about 100 m
             points = MultiPoint(table[["longitude", "latitude"]].to_numpy())
