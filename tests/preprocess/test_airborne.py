@@ -230,6 +230,29 @@ class TestSampleFlightPlan(unittest.TestCase):
         )
         Trajectory.from_dataframe(states)
 
+    def test_hold_between_legs(self):
+        """
+        Tests that a hold keeps the track of the path before it, so that a
+        straight path with a hold has no roll.
+        """
+        plan = pd.DataFrame(
+            {
+                "geometry": [
+                    LineString([(0, 0), (-0.1, 0)]),
+                    LineString([(-0.1, 0), (-0.1, 0)]),
+                    LineString([(-0.1, 0), (-0.2, 0)]),
+                ],
+                "time_to_segment": [1.0, 1.0, 1.0],
+                "start_altitude": [1e4] * 3,
+                "end_altitude": [1e4] * 3,
+                "crab_angle_deg": [5.0, np.nan, 5.0],
+            }
+        )
+        states = estimate_attitude(sample_flight_plan(plan, TAKEOFF))
+        np.testing.assert_allclose(states.track, 270)
+        np.testing.assert_allclose(states.roll, 0, atol=1e-6)
+        self.assertEqual(set(states.heading.round(6)), {270.0, 275.0})
+
     @unittest.skipUnless(HAS_HYPLAN, "requires hyplan")
     def test_hyplan(self):
         """

@@ -20,7 +20,12 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from ..utils._grids import FieldGrid, unit_vectors
+from ..utils._grids import (
+    LATITUDE_NAMES,
+    LONGITUDE_NAMES,
+    FieldGrid,
+    unit_vectors,
+)
 from ..utils._polygons import repair_polygon, split_polygon
 
 _REDUCTIONS = ("min", "max", "mean", "integral")
@@ -42,7 +47,9 @@ def _get_frame_duration(
     if given is not None:
         duration = pd.Timedelta(given)
     elif len(times) > 1:
-        duration = pd.Timedelta(np.median(np.diff(times.as_unit("ns").asi8)), unit="ns")
+        duration = pd.Timedelta(
+            np.median(np.abs(np.diff(times.as_unit("ns").asi8))), unit="ns"
+        )
     else:
         raise ValueError("a mask of one time needs a frame_duration")
     if duration <= pd.Timedelta(0):
@@ -51,27 +58,31 @@ def _get_frame_duration(
 
 
 def _check_coordinates(
-    name: str, variable: Any, mask: Any, dims: Sequence[str]
+    name: str, variable: Any, mask: Any, coordinates: Sequence[str]
 ) -> None:
     """
-    Checks that a variable's coordinates are those of the mask along each
-    dimension that both have coordinates of, as its values are matched to the
+    Checks that a variable's coordinates are those of the mask, where both have
+    them over the same dimensions and sizes, as its values are matched to the
     mask's cells by their order.
     """
-    for dim in dims:
-        if dim not in variable.coords or dim not in mask.coords:
+    for coordinate in coordinates:
+        if coordinate not in variable.coords or coordinate not in mask.coords:
             continue
-        given, expected = variable[dim].to_numpy(), mask[dim].to_numpy()
-        if given.shape != expected.shape:
-            continue  # (as the shape of the variable, checked for them all)
+        given, expected = variable.coords[coordinate], mask.coords[coordinate]
+        if set(given.dims) != set(expected.dims) or given.sizes != expected.sizes:
+            continue  # (the shape of the variable is checked elsewhere)
+        given, expected = (
+            given.transpose(*expected.dims).to_numpy(),
+            expected.to_numpy(),
+        )
         if np.issubdtype(expected.dtype, np.number):
             same = np.allclose(given, expected, rtol=1e-5, atol=1e-4, equal_nan=True)
         else:
             same = np.array_equal(given, expected)
         if not same:
             raise ValueError(
-                f"variable {name!r} must have the mask's coordinates along "
-                + f"{dim!r}, in the same order"
+                f"variable {name!r} must have the mask's coordinates "
+                + f"{coordinate!r}, in the same order"
             )
 
 
@@ -139,27 +150,43 @@ def _cut_at_antimeridian(
     return np.insert(columns, gaps, -1), np.insert(corners, gaps, east[gaps - 1])
 
 
+def _extrapolate(vectors: np.ndarray) -> np.ndarray:
+    """
+    Fills missing vectors (`NaN`) of a grid (rows, columns, components) beside
+    others: the mean of the linear extrapolations of the two next to each along
+    its row and column, on either side (or the one next to it, if alone).
+    """
+    missing = np.isnan(vectors).any(axis=-1)
+    wide = np.pad(vectors, ((2, 2), (2, 2), (0, 0)), constant_values=np.nan)
+    row, column = np.nonzero(missing)
+    linear, nearest = [], []
+    for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        near = wide[row + 2 + i, column + 2 + j]
+        linear.append(2 * near - wide[row + 2 + 2 * i, column + 2 + 2 * j])
+        nearest.append(near)
+    filled = vectors.copy()
+    # (a mean without the missing, of none is missing)
+    for estimates in (nearest, linear):
+        known = ~np.isnan(estimates)
+        count = known.sum(axis=0)
+        mean = np.where(known, estimates, 0).sum(axis=0) / np.maximum(count, 1)
+        filled[row, column] = np.where(count > 0, mean, filled[row, column])
+    return filled
+
+
 def _get_corners(grid: FieldGrid) -> tuple[np.ndarray, np.ndarray]:
     """
     Gets the longitudes and latitudes (degrees) of the corners of the cells
     of a curvilinear grid, with shape (rows + 1, columns + 1): the means of
     the unit vectors of the four cells around each corner (extrapolated
-    linearly beyond its outer cells).
+    linearly beyond its outer cells and those without coordinates).
     """
     rows, columns = grid.shape
     vectors = unit_vectors(grid.longitude, grid.latitude).reshape(rows, columns, 3)
-    padded = np.zeros((rows + 2, columns + 2, 3))
+    padded = np.full((rows + 2, columns + 2, 3), np.nan)
     padded[1:-1, 1:-1] = vectors
-    if rows > 1:
-        padded[0, 1:-1] = 2 * vectors[0] - vectors[1]
-        padded[-1, 1:-1] = 2 * vectors[-1] - vectors[-2]
-    else:
-        padded[0, 1:-1] = padded[-1, 1:-1] = vectors[0]
-    if columns > 1:
-        padded[:, 0] = 2 * padded[:, 1] - padded[:, 2]
-        padded[:, -1] = 2 * padded[:, -2] - padded[:, -3]
-    else:
-        padded[:, 0] = padded[:, -1] = padded[:, 1]
+    # the cells beyond each side, then those beyond two (as at the corners)
+    padded = _extrapolate(_extrapolate(padded))
     corners = (
         padded[:-1, :-1] + padded[1:, :-1] + padded[:-1, 1:] + padded[1:, 1:]
     ) / 4
@@ -344,7 +371,8 @@ def find_features(
     around the globe. The mask may be on a regular grid (latitude and
     longitude dimensions) or a curvilinear grid (two-dimensional latitude and
     longitude coordinates; see `tatc.analysis.sample_field`), whose cells'
-    corners are midway between their centers.
+    corners are midway between their centers, and whose cells without
+    coordinates (`NaN`) are in no feature.
 
     Gives each feature's `frame` (the index of its time), `label` (its label
     in the frame, as in the labels returned with `return_labels`), `time`,
@@ -435,8 +463,10 @@ def find_features(
         )
         for name, variable in (variables or {}).items()
     }
+    coordinates = [time_dim, *grid.dims, *LATITUDE_NAMES, *LONGITUDE_NAMES]
+    coordinates += [dimensions[key] for key in ("lat", "lon") if key in dimensions]
     for name, variable in (variables or {}).items():
-        _check_coordinates(name, variable, mask, (time_dim, *grid.dims))
+        _check_coordinates(name, variable, mask, coordinates)
     for name, variable in values.items():
         if variable.shape != ordered.shape:
             raise ValueError(
@@ -461,6 +491,10 @@ def find_features(
     if data.dtype != bool:
         data = data.astype(float) if data.dtype == object else data
         data = (data != 0) & ~np.isnan(data)
+    # (cells without coordinates are in no feature)
+    data = data & np.isfinite(cell_vectors).all(axis=1).reshape(grid.shape)
+    areas = np.where(np.isfinite(areas), areas, 0.0)
+    cell_vectors = np.nan_to_num(cell_vectors)
     all_labels = np.zeros(data.shape, dtype=np.int32)
     frames = []
     for frame, time in enumerate(times):

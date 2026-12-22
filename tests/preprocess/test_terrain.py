@@ -23,6 +23,7 @@ try:
     from rasterio.transform import from_origin
 except ImportError as error:
     raise unittest.SkipTest("requires the optional 'rasterio' dependency") from error
+from pyproj import Geod, Transformer
 from shapely.geometry import Point, box
 
 from tatc import constants
@@ -145,6 +146,22 @@ class TestGetCopernicusDemTileUrls(unittest.TestCase):
         self.assertIn("N40_00_W105_00", url)
         (url,) = get_copernicus_dem_tile_urls(-39.0006, 80.5)
         self.assertIn("N80_00_W039_00", url)
+
+    def test_tiles_cover_circles(self):
+        """
+        Test that the tiles cover the whole circle on the ellipsoid, whose
+        latitudes near the equator are wider than those of a sphere.
+        """
+        geod = Geod(ellps="WGS84")
+        azimuths = np.arange(0, 360, 5.0)
+        for latitude in (0.1005, -0.0985, 0.0962, 45.1, -66.4, 88.5):
+            urls = get_copernicus_dem_tile_urls(20.5, latitude, radius=100000)
+            lon, lat, _ = geod.fwd(
+                np.full(72, 20.5), np.full(72, latitude), azimuths, np.full(72, 1e5)
+            )
+            for point in zip(lon, lat):
+                (url,) = get_copernicus_dem_tile_urls(*point)
+                self.assertIn(url, urls)
 
     def test_positive_radius_spans_multiple_tiles(self):
         """
@@ -833,6 +850,65 @@ class TestDemSources(unittest.TestCase):
         self.assertLess(np.ptp(mask.min_elevation_angle), 0.01)
         with self.assertRaises(ValueError):
             sample_dem_elevation(path, -112.4, 35.2)
+
+    def test_polar_dems(self):
+        """
+        Test that DEMs of polar stereographic projections (as those of the
+        Arctic and Antarctica) are sampled in their own cells, at a pole and
+        across the antimeridian, by itself and as adjacent tiles.
+        """
+        for crs, sign in (("EPSG:3413", 1), ("EPSG:3031", -1)):
+            project = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+            for longitude, latitude in ((-180.0, 75.0), (10.0, 89.95)):
+                x, y = project.transform(longitude, sign * latitude)
+                west, north = round(x, -3) - 5e4, round(y, -3) + 5e4
+                column, row = np.meshgrid(np.arange(500), np.arange(500))
+                # (rising 1 meter per cell east and 2 per cell south)
+                data = (column + 2 * row).astype(np.float32)
+                name = f"{crs[5:]}_{latitude}"
+                tiles = [
+                    _write_dem(
+                        self.directory / f"{name}_{start}.tif",
+                        data[:, start : start + 250],
+                        west + 200 * start,
+                        north,
+                        200,
+                        crs=crs,
+                    )
+                    for start in (0, 250)
+                ]
+                columns, rows = np.array([20.3, 249.8, 480.6]), np.array(
+                    [30.4, 250.5, 9.5]
+                )
+                lon, lat = project.transform(
+                    west + 200 * columns, north - 200 * rows, direction="INVERSE"
+                )
+                for i in range(3):
+                    self.assertEqual(
+                        sample_dem_elevation(tiles, lon[i], lat[i]),
+                        int(columns[i]) + 2 * int(rows[i]),
+                    )
+                scale = Geod(ellps="WGS84").inv(
+                    lon[0],
+                    lat[0],
+                    *project.transform(
+                        west + 200 * columns[0] + 200,
+                        north - 200 * rows[0],
+                        direction="INVERSE",
+                    ),
+                )[2]
+                slope, _ = compute_terrain_slope_aspect(tiles, lon, lat, baseline=300)
+                expected = np.degrees(np.arctan(np.sqrt(5) / scale))
+                np.testing.assert_allclose(slope, expected, rtol=0.01)
+
+    def test_unknown_station(self):
+        """
+        Test that a station without a position or elevation raises an error,
+        rather than having a mask without blockage.
+        """
+        for station in ((np.nan, 40, 0), (-104, np.nan, 0), (-104, 40, np.nan)):
+            with self.assertRaisesRegex(ValueError, "finite"):
+                compute_terrain_mask(self.path, *station)
 
     def test_missing_values_and_edges(self):
         """

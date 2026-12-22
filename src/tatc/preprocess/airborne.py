@@ -57,7 +57,8 @@ def sample_flight_plan(
     ground speed is the horizontal speed at the aircraft's altitude (see
     `tatc.schemas.Trajectory.ground_speed`), as for
     `tatc.schemas.Trajectory.from_waypoints`. The track is the
-    direction of the path at each state, and the heading the track plus the
+    direction of the path at each state (of a path without length, as a hold,
+    that of the path before it), and the heading the track plus the
     crab angle that HyPlan computes for a flight line in a wind (or the
     track elsewhere). The roll and pitch are not given (see
     `estimate_attitude`).
@@ -125,7 +126,6 @@ def sample_flight_plan(
         # (with the radius of curvature of the ellipsoid along the track)
         radius = get_radius_of_curvature(lat, track)
         crab = getattr(row, "crab_angle_deg", np.nan)
-        heading = track + (0.0 if pd.isna(crab) else float(crab))
         parts.append(
             pd.DataFrame(
                 {
@@ -133,12 +133,13 @@ def sample_flight_plan(
                     "latitude": lat,
                     "longitude": lon,
                     "altitude": altitude,
-                    "track": track,
+                    # (unknown for a path without length, until it is joined)
+                    "track": track if cumulative[-1] > 0 else np.nan,
                     "ground_speed": cumulative[-1]
                     / duration[i]
                     * (radius + altitude)
                     / radius,
-                    "heading": np.mod(heading, 360.0),
+                    "heading": 0.0 if pd.isna(crab) else float(crab),
                     "segment_type": getattr(row, "segment_type", None),
                     "segment_name": getattr(row, "segment_name", None),
                 }
@@ -150,6 +151,9 @@ def sample_flight_plan(
         )
     states = pd.concat(parts, ignore_index=True)
     states["time"] = pd.to_datetime(states["time"], utc=True)
+    states["track"] = states["track"].ffill().bfill().fillna(0.0)
+    # the crab angle from the track
+    states["heading"] = np.mod(states["track"] + states["heading"], 360.0)
     return states
 
 

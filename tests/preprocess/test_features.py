@@ -8,6 +8,7 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 import pytest
+import shapely
 from pyproj import Geod
 
 from tatc import constants
@@ -212,6 +213,45 @@ class TestFindFeatures(unittest.TestCase):
         features = find_features(mask, frame_duration=timedelta(hours=1))
         self.assertEqual(len(features), 1)
         self._check_areas(features)
+
+    def test_curvilinear_without_coordinates(self):
+        """
+        Cells without coordinates (as beyond the edge of a swath) are in no
+        feature, and the cells beside them keep their areas and corners.
+        """
+        lon, lat = np.meshgrid(self.lon, self.lat)
+        full = np.broadcast_to(lat, self.mask.shape) > 5
+        missing = (lat > 7) & (lon > 12)
+        lon[missing] = lat[missing] = np.nan
+        coordinates = {"time": self.mask.time.values}
+        coordinates |= {"lat": (("y", "x"), lat), "lon": (("y", "x"), lon)}
+        mask = xr.DataArray(full, dims=("time", "y", "x"), coords=coordinates)
+        features = find_features(mask)
+        self.assertEqual(len(features), 2)
+        np.testing.assert_array_equal(features.n_cells, np.sum(full[0] & ~missing))
+        self._check_areas(features)
+        # the corner of the hole in the feature
+        self.assertFalse(features.geometry[0].contains(shapely.Point(12.2, 7.2)))
+        self.assertTrue(features.geometry[0].contains(shapely.Point(11.9, 6.9)))
+
+    def test_curvilinear_variables(self):
+        """Variables in another order on a curvilinear grid are rejected."""
+        lon, lat = np.meshgrid(self.lon, self.lat)
+        mask = xr.DataArray(
+            self.mask.values,
+            dims=("time", "y", "x"),
+            coords={
+                "time": self.mask.time.values,
+                "lat": (("y", "x"), lat),
+                "lon": (("y", "x"), lon),
+            },
+        )
+        self.assertIn("mean_v", find_features(mask, {"v": mask * 1.0}))
+        for dim in ("y", "x"):
+            with self.assertRaisesRegex(ValueError, "coordinates"):
+                find_features(
+                    mask, {"v": (mask * 1.0).isel({dim: slice(None, None, -1)})}
+                )
 
     def test_variables_of_other_coordinates(self):
         """Variables in another order than the mask's are rejected."""

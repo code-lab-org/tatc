@@ -28,6 +28,7 @@ import pandas as pd
 
 from .. import constants
 from .._core.warnings import warn
+from ..schemas.air._paths import get_radius_of_curvature
 from ..schemas.surface import RadarStation, SurfacePlatform, TerrainMask
 from ..utils.geoid import compute_geoid_height
 from ..utils.geometry import geodesic_destination
@@ -58,8 +59,9 @@ def _get_search_bounds(
     longitude: float, latitude: float, radius: float
 ) -> tuple[float, float, float, float]:
     """
-    Gets the longitude/latitude bounds of a circle about a point on a
-    sphere of the Earth's mean radius: a spherical cap, whose longitudes
+    Gets longitude/latitude bounds that contain a circle about a point on the
+    WGS 84 ellipsoid: those of a spherical cap of the ellipsoid's least radius
+    of curvature in it (along the meridian nearest the equator), whose longitudes
     extend asin(sin r / cos lat) about its center, or every longitude
     (-180 to 180) if it contains a pole. Longitudes about the center are
     not wrapped (they may extend past -180 or 180).
@@ -73,7 +75,9 @@ def _get_search_bounds(
         tuple[float, float, float, float]: The minimum longitude, minimum
         latitude, maximum longitude, and maximum latitude (decimal degrees).
     """
-    lat_buffer = math.degrees(radius / constants.EARTH_MEAN_RADIUS)
+    least_radius = get_radius_of_curvature(0.0, 0.0)
+    lowest = max(abs(latitude) - math.degrees(radius / least_radius), 0.0)
+    lat_buffer = math.degrees(radius / get_radius_of_curvature(lowest, 0.0))
     min_lat = max(latitude - lat_buffer, -90.0)
     max_lat = min(latitude + lat_buffer, 90.0)
     if lat_buffer >= 90 - abs(latitude):
@@ -172,9 +176,8 @@ def sample_dem_elevation(
 
     Args:
         dem_paths (str | os.PathLike | Sequence[str | os.PathLike]):
-            One or
-            more DEM raster sources, each either a local file path or an
-            HTTP(S) URL to a Cloud-Optimized GeoTIFF (COG), tried in order.
+            One or more DEM raster sources, each either a local file path or
+            an HTTP(S) URL to a Cloud-Optimized GeoTIFF (COG), tried in order.
         longitude (float): Longitude (decimal degrees) of the sample point.
         latitude (float): Latitude (decimal degrees) of the sample point.
         above_ellipsoid (bool): `True` to give the elevation above the WGS
@@ -226,7 +229,7 @@ def compute_terrain_mask(
     the azimuth's blocking angle. This is the standard approach used by
     radio/radar line-of-sight terrain-masking tools, under the simplifying
     assumption that a single nearest/highest ridge along each azimuth
-    dominates (see `tatc.schemas.surface.radar.TerrainMask`).
+    dominates (see `tatc.schemas.TerrainMask`).
 
     `search_radius` defaults to a shorter distance than a typical radar's
     full hardware range, which keeps the DEM read volume (and, for a
@@ -244,9 +247,9 @@ def compute_terrain_mask(
 
     Args:
         dem_paths (str | os.PathLike | Sequence[str | os.PathLike]):
-            One or more DEM raster sources, each
-            either a local file path or an HTTP(S) URL to a Cloud-
-            Optimized GeoTIFF (COG); see `get_copernicus_dem_tile_urls`
+            One or more DEM raster sources, each either a local file path or
+            an HTTP(S) URL to a Cloud-Optimized GeoTIFF (COG); see
+            `get_copernicus_dem_tile_urls`
             for a public, global, no-authentication option. Only sources
             that overlap the search region are read (several remote ones at
             once); provide enough sources to fully cover it, or some
@@ -297,8 +300,9 @@ def compute_terrain_mask(
     Raises:
         ValueError: If `range_spacing` is not `"geometric"` or `"linear"`,
             if `min_range` is negative, zero for geometric spacing, or not
-            less than `search_radius`, or if none of the provided DEM sources
-            overlap the search region.
+            less than `search_radius`, if the station's position or elevation
+            is not finite, or if none of the provided DEM sources overlap the
+            search region.
     """
     return _trace_terrain(
         dem_paths,
@@ -359,6 +363,11 @@ def _trace_terrain(
         the ellipsoid with `above_ellipsoid`) of the terrain at the station,
         or `NaN` if unknown.
     """
+    if not np.all(np.isfinite([longitude, latitude, station_elevation])):
+        raise ValueError(
+            f"The station's position ({longitude}, {latitude}) and elevation "
+            f"({station_elevation} m) must be finite."
+        )
     ranges = _get_ranges(min_range, search_radius, number_range_samples, range_spacing)
     azimuths = np.linspace(0, 360, number_azimuths, endpoint=False)
     azimuth_grid, range_grid = np.meshgrid(azimuths, ranges, indexing="ij")

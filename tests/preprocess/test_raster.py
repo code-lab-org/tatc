@@ -161,6 +161,17 @@ class TestReadRasterWeights(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_raster_weights(self.path, mask=mask.iloc[:0])
 
+    def test_infinite_values(self):
+        """
+        Test that infinite values have zero weight, as those missing.
+        """
+        data = np.ones((6, 10))
+        data[0, :3] = [np.inf, -np.inf, np.nan]
+        path = str(Path(self.directory.name) / "infinite.tif")
+        _write_raster(path, data, 0, 6, 1)
+        weights, _ = read_raster_weights(path)
+        np.testing.assert_array_equal(weights[0, :4], [0, 0, 0, 1])
+
     def test_rounded_resolution(self):
         """
         Test that a raster of the whole Earth may pass a pole by rounding.

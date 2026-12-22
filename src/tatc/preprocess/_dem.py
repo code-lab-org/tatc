@@ -9,21 +9,19 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from typing import NamedTuple
 
 import numpy as np
+from pyproj import Transformer
 
 from .._core.warnings import warn
 from ._rasters import is_remote, open_raster
 
 # (after the module that explains how to install rasterio, if it is missing)
 import rasterio  # pylint: disable=wrong-import-order,wrong-import-position
-from rasterio.enums import Resampling  # pylint: disable=wrong-import-order
 from rasterio.errors import RasterioIOError  # pylint: disable=wrong-import-order
-from rasterio.vrt import WarpedVRT  # pylint: disable=wrong-import-order
 from rasterio.windows import Window  # pylint: disable=wrong-import-order
 
 DemPaths = str | os.PathLike | Sequence[str | os.PathLike]
@@ -31,6 +29,9 @@ DemPaths = str | os.PathLike | Sequence[str | os.PathLike]
 
 _MAX_READERS = 8
 """The most remote DEM sources read at once."""
+
+_MISSING = ("response code: 404", "does not exist")
+"""The errors of GDAL for a remote source that does not exist."""
 
 _EDGE_TOLERANCE = 1e-6
 """The share of a cell of a DEM by which a point on its edge may be beyond it
@@ -43,13 +44,15 @@ interpolation between the cells around them."""
 
 class Tile(NamedTuple):
     """
-    A window of a DEM: its elevations (meters, `NaN` without data) and the
-    affine transform of its columns and rows to longitudes and latitudes
-    (degrees).
+    A window of a DEM: its elevations (meters, `NaN` without data), the affine
+    transform of its columns and rows to coordinates, and the projection from
+    longitudes and latitudes (degrees) to them, or `None` if they are
+    longitudes and latitudes.
     """
 
     elevations: np.ndarray
     transform: rasterio.Affine
+    projection: Transformer | None = None
 
     def to_pixels(
         self, longitudes: np.ndarray, latitudes: np.ndarray
@@ -60,6 +63,10 @@ class Tile(NamedTuple):
         degrees) or that of the DEM.
         """
         transform = self.transform
+        if self.projection is not None:
+            return _to_pixel_coordinates(
+                transform, *self.projection.transform(longitudes, latitudes)
+            )
         rows, columns = self.elevations.shape
         west = transform.c + min(transform.a * columns, 0) + min(transform.b * rows, 0)
         # (by more than rounding west of the window)
@@ -71,10 +78,11 @@ class Tile(NamedTuple):
     ) -> tuple[np.ndarray, np.ndarray]:
         """Converts fractional columns and rows to longitudes and latitudes."""
         t = self.transform
-        return (
-            t.a * columns + t.b * rows + t.c,
-            t.d * columns + t.e * rows + t.f,
-        )
+        x = t.a * columns + t.b * rows + t.c
+        y = t.d * columns + t.e * rows + t.f
+        if self.projection is None:
+            return x, y
+        return self.projection.transform(x, y, direction="INVERSE")
 
 
 def _to_pixel_coordinates(
@@ -88,8 +96,10 @@ def _to_pixel_coordinates(
 
     Args:
         transform (rasterio.Affine): The raster's affine transform.
-        longitudes (numpy.ndarray): Longitudes (decimal degrees).
-        latitudes (numpy.ndarray): Latitudes (decimal degrees).
+        longitudes (numpy.ndarray): Longitudes (decimal degrees), or the
+            eastings of a projection.
+        latitudes (numpy.ndarray): Latitudes (decimal degrees), or the
+            northings of a projection.
 
     Returns:
         tuple[numpy.ndarray, numpy.ndarray]: The column and row coordinates.
@@ -101,25 +111,14 @@ def _to_pixel_coordinates(
     )
 
 
-@contextmanager
-def _open_dem(path: str | os.PathLike) -> Iterator[rasterio.DatasetReader]:
+def _get_projection(dataset: rasterio.DatasetReader) -> Transformer | None:
     """
-    Opens a DEM in longitudes and latitudes: one of a projection is resampled
-    to them (bilinearly) as it is read, and one without a coordinate reference
-    system is taken to be in them.
+    Gets the projection of a DEM from longitudes and latitudes, or `None` if it
+    is in them (as one without a coordinate reference system is taken to be).
     """
-    with open_raster(path) as dataset:
-        if dataset.crs is None or not dataset.crs.is_projected:
-            yield dataset
-            return
-        with WarpedVRT(
-            dataset,
-            crs="EPSG:4326",
-            resampling=Resampling.bilinear,
-            nodata=np.nan,
-            dtype="float32",
-        ) as warped:
-            yield warped
+    if dataset.crs is None or not dataset.crs.is_projected:
+        return None
+    return Transformer.from_crs("EPSG:4326", dataset.crs.to_wkt(), always_xy=True)
 
 
 def _to_arc(longitudes: np.ndarray) -> np.ndarray:
@@ -165,13 +164,20 @@ def read_source(
     """
     tiles = []
     try:
-        with _open_dem(path) as dataset:
-            left, _, right, _ = dataset.bounds
+        with open_raster(path) as dataset:
+            projection = _get_projection(dataset)
+            turns = range(1)
+            if projection is None:
+                left, _, right, _ = dataset.bounds
+                turns = range(
+                    math.floor((left - np.max(longitudes)) / 360),
+                    math.ceil((right - np.min(longitudes)) / 360) + 1,
+                )
+            else:
+                # (infinite where the projection has no coordinates)
+                longitudes, latitudes = projection.transform(longitudes, latitudes)
             scale, offset = dataset.scales[0], dataset.offsets[0]
-            for turn in range(
-                math.floor((left - np.max(longitudes)) / 360),
-                math.ceil((right - np.min(longitudes)) / 360) + 1,
-            ):
+            for turn in turns:
                 columns, rows = _to_pixel_coordinates(
                     dataset.transform, longitudes + 360 * turn, latitudes
                 )
@@ -192,9 +198,9 @@ def read_source(
                 values = values.filled(np.nan)
                 if (scale, offset) != (1, 0):
                     values = values * scale + offset
-                tiles.append(Tile(values, dataset.window_transform(window)))
+                tiles.append(Tile(values, dataset.window_transform(window), projection))
     except RasterioIOError as error:
-        if is_remote(path) and ("404" in str(error) or "not exist" in str(error)):
+        if is_remote(path) and any(text in str(error) for text in _MISSING):
             return None
         raise
     return tiles

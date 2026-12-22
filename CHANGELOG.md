@@ -49,12 +49,12 @@ Changed:
  - The least beta angle of `sizing.compute_beta_angle_range` is exactly 0 for an orbit whose plane the sun passes through, rather than that of the nearest day sampled. The areas of solar arrays sized over a life change by about 0.001%.
  - The errors of an orbit that is not near-circular (`compute_delta_v_budget`) and of arrays that collect no power (`size_power_system`) are `sizing.OrbitError`, which is a `ValueError` as before. `sizing.MAX_ECCENTRICITY` is exported.
  - The sizing functions `size_spacecraft`, `compute_delta_v_budget`, and `compute_disposal_delta_v` take a naive `start` as UTC with a `DeprecationWarning`, as `compute_beta_angle_range` does, until TAT-C 4.0 rejects it.
- - DEMs (`compute_terrain_mask`, `sample_dem_elevation`, and the other functions of terrain of `tatc.preprocess`) may be of any coordinate reference system, with longitudes from -180 to 180 or 0 to 360 degrees, and given as paths (`pathlib.Path`). Several remote tiles are read at once.
+ - DEMs (`compute_terrain_mask`, `sample_dem_elevation`, and the other functions of terrain of `tatc.preprocess`) may be of any coordinate reference system (projected ones are sampled in their own cells, as the polar stereographic DEMs of the Arctic and Antarctica), with longitudes from -180 to 180 or 0 to 360 degrees, and given as paths (`pathlib.Path`). Several remote tiles are read at once.
  - Remote DEM tiles that do not exist, as those of the open sea among the URLs of `get_copernicus_dem_tile_urls`, are left out of terrain masks and slopes with a warning. The masks of stations near a coast raised an error.
  - `build_climatology` by local solar time is much faster (about 35 times for a year of hourly values and 24 intervals). It reads the field one month at a time, and gives values rather than a lazy result for fields of dask arrays. It keeps the latitudes and longitudes of grids whose coordinates vary in time (as those of a WRF run), at their first time.
  - `find_features` is about four times faster for global fields with thousands of features, and its `reductions` may be one name.
  - The mask of `read_raster_weights` may be a GeoSeries or GeoDataFrame, as that of `generate_points_random`. The whole raster was read.
- - `compute_terrain_mask` raises a `ValueError` for a `search_radius` that is not more than its `min_range`.
+ - `compute_terrain_mask` raises a `ValueError` for a `search_radius` that is not more than its `min_range`, and for a position or elevation of `NaN`, which gave a mask without blockage.
 
 Fixed:
  - A `GeneralPerturbationsOrbit` whose elements are replaced in place (such as by `elements.pop()` and `elements.append(...)`) chooses its elements by their current epochs. It could keep the epochs of the replaced elements, and so propagate the wrong element.
@@ -136,15 +136,16 @@ Fixed:
  - `size_spacecraft` explains that it cannot size a spacecraft by the fraction of a payload whose mass or power is 0.
  - The polygons of features (`find_features`) that are wide in longitude keep all of their cells. Those that reach more than 180 degrees from their centroid lost part of their area, and those around the globe all of it.
  - `find_features` takes features over a pole of a curvilinear grid, rather than raising an error, and rejects variables whose coordinates are not those of the mask (such as with latitudes in the other order), which it matched to the wrong cells.
+ - Cells of a curvilinear grid without coordinates (`NaN`), as beyond the edge of a swath, are in no feature, and those beside them keep their areas and corners. The areas of their features were unknown.
  - Terrain masks from a DEM with longitudes from 0 to 360 degrees had no blockage at any azimuth, west of Greenwich, and those from one DEM of all longitudes had none across the antimeridian.
  - Terrain masks include the last row and column of each DEM tile. Samples there had no elevation, so that a ridge along the seam of two tiles could be missed (by 3 degrees of elevation angle in a test).
- - `get_copernicus_dem_tile_urls` gives the tile that contains a point within half a cell of the edge of a tile, such as at a whole degree of latitude, which is in the tile south of it. `sample_dem_elevation` had no data there.
+ - `get_copernicus_dem_tile_urls` gives the tile that contains a point within half a cell of the edge of a tile, such as at a whole degree of latitude, which is in the tile south of it. `sample_dem_elevation` had no data there. It also covers circles that reach a tile by less than about 600 meters north or south, which it took as on a sphere.
  - `sample_dem_elevation` takes cells of `NaN` as without data in a DEM whose nodata value is `NaN`, and gives points on the last edges of a DEM the elevation of its last cells, rather than 0 in a DEM without a nodata value.
  - `compute_terrain_slope_aspect` gives unknown slopes for unknown (`NaN`) points and none for no points, rather than raising an error, and `add_local_incidence_angles` converts observations of another coordinate reference system to longitudes and latitudes.
  - `build_climatology` keeps the fractions of thresholds that are the same to six digits, of which it gave only the last.
- - `sample_flight_plan` has a state at the end of a plan that ends with a segment without a duration.
+ - `sample_flight_plan` has a state at the end of a plan that ends with a segment without a duration. A hold (a path without length) keeps the track of the path before it, rather than turning to north, from which `estimate_attitude` gave rolls of up to 44 degrees on a straight path.
  - `satellites_from_element_sets` selects no satellites for an empty list of names or catalog numbers, rather than every one, and takes lines that start with a byte order mark.
- - `read_raster_weights` takes rasters of the whole Earth whose extent passes a pole by rounding.
+ - `read_raster_weights` takes rasters of the whole Earth whose extent passes a pole by rounding, and gives infinite values zero weight.
 
 ## 3.11.0
 

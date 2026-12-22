@@ -83,8 +83,8 @@ def read_raster_weights(
     Reads a raster of weights (for example, population counts or densities)
     from a GeoTIFF in WGS84 (EPSG:4326) geodetic coordinates, for
     `tatc.generation.generate_points_random`. Only the part of the raster
-    overlapping the bounds of the mask is read. Missing (nodata or
-    not-a-number) values have zero weight.
+    overlapping the bounds of the mask is read. Missing (nodata or not
+    finite) values have zero weight.
 
     Large rasters (for example, a global population count at 30 arc-seconds)
     can be aggregated to coarser cells of `aggregate` by `aggregate` raster
@@ -192,7 +192,9 @@ def read_raster_weights(
                     read_columns.stop - columns.start,
                 ),
             )
-            values[target] = np.nan_to_num(data.astype(np.float64).filled(0.0))
+            values[target] = np.nan_to_num(
+                data.astype(np.float64).filled(0.0), posinf=0.0, neginf=0.0
+            )
             valid[target] = 1
             # combine blocks of cells
             shape = (
