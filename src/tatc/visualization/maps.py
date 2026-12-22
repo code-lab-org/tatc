@@ -14,6 +14,10 @@ layers.
 
 from __future__ import annotations
 
+import functools
+import json
+import urllib.parse
+import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from typing import Any
@@ -344,7 +348,7 @@ def create_map(
     land: bool = False,
     borders: bool = False,
     states: bool = False,
-    rivers: bool = False,
+    rivers: bool | str = False,
     gridlines: bool = False,
     title: str | None = None,
     figsize: tuple[float, float] = (8, 4.5),
@@ -385,11 +389,17 @@ def create_map(
         land (bool): `True` to fill the land with a light color.
         borders (bool): `True` to draw the borders of countries.
         states (bool): `True` to draw the borders of states and provinces.
-        rivers (bool): `True` to draw rivers, and to fill lakes, in a light
-            blue (`WATER`): those of Natural Earth, as are the other features,
-            at a scale for the extent (1:10 million where it is at most 15
-            degrees across), so that only larger rivers are drawn, not the
-            streams of a local map.
+        rivers (bool | str): `True` to draw rivers, and to fill lakes, in a
+            light blue (`WATER`): those of Natural Earth, as are the other
+            features, at a scale for the extent (1:10 million where it is at
+            most 15 degrees across), so that only larger rivers are drawn, not
+            the streams of a local map. `"usgs"` for those of a local map of
+            the United States (an extent at most 1 degree across): the streams
+            and canals of the USGS 3D Hydrography Program (with those of the
+            National Hydrography Dataset where its own are not yet collected),
+            and its water bodies (lakes, reservoirs, and wide rivers) filled,
+            read from The National Map's service (which needs a connection;
+            the data of an extent are read once a session).
         gridlines (bool): `True` to draw gridlines, labeled at the bottom and
             left.
         title (str | None): The title of the map.
@@ -423,7 +433,9 @@ def create_map(
         ax.set_global()
     else:
         _set_extent(ax, bounds, pad)
-    if land or borders or states or rivers:
+    if rivers not in (False, True, "usgs"):
+        raise ValueError(f"rivers must be True, False, or 'usgs', not {rivers!r}")
+    if land or borders or states or rivers is True:
         # pylint: disable-next=import-outside-toplevel
         import cartopy.feature as cfeature
 
@@ -433,11 +445,13 @@ def create_map(
             ax.add_feature(cfeature.BORDERS, edgecolor=GRAY, linewidth=0.3)
         if states:
             ax.add_feature(cfeature.STATES, edgecolor=GRAY, linewidth=0.3)
-        if rivers:
+        if rivers is True:
             ax.add_feature(cfeature.LAKES, facecolor=WATER, edgecolor="none", zorder=0)
             ax.add_feature(
                 cfeature.RIVERS, facecolor="none", edgecolor=WATER, linewidth=0.9
             )
+    if rivers == "usgs":
+        _add_usgs_hydrography(ax, bounds)
     if coastlines:
         ax.coastlines(color=GRAY, linewidth=0.5)
     if gridlines:
@@ -451,6 +465,91 @@ def create_map(
     if title is not None:
         ax.set_title(title, fontsize=10)
     return ax
+
+
+# the layers of flowlines and water bodies of the USGS 3D Hydrography Program
+# (with the National Hydrography Dataset's where its own are not yet collected)
+_HYDROGRAPHY = "https://hydro.nationalmap.gov/arcgis/rest/services/3DHP_all/MapServer/"
+_FLOWLINES, _WATER_BODIES = 50, 60
+# the flowlines drawn: channel lines, canals, and surface connectors (not those
+# within water bodies, nor connectors not enforced as surface flow)
+_FLOWLINE_TYPES = "featuretype IN (1, 2, 4)"
+# the largest extent (degrees, across) of a map with USGS hydrography
+_MAX_HYDROGRAPHY_EXTENT = 1.0
+
+
+def _add_usgs_hydrography(
+    ax: Any, bounds: tuple[float, float, float, float] | None
+) -> None:
+    """
+    Draws the USGS hydrography of the bounds of a map (west, south, east,
+    north; degrees): its water bodies filled, and its streams and canals.
+    """
+    if bounds is None:
+        raise ValueError("USGS hydrography (rivers='usgs') needs an extent")
+    west, south, east, north = bounds
+    if max(east - west, north - south) > _MAX_HYDROGRAPHY_EXTENT or east > 180:
+        raise ValueError(
+            "USGS hydrography (rivers='usgs') is of local maps, at most "
+            f"{_MAX_HYDROGRAPHY_EXTENT:g} degree across (not {east - west:g} by "
+            f"{north - south:g} degrees, or across the antimeridian); use "
+            "rivers=True for larger maps"
+        )
+    crs = _crs().PlateCarree()
+    key = tuple(round(value, 6) for value in bounds)
+    bodies = _read_hydrography(_WATER_BODIES, key, "1=1")
+    if len(bodies):
+        ax.add_geometries(
+            bodies.geometry, crs=crs, facecolor=WATER, edgecolor="none", zorder=0
+        )
+    lines = _read_hydrography(_FLOWLINES, key, _FLOWLINE_TYPES)
+    if len(lines):
+        ax.add_geometries(
+            lines.geometry, crs=crs, facecolor="none", edgecolor=WATER, linewidth=1.3
+        )
+
+
+@functools.lru_cache(maxsize=32)
+def _read_hydrography(
+    layer: int, bounds: tuple[float, float, float, float], where: str
+) -> gpd.GeoDataFrame:
+    """
+    Reads the features of a layer of the USGS hydrography that intersect bounds
+    (west, south, east, north; degrees), simplified to about a thousandth of
+    their extent, following the pages of the service.
+    """
+    west, south, east, north = bounds
+    params = {
+        "where": where,
+        "geometry": f"{west},{south},{east},{north}",
+        "geometryType": "esriGeometryEnvelope",
+        "inSR": 4326,
+        "outSR": 4326,
+        "spatialRel": "esriSpatialRelIntersects",
+        "outFields": "featuretype",
+        "maxAllowableOffset": max(east - west, north - south) / 1000,
+        "geometryPrecision": 6,
+        "orderByFields": "OBJECTID",
+        "f": "geojson",
+    }
+    features: list[dict] = []
+    while True:
+        query = urllib.parse.urlencode({**params, "resultOffset": len(features)})
+        with urllib.request.urlopen(
+            f"{_HYDROGRAPHY}{layer}/query?{query}", timeout=120
+        ) as response:
+            data = json.load(response)
+        if "error" in data:
+            raise RuntimeError(
+                "the USGS hydrography service failed: "
+                f"{data['error'].get('message', data['error'])}"
+            )
+        features += data["features"]
+        if not (data.get("exceededTransferLimit") and data["features"]):
+            break
+    if not features:
+        return gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
+    return gpd.GeoDataFrame.from_features(features, crs="EPSG:4326")
 
 
 def _is_polar(projection: Any) -> bool:

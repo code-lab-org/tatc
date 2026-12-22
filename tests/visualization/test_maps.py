@@ -4,8 +4,11 @@ Unit tests for maps of TAT-C results.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import io
+import json
 import unittest
 import unittest.mock
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
@@ -42,7 +45,7 @@ if plt is not None:
     )
     from tatc.visualization._common import _positions
     from tatc.visualization._layers import _project_geometries, _project_polygons
-    from tatc.visualization.maps import _split_track
+    from tatc.visualization.maps import _read_hydrography, _split_track
 
 START = datetime(2022, 7, 14, 12, tzinfo=timezone.utc)
 
@@ -207,6 +210,70 @@ class TestCreateMap(unittest.TestCase):
         # lakes are filled and rivers drawn in the color of water
         self.assertEqual(add_feature.call_args_list[0].kwargs["facecolor"], WATER)
         self.assertEqual(add_feature.call_args_list[1].kwargs["edgecolor"], WATER)
+
+    def test_usgs_hydrography(self):
+        """
+        Test that the USGS hydrography of a local map is read (without
+        connecting to the service, following its pages) and drawn as water,
+        and that it is refused for a large map, an unknown source, or an error
+        of the service.
+        """
+
+        def line(i):
+            coordinates = [[-88.0 + i / 100, 43.0], [-88.0 + i / 100, 43.01]]
+            return {
+                "type": "Feature",
+                "geometry": {"type": "LineString", "coordinates": coordinates},
+                "properties": {"featuretype": 1},
+            }
+
+        lake = {
+            "type": "Feature",
+            "geometry": shapely.geometry.mapping(shapely.box(-88, 43, -87.99, 43.01)),
+            "properties": {"featuretype": 3},
+        }
+
+        def respond(url, timeout):
+            del timeout
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            if "/60/" in url:
+                page = {"features": [lake]}
+            elif query["resultOffset"] == ["0"]:
+                self.assertEqual(query["where"], ["featuretype IN (1, 2, 4)"])
+                page = {"features": [line(0), line(1)], "exceededTransferLimit": True}
+            else:
+                self.assertEqual(query["resultOffset"], ["2"])
+                page = {"features": [line(2)]}
+            return io.BytesIO(json.dumps(page).encode())
+
+        _read_hydrography.cache_clear()
+        self.addCleanup(_read_hydrography.cache_clear)
+        ax = _map()
+        with (
+            unittest.mock.patch("urllib.request.urlopen", side_effect=respond) as get,
+            unittest.mock.patch.object(type(ax), "add_geometries") as add,
+        ):
+            create_map((-88.1, 42.95, -87.9, 43.1), ax=ax, rivers="usgs")
+            self.assertEqual(get.call_count, 3)
+            # the hydrography of an extent is read once
+            create_map((-88.1, 42.95, -87.9, 43.1), ax=ax, rivers="usgs")
+            self.assertEqual(get.call_count, 3)
+        bodies, lines = (call.args[0] for call in add.call_args_list[:2])
+        self.assertEqual((len(bodies), len(lines)), (1, 3))
+        self.assertEqual(add.call_args_list[0].kwargs["facecolor"], WATER)
+        self.assertEqual(add.call_args_list[1].kwargs["edgecolor"], WATER)
+        with self.assertRaisesRegex(ValueError, "at most 1 degree across"):
+            create_map((-90, 40, -88, 42), ax=_map(), rivers="usgs")
+        with self.assertRaisesRegex(ValueError, "needs an extent"):
+            create_map(ax=_map(), rivers="usgs")
+        with self.assertRaisesRegex(ValueError, "rivers must be"):
+            create_map(ax=_map(), rivers="nhd")
+        error = io.BytesIO(json.dumps({"error": {"message": "busy"}}).encode())
+        with (
+            unittest.mock.patch("urllib.request.urlopen", return_value=error),
+            self.assertRaisesRegex(RuntimeError, "busy"),
+        ):
+            create_map((-89.1, 42.95, -88.9, 43.1), ax=_map(), rivers="usgs")
 
     def test_gridlines(self):
         """
