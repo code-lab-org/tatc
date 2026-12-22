@@ -292,6 +292,14 @@ class TestPlan(unittest.TestCase):
         launched = {l.plane: l.satellites for l in history.launches}
         self.assertEqual(launched, {0: 2, 2: 2})
         self.assertEqual(history.deployed, 2.5)
+        # a stage that deploys after the mission ends moves no plane
+        stages[0] = Stage([1], 1.0, lead_years=10, reconfigure=0)
+        stages[1] = Stage([2], 1.5, lead_years=0.5, reconfigure=0)
+        history = DeploymentSchedule(years=5).plan(_walker(3, 2), stages=stages)
+        history = history.planned()
+        self.assertEqual({move.to_plane for move in history.moves}, {2})
+        self.assertEqual({l.plane: l.satellites for l in history.launches}, {0: 2})
+        self.assertEqual(history.retired, {})
 
     def test_availability_of_retired_satellites(self):
         """The years after a satellite is retired are not possible years of

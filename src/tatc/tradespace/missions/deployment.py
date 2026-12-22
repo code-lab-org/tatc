@@ -124,7 +124,8 @@ class Stage:
     their planned replacements replace the satellites moved from them, in
     their new positions (and are not launched for positions whose
     satellites were not moved). A plane that several stages reconfigure
-    moves with the first of them decided. A satellite that is not operating when the
+    moves with the first of them decided that deploys before the mission
+    ends. A satellite that is not operating when the
     reconfiguration begins does not move, and its new position awaits
     restoration (if the policy restores failures) or its planned
     replacement. The maneuvers cost what the cost model gives for each

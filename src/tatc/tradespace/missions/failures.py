@@ -169,6 +169,10 @@ class Lifetime:
         life = self._stressed_life(uniform, factor)
         # (the logarithm of the survival is the hazard's, without underflow)
         hazard = float(self.cumulative_hazard(np.array([min(life, horizon)]))[0])
+        if math.isinf(hazard):
+            # beyond a bounded support: a failure of no weight, or a horizon
+            # neither distribution outlasts
+            return life, 0.0 if life > horizon else -math.inf
         log_ratio = (factor - 1.0) * hazard
         return life, log_ratio if life > horizon else log_ratio - math.log(factor)
 

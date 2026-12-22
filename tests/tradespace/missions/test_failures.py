@@ -1174,6 +1174,14 @@ class TestImportanceSampling(unittest.TestCase):
         self.assertGreater(value, 5)
         self.assertAlmostEqual(log_ratio, (0.1 - 1) * 0.1 * 5)
 
+    def test_bounded_lives(self):
+        """A stressed life beyond a bounded support has no weight."""
+        life = _Fixed(2.0)
+        self.assertEqual(life.stressed([0.5], 4.0, 5.0), (2.0, -math.inf))
+        self.assertEqual(life.stressed([0.5], 0.5, 5.0), (2.0, -math.inf))
+        # (a life that outlasts the horizon has the ratio of the survivals)
+        self.assertEqual(life.stressed([0.5], 4.0, 1.0), (2.0, 0.0))
+
     def test_histories_of_no_weight(self):
         """Histories of no weight count in no statistic."""
         rows = pd.DataFrame({"time": [1.0, 3.0, math.inf], "weight": [1.0, 3.0, 0.0]})

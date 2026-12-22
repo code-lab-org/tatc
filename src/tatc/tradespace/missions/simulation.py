@@ -525,8 +525,11 @@ class _Simulation:
         """
         start = time + stage.lead_years
         filled: dict[int, int] = {}
-        # (not the planes that a stage decided before reconfigures)
-        retiring = tuple(p for p in stage.reconfigure if p not in self.claimed)
+        # (not the planes that a stage decided before reconfigures, and none
+        # if the stage deploys after the mission ends)
+        retiring = ()
+        if start < self.end:
+            retiring = tuple(p for p in stage.reconfigure if p not in self.claimed)
         if retiring:
             self.claimed.update(retiring)
             # the satellites launched to the planes reconfigured, in order,

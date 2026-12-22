@@ -84,7 +84,7 @@ Fixed:
  - `is_rising` of radio occultations is a boolean column also if there are no occultations.
  - Satellites of several types that are ready in turn share launches (`DeploymentSchedule` with shared launches). Each change of type opened another vehicle, so that two launches could be planned as four.
  - Rounding no longer skips a launch slot (such as at 0.2 years with an interval of 0.1) or leaves a satellite out of a launch that lifts it exactly (such as three of 0.1 in a capacity of 0.3).
- - A plane that several stages reconfigure moves with the first of them decided, and the later ones build theirs new. The plane of the later stage was left empty, so that the mission was never deployed.
+ - A plane that several stages reconfigure moves with the first of them decided that deploys before the mission ends, and the later ones build theirs new. The plane of the later stage was left empty, so that the mission was never deployed.
  - The availability of a mission does not count satellites that failed before their plane was retired or reconfigured as unavailable after it.
  - Lives drawn with a `stress` below one no longer raise an error for some seeds, and their weights no longer underflow.
  - Histories and scenarios of zero weight are left out of weighted means, quantiles, and statistics. An infinite value of one gave a mean of `NaN`.
