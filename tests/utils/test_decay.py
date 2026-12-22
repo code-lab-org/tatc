@@ -357,16 +357,21 @@ class TestDecay(unittest.TestCase):
             indices=[0.5, 0.5],
             then="moderate",
         )
-        with self.assertRaises(ValueError):
-            # a naive start under a history
-            compute_orbit_lifetime(
-                EARTH_MEAN_RADIUS + 400e3,
-                0,
-                0,
-                100,
-                activity=history,
-                start=datetime(2027, 1, 1),
-            )
+        # a naive start under an activity that varies over time
+        naive = datetime(2027, 1, 1)
+        for activity in (cycle, history):
+            options = {"activity": activity, "start": naive}
+            with self.subTest(activity=type(activity).__name__):
+                with self.assertRaisesRegex(ValueError, "timezone-aware"):
+                    compute_orbit_decay(EARTH_MEAN_RADIUS + 400e3, 0, 0, 100, **options)
+                with self.assertRaisesRegex(ValueError, "timezone-aware"):
+                    compute_orbit_lifetime(
+                        EARTH_MEAN_RADIUS + 400e3, 0, 0, 100, **options
+                    )
+                with self.assertRaisesRegex(ValueError, "timezone-aware"):
+                    compute_drag_delta_v(400e3, 0, 100, 1, **options)
+                with self.assertRaisesRegex(ValueError, "timezone-aware"):
+                    compute_drag_acceleration(400e3, 0, 100, duration=1, **options)
 
     def test_drag_delta_v(self):
         """

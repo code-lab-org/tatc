@@ -251,11 +251,6 @@ class _Direct:
         return collect_pair_crosslinks(satellites, pairs, crosslinks, start, end)
 
 
-def _content(model: Any) -> str:
-    """Gets a key of a model's content (its JSON)."""
-    return model.model_dump_json()
-
-
 def evaluate_architecture(
     architecture: Architecture,
     targets: Any,

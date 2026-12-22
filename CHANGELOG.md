@@ -199,6 +199,7 @@ Fixed:
  - `export.to_cf_netcdf` and `export.to_ioda` convert observations of another coordinate reference system to longitudes and latitudes. Their projected coordinates were written as degrees.
  - Durations exported by `to_cf_netcdf` and `to_ioda` are in seconds, and missing if unknown. They were in the units in which pandas stored them (such as microseconds), and unknown durations were large negative numbers.
  - Observations with an empty geometry are exported with a missing place, rather than raising an error, and those without an `observation` have a missing `sequenceNumber` in IODA files, rather than that of one more profile.
+ - The decay of orbits and the drag on them under a solar cycle (`utils.compute_orbit_decay`, `compute_orbit_lifetime`, `compute_drag_delta_v`, and `compute_drag_acceleration`) reject a `start` without a time zone, as under a history of activity, rather than take it as UTC.
 
 ## 3.11.0
 

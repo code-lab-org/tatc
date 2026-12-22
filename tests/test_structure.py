@@ -152,11 +152,11 @@ def _get_package(module: str) -> str:
 def _resolve(target: str, name: str | None) -> str:
     """
     Gets the module imported by an import of a name from a module: the named
-    module if it is a submodule, else the module.
+    module if it is a submodule (or a folder of data), else the module.
     """
     if name is not None:
         path = PACKAGE.parent.joinpath(*f"{target}.{name}".split("."))
-        if path.with_suffix(".py").exists() or (path / "__init__.py").exists():
+        if path.with_suffix(".py").exists() or path.is_dir():
             return f"{target}.{name}"
     return target
 
@@ -217,6 +217,35 @@ class TestStructure(unittest.TestCase):
                     self.assertTrue(deferred, "an upward import is made on call")
                 upward.add((module, imported))
         self.assertEqual(upward, set(UPWARD), "the list has no stale entries")
+
+    def test_no_import_cycles(self):
+        """
+        Tests that modules import each other without cycles when they are
+        imported (imports made when a function is called may form cycles).
+        """
+        imported = {
+            module: sorted(
+                {
+                    _resolve(target, name)
+                    for target, name, _, deferred in imports
+                    if not deferred and (target, name) != ("tatc", "__version__")
+                }
+            )
+            for module, imports in self.modules.items()
+        }
+        done: set[str] = set()
+
+        def visit(module: str, path: list[str]) -> None:
+            if module in path:
+                cycle = path[path.index(module) :] + [module]
+                self.fail(f"import cycle: {' -> '.join(cycle)}")
+            if module not in done:
+                for other in imported.get(module, ()):
+                    visit(other, path + [module])
+                done.add(module)
+
+        for module in imported:
+            visit(module, [])
 
     def test_core_imports_nothing_above(self):
         """
