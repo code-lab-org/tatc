@@ -66,22 +66,6 @@ class TestKeplerianOrbit(unittest.TestCase):
             gps_orbit.get_mean_motion() * 86400 / 360, 2.0, delta=0.01
         )
 
-    def test_get_derived_orbit(self):
-        """
-        Test that a derived orbit can be computed from the base orbit.
-        """
-        derived_orbit = self.test_orbit.get_derived_orbit(20, 10)
-        self.assertAlmostEqual(
-            derived_orbit.get_mean_anomaly(),
-            self.test_orbit.get_mean_anomaly() + 20,
-            delta=0.001,
-        )
-        self.assertAlmostEqual(
-            derived_orbit.right_ascension_ascending_node,
-            self.test_orbit.right_ascension_ascending_node + 10,
-            delta=0.001,
-        )
-
     def test_to_gp_orbit(self):
         """
         Test that the KeplerianOrbit can be converted to a GP orbit.

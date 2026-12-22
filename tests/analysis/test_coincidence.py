@@ -274,6 +274,24 @@ class TestFindCoincidentObservations(IssConstellationTestCase):
             )
         self.assertEqual(len(aggregate_observations(results).index), len(results.index))
 
+    def test_no_observations(self):
+        """
+        Test that there are no coincident observations of none, in a frame with
+        the same columns as of some.
+        """
+        observations = gpd.GeoDataFrame(
+            [
+                _make_observation("A", 0, 10),
+                _make_observation("B", 5, 15),
+            ],
+            crs="EPSG:4326",
+        )
+        found = find_coincident_observations(observations)
+        self.assertEqual(len(found), 1)
+        empty = find_coincident_observations(observations.iloc[:0])
+        self.assertEqual(len(empty), 0)
+        self.assertEqual(set(empty.columns), set(found.columns))
+
 
 class TestFindCoincidentGroundTrack(IssConstellationTestCase):
     """
@@ -794,7 +812,9 @@ class TestMatchObservations(unittest.TestCase):
         for minimum in (2, 3):
             result = find_coincident_observations(observations, minimum)
             self.assertGreater(len(result), 0)
-            covered = {}
+            covered = {target: np.zeros(620, dtype=bool) for target in "abcd"}
+            # the middle of every minute
+            minutes = pd.DatetimeIndex([_minutes(m + 0.5) for m in range(620)])
             for row in result.itertuples():
                 group = observations[
                     (observations.target_hash == row.target_hash)
@@ -804,15 +824,17 @@ class TestMatchObservations(unittest.TestCase):
                 self.assertSetEqual(
                     set(row.satellite.split(", ")), set(group.satellite)
                 )
-                covered.setdefault(row.target_hash, []).append((row.start, row.end))
+                covered[row.target_hash] |= (minutes >= row.start) & (
+                    minutes <= row.end
+                )
             for target, group in observations.groupby("target_hash"):
-                # at the middle of every minute, count the platforms
-                for minute in np.arange(0.5, 620):
-                    time = pd.Timestamp(_minutes(float(minute)))
-                    count = group.satellite[
-                        (group.start <= time) & (group.end >= time)
-                    ].nunique()
-                    self.assertEqual(
-                        any(a <= time <= b for a, b in covered.get(target, [])),
-                        count >= minimum,
+                count = np.zeros(len(minutes), dtype=int)
+                for _, periods in group.groupby("satellite"):
+                    count += np.any(
+                        [
+                            (minutes >= start) & (minutes <= end)
+                            for start, end in zip(periods.start, periods.end)
+                        ],
+                        axis=0,
                     )
+                np.testing.assert_array_equal(covered[target], count >= minimum)

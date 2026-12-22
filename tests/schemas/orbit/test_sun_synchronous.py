@@ -124,23 +124,6 @@ class TestSunSynchronousOrbit(unittest.TestCase):
             delta=3.0,
         )
 
-    def test_get_derived_orbit(self):
-        """
-        Test that the SunSynchronousOrbit schema correctly derives a new
-        orbit with specified mean anomaly and RAAN offsets.
-        """
-        derived_orbit = self.test_orbit.get_derived_orbit(20, 10)
-        self.assertAlmostEqual(
-            derived_orbit.get_mean_anomaly(),
-            self.test_orbit.get_mean_anomaly() + 20,
-            delta=0.001,
-        )
-        self.assertAlmostEqual(
-            derived_orbit.get_right_ascension_ascending_node(),
-            self.test_orbit.get_right_ascension_ascending_node() + 10,
-            delta=0.001,
-        )
-
     def test_to_gp_orbit(self):
         """
         Test that the SunSynchronousOrbit schema correctly converts

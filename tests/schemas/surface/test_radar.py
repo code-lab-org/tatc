@@ -15,7 +15,7 @@ from shapely.geometry import LineString, MultiPolygon, Polygon
 from skyfield.api import wgs84
 from skyfield.framelib import itrs
 
-from tatc import constants
+from tatc import config, constants
 from tatc.schemas import RadarBand, RadarStation, TerrainMask
 from tatc.utils import compute_radar_ground_range_bounds
 
@@ -447,6 +447,19 @@ class TestRadarStationTerrainMask(unittest.TestCase):
                 self.assertAlmostEqual(
                     footprint.area, reference.area, delta=1e-9 * reference.area
                 )
+
+    def test_compute_ground_range_profile_default_shape(self):
+        """
+        Test that the number of azimuth samples is that of the configuration by
+        default.
+        """
+        points = config.get_rc().footprint_points_radar_azimuthal
+        self.assertEqual(
+            self.station.compute_ground_range_profile(elevation=3048),
+            self.station.compute_ground_range_profile(
+                elevation=3048, number_points=points
+            ),
+        )
 
 
 class TestRadarBand(unittest.TestCase):

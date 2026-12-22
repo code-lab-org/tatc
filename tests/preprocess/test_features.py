@@ -308,3 +308,27 @@ class TestFindFeatures(unittest.TestCase):
         ]
         looks = collect_feature_observations(features, satellite, times)
         self.assertGreater(len(looks), 0)
+
+    def test_around_the_globe_by_corners(self):
+        """Cells that touch at a corner across the ends of a global grid are one
+        feature if cells are connected by corners, and two if by edges."""
+        longitude, latitude = np.arange(0.5, 360, 1), np.arange(-10.5, 11, 1)
+        options = {"frame_duration": timedelta(minutes=30)}
+        for rows in ((8, 9), (9, 8)):
+            data = np.zeros((1, len(latitude), len(longitude)), dtype=bool)
+            data[0, rows[0], 0] = data[0, rows[1], -1] = True
+            mask = _discs(longitude, latitude, [], times=1).copy(data=data)
+            self.assertEqual(len(find_features(mask, connectivity=1, **options)), 2)
+            (feature,) = find_features(mask, connectivity=2, **options).itertuples()
+            # (the cell nearer the equator is a little larger)
+            self.assertAlmostEqual(feature.lon, 0, delta=1e-2)
+
+    def test_mask_of_objects(self):
+        """A mask of objects (as of booleans with missing values) is that of its
+        values that are true."""
+        data = self.mask.to_numpy().astype(object)
+        data[0, 0, 0] = np.nan
+        pd.testing.assert_frame_equal(
+            pd.DataFrame(find_features(self.mask.copy(data=data))),
+            pd.DataFrame(find_features(self.mask)),
+        )

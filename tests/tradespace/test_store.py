@@ -404,6 +404,20 @@ class TestResultStore(unittest.TestCase):
         store._put([("d1", 0, [{"value": 1}])])
         self.assertEqual(store._get([("d1", 0)]), {("d1", 0): [{"value": 1}]})
 
+    def test_values_of_numpy(self):
+        """Metrics that are numpy's scalars are stored as Python's."""
+        store = ResultStore(self.path, namespace="numpy")
+        metrics = {
+            "count": np.int64(3),
+            "share": np.float32(0.5),
+            "met": np.bool_(True),
+        }
+        space = DesignSpace(a=Integer(1, 2))
+        first = Study(space, lambda d: d, lambda d: dict(metrics), store=store).run()
+        again = Study(space, lambda d: d, lambda d: dict(metrics), store=store).run()
+        pd.testing.assert_frame_equal(first, again, check_dtype=False)
+        self.assertEqual(again["count"].tolist(), [3, 3])
+
 
 class TestBufferedStore(unittest.TestCase):
     """

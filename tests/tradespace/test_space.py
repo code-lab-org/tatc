@@ -109,6 +109,22 @@ class TestVariables(unittest.TestCase):
         )
         self.assertEqual(repr(Real(1, 10)), "Real(1, 10, step=None)")
 
+    def test_representations_of_nodes(self):
+        """The representations of nodes construct nodes of the same levels."""
+        for node in (
+            Integer(2, 10, step=4),
+            Categorical(["x", "y"]),
+            Subset(["x", "y", "z"], size=2),
+            Fixed("x"),
+        ):
+            # pylint: disable-next=eval-used
+            same = eval(repr(node))
+            self.assertEqual(repr(same), repr(node))
+            self.assertEqual(
+                [d.decisions for d in DesignSpace(a=same).enumerate()],
+                [d.decisions for d in DesignSpace(a=node).enumerate()],
+            )
+
 
 class TestDesignSpace(unittest.TestCase):
     """
@@ -916,6 +932,39 @@ class TestDecisionsAndViews(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "items are given"):
             space.design({"n": 1, "parts": [0, 1]})
+
+    def test_equality_of_views(self):
+        """Choices equal the names of their branches, and choices of the same
+        values, and repetitions equal lists of their items."""
+        space = DesignSpace(
+            layout=Choice(
+                walker=DesignSpace(planes=Integer(1, 2)), train=DesignSpace(n=Fixed(3))
+            ),
+            sizes=Repeat(Integer(1, 2), count=2),
+        )
+        first, second = (
+            space.design({"layout": ("walker", {"planes": n}), "sizes": [1, 2]})
+            for n in (1, 2)
+        )
+        self.assertEqual(first.layout, "walker")
+        self.assertNotEqual(first.layout, "train")
+        self.assertEqual(first.layout, space.design(first.decisions).layout)
+        self.assertNotEqual(first.layout, second.layout)
+        self.assertNotEqual(first.layout, 1)
+        self.assertEqual({first.layout: "a"}["walker"], "a")
+        self.assertEqual(first.sizes, [1, 2])
+        self.assertEqual(first.sizes, second.sizes)
+        self.assertNotEqual(first.sizes, [2, 1])
+        self.assertNotEqual(first.sizes, 1)
+
+    def test_values_out_of_range(self):
+        """Decisions given by value that are not levels, or are outside a
+        continuous range, are rejected with their paths."""
+        space = DesignSpace(a=Real(1, 2), b=Categorical("xy"))
+        self.assertEqual(space.design({"a": 1.5, "b": "x"}).a, 1.5)
+        for a, b, path in ((3, "x", "a"), ("wide", "x", "a"), (1, "z", "b")):
+            with self.assertRaisesRegex(ValueError, f"of {path} "):
+                space.design({"a": a, "b": b})
 
 
 class TestBranchNames(unittest.TestCase):

@@ -67,8 +67,10 @@ class TestRefine(unittest.TestCase):
     def test_designs_of_results(self):
         """Without designs, every design of the results may be refined; designs
         may also be given by their keys."""
-        given = refine(self.study, OBJECTIVES, self.results, self.designs)
-        rebuilt = refine(self.study, OBJECTIVES, self.results)
+        # (few resamples, as only the designs refined are compared)
+        options = {"n_resamples": 100}
+        given = refine(self.study, OBJECTIVES, self.results, self.designs, **options)
+        rebuilt = refine(self.study, OBJECTIVES, self.results, **options)
         pd.testing.assert_frame_equal(
             given.results.drop(columns="seconds"),
             rebuilt.results.drop(columns="seconds"),
@@ -86,7 +88,7 @@ class TestRefine(unittest.TestCase):
         self.assertEqual(rebuilt.evaluations, len(rebuilt.results) - len(self.results))
         self.assertGreater(rebuilt.evaluations, 0)
         keys = [d.key for d in self.designs[:4]]
-        some = refine(self.study, OBJECTIVES, self.results, keys)
+        some = refine(self.study, OBJECTIVES, self.results, keys, **options)
         added = some.results.iloc[len(self.results) :]
         self.assertTrue(set(added.design) <= set(keys))
         self.assertIn("pareto_probability", some.summary.columns)

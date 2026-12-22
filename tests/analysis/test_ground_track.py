@@ -768,6 +768,42 @@ class TestGroundTrackAnalysis(IssConstellationTestCase):
             sorted(masked.time), sorted(t + 6 * repeat_cycle for t in first.time)
         )
 
+    def test_collect_ground_pixels_mask(self):
+        """
+        Test that the pixels in a mask, and their footprints, are those of the
+        pixels without a mask that are in it.
+        """
+        satellite = self.satellite.model_copy(
+            update={
+                "instruments": [
+                    PointedInstrument(
+                        name="imager",
+                        cross_track_field_of_view=60,
+                        along_track_field_of_view=10,
+                        is_rectangular=True,
+                        cross_track_pixels=7,
+                        along_track_pixels=2,
+                    )
+                ]
+            }
+        )
+        start = datetime(2022, 6, 1, tzinfo=timezone.utc)
+        times = [start + timedelta(seconds=20 * i) for i in range(6)]
+        options = {"platform_altaz": True, "footprints": "rectangular"}
+        pixels = collect_ground_pixels(satellite, times, **options)
+        # a mask of some of the pixels of some of the times
+        center = pixels.geometry[len(pixels) // 2]
+        mask = center.buffer(2)
+        inside = pixels[pixels.geometry.intersects(mask)].reset_index(drop=True)
+        self.assertTrue(0 < len(inside) < len(pixels))
+        masked = collect_ground_pixels(satellite, times, mask=mask, **options)
+        pd.testing.assert_frame_equal(masked, inside)
+        # none of them
+        far = shapely.geometry.Point(center.x + 90, -center.y).buffer(1)
+        empty = collect_ground_pixels(satellite, times, mask=far, **options)
+        self.assertEqual(len(empty), 0)
+        self.assertEqual(set(empty.columns), set(pixels.columns))
+
 
 class TestGroundTrackOfSatellites(IssConstellationTestCase):
     """

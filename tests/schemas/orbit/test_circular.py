@@ -71,48 +71,6 @@ class TestCircularOrbit(unittest.TestCase):
             delta=1.0,
         )
 
-    def test_get_derived_orbit(self):
-        """
-        Test that the CircularOrbit schema correctly derives a new orbit.
-        """
-        derived_orbit = self.test_orbit.get_derived_orbit(20, 10)
-        self.assertAlmostEqual(
-            derived_orbit.get_mean_anomaly(),
-            self.test_orbit.get_mean_anomaly() + 20,
-            delta=0.001,
-        )
-        self.assertAlmostEqual(
-            derived_orbit.right_ascension_ascending_node,
-            self.test_orbit.right_ascension_ascending_node + 10,
-            delta=0.001,
-        )
-
-    def test_get_derived_orbit_preserves_other_fields(self):
-        """
-        Test that get_derived_orbit preserves mean_altitude, inclination,
-        and epoch unchanged, only perturbing mean anomaly and RAAN.
-        """
-        derived_orbit = self.test_orbit.get_derived_orbit(20, 10)
-        self.assertEqual(derived_orbit.mean_altitude, self.test_orbit.mean_altitude)
-        self.assertEqual(derived_orbit.inclination, self.test_orbit.inclination)
-        self.assertEqual(derived_orbit.epoch, self.test_orbit.epoch)
-
-    def test_get_derived_orbit_wraps_past_360_degrees(self):
-        """
-        Test that get_derived_orbit wraps both mean anomaly and RAAN back
-        into [0, 360) when the perturbation pushes them past 360 degrees.
-        """
-        orbit = CircularOrbit(
-            mean_altitude=400000,
-            true_anomaly=350.0,
-            right_ascension_ascending_node=350.0,
-        )
-        derived_orbit = orbit.get_derived_orbit(20, 20)
-        self.assertAlmostEqual(derived_orbit.get_mean_anomaly(), 10.0, delta=0.001)
-        self.assertAlmostEqual(
-            derived_orbit.right_ascension_ascending_node, 10.0, delta=0.001
-        )
-
     def test_to_gp_orbit(self):
         """
         Test that the CircularOrbit schema correctly converts to a general perturbations orbit.

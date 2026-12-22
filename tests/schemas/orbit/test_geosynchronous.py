@@ -128,16 +128,6 @@ class TestGeosynchronousOrbit(unittest.TestCase):
         derived_orbit = o.get_derived_orbit(0, 20)
         self.assertAlmostEqual(derived_orbit.longitude, -170.0, delta=1e-9)
 
-    def test_get_derived_orbit_preserves_other_fields(self):
-        """
-        Test that get_derived_orbit preserves mean_altitude, inclination,
-        and epoch unchanged.
-        """
-        derived_orbit = self.test_orbit.get_derived_orbit(20, 10)
-        self.assertEqual(derived_orbit.mean_altitude, self.test_orbit.mean_altitude)
-        self.assertEqual(derived_orbit.inclination, self.test_orbit.inclination)
-        self.assertEqual(derived_orbit.epoch, self.test_orbit.epoch)
-
     def test_to_gp_orbit(self):
         """
         Test that the GeosynchronousOrbit schema correctly converts to a

@@ -21,6 +21,7 @@ from tatc.utils import (
     compute_atmospheric_loss,
     compute_free_space_path_loss,
 )
+from tatc.utils.link_budget import get_band
 
 SPHERE = 4 * math.pi * (180 / math.pi) ** 2  # square degrees in a sphere
 FREQUENCY = 11.7e9
@@ -169,6 +170,32 @@ class TestCapacity(unittest.TestCase):
                 MultibeamPayload(**{**base, **update})
         with self.assertRaises(ValueError):
             compute_satellite_capacity(DESIGN_1, TERMINAL, 400e3, 40).subscribers(0)
+
+    def test_given_gain_and_default_frequency(self):
+        """
+        Test that a given beam gain sets the solid angle of a beam, and that the
+        frequency is that of the band by default.
+        """
+        payload = MultibeamPayload(
+            band="Ku",
+            power=10.0,
+            beams=4,
+            bandwidth=250e6,
+            carrier_bandwidth=250e6,
+            beam_gain=30.0,
+            antenna_efficiency=0.5,
+            modes=MODES,
+        )
+        capacity = compute_satellite_capacity(payload, TERMINAL, 400e3, 40)
+        self.assertEqual(capacity.beams, 4)
+        self.assertAlmostEqual(
+            capacity.cells,
+            compute_coverage_solid_angle(400e3, 40) / (0.5 * SPHERE / 1e3),
+        )
+        given = payload.model_copy(update={"frequency": get_band("Ku").frequency})
+        self.assertEqual(
+            capacity, compute_satellite_capacity(given, TERMINAL, 400e3, 40)
+        )
 
 
 if __name__ == "__main__":

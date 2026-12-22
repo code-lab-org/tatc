@@ -4,6 +4,8 @@ Unit tests for the tatc.analysis.response module.
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import functools
+import itertools
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -12,8 +14,6 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 from shapely.geometry import Point
-
-import itertools
 
 from tatc.analysis import (
     compute_event_responses,
@@ -70,12 +70,10 @@ def _brute_force(looks, delivered):
         else times
     )
     onsets = np.arange(0, (END - START).total_seconds()) + 0.5
-    waits = np.full(len(onsets), np.nan)
-    for i, onset in enumerate(onsets):
-        later = answers[times >= onset]
-        if len(later) and np.isfinite(later.min()):
-            waits[i] = (later.min() - onset) / 3600
-    return waits
+    # the answers of the looks at or after each onset (of the others, never)
+    later = np.where(times >= onsets[:, None], answers, np.inf)
+    waits = (later.min(axis=1) - onsets) / 3600
+    return np.where(np.isfinite(waits), waits, np.nan)
 
 
 class TestResponseStatistics(unittest.TestCase):
@@ -242,6 +240,19 @@ class TestResponseStatistics(unittest.TestCase):
                 observations.drop(columns="downlinked"), START, END, delivered=True
             )
 
+    def test_extreme_quantiles(self):
+        """
+        Tests that the quantiles of all and of none of the onsets are the
+        longest and the shortest wait.
+        """
+        statistics = compute_response_statistics(
+            _observations({PLACE: self.LOOKS}), START, END, quantiles=(0.0, 1.0)
+        ).iloc[0]
+        self.assertEqual(statistics["response p0"], timedelta(0))
+        self.assertAlmostEqual(
+            statistics["response p100"] / statistics.max_response, 1, places=9
+        )
+
 
 def _density(rates):
     """
@@ -382,17 +393,28 @@ class TestOnsetDensity(unittest.TestCase):
                 )
 
 
+@functools.lru_cache
+def _cumulative_onsets(rates):
+    """
+    The onsets every second of the period, their weights (with rates as items
+    of `_rates_per_second`, or equal if none), and the weight before each.
+    """
+    onsets = np.arange(0, (END - START).total_seconds()) + 0.5
+    weights = _rates_per_second(dict(rates)) if rates else np.ones(len(onsets))
+    return onsets, weights, np.append(0, np.cumsum(weights))
+
+
 def _mean_wait_to_end(hours, rates=None):
     """
     The mean wait (hours) of onsets every second of the period (with rates
     as in `_rates_per_second`, or equal), for the next look, or the end of
     the period after the last.
     """
-    onsets = np.arange(0, (END - START).total_seconds()) + 0.5
-    weights = np.ones(len(onsets)) if rates is None else _rates_per_second(rates)
-    looks = np.append(np.sort(hours) * 3600, (END - START).total_seconds())
-    waits = looks[np.searchsorted(looks, onsets)] - onsets
-    return np.sum(weights * waits) / weights.sum() / 3600
+    onsets, weights, cumulative = _cumulative_onsets(tuple((rates or {}).items()))
+    looks = np.append(np.sort(hours) * 3600, onsets[-1] + 0.5)
+    # the weight of the onsets that each look answers: since the look before it
+    answered = np.diff(cumulative[np.searchsorted(onsets, looks)], prepend=0)
+    return (looks @ answered - onsets @ weights) / cumulative[-1] / 3600
 
 
 def _probable_brute_force(looks, chances, delivered, rates=None, at_end=False):
@@ -678,6 +700,14 @@ class TestSelectCaptures(unittest.TestCase):
             select_captures(
                 observations, START, END, 1, onset_density=_density({0.0: -1.0})
             )
+
+    def test_optimal_between_onsets(self):
+        """
+        Tests that the captures are optimal where no onsets fall between some
+        looks, which then answer as many onsets.
+        """
+        self._check({0.0: 1.0, 2.0: 0.0, 7.0: 3.0})
+        self._check({0.0: 0.0, 4.5: 1.0})
 
 
 class TestAnswerAtEnd(unittest.TestCase):

@@ -937,3 +937,13 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         result = normalize_geometry(df.to_crs("EPSG:3857"))
         self.assertEqual(result.crs, "EPSG:4326")
         np.testing.assert_allclose(result.total_bounds, (10, 40, 12, 42), atol=1e-8)
+
+    def test_normalize_geometry_without_crs(self):
+        """
+        Test that geometry without a coordinate reference system is taken as
+        longitudes and latitudes.
+        """
+        square = Polygon([(0, 0), (1, 0), (1, 1), (0, 1)])
+        normalized = normalize_geometry(gpd.GeoSeries([square]))
+        self.assertEqual(normalized.crs, "EPSG:4326")
+        self.assertTrue(normalized.geometry.iloc[0].equals(square))

@@ -116,10 +116,15 @@ class TestFragments(unittest.TestCase):
 
     def test_defaults(self):
         """Fragments have default variables."""
-        self.assertGreater(DesignSpace(layout=walker_space(altitude=500e3)).size(), 100)
-        self.assertGreater(
-            DesignSpace(layout=sso_planes_space(altitude=500e3)).size(), 100
-        )
+        for fragment in (walker_space, sso_planes_space):
+            with self.subTest(fragment.__name__):
+                designs = DesignSpace(layout=fragment(altitude=500e3)).sample(20)
+                self.assertGreater(len({design.key for design in designs}), 15)
+                for design in designs:
+                    satellites = build_constellation(
+                        design.layout, IMAGER, epoch=EPOCH, altitude=500e3
+                    )
+                    self.assertEqual(len(satellites), count_satellites(design.layout))
 
     def test_single_constraint(self):
         """Fragments take a constraint, or a sequence of them."""
@@ -939,6 +944,34 @@ class TestDescriptions(unittest.TestCase):
             design.realize(0).layout, IMAGER, epoch=EPOCH, altitude=500e3
         )
         self.assertEqual(len(built), 2)
+
+    def test_describe_planes(self):
+        """Planes and streets of coverage describe themselves briefly, and other
+        layouts by their numbers of planes and satellites."""
+        for fragment, expected in (
+            (
+                planes_space(
+                    inclination=60, node=370, per_plane=2, planes=1, interval=5
+                ),
+                "Planes: 2 at 60 deg (node 10 deg) (train, 5 min)",
+            ),
+            (
+                soc_space(swath_width=4000e3, inclination=60.0, altitude=700e3),
+                "SOC 60 deg at 700 km: {planes} x {per_plane}",
+            ),
+            (
+                soc_space(swath_width=4000e3, inclination=90.0, altitude=700e3),
+                "SOC polar 90 deg at 700 km: {planes} x {per_plane}",
+            ),
+        ):
+            with self.subTest(expected=expected):
+                layout = layout_of(_single(DesignSpace(layout=fragment)).layout)
+                planes = layout.planes()
+                self.assertEqual(
+                    layout.describe(),
+                    expected.format(planes=len(planes), per_plane=planes[0].satellites),
+                )
+        self.assertEqual(_Pair([0, 90]).describe(), "2 planes, 4 satellites")
 
 
 class TestSOCElevation(unittest.TestCase):
