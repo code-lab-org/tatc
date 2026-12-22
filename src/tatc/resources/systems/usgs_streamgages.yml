@@ -1,0 +1,39 @@
+id: usgs_streamgages
+name: USGS streamgages
+aliases: [USGS streamgage network, NWIS streamgages, USGS real-time streamgages]
+system_class: surface_network
+selection: The U.S. Geological Survey's national network of streamgages, operated with federal, state, and local cooperators, which measure the stage (gage height) and discharge of streams, canals, and tidal streams continuously and report them in near real time; the stations of the USGS's Hydrologic Imagery Visualization and Information System (HIVIS) cameras.
+operator: U.S. Geological Survey, with cooperating agencies
+stations:
+  file: usgs_streamgages.csv
+  as_of: 2026-12-22
+  provenance:
+    kind: measured
+    source: validate_system_streamgages.py --fit, the stream sites (streams, canals, ditches, and tidal streams) with a record of gage height or discharge in the USGS Water Data APIs within the last week (with or without a value), at their positions, with the ground elevations of the USGS 3DEP 1/3 arc-second DEM there (or of the Copernicus DEM GLO-30, where 3DEP has no data)
+    platforms: [usgs_streamgages]
+    period: "2026-12-22"
+default_configuration: gauge
+configurations:
+  gauge:
+    grade: siting
+    description: Each streamgage's in-situ stage and discharge measurements, representing a disk about the gauge.
+    height: 0.5
+    instruments:
+      - type: in_situ
+        parameters:
+          name: USGS streamgage
+          radius: 1000
+        provenance:
+          radius:
+            kind: placeholder
+            source: An assumption of the area a streamgage's measurements represent (a radius of 1 km, about a reach of the stream), not a property of the sensors; give the radius for the variable of a study when building stations (build(radius=...))
+    provenance:
+      height:
+        kind: placeholder
+        source: A streamgage's stage sensor is in the water or above it (a pressure transducer, a float in a stilling well, or a radar on a bridge), but a station needs a positive height; a nominal 0.5 m above the table's ground elevation sets only the altitude of the in-situ instrument, whose footprint does not depend on it
+limitations:
+  - The footprint of each streamgage's in-situ instrument is a disk of an assumed radius; its discharge represents the basin upstream of the gauge, not a disk about it.
+  - The ground elevations are of a DEM at the gauges' positions, not of the water; the DEM's 10 m cells over narrow channels take in their banks, and the USGS gives many gauges' positions to only 1 to 5 arc-seconds (30 to 150 m), so that some fall on banks or valley walls. They are a median of about 1.4 m above the water surfaces the gauges report, and more than 5 m above or below them at about a fifth of the gauges.
+  - About 300 of the streamgages (3%) had no current value of gage height or discharge at the snapshot, though the USGS kept their records current. About two thirds of these are seasonal and in their off season; most others were affected by ice or equipment, and 18 are flagged as discontinued. They are listed as part of the network, but do not observe all year, and the catalog does not tell which they are.
+  - Only stream sites with records in the week of the snapshot are listed, not lakes, reservoirs, estuaries, springs, or groundwater wells, nor streamgages that report only daily values or field measurements.
+  - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the streamgages' recording intervals (typically 15 minutes).
