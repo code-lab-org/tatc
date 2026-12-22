@@ -18,9 +18,9 @@ from .._core.frames import ViewGeometry  # pylint: disable=unused-import
 from .._core.frames import (
     NadirReference,
     VelocityFrame,
+    ViewFrame,
     compute_line_of_sight,
     compute_nadir_axes,
-    compute_view_frame,
 )
 from .._core.ellipsoid import (
     compute_ellipsoid_intersection,
@@ -128,15 +128,9 @@ def compute_view_tangents(
             cross-track (positive left) view angle tangents (`NaN` if the
             target is not in front of the view).
     """
-    p_m, boresight, along, cross = compute_view_frame(
-        orbit_track,
-        roll_angle,
-        pitch_angle,
-        velocity_frame,
-        nadir_reference,
-        attitude=attitude,
-        yaw_angle=yaw_angle,
-    )
+    p_m, boresight, along, cross = ViewFrame(
+        velocity_frame, nadir_reference, attitude, yaw_angle
+    ).compute_axes(orbit_track, roll_angle, pitch_angle)
     # line of sight from the satellite to the target
     los = compute_line_of_sight(target, p_m)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -166,7 +160,7 @@ def compute_ground_sample_size(
     side of the line of sight meet the WGS 84 ellipsoid (raised to the
     target's elevation), along track and across track. The extents lie
     along the view's along-track and cross-track axes (rotated from nadir by
-    the yaw, tilt, roll, and pitch angles, see `compute_view_frame`), each made
+    the yaw, tilt, roll, and pitch angles, see `ViewFrame.compute_axes`), each made
     perpendicular to the line of sight, so the sizes include the
     lengthening of a view off nadir and the curvature of the Earth. Rays
     that miss the Earth (beyond its limb) give `NaN`.
@@ -199,13 +193,10 @@ def compute_ground_sample_size(
     p_m, los, along, cross = _compute_ground_axes(
         orbit_track,
         target,
-        velocity_frame,
+        ViewFrame(velocity_frame, nadir_reference, attitude, yaw_angle),
         roll_angle,
         pitch_angle,
-        nadir_reference,
         tilt_angle,
-        attitude,
-        yaw_angle,
     )
     sizes = []
     for normal, angle in ((along, along_track_angle), (cross, cross_track_angle)):
@@ -246,31 +237,21 @@ def _intersect_target_surface(
 def _compute_ground_axes(
     orbit_track: Geocentric,
     target: GeographicPosition,
-    velocity_frame: VelocityFrame = VelocityFrame.EARTH_FIXED,
+    frame: ViewFrame,
     roll_angle: npt.ArrayLike = 0,
     pitch_angle: npt.ArrayLike = 0,
-    nadir_reference: NadirReference = NadirReference.GEODETIC,
     tilt_angle: npt.ArrayLike = 0,
-    attitude: Any = None,
-    yaw_angle: npt.ArrayLike = 0,
 ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray]:
     """
     Compute the axes of a view of a target (see `compute_ground_sample_size`):
     the Earth-fixed position (meters) of the satellite, the unit line of sight
     to the target, and the view's along-track and cross-track axes (rotated
     from nadir by the yaw, tilt, roll, and pitch angles, see
-    `compute_view_frame`), each made perpendicular to the line of sight, all
+    `ViewFrame.compute_axes`), each made perpendicular to the line of sight, all
     with shape (3, N).
     """
-    p_m, _, along, cross = compute_view_frame(
-        orbit_track,
-        roll_angle,
-        pitch_angle,
-        velocity_frame,
-        nadir_reference,
-        tilt_angle,
-        attitude,
-        yaw_angle,
+    p_m, _, along, cross = frame.compute_axes(
+        orbit_track, roll_angle, pitch_angle, tilt_angle
     )
     p_m, along, cross = (np.reshape(v, (3, -1)) for v in (p_m, along, cross))
     los = np.reshape(compute_line_of_sight(target, p_m), (3, -1))
@@ -300,7 +281,7 @@ def compute_ground_sample_azimuth(
     view's along-track axis at a target: the direction in which a sample's
     along-track size (see `compute_ground_sample_size`) lies, which orients
     its footprint. The along-track axis (rotated from nadir by the yaw, tilt,
-    roll, and pitch angles, see `compute_view_frame`), made perpendicular to
+    roll, and pitch angles, see `ViewFrame.compute_axes`), made perpendicular to
     the line of sight, is projected along the line of sight onto the plane
     tangent to the WGS 84 ellipsoid at the target, as a small turn of the
     line of sight about the cross-track axis moves the point it meets on the
@@ -333,13 +314,10 @@ def compute_ground_sample_azimuth(
     _, los, along, _ = _compute_ground_axes(
         orbit_track,
         target,
-        velocity_frame,
+        ViewFrame(velocity_frame, nadir_reference, attitude, yaw_angle),
         roll_angle,
         pitch_angle,
-        nadir_reference,
         tilt_angle,
-        attitude,
-        yaw_angle,
     )
     east, north, up = (
         np.reshape(axis, (3, -1))
@@ -472,16 +450,9 @@ def compute_view_angles(
             left) and pitch (positive forward) angles (degrees).
     """
     # along track first, the tilt adds to the pitch angle, about the same axis
-    p_m, nadir, along, cross = compute_view_frame(
-        orbit_track,
-        0,
-        0,
-        velocity_frame,
-        nadir_reference,
-        0 if along_first else tilt_angle,
-        attitude,
-        yaw_angle,
-    )
+    p_m, nadir, along, cross = ViewFrame(
+        velocity_frame, nadir_reference, attitude, yaw_angle
+    ).compute_axes(orbit_track, tilt_angle=0 if along_first else tilt_angle)
     los = compute_line_of_sight(target, p_m)
     los = los / np.linalg.norm(los, axis=0)
     down, forward, left = (np.sum(los * axis, axis=0) for axis in (nadir, along, cross))
@@ -528,8 +499,8 @@ def compute_cone_and_azimuth(
             (degrees, from 0 to 180) and scan azimuth (degrees, from -180 to
             180).
     """
-    p_m, nadir, along, cross = compute_view_frame(
-        orbit_track, 0, 0, velocity_frame, nadir_reference, attitude=attitude
+    p_m, nadir, along, cross = compute_nadir_axes(
+        orbit_track, velocity_frame, nadir_reference, attitude
     )
     # line of sight from the satellite to the target
     los = compute_line_of_sight(target, p_m)

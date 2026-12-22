@@ -27,7 +27,7 @@ from tatc.utils import (
     rectangular_to_geodetic,
 )
 from tatc.utils.projection import _compute_ground_axes
-from tatc._core.frames import compute_view_frame
+from tatc._core.frames import ViewFrame
 
 GEOD = Geod(ellps="WGS84")
 START = datetime(2026, 3, 1, 12, tzinfo=timezone.utc)
@@ -84,7 +84,7 @@ class TestGroundSampleAzimuth(unittest.TestCase):
         track = self.satellite.get_track(times)
         for roll, pitch in ((30, 0), (-20, 15), (0, -25)):
             # targets at the center of the rolled and pitched view
-            p_m, boresight, _, _ = compute_view_frame(track, roll, pitch)
+            p_m, boresight, _, _ = ViewFrame().compute_axes(track, roll, pitch)
             center, _ = compute_ellipsoid_intersection(p_m, boresight, 0)
             lon, lat, _ = rectangular_to_geodetic(center)
             target = wgs84.latlon(lat, lon)
@@ -92,7 +92,7 @@ class TestGroundSampleAzimuth(unittest.TestCase):
                 track, target, roll_angle=roll, pitch_angle=pitch
             )
             _, los, along, _ = _compute_ground_axes(
-                track, target, roll_angle=roll, pitch_angle=pitch
+                track, target, ViewFrame(), roll_angle=roll, pitch_angle=pitch
             )
             half = np.radians(0.01)
             ends = [

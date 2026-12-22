@@ -23,7 +23,7 @@ from ..schemas import (
     PointedInstrument,
 )
 from ..utils._polygons import get_centers
-from ..utils.projection import VelocityFrame, compute_view_angles
+from ..utils.projection import compute_view_angles
 from ._tracks import _get_viewing_geometry
 from ._frames import (
     check_platform_lookup,
@@ -138,8 +138,9 @@ def compute_sample_sizes(
     (`platform_range`, meters) and the target's scan angle (`scan_angle`,
     degrees): its angle across track from nadir, positive to the left of
     the direction of motion (see `tatc.utils.compute_view_angles`),
-    measured from the body's axes if the platform has an attitude, which
-    gives its position in the swath. A radar station has no instruments: its
+    measured from the body's axes if the platform has an attitude and from
+    the yawed axes of an instrument with a yaw angle, which gives its
+    position in the swath. A radar station has no instruments: its
     observations have a slant range only, as do observations of limb sounders
     (see `collect_limb_soundings`) and observations without an `instrument`
     column (such as those of `collect_limb_observations`), unless `instrument`
@@ -231,18 +232,7 @@ def compute_sample_sizes(
         if sized is None or is_sounder(sized):
             # without instruments, or of sounders, which view no targets
             continue
-        velocity_frame = (
-            sized.velocity_frame
-            if isinstance(sized, (PointedInstrument, ConicalInstrument))
-            else VelocityFrame.EARTH_FIXED
-        )
-        roll, _ = compute_view_angles(
-            track,
-            target,
-            velocity_frame,
-            sized.nadir_reference,
-            attitude=sized.platform_attitude,
-        )
+        roll, _ = compute_view_angles(track, target, **sized.view_frame.arguments)
         result.iloc[index, columns["scan_angle"]] = np.atleast_1d(roll)
         if isinstance(sized, (PointedInstrument, ConicalInstrument)):
             for prefix, method in (

@@ -17,6 +17,7 @@ from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
 from ... import config, constants
+from ..._core.frames import ViewFrame
 from ...utils.geometry import project_polygon_to_elevation
 from ...utils._polygons import build_split_polygons
 from ...utils.projection import (
@@ -117,6 +118,14 @@ class ConicalInstrument(Instrument):
         + "as for a yaw-steered spacecraft; `inertial`: aligned with the orbit "
         + "plane, as for a spacecraft without yaw steering).",
     )
+
+    @property
+    def view_frame(self) -> ViewFrame:
+        """
+        The frame from which this instrument's views are rotated (see
+        `Instrument.view_frame`).
+        """
+        return ViewFrame(self.velocity_frame, self.nadir_reference, self._attitude)
 
     @model_validator(mode="before")
     @classmethod
@@ -250,6 +259,7 @@ class ConicalInstrument(Instrument):
                 index = np.flatnonzero(shifts == f)
                 geos[:, index] = compute_projected_rays(
                     tracks[f],
+                    self.view_frame,
                     0,
                     0,
                     angles[index, :1],
@@ -257,10 +267,7 @@ class ConicalInstrument(Instrument):
                     False,
                     np.zeros(len(index)),
                     elevation,
-                    self.velocity_frame,
-                    self.nadir_reference,
                     ground_elevation=ground_elevation,
-                    attitude=self._attitude,
                 )[:2]
             return np.stack([geos[0], geos[1]], axis=-1)
 
@@ -330,9 +337,7 @@ class ConicalInstrument(Instrument):
             target,
             self.beam_width,
             self.beam_width,
-            self.velocity_frame,
-            nadir_reference=self.nadir_reference,
-            attitude=self._attitude,
+            **self.view_frame.arguments,
         )
 
     def compute_sample_azimuth(
@@ -359,9 +364,7 @@ class ConicalInstrument(Instrument):
         return compute_ground_sample_azimuth(
             orbit_track,
             target,
-            self.velocity_frame,
-            nadir_reference=self.nadir_reference,
-            attitude=self._attitude,
+            **self.view_frame.arguments,
         )
 
     def compute_sample_spacing(
@@ -447,10 +450,8 @@ class ConicalInstrument(Instrument):
             roll,
             pitch,
             elevation=elevation,
-            velocity_frame=self.velocity_frame,
-            nadir_reference=self.nadir_reference,
             ground_elevation=ground_elevation,
-            attitude=self._attitude,
+            **self.view_frame.arguments,
         )
 
     def is_in_field_of_view(

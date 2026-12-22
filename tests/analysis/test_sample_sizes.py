@@ -24,7 +24,12 @@ from tatc.schemas import (
     Satellite,
     SunSynchronousOrbit,
 )
-from tatc.utils import VelocityFrame, compute_along_track_field_of_view
+from tatc.utils import (
+    VelocityFrame,
+    compute_along_track_field_of_view,
+    compute_projected_ray_position,
+    geodesic_distance,
+)
 
 
 class TestSampleSizes(unittest.TestCase):
@@ -78,6 +83,40 @@ class TestSampleSizes(unittest.TestCase):
         self.assertTrue((sizes.scan_angle.abs() <= 105.6 / 2 + 0.1).all())
         # the slant range is at least the satellite's altitude
         self.assertTrue((sizes.platform_range > 800e3).all())
+
+    def test_scan_angle_yaw(self):
+        """
+        Test that the scan angle of an instrument with a yaw angle is measured
+        from its yawed axes, and so is that at which its view, a line across
+        its yawed track, sees each target.
+        """
+        yawed = self.scanner.model_copy(update={"yaw_angle": 40})
+        satellite = self.satellite.model_copy(update={"instruments": [yawed]})
+        observations = collect_observations(
+            self.points, satellite, self.start, self.end
+        )
+        sizes = compute_sample_sizes(observations, satellite)
+        self.assertGreater(len(sizes), 0)
+        for row in sizes.itertuples():
+            track = satellite.get_track(row.epoch.floor("us").to_pydatetime())
+            pointed = compute_projected_ray_position(
+                track,
+                0,
+                0,
+                roll_angle=row.scan_angle,
+                velocity_frame=VelocityFrame.INERTIAL,
+                yaw_angle=40,
+            )
+            # (within a hundredth of a beam)
+            self.assertLess(
+                geodesic_distance(
+                    row.geometry.x,
+                    row.geometry.y,
+                    pointed.longitude.degrees,
+                    pointed.latitude.degrees,
+                ),
+                500,
+            )
 
     def test_instrument_without_pixels(self):
         """

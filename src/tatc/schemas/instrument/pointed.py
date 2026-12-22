@@ -19,6 +19,7 @@ from skyfield.api import wgs84
 from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
+from ..._core.frames import ViewFrame
 from ...utils._profiles import check_angle_profile, interpolate_angle_profile
 from ...utils._rays import compute_projected_rays
 from ...utils.projection import (
@@ -282,6 +283,16 @@ class PointedInstrument(Instrument):
         + "plane, as for a spacecraft without yaw steering).",
     )
 
+    @property
+    def view_frame(self) -> ViewFrame:
+        """
+        The frame from which this instrument's views are rotated (see
+        `Instrument.view_frame`).
+        """
+        return ViewFrame(
+            self.velocity_frame, self.nadir_reference, self._attitude, self.yaw_angle
+        )
+
     def get_cross_track_sample_spacing(self) -> float:
         """
         Gets the mean angular spacing (degrees) between the centers of
@@ -448,22 +459,13 @@ class PointedInstrument(Instrument):
             roll, pitch = compute_view_angles(
                 orbit_track,
                 target,
-                self.velocity_frame,
-                self.nadir_reference,
-                attitude=self._attitude,
-                yaw_angle=self.yaw_angle,
                 along_first=True,
+                **self.view_frame.arguments,
             )
             return (
                 np.cos(np.radians(roll)),
                 1,
-                {
-                    "velocity_frame": self.velocity_frame,
-                    "nadir_reference": self.nadir_reference,
-                    "tilt_angle": pitch,
-                    "attitude": self._attitude,
-                    "yaw_angle": self.yaw_angle,
-                },
+                {"tilt_angle": pitch, **self.view_frame.arguments},
             )
         if ViewGeometry(self.view_geometry).is_scan:
             # the axes of the view rolled and pitched to the target, in the scan
@@ -473,35 +475,26 @@ class PointedInstrument(Instrument):
             roll, pitch = compute_view_angles(
                 orbit_track,
                 target,
-                self.velocity_frame,
-                self.nadir_reference,
-                self.get_pitch_angle(orbit_track),
-                attitude=self._attitude,
-                yaw_angle=self.yaw_angle,
+                tilt_angle=self.get_pitch_angle(orbit_track),
+                **self.view_frame.arguments,
             )
             return (
                 1,
                 np.cos(np.radians(pitch)),
                 {
-                    "velocity_frame": self.velocity_frame,
                     "roll_angle": roll,
                     "pitch_angle": pitch,
-                    "nadir_reference": self.nadir_reference,
                     "tilt_angle": self.get_pitch_angle(orbit_track),
-                    "attitude": self._attitude,
-                    "yaw_angle": self.yaw_angle,
+                    **self.view_frame.arguments,
                 },
             )
         return (
             1,
             1,
             {
-                "velocity_frame": self.velocity_frame,
                 "roll_angle": self.get_roll_angle(orbit_track),
                 "pitch_angle": self.get_pitch_angle(orbit_track),
-                "nadir_reference": self.nadir_reference,
-                "attitude": self._attitude,
-                "yaw_angle": self.yaw_angle,
+                **self.view_frame.arguments,
             },
         )
 
@@ -606,12 +599,9 @@ class PointedInstrument(Instrument):
             is_rectangular=self.is_rectangular,
             number_points=number_points,
             elevation=elevation,
-            velocity_frame=self.velocity_frame,
-            nadir_reference=self.nadir_reference,
             view_geometry=self.view_geometry,
             ground_elevation=ground_elevation,
-            attitude=self._attitude,
-            yaw_angle=self.yaw_angle,
+            **self.view_frame.arguments,
         )
 
     def compute_swept_footprints(
@@ -645,11 +635,8 @@ class PointedInstrument(Instrument):
             pitch_angle=self.get_pitch_angle(orbit_track),
             number_points=number_points,
             elevation=elevation,
-            velocity_frame=self.velocity_frame,
-            nadir_reference=self.nadir_reference,
             view_geometry=self.view_geometry,
-            attitude=self._attitude,
-            yaw_angle=self.yaw_angle,
+            **self.view_frame.arguments,
         )
 
     @field_validator("roll_angle_profile", "pitch_angle_profile")
@@ -758,12 +745,9 @@ class PointedInstrument(Instrument):
             roll, pitch = compute_view_angles(
                 orbit_track,
                 target,
-                self.velocity_frame,
-                self.nadir_reference,
-                self.get_pitch_angle(orbit_track),
-                attitude=self._attitude,
-                yaw_angle=self.yaw_angle,
+                tilt_angle=self.get_pitch_angle(orbit_track),
                 along_first=along_first,
+                **self.view_frame.arguments,
             )
             # angular offsets from the view center, normalized by the half widths
             cross_offset = (
@@ -774,12 +758,9 @@ class PointedInstrument(Instrument):
             along, cross = compute_view_tangents(
                 orbit_track,
                 target,
-                self.velocity_frame,
-                self.get_roll_angle(orbit_track),
-                self.get_pitch_angle(orbit_track),
-                self.nadir_reference,
-                attitude=self._attitude,
-                yaw_angle=self.yaw_angle,
+                roll_angle=self.get_roll_angle(orbit_track),
+                pitch_angle=self.get_pitch_angle(orbit_track),
+                **self.view_frame.arguments,
             )
             # offsets from the view center, normalized by the view half widths
             along_offset = along / np.tan(
@@ -822,11 +803,8 @@ class PointedInstrument(Instrument):
             is_rectangular=False,
             angle=0,
             elevation=elevation,
-            velocity_frame=self.velocity_frame,
-            nadir_reference=self.nadir_reference,
             ground_elevation=ground_elevation,
-            attitude=self._attitude,
-            yaw_angle=self.yaw_angle,
+            **self.view_frame.arguments,
         )
 
     def compute_projected_pixel_position(
@@ -913,13 +891,10 @@ class PointedInstrument(Instrument):
             }
         return compute_projected_rays(
             orbit_track,
+            self.view_frame,
             **view,
             elevation=elevation,
-            velocity_frame=self.velocity_frame,
-            nadir_reference=self.nadir_reference,
             ground_elevation=ground_elevation,
-            attitude=self._attitude,
-            yaw_angle=self.yaw_angle,
         )
 
     def _get_pixel_offsets(
@@ -1168,13 +1143,10 @@ class PointedInstrument(Instrument):
                     is_rectangular=shape == "rectangular",
                     number_points=number_points,
                     elevation=elevation,
-                    velocity_frame=self.velocity_frame,
-                    nadir_reference=self.nadir_reference,
                     view_geometry=self.view_geometry,
                     ground_elevation=ground_elevation,
-                    attitude=self._attitude,
-                    yaw_angle=self.yaw_angle,
                     pixel_offset=self._get_pixel_offsets(i, j),
+                    **self.view_frame.arguments,
                 )
                 for j in range(self.along_track_pixels)
             ]

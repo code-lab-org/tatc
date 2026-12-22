@@ -32,7 +32,7 @@ from ..utils.observation import compute_min_elevation_angle
 from ..utils.orbital import compute_apoapsis_radius
 from ..utils.projection import ViewGeometry
 from .._core.ellipsoid import get_surface_normal
-from .._core.frames import compute_line_of_sight, compute_nadir_axes, compute_view_frame
+from .._core.frames import compute_line_of_sight, compute_nadir_axes
 from .._core.computation import TimeRequest, run
 from .._core.time import (
     check_time_window,
@@ -840,25 +840,14 @@ def _get_batch_view_crossing_times(
         orbit_track = orbit.get_orbit_track_at_time(t)
         if ViewGeometry(instrument.view_geometry).is_scan:
             # the target crosses the scan plane (tilted by the pitch angle)
-            position, _, along, _ = compute_view_frame(
-                orbit_track,
-                0,
-                0,
-                instrument.velocity_frame,
-                instrument.nadir_reference,
-                instrument.get_pitch_angle(orbit_track),
-                instrument.platform_attitude,
-                instrument.yaw_angle,
+            position, _, along, _ = instrument.view_frame.compute_axes(
+                orbit_track, tilt_angle=instrument.get_pitch_angle(orbit_track)
             )
         else:
-            position, _, along, _ = compute_view_frame(
+            position, _, along, _ = instrument.view_frame.compute_axes(
                 orbit_track,
                 instrument.get_roll_angle(orbit_track),
                 instrument.get_pitch_angle(orbit_track),
-                instrument.velocity_frame,
-                instrument.nadir_reference,
-                attitude=instrument.platform_attitude,
-                yaw_angle=instrument.yaw_angle,
             )
         los = compute_line_of_sight(xyz[:, point[index]], position)
         return np.sum(los * along, axis=0) / np.linalg.norm(los, axis=0)

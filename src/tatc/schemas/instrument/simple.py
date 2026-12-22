@@ -18,6 +18,7 @@ from skyfield.api import wgs84
 from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
 
+from ..._core.frames import ViewFrame
 from ...constants import de421
 from ...utils.glint import compute_glint_angle
 from ...utils.observation import (
@@ -137,6 +138,18 @@ class Instrument(BaseModel):
         `None` for a body aligned with the nadir frame.
         """
         return self._attitude
+
+    @property
+    def view_frame(self) -> ViewFrame:
+        """
+        The frame from which this instrument's views are rotated: the
+        definitions of its nadir and along-track directions, the attitude of
+        the space system that carries it (see `platform_attitude`), and its yaw
+        angle. Its `arguments` give the frame to the functions of views in
+        `tatc.utils`, such as
+        `compute_view_angles(orbit_track, target, **instrument.view_frame.arguments)`.
+        """
+        return ViewFrame(nadir_reference=self.nadir_reference, attitude=self._attitude)
 
     def bind_attitude(self, attitude: Any) -> "Instrument":
         """
