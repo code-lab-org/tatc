@@ -3,7 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/tatc.svg)](https://pypi.org/project/tatc/)
 [![Python Versions](https://img.shields.io/pypi/pyversions/tatc.svg)](https://pypi.org/project/tatc/)
 [![Unit Tests](https://github.com/code-lab-org/tatc/actions/workflows/unit-test.yml/badge.svg?branch=main&event=push)](https://github.com/code-lab-org/tatc/actions/workflows/unit-test.yml)
-[![Documentation](https://readthedocs.org/projects/tatc/badge/?version=latest)](https://tatc.readthedocs.io)
+[![Documentation](https://github.com/code-lab-org/tatc/actions/workflows/docs.yml/badge.svg?branch=main&event=push)](https://code-lab-org.github.io/tatc/)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/code-lab-org/tatc/blob/main/LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.17363628.svg)](https://doi.org/10.5281/zenodo.17363628)
 
@@ -14,7 +14,7 @@ It models observing systems, from one satellite to architectures of platforms
 of every kind, analyzes what they observe and how quickly their data arrive,
 and searches trade spaces of mission designs.
 
-Documentation: [https://tatc.readthedocs.io](https://tatc.readthedocs.io)
+Documentation: [https://code-lab-org.github.io/tatc](https://code-lab-org.github.io/tatc/)
 
 Repository: [https://github.com/code-lab-org/tatc](https://github.com/code-lab-org/tatc)
 
@@ -85,7 +85,7 @@ It is in view 5 times in 30 days, by day and night, about 6 days apart on averag
 
 <!-- end quickstart -->
 
-The [user guide](https://tatc.readthedocs.io/en/latest/guide/index.html) lists the functions for other questions, and the [examples](https://tatc.readthedocs.io/en/latest/examples/index.html) show complete analyses.
+The [user guide](https://code-lab-org.github.io/tatc/guide/index.html) lists the functions for other questions, and the [examples](https://code-lab-org.github.io/tatc/examples/index.html) show complete analyses.
 
 <!-- development -->
 ## Development Installation
