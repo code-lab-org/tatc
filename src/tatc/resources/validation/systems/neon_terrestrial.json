@@ -2,12 +2,12 @@
   "entry_id": "neon_terrestrial",
   "configurations": {
     "tower": {
-      "digest": "4e5a9f68fab10005497e484cd98861ae444f872b41a14fa9e7eb78a6768fafc4",
+      "digest": "5f5ff7962599632a4a012e60e27642fed8d7d24469afba888e63030dbd5f60fb",
       "standard_version": 3,
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_neon.py",
       "reference": "AmeriFlux's NEON sites (tower positions), the USGS 3DEP Elevation Point Query Service (ground elevations), and the towers whose data NEON publishes for its latest month",
-      "period": "2026-12-22",
+      "period": "2026-12-23",
       "platforms": [
         "neon_terrestrial"
       ],
@@ -18,7 +18,7 @@
         },
         {
           "name": "ground_elevation_error_p95",
-          "value": 9.6016
+          "value": 9.5986
         },
         {
           "name": "membership_recall",

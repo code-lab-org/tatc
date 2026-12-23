@@ -73,13 +73,21 @@ class StationTable(CatalogModel):
     above mean sea level are converted to the WGS 84 ellipsoid with the EGM2008
     geoid when stations are built (see `tatc.utils.compute_geoid_height`).
     Elevations known to be above another vertical datum (such as NAVD 88) are
-    converted to the geoid when a table is built, as its provenance states;
-    others are as published, and may differ by up to about 1.8 m in the United
-    States if they are above NAVD 88.
+    converted to the geoid when a table is built, as its provenance and
+    `vertical_datum` state; others are as published, and may differ by up to
+    about 1.8 m in the United States.
     """
 
     file: str = Field(..., description="The file, among the packaged tables.")
     as_of: date = Field(..., description="The date of the snapshot.")
+    vertical_datum: Literal["EGM2008"] | None = Field(
+        None,
+        description="The vertical datum of the table's `ground`: `EGM2008` if its "
+        + "elevations are above that geoid (or are of a sea surface or above a local "
+        + "mean sea level, taken as the geoid), or have been converted to it, or "
+        + "`None` if they are as published, above a mean sea level that their "
+        + "source does not identify. Either is built as above the geoid.",
+    )
     provenance: Provenance = Field(
         ...,
         description="Where the table comes from: `measured`, with the date of the "

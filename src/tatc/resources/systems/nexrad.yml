@@ -62,3 +62,4 @@ limitations:
   - Terrain blockage is not modeled; compute a terrain mask for each station with tatc.preprocess.compute_terrain_mask_for_station.
   - The radars of the FAA's Terminal Doppler Weather Radar network (C band) are not included.
   - Stations of the table that were down on the day of the snapshot are not included.
+  - The ground elevations are as the radars' metadata give them, to the meter, above a mean sea level that they do not identify. Their comparison with USGS 3DEP shows that it is not the EGM2008 geoid, but not whether it is NAVD 88 or NGVD 29, so they are not converted, and may be off by up to about 1.8 m.

@@ -74,7 +74,7 @@ from tatc.utils import compute_geoid_height
 EXPECTED_SYSTEM_STATUS = {
     "asos": (
         "partial",
-        {"stations": ("partial", 31, ["membership_precision"])},
+        {"stations": ("partial", 32, ["membership_precision"])},
         [],
     ),
     "awos": (
@@ -484,7 +484,7 @@ EXPECTED_SYSTEM_STATUS = {
         {
             "sensors": (
                 "partial",
-                0,
+                1,
                 [
                     "ground_elevation_error_p95",
                     "membership_precision",
@@ -501,7 +501,7 @@ EXPECTED_SYSTEM_STATUS = {
         {
             "tower": (
                 "partial",
-                0,
+                1,
                 [
                     "ground_elevation_error_p95",
                     "membership_precision",
@@ -781,7 +781,7 @@ EXPECTED_SYSTEM_STATUS = {
     "uscrn": (
         "partial",
         {
-            "stations": ("partial", 31, ["membership_precision"]),
+            "stations": ("partial", 32, ["membership_precision"]),
         },
         [],
     ),
@@ -803,9 +803,9 @@ EXPECTED_SYSTEM_STATUS = {
 }
 
 EPOCH = datetime(2026, 11, 1, tzinfo=timezone.utc)
-# stations with ground elevations of 3DEP: the system, the identifier, 3DEP's
-# elevation (meters) above its vertical datum, and the height of the datum's zero
-# above the EGM2008 geoid, by NOAA's geoid models and PROJ
+# stations whose ground elevations are converted from another vertical datum: the
+# system, the identifier, the elevation (meters) above that datum, and the height
+# of the datum's zero above the EGM2008 geoid, by NOAA's geoid models and PROJ
 DATUM_STATIONS = [
     ("hivis", "CA_Sacramento_River_at_Freeport", 1.70, -0.782),  # NAVD 88
     ("hivis", "NJ_North_Branch_Rancocas_Creek_at_Pemberton", 10.44, -0.413),
@@ -813,7 +813,27 @@ DATUM_STATIONS = [
     ("hivis", "PR_Isla_Verde_Camera_1", 2.93, 0.349),  # PRVD02
     ("usgs_streamgages", "USGS-16847000", 38.26, 1.184),  # GUVD04
     ("usgs_streamgages", "USGS-16103000", 24.25, 0),  # Hawaii, not converted
+    ("asos", "SEA", 112.5, -1.2),
+    ("uscrn", "03047", 830.3, -0.3),
+    ("snotel", "1000:OR:SNTL", 1834.9, -1.0),
+    ("scan", "2001:NE:SCAN", 365.8, -0.7),
+    ("neon_terrestrial", "ABBY", 364.55, -1.19),
+    ("neon_terrestrial", "PUUM", 1689.66, 0),  # Hawaii
+    ("neon_aquatic", "ARIK", 1178.44, -0.71),
+    ("ndbc_buoys", "45001", 183.0, -0.6),  # Lake Superior, IGLD 85
+    ("ndbc_buoys", "41001", 0, 0),  # at sea
 ]
+# the networks whose elevations are as published, above a mean sea level that is
+# not identified
+UNKNOWN_DATUMS = {
+    "awos",
+    "commercial_ground_stations",
+    "nasa_space_network",
+    "near_earth_network",
+    "nexrad",
+    "noaa_ground_stations",
+    "phenocam",
+}
 # surface networks whose stations may share a position (see
 # `test_surface_stations_are_distinct`)
 SHARED_POSITIONS = {"hivis", "usgs_streamgages"}
@@ -1937,9 +1957,9 @@ class TestBuild(unittest.TestCase):
 
     def test_ground_elevations_above_geoid(self):
         """
-        Test that the ground elevations of the streamgages and cameras are above
-        the EGM2008 geoid rather than the vertical datums of 3DEP, whose zeros
-        are above or below it, but for those of Hawaii, which are as given.
+        Test that the ground elevations of the networks of the United States are
+        above the EGM2008 geoid rather than their sources' vertical datums, whose
+        zeros are above or below it, but for those of Hawaii, which are as given.
         """
         for system, station, elevation, zero in DATUM_STATIONS:
             with self.subTest(station=station):
@@ -1947,6 +1967,23 @@ class TestBuild(unittest.TestCase):
                 self.assertAlmostEqual(
                     table.ground[station], elevation + zero, delta=0.011
                 )
+
+    def test_vertical_datums(self):
+        """
+        Test that each network's table states whether its elevations are above the
+        EGM2008 geoid, the only datum from which stations are built.
+        """
+        datums = {
+            entry.id: entry.stations.vertical_datum
+            for entry in list_systems()
+            if hasattr(entry, "stations")
+        }
+        self.assertEqual({s for s, d in datums.items() if d is None}, UNKNOWN_DATUMS)
+        self.assertEqual(set(datums.values()), {None, "EGM2008"})
+        data = _system_data("hivis")
+        data["stations"]["vertical_datum"] = "NAVD88"
+        with self.assertRaisesRegex(ValidationError, "vertical_datum"):
+            parse_system(data)
 
     def test_surface_station_views(self):
         """

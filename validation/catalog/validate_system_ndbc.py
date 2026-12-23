@@ -32,7 +32,8 @@ station of its Meteorological/Ocean program that is a moored buoy (NDBC lists
 its Great Lakes buoys as `other`), by its WMO identifier, at the position of
 its current deployment in NDBC's station metadata, with the site elevation of
 NDBC's active stations (meters above mean sea level: 0 at sea, the surface of
-a Great Lake) as its `ground`, and its anemometer's height above the water
+a Great Lake, converted from its datum, IGLD 85, whose zero is that of NAVD 88, to
+the EGM2008 geoid) as its `ground`, and its anemometer's height above the water
 (meters) as its `height`, from its station page, which describes the hull now
 deployed. The anemometer heights of the station metadata are not used: they
 are nominal (4.9 or 5.0 m at nearly every buoy, whatever its hull). Downloads
@@ -63,7 +64,12 @@ from validation_io.records import (
     value_metric,
     write_system_record,
 )
-from validation_io.stations import cached_download, membership, read_dem_elevations
+from validation_io.stations import (
+    cached_download,
+    convert_ground,
+    membership,
+    read_dem_elevations,
+)
 
 TABLES = REPOSITORY / "src" / "tatc" / "resources" / "systems" / "tables"
 NDBC = "https://www.ndbc.noaa.gov/"
@@ -174,6 +180,9 @@ def build_table(directory: pathlib.Path) -> pd.DataFrame:
             "height": heights,
         }
     ).reset_index(drop=True)
+    # those above 0 are on the Great Lakes
+    lakes = table.ground > 0
+    table.loc[lakes, "ground"] = convert_ground(table[lakes], directory, 1)
     moved = active[
         (active.lat.astype(float) - current.lat.astype(float)).abs()
         + (active.lon.astype(float) - current.lng.astype(float)).abs()

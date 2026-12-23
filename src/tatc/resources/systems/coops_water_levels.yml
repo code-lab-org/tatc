@@ -7,6 +7,7 @@ operator: NOAA National Ocean Service, Center for Operational Oceanographic Prod
 stations:
   file: coops_water_levels.csv
   as_of: 2026-12-22
+  vertical_datum: EGM2008
   provenance:
     kind: measured
     source: validate_system_coops.py --fit, the water level stations of the CO-OPS Metadata API, at their positions, with the elevations above the EGM2008 geoid of their mean sea levels, from their tidal datums above NAVD 88, a territory's vertical datum, or the Columbia River Datum (above NAVD 88 by NOAA's VDatum), and of the Low Water Datums of the Great Lakes (IGLD 85), converted with NOAA's GEOID18 and GEOID12B, or 0 at tidal stations leveled to no vertical datum

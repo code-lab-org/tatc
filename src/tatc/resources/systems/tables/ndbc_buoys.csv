@@ -45,15 +45,15 @@ id,name,latitude,longitude,ground,height
 44027,"Jonesport, ME - 20 NM SE of Jonesport, ME",44.284,-67.301,0.0,4.1
 44065,"New York Harbor Entrance - 15 NM SE of Breezy Point , NY",40.368,-73.701,0.0,4.1
 44066,"Texas Tower #4 - 75 NM East of Long Beach, NJ",39.618,-72.644,0.0,4.1
-45001,"MID SUPERIOR- 60 NM North Northeast Hancock, MI",48.061,-87.793,183.0,3.2
-45002,NORTH MICHIGAN- Halfway between North Manitou and Washington Islands.,45.344,-86.411,176.0,3.2
-45003,"NORTH HURON - 32NM Northeast of Alpena, MI",45.351,-82.84,177.0,3.6
-45004,"EAST SUPERIOR -70 NM NE Marquette, MI",47.583,-86.586,183.0,3.6
-45005,"WEST ERIE - 16 NM NW of Lorain, OH",41.677,-82.398,174.0,3.6
-45006,"WEST SUPERIOR - 30NM NE of Outer Island, WI",47.335,-89.793,183.0,3.6
-45007,"SOUTH MICHIGAN - 43NM East Southeast of Milwaukee, WI",42.674,-87.026,176.0,3.6
-45008,"SOUTH HURON - 43NM East of Oscoda, MI",44.283,-82.416,177.0,3.6
-45012,"EAST Lake America - 20NM North Northeast of Rochester, NY",43.621,-77.401,74.7,3.6
+45001,"MID SUPERIOR- 60 NM North Northeast Hancock, MI",48.061,-87.793,182.4,3.2
+45002,NORTH MICHIGAN- Halfway between North Manitou and Washington Islands.,45.344,-86.411,175.4,3.2
+45003,"NORTH HURON - 32NM Northeast of Alpena, MI",45.351,-82.84,176.5,3.6
+45004,"EAST SUPERIOR -70 NM NE Marquette, MI",47.583,-86.586,182.3,3.6
+45005,"WEST ERIE - 16 NM NW of Lorain, OH",41.677,-82.398,173.4,3.6
+45006,"WEST SUPERIOR - 30NM NE of Outer Island, WI",47.335,-89.793,182.3,3.6
+45007,"SOUTH MICHIGAN - 43NM East Southeast of Milwaukee, WI",42.674,-87.026,175.4,3.6
+45008,"SOUTH HURON - 43NM East of Oscoda, MI",44.283,-82.416,176.5,3.6
+45012,"EAST Lake America - 20NM North Northeast of Rochester, NY",43.621,-77.401,74.2,3.6
 46001,"WESTERN GULF OF ALASKA - 175NM SE of Kodiak, AK",56.296,-148.027,0.0,4.1
 46002,"WEST OREGON - 275NM West of Coos Bay, OR",42.56,-130.523,0.0,4.1
 46005,"WEST WASHINGTON - 300NM West of Aberdeen, WA",46.147,-131.077,0.0,4.1

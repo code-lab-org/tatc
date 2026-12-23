@@ -7,6 +7,7 @@ operator: U.S. Geological Survey, with cooperating agencies
 stations:
   file: hivis.csv
   as_of: 2026-12-22
+  vertical_datum: EGM2008
   provenance:
     kind: measured
     source: validate_system_hivis.py --fit, the cameras that NIMS's API lists as enabled and not hidden with an image within the last week, at their positions, with the ground elevations of the USGS 3DEP 1/3 arc-second DEM there, converted from its vertical datum (NAVD 88 or PRVD02) to the EGM2008 geoid with NOAA's GEOID18 and GEOID12B, by ITRF2014 at epoch 2010.0 (those in Hawaii, above local mean sea level, are as given)

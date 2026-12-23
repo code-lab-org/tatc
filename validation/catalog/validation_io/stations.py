@@ -190,6 +190,22 @@ def get_dep_zeros(
     return zeros
 
 
+def convert_ground(
+    table: pd.DataFrame, directory: pathlib.Path, decimals: int
+) -> pd.Series:
+    """
+    Converts the elevations (`ground`, meters) of a table's stations from the
+    vertical datum of their part of the United States (see `get_dep_zeros`, whose
+    datums they share) to the EGM2008 geoid, rounded to a number of decimals.
+    """
+    zeros = get_dep_zeros(
+        table.longitude.to_numpy(dtype=float),
+        table.latitude.to_numpy(dtype=float),
+        directory,
+    )
+    return (table.ground + zeros).round(decimals)
+
+
 def read_ground_elevations(table: pd.DataFrame, directory: pathlib.Path) -> pd.Series:
     """
     Gets the ground elevations above the EGM2008 geoid (meters) at a table's

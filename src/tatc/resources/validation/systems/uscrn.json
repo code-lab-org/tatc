@@ -2,12 +2,12 @@
   "entry_id": "uscrn",
   "configurations": {
     "stations": {
-      "digest": "1ac9fe57ee95ebfd1969df827435c9535d8a8d2c11a588514853ae815dc66b86",
+      "digest": "846ab2e715014044ef4faf8b2fc2368b0f3b56ebb0bad179e708864f7659ad70",
       "standard_version": 3,
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_surface.py",
       "reference": "NCEI's GHCN-Daily station inventory (positions and ground elevations) and the stations the Iowa Environmental Mesonet reports online",
-      "period": "2026-12-22",
+      "period": "2026-12-23",
       "platforms": [
         "uscrn"
       ],

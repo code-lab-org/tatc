@@ -305,9 +305,14 @@ def render_entry(entry) -> str:
     else:
         table = entry.stations
         path = f"src/tatc/resources/systems/tables/{table.file}"
+        datum = (
+            "a mean sea level as published"
+            if table.vertical_datum is None
+            else f"the {table.vertical_datum} geoid"
+        )
         parts.append(
             f"**Stations:** {len(entry.get_members())}, as of {table.as_of.isoformat()} "
-            f"(`{table.file} <{REPOSITORY}{path}>`_), from: "
+            f"(`{table.file} <{REPOSITORY}{path}>`_), at elevations above {datum}, from: "
             f"{escape(table.provenance.source)}.\n"
         )
     communications = render_communications(entry)
@@ -412,9 +417,10 @@ it also represents where, and to about a minute when, passes occur. Build orbits
 from current element sets (by NORAD catalog number) for passes to seconds.
 
 Stations are built from dated tables, at their ground elevations above the WGS
-84 ellipsoid (heights above mean sea level plus the EGM2008 geoid height; those a
-network publishes above another vertical datum, such as NAVD 88, may be off by up
-to about 1.8 m, unless its table's source states their conversion), with
+84 ellipsoid (heights above mean sea level plus the EGM2008 geoid height; those
+known to be published above another vertical datum, such as NAVD 88, are converted
+to the geoid in the table, and those above a mean sea level that is not identified
+may be off by up to about 1.8 m in the United States), with
 the scanning of a radar network's configuration or the instruments of a surface
 network's. The footprint of an in-situ instrument (``InSituInstrument``) is a
 disk of an assumed radius, which a study should set for its variable. Aircraft

@@ -25,7 +25,16 @@ identifier), at their HOMR positions and ground elevations; for ASOS and AWOS,
 the stations of the United States and its territories in HOMR's tables, with
 known elevations (AWOS without the stations of ASOS's table, which HOMR lists in
 both), without HOMR's repeated records of the same stations. Elevations are
-meters above mean sea level. Downloads are cached in a folder of the day.
+meters above mean sea level. Those of ASOS and USCRN are converted to the EGM2008
+geoid from NAVD 88, or a territory's vertical datum (see
+`validation_io.stations.get_dep_zeros`): HOMR does not state the datum, but the
+elevations are those of USGS 3DEP, which is above it, to a median of 0.1 m or less
+in the conterminous United States, where the zero of NAVD 88 is a mean of about
+0.5 m below the geoid (and to 0.2 m in Alaska, where it is 1.1 m below), and NGVD
+29 fits less well. Those of AWOS are as published: they are a median of about 1.8
+m above 3DEP (as an airport's elevation is that of its highest runway), and the
+FAA has kept airports' elevations on several datums. Downloads are cached in a
+folder of the day.
 
 Usage:
     python validate_system_surface.py uscrn DIRECTORY --fit
@@ -56,6 +65,7 @@ from validation_io.stations import (
     FEET,
     GEOD,
     cached_download,
+    convert_ground,
     horizontal_errors,
     membership,
     read_homr_table,
@@ -69,6 +79,9 @@ GHCND = "https://www.ncei.noaa.gov/pub/data/ghcn/daily/ghcnd-stations.txt"
 GHCND_MISSING = -999.9
 IEM_NETWORKS = "https://mesonet.agron.iastate.edu/api/1/networks.json"
 IEM_NETWORK = "https://mesonet.agron.iastate.edu/geojson/network/{}.geojson"
+# the networks whose elevations are above NAVD 88 or a territory's vertical datum,
+# as their comparison with 3DEP shows (see above)
+NAVD88_SYSTEMS = {"asos", "uscrn"}
 # the largest distance between records of the same station (m)
 SAME_STATION_DISTANCE = 100
 # the countries of HOMR's tables in the United States and its territories
@@ -221,18 +234,22 @@ def build_table(system: str, directory: pathlib.Path) -> pd.DataFrame:
             }
             for station in read_uscrn_listing(directory).itertuples()
         ]
-        return pd.DataFrame(rows).sort_values("id")
-    table = read_homr_stations(system, directory)
-    return pd.DataFrame(
+        table = pd.DataFrame(rows).sort_values("id")
+        return table.assign(ground=convert_ground(table, directory, 1))
+    stations = read_homr_stations(system, directory)
+    table = pd.DataFrame(
         {
-            "id": table.id,
-            "name": table.NAME.str.title(),
-            "latitude": table.LAT.astype(float),
-            "longitude": table.LON.astype(float),
-            "ground": (table.ELEV.astype(float) * FEET).round(1),
-            "wban": table.WBAN,
+            "id": stations.id,
+            "name": stations.NAME.str.title(),
+            "latitude": stations.LAT.astype(float),
+            "longitude": stations.LON.astype(float),
+            "ground": (stations.ELEV.astype(float) * FEET).round(1),
+            "wban": stations.WBAN,
         }
     ).sort_values("id")
+    if system in NAVD88_SYSTEMS:
+        table["ground"] = convert_ground(table, directory, 1)
+    return table
 
 
 def get_reporting(system: str, directory: pathlib.Path) -> set[str]:
@@ -278,7 +295,11 @@ def test(system: str, table: pd.DataFrame, directory: pathlib.Path) -> list[dict
     )
     indexed = indexed[indexed.index.isin(ghcnd.index)]
     horizontal = horizontal_errors(indexed, ghcnd)
-    vertical = (indexed.ground - ghcnd.loc[indexed.index, "ground"]).dropna()
+    reference = indexed.assign(ground=ghcnd.loc[indexed.index, "ground"])
+    if system in NAVD88_SYSTEMS:
+        # GHCN-D gives the elevations of the same datum
+        reference["ground"] = convert_ground(reference, directory, 1)
+    vertical = (indexed.ground - reference.ground).dropna()
     matched = 100 * len(indexed) / len(table)
     print(f"  {len(indexed)} of {len(table)} stations in GHCN-D")
     # the stations of the network reporting, as its list (or HOMR's table)

@@ -7,9 +7,10 @@ operator: NOAA National Data Buoy Center
 stations:
   file: ndbc_buoys.csv
   as_of: 2026-12-22
+  vertical_datum: EGM2008
   provenance:
     kind: measured
-    source: validate_system_ndbc.py --fit, the active moored buoys of NDBC's Meteorological/Ocean program in its list of active stations, at the positions of their current deployments in its station metadata, with the site elevations of its list (0 at sea, the surface of a Great Lake) and the heights of their anemometers above the water on their station pages, which describe the hulls now deployed
+    source: validate_system_ndbc.py --fit, the active moored buoys of NDBC's Meteorological/Ocean program in its list of active stations, at the positions of their current deployments in its station metadata, with the site elevations of its list (0 at sea; the surface of a Great Lake, taken to be on IGLD 85, whose zero is that of NAVD 88, and converted to the EGM2008 geoid with NOAA's GEOID18, by ITRF2014 at epoch 2010.0) and the heights of their anemometers above the water on their station pages, which describe the hulls now deployed
     platforms: [ndbc_buoys]
     period: "2026-12-22"
 default_configuration: buoy
@@ -34,3 +35,4 @@ limitations:
   - The heights are those NDBC publishes, and may lag a change of hull. The heights from which NDBC adjusts its winds to 10 m agree with them to within about 0.4 m, except at 46012, whose data a partner provides and whose winds imply an anemometer about 1 m above the water.
   - Only NDBC's own moored buoys are listed, not its coastal stations (C-MAN), the Tropical Atmosphere Ocean array (the catalog's `tao`), its tsunami (DART) stations, nor the buoys of IOOS regional associations and other partners whose data NDBC distributes.
   - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the buoys' reporting intervals.
+  - The water surfaces of the Great Lakes buoys are from elevations that NDBC gives to the meter at most of them, and those at sea are 0, the mean sea level, taken as the geoid.
