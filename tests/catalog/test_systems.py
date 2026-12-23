@@ -1888,6 +1888,20 @@ class TestBuild(unittest.TestCase):
             stations[0].get_altitude() - stations[0].elevation, stations[0].height
         )
 
+    def test_buoy_heights(self):
+        """
+        Test that the NDBC buoys are at the heights of the anemometers of their
+        hulls, not the nominal 5 m of NDBC's station metadata.
+        """
+        network = get_system("ndbc_buoys")
+        height = network.stations.load().set_index("id").height
+        self.assertTrue(height.between(3, 4.5).all())
+        # hulls of 2.1 m and 3 m, and the test platform listed at 10 m
+        self.assertEqual(height["41010"], 3.2)
+        self.assertEqual(height["42040"], 4.1)
+        (buoy,) = network.build(members="42040")
+        self.assertEqual(buoy.height, 4.1)
+
     def test_water_level_station_elevations(self):
         """
         Test that the mean water surfaces of the CO-OPS stations are above the
