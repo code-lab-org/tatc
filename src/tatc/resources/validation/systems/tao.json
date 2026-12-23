@@ -23,6 +23,10 @@
         {
           "name": "membership_precision",
           "value": 87.5
+        },
+        {
+          "name": "reference_matched",
+          "value": 93.75
         }
       ]
     }

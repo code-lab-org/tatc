@@ -8,14 +8,18 @@ reporting data, as of the day of the run (UTC).
   days of the test, which are held out from those of the table by at least
   `MIN_HOLDOUT_GAP_DAYS`. A mooring swings about its anchor within a watch
   circle of about 3 nautical miles, so the errors measure that swing (and the
-  rounding of the fixes) more than the table's fit. The days default to the
-  `TEST_DAYS` days ending `TEST_LAG_DAYS` before the day of the run, as the
-  download has positions only through about a month before. The elevations
-  (0, the sea surface) are not tested.
+  rounding of the fixes) more than the table's fit. The percent of the
+  table's moorings with fixes on those days is `reference_matched`. The days
+  default to the `TEST_DAYS` days ending `TEST_LAG_DAYS` before the day of the
+  run, as the download has positions only through about a month before, or, if
+  those are too close to the table's snapshot, to the last that are held out
+  before it. The elevations (0, the sea surface) are not tested.
 * Membership: the active sites of the TAO download's list that have reported
   sea surface temperature or surface meteorological data (winds, air
   temperature, humidity) in the `REPORTING_DAYS` days before the day of the
-  run, compared with the table's moorings.
+  run, compared with the table's moorings. They are held out from the table's
+  snapshot in a run at least `MIN_HOLDOUT_GAP_DAYS` + `REPORTING_DAYS` days
+  after it.
 
 With `--fit`, it builds the table instead
 (`resources/systems/tables/tao.csv`) from NDBC's lists: each active station of
@@ -45,6 +49,7 @@ import pandas as pd
 
 from tatc.catalog import SystemClass, SystemEntry
 from tatc.catalog.records import format_period
+from tatc.catalog.standard import MIN_HOLDOUT_GAP_DAYS
 from validation_io.archives import get_with_retries
 from validation_io.cli import SystemRun, parse_system_run
 from validation_io.records import (
@@ -71,7 +76,8 @@ FIT_DAYS = 14
 # lag of the download's positions and the holdout gap
 FIT_LAG_DAYS = 70
 # the days of the test of positions, and the days before the day of the run on
-# which they end by default (the download's positions lag about a month)
+# which they end by default (the download's positions lag about a month), unless
+# they are too close to the table's snapshot (see `default_days`)
 TEST_DAYS = 7
 TEST_LAG_DAYS = 31
 # the days before the day of the run within which a mooring is reporting
@@ -81,6 +87,12 @@ REPORTING_DAYS = 7
 HISTORY_DAYS = 730
 # the kinds of data of the TAO download that show a mooring reporting
 REPORTED = ("sst", "met")
+# the columns of data in the rows of each kind of file, which codes of their
+# quality and mode follow: longitude and latitude; sea surface temperature; and
+# winds (4), air temperature, and relative humidity
+COLUMNS = {"pos": 2, "sst": 1, "met": 6}
+# what the TAO download answers if a site has no data on the days
+NO_DATA = "No files match search criteria"
 REFERENCE = (
     "the GPS positions of the moorings and the moorings reporting sea surface "
     "temperature or surface meteorological data, from NDBC's TAO data download"
@@ -96,11 +108,17 @@ def default_days(entry: SystemEntry, fitting: bool) -> list[date]:
     """
     Gets the days of a run's positions: those of the fit (`FIT_DAYS` days
     ending `FIT_LAG_DAYS` before the day of the run) or of the test
-    (`TEST_DAYS` days ending `TEST_LAG_DAYS` before it).
+    (`TEST_DAYS` days ending `TEST_LAG_DAYS` before it). If any day of the test
+    is fewer than `MIN_HOLDOUT_GAP_DAYS` after the table's snapshot, the test's
+    days end that long before the snapshot instead, which is still after the
+    days of the fit by more than that.
     """
-    del entry
     count, lag = (FIT_DAYS, FIT_LAG_DAYS) if fitting else (TEST_DAYS, TEST_LAG_DAYS)
     last = today() - timedelta(days=lag)
+    if not fitting:
+        snapshot, gap = entry.stations.as_of, timedelta(days=MIN_HOLDOUT_GAP_DAYS)
+        if last - timedelta(days=count - 1) < snapshot + gap:
+            last = min(last, snapshot - gap)
     return [last - timedelta(days=i) for i in reversed(range(count))]
 
 
@@ -130,7 +148,8 @@ def download(
     """
     Downloads (once) a site's data of a kind (such as `pos`, `sst`, or `met`)
     at their highest resolution from the TAO download, as its text file (empty
-    if it has no data on the days).
+    if the download answers that it has no data on the days). Any other answer
+    without a file raises `RuntimeError`, and is not cached.
     """
     path = directory / "tao" / f"{name}_{kind}_{first}_{last}.ascii"
     if not path.exists():
@@ -147,16 +166,24 @@ def download(
             },
         ).text
         link = re.search(r'href="(cache/[^"]+\.ascii)"', form)
-        text = get_with_retries(DOWNLOAD + link.group(1)).text if link else ""
+        if link:
+            text = get_with_retries(DOWNLOAD + link.group(1)).text
+        elif NO_DATA in form:
+            text = ""
+        else:
+            raise RuntimeError(f"the TAO download gave no file of {name}'s {kind} data")
+        if link and not text.startswith("Platform:"):
+            raise RuntimeError(f"the file of {name}'s {kind} data is malformed")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     return path.read_text()
 
 
-def read_rows(text: str) -> pd.DataFrame:
+def read_rows(text: str, kind: str) -> pd.DataFrame:
     """
-    Reads the rows of a file of the TAO download: their times (UTC), values
-    (`NaN` where missing), and deployments.
+    Reads the rows of a file of a kind of the TAO download: their times (UTC),
+    values (`NaN` where missing, without the codes of quality that follow
+    them), and deployments.
     """
     missing = {float(m) for m in re.findall(r"(-[\d.]+) = missing", text)}
     rows = []
@@ -167,7 +194,7 @@ def read_rows(text: str) -> pd.DataFrame:
             continue
         extra = re.search(r"\s([A-Z]{2}\d{3}[A-Z]-\d{8})\s", line)
         deployment = extra.group(1) if extra else deployment
-        values = [float(v) for v in match.group(3).split()]
+        values = [float(v) for v in match.group(3).split()[: COLUMNS[kind]]]
         rows.append(
             {
                 "time": datetime.strptime(
@@ -182,10 +209,8 @@ def read_rows(text: str) -> pd.DataFrame:
 
 def read_fixes(text: str) -> pd.DataFrame:
     """Reads the GPS fixes of a file of positions (longitude, latitude)."""
-    rows = read_rows(text)
-    fixes = pd.DataFrame(
-        [v[:2] for v in rows["values"]], columns=["longitude", "latitude"]
-    )
+    rows = read_rows(text, "pos")
+    fixes = pd.DataFrame(rows["values"].tolist(), columns=["longitude", "latitude"])
     fixes["time"] = rows.time
     fixes["deployment"] = rows.deployment
     return fixes.dropna()
@@ -284,7 +309,8 @@ def get_reporting(directory: pathlib.Path) -> tuple[set[str], list[date]]:
     reporting = set()
     for site in sites[sites.status == "ACTIVE"].itertuples():
         for kind in REPORTED:
-            rows = read_rows(download(site.name, kind, days[0], days[-1], directory))
+            text = download(site.name, kind, days[0], days[-1], directory)
+            rows = read_rows(text, kind)
             if any(not np.isnan(v).all() for v in rows["values"]):
                 reporting.add(site.Index)
                 break
@@ -334,6 +360,7 @@ def test(
         p95_metric("horizontal_error_p95", errors.to_numpy()),
         value_metric("membership_recall", recall),
         value_metric("membership_precision", precision),
+        value_metric("reference_matched", 100 * len(errors) / len(table)),
     ]
     return metrics, sorted(set(run.days) | set(days))
 
