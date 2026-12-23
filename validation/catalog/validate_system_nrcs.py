@@ -87,9 +87,14 @@ def today() -> date:
 
 
 def default_days(entry: SystemEntry, fitting: bool) -> list[date]:
-    """Gets the day of a run: today, as the stations reporting are those of now."""
-    del entry, fitting
-    return [today()]
+    """
+    Gets the days of the data of a run: today for the fit, and for the test also
+    the `REPORTING_DAYS` days before it, as the stations reporting are those of
+    now. The test's record and its holdout gap are of all of these days.
+    """
+    del entry
+    count = 0 if fitting else REPORTING_DAYS
+    return [today() - timedelta(days=i) for i in range(count, -1, -1)]
 
 
 def read_stations(system: str, directory: pathlib.Path) -> pd.DataFrame:
@@ -202,7 +207,7 @@ def main():
     )
     if run.entry.id not in NETWORKS:
         raise SystemExit(f"this script validates {', '.join(NETWORKS)}")
-    if run.days != [today()]:
+    if run.days != default_days(run.entry, run.fit):
         raise SystemExit("the stations reporting are those of today; give no days")
     directory = run.directory / f"{today()}"
     if run.fit:

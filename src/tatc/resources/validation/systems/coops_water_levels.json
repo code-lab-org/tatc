@@ -7,7 +7,7 @@
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_coops.py",
       "reference": "the mean water level each station reports over a week, where it is on a datum fixed to the land (NAVD 88, IGLD 85, or the Columbia River Datum), and the stations reporting water levels to CO-OPS",
-      "period": "2026-12-22",
+      "period": "2026-12-15 to 2026-12-22",
       "platforms": [
         "coops_water_levels"
       ],

@@ -7,7 +7,7 @@
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_streamgages.py",
       "reference": "the National Weather Service's HADS crosswalk of USGS streamgages (positions), the water surface each streamgage reports (its gage datum plus its latest gage height), and the stream sites with current records of gage height or discharge (with or without a value)",
-      "period": "2026-12-22",
+      "period": "2026-12-15 to 2026-12-22",
       "platforms": [
         "usgs_streamgages"
       ],
