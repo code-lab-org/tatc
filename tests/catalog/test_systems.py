@@ -293,6 +293,21 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "hivis": (
+        "partial",
+        {
+            "camera": (
+                "partial",
+                0,
+                [
+                    "ground_elevation_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
     "icesat_2": (
         "validated",
         {
@@ -694,7 +709,6 @@ EXPECTED_SYSTEM_STATUS = {
                 0,
                 [
                     "ground_elevation_error_p95",
-                    "membership_precision",
                     "horizontal_error_p95",
                     "reference_matched",
                     "fitted values are not tested on data at least 30 days from their fitting data",
@@ -771,9 +785,27 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "usgs_streamgages": (
+        "partial",
+        {
+            "gauge": (
+                "partial",
+                0,
+                [
+                    "ground_elevation_error_p95",
+                    "reference_matched",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
 }
 
 EPOCH = datetime(2026, 11, 1, tzinfo=timezone.utc)
+# surface networks whose stations may share a position (see
+# `test_surface_stations_are_distinct`)
+SHARED_POSITIONS = {"hivis", "usgs_streamgages"}
 
 
 def _system_data(system_id: str) -> dict:
@@ -975,6 +1007,28 @@ class TestLoading(unittest.TestCase):
             get_system("jpss").build(
                 epoch=EPOCH, payload=False, members=["noaa-20", "NOAA-20"]
             )
+
+    def test_members_differing_in_case(self):
+        """
+        Test that members whose identifiers differ only in case are each found
+        by their own, and by neither in another case.
+        """
+        hivis = get_system("hivis")
+        pair = [
+            "IN_Black_Creek_at_Darling_Road_near_Harlan",
+            "IN_Black_Creek_at_Darling_road_near_Harlan",
+        ]
+        for identifier in pair:
+            self.assertEqual(hivis.get_member_id(identifier), identifier)
+        # every member is built by its identifier, the pair among them
+        members = hivis.get_members()
+        self.assertTrue(set(pair) <= set(members))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            stations = hivis.build(members=members)
+        self.assertEqual([station.name for station in stations], members)
+        with self.assertRaisesRegex(ValueError, "several members"):
+            hivis.get_member_id(pair[0].lower())
 
     def test_clear_cache(self):
         """
@@ -1782,12 +1836,15 @@ class TestBuild(unittest.TestCase):
     def test_surface_stations_are_distinct(self):
         """
         Test that no two stations of a surface network are at the same position,
-        as repeated records of a station are, except in networks of cameras
-        (whose tables give headings), several of which may share a mount.
+        as repeated records of a station are, except in networks whose stations
+        may share a position: of cameras (whose tables give headings, or HIVIS's
+        cameras at a streamgage), several of which may share a mount, and of
+        streamgages, which may be above and below a dam or structure at one
+        position.
         """
         for system in list_systems(system_class="surface_network"):
             table = system.stations.load()
-            if "heading" in table.columns:
+            if "heading" in table.columns or system.id in SHARED_POSITIONS:
                 continue
             # about 100 m
             points = MultiPoint(table[["longitude", "latitude"]].to_numpy())
@@ -1830,6 +1887,28 @@ class TestBuild(unittest.TestCase):
         self.assertAlmostEqual(
             stations[0].get_altitude() - stations[0].elevation, stations[0].height
         )
+
+    def test_water_level_station_elevations(self):
+        """
+        Test that the mean water surfaces of the CO-OPS stations are above the
+        geoid rather than NAVD 88, whose zero is about 1 m below it on the
+        Pacific coast, that the tidal Columbia River rises upstream, and that
+        only the stations leveled to no vertical datum are at 0.
+        """
+        ground = get_system("coops_water_levels").stations.load().set_index("id").ground
+        # Port Angeles (leveled) and Port Townsend (not), 50 km apart
+        self.assertAlmostEqual(ground["9444090"], ground["9444900"], delta=0.2)
+        # San Francisco and the Battery, New York
+        self.assertAlmostEqual(ground["9414290"], 0.1, delta=0.1)
+        self.assertAlmostEqual(ground["8518750"], -0.4, delta=0.1)
+        # Astoria, Wauna, Longview, Kalama, St Helens, and Vancouver
+        river = ground[
+            ["9439040", "9439099", "9440422", "9440357", "9439201", "9440083"]
+        ]
+        self.assertTrue(river.is_monotonic_increasing)
+        # San Juan, whose mean sea level defines PRVD02, and Fajardo (not leveled)
+        self.assertGreater(ground["9755371"], 0)
+        self.assertEqual(ground["9753216"], 0)
 
     def test_surface_station_views(self):
         """

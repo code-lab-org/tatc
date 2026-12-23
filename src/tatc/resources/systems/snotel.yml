@@ -2,7 +2,7 @@ id: snotel
 name: SNOTEL network
 aliases: [SNOTEL, Snow Telemetry network, NRCS SNOTEL]
 system_class: surface_network
-selection: The USDA Natural Resources Conservation Service's network of automated stations in the mountain snowpacks of the western United States and Alaska, which measure snow water equivalent (on a snow pillow), snow depth, precipitation, and air temperature (and at many stations, soil moisture and temperature) and report them hourly, for water supply forecasting and climate studies.
+selection: The USDA Natural Resources Conservation Service's network of automated stations in the mountain snowpacks of the western United States and Alaska, which measure snow depth, precipitation, and air temperature (and at most stations, snow water equivalent on a snow pillow, and at many, soil moisture and temperature) and report them hourly, for water supply forecasting and climate studies.
 operator: USDA Natural Resources Conservation Service, National Water and Climate Center
 stations:
   file: snotel.csv
@@ -34,5 +34,6 @@ configurations:
 limitations:
   - The footprint of each station's in-situ instrument is a disk of an assumed radius; a snow pillow measures the snowpack of a few square meters, sited in a forest clearing to represent the snowpack about it.
   - The positions of the stations are not tested against an independent source.
+  - 32 of the 919 stations (22 in Alaska, 9 in Nevada, and Hozomeen Camp, Washington) have no snow water equivalent sensor, only those of snow depth, precipitation, or air temperature; leave them out of studies of snow water equivalent.
   - Only active stations of the SNTL network are listed, not those of SNOTEL Lite (SNTLT), most of which measure snow depth but not snow water equivalent, nor the manual snow courses.
   - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the stations' reporting intervals (hourly).

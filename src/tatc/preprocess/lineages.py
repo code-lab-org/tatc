@@ -4,9 +4,9 @@ lineages, with each feature's branch of its lineage, its age, and whether its
 lineage is censored (`assign_lineages`). Features and their links form a
 graph (`FeatureGraph`), whose lineages the features' observations (see
 `tatc.analysis.collect_feature_observations`) sample (see
-`tatc.analysis.summarize_lineage_observations`). Requires xarray and scipy
-(`pip install tatc[osse]`); `FeatureGraph.to_networkx` requires networkx and
-`FeatureGraph.to_parquet` requires pyarrow.
+`tatc.analysis.summarize_lineage_observations`). Requires xarray and scipy,
+`FeatureGraph.to_networkx` requires networkx, and `FeatureGraph.to_parquet` and
+`FeatureGraph.from_parquet` require pyarrow (`pip install tatc[osse]`).
 
 The rules are those of the Graph Feature Tracking framework (GFT) of
 Esmaeili and Grogan, which tracks storm clusters of a nature run as a
@@ -454,7 +454,7 @@ class FeatureGraph:
         """
         Gets the graph as a networkx directed graph: a node of each feature
         (by index, with its values, except its geometry) and an edge of each
-        link (with its values). Requires networkx.
+        link (with its values). Requires networkx (`pip install tatc[osse]`).
 
         Returns:
             networkx.DiGraph: the graph
@@ -477,7 +477,7 @@ class FeatureGraph:
         Saves the graph in a folder: its features (`features.parquet`,
         GeoParquet if they have geometries, as of `link_features`, or else
         Parquet, as points of `link_features_by_distance`) and links
-        (`links.parquet`). Requires pyarrow.
+        (`links.parquet`). Requires pyarrow (`pip install tatc[osse]`).
 
         Args:
             path (str | os.PathLike): The folder.
@@ -489,7 +489,8 @@ class FeatureGraph:
     @classmethod
     def from_parquet(cls, path: str | os.PathLike) -> "FeatureGraph":
         """
-        Reads a graph saved by `to_parquet`. Requires pyarrow.
+        Reads a graph saved by `to_parquet`. Requires pyarrow (`pip install
+        tatc[osse]`).
 
         Args:
             path (str | os.PathLike): The folder.

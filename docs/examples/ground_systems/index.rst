@@ -26,11 +26,14 @@ constellations, and the ground systems that receive satellites' data:
 #. :doc:`MapNDBCBuoys`: NOAA's NDBC weather buoys from the system catalog, the
    footprints of their in-situ instruments, and the passes of VIIRS over them.
 #. :doc:`MapCOOPSWaterLevels`: NOAA's CO-OPS water level stations from the
-   system catalog, their mean sea levels above NAVD 88, and the footprints of
+   system catalog, their mean sea levels about the geoid, and the footprints of
    their in-situ instruments.
 #. :doc:`MapTAOMoorings`: the moorings of the TAO array from the system
    catalog, their offsets from the nominal sites they are named by, and the
    share of the equatorial Pacific their in-situ instruments represent.
+#. :doc:`MapStreamgageCameras`: the USGS streamgages and HIVIS cameras from
+   the system catalog, the distances of the cameras from the streamgages, and
+   the footprints of both around Milwaukee, Wisconsin.
 
 The masks of terrain blockage that the radar and platform examples read are
 beside them.
@@ -48,3 +51,4 @@ beside them.
   MapNDBCBuoys.ipynb
   MapCOOPSWaterLevels.ipynb
   MapTAOMoorings.ipynb
+  MapStreamgageCameras.ipynb
