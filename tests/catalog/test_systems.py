@@ -724,6 +724,22 @@ EXPECTED_SYSTEM_STATUS = {
         },
         [],
     ),
+    "tao": (
+        "partial",
+        {
+            "mooring": (
+                "partial",
+                1,
+                [
+                    "horizontal_error_p95",
+                    "membership_precision",
+                    "ground_elevation_error_p95",
+                    "fitted values are not tested on data at least 30 days from their fitting data",
+                ],
+            ),
+        },
+        [],
+    ),
     "tdrs": (
         "nominal",
         {

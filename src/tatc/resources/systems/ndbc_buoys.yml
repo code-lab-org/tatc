@@ -31,5 +31,5 @@ limitations:
   - A moored buoy moves about its anchor, by up to a few kilometers in deep water, and its position is the nominal position of its current deployment; the positions are not tested against an independent source.
   - At any time some buoys are adrift or awaiting service, and the Great Lakes buoys are removed for the winter (about November to April); the table lists every active station whatever its state.
   - The height of each buoy is that of its anemometer (about 4 to 5 m above the water on most hulls); its air temperature sensor is about 1 m lower, and its water temperature sensor below the surface.
-  - Only NDBC's own moored buoys are listed, not its coastal stations (C-MAN), the Tropical Atmosphere Ocean array, its tsunami (DART) stations, nor the buoys of IOOS regional associations and other partners whose data NDBC distributes.
+  - Only NDBC's own moored buoys are listed, not its coastal stations (C-MAN), the Tropical Atmosphere Ocean array (the catalog's `tao`), its tsunami (DART) stations, nor the buoys of IOOS regional associations and other partners whose data NDBC distributes.
   - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the buoys' reporting intervals.
