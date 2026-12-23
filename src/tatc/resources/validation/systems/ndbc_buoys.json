@@ -2,7 +2,7 @@
   "entry_id": "ndbc_buoys",
   "configurations": {
     "buoy": {
-      "digest": "3c7949b04c0415b8bb4aa6e5219281c1209881167736336accf41cea215bc72e",
+      "digest": "19f3889ac239b6742f1ce1c07dc170e372872675f2361dba8971c6fe22b596b0",
       "standard_version": 3,
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_ndbc.py",
