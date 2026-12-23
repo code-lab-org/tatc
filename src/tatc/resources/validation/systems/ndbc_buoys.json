@@ -7,7 +7,7 @@
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_ndbc.py",
       "reference": "the water surface elevations of the Copernicus DEM GLO-30, and the buoys reporting standard meteorological data to NDBC",
-      "period": "2026-12-22",
+      "period": "2026-12-15 to 2026-12-22",
       "platforms": [
         "ndbc_buoys"
       ],
