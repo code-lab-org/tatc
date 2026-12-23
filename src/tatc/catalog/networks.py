@@ -62,7 +62,7 @@ class StationTable(CatalogModel):
     """
     The stations of a network, in a table of comma-separated values: an
     identifier (`id`), `name`, `latitude` and `longitude` (decimal degrees),
-    the elevation of the `ground` (meters above mean sea level, as published),
+    the elevation of the `ground` (meters above mean sea level, the EGM2008 geoid),
     and, for radars, the `height` (meters) of the antenna above the ground and
     an optional lowest elevation angle of the station's own
     (`min_elevation_angle`, degrees), or, for surface stations, an optional
@@ -72,6 +72,10 @@ class StationTable(CatalogModel):
     its instruments (see `tatc.schemas.SurfacePlatform`). Heights
     above mean sea level are converted to the WGS 84 ellipsoid with the EGM2008
     geoid when stations are built (see `tatc.utils.compute_geoid_height`).
+    Elevations known to be above another vertical datum (such as NAVD 88) are
+    converted to the geoid when a table is built, as its provenance states;
+    others are as published, and may differ by up to about 1.8 m in the United
+    States if they are above NAVD 88.
     """
 
     file: str = Field(..., description="The file, among the packaged tables.")

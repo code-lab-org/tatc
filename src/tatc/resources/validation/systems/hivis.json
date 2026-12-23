@@ -2,12 +2,12 @@
   "entry_id": "hivis",
   "configurations": {
     "camera": {
-      "digest": "d10a9bbb19b573feba5ec535ed57bed35ef3a5e85eac3083bbdfcda0efb02c97",
+      "digest": "7b374dd5f7b9775be11e3f2091d9fb97f25799eb0891af318b7c3be4b3f5deb7",
       "standard_version": 3,
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_hivis.py",
       "reference": "the streamgages of the catalog that carry the cameras (positions), the water surface each streamgage reports (its gage datum plus its latest gage height), and the cameras NIMS lists with recent images",
-      "period": "2026-12-15 to 2026-12-22",
+      "period": "2026-12-16 to 2026-12-23",
       "platforms": [
         "hivis"
       ],
@@ -18,7 +18,7 @@
         },
         {
           "name": "ground_elevation_error_p95",
-          "value": 8.4622
+          "value": 8.4555
         },
         {
           "name": "membership_recall",
@@ -26,7 +26,7 @@
         },
         {
           "name": "membership_precision",
-          "value": 100.0
+          "value": 99.7974
         },
         {
           "name": "reference_matched",

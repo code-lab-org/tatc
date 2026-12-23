@@ -803,6 +803,17 @@ EXPECTED_SYSTEM_STATUS = {
 }
 
 EPOCH = datetime(2026, 11, 1, tzinfo=timezone.utc)
+# stations with ground elevations of 3DEP: the system, the identifier, 3DEP's
+# elevation (meters) above its vertical datum, and the height of the datum's zero
+# above the EGM2008 geoid, by NOAA's geoid models and PROJ
+DATUM_STATIONS = [
+    ("hivis", "CA_Sacramento_River_at_Freeport", 1.70, -0.782),  # NAVD 88
+    ("hivis", "NJ_North_Branch_Rancocas_Creek_at_Pemberton", 10.44, -0.413),
+    ("hivis", "AK_WILLOW_C_NR_WILLOW_AK", 137.39, -1.384),
+    ("hivis", "PR_Isla_Verde_Camera_1", 2.93, 0.349),  # PRVD02
+    ("usgs_streamgages", "USGS-16847000", 38.26, 1.184),  # GUVD04
+    ("usgs_streamgages", "USGS-16103000", 24.25, 0),  # Hawaii, not converted
+]
 # surface networks whose stations may share a position (see
 # `test_surface_stations_are_distinct`)
 SHARED_POSITIONS = {"hivis", "usgs_streamgages"}
@@ -1923,6 +1934,19 @@ class TestBuild(unittest.TestCase):
         # San Juan, whose mean sea level defines PRVD02, and Fajardo (not leveled)
         self.assertGreater(ground["9755371"], 0)
         self.assertEqual(ground["9753216"], 0)
+
+    def test_ground_elevations_above_geoid(self):
+        """
+        Test that the ground elevations of the streamgages and cameras are above
+        the EGM2008 geoid rather than the vertical datums of 3DEP, whose zeros
+        are above or below it, but for those of Hawaii, which are as given.
+        """
+        for system, station, elevation, zero in DATUM_STATIONS:
+            with self.subTest(station=station):
+                table = get_system(system).stations.load().set_index("id")
+                self.assertAlmostEqual(
+                    table.ground[station], elevation + zero, delta=0.011
+                )
 
     def test_surface_station_views(self):
         """

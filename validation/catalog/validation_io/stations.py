@@ -1,8 +1,8 @@
 """
 The stations of the catalog's networks compared with independent sources: the
 NEXRAD Level II archive on AWS (the radars' own metadata and the volumes they
-scanned), NCEI's station tables, the ground elevations of public DEMs, and the
-stations that report data on days.
+scanned), NCEI's station tables, the ground elevations of public DEMs (and the
+vertical datums they are above), and the stations that report data on days.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -18,7 +18,7 @@ from datetime import date
 
 import numpy as np
 import pandas as pd
-from pyproj import Geod
+from pyproj import Geod, Transformer
 
 from .archives import get_with_retries
 
@@ -32,6 +32,29 @@ DEP_TILE = (
     "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/"
     "{0}/USGS_13_{0}.tif"
 )
+GRIDS = "https://cdn.proj.org/"
+# the vertical datums of the United States and its territories (by their names in
+# the datums of NOAA's tidal stations), each with the grids of NOAA's hybrid geoid
+# models that give the height of its zero above the ellipsoid of a realization of
+# NAD 83 (EPSG), in order of preference
+VERTICAL_DATUMS = {
+    "NAVD88": (("us_noaa_g2018u0.tif", "us_noaa_g2012ba0.tif"), "EPSG:6319"),
+    "PRVD02": (("us_noaa_g2018p0.tif",), "EPSG:6319"),
+    "VIVD09": (("us_noaa_g2018p0.tif",), "EPSG:6319"),
+    "GUVD04": (("us_noaa_g2012bg0.tif",), "EPSG:6324"),
+    "ASVD02": (("us_noaa_g2012bs0.tif",), "EPSG:6321"),
+}
+# the vertical datums of 3DEP, of which the first whose geoid models cover a
+# position is its own (VIVD09 has the grid of PRVD02)
+DEP_DATUMS = ("NAVD88", "PRVD02", "GUVD04", "ASVD02")
+# the longitudes and latitudes of the islands of Hawaii, whose heights in 3DEP are
+# above local mean sea level: no geoid model places it (GEOID12B's surface there is
+# a gravimetric geoid, within about 0.25 m of EGM2008)
+HAWAII = (-161, 18, -154, 23)
+# the EGM2008 geoid's heights above the WGS 84 ellipsoid
+GEOID_GRID = "us_nga_egm08_25.tif"
+# ITRF2014, and the epoch of the realizations of NAD 83
+ITRF, EPOCH = "EPSG:7912", 2010.0
 GEOD = Geod(ellps="WGS84")
 FEET = 0.3048
 
@@ -54,16 +77,20 @@ def dep_tile(longitude: float, latitude: float) -> str:
 
 
 def read_dem_elevations(
-    table: pd.DataFrame, path: pathlib.Path, dep: bool = True
+    table: pd.DataFrame,
+    path: pathlib.Path,
+    dep: bool = True,
+    copernicus: bool = True,
 ) -> pd.Series:
     """
-    Gets the ground elevations (meters above mean sea level) of the 3DEP 1/3
-    arc-second DEM at a table's positions (with `latitude` and `longitude`), or
-    of the Copernicus DEM GLO-30 where 3DEP has no data (or only of the
-    Copernicus DEM, without `dep`), `NaN` where neither has, by the table's
-    index. Over water, both give the surface of their hydro-flattened water
-    bodies (and the Copernicus DEM 0 over the sea). Elevations are cached by
-    position in a JSON file at `path`.
+    Gets the ground elevations (meters) of the 3DEP 1/3 arc-second DEM at a
+    table's positions (with `latitude` and `longitude`), or of the Copernicus DEM
+    GLO-30 where 3DEP has no data (or only of one of them, without `dep` or
+    `copernicus`), `NaN` where neither has, by the table's index. Elevations are
+    above each DEM's own vertical datum, NAVD 88 or a local one for 3DEP and the
+    EGM2008 geoid for Copernicus (see `read_ground_elevations`). Over water, both
+    give the surface of their hydro-flattened water bodies (and the Copernicus DEM
+    0 over the sea). Elevations are cached by position in a JSON file at `path`.
     """
     # pylint: disable=import-outside-toplevel
     from tatc.preprocess import get_copernicus_dem_tile_urls, sample_dem_elevation
@@ -73,9 +100,11 @@ def read_dem_elevations(
     for count, (key, row) in enumerate(zip(keys, table.itertuples())):
         if key in cache:
             continue
-        sources = get_copernicus_dem_tile_urls(row.longitude, row.latitude)
+        sources = []
         if dep:
-            sources = [DEP_TILE.format(dep_tile(row.longitude, row.latitude))] + sources
+            sources.append(DEP_TILE.format(dep_tile(row.longitude, row.latitude)))
+        if copernicus:
+            sources += get_copernicus_dem_tile_urls(row.longitude, row.latitude)
         try:
             cache[key] = sample_dem_elevation(sources, row.longitude, row.latitude)
         except ValueError:
@@ -91,6 +120,101 @@ def read_dem_elevations(
         index=table.index,
         dtype=float,
     )
+
+
+def sample_grid(
+    name: str, longitude: np.ndarray, latitude: np.ndarray, directory: pathlib.Path
+) -> np.ndarray:
+    """
+    Samples a grid of geoid heights (meters above its ellipsoid) as distributed
+    by PROJ, `NaN` outside of it.
+    """
+    path = directory / "grids" / name
+    cached_download(GRIDS + name, path)
+    transformer = Transformer.from_pipeline(
+        "+proj=pipeline +step +proj=unitconvert +xy_in=deg +xy_out=rad "
+        f'+step +proj=vgridshift +grids="{path.resolve().as_posix()}" +multiplier=1 '
+        "+step +proj=unitconvert +xy_in=rad +xy_out=deg"
+    )
+    height = transformer.transform(longitude, latitude, np.zeros(len(longitude)))[2]
+    return np.where(np.isfinite(height), height, np.nan)
+
+
+def get_datum_zeros(
+    datum: str, longitude: np.ndarray, latitude: np.ndarray, directory: pathlib.Path
+) -> np.ndarray:
+    """
+    Gets the heights of a vertical datum's zero above the EGM2008 geoid (meters)
+    at positions, `NaN` where no geoid model of the datum covers them.
+    """
+    grids, crs = VERTICAL_DATUMS[datum]
+    height = np.full(len(longitude), np.nan)
+    for grid in grids:
+        if np.isnan(height).any():
+            sampled = sample_grid(grid, longitude, latitude, directory)
+            height = np.where(np.isnan(height), sampled, height)
+    # from the ellipsoid of NAD 83 to that of ITRF2014 (WGS 84)
+    height = Transformer.from_crs(crs, ITRF, always_xy=True).transform(
+        longitude, latitude, height, np.full(len(longitude), EPOCH)
+    )[2]
+    height = np.where(np.isfinite(height), height, np.nan)
+    return height - sample_grid(GEOID_GRID, longitude, latitude, directory)
+
+
+def get_dep_zeros(
+    longitude: np.ndarray, latitude: np.ndarray, directory: pathlib.Path
+) -> np.ndarray:
+    """
+    Gets the heights of the zero of 3DEP's vertical datum above the EGM2008
+    geoid (meters) at positions: of NAVD 88 in the conterminous United States and
+    Alaska, or a territory's datum. It is 0 in Hawaii, where 3DEP's heights are
+    above local mean sea level, which is taken as the geoid.
+    """
+    west, south, east, north = HAWAII
+    zeros = np.where(
+        (west <= longitude)
+        & (longitude <= east)
+        & (south <= latitude)
+        & (latitude <= north),
+        0.0,
+        np.nan,
+    )
+    for datum in DEP_DATUMS:
+        missing = np.isnan(zeros)
+        if missing.any():
+            zeros[missing] = get_datum_zeros(
+                datum, longitude[missing], latitude[missing], directory
+            )
+    if np.isnan(zeros).any():
+        raise ValueError("no vertical datum of 3DEP covers every position")
+    return zeros
+
+
+def read_ground_elevations(table: pd.DataFrame, directory: pathlib.Path) -> pd.Series:
+    """
+    Gets the ground elevations above the EGM2008 geoid (meters) at a table's
+    positions, by its index: those of the 3DEP 1/3 arc-second DEM, converted from
+    its vertical datum (see `get_dep_zeros`), or of the Copernicus DEM GLO-30,
+    which are above the geoid already, where 3DEP has no data (`NaN` where
+    neither has). The elevations of each DEM are cached in a file of their own.
+    """
+    ground = read_dem_elevations(table, directory / "3dep.json", copernicus=False)
+    of_dep = ground.notna()
+    positions = table[of_dep]
+    ground[of_dep] += get_dep_zeros(
+        positions.longitude.to_numpy(dtype=float),
+        positions.latitude.to_numpy(dtype=float),
+        directory,
+    )
+    if not of_dep.all():
+        ground[~of_dep] = read_dem_elevations(
+            table[~of_dep], directory / "copernicus.json", dep=False
+        )
+    print(
+        f"  ground elevations: {of_dep.sum()} of 3DEP, "
+        f"{(~of_dep & ground.notna()).sum()} of the Copernicus DEM"
+    )
+    return ground
 
 
 def read_homr_table(kind: str, directory: pathlib.Path) -> pd.DataFrame:
