@@ -289,7 +289,13 @@ def compute_terrain_mask(
             WGS 84 ellipsoid, adding the EGM2008 geoid height (see
             `tatc.utils.compute_geoid_height`) at each sample to the
             elevations of a DEM above the EGM2008 geoid (as those of
-            Copernicus DEM GLO-30).
+            Copernicus DEM GLO-30). Those of a DEM above another vertical
+            datum (such as NAVD 88, for USGS 3DEP) are then off by the height
+            of its zero above the geoid (up to about 1.7 m in the United
+            States): where that matters, give the `station_elevation` above
+            the DEM's own datum instead (as the ground elevation that
+            `sample_dem_elevation` gives of it plus the antenna's height),
+            without `above_ellipsoid`.
 
     Returns:
         TerrainMask: The resulting azimuthal terrain blockage mask. An

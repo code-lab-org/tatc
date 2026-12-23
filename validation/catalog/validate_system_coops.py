@@ -71,7 +71,6 @@ from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
-from pyproj import Transformer
 
 from tatc.catalog import SystemClass, SystemEntry
 from validation_io.cli import SystemRun, parse_system_run
@@ -82,28 +81,17 @@ from validation_io.records import (
     value_metric,
     write_system_record,
 )
-from validation_io.stations import cached_download, membership
+from validation_io.stations import (
+    VERTICAL_DATUMS,
+    cached_download,
+    get_datum_zeros,
+    membership,
+)
 
 TABLES = REPOSITORY / "src" / "tatc" / "resources" / "systems" / "tables"
 METADATA = "https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/"
 DATA = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
 VDATUM = "https://vdatum.noaa.gov/vdatumweb/api/convert"
-GRIDS = "https://cdn.proj.org/"
-# the vertical datums to which tidal stations are leveled, by their names in the
-# stations' datums, each with the grids of NOAA's hybrid geoid models that give
-# the height of its zero above the ellipsoid of a realization of NAD 83 (EPSG),
-# in order of preference
-VERTICAL_DATUMS = {
-    "NAVD88": (("us_noaa_g2018u0.tif", "us_noaa_g2012ba0.tif"), "EPSG:6319"),
-    "PRVD02": (("us_noaa_g2018p0.tif",), "EPSG:6319"),
-    "VIVD09": (("us_noaa_g2018p0.tif",), "EPSG:6319"),
-    "GUVD04": (("us_noaa_g2012bg0.tif",), "EPSG:6324"),
-    "ASVD02": (("us_noaa_g2012bs0.tif",), "EPSG:6321"),
-}
-# the EGM2008 geoid's heights above the WGS 84 ellipsoid
-GEOID_GRID = "us_nga_egm08_25.tif"
-# ITRF2014, and the epoch of the realizations of NAD 83
-ITRF, EPOCH = "EPSG:7912", 2010.0
 # the Low Water Datum of a Great Lakes station, on IGLD 85
 LAKE_DATUM = "GL_LWD"
 # the Columbia River Datum of a station
@@ -204,46 +192,6 @@ def get_reference(datums: dict[str, float]) -> Reference | None:
     return Reference("MSL", None, 0.0)
 
 
-def sample_grid(
-    name: str, longitude: np.ndarray, latitude: np.ndarray, directory: pathlib.Path
-) -> np.ndarray:
-    """
-    Samples a grid of geoid heights (meters above its ellipsoid) as distributed
-    by PROJ, `NaN` outside of it.
-    """
-    path = directory / "grids" / name
-    cached_download(GRIDS + name, path)
-    transformer = Transformer.from_pipeline(
-        "+proj=pipeline +step +proj=unitconvert +xy_in=deg +xy_out=rad "
-        f'+step +proj=vgridshift +grids="{path.resolve().as_posix()}" +multiplier=1 '
-        "+step +proj=unitconvert +xy_in=rad +xy_out=deg"
-    )
-    height = transformer.transform(longitude, latitude, np.zeros(len(longitude)))[2]
-    return np.where(np.isfinite(height), height, np.nan)
-
-
-def get_datum_zeros(
-    datum: str, longitude: np.ndarray, latitude: np.ndarray, directory: pathlib.Path
-) -> np.ndarray:
-    """
-    Gets the heights of a vertical datum's zero above the EGM2008 geoid (meters)
-    at positions.
-    """
-    grids, crs = VERTICAL_DATUMS[datum]
-    height = np.full(len(longitude), np.nan)
-    for grid in grids:
-        if np.isnan(height).any():
-            sampled = sample_grid(grid, longitude, latitude, directory)
-            height = np.where(np.isnan(height), sampled, height)
-    if np.isnan(height).any():
-        raise ValueError(f"no geoid model of {datum} covers every station")
-    # from the ellipsoid of NAD 83 to that of ITRF2014 (WGS 84)
-    height = Transformer.from_crs(crs, ITRF, always_xy=True).transform(
-        longitude, latitude, height, np.full(len(longitude), EPOCH)
-    )[2]
-    return height - sample_grid(GEOID_GRID, longitude, latitude, directory)
-
-
 def read_river_datum(
     station: str, longitude: float, latitude: float, directory: pathlib.Path
 ) -> float:
@@ -288,6 +236,8 @@ def read_references(
             stations.loc[leveled, name].to_numpy(dtype=float) for name in ("lng", "lat")
         )
         zeros = get_datum_zeros(vertical, longitude, latitude, directory)
+        if np.isnan(zeros).any():
+            raise ValueError(f"no geoid model of {vertical} covers every station")
         for station, zero in zip(leveled, zeros):
             references[station].zero = float(zero)
     for station, reference in references.items():

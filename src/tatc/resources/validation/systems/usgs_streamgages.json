@@ -2,12 +2,12 @@
   "entry_id": "usgs_streamgages",
   "configurations": {
     "gauge": {
-      "digest": "9d2b0ba692410adf92ec92df878bff7fd63f909476393937632b265759dd08b4",
+      "digest": "c50471184233d7ad34b97b96f61f13e5b4fdfa0e59c2a3374ec43a7e5994e195",
       "standard_version": 3,
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_streamgages.py",
       "reference": "the National Weather Service's HADS crosswalk of USGS streamgages (positions), the water surface each streamgage reports (its gage datum plus its latest gage height), and the stream sites with current records of gage height or discharge (with or without a value)",
-      "period": "2026-12-15 to 2026-12-22",
+      "period": "2026-12-16 to 2026-12-23",
       "platforms": [
         "usgs_streamgages"
       ],
@@ -18,15 +18,15 @@
         },
         {
           "name": "ground_elevation_error_p95",
-          "value": 10.4873
+          "value": 10.5607
         },
         {
           "name": "membership_recall",
-          "value": 100.0
+          "value": 99.8949
         },
         {
           "name": "membership_precision",
-          "value": 100.0
+          "value": 99.6189
         },
         {
           "name": "reference_matched",

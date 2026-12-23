@@ -38,3 +38,4 @@ limitations:
   - Overseas military stations of HOMR's table are not included.
   - Stations of HOMR's table without an elevation (233 of 1,130 in the United States and its territories) are not included.
   - HOMR gives many AWOS positions to only a few hundred meters.
+  - The ground elevations are as HOMR gives them, above a mean sea level that it does not identify, and are not converted to the EGM2008 geoid, from which NAVD 88 is up to about 1.8 m. They are a median of about 1.8 m above USGS 3DEP's elevations, as an airport's elevation (that of its highest runway) would be.

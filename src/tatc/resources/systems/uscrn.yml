@@ -7,9 +7,10 @@ operator: NOAA National Centers for Environmental Information
 stations:
   file: uscrn.csv
   as_of: 2026-11-21
+  vertical_datum: EGM2008
   provenance:
     kind: measured
-    source: validate_system_surface.py --fit, the operational stations of NCEI's USCRN list, at their HOMR positions and ground elevations
+    source: validate_system_surface.py --fit, the operational stations of NCEI's USCRN list, at their HOMR positions and ground elevations, converted to the EGM2008 geoid with NOAA's GEOID18 and GEOID12B, by ITRF2014 at epoch 2010.0, from NAVD 88 (those in Hawaii are as given)
     platforms: [uscrn]
     period: "2026-11-21"
 default_configuration: stations
@@ -36,3 +37,4 @@ limitations:
   - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the stations' reporting intervals.
   - Only stations of the USCRN (not the regional USRCRN) that are operational are included.
   - Operational stations without a WBAN identifier (15, mostly in Alaska), whose positions HOMR does not give by WBAN, are not included.
+  - The ground elevations are taken to be above NAVD 88 and are converted to the EGM2008 geoid, but for those in Hawaii. HOMR does not state their datum, but they agree with USGS 3DEP's, which are above it, in the median (to about 0.1 m in the conterminous United States and 0.2 m in Alaska).

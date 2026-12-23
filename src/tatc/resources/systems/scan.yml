@@ -7,9 +7,10 @@ operator: USDA Natural Resources Conservation Service, National Water and Climat
 stations:
   file: scan.csv
   as_of: 2026-12-22
+  vertical_datum: EGM2008
   provenance:
     kind: measured
-    source: validate_system_nrcs.py --fit, the active stations of the SCAN network in the NRCS's Air and Water Database (AWDB) REST API, at their positions and elevations
+    source: validate_system_nrcs.py --fit, the active stations of the SCAN network in the NRCS's Air and Water Database (AWDB) REST API, at their positions and elevations, converted to the EGM2008 geoid with NOAA's GEOID18 and GEOID12B, by ITRF2014 at epoch 2010.0, from NAVD 88 or a territory's vertical datum (those in Hawaii are as given)
     platforms: [scan]
     period: "2026-12-22"
 default_configuration: station
@@ -36,3 +37,4 @@ limitations:
   - The positions of the stations are not tested against an independent source.
   - Only active stations of the SCAN network are listed, not those of the Tribal SCAN or the NRCS's other networks of soil climate stations, nor the soil moisture sensors of SNOTEL stations.
   - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the stations' reporting intervals (hourly).
+  - The ground elevations are taken to be above NAVD 88 or a territory's vertical datum and are converted to the EGM2008 geoid, but for those in Hawaii. The NRCS does not state their datum, but they agree with USGS 3DEP's, which are above it, in the median (to about 0.1 m in the conterminous United States, though single stations differ by several meters; those elsewhere are too few to tell).

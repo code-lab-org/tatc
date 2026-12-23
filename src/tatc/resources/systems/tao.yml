@@ -7,6 +7,7 @@ operator: NOAA National Data Buoy Center
 stations:
   file: tao.csv
   as_of: 2026-12-22
+  vertical_datum: EGM2008
   provenance:
     kind: measured
     source: validate_system_tao.py --fit, the active stations of NDBC's TAO program in its list of active stations, at the median GPS fixes of their latest deployments (from NDBC's TAO data download) over the 14 days ending on their last fixes on or before 2026-10-13, with a ground of 0 (the sea surface)

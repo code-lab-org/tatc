@@ -6,7 +6,8 @@ data, as of the day of the run (UTC).
 * Siting: the ground elevations of the table's stations compared with the USGS
   3D Elevation Program (3DEP), through its Elevation Point Query Service
   (bare-earth elevations of an independent survey, above NAVD 88 or the local
-  vertical datum; over water, the surface of hydro-flattened water bodies). The
+  vertical datum; over water, the surface of hydro-flattened water bodies), both
+  converted to the EGM2008 geoid by the same heights. The
   positions of `neon_terrestrial`'s towers are compared with those of the
   AmeriFlux network's NEON sites (a separate product, compiled from NEON's
   metadata, so that it tests the table's transcription and drift more than its
@@ -24,8 +25,11 @@ data, as of the day of the run (UTC).
   `MIN_HOLDOUT_GAP_DAYS`.
 
 With `--fit`, it builds the table instead (`resources/systems/tables/<id>.csv`)
-from NEON's Data Portal API, at surveyed positions and elevations (meters above
-mean sea level):
+from NEON's Data Portal API, at surveyed positions and elevations, converted to
+meters above the EGM2008 geoid from NAVD 88, or a territory's vertical datum, to
+which NEON refers its heights with the GEOID12A and GEOID12B models (NEON
+Coordinate Systems Specification, NEON.DOC.005011). Those in Hawaii are as given,
+as these models' surface there is within about 0.25 m of EGM2008:
 
 * `neon_terrestrial`: each site with a tower, at the tower's position and ground
   elevation, with the height above the ground of its top measurement level
@@ -65,7 +69,13 @@ from validation_io.records import (
     value_metric,
     write_system_record,
 )
-from validation_io.stations import cached_download, horizontal_errors, membership
+from validation_io.stations import (
+    cached_download,
+    convert_ground,
+    get_dep_zeros,
+    horizontal_errors,
+    membership,
+)
 
 TABLES = REPOSITORY / "src" / "tatc" / "resources" / "systems" / "tables"
 NEON_API = "https://data.neonscience.org/api/v0/"
@@ -227,7 +237,8 @@ def build_table(system: str, directory: pathlib.Path) -> pd.DataFrame:
         station = STATIONS[system](site, directory)
         if station is not None:
             rows.append(station)
-    return pd.DataFrame(rows).sort_values("id")
+    table = pd.DataFrame(rows).sort_values("id")
+    return table.assign(ground=convert_ground(table, directory, 2))
 
 
 def read_ameriflux(directory: pathlib.Path) -> pd.DataFrame:
@@ -316,6 +327,9 @@ def test(system: str, table: pd.DataFrame, directory: pathlib.Path) -> list[dict
         # no gate tests beyond its threshold
         matched = [value_metric("reference_matched", 100 * found.mean())]
     dem = np.array([read_3dep(row, directory) for _, row in table.iterrows()])
+    dem += get_dep_zeros(
+        table.longitude.to_numpy(), table.latitude.to_numpy(), directory
+    )
     errors = table.ground.to_numpy() - dem
     for row, error in zip(table.itertuples(), errors):
         if not abs(error) <= 5:

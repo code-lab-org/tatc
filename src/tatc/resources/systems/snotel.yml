@@ -7,9 +7,10 @@ operator: USDA Natural Resources Conservation Service, National Water and Climat
 stations:
   file: snotel.csv
   as_of: 2026-12-22
+  vertical_datum: EGM2008
   provenance:
     kind: measured
-    source: validate_system_nrcs.py --fit, the active stations of the SNTL network in the NRCS's Air and Water Database (AWDB) REST API, at their positions and elevations
+    source: validate_system_nrcs.py --fit, the active stations of the SNTL network in the NRCS's Air and Water Database (AWDB) REST API, at their positions and elevations, converted to the EGM2008 geoid with NOAA's GEOID18 and GEOID12B, by ITRF2014 at epoch 2010.0, from NAVD 88
     platforms: [snotel]
     period: "2026-12-22"
 default_configuration: station
@@ -37,3 +38,4 @@ limitations:
   - 32 of the 919 stations (22 in Alaska, 9 in Nevada, and Hozomeen Camp, Washington) have no snow water equivalent sensor, only those of snow depth, precipitation, or air temperature; leave them out of studies of snow water equivalent.
   - Only active stations of the SNTL network are listed, not those of SNOTEL Lite (SNTLT), most of which measure snow depth but not snow water equivalent, nor the manual snow courses.
   - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the stations' reporting intervals (hourly).
+  - The ground elevations are taken to be above NAVD 88 and are converted to the EGM2008 geoid. The NRCS does not state their datum, but they agree with USGS 3DEP's, which are above it, in the median (to about 0.3 m, though single stations differ by several meters).

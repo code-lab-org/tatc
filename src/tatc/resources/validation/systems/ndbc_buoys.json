@@ -2,19 +2,19 @@
   "entry_id": "ndbc_buoys",
   "configurations": {
     "buoy": {
-      "digest": "19f3889ac239b6742f1ce1c07dc170e372872675f2361dba8971c6fe22b596b0",
+      "digest": "abdb0925c9c8a1b3b5570016133cd210fee80c6fb472cb3bfe89e6eefc51dc71",
       "standard_version": 3,
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_ndbc.py",
       "reference": "the water surface elevations of the Copernicus DEM GLO-30, and the buoys reporting standard meteorological data to NDBC",
-      "period": "2026-12-15 to 2026-12-22",
+      "period": "2026-12-16 to 2026-12-23",
       "platforms": [
         "ndbc_buoys"
       ],
       "metrics": [
         {
           "name": "ground_elevation_error_p95",
-          "value": 2.8
+          "value": 2.23
         },
         {
           "name": "membership_recall",
@@ -22,7 +22,7 @@
         },
         {
           "name": "membership_precision",
-          "value": 76.4151
+          "value": 75.4717
         }
       ]
     }

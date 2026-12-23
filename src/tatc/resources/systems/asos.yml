@@ -7,9 +7,10 @@ operator: NOAA National Weather Service, FAA, and U.S. Department of Defense
 stations:
   file: asos.csv
   as_of: 2026-11-21
+  vertical_datum: EGM2008
   provenance:
     kind: measured
-    source: validate_system_surface.py --fit, the stations of the United States and its territories in HOMR's table of ASOS stations
+    source: validate_system_surface.py --fit, the stations of the United States and its territories in HOMR's table of ASOS stations, with their elevations, converted to the EGM2008 geoid with NOAA's GEOID18 and GEOID12B, by ITRF2014 at epoch 2010.0, from NAVD 88 or a territory's vertical datum (those in Hawaii are as given)
     platforms: [asos]
     period: "2026-11-21"
 default_configuration: stations
@@ -50,3 +51,4 @@ limitations:
   - Stations are fixed, so their footprints do not change with time; observation times follow the analysis (as for collect_surface_track with times), not the stations' reporting intervals.
   - The ceilometer (instrument_index=1) looks straight up; give the elevation of the cloud base as the target elevation. It detects clouds only up to about 3.7 km (12,000 ft) above the ground, which footprints do not limit.
   - Overseas military stations of HOMR's table are not included.
+  - The ground elevations are taken to be above NAVD 88 or a territory's vertical datum and are converted to the EGM2008 geoid, but for those in Hawaii. HOMR does not state their datum, but they agree with USGS 3DEP's, which are above it, in the median (to 0.1 m in the conterminous United States and Alaska; the few stations of the territories are too few to tell).

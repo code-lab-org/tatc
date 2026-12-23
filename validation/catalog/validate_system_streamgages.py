@@ -13,7 +13,10 @@ the day of the run (UTC).
   latest gage height, where the gage datum is on a vertical datum of mean sea
   level (such as NAVD 88 or NGVD 29) and the streamgage has one current
   series of gage height. A gage height that is itself an elevation (see
-  `ELEVATION_STAGE`) is the water surface, without the datum.
+  `ELEVATION_STAGE`) is the water surface, without the datum. Both sides are
+  above the EGM2008 geoid by the same heights of 3DEP's vertical datum, so an
+  error of those heights is not seen here. Surfaces on NGVD 29 are taken to be on
+  3DEP's datum (NAVD 88), from which it differs by up to about 1.5 m.
 * Membership: the stream sites (streams, canals, ditches, and tidal streams)
   whose latest record of gage height or discharge is at most `REPORTING_DAYS`
   days before the day of the run, compared with the table's streamgages. A
@@ -30,10 +33,13 @@ With `--fit`, it builds the table instead
 (`resources/systems/tables/usgs_streamgages.csv`) from the USGS Water Data
 APIs: each stream site with a current record of gage height or discharge (with
 or without a value, as above), by its monitoring location identifier (such as
-`USGS-01646500`), at its position, with the ground elevation (meters above mean
-sea level) of the USGS 3D Elevation Program's 1/3 arc-second DEM there (or of
-the Copernicus DEM GLO-30, where 3DEP has no data). Downloads are cached in a
-folder of the day.
+`USGS-01646500`), at its position, with the ground elevation (meters above the
+EGM2008 geoid) of the USGS 3D Elevation Program's 1/3 arc-second DEM there (or of
+the Copernicus DEM GLO-30, where 3DEP has no data). 3DEP's elevations are above
+NAVD 88, or a territory's vertical datum, and are converted with NOAA's geoid
+models, but for those in Hawaii, above local mean sea level (see
+`validation_io.stations.get_dep_zeros`). Downloads are cached in a folder of the
+day.
 
 Usage:
     python validate_system_streamgages.py usgs_streamgages DIRECTORY --fit
@@ -44,7 +50,6 @@ Usage:
 
 import hashlib
 import json
-import math
 import pathlib
 from datetime import date, datetime, timedelta, timezone
 
@@ -52,7 +57,6 @@ import numpy as np
 import pandas as pd
 
 from tatc.catalog import SystemClass, SystemEntry
-from tatc.preprocess import get_copernicus_dem_tile_urls, sample_dem_elevation
 from validation_io.cli import SystemRun, parse_system_run
 from validation_io.records import (
     REPOSITORY,
@@ -61,16 +65,17 @@ from validation_io.records import (
     value_metric,
     write_system_record,
 )
-from validation_io.stations import cached_download, horizontal_errors, membership
+from validation_io.stations import (
+    cached_download,
+    get_dep_zeros,
+    horizontal_errors,
+    membership,
+    read_ground_elevations,
+)
 
 TABLES = REPOSITORY / "src" / "tatc" / "resources" / "systems" / "tables"
 WATER_DATA = "https://api.waterdata.usgs.gov/ogcapi/v0/collections/"
 HADS = "https://hads.ncep.noaa.gov/USGS/ALL_USGS-HADS_SITES.txt"
-# the 1/3 arc-second tiles of 3DEP, named by their northwest corners
-DEP_TILE = (
-    "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/"
-    "{0}/USGS_13_{0}.tif"
-)
 # discharge and gage height
 PARAMETERS = {"00060": "discharge", "00065": "gage height"}
 GAGE_HEIGHT = "00065"
@@ -190,44 +195,6 @@ def get_reporting(directory: pathlib.Path) -> pd.DataFrame:
     return streams
 
 
-def dep_tile(longitude: float, latitude: float) -> str:
-    """Gets the name of the 3DEP 1/3 arc-second tile of a position."""
-    north, west = math.floor(latitude) + 1, -math.floor(longitude)
-    return f"{'n' if north >= 0 else 's'}{abs(north):02d}{'w' if west >= 0 else 'e'}{abs(west):03d}"
-
-
-def read_dem(table: pd.DataFrame, directory: pathlib.Path) -> pd.Series:
-    """
-    Gets the ground elevations (meters above mean sea level) of the 3DEP DEM at
-    the table's streamgages, or of the Copernicus DEM where 3DEP has no data
-    (`NaN` where neither has), cached in a file of the run's folder.
-    """
-    path = directory / "dem.json"
-    cache = json.loads(path.read_text()) if path.exists() else {}
-    for count, row in enumerate(table.itertuples()):
-        key = f"{row.longitude:.6f},{row.latitude:.6f}"
-        if key in cache:
-            continue
-        sources = [
-            DEP_TILE.format(dep_tile(row.longitude, row.latitude)),
-            *get_copernicus_dem_tile_urls(row.longitude, row.latitude),
-        ]
-        try:
-            cache[key] = sample_dem_elevation(sources, row.longitude, row.latitude)
-        except ValueError:
-            cache[key] = None
-        if count % 100 == 0:
-            print(f"  {count} of {len(table)} elevations", flush=True)
-            path.write_text(json.dumps(cache))
-    path.write_text(json.dumps(cache))
-    values = [
-        cache[f"{row.longitude:.6f},{row.latitude:.6f}"] for row in table.itertuples()
-    ]
-    return pd.Series(
-        [np.nan if v is None else v for v in values], index=table.index, dtype=float
-    )
-
-
 def build_table(directory: pathlib.Path) -> pd.DataFrame:
     """Builds the table of the network's streamgages (see `--fit`)."""
     sites = get_reporting(directory)
@@ -239,7 +206,7 @@ def build_table(directory: pathlib.Path) -> pd.DataFrame:
             "longitude": sites.longitude.round(6).to_numpy(),
         }
     ).sort_values("id")
-    table["ground"] = read_dem(table, directory).round(2)
+    table["ground"] = read_ground_elevations(table, directory).round(2)
     missing = table.ground.isna()
     print(f"  {missing.sum()} streamgages without DEM data, left out")
     return table[~missing]
@@ -275,13 +242,17 @@ def _from_dms(text: str) -> float:
     return sign * (abs(float(degrees)) + float(minutes) / 60 + float(seconds) / 3600)
 
 
-def read_water_surfaces(directory: pathlib.Path) -> pd.Series:
+def read_water_surfaces(
+    directory: pathlib.Path, grids: pathlib.Path | None = None
+) -> pd.Series:
     """
-    Gets the elevation (meters above mean sea level) of the water surface that
+    Gets the elevation (meters above the EGM2008 geoid) of the water surface that
     each reporting streamgage gives: its gage datum plus its latest gage
     height, where the gage datum is on a vertical datum of mean sea level and
     the streamgage has one current series of gage height (with a value). A gage
     height that is itself an elevation (see `ELEVATION_STAGE`) is the surface.
+    Elevations are converted from the vertical datum of 3DEP at the streamgage,
+    with geoid models cached in the folder `grids` (by default, `directory`).
     """
     latest = read_latest(directory)
     since = pd.Timestamp(today() - timedelta(days=REPORTING_DAYS), tz="UTC")
@@ -294,7 +265,13 @@ def read_water_surfaces(directory: pathlib.Path) -> pd.Series:
     datums, heights = datums[common].astype(float), heights[common]
     elevations = (heights > ELEVATION_STAGE) & ((heights - datums).abs() < heights / 2)
     print(f"  {elevations.sum()} gage heights are elevations")
-    return (FEET * heights.where(elevations, datums + heights)).dropna()
+    surfaces = (FEET * heights.where(elevations, datums + heights)).dropna()
+    positions = sites.loc[surfaces.index, ["longitude", "latitude"]].astype(float)
+    return surfaces + get_dep_zeros(
+        positions.longitude.to_numpy(),
+        positions.latitude.to_numpy(),
+        grids or directory,
+    )
 
 
 def test(table: pd.DataFrame, directory: pathlib.Path) -> list[dict]:

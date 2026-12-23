@@ -5,7 +5,8 @@ stations reporting data, as of the day of the run (UTC).
 
 * Siting: the table's ground elevations compared with those of the USGS 3D
   Elevation Program's (3DEP) 1/3 arc-second DEM at its positions (or of the
-  Copernicus DEM GLO-30, where 3DEP has no data), an independent survey. No
+  Copernicus DEM GLO-30, where 3DEP has no data), an independent survey. Both
+  are converted from NAVD 88 to the EGM2008 geoid by the same heights. No
   independent source gives the stations' positions more precisely than about
   1 km (NCEI's GHCN-Daily inventory rounds them to 0.01 degrees, and HADS
   does not list the stations, which report by meteor burst or cellular modem
@@ -23,8 +24,13 @@ stations reporting data, as of the day of the run (UTC).
 With `--fit`, it builds the table instead (`resources/systems/tables/<id>.csv`)
 from the NRCS's Air and Water Database (AWDB) REST API: each active station of
 the network, by its station triplet (such as `301:CA:SNTL`), at its position,
-with its ground elevation (meters above mean sea level, from the NRCS's feet).
-Downloads are cached in a folder of the day.
+with its ground elevation (from the NRCS's feet), converted to meters above the
+EGM2008 geoid. The NRCS does not state its vertical datum, which is taken to be
+NAVD 88, or a territory's (see `validation_io.stations.get_dep_zeros`): the
+elevations are those of 3DEP, which is above it, to a median of 0.3 m or less, in
+the conterminous United States and (for SNOTEL) in Alaska, where the zero of NAVD
+88 is a median of about 0.7 m and 1.2 m below the geoid, and NGVD 29 fits less
+well. Downloads are cached in a folder of the day.
 
 Usage:
     python validate_system_nrcs.py snotel DIRECTORY --fit
@@ -54,8 +60,9 @@ from validation_io.records import (
 from validation_io.stations import (
     FEET,
     cached_download,
+    convert_ground,
     membership,
-    read_dem_elevations,
+    read_ground_elevations,
 )
 
 TABLES = REPOSITORY / "src" / "tatc" / "resources" / "systems" / "tables"
@@ -121,7 +128,7 @@ def read_stations(system: str, directory: pathlib.Path) -> pd.DataFrame:
 def build_table(system: str, directory: pathlib.Path) -> pd.DataFrame:
     """Builds the table of a network's stations (see `--fit`)."""
     stations = read_stations(system, directory)
-    return pd.DataFrame(
+    table = pd.DataFrame(
         {
             "id": stations.stationTriplet,
             "name": stations.name.str.strip().str.replace(r"\s+", " ", regex=True)
@@ -132,6 +139,7 @@ def build_table(system: str, directory: pathlib.Path) -> pd.DataFrame:
             "ground": (stations.elevation * FEET).round(1),
         }
     ).sort_values("id")
+    return table.assign(ground=convert_ground(table, directory, 1))
 
 
 def get_reporting(system: str, directory: pathlib.Path) -> set[str]:
@@ -169,7 +177,7 @@ def get_reporting(system: str, directory: pathlib.Path) -> set[str]:
 def test(system: str, table: pd.DataFrame, directory: pathlib.Path) -> list[dict]:
     """Tests the siting and membership of a network's table."""
     indexed = table.set_index("id")
-    dem = read_dem_elevations(indexed, directory / f"{system}-dem.json")
+    dem = read_ground_elevations(indexed, directory)
     errors = (indexed.ground - dem).dropna()
     print(
         f"  {len(errors)} of {len(table)} stations within the DEMs; median ground "

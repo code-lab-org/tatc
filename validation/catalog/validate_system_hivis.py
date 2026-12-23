@@ -19,9 +19,9 @@ the run (UTC).
 
 With `--fit`, it builds the table instead (`resources/systems/tables/hivis.csv`)
 from NIMS's API: each reporting camera, by its NIMS identifier, at its position,
-with the ground elevation (meters above mean sea level) of the USGS 3D Elevation
+with the ground elevation (meters above the EGM2008 geoid) of the USGS 3D Elevation
 Program's 1/3 arc-second DEM there (or of the Copernicus DEM GLO-30, where 3DEP
-has no data). Downloads are cached in a folder of the day.
+has no data), converted as for the streamgages. Downloads are cached in a folder of the day.
 
 Usage:
     python validate_system_hivis.py hivis DIRECTORY --fit
@@ -38,7 +38,7 @@ import numpy as np
 import pandas as pd
 
 from tatc.catalog import SystemClass, SystemEntry, get_system
-from validate_system_streamgages import read_dem, read_water_surfaces
+from validate_system_streamgages import read_water_surfaces
 from validation_io.cli import SystemRun, parse_system_run
 from validation_io.records import (
     REPOSITORY,
@@ -47,7 +47,12 @@ from validation_io.records import (
     value_metric,
     write_system_record,
 )
-from validation_io.stations import cached_download, horizontal_errors, membership
+from validation_io.stations import (
+    cached_download,
+    horizontal_errors,
+    membership,
+    read_ground_elevations,
+)
 
 TABLES = REPOSITORY / "src" / "tatc" / "resources" / "systems" / "tables"
 CAMERAS = "https://api.waterdata.usgs.gov/nims/cameras"
@@ -107,7 +112,7 @@ def build_table(directory: pathlib.Path) -> pd.DataFrame:
             "longitude": cameras.lng.astype(float).round(6).to_numpy(),
         }
     ).sort_values("id")
-    table["ground"] = read_dem(table, directory).round(2)
+    table["ground"] = read_ground_elevations(table, directory).round(2)
     missing = table.ground.isna()
     print(f"  {missing.sum()} cameras without DEM data, left out")
     return table[~missing]
@@ -133,7 +138,7 @@ def test(table: pd.DataFrame, directory: pathlib.Path) -> list[dict]:
     positions.index = streamgages.index
     horizontal = horizontal_errors(indexed[matched], positions)
     print(f"  {matched.sum()} of {len(table)} cameras at catalog streamgages")
-    surfaces = read_water_surfaces(directory / "streamgages")
+    surfaces = read_water_surfaces(directory / "streamgages", grids=directory)
     common = streamgages.index.intersection(indexed.index)
     common = common[streamgages[common].isin(surfaces.index)]
     vertical = (

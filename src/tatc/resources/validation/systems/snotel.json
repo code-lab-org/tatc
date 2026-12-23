@@ -2,19 +2,19 @@
   "entry_id": "snotel",
   "configurations": {
     "station": {
-      "digest": "c99c1893a0e8d95ddeadc60d64fe349e47881c03838f534eeab1390b8dd04848",
+      "digest": "37b37a005342aea016deb5be562a637c3b7d72690a7af54c740938e860967c81",
       "standard_version": 3,
       "tatc_version": "3.11.0",
       "source": "validation/catalog/validate_system_nrcs.py",
       "reference": "the ground elevations of the USGS 3DEP 1/3 arc-second DEM, and the stations reporting snow water equivalent, snow depth, precipitation, or air temperature to the NRCS's Air and Water Database",
-      "period": "2026-12-15 to 2026-12-22",
+      "period": "2026-12-16 to 2026-12-23",
       "platforms": [
         "snotel"
       ],
       "metrics": [
         {
           "name": "ground_elevation_error_p95",
-          "value": 7.2652
+          "value": 7.277
         },
         {
           "name": "membership_recall",
