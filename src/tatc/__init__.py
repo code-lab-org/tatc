@@ -6,7 +6,7 @@ import sys as _sys
 from typing import Any as _Any
 
 # set before the packages are imported, which may read it
-__version__ = "3.11.0"
+__version__ = "3.12.0"
 
 # pylint: disable=wrong-import-position
 from ._core.moved import install as _install_moved_modules
