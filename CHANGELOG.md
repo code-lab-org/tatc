@@ -1,6 +1,8 @@
 # TAT-C Change Log
 
-## Unreleased
+## 3.12.0
+
+Added ten surface networks to the catalog (the towers and aquatic sites of NEON, SNOTEL and SCAN, NOAA's CO-OPS water level stations, NDBC weather buoys, and TAO moorings, USGS streamgages and HIVIS cameras, and PhenoCam cameras), with the vertical datums of station tables and the greatest ranges of surface platforms; feature tracking, which links features across time steps, assigns them to lineages, and summarizes how they are observed; and a user guide, a quickstart, and a linked API reference in the documentation, whose main site is now on GitHub Pages. Reviewed every package of TAT-C, which fixed errors (among them fields of regard wider than 180 degrees, targets and masks in projected coordinate reference systems or across the antimeridian, terrain masks at the edges of DEM tiles, shared launches of missions, and exported durations) and made many computations faster. Some results change: the edges of masks and regions are as drawn, straight in longitude and latitude, the points of Fibonacci lattices and the last points of uniform grids move, and stations of the ASOS and USCRN networks have elevations above the EGM2008 geoid.
 
 Added:
  - Catalog system `neon_terrestrial`: the towers of the National Ecological Observatory Network's 47 terrestrial sites, with an in-situ instrument at each tower's top measurement level. A surface network's configuration may leave out its `height`, to build each station at the height of the table's new optional `height` column.
