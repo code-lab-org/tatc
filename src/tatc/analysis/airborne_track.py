@@ -44,8 +44,9 @@ def collect_airborne_ground_track(
     are rotated by the aircraft's attitude, if its trajectory gives one (see
     `tatc.schemas.Aircraft`). The footprint of a swept instrument (see
     `PointedInstrument.is_swept`, as for a cross-track scanner or a pushbroom
-    imager) is the strip its cross-track line sweeps over the time step
-    centered on each time, trimmed (to within 0.1 seconds) to the times that
+    imager) is the strip its cross-track line (or the ground the scanned arc
+    of a conical instrument, see `ConicalInstrument.is_swept`) sweeps over the
+    time step centered on each time, trimmed (to within 0.1 seconds) to the times that
     the trajectory contains (see `tatc.schemas.Trajectory.contains`): it does
     not extend before the first or after the last state, or into a gap longer
     than `max_gap`.

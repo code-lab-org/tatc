@@ -29,7 +29,12 @@ from ...utils.projection import (
 )
 from ...utils.footprints import compute_projected_ray_position
 from ...utils._rays import compute_projected_rays, shift_along_track
+from ._sweep import _ArcSweep, _unite_polygons
 from .simple import Instrument
+
+# the longest part (seconds) of a span over which the area swept by the arc is
+# traced as one polygon by its ends (see `compute_swept_footprints`)
+_MAX_SWEEP_PART = 30
 
 
 def _cone_ray(cone_angle: float, azimuth: float) -> tuple[float, float]:
@@ -69,6 +74,11 @@ class ConicalInstrument(Instrument):
     leaves out a derived field of regard): `model_copy` does not validate its
     result, whose field of regard stays that of the original until the copy is
     given to a satellite.
+
+    The footprints of a ground track are by default those at each instant, with
+    gaps between times further apart than the along-track field of view spans.
+    With `is_swept`, each is the ground that the arc sweeps over its time step
+    (see `compute_swept_footprints`), without gaps at any time step.
 
     Example:
         A radiometer that scans 70 degrees to each side of the direction of
@@ -138,6 +148,18 @@ class ConicalInstrument(Instrument):
         + "along-track direction (`earth_fixed`: aligned with the ground track, "
         + "as for a yaw-steered spacecraft; `inertial`: aligned with the orbit "
         + "plane, as for a spacecraft without yaw steering).",
+    )
+
+    is_swept: bool = Field(
+        default=False,
+        description="True, if the footprints of this instrument over the time "
+        + "steps of a ground track are the ground its scanned arc sweeps over each "
+        + "step (see `compute_swept_footprints`), as "
+        + "`tatc.analysis.collect_observations` observes a point when the arc "
+        + "sweeps over it, rather than its footprint at each instant, which "
+        + "leaves gaps between times further apart than the along-track field "
+        + "of view spans. The along-track field of view still sets the footprint "
+        + "at an instant (see `compute_footprint`).",
     )
 
     @property
@@ -329,6 +351,111 @@ class ConicalInstrument(Instrument):
             )
             footprints.append(project_polygon_to_elevation(footprint, elevation))
         return footprints
+
+    def compute_swept_footprints(
+        self,
+        orbit_track: Geocentric,
+        counts: npt.ArrayLike,
+        number_points: int | None = None,
+        elevation: float = 0,
+    ) -> list[Polygon | MultiPolygon]:
+        """
+        Compute the footprints swept by the scanned arc over spans of time:
+        the ground that the arc crosses between the start and end of each
+        span, whose points `tatc.analysis.collect_observations` observes then.
+        Unlike the footprint at an instant (see `compute_footprint`), it does
+        not depend on the along-track field of view, so a swath of consecutive
+        spans does not depend on their length. The parts of the arc whose rays
+        miss the Earth (beyond its limb) or, toward an elevation above the
+        instrument (as from an aircraft below a cloud layer), are blocked by
+        the ground sweep nothing, so a span without any others has an empty
+        footprint.
+
+        The body's attitude may turn over a span, but should not change
+        suddenly (as between the segments of an `AttitudeSchedule`), as the
+        arc does not cross the ground between its views before and after:
+        give a span to each side, as the ground tracks of `tatc.analysis` do.
+
+        Args:
+            orbit_track (skyfield.positionlib.Geocentric): The satellite
+                position/velocity at the times of each span (at least two,
+                from its start to its end), one span after another. A span is
+                swept in parts of at most about 30 seconds, if it has times
+                between them.
+            counts (numpy.typing.ArrayLike): The number of times of each span.
+            number_points (int | None): The number of points along a full
+                rotation of the arc. Defaults to the runtime configuration.
+            elevation (float): The elevation (meters) at which project the footprints.
+
+        Returns:
+            list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]: The
+                footprint of each span.
+        """
+        counts = np.atleast_1d(np.asarray(counts, dtype=int))
+        if len(counts) == 0:
+            return []
+        if np.any(counts < 2):
+            raise ValueError("each span needs at least two times")
+        if np.sum(counts) != np.size(orbit_track.t.tt):  # type: ignore
+            raise ValueError("the counts must sum to the number of times")
+        if number_points is None:
+            number_points = config.get_rc().footprint_points_elliptical
+        sweep = _ArcSweep(
+            orbit_track,
+            counts,
+            self.view_frame,
+            self.cone_angle,
+            self._get_scan_azimuths(number_points),
+            elevation,
+        )
+        polygons, owners = sweep.build_polygons(
+            *self._divide_spans(orbit_track, counts)
+        )
+        order = np.argsort(owners, kind="stable")
+        return [
+            project_polygon_to_elevation(_unite_polygons(pieces), elevation)
+            for pieces in np.split(
+                polygons[order],
+                np.searchsorted(owners[order], np.arange(1, len(counts))),
+            )
+        ]
+
+    def _get_scan_azimuths(self, number_points: int) -> npt.NDArray:
+        """
+        Gets evenly spaced scan azimuths (degrees) across the scan sector, given
+        the number of points along a full rotation.
+        """
+        half_width = min(self.scan_half_width, 180)
+        n = max(4, int(np.ceil(number_points * half_width / 180)))
+        return self.scan_center_azimuth + np.linspace(-half_width, half_width, n + 1)
+
+    @staticmethod
+    def _divide_spans(
+        orbit_track: Geocentric, counts: npt.NDArray
+    ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
+        """
+        Divides spans of time (see `compute_swept_footprints`) into parts of
+        at most about `_MAX_SWEEP_PART`, at the times of the spans.
+
+        Returns:
+            tuple[numpy.typing.NDArray, numpy.typing.NDArray, numpy.typing.NDArray]:
+                the indices of the times at the start and end of each part,
+                and the index of its span
+        """
+        starts, ends, owners = [], [], []
+        first = np.cumsum(counts) - counts
+        days = np.asarray(orbit_track.t.tt)  # type: ignore
+        durations = (days[first + counts - 1] - days[first]) * 86400
+        for k, (count, duration) in enumerate(zip(counts, durations)):
+            # (rounded, as days resolve times to tens of microseconds)
+            parts = max(1, int(np.ceil(round(duration / _MAX_SWEEP_PART, 3))))
+            bounds = first[k] + np.unique(
+                np.round(np.linspace(0, count - 1, parts + 1)).astype(int)
+            )
+            starts.append(bounds[:-1])
+            ends.append(bounds[1:])
+            owners.append(np.full(len(bounds) - 1, k))
+        return np.concatenate(starts), np.concatenate(ends), np.concatenate(owners)
 
     def compute_sample_size(
         self, orbit_track: Geocentric, target: GeographicPosition

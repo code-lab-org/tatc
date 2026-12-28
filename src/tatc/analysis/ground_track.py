@@ -79,11 +79,13 @@ def _cull_orbit_track(
             `_compute_step_footprints`), or None if no footprint intersects
             the mask
     """
+    # over the steps of the times, which begin before and end after them
+    steps = [timedelta(seconds=float(half)) for half in half_spans]
     periods = compute_region_access_periods(
         mask,
         satellite,
-        min(times),
-        max(times),
+        min(time - step for time, step in zip(times, steps)),
+        max(time + step for time, step in zip(times, steps)),
         instrument.field_of_regard,
         elevation,
     )
@@ -143,8 +145,9 @@ def collect_ground_track(
     ray/WGS 84 ellipsoid intersection (see
     `tatc.utils.footprints.compute_footprint`). The footprint of a swept
     instrument (see `PointedInstrument.is_swept`) is the strip its
-    cross-track line sweeps over the time step centered on each time, trimmed
-    to the times at which it observes (see `tatc.schemas.Attitude.blind_intervals`).
+    cross-track line (or the ground the scanned arc of a conical instrument,
+    see `ConicalInstrument.is_swept`) sweeps over the time step centered on
+    each time, trimmed to the times at which it observes (see `tatc.schemas.Attitude.blind_intervals`).
 
     Args:
         satellites (Satellite | list[Satellite]): The observing satellite(s).

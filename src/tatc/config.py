@@ -41,8 +41,9 @@ class RuntimeConfiguration(BaseModel):
     swept_footprint_max_substep: float = Field(
         default=5,
         description="Maximum time (seconds) between the points that trace the "
-        + "ends of a swept instrument's cross-track line over a time step "
-        + "(see `tatc.schemas.PointedInstrument.is_swept`).",
+        + "ends of a swept instrument's cross-track line or scanned arc over a "
+        + "time step (see `tatc.schemas.PointedInstrument.is_swept` and "
+        + "`tatc.schemas.ConicalInstrument.is_swept`).",
         gt=0,
     )
     footprint_points_radar_azimuthal: int = Field(
