@@ -289,7 +289,9 @@ def collect_footprint_observations(
     its z-coordinate, or zero), and each region a shapely `Polygon` or
     `MultiPolygon` (at the elevation of the mean of its z-coordinates, or
     zero), as for `collect_observations` and `collect_region_observations`
-    (which describes regions across the antimeridian). The geometry of a
+    (which describes regions across the antimeridian). A point may also have a
+    longitude beyond 180 degrees, which is kept as given, and footprints may
+    be drawn beyond 180 degrees as regions are. The geometry of a
     point's observation is the point, and that of a region's observation its
     swath: the part of the region that the footprints of the run cover (at
     the region's elevation, if it has z-coordinates). A target is compared with the footprints in
@@ -369,7 +371,7 @@ def collect_footprint_observations(
         else np.ones(len(frame), dtype=bool)
     )
     rows = np.flatnonzero(valid)
-    shapes = shapely.force_2d(frame.geometry.to_numpy())
+    shapes = _split_beyond_antimeridian(shapely.force_2d(frame.geometry.to_numpy()))
     target, row = shapely.STRtree(shapes[rows]).query(
         targets.shapes, predicate="intersects"
     )
@@ -445,7 +447,10 @@ class _Targets:
     geometries: np.ndarray
     """The geometry of each target recorded with its observations."""
     shapes: np.ndarray
-    """The two-dimensional shape of each target compared with footprints."""
+    """
+    The two-dimensional shape of each target compared with footprints (within
+    longitudes of -180 to 180 degrees, as footprints are).
+    """
     is_point: np.ndarray
     """Whether each target is a point (otherwise a region)."""
     elevations: np.ndarray
@@ -476,7 +481,8 @@ def _get_targets(targets: object) -> _Targets:
         if isinstance(value, (Point, geo.Point)):
             x, y, z = get_point_coordinates(value)
             geometries.append(geo.Point(x, y, z))
-            shapes.append(geo.Point(x, y))
+            # (as drawn regions are split, to lie within footprints)
+            shapes.append(geo.Point(x if abs(x) <= 180 else (x + 180) % 360 - 180, y))
             elevations.append(z)
         elif isinstance(value, (geo.Polygon, geo.MultiPolygon)):
             geometries.append(value)
@@ -494,6 +500,27 @@ def _get_targets(targets: object) -> _Targets:
         elevations=np.array(elevations, dtype=float),
         hashes=_to_object_array(hash_geometries(geometries) if geometries else []),
     )
+
+
+def _split_beyond_antimeridian(shapes: np.ndarray) -> np.ndarray:
+    """
+    Splits the footprints drawn beyond 180 degrees of longitude at the
+    antimeridian, as the regions compared with them are. Those that analyses
+    collect are split already, and are kept as they are.
+
+    Args:
+        shapes (numpy.ndarray): The two-dimensional shape of each footprint.
+
+    Returns:
+        numpy.ndarray: the shapes, within longitudes of -180 to 180 degrees
+    """
+    bounds = shapely.bounds(shapes)
+    beyond = np.flatnonzero((bounds[:, 0] < -180) | (bounds[:, 2] > 180))
+    if len(beyond) == 0:
+        return shapes
+    shapes = shapes.copy()
+    shapes[beyond] = _to_object_array([split_drawn_polygon(s) for s in shapes[beyond]])
+    return shapes
 
 
 def _to_object_array(values: list) -> np.ndarray:
