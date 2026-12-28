@@ -706,6 +706,45 @@ class TestSweptConicalFootprints(unittest.TestCase):
         self.assertTrue(all(above.geometry.is_empty))
         self.assertFalse(any(above.valid_obs))
 
+    def test_rolling_aircraft(self):
+        """
+        Test that the swath does not depend on the time step while the body rolls
+        away and back within each part of a step, at whose start and end the arc
+        is the same.
+        """
+        seconds = np.arange(-30, 211)
+        for phase, half_width in ((0, 180), (0, 60), (45, 60)):
+            aircraft = Aircraft(
+                name="Test",
+                trajectory=Trajectory(
+                    time=[START + timedelta(seconds=int(s)) for s in seconds],
+                    latitude=list(30 + 0.0018 * seconds),
+                    longitude=[-100] * len(seconds),
+                    altitude=[10000] * len(seconds),
+                    roll=list(20 * np.sin(np.radians(12 * seconds + phase))),
+                ),
+                instruments=[
+                    ConicalInstrument(
+                        name="Test",
+                        cone_angle=45,
+                        along_track_field_of_view=1,
+                        scan_half_width=half_width,
+                        is_swept=True,
+                    )
+                ],
+            )
+            fine, *coarse = (
+                collect_airborne_ground_track(
+                    aircraft,
+                    get_times(step, duration=180),
+                    time_step=timedelta(seconds=step),
+                ).geometry.union_all()
+                for step in (5, 30, 60)
+            )
+            for swath in coarse:
+                with self.subTest(phase=phase, half_width=half_width):
+                    self.assertGreater(iou(fine, swath), 0.95)
+
 
 class TestSweptTimeStep(unittest.TestCase):
     """
