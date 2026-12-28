@@ -14,9 +14,14 @@ import textwrap
 import unittest
 from pathlib import Path
 
+import tatc
+
+# the README and the guide are only in a checkout of the repository, not where the
+# tests run against an installed package (such as the conda-forge build)
 ROOT = Path(__file__).resolve().parents[1]
+README = ROOT / "README.md"
 GUIDE = sorted((ROOT / "docs" / "guide").glob("*.rst"))
-SOURCE = ROOT / "src" / "tatc"
+SOURCE = Path(tatc.__file__).parent
 
 
 def get_examples():
@@ -26,7 +31,7 @@ def get_examples():
     """
     examples = {}
     for path in sorted(SOURCE.rglob("*.py")):
-        module = ".".join(path.relative_to(ROOT / "src").with_suffix("").parts)
+        module = ".".join(path.relative_to(SOURCE.parent).with_suffix("").parts)
         for node in ast.parse(path.read_text(encoding="utf-8")).body:
             if not isinstance(node, (ast.FunctionDef, ast.ClassDef)):
                 continue
@@ -64,9 +69,10 @@ class TestDocumentation(unittest.TestCase):
     Unit tests for the documentation.
     """
 
+    @unittest.skipUnless(README.exists(), "requires the README")
     def test_quickstart(self):
         """The quickstart of the README prints the output that it shows."""
-        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        text = README.read_text(encoding="utf-8")
         text = text.split("<!-- quickstart -->")[1].split("<!-- end quickstart -->")[0]
         code = re.search(r"```python\n(.*?)```", text, re.DOTALL)[1]
         shown = re.search(r"```text\n(.*?)```", text, re.DOTALL)[1]
@@ -80,6 +86,7 @@ class TestDocumentation(unittest.TestCase):
 
         self.assertEqual(get_words(output.getvalue()), get_words(shown))
 
+    @unittest.skipUnless(GUIDE, "requires the user guide")
     def test_guide_code(self):
         """The code of each page of the user guide runs, in order."""
         for page in GUIDE:
@@ -93,6 +100,7 @@ class TestDocumentation(unittest.TestCase):
                     "\n".join(map(textwrap.dedent, blocks)), {}
                 )  # pylint: disable=exec-used
 
+    @unittest.skipUnless(GUIDE, "requires the user guide")
     def test_guide_names(self):
         """The functions and classes that the user guide names exist."""
         for page in GUIDE:
