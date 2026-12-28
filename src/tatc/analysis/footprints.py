@@ -289,7 +289,8 @@ def collect_footprint_observations(
     its z-coordinate, or zero), and each region a shapely `Polygon` or
     `MultiPolygon` (at the elevation of the mean of its z-coordinates, or
     zero), as for `collect_observations` and `collect_region_observations`
-    (which describes regions across the antimeridian). The geometry of a
+    (which describes regions across the antimeridian). A point may also have a
+    longitude beyond 180 degrees, which is kept as given. The geometry of a
     point's observation is the point, and that of a region's observation its
     swath: the part of the region that the footprints of the run cover (at
     the region's elevation, if it has z-coordinates). A target is compared with the footprints in
@@ -445,7 +446,10 @@ class _Targets:
     geometries: np.ndarray
     """The geometry of each target recorded with its observations."""
     shapes: np.ndarray
-    """The two-dimensional shape of each target compared with footprints."""
+    """
+    The two-dimensional shape of each target compared with footprints (within
+    longitudes of -180 to 180 degrees, as footprints are).
+    """
     is_point: np.ndarray
     """Whether each target is a point (otherwise a region)."""
     elevations: np.ndarray
@@ -476,7 +480,8 @@ def _get_targets(targets: object) -> _Targets:
         if isinstance(value, (Point, geo.Point)):
             x, y, z = get_point_coordinates(value)
             geometries.append(geo.Point(x, y, z))
-            shapes.append(geo.Point(x, y))
+            # (as drawn regions are split, to lie within footprints)
+            shapes.append(geo.Point(x if abs(x) <= 180 else (x + 180) % 360 - 180, y))
             elevations.append(z)
         elif isinstance(value, (geo.Polygon, geo.MultiPolygon)):
             geometries.append(value)

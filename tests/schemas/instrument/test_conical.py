@@ -8,7 +8,7 @@ import unittest
 from datetime import datetime, timezone
 
 import numpy as np
-from pydantic import ValidationError
+from pydantic import ConfigDict, ValidationError
 from shapely.geometry import Point as ShapelyPoint
 from skyfield.api import EarthSatellite, wgs84
 
@@ -115,6 +115,20 @@ class TestConicalInstrument(unittest.TestCase):
                 )
                 self.assertEqual(satellite.instruments[0].field_of_regard, expected)
         self.assertEqual(o.field_of_regard, 63)
+
+    def test_derived_field_of_regard_frozen(self):
+        """
+        Test that the field of regard of a frozen subclass is derived too.
+        """
+
+        class FrozenInstrument(ConicalInstrument):
+            """A conical instrument that cannot be changed."""
+
+            model_config = ConfigDict(frozen=True)
+
+        o = FrozenInstrument(cone_angle=30, along_track_field_of_view=1)
+        self.assertEqual(o.field_of_regard, 63)
+        self.assertNotIn("field_of_regard", o.model_fields_set)
 
     def test_get_swath_width(self):
         """

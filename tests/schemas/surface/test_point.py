@@ -9,9 +9,17 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 from pydantic import ValidationError
+from shapely.geometry import Point as ShapelyPoint
 from shapely.geometry import box
 
-from tatc.analysis import collect_downlinks, collect_observations, collect_radar_track
+from tatc.analysis import (
+    collect_downlinks,
+    collect_footprint_observations,
+    collect_ground_track,
+    collect_observations,
+    collect_platform_observations,
+    collect_radar_track,
+)
 from tatc.generation import (
     generate_points_fibonacci_lattice,
     generate_points_uniform_spacing,
@@ -23,6 +31,7 @@ from tatc.schemas import (
     Point,
     RadarStation,
     Satellite,
+    SurfacePlatform,
 )
 
 
@@ -111,6 +120,87 @@ class TestPoint(unittest.TestCase):
         self.assertLess(difference, timedelta(milliseconds=1))
         shapes = [track.geometry.iloc[0] for track in tracks]
         self.assertLess(shapes[0].symmetric_difference(shapes[1]).area, 1e-6)
+
+    def test_platform_observations_across_antimeridian(self):
+        """
+        Test that surface platforms and radar stations observe points with
+        longitudes beyond 180 degrees as those at the same places within
+        them, and that the observations keep the points as given.
+        """
+        for longitude in (-173, 187):
+            place = {"name": "S", "latitude": 5, "longitude": longitude}
+            tower = SurfacePlatform(
+                **place,
+                height=300,
+                instruments=[Instrument(name="Camera", field_of_regard=90)],
+            )
+            # (a radar station does not observe the places above it)
+            for platform, elevation, places in (
+                (tower, 0, (-173, 187)),
+                (RadarStation(**place), 5000, (-174, 186)),
+            ):
+                for x in places:
+                    for point in (
+                        Point(latitude=5, longitude=x, elevation=elevation),
+                        ShapelyPoint(x, 5, elevation),
+                    ):
+                        with self.subTest(platform=platform, point=point):
+                            observations = collect_platform_observations(
+                                point,
+                                platform,
+                                self.start,
+                                self.end,
+                                elevation=elevation,
+                            )
+                            self.assertEqual(len(observations), 1)
+                            self.assertEqual(observations.geometry.iloc[0].x, x)
+                # points elsewhere are not observed
+                for x in (6, 174, -186):
+                    with self.subTest(platform=platform, x=x):
+                        observations = collect_platform_observations(
+                            Point(latitude=5, longitude=x, elevation=elevation),
+                            platform,
+                            self.start,
+                            self.end,
+                            elevation=elevation,
+                        )
+                        self.assertEqual(len(observations), 0)
+
+    def test_footprint_observations_across_antimeridian(self):
+        """
+        Test that the observations by a satellite's footprints of points with
+        longitudes beyond 180 degrees have the times and angles of those at
+        the same places within them, and the hashes that
+        `collect_observations` gives.
+        """
+        times = pd.date_range(self.start, self.end, freq="1min").to_pydatetime()
+        footprints = collect_ground_track(self.satellite, list(times))
+        for within, beyond in ((-173, 187), (173, -187), (-180, 180)):
+            with self.subTest(beyond):
+                expected, observations = (
+                    collect_footprint_observations(
+                        Point(latitude=40, longitude=x),
+                        footprints,
+                        platforms=self.satellite,
+                    )
+                    for x in (within, beyond)
+                )
+                self.assertGreater(len(expected), 0)
+                self.assertListEqual(list(observations.start), list(expected.start))
+                self.assertListEqual(list(observations.end), list(expected.end))
+                for column in ("platform_alt", "platform_az"):
+                    pd.testing.assert_series_equal(
+                        observations[column], expected[column]
+                    )
+                accesses = collect_observations(
+                    Point(latitude=40, longitude=beyond),
+                    self.satellite,
+                    self.start,
+                    self.end,
+                )
+                self.assertEqual(
+                    set(observations.target_hash), set(accesses.target_hash)
+                )
 
 
 if __name__ == "__main__":

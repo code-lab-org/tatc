@@ -7,6 +7,7 @@ Changed:
 
 Fixed:
  - The `field_of_regard` that `ConicalInstrument` derives from its angles is no longer marked as set, so that `model_dump(exclude_unset=True)` leaves it out and an instrument made with another cone angle derives its own rather than keeping one that may miss its observations (#271). That of a `model_copy` with another cone angle is derived again when the copy is given to a satellite.
+ - `collect_footprint_observations` and `collect_platform_observations` find the observations of points with longitudes beyond 180 degrees by aircraft, surface platforms, radar stations, and any footprints, which they missed.
 
 ## 3.12.0
 

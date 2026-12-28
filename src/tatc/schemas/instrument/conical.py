@@ -168,8 +168,9 @@ class ConicalInstrument(Instrument):
         """
         if "field_of_regard" not in self.model_fields_set:
             half_width = self.cone_angle + self.along_track_field_of_view / 2 + 1
-            self.field_of_regard = min(180, 2 * half_width)
-            self.model_fields_set.discard("field_of_regard")
+            # (not assigned as an attribute, which marks it as set, and which a
+            # frozen subclass does not allow)
+            self.__dict__["field_of_regard"] = min(180, 2 * half_width)
         return self
 
     def get_swath_width(self, height: float) -> float:
