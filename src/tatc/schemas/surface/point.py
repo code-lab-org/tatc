@@ -37,9 +37,13 @@ class Point(BaseModel):
     )
     longitude: float = Field(
         ...,
-        description="Longitude (decimal degrees) in the WGS 84 coordinate system.",
-        ge=-180,
-        le=180,
+        description="Longitude (decimal degrees) in the WGS 84 coordinate system. "
+        + "May extend beyond 180 degrees (east or west), as do the points "
+        + "generated for a mask across the antimeridian, and is kept as given: "
+        + "observations identify a point by the hash of its geometry, which "
+        + "differs between longitudes a whole turn apart (such as 190 and -170).",
+        ge=-360,
+        le=360,
         examples=[-74.02686],
     )
     elevation: float = Field(
