@@ -34,6 +34,7 @@ from tatc.schemas import (
     TargetAttitude,
     WalkerConstellation,
 )
+from tatc.schemas.attitude import get_pointing_index
 from tatc.utils import VelocityFrame, compute_glint_angle, geodesic_distance
 from tatc.utils.orbital import compute_argument_of_latitude
 from tatc._core.time import to_time
@@ -813,3 +814,45 @@ class TestGlintAttitude(unittest.TestCase):
         )
         self.assertGreater(len(observations), 0)
         np.testing.assert_array_less(observations.glint_angle, 1)
+
+
+class TestPointingIndex(unittest.TestCase):
+    """
+    Tests the index of how a body points, which changes at sudden turns.
+    """
+
+    def test_changes_at_sudden_turns(self):
+        """
+        Test that the index changes between the different attitudes of a
+        schedule, and as a target attitude points at a target and back, but
+        not between segments of the same attitude or by a profile.
+        """
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        orbit = CircularOrbit(altitude=500e3, inclination=60, epoch=start)
+        times = [start + timedelta(seconds=10 * k) for k in range(60)]
+        track = orbit.to_gp_orbit().get_orbit_track(times)
+        smooth = Attitude(yaw_angle_profile=[(0, 0), (90, 40)])
+        for attitude in (None, smooth):
+            np.testing.assert_array_equal(get_pointing_index(attitude, track), 0)
+        # a target ahead, at which the body points between two views of nadir
+        below = wgs84.subpoint_of(track[30])
+        target = TargetAttitude(
+            targets=[
+                Point(
+                    id=0,
+                    latitude=below.latitude.degrees,
+                    longitude=below.longitude.degrees,
+                )
+            ]
+        )
+        pointing = get_pointing_index(target, track)
+        self.assertEqual(np.count_nonzero(np.diff(pointing)), 2)
+        np.testing.assert_array_equal(pointing - 1, target.get_target_index(track))
+        starts = [times[0], times[5], times[10], times[50]]
+        schedule = AttitudeSchedule.from_attitudes(
+            starts, [smooth, smooth, target, smooth]
+        )
+        index = get_pointing_index(schedule, track)
+        changes = np.flatnonzero(np.diff(index)) + 1
+        inside = np.flatnonzero(np.diff(pointing[10:50])) + 11
+        np.testing.assert_array_equal(changes, [10, *inside, 50])

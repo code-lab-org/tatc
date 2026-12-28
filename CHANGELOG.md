@@ -3,7 +3,7 @@
 ## Unreleased
 
 Added:
- - `ConicalInstrument.is_swept`: the footprints of a ground track (`collect_ground_track`, `compute_ground_track`, `collect_airborne_ground_track`, and `collect_footprints`) are the ground that the scanned arc sweeps over each time step (`ConicalInstrument.compute_swept_footprints`), as `collect_observations` observes points, rather than its footprint at each instant, which leaves gaps between times further apart than the along-track field of view spans (#270). The swath does not depend on the time step or the along-track field of view. Instruments are not swept by default, so existing results are unchanged.
+ - `ConicalInstrument.is_swept`: the footprints of a ground track (`collect_ground_track`, `compute_ground_track`, `collect_airborne_ground_track`, and `collect_footprints`) are the ground that the scanned arc sweeps over each time step (`ConicalInstrument.compute_swept_footprints`), as `collect_observations` observes points, rather than its footprint at each instant, which leaves gaps between times further apart than the along-track field of view spans (#270). The swath does not depend on the time step or the along-track field of view, however the body is turned, and leaves out the rays that miss the Earth. Instruments are not swept by default, so existing results are unchanged.
 
 Changed:
  - `Point` (and `GroundStation`, `RadarStation`, and `SurfacePlatform`) accepts longitudes up to 360 degrees east or west, rather than 180, and keeps them as given, so that points generated for a mask across the antimeridian can be made into `Point` objects whose observations match them (#273).
@@ -11,6 +11,8 @@ Changed:
 Fixed:
  - The `field_of_regard` that `ConicalInstrument` derives from its angles is no longer marked as set, so that `model_dump(exclude_unset=True)` leaves it out and an instrument made with another cone angle derives its own rather than keeping one that may miss its observations (#271). That of a `model_copy` with another cone angle is derived again when the copy is given to a satellite.
  - `collect_footprint_observations` and `collect_platform_observations` find the observations of points with longitudes beyond 180 degrees by aircraft, surface platforms, radar stations, and any footprints, which they missed. `collect_footprint_observations` splits footprints drawn beyond 180 degrees at the antimeridian, so that they observe the points and regions on both sides.
+ - The footprints of swept instruments no longer cover the ground between their views before and after a sudden change of attitude within a time step (as between the segments of an `AttitudeSchedule`).
+ - `collect_ground_track` with a mask keeps the first and last footprints of a swept instrument when only the parts of their time steps before the first time or after the last meet the mask.
 
 ## 3.12.0
 
