@@ -15,6 +15,7 @@ from shapely import MultiPolygon, Polygon, unary_union
 from skyfield.framelib import itrs
 from skyfield.positionlib import Geocentric
 from skyfield.toposlib import GeographicPosition
+from typing_extensions import Self
 
 from ... import config, constants
 from ..._core.frames import ViewFrame
@@ -61,6 +62,13 @@ class ConicalInstrument(Instrument):
     as the satellite moves along track by the distance subtended at nadir by
     the along-track field of view, which stands in for the motion of the arc
     over an integration time.
+
+    Unless given, the field of regard is derived from the cone angle and the
+    along-track field of view, to contain the footprint. To change them, make
+    a new instrument (such as from `model_dump(exclude_unset=True)`, which
+    leaves out a derived field of regard): `model_copy` does not validate its
+    result, whose field of regard stays that of the original until the copy is
+    given to a satellite.
 
     Example:
         A radiometer that scans 70 degrees to each side of the direction of
@@ -142,23 +150,27 @@ class ConicalInstrument(Instrument):
 
     @model_validator(mode="before")
     @classmethod
-    def default_field_of_regard(cls, data: Any) -> Any:
+    def _drop_missing_field_of_regard(cls, data: Any) -> Any:
+        """
+        Leaves out a field of regard of `None`, to be derived.
+        """
+        if isinstance(data, dict) and data.get("field_of_regard", 0) is None:
+            return {k: v for k, v in data.items() if k != "field_of_regard"}
+        return data
+
+    @model_validator(mode="after")
+    def default_field_of_regard(self) -> Self:
         """
         Defaults the field of regard to contain the instantaneous footprint,
-        with a margin of 1 degree.
+        with a margin of 1 degree. A derived field of regard is not marked as
+        set, so that it is derived again for an instrument made from this
+        one's set fields (`model_dump(exclude_unset=True)`) with other angles.
         """
-        if isinstance(data, dict) and data.get("field_of_regard") is None:
-            try:
-                half_width = (
-                    float(data["cone_angle"])
-                    + float(data["along_track_field_of_view"]) / 2
-                    + 1
-                )
-            except (KeyError, TypeError, ValueError):
-                # missing or invalid angles, as validating the fields reports
-                return data
-            data = {**data, "field_of_regard": min(180, 2 * half_width)}
-        return data
+        if "field_of_regard" not in self.model_fields_set:
+            half_width = self.cone_angle + self.along_track_field_of_view / 2 + 1
+            self.field_of_regard = min(180, 2 * half_width)
+            self.model_fields_set.discard("field_of_regard")
+        return self
 
     def get_swath_width(self, height: float) -> float:
         """
