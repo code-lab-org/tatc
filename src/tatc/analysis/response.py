@@ -60,6 +60,28 @@ def _get_times(values: pd.Series) -> pd.Series:
     return pd.to_datetime(values, utc=True)
 
 
+def _get_intervals(
+    observations: pd.DataFrame, time_column: str | None
+) -> tuple[pd.Series, pd.Series]:
+    """
+    Gets the `start` and `end` of observations treated as intervals.
+
+    Raises:
+        ValueError: If a column of times is also given, the observations have
+            no `start` or `end`, or one ends before it starts.
+    """
+    if time_column is not None:
+        raise ValueError(
+            "observations as intervals span their start and end: give no time_column"
+        )
+    if not {"start", "end"}.issubset(observations.columns):
+        raise ValueError("observations as intervals require start and end columns")
+    start, end = _get_times(observations["start"]), _get_times(observations["end"])
+    if (end < start).any():
+        raise ValueError("an observation ends before it starts")
+    return start, end
+
+
 def compute_event_responses(
     observations: pd.DataFrame,
     events: gpd.GeoDataFrame,
@@ -72,6 +94,7 @@ def compute_event_responses(
     crosslinks: pd.DataFrame | None = None,
     crosslink_time: timedelta = timedelta(0),
     buffer_time: timedelta = timedelta(0),
+    as_intervals: bool = False,
 ) -> gpd.GeoDataFrame:
     """
     Computes the response of observations to events: for each event (a place,
@@ -103,6 +126,15 @@ def compute_event_responses(
     `downlinked` times. With `crosslinks` (see `collect_crosslinks`), the
     data of each observation is also routed through other satellites to the
     earliest downlink of any of them (see `compute_latencies`).
+
+    Each observation is of one time (such as an image of each pass) unless
+    `as_intervals`: then it observes throughout, from its `start` to its
+    `end` (such as the view of a geosynchronous satellite), so that an event
+    that begins (or is commanded) during it is observed at once, and one that
+    begins before it, at its start. The data of what it observes of an event
+    is that of the instant it first does so, delivered from then by the
+    `downlinks`, or at the observation's `downlinked` time, if no earlier
+    (otherwise it had been sent before the event, which it does not deliver).
 
     Args:
         observations (pandas.DataFrame): The observations, with the
@@ -141,6 +173,9 @@ def compute_event_responses(
             crosslink and transfer data over it.
         buffer_time (datetime.timedelta): The time a satellite buffers data
             it receives over a crosslink before it can send it on.
+        as_intervals (bool): `True` for observations that observe throughout,
+            from their `start` to their `end` (without a `time_column`), or
+            `False` (default) for observations of one time each.
 
     Returns:
         geopandas.GeoDataFrame: the events, with the columns of their
@@ -151,7 +186,9 @@ def compute_event_responses(
         ValueError: If the events have no `onset` column, an onset is
             missing, commanded observations have `downlinked` times but
             no downlinks are given, crosslinks are given without downlinks,
-            or a time of crosslinks is negative.
+            a time of crosslinks is negative, or observations as intervals
+            have no `start` or `end`, end before they start, or are given
+            with a `time_column`.
     """
     if "onset" not in events.columns:
         raise ValueError("events require an onset column")
@@ -172,8 +209,17 @@ def compute_event_responses(
         if "expires" in events.columns
         else pd.Series(pd.NaT, index=events.index, dtype="datetime64[ns, UTC]")
     )
-    times = get_observation_times(observations, time_column)
     platforms = uplinks is not None or downlinks is not None
+    if as_intervals:
+        times, ends = _get_intervals(observations, time_column)
+    else:
+        times = get_observation_times(observations, time_column)
+        # (the ends are only of use, and only read, with contacts)
+        ends = (
+            _get_times(observations["end"])
+            if platforms and "end" in observations
+            else times
+        )
     satellites = (
         observations["satellite"].to_numpy(dtype=object)
         if "satellite" in observations.columns
@@ -183,18 +229,8 @@ def compute_event_responses(
         {
             "target_hash": observations["target_hash"].to_numpy(),
             "time": times.array,
-            **(
-                {
-                    "satellite": satellites,
-                    "end": (
-                        _get_times(observations["end"]).array
-                        if "end" in observations.columns
-                        else times.array
-                    ),
-                }
-                if platforms
-                else {}
-            ),
+            **({"satellite": satellites} if platforms else {}),
+            **({"end": ends.array} if platforms or as_intervals else {}),
             **(
                 {"downlinked": _get_times(observations["downlinked"]).array}
                 if "downlinked" in observations.columns and downlinks is None
@@ -212,6 +248,13 @@ def compute_event_responses(
         }
     )
     matched = places.merge(looks, on="target_hash")
+    if as_intervals:
+        # an event that begins during an observation is observed at once (but
+        # not by one without a start, whose maximum would be the onset)
+        matched = matched[
+            matched["time"].notna() & (matched["end"] >= matched["onset"])
+        ]
+        matched = matched.assign(time=matched[["time", "onset"]].max(axis=1))
     if uplinks is not None:
         matched = _commanded(matched, uplinks, command_delay)
     matched = matched[
@@ -223,10 +266,11 @@ def compute_event_responses(
             {
                 "satellite": matched["satellite"].to_numpy(dtype=object),
                 "epoch": matched["time"].array,
-                # (a commanded observation is taken at an instant)
+                # (a commanded observation, or that of an interval, is taken at
+                # an instant)
                 "end": (
                     matched["time"]
-                    if uplinks is not None
+                    if uplinks is not None or as_intervals
                     else matched[["time", "end"]].max(axis=1)
                 ).array,
             }
@@ -240,6 +284,13 @@ def compute_event_responses(
                 crosslink_time=crosslink_time,
                 buffer_time=buffer_time,
             )["downlinked"].to_numpy()
+        )
+    elif as_intervals and "downlinked" in matched.columns:
+        # data sent before the event was observed does not deliver it
+        matched = matched.assign(
+            downlinked=matched["downlinked"].where(
+                matched["downlinked"] >= matched["time"]
+            )
         )
     grouped = matched.groupby("event")
     # times in nanoseconds, whatever the units of the inputs
@@ -503,15 +554,17 @@ def _get_wait_statistics(
     rate: np.ndarray,
     quantiles: Sequence[float],
     deadline: float | None,
+    immediate: float = 0,
 ) -> dict[str, float]:
     """
     Gets the statistics of the waits of a mixture of uniform intervals of
     waits (see `_get_waits`), each of the density of its onsets (per second,
-    of onsets that sum to one over the period): the fraction of onsets
+    of onsets that sum to one over the period), and of the fraction of onsets
+    answered at once (`immediate`, without a wait): the fraction of onsets
     answered, the mean, quantiles, and longest of their waits, and the
     fraction of onsets answered within a deadline.
     """
-    answered = float(np.sum(rate * (high - low)))
+    answered = float(np.sum(rate * (high - low))) + immediate
     if answered <= 0:
         return {
             "response": np.nan,
@@ -525,12 +578,15 @@ def _get_wait_statistics(
     # is the density of the onsets of the intervals that contain the wait
     points = np.concatenate([low, high])
     steps = np.concatenate([rate, -rate])
+    if immediate > 0:
+        # the distribution starts at no wait, from the onsets answered at once
+        points, steps = np.append(0.0, points), np.append(0.0, steps)
     order = np.argsort(points, kind="stable")
     points, steps = points[order], steps[order]
     slopes = np.cumsum(steps)[:-1]
     # rounding can leave slopes just off zero between the intervals
-    slopes[slopes < 1e-9 * float(np.max(rate))] = 0.0
-    values = np.concatenate([[0.0], np.cumsum(slopes * np.diff(points))])
+    slopes[slopes < 1e-9 * float(np.max(rate, initial=0))] = 0.0
+    values = immediate + np.concatenate([[0.0], np.cumsum(slopes * np.diff(points))])
 
     def cumulative(wait: float) -> float:
         return float(np.interp(wait, points, values))
@@ -551,6 +607,19 @@ def _get_wait_statistics(
         np.nan if deadline is None else cumulative(deadline) if deadline >= 0 else 0.0
     )
     return statistics
+
+
+def _split_immediate(
+    low: np.ndarray, high: np.ndarray, rate: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """
+    Splits waits (see `_get_waits`) that reach below zero, of onsets after
+    the start of the observation that answers them, into those above zero and
+    the fraction of onsets answered at once.
+    """
+    immediate = float(np.sum(rate * (np.minimum(high, 0) - np.minimum(low, 0))))
+    kept = high > 0
+    return np.maximum(low, 0)[kept], high[kept], rate[kept], immediate
 
 
 def _get_unobserved_statistics(
@@ -585,6 +654,7 @@ def compute_response_statistics(
     onset_density: pd.Series | None = None,
     answer_at_end: bool = False,
     probability_column: str | None = None,
+    as_intervals: bool = False,
 ) -> gpd.GeoDataFrame:
     """
     Computes statistics of the responses of each target's observations to
@@ -634,6 +704,18 @@ def compute_response_statistics(
     the chance that none has answered an onset is negligible (1e-12), so
     that `max_response` is the longest wait of a chance above that.
 
+    Each observation is of one time (such as an image of each pass, by
+    default at its middle), so that an onset later in the same pass waits for
+    the next. With `as_intervals`, it observes throughout, from its `start`
+    to its `end`: an onset during it is answered at once, and one in a gap
+    waits until the next start. The difference is small for the short passes
+    of low orbits, but large for those of high ones (a geosynchronous
+    satellite always in view answers every onset at once). With `delivered`,
+    an observation's data is delivered at its one `downlinked` time, also
+    that of onsets during it, or, for those after its data was sent, by
+    another observation. With `probability_column`, an observation succeeds
+    or not as a whole, for all of the onsets that it may answer.
+
     Args:
         observations (pandas.DataFrame): The observations, with the
             `target_hash` and time (`time_column`) of each, and, with
@@ -667,6 +749,9 @@ def compute_response_statistics(
             1) that each observation succeeds, independently of the others
             (such as that its place is clear of clouds), or `None` (default)
             for observations that all succeed.
+        as_intervals (bool): `True` for observations that observe throughout,
+            from their `start` to their `end` (without a `time_column`), or
+            `False` (default) for observations of one time each.
 
     Returns:
         geopandas.GeoDataFrame: a row per target, with `responded`,
@@ -679,8 +764,9 @@ def compute_response_statistics(
             `delivered` observations have no `downlinked` column, or the
             density of onsets is invalid (times without time zones or out
             of order, negative or infinite rates, or no onsets during the
-            period), or the chances of the observations (with times) are
-            not from 0 to 1.
+            period), the chances of the observations (with times) are not
+            from 0 to 1, or observations as intervals have no `start` or
+            `end`, end before they start, or are given with a `time_column`.
     """
     names = get_quantile_names("response", quantiles)
     start, end, length = _get_period(start, end)
@@ -688,14 +774,23 @@ def compute_response_statistics(
         raise ValueError("delivered responses require downlinked times")
     breaks, rates = _get_onset_density(onset_density, start, end)
     result = get_targets(observations, targets)
-    times = get_observation_times(observations, time_column)
+    # the last onset that each observation answers, and when it answers
+    if as_intervals:
+        starts, times = _get_intervals(observations, time_column)
+        times = times.where(starts.notna())
+        # (onsets after its start, at once: see _split_immediate)
+        answers = np.asarray((starts - start).dt.total_seconds(), dtype=float)
+    else:
+        times = get_observation_times(observations, time_column)
+        answers = np.asarray((times - start).dt.total_seconds(), dtype=float)
     seconds = np.asarray((times - start).dt.total_seconds(), dtype=float)
     if delivered:
         downlinked = _get_times(observations["downlinked"])
         answers = np.asarray((downlinked - start).dt.total_seconds(), dtype=float)
         answers = np.where(np.isnan(answers), np.inf, answers)
-    else:
-        answers = seconds
+        if as_intervals:
+            # data sent during an observation does not deliver later onsets
+            seconds = np.minimum(seconds, answers)
     # observations without times answer no onsets
     timed = ~np.isnan(seconds)
     seconds, answers = seconds[timed], answers[timed]
@@ -727,7 +822,12 @@ def compute_response_statistics(
                 rates,
                 at_end=answer_at_end,
             )
-        statistics.append(_get_wait_statistics(low, high, rate, quantiles, limit))
+        immediate = 0.0
+        if as_intervals:
+            low, high, rate, immediate = _split_immediate(low, high, rate)
+        statistics.append(
+            _get_wait_statistics(low, high, rate, quantiles, limit, immediate)
+        )
     index = pd.Index(keys).get_indexer(result["target_hash"].to_numpy())
     empty = _get_unobserved_statistics(
         length, breaks, rates, quantiles, limit, at_end=answer_at_end
