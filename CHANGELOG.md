@@ -1,5 +1,14 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Changed:
+ - `Point` (and `GroundStation`, `RadarStation`, and `SurfacePlatform`) accepts longitudes up to 360 degrees east or west, rather than 180, and keeps them as given, so that points generated for a mask across the antimeridian can be made into `Point` objects whose observations match them (#273).
+
+Fixed:
+ - The `field_of_regard` that `ConicalInstrument` derives from its angles is no longer marked as set, so that `model_dump(exclude_unset=True)` leaves it out and an instrument made with another cone angle derives its own rather than keeping one that may miss its observations (#271). That of a `model_copy` with another cone angle is derived again when the copy is given to a satellite.
+ - `collect_footprint_observations` and `collect_platform_observations` find the observations of points with longitudes beyond 180 degrees by aircraft, surface platforms, radar stations, and any footprints, which they missed. `collect_footprint_observations` splits footprints drawn beyond 180 degrees at the antimeridian, so that they observe the points and regions on both sides.
+
 ## 3.12.0
 
 Added ten surface networks to the catalog (the towers and aquatic sites of NEON, SNOTEL and SCAN, NOAA's CO-OPS water level stations, NDBC weather buoys, and TAO moorings, USGS streamgages and HIVIS cameras, and PhenoCam cameras), with the vertical datums of station tables and the greatest ranges of surface platforms; feature tracking, which links features across time steps, assigns them to lineages, and summarizes how they are observed; and a user guide, a quickstart, and a linked API reference in the documentation, whose main site is now on GitHub Pages. Reviewed every package of TAT-C, which fixed errors (among them fields of regard wider than 180 degrees, targets and masks in projected coordinate reference systems or across the antimeridian, terrain masks at the edges of DEM tiles, shared launches of missions, and exported durations) and made many computations faster. Some results change: the edges of masks and regions are as drawn, straight in longitude and latitude, the points of Fibonacci lattices and the last points of uniform grids move, and stations of the ASOS and USCRN networks have elevations above the EGM2008 geoid.

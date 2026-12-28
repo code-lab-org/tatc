@@ -8,12 +8,12 @@ import unittest
 from datetime import datetime, timezone
 
 import numpy as np
-from pydantic import ValidationError
+from pydantic import ConfigDict, ValidationError
 from shapely.geometry import Point as ShapelyPoint
 from skyfield.api import EarthSatellite, wgs84
 
 from tatc.constants import timescale
-from tatc.schemas import CircularOrbit, ConicalInstrument
+from tatc.schemas import CircularOrbit, ConicalInstrument, Satellite
 from tatc.utils import (
     compute_cone_and_azimuth,
     compute_projected_ray_position,
@@ -70,6 +70,65 @@ class TestConicalInstrument(unittest.TestCase):
             name="t", cone_angle=45, along_track_field_of_view=2, field_of_regard=100
         )
         self.assertEqual(o.field_of_regard, 100)
+
+    def test_derived_field_of_regard(self):
+        """
+        Test that a derived field of regard is not marked as set, so that it
+        is derived again for other angles, and that a given one is kept.
+        """
+        angles = {"cone_angle": 30, "along_track_field_of_view": 1}
+        for given in ({}, {"field_of_regard": None}):
+            with self.subTest(given):
+                o = ConicalInstrument(name="t", **angles, **given)
+                self.assertEqual(o.field_of_regard, 63)
+                self.assertNotIn("field_of_regard", o.model_fields_set)
+                data = o.model_dump(exclude_unset=True)
+                self.assertNotIn("field_of_regard", data)
+                other = ConicalInstrument(**{**data, "cone_angle": 50})
+                self.assertEqual(other.field_of_regard, 103)
+                # and all of its fields make an equal instrument
+                self.assertEqual(ConicalInstrument(**o.model_dump()), o)
+        o = ConicalInstrument(name="t", **angles, field_of_regard=100)
+        data = o.model_dump(exclude_unset=True)
+        other = ConicalInstrument(**{**data, "cone_angle": 50})
+        self.assertEqual(other.field_of_regard, 100)
+        # at most 180 degrees
+        o = ConicalInstrument(cone_angle=89.5, along_track_field_of_view=2)
+        self.assertEqual(o.field_of_regard, 180)
+
+    def test_derived_field_of_regard_model_copy(self):
+        """
+        Test that the derived field of regard of a copy with another cone
+        angle is derived again when the copy is given to a satellite, and
+        that one given to a copy is kept.
+        """
+        o = ConicalInstrument(name="t", cone_angle=30, along_track_field_of_view=1)
+        for update, expected in (
+            ({"cone_angle": 50}, 103),
+            ({"cone_angle": 50, "field_of_regard": 120}, 120),
+        ):
+            with self.subTest(update):
+                satellite = Satellite(
+                    name="s",
+                    orbit=self.orbit,
+                    instruments=[o.model_copy(update=update)],
+                )
+                self.assertEqual(satellite.instruments[0].field_of_regard, expected)
+        self.assertEqual(o.field_of_regard, 63)
+
+    def test_derived_field_of_regard_frozen(self):
+        """
+        Test that the field of regard of a frozen subclass is derived too.
+        """
+
+        class FrozenInstrument(ConicalInstrument):
+            """A conical instrument that cannot be changed."""
+
+            model_config = ConfigDict(frozen=True)
+
+        o = FrozenInstrument(cone_angle=30, along_track_field_of_view=1)
+        self.assertEqual(o.field_of_regard, 63)
+        self.assertNotIn("field_of_regard", o.model_fields_set)
 
     def test_get_swath_width(self):
         """

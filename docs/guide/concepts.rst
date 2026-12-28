@@ -87,7 +87,9 @@ Units and Coordinates
 
 Edges of polygons are as drawn, straight in longitude and latitude. Draw a
 region across the antimeridian with longitudes beyond 180 degrees, such as
-``box(170, -10, 190, 10)``.
+``box(170, -10, 190, 10)``. The points generated for it have such longitudes
+too, which a :py:obj:`~tatc.schemas.Point` keeps as given (up to 360 degrees east
+or west).
 
 Times
 =====
