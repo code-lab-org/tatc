@@ -209,12 +209,17 @@ def compute_event_responses(
         if "expires" in events.columns
         else pd.Series(pd.NaT, index=events.index, dtype="datetime64[ns, UTC]")
     )
+    platforms = uplinks is not None or downlinks is not None
     if as_intervals:
         times, ends = _get_intervals(observations, time_column)
     else:
         times = get_observation_times(observations, time_column)
-        ends = _get_times(observations["end"]) if "end" in observations else times
-    platforms = uplinks is not None or downlinks is not None
+        # (the ends are only of use, and only read, with contacts)
+        ends = (
+            _get_times(observations["end"])
+            if platforms and "end" in observations
+            else times
+        )
     satellites = (
         observations["satellite"].to_numpy(dtype=object)
         if "satellite" in observations.columns
@@ -244,8 +249,11 @@ def compute_event_responses(
     )
     matched = places.merge(looks, on="target_hash")
     if as_intervals:
-        # an event that begins during an observation is observed at once
-        matched = matched[matched["end"] >= matched["onset"]]
+        # an event that begins during an observation is observed at once (but
+        # not by one without a start, whose maximum would be the onset)
+        matched = matched[
+            matched["time"].notna() & (matched["end"] >= matched["onset"])
+        ]
         matched = matched.assign(time=matched[["time", "onset"]].max(axis=1))
     if uplinks is not None:
         matched = _commanded(matched, uplinks, command_delay)

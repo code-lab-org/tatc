@@ -883,6 +883,38 @@ class TestIntervals(unittest.TestCase):
                     for frame in (observations, expected)
                 )
             )
+        # nor events, including those that begin before the known end or start
+        events = gpd.GeoDataFrame(
+            {"onset": [START + timedelta(hours=hour) for hour in (0, 1.5, 4.5, 7.5)]},
+            geometry=[PLACE] * 4,
+            crs="EPSG:4326",
+        )
+        contacts = pd.DataFrame(
+            {
+                "satellite": "A",
+                "ground_station": "S",
+                "start": [START + timedelta(hours=0.5)],
+                "epoch": [START + timedelta(hours=0.55)],
+                "end": [START + timedelta(hours=0.6)],
+            }
+        )
+        for uplinks in (None, contacts):
+            frames = [
+                (
+                    frame
+                    if uplinks is None
+                    else frame.drop(columns="downlinked").assign(satellite="A")
+                )
+                for frame in (observations, expected)
+            ]
+            results = [
+                compute_event_responses(
+                    frame, events, uplinks=uplinks, as_intervals=True
+                )
+                for frame in frames
+            ]
+            self.assertEqual(results[0].looks.iloc[0], 1)
+            pd.testing.assert_frame_equal(*results)
 
     def test_invalid(self):
         """
@@ -1358,6 +1390,22 @@ class TestEventResponses(unittest.TestCase):
         self.assertEqual(responses["response"].iloc[0], timedelta(hours=1))
         with self.assertRaises(ValueError):
             compute_event_responses(observations, events.drop(columns="onset"))
+
+    def test_unused_ends(self):
+        """
+        Tests that observations of one time each do not need valid ends, such
+        as text of mixed formats (as read from a file), without contacts.
+        """
+        observations = _observations({PLACE: [(1.0, None), (2.0, None)]})
+        events = gpd.GeoDataFrame({"onset": [START]}, geometry=[PLACE], crs="EPSG:4326")
+        expected = compute_event_responses(observations, events)
+        observations["end"] = [
+            "2026-01-01 02:01:00.123456+00:00",
+            "2026-01-01 05:01:00+00:00",
+        ]
+        pd.testing.assert_frame_equal(
+            compute_event_responses(observations, events), expected
+        )
 
 
 def _hours(hour):
