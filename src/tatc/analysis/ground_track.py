@@ -143,8 +143,9 @@ def collect_ground_track(
     ray/WGS 84 ellipsoid intersection (see
     `tatc.utils.footprints.compute_footprint`). The footprint of a swept
     instrument (see `PointedInstrument.is_swept`) is the strip its
-    cross-track line sweeps over the time step centered on each time, trimmed
-    to the times at which it observes (see `tatc.schemas.Attitude.blind_intervals`).
+    cross-track line (or the ground the scanned arc of a conical instrument,
+    see `ConicalInstrument.is_swept`) sweeps over the time step centered on
+    each time, trimmed to the times at which it observes (see `tatc.schemas.Attitude.blind_intervals`).
 
     Args:
         satellites (Satellite | list[Satellite]): The observing satellite(s).

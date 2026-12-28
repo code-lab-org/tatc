@@ -31,6 +31,7 @@ from .._core.deprecation import deprecate
 from ..constants import de421
 from ..schemas import (
     AllInstruments,
+    ConicalInstrument,
     Instrument,
     PixelShape,
     PointedInstrument,
@@ -393,7 +394,8 @@ _BLIND_TOLERANCE = 0.1  # seconds, to which swept footprints are trimmed
 def _get_half_spans(times: list[datetime]) -> npt.NDArray:
     """
     Gets the half span (seconds) of the time step of each time, over which a
-    swept instrument's footprint sweeps (see `PointedInstrument.is_swept`):
+    swept instrument's footprint sweeps (see `PointedInstrument.is_swept` and
+    `ConicalInstrument.is_swept`):
     half the smaller of the gaps to the neighboring times (in time order), so
     that a gap between samples does not stretch the footprints beside it.
 
@@ -436,7 +438,7 @@ def _get_step_half_spans(
 
 def _get_observing_runs(
     platform: _Platform,
-    instrument: PointedInstrument,
+    instrument: Instrument,
     offsets: list[npt.NDArray],
     observing: list[npt.NDArray],
     times: list[datetime],
@@ -450,7 +452,7 @@ def _get_observing_runs(
     Args:
         platform (Satellite | Aircraft): The platform, whose track (see
             `get_track`) is evaluated at the refined times.
-        instrument (PointedInstrument): The instrument.
+        instrument (Instrument): The instrument.
         offsets (list[numpy.typing.NDArray]): The offsets of the sub-times of
             each step.
         observing (list[numpy.typing.NDArray]): Whether the instrument
@@ -519,7 +521,8 @@ def _compute_step_footprints(
     """
     Computes an instrument's footprint over the time step of each time: its
     view at the time or, for a swept instrument (see
-    `PointedInstrument.is_swept`), the strip its cross-track line sweeps over
+    `PointedInstrument.is_swept` and `ConicalInstrument.is_swept`), the strip
+    its cross-track line, or the ground its scanned arc, sweeps over
     the time's half span on either side, trimmed to the times at which it
     observes (outside the blind intervals of its attitude). Also gets the time
     at which to evaluate each footprint's validity: the time itself or, for a
@@ -545,7 +548,8 @@ def _compute_step_footprints(
     """
     swept = (
         np.asarray(half_spans) > 0
-        if isinstance(instrument, PointedInstrument) and instrument.is_swept
+        if isinstance(instrument, (PointedInstrument, ConicalInstrument))
+        and instrument.is_swept
         else np.zeros(len(times), dtype=bool)
     )
     footprints = np.empty(len(times), dtype=object)

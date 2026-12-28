@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Added:
+ - `ConicalInstrument.is_swept`: the footprints of a ground track (`collect_ground_track`, `compute_ground_track`, `collect_airborne_ground_track`, and `collect_footprints`) are the ground that the scanned arc sweeps over each time step (`ConicalInstrument.compute_swept_footprints`), as `collect_observations` observes points, rather than its footprint at each instant, which leaves gaps between times further apart than the along-track field of view spans (#270). The swath does not depend on the time step or the along-track field of view. Instruments are not swept by default, so existing results are unchanged.
+
 Changed:
  - `Point` (and `GroundStation`, `RadarStation`, and `SurfacePlatform`) accepts longitudes up to 360 degrees east or west, rather than 180, and keeps them as given, so that points generated for a mask across the antimeridian can be made into `Point` objects whose observations match them (#273).
 
