@@ -79,11 +79,13 @@ def _cull_orbit_track(
             `_compute_step_footprints`), or None if no footprint intersects
             the mask
     """
+    # over the steps of the times, which begin before and end after them
+    steps = [timedelta(seconds=float(half)) for half in half_spans]
     periods = compute_region_access_periods(
         mask,
         satellite,
-        min(times),
-        max(times),
+        min(time - step for time, step in zip(times, steps)),
+        max(time + step for time, step in zip(times, steps)),
         instrument.field_of_regard,
         elevation,
     )

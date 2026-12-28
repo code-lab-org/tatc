@@ -25,6 +25,7 @@ from tatc.generation import generate_points_fibonacci_lattice
 from tatc.schemas import (
     Aircraft,
     Attitude,
+    AttitudeSchedule,
     ConicalInstrument,
     GeneralPerturbationsOrbit,
     KeplerianOrbit,
@@ -292,6 +293,19 @@ class TestSweptFootprints(unittest.TestCase):
         blind = ~track.geometry.apply(lambda g: g.is_empty)
         self.assertTrue(all(track.valid_obs[blind]))
 
+    def test_sudden_turn(self):
+        """
+        Test that a strip does not cover the ground between its views before
+        and after the attitude changes suddenly within a time step.
+        """
+        turn = START + timedelta(seconds=303)
+        attitudes = [Attitude(roll_angle=-30), Attitude(roll_angle=30)]
+        schedule = AttitudeSchedule.from_attitudes([START, turn], attitudes)
+        fine, coarse = (swath(swept(get_satellite(s, schedule)), s) for s in (3, 120))
+        self.assertGreater(iou(fine, coarse), 0.999)
+        # the strips on either side of the ground track do not touch
+        self.assertEqual(shapely.get_num_geometries(coarse), 2)
+
     def test_gaps_do_not_stretch_strips(self):
         """
         Test that a gap between times does not stretch the strips beside it.
@@ -340,6 +354,34 @@ class TestSweptConicalFootprints(unittest.TestCase):
     """
     Tests swept footprints of conical instruments.
     """
+
+    def _check_observed(self, points, satellite, strip, duration, margin):
+        """
+        Checks that the points that `collect_observations` observes over a
+        duration (seconds) are those within a swath, further than a margin
+        (meters) from its boundary.
+        """
+        # observe for longer than the duration, so that no epoch is clipped
+        end = START + timedelta(seconds=duration)
+        extra = timedelta(minutes=20)
+        observations = collect_observations(
+            points, satellite, START - extra, end + extra
+        )
+        observations = observations[observations.epoch.between(START, end)]
+        observed = points.point_id.isin(observations.target_hash)
+        center = strip.centroid
+        forward = Transformer.from_crs(
+            "EPSG:4326",
+            f"+proj=aeqd +lat_0={center.y} +lon_0={center.x} +units=m",
+            always_xy=True,
+        ).transform
+        projected = transform_geometry(forward, strip)
+        places = shapely.points(*forward(points.geometry.x, points.geometry.y))
+        away = shapely.distance(shapely.boundary(projected), places) > margin
+        inside = shapely.contains(projected, places)
+        self.assertGreater(np.sum(away & inside), 50)
+        self.assertGreater(np.sum(away & ~inside), 50)
+        np.testing.assert_array_equal(inside[away], observed[away])
 
     def test_not_swept_by_default(self):
         """
@@ -390,6 +432,114 @@ class TestSweptConicalFootprints(unittest.TestCase):
         gaps = swath(get_conical_satellite(is_swept=False, scan_half_width=70), 120)
         self.assertLess(iou(fine, gaps), 0.1)
 
+    def test_turned_and_tilted_bodies(self):
+        """
+        Test that a swept swath does not depend on the time step, and matches
+        footprints at a short one, for an arc that moves in any direction from
+        the body's axes: yawed, rolled or pitched by it, and as it turns.
+        """
+        for label, parameters, attitude in (
+            ("sideways", {"cone_angle": 10}, Attitude(yaw_angle=90)),
+            (
+                "sideways, sector",
+                {"cone_angle": 10, "scan_half_width": 60},
+                Attitude(yaw_angle=90),
+            ),
+            ("yawed", {"cone_angle": 10}, Attitude(yaw_angle=30)),
+            ("pitched", {"cone_angle": 30}, Attitude(pitch_angle=25)),
+            (
+                "rolled and yawed",
+                {"cone_angle": 20},
+                Attitude(roll_angle=25, yaw_angle=50),
+            ),
+            (
+                "turning",
+                {"cone_angle": 20},
+                Attitude(yaw_angle_profile=[(85, 0), (90, 0), (100, 90), (180, 90)]),
+            ),
+        ):
+            with self.subTest(label):
+                parameters = {"field_of_regard": 180, **parameters}
+                satellite = get_conical_satellite(attitude, **parameters)
+                fine, coarse = (swath(satellite, step) for step in (5, 120))
+                self.assertGreater(iou(fine, coarse), 0.999)
+                views = swath(
+                    get_conical_satellite(
+                        attitude,
+                        **{**parameters, "is_swept": False},
+                    ),
+                    1,
+                )
+                self.assertGreater(iou(views, coarse), 0.98)
+
+    def test_valid_over_several_orbits(self):
+        """
+        Test that the footprints of an arc that moves sideways, whose pieces
+        nearly touch, are valid all around the Earth.
+        """
+        satellite = get_conical_satellite(Attitude(yaw_angle=90), cone_angle=10)
+        track = collect_ground_track(satellite, get_times(60, duration=21600))
+        self.assertTrue(all(shapely.is_valid(track.geometry)))
+        self.assertFalse(any(track.geometry.is_empty))
+
+    def test_rays_that_miss_the_earth(self):
+        """
+        Test that the rays of an arc that miss the Earth sweep nothing: the
+        whole arc, or the side of one rolled beyond the limb, whose swath holds
+        the points that `collect_observations` observes.
+        """
+        beyond = collect_ground_track(
+            get_conical_satellite(cone_angle=70), get_times(60, duration=300)
+        )
+        self.assertTrue(all(beyond.geometry.is_empty))
+        self.assertFalse(any(beyond.valid_obs))
+        satellite = get_conical_satellite(
+            Attitude(roll_angle=30), cone_angle=55, field_of_regard=180
+        )
+        fine, coarse = (swath(satellite, step) for step in (5, 60))
+        self.assertGreater(iou(fine, coarse), 0.999)
+        points = generate_points_fibonacci_lattice(300e3)
+        points = points[points.intersects(coarse.buffer(15))].reset_index(drop=True)
+        self._check_observed(points, satellite, coarse, DURATION, 20e3)
+
+    def test_sudden_turn(self):
+        """
+        Test that an arc does not sweep the ground between its views before and
+        after its attitude changes suddenly within a time step, whose swath is
+        that of the steps on either side.
+        """
+        turn = START + timedelta(seconds=303)
+        attitudes = [Attitude(yaw_angle=180), Attitude()]
+        satellite = get_conical_satellite(
+            AttitudeSchedule.from_attitudes([START, turn], attitudes),
+            scan_half_width=60,
+        )
+        apart = shapely.union_all(
+            [
+                compute_ground_track(
+                    get_conical_satellite(attitude, scan_half_width=60),
+                    get_times(duration / 3, duration=duration, start=start),
+                ).geometry.iloc[0]
+                for attitude, start, duration in zip(
+                    attitudes, (START, turn), (303, DURATION - 303)
+                )
+            ]
+        )
+        for step in (10, 120):
+            with self.subTest(step):
+                self.assertGreater(iou(apart, swath(satellite, step)), 0.999)
+        # segments of the same attitude do not divide a swath
+        same = get_conical_satellite(
+            AttitudeSchedule.from_attitudes([START, turn], [Attitude()] * 2),
+            scan_half_width=60,
+        )
+        track = collect_ground_track(same, get_times(120))
+        whole = collect_ground_track(
+            get_conical_satellite(scan_half_width=60), get_times(120)
+        )
+        for a, b in zip(track.geometry, whole.geometry):
+            self.assertTrue(shapely.equals_exact(a, b, tolerance=1e-9))
+
     def test_long_steps_of_an_eccentric_orbit(self):
         """
         Test that a long step near the apogee of an eccentric orbit, over which
@@ -433,27 +583,7 @@ class TestSweptConicalFootprints(unittest.TestCase):
         ).geometry.iloc[0]
         points = generate_points_fibonacci_lattice(100e3)
         points = points[points.intersects(strip.buffer(4))].reset_index(drop=True)
-        # observe for longer than the duration, so that no epoch is clipped
-        end = START + timedelta(seconds=300)
-        margin = timedelta(minutes=20)
-        observations = collect_observations(
-            points, satellite, START - margin, end + margin
-        )
-        observations = observations[observations.epoch.between(START, end)]
-        observed = points.point_id.isin(observations.target_hash)
-        center = strip.centroid
-        forward = Transformer.from_crs(
-            "EPSG:4326",
-            f"+proj=aeqd +lat_0={center.y} +lon_0={center.x} +units=m",
-            always_xy=True,
-        ).transform
-        projected = transform_geometry(forward, strip)
-        places = shapely.points(*forward(points.geometry.x, points.geometry.y))
-        away = shapely.distance(shapely.boundary(projected), places) > 10e3
-        inside = shapely.contains(projected, places)
-        self.assertGreater(np.sum(away & inside), 50)
-        self.assertGreater(np.sum(away & ~inside), 50)
-        np.testing.assert_array_equal(inside[away], observed[away])
+        self._check_observed(points, satellite, strip, 300, 10e3)
 
     def test_crosses_the_pole_and_antimeridian(self):
         """
@@ -492,6 +622,27 @@ class TestSweptConicalFootprints(unittest.TestCase):
         self.assertAlmostEqual(
             masked.geometry.force_2d().union_all().area, mask.area, places=6
         )
+
+    def test_mask_met_by_the_ends_of_the_steps(self):
+        """
+        Test that a mask keeps the first and last steps when only their ends
+        beyond the first and last times sweep over it.
+        """
+        satellite = get_conical_satellite(scan_half_width=60)
+        times = get_times(120)
+        track = collect_ground_track(satellite, times)
+        ends = get_times(5)
+        for index, time in ((0, ends[0]), (-1, ends[-1])):
+            # a place that the arc crosses near the start or end of the step
+            view = collect_ground_track(
+                get_conical_satellite(is_swept=False, scan_half_width=60), [time]
+            ).geometry.iloc[0]
+            mask = view.intersection(track.geometry.iloc[index])
+            mask = mask.representative_point().buffer(0.05)
+            masked = collect_ground_track(satellite, times, mask=mask)
+            met = track[track.intersects(mask)]
+            self.assertIn(times[index], list(met.time))
+            self.assertEqual(list(masked.time), list(met.time))
 
     def test_trimmed_to_blind_intervals(self):
         """

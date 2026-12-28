@@ -37,6 +37,7 @@ from ..schemas import (
     PointedInstrument,
     SurfacePlatform,
 )
+from ..schemas.attitude import get_pointing_index
 from ..utils._polygons import split_drawn_polygon
 from ..utils.glint import compute_glint_angle
 from .._core.time import (
@@ -389,6 +390,7 @@ def _collect_tracks(
 
 
 _BLIND_TOLERANCE = 0.1  # seconds, to which swept footprints are trimmed
+_TURN_TOLERANCE = 1e-3  # seconds, to which they are divided at a sudden turn
 
 
 def _get_half_spans(times: list[datetime]) -> npt.NDArray:
@@ -436,18 +438,32 @@ def _get_step_half_spans(
     return np.full(len(times), time_step.total_seconds() / 2)
 
 
+def _get_pointing_states(instrument: Instrument, track: Geocentric) -> npt.NDArray:
+    """
+    Gets how an instrument observes at each time of a track: an index that
+    changes when the attitude of its body changes suddenly (see
+    `tatc.schemas.attitude.get_pointing_index`), or -1 if it does not observe.
+    """
+    return np.where(
+        np.reshape(instrument.is_observing(track), -1),
+        get_pointing_index(instrument.platform_attitude, track),
+        -1,
+    )
+
+
 def _get_observing_runs(
     platform: _Platform,
     instrument: Instrument,
     offsets: list[npt.NDArray],
-    observing: list[npt.NDArray],
+    states: list[npt.NDArray],
     times: list[datetime],
 ) -> list[list[npt.NDArray]]:
     """
     Gets the runs of each time step in which an instrument observes (outside
-    the blind intervals of its attitude), as offsets (seconds) from the step's
-    time, with the bounds of each run refined by bisection to within
-    `_BLIND_TOLERANCE`, on the side on which the instrument observes.
+    the blind intervals of its attitude) without a sudden change of attitude,
+    as offsets (seconds) from the step's time, with the bounds of each run
+    refined by bisection to within `_BLIND_TOLERANCE` (or, between two runs,
+    `_TURN_TOLERANCE`), on the side of the run.
 
     Args:
         platform (Satellite | Aircraft): The platform, whose track (see
@@ -455,59 +471,63 @@ def _get_observing_runs(
         instrument (Instrument): The instrument.
         offsets (list[numpy.typing.NDArray]): The offsets of the sub-times of
             each step.
-        observing (list[numpy.typing.NDArray]): Whether the instrument
-            observes at each sub-time of each step.
+        states (list[numpy.typing.NDArray]): How the instrument observes at
+            each sub-time of each step (see `_get_pointing_states`).
         times (list[datetime.datetime]): The time of each step.
 
     Returns:
         list[list[numpy.typing.NDArray]]: The offsets of the times of each
             run of each step.
     """
-    # the transitions between consecutive sub-times, refined all at once
-    steps, lows, highs, rises = [], [], [], []
-    for k, (offset, observe) in enumerate(zip(offsets, observing)):
-        for j in np.flatnonzero(observe[1:] != observe[:-1]):
-            steps.append(k)
-            lows.append(offset[j])
-            highs.append(offset[j + 1])
-            rises.append(bool(observe[j + 1]))
-    low, high = np.array(lows, dtype=float), np.array(highs, dtype=float)
-    rise = np.array(rises, dtype=bool)
-    while len(low) > 0 and np.max(high - low) > _BLIND_TOLERANCE:
-        middle = (low + high) / 2
-        track = platform.get_track(
-            to_time(
-                [times[k] + timedelta(seconds=float(m)) for k, m in zip(steps, middle)]
-            )
+    # the runs of sub-times in the same state, and the bounds of those that
+    # end or start between sub-times, as offsets inside and outside the run
+    runs, searches = [], []
+    for k, (offset, state) in enumerate(zip(offsets, states)):
+        cuts = np.flatnonzero(state[1:] != state[:-1]) + 1
+        step_runs = []
+        for first, last in zip([0, *cuts], [*(cuts - 1), len(state) - 1]):
+            if state[first] < 0:
+                continue
+            run = [offset[first], offset[first : last + 1], offset[last]]
+            step_runs.append(run)
+            for side, inner, outer in ((0, first, first - 1), (2, last, last + 1)):
+                if 0 <= outer < len(state):
+                    tolerance = (
+                        _BLIND_TOLERANCE if state[outer] < 0 else _TURN_TOLERANCE
+                    )
+                    searches.append(
+                        (run, side, k, state[first], tolerance)
+                        + (offset[inner], offset[outer])
+                    )
+        runs.append(step_runs)
+    if searches:
+        # refined all at once
+        steps, wanted, tolerance, inside, outside = (
+            np.array(values) for values in list(zip(*searches))[2:]
         )
-        observe = np.reshape(instrument.is_observing(track), -1)
-        # keep the observing side of each transition at the bound it rises or
-        # falls past
-        moves_low = observe != rise
-        low = np.where(moves_low, middle, low)
-        high = np.where(moves_low, high, middle)
-    # the bounds of each step's runs, on their observing sides
-    bounds: list[list[tuple[int, float]]] = [[] for _ in offsets]
-    for k, lo, hi, up in zip(steps, low, high, rise):
-        bounds[k].append((1, hi) if up else (-1, lo))
-    runs = []
-    for k, (offset, observe) in enumerate(zip(offsets, observing)):
-        step_runs, start = [], offset[0] if observe[0] else None
-        transitions = iter(bounds[k])
-        for j in range(len(offset) - 1):
-            if observe[j + 1] != observe[j]:
-                kind, bound = next(transitions)
-                if kind == 1:
-                    start = bound
-                else:
-                    inner = offset[(offset > start) & (offset < bound)]
-                    step_runs.append(np.concatenate([[start], inner, [bound]]))
-                    start = None
-        if start is not None:
-            inner = offset[(offset > start) & (offset < offset[-1])]
-            step_runs.append(np.concatenate([[start], inner, [offset[-1]]]))
-        runs.append([run for run in step_runs if run[-1] - run[0] > 0])
-    return runs
+        while np.any(np.abs(outside - inside) > tolerance):
+            middle = (inside + outside) / 2
+            track = platform.get_track(
+                to_time(
+                    [
+                        times[k] + timedelta(seconds=float(m))
+                        for k, m in zip(steps, middle)
+                    ]
+                )
+            )
+            same = _get_pointing_states(instrument, track) == wanted
+            inside = np.where(same, middle, inside)
+            outside = np.where(same, outside, middle)
+        for (run, side, *_), bound in zip(searches, inside):
+            run[side] = bound
+    return [
+        [
+            np.concatenate([[lower], inner[(inner > lower) & (inner < upper)], [upper]])
+            for lower, inner, upper in step_runs
+            if upper > lower
+        ]
+        for step_runs in runs
+    ]
 
 
 def _compute_step_footprints(
@@ -524,7 +544,8 @@ def _compute_step_footprints(
     `PointedInstrument.is_swept` and `ConicalInstrument.is_swept`), the strip
     its cross-track line, or the ground its scanned arc, sweeps over
     the time's half span on either side, trimmed to the times at which it
-    observes (outside the blind intervals of its attitude). Also gets the time
+    observes (outside the blind intervals of its attitude) and divided where
+    its attitude changes suddenly, between which it sweeps nothing. Also gets the time
     at which to evaluate each footprint's validity: the time itself or, for a
     swept footprint whose time falls in a blind interval, the middle of its
     longest run of observing times.
@@ -582,17 +603,17 @@ def _compute_step_footprints(
     sub_track = platform.get_track(
         to_time_from_offsets(reference, seconds[step] + offset)
     )
-    observe = np.reshape(instrument.is_observing(sub_track), -1)
-    if np.all(observe):
+    state = _get_pointing_states(instrument, sub_track)
+    if np.all(state >= 0) and np.all((np.diff(state) == 0) | (np.diff(step) > 0)):
         footprints[index] = instrument.compute_swept_footprints(
             sub_track, counts, elevation=elevation
         )
         return list(footprints), represent
-    # trim the steps to their runs of observing times
+    # trim the steps to their runs of observing times, without sudden turns
     offsets = np.split(offset, np.cumsum(counts)[:-1])
-    observing = np.split(observe, np.cumsum(counts)[:-1])
+    states = np.split(state, np.cumsum(counts)[:-1])
     runs = _get_observing_runs(
-        platform, instrument, offsets, observing, [times[i] for i in index]
+        platform, instrument, offsets, states, [times[i] for i in index]
     )
     run_times, run_counts, owners = [], [], []
     for k, (i, step_runs) in enumerate(zip(index, runs)):

@@ -9,7 +9,7 @@ instruments, and schedules of attitudes over time.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -48,6 +48,60 @@ def _observing_always(orbit_track: Geocentric) -> npt.NDArray[np.bool_]:
         numpy.typing.NDArray: `True` at each time, with the shape of its times.
     """
     return np.ones(np.shape(orbit_track.t.tt), dtype=bool)
+
+
+def get_pointing_index(attitude: Any, orbit_track: Geocentric) -> npt.NDArray:
+    """
+    Gets an index of how a body points at each time of an orbit track, which
+    changes when its attitude changes suddenly: between the segments of an
+    `AttitudeSchedule` (of different attitudes), between the targets of a
+    `TargetAttitude`, or between nadir and the aim points of a target or
+    glint attitude. The body otherwise turns smoothly (as by the profiles of
+    an `Attitude`), with a single index.
+
+    Args:
+        attitude (Any): The attitude, or `None`.
+        orbit_track (skyfield.positionlib.Geocentric): The satellite
+            position/velocity (in an inertial frame).
+
+    Returns:
+        numpy.typing.NDArray: the indices, as a flat array of integers, not
+            below zero
+    """
+    # pylint: disable=protected-access
+    if isinstance(attitude, TargetAttitude):
+        return np.reshape(attitude.get_target_index(orbit_track), -1) + 1
+    if isinstance(attitude, GlintAttitude):
+        latitude = attitude.get_aim_point(orbit_track).latitude.degrees
+        return np.reshape(np.isfinite(latitude), -1).astype(int)
+    if not isinstance(attitude, AttitudeSchedule):
+        return np.zeros(np.size(orbit_track.t.tt), dtype=int)
+    segment = attitude._get_segment_index(orbit_track)
+    result = np.zeros(segment.shape, dtype=int)
+    # the first of the consecutive segments with the same attitude, and the
+    # number of indices of those before
+    base, previous = 0, None
+    bases = []
+    for item in attitude.segments:
+        if previous is not None and item.attitude != previous:
+            base += _count_pointing_indices(previous)
+        bases.append(base)
+        previous = item.attitude
+    for i, index, track in attitude._split_by_segment(orbit_track, segment):
+        result[index] = bases[i] + get_pointing_index(
+            attitude.segments[i].attitude, track
+        )
+    return result
+
+
+def _count_pointing_indices(attitude: Any) -> int:
+    """
+    Gets the number of indices of how a body points by an attitude of a
+    segment (see `get_pointing_index`).
+    """
+    if isinstance(attitude, TargetAttitude):
+        return len(attitude.targets) + 1
+    return 2 if isinstance(attitude, GlintAttitude) else 1
 
 
 class Attitude(BaseModel):

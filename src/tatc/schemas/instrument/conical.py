@@ -19,7 +19,6 @@ from typing_extensions import Self
 
 from ... import config, constants
 from ..._core.frames import ViewFrame
-from ..._core.time import index_orbit_track
 from ...utils.geometry import project_polygon_to_elevation
 from ...utils._polygons import build_split_polygons
 from ...utils.projection import (
@@ -29,12 +28,8 @@ from ...utils.projection import (
     compute_ground_sample_size,
 )
 from ...utils.footprints import compute_projected_ray_position
-from ...utils._rays import (
-    compute_projected_rays,
-    compute_rays,
-    project_rays,
-    shift_along_track,
-)
+from ...utils._rays import compute_projected_rays, shift_along_track
+from ._sweep import _ArcSweep, _unite_polygons
 from .simple import Instrument
 
 # the longest part (seconds) of a span over which the area swept by the arc is
@@ -195,8 +190,9 @@ class ConicalInstrument(Instrument):
         """
         if "field_of_regard" not in self.model_fields_set:
             half_width = self.cone_angle + self.along_track_field_of_view / 2 + 1
-            self.field_of_regard = min(180, 2 * half_width)
-            self.model_fields_set.discard("field_of_regard")
+            # (not assigned as an attribute, which marks it as set, and which a
+            # frozen subclass does not allow)
+            self.__dict__["field_of_regard"] = min(180, 2 * half_width)
         return self
 
     def get_swath_width(self, height: float) -> float:
@@ -369,9 +365,16 @@ class ConicalInstrument(Instrument):
         span, whose points `tatc.analysis.collect_observations` observes then.
         Unlike the footprint at an instant (see `compute_footprint`), it does
         not depend on the along-track field of view, so a swath of consecutive
-        spans does not depend on their length. Toward an elevation above the
-        instrument (as from an aircraft below a cloud layer), a span whose arc
-        is entirely below the horizon has an empty footprint.
+        spans does not depend on their length. The parts of the arc whose rays
+        miss the Earth (beyond its limb) or, toward an elevation above the
+        instrument (as from an aircraft below a cloud layer), are blocked by
+        the ground sweep nothing, so a span without any others has an empty
+        footprint.
+
+        The body's attitude may turn over a span, but should not change
+        suddenly (as between the segments of an `AttitudeSchedule`), as the
+        arc does not cross the ground between its views before and after:
+        give a span to each side, as the ground tracks of `tatc.analysis` do.
 
         Args:
             orbit_track (skyfield.positionlib.Geocentric): The satellite
@@ -397,54 +400,34 @@ class ConicalInstrument(Instrument):
             raise ValueError("the counts must sum to the number of times")
         if number_points is None:
             number_points = config.get_rc().footprint_points_elliptical
-        start, end, owner = self._divide_spans(orbit_track, counts)
-        # the times that bound the parts, at which the whole arc is projected
-        # (elsewhere, only the ends of its sub-sectors are)
-        bounds, inverse = np.unique(np.concatenate([start, end]), return_inverse=True)
-        at_start, at_end = np.reshape(inverse, (2, -1))
-        bound_track = index_orbit_track(orbit_track, bounds)
-        polygons, owners = [], []
-        for lower, upper in self._sub_sectors():
-            n = max(4, int(np.ceil(number_points * (upper - lower) / 360)) + 1)
-            # longitudes and latitudes, with shape (2, azimuths, times)
-            arcs, blocked = self._project_azimuths(
-                bound_track, np.linspace(lower, upper, n), elevation
-            )
-            ends, _ = self._project_azimuths(
-                orbit_track, np.array([lower, upper]), elevation
-            )
-            # build the rings of parts with the same number of times together
-            for steps in np.unique(end - start):
-                index = np.flatnonzero(end - start == steps)
-                inner = start[index, None] + np.arange(1, steps)
-                # the arc at the end, its upper end backward in time, the arc
-                # at the start (reversed), and its lower end forward in time
-                rings = np.concatenate(
-                    [
-                        np.swapaxes(arcs[:, :, at_end[index]], 1, 2),
-                        ends[:, 1][:, inner[:, ::-1]],
-                        np.swapaxes(arcs[:, ::-1, at_start[index]], 1, 2),
-                        ends[:, 0][:, inner],
-                    ],
-                    axis=2,
-                )
-                pieces = build_split_polygons(rings[0], rings[1])
-                # an arc entirely blocked by the ground, toward an elevation
-                # above the instrument, observes nothing
-                hidden = blocked.all(axis=0)
-                pieces[hidden[at_start[index]] & hidden[at_end[index]]] = Polygon()
-                polygons.append(pieces)
-                owners.append(owner[index])
-        parts, owners = np.concatenate(polygons), np.concatenate(owners)
+        sweep = _ArcSweep(
+            orbit_track,
+            counts,
+            self.view_frame,
+            self.cone_angle,
+            self._get_scan_azimuths(number_points),
+            elevation,
+        )
+        polygons, owners = sweep.build_polygons(
+            *self._divide_spans(orbit_track, counts)
+        )
         order = np.argsort(owners, kind="stable")
         return [
-            project_polygon_to_elevation(
-                pieces[0] if len(pieces) == 1 else unary_union(pieces), elevation
-            )
+            project_polygon_to_elevation(_unite_polygons(pieces), elevation)
             for pieces in np.split(
-                parts[order], np.searchsorted(owners[order], np.arange(1, len(counts)))
+                polygons[order],
+                np.searchsorted(owners[order], np.arange(1, len(counts))),
             )
         ]
+
+    def _get_scan_azimuths(self, number_points: int) -> npt.NDArray:
+        """
+        Gets evenly spaced scan azimuths (degrees) across the scan sector, given
+        the number of points along a full rotation.
+        """
+        half_width = min(self.scan_half_width, 180)
+        n = max(4, int(np.ceil(number_points * half_width / 180)))
+        return self.scan_center_azimuth + np.linspace(-half_width, half_width, n + 1)
 
     @staticmethod
     def _divide_spans(
@@ -473,37 +456,6 @@ class ConicalInstrument(Instrument):
             ends.append(bounds[1:])
             owners.append(np.full(len(bounds) - 1, k))
         return np.concatenate(starts), np.concatenate(ends), np.concatenate(owners)
-
-    def _project_azimuths(
-        self, orbit_track: Geocentric, azimuths: npt.NDArray, elevation: float
-    ) -> tuple[npt.NDArray, npt.NDArray[np.bool_]]:
-        """
-        Projects rays of the cone at scan azimuths (degrees) at each time.
-
-        Returns:
-            tuple[numpy.typing.NDArray, numpy.typing.NDArray[numpy.bool_]]:
-                the longitudes and latitudes (degrees), with shape (2,
-                azimuths, times), and whether each ray is blocked by the
-                ground (toward an elevation above the instrument)
-        """
-        angles = np.array([_cone_ray(self.cone_angle, a) for a in azimuths])
-        *rays, _ = compute_rays(
-            orbit_track,
-            self.view_frame,
-            0,
-            0,
-            angles[:, :1],
-            angles[:, 1:],
-            False,
-            np.zeros(len(azimuths)),
-        )
-        geos, blocked = project_rays(
-            *(np.reshape(x, (3, -1)) for x in rays[:4]), elevation
-        )
-        return (
-            np.reshape(geos[:2], (2, len(azimuths), -1)),
-            np.reshape(blocked, (len(azimuths), -1)),
-        )
 
     def compute_sample_size(
         self, orbit_track: Geocentric, target: GeographicPosition
