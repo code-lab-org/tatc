@@ -290,7 +290,8 @@ def collect_footprint_observations(
     `MultiPolygon` (at the elevation of the mean of its z-coordinates, or
     zero), as for `collect_observations` and `collect_region_observations`
     (which describes regions across the antimeridian). A point may also have a
-    longitude beyond 180 degrees, which is kept as given. The geometry of a
+    longitude beyond 180 degrees, which is kept as given, and footprints may
+    be drawn beyond 180 degrees as regions are. The geometry of a
     point's observation is the point, and that of a region's observation its
     swath: the part of the region that the footprints of the run cover (at
     the region's elevation, if it has z-coordinates). A target is compared with the footprints in
@@ -370,7 +371,7 @@ def collect_footprint_observations(
         else np.ones(len(frame), dtype=bool)
     )
     rows = np.flatnonzero(valid)
-    shapes = shapely.force_2d(frame.geometry.to_numpy())
+    shapes = _split_beyond_antimeridian(shapely.force_2d(frame.geometry.to_numpy()))
     target, row = shapely.STRtree(shapes[rows]).query(
         targets.shapes, predicate="intersects"
     )
@@ -499,6 +500,27 @@ def _get_targets(targets: object) -> _Targets:
         elevations=np.array(elevations, dtype=float),
         hashes=_to_object_array(hash_geometries(geometries) if geometries else []),
     )
+
+
+def _split_beyond_antimeridian(shapes: np.ndarray) -> np.ndarray:
+    """
+    Splits the footprints drawn beyond 180 degrees of longitude at the
+    antimeridian, as the regions compared with them are. Those that analyses
+    collect are split already, and are kept as they are.
+
+    Args:
+        shapes (numpy.ndarray): The two-dimensional shape of each footprint.
+
+    Returns:
+        numpy.ndarray: the shapes, within longitudes of -180 to 180 degrees
+    """
+    bounds = shapely.bounds(shapes)
+    beyond = np.flatnonzero((bounds[:, 0] < -180) | (bounds[:, 2] > 180))
+    if len(beyond) == 0:
+        return shapes
+    shapes = shapes.copy()
+    shapes[beyond] = _to_object_array([split_drawn_polygon(s) for s in shapes[beyond]])
+    return shapes
 
 
 def _to_object_array(values: list) -> np.ndarray:

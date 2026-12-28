@@ -7,10 +7,11 @@ Unit tests for the Point schema.
 import unittest
 from datetime import datetime, timedelta, timezone
 
+import geopandas as gpd
 import pandas as pd
 from pydantic import ValidationError
 from shapely.geometry import Point as ShapelyPoint
-from shapely.geometry import box
+from shapely.geometry import MultiPolygon, box
 
 from tatc.analysis import (
     collect_downlinks,
@@ -201,6 +202,53 @@ class TestPoint(unittest.TestCase):
                 self.assertEqual(
                     set(observations.target_hash), set(accesses.target_hash)
                 )
+
+    def test_drawn_footprints_across_antimeridian(self):
+        """
+        Test that footprints drawn beyond 180 degrees of longitude observe
+        the points and regions that those split at the antimeridian do,
+        whichever way the longitudes of either are given.
+        """
+        targets = [
+            (ShapelyPoint(187, 5), 1),
+            (ShapelyPoint(-173, 5), 1),
+            (ShapelyPoint(175, 5), 1),
+            (ShapelyPoint(-185, 5), 1),
+            (ShapelyPoint(7, 5), 0),
+            (ShapelyPoint(165, 5), 0),
+            (ShapelyPoint(195, 5), 0),
+            (box(185, 2, 189, 8), 1),
+            (box(-175, 2, -171, 8), 1),
+            (box(172, 2, 188, 8), 1),
+            (box(5, 2, 9, 8), 0),
+        ]
+        for footprint in (
+            box(170, 0, 190, 10),
+            box(-190, 0, -170, 10),
+            MultiPolygon([box(170, 0, 180, 10), box(-180, 0, -170, 10)]),
+        ):
+            # (with a footprint that is not beyond 180 degrees)
+            footprints = gpd.GeoDataFrame(
+                {
+                    "time": [self.start, self.end],
+                    "satellite": ["A", "B"],
+                    "instrument": ["Imager", "Imager"],
+                    "valid_obs": [True, True],
+                },
+                geometry=[footprint, box(50, 0, 60, 10)],
+                crs="EPSG:4326",
+            )
+            given = footprints.copy(deep=True)
+            for target, count in targets:
+                with self.subTest(footprint=footprint.bounds, target=target):
+                    observations = collect_footprint_observations(target, footprints)
+                    self.assertEqual(len(observations), count)
+                    # a region is observed on both sides
+                    self.assertAlmostEqual(
+                        sum(g.area for g in observations.geometry), count * target.area
+                    )
+            # the footprints given are not changed
+            self.assertTrue(footprints.equals(given))
 
 
 if __name__ == "__main__":
