@@ -3,6 +3,7 @@
 ## Unreleased
 
 Added:
+ - Option `as_intervals` of `compute_response_statistics` and `compute_event_responses`: observations observe throughout, from their `start` to their `end`, rather than at one time each, so that an event that begins during one is answered at once and one that begins in a gap waits until the next start, exactly, including with `delivered`, `probability_column`, and `onset_density` (#272). It suits long observations, such as those of geosynchronous and other high orbits. Observations are of one time each by default, so existing results are unchanged.
  - `ConicalInstrument.is_swept`: the footprints of a ground track (`collect_ground_track`, `compute_ground_track`, `collect_airborne_ground_track`, and `collect_footprints`) are the ground that the scanned arc sweeps over each time step (`ConicalInstrument.compute_swept_footprints`), as `collect_observations` observes points, rather than its footprint at each instant, which leaves gaps between times further apart than the along-track field of view spans (#270). The swath does not depend on the time step or the along-track field of view. Instruments are not swept by default, so existing results are unchanged.
 
 Changed:

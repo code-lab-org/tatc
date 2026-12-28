@@ -612,6 +612,299 @@ class TestProbableResponses(unittest.TestCase):
         self.assertEqual(statistics.response, expected.response)
 
 
+def _intervals(items):
+    """
+    Observations of a place from and to hours from the start, each with the
+    hours of its downlink (`None` for none) and its chance of success.
+    """
+    frame = _observations({PLACE: [(start, sent) for start, _, sent, _ in items]})
+    return frame.drop(columns="epoch").assign(
+        start=[START + timedelta(hours=start) for start, _, _, _ in items],
+        end=[START + timedelta(hours=end) for _, end, _, _ in items],
+        chance=[chance for _, _, _, chance in items],
+    )
+
+
+class TestIntervals(unittest.TestCase):
+    """
+    Tests the responses of observations treated as intervals.
+    """
+
+    # overlapping, nested, touching, of no duration, and beyond the period
+    ITEMS = [
+        (-1.0, 0.5, 0.25, 0.5),
+        (1.0, 3.0, 3.5, 0.4),
+        (1.5, 2.0, 1.75, 0.9),
+        (2.5, 4.0, 6.0, 0.7),
+        (4.0, 4.5, None, 0.6),
+        (6.0, 6.0, 6.5, 0.8),
+        (8.0, 11.0, 9.0, 0.3),
+        (10.5, 12.0, 12.5, 0.5),
+    ]
+
+    @staticmethod
+    def _brute_force(items, delivered, chances):
+        """
+        The waits (hours) of onsets every 10 seconds (at the middle of each)
+        for each observation, in order, and the chance that each answers.
+        """
+        onsets = (np.arange(0, (END - START).total_seconds(), 10) + 5) / 3600
+        start, end, sent, chance = np.array(
+            [[np.nan if value is None else value for value in item] for item in items]
+        ).T
+        onsets = onsets[:, None]
+        if delivered:
+            answers = np.where((end >= onsets) & (sent >= onsets), sent, np.inf)
+        else:
+            answers = np.where(end >= onsets, np.maximum(start, onsets), np.inf)
+        waits = answers - onsets
+        order = np.argsort(waits, axis=1, kind="stable")
+        waits = np.take_along_axis(waits, order, axis=1)
+        chance = np.where(chances, chance, 1.0)[order] * np.isfinite(waits)
+        missed = np.cumprod(1 - chance, axis=1)
+        first = chance * np.column_stack([np.ones(len(waits)), missed[:, :-1]])
+        return onsets, waits, first
+
+    def _check(self, items, delivered, chances=False, density=False):
+        rates = None
+        if density:
+            rates = pd.Series(
+                [1.0, 0.0, 3.0],
+                index=pd.DatetimeIndex(
+                    [START + timedelta(hours=hour) for hour in (0, 2.25, 3)]
+                ),
+            )
+        statistics = compute_response_statistics(
+            _intervals(items),
+            START,
+            END,
+            quantiles=(0.25, 0.5, 0.9),
+            deadline=timedelta(hours=0.5),
+            delivered=delivered,
+            onset_density=rates,
+            probability_column="chance" if chances else None,
+            as_intervals=True,
+        ).iloc[0]
+        onsets, waits, first = self._brute_force(items, delivered, chances)
+        weight = np.ones(len(onsets))
+        if density:
+            hours = onsets[:, 0]
+            weight = np.select([hours < 2.25, hours < 3], [1.0, 0.0], 3.0)
+        mass = first * (weight / weight.sum())[:, None]
+        waits, mass = waits[mass > 0], mass[mass > 0]
+        order = np.argsort(waits)
+        waits, mass = waits[order], mass[order]
+        hour = timedelta(hours=1)
+        self.assertAlmostEqual(statistics.responded, mass.sum(), delta=2e-3)
+        self.assertAlmostEqual(
+            statistics.response / hour, np.average(waits, weights=mass), delta=5e-3
+        )
+        self.assertAlmostEqual(statistics.max_response / hour, waits[-1], delta=5e-3)
+        self.assertAlmostEqual(
+            statistics.within_deadline, mass[waits <= 0.5].sum(), delta=2e-3
+        )
+        # (the distribution at each quantile, which may lie on a flat part of it)
+        for q in (0.25, 0.5, 0.9):
+            wait = statistics[f"response p{round(100 * q)}"] / hour
+            below = mass[waits < wait - 5e-3].sum() / mass.sum()
+            within = mass[waits <= wait + 5e-3].sum() / mass.sum()
+            self.assertLessEqual(below, q + 2e-3)
+            self.assertGreaterEqual(within, q - 2e-3)
+
+    def test_statistics(self):
+        """
+        Tests the statistics against brute force, also of the deliveries, with
+        chances, and with a density of onsets.
+        """
+        for case in itertools.product((False, True), repeat=3):
+            with self.subTest(case):
+                self._check(self.ITEMS, *case)
+
+    def test_random_statistics(self):
+        """
+        Tests the statistics of random intervals against brute force.
+        """
+        rng = np.random.default_rng(272)
+        for case in itertools.product(range(5), (False, True), (False, True)):
+            with self.subTest(case):
+                start = rng.uniform(-1, 11, 8)
+                end = start + rng.exponential(0.8, 8)
+                sent = start + rng.exponential(1.5, 8)
+                chance = rng.uniform(0.1, 1, 8)
+                items = list(zip(start, end, sent, chance))
+                self._check(items, case[1], case[2])
+
+    def test_always_in_view(self):
+        """
+        Tests that a place always in view answers every onset at once, whose
+        observation of one time would leave those of its second half
+        unanswered.
+        """
+        observations = _intervals([(0, 10, None, 1)])
+        keywords = {"deadline": timedelta(0)}
+        moment = compute_response_statistics(observations, START, END, **keywords)
+        self.assertAlmostEqual(moment.responded[0], 0.5)
+        for chances in (None, "chance"):
+            view = compute_response_statistics(
+                observations,
+                START,
+                END,
+                as_intervals=True,
+                probability_column=chances,
+                **keywords,
+            ).iloc[0]
+            self.assertAlmostEqual(view.responded, 1)
+            self.assertAlmostEqual(view.within_deadline, 1)
+            for column in ("response", "response p50", "response p90", "max_response"):
+                self.assertEqual(view[column], timedelta(0), column)
+
+    def test_without_duration(self):
+        """
+        Tests that intervals of no duration are observations of one time.
+        """
+        looks = TestResponseStatistics.LOOKS
+        moments = _observations({PLACE: looks})
+        intervals = _intervals([(hour, hour, sent, 1) for hour, sent in looks])
+        for delivered in (False, True):
+            keywords = {"delivered": delivered, "answer_at_end": True}
+            pd.testing.assert_frame_equal(
+                compute_response_statistics(
+                    intervals, START, END, as_intervals=True, **keywords
+                ),
+                compute_response_statistics(moments, START, END, **keywords),
+            )
+
+    def test_events(self):
+        """
+        Tests that the mean response to events of regular onsets, and their
+        deliveries, are those of the statistics.
+        """
+        observations = _intervals(self.ITEMS)
+        onsets = pd.date_range(START, END, periods=2001)[:-1] + timedelta(seconds=9)
+        events = gpd.GeoDataFrame(
+            {"onset": onsets}, geometry=[PLACE] * len(onsets), crs="EPSG:4326"
+        )
+        responses = compute_event_responses(observations, events, as_intervals=True)
+        for column, delivered in (("response", False), ("delivery", True)):
+            with self.subTest(column):
+                statistics = compute_response_statistics(
+                    observations, START, END, delivered=delivered, as_intervals=True
+                ).iloc[0]
+                self.assertGreaterEqual(responses[column].min(), timedelta(0))
+                self.assertAlmostEqual(
+                    responses[column].notna().mean(), statistics.responded, delta=2e-3
+                )
+                self.assertAlmostEqual(
+                    responses[column].mean() / timedelta(hours=1),
+                    statistics.response / timedelta(hours=1),
+                    delta=5e-3,
+                )
+
+    def test_event_looks(self):
+        """
+        Tests that an event is observed at once by the observations during
+        which it begins, also of its last instant, unless it has expired.
+        """
+        observations = _intervals([(1, 3, None, 1), (5, 6, None, 1)])
+        hours = [(0, None), (2, None), (3, None), (4, 4.5), (7, None)]
+        events = gpd.GeoDataFrame(
+            {
+                "onset": [START + timedelta(hours=hour) for hour, _ in hours],
+                "expires": pd.to_datetime(
+                    [
+                        None if hour is None else START + timedelta(hours=hour)
+                        for _, hour in hours
+                    ],
+                    utc=True,
+                ),
+            },
+            geometry=[PLACE] * len(hours),
+            crs="EPSG:4326",
+        )
+        result = compute_event_responses(observations, events, as_intervals=True)
+        self.assertEqual(result.looks.tolist(), [2, 2, 2, 0, 0])
+        waits = result.response / timedelta(hours=1)
+        np.testing.assert_allclose(waits, [1, 0, 0, np.nan, np.nan])
+
+    def test_event_contacts(self):
+        """
+        Tests that the data of an event that begins during an observation is
+        sent at the next downlink, also during the observation, and that a
+        command received during it is carried out at once.
+        """
+        observations = _intervals([(1, 6, None, 1)]).drop(columns="downlinked")
+        observations["satellite"] = "A"
+        contacts = pd.DataFrame(
+            {
+                "satellite": "A",
+                "ground_station": "S",
+                "start": [START + timedelta(hours=hour) for hour in (3, 8)],
+                "epoch": [START + timedelta(hours=hour) for hour in (3.05, 8.05)],
+                "end": [START + timedelta(hours=hour) for hour in (3.1, 8.1)],
+            }
+        )
+        events = gpd.GeoDataFrame(
+            {"onset": [START + timedelta(hours=hour) for hour in (0, 2, 4)]},
+            geometry=[PLACE] * 3,
+            crs="EPSG:4326",
+        )
+        result = compute_event_responses(
+            observations, events, downlinks=contacts, as_intervals=True
+        )
+        hour = timedelta(hours=1)
+        np.testing.assert_allclose(result.response / hour, [1, 0, 0])
+        delivered = (result.delivered - START) / hour
+        self.assertTrue(delivered[:2].between(3, 3.1).all())
+        self.assertTrue(8 <= delivered[2] <= 8.1)
+        commanded = compute_event_responses(
+            observations, events, uplinks=contacts, as_intervals=True
+        )
+        # as of observations from their starts, as soon as commanded
+        expected = compute_event_responses(
+            observations, events, uplinks=contacts, time_column="start"
+        )
+        pd.testing.assert_frame_equal(commanded, expected)
+        np.testing.assert_allclose(commanded.response / hour, [3, 1, np.nan])
+
+    def test_without_times(self):
+        """
+        Tests that observations without a start or end answer no onsets.
+        """
+        observations = _intervals([(1, 2, 3, 1), (4, 5, 6, 1), (7, 8, 9, 1)])
+        expected = _intervals([(4, 5, 6, 1)])
+        observations.loc[0, "start"] = pd.NaT
+        observations.loc[2, "end"] = pd.NaT
+        for delivered in (False, True):
+            pd.testing.assert_frame_equal(
+                *(
+                    compute_response_statistics(
+                        frame, START, END, delivered=delivered, as_intervals=True
+                    )
+                    for frame in (observations, expected)
+                )
+            )
+
+    def test_invalid(self):
+        """
+        Tests that intervals need a start and an end, in order, and no column
+        of times.
+        """
+        observations = _intervals([(1, 2, 3, 1)])
+        events = gpd.GeoDataFrame({"onset": [START]}, geometry=[PLACE], crs="EPSG:4326")
+        reverse = observations.rename(columns={"start": "end", "end": "start"})
+        for frame, keywords in (
+            (observations.drop(columns="end"), {}),
+            (reverse, {}),
+            (observations, {"time_column": "start"}),
+        ):
+            with self.assertRaises(ValueError):
+                compute_response_statistics(
+                    frame, START, END, as_intervals=True, **keywords
+                )
+            with self.assertRaises(ValueError):
+                compute_event_responses(frame, events, as_intervals=True, **keywords)
+
+
 class TestSelectCaptures(unittest.TestCase):
     """
     Tests the selection of captures within a budget.
