@@ -35,6 +35,9 @@ _EDGE_POSITIONS = np.linspace(0, 1, 6)[:-1] ** 2
 # surround a hole: more than the half turn between the cuts of a full rotation
 _MAX_PIECE = 270
 
+# the most times at which an arc is cut at once, to limit the memory used
+_MAX_TIMES = 4096
+
 
 def _unite_polygons(polygons: npt.NDArray) -> Polygon | MultiPolygon:
     """
@@ -242,48 +245,47 @@ class _ArcSweep:
             tuple[numpy.typing.NDArray, numpy.typing.NDArray]: the polygons, and
                 the index of the span of each
         """
+        # the pieces of the arc at each time, and whether all of it sees the ground
+        pieces, whole = [], []
+        size = self.position.shape[1]
+        for first in range(0, size, _MAX_TIMES):
+            motion, cuts = self._find_cuts(
+                np.arange(first, min(first + _MAX_TIMES, size))
+            )
+            pieces.extend(self._get_pieces(m, c) for m, c in zip(motion.T, cuts.T))
+            whole.extend(np.all(motion != 0, axis=0))
         rings, owners = [], []
-        for divided in (False, True):
-            times, inverse = np.unique(
-                np.concatenate([start, end]), return_inverse=True
-            )
-            motion, cuts = self._find_cuts(times)
-            pieces = [self._get_pieces(m, c) for m, c in zip(motion.T, cuts.T)]
-            whole = np.all(motion != 0, axis=0)
-            again = []
-            for k, (i, j) in enumerate(np.reshape(inverse, (2, -1)).T):
-                pairs = _pair_pieces(pieces[i], pieces[j])
-                if not divided and not (
-                    whole[i]
-                    and whole[j]
-                    and self._is_steady(pairs, pieces[i], pieces[j])
-                ):
-                    # sweep between each pair of the part's times instead
-                    again.append(k)
-                    continue
-                for first, last in pairs:
-                    rings.append(_get_ring(start[k], end[k], first, last))
-                    owners.append(owner[k])
-            if not again:
-                break
-            steps = end[again] - start[again]
-            offset = np.arange(np.sum(steps)) - np.repeat(
-                np.cumsum(steps) - steps, steps
-            )
-            start = np.repeat(start[again], steps) + offset
-            end, owner = start + 1, np.repeat(owner[again], steps)
+        for i, j, k in zip(start, end, owner):
+            if all(whole[i : j + 1]) and self._is_steady(pieces[i : j + 1]):
+                steps = [(i, j)]
+            else:
+                # sweep between each pair of the part's times instead
+                steps = [(m, m + 1) for m in range(i, j)]
+            for m, n in steps:
+                for first, last in _pair_pieces(pieces[m], pieces[n]):
+                    rings.append(_get_ring(m, n, first, last))
+                    owners.append(k)
         return self._build_rings(rings), np.array(owners, dtype=int)
 
-    def _is_steady(self, pairs: list, first: list, last: list) -> bool:
+    def _is_steady(self, pieces: list[list[tuple[int, npt.NDArray]]]) -> bool:
         """
-        Determines whether the pieces of the arc at the start and end of a part
-        are the same, with cuts that move by less than the spacing of the scan
-        azimuths (not as fast as while the body turns).
+        Determines whether the pieces of the arc are the same at all of the times
+        of a part, given those at each, with cuts that move by less than the
+        spacing of the scan azimuths (not as fast as while the body turns). Those
+        at its start and end alone may agree although the body turns away and
+        back between them.
         """
-        return len(pairs) == len(first) == len(last) and all(
-            abs(a[end] - b[end]) < self.azimuths[1] - self.azimuths[0]
-            for a, b in pairs
-            for end in (0, -1)
+        spacing = self.azimuths[1] - self.azimuths[0]
+        first = pieces[0]
+        return all(
+            len(other) == len(first)
+            and all(
+                direction == other_direction
+                and abs(a[0] - b[0]) < spacing
+                and abs(a[-1] - b[-1]) < spacing
+                for (direction, a), (other_direction, b) in zip(first, other)
+            )
+            for other in pieces[1:]
         )
 
     def _build_rings(self, rings: list[tuple[npt.NDArray, npt.NDArray]]) -> npt.NDArray:
