@@ -714,15 +714,16 @@ def compute_local_time_trajectories(
     # one sample per satellite and time (as of the rows of its instruments)
     samples = samples.drop_duplicates(["satellite", "time"])
     if len(samples) == 0:
+        types = {
+            "satellite": "object",
+            "side": "object",
+            "start": "datetime64[ns, UTC]",
+            "samples": "int64",
+            "local_time": "float64",
+            "local_time_std": "float64",
+        }
         return pd.DataFrame(
-            columns=[
-                "satellite",
-                "side",
-                "start",
-                "samples",
-                "local_time",
-                "local_time_std",
-            ]
+            {column: pd.Series([], dtype=dtype) for column, dtype in types.items()}
         )
     # the change in latitude to the next sample of the satellite (or from
     # the previous one, for the last)

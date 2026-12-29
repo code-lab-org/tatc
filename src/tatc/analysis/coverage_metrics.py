@@ -311,7 +311,13 @@ def count_observations(
     last = np.clip(last[inside], 0, count - 1).astype(int)
     if columns:
         groups = pd.MultiIndex.from_frame(observations.loc[inside, columns])
-        codes, labels = groups.factorize(sort=True)
+        # (without rows, pandas 2 does not factorize the groups, of which there
+        # are none)
+        codes, labels = (
+            groups.factorize(sort=True)
+            if len(groups)
+            else (np.zeros(0, dtype=int), groups)
+        )
         labels = labels.get_level_values(0) if len(columns) == 1 else pd.Index(labels)
     else:
         codes = np.zeros(len(first), dtype=int)

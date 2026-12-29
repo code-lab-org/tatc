@@ -368,7 +368,17 @@ class TestLocalTimeTrajectories(unittest.TestCase):
             compute_local_time_trajectories(track.drop(columns="satellite"))
         with self.assertRaises(ValueError):
             compute_local_time_trajectories(track, interval=timedelta(0))
-        self.assertEqual(len(compute_local_time_trajectories(track.iloc[:0])), 0)
+
+    def test_empty(self):
+        """A track without samples has no intervals, of the same types."""
+        track = _track("a", [0, 10], [1, 1], [0, 1])
+        some = compute_local_time_trajectories(track)
+        none = compute_local_time_trajectories(track.iloc[:0])
+        self.assertEqual(len(none), 0)
+        self.assertListEqual(list(none.columns), list(some.columns))
+        self.assertEqual(str(none["start"].dt.tz), "UTC")
+        for column in ("samples", "local_time", "local_time_std"):
+            self.assertEqual(none[column].dtype, some[column].dtype)
 
 
 class TestOverlappingSamples(unittest.TestCase):

@@ -545,6 +545,33 @@ class TestLatencyAnalysis(IssConstellationTestCase):
         with self.assertRaises(ValueError):
             summarize_contacts(contacts, t_0, end, by="relay")
 
+    def test_summarize_contacts_types(self):
+        """
+        Test that the gaps are durations whatever the contacts: with a
+        single one of each group (without gaps between them), or none.
+        """
+        t_0 = pd.Timestamp("2022-06-01T00:00", tz="UTC")
+        end = t_0 + pd.Timedelta(days=1)
+        starts = [t_0 + pd.Timedelta(hours=k) for k in (1, 5, 9)]
+        contacts = pd.DataFrame(
+            {
+                "ground_station": ["S1", "S2", "S1"],
+                "satellite": ["A", "A", "A"],
+                "start": starts,
+                "end": [start + pd.Timedelta(minutes=10) for start in starts],
+            }
+        )
+        several = summarize_contacts(contacts, t_0, end)
+        for by in ("ground_station", ["ground_station", "satellite"], None):
+            for count in (0, 1, 2):
+                with self.subTest(by=by, count=count):
+                    summary = summarize_contacts(contacts[:count], t_0, end, by=by)
+                    self.assertListEqual(list(summary.dtypes), list(several.dtypes))
+        single = summarize_contacts(contacts[:2], t_0, end)
+        self.assertEqual(len(single), 2)
+        self.assertTrue(single["mean_gap"].isna().all())
+        self.assertFalse((single["mean_gap"] > pd.Timedelta(hours=1)).any())
+
     def test_collect_contact_gaps(self):
         """
         Test the gaps of contacts by group, which may overlap, with those at

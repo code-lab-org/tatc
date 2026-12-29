@@ -642,6 +642,24 @@ class TestComputeDataFlow(unittest.TestCase):
         self.assertFalse(latencies["lost"].any())
         self.assertEqual(result.satellites, ["s"])
 
+    def test_never_downlinked(self):
+        """
+        Tests that the observations of satellites that are not analyzed, and
+        have no contacts, are not downlinked.
+        """
+        latencies, _ = compute_data_flow(
+            self.observations.assign(satellite="other"),
+            self.downlinks,
+            [self.satellite],
+            [self.station],
+            start=START,
+            end=self.end,
+        )
+        self.assertEqual(len(latencies), len(self.observations))
+        self.assertEqual(latencies["downlinked"].dtype, "datetime64[ns, UTC]")
+        self.assertEqual(latencies["latency"].dtype.kind, "m")
+        self.assertTrue(latencies["latency"].isna().all())
+
     def test_timing_fallback(self):
         """
         Tests that the latencies of a satellite whose data flow cannot be

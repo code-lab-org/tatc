@@ -1391,6 +1391,19 @@ class TestEventResponses(unittest.TestCase):
         with self.assertRaises(ValueError):
             compute_event_responses(observations, events.drop(columns="onset"))
 
+    def test_without_observations_or_events(self):
+        """
+        Tests that no events have no responses, with or without
+        observations.
+        """
+        observations = _observations({PLACE: [(1.0, 1.5)]})
+        events = gpd.GeoDataFrame({"onset": [START]}, geometry=[PLACE], crs="EPSG:4326")
+        some = compute_event_responses(observations, events)
+        for frame in (observations, observations[:0]):
+            responses = compute_event_responses(frame, events[:0])
+            self.assertEqual(len(responses), 0)
+            self.assertListEqual(list(responses.columns), list(some.columns))
+
     def test_unused_ends(self):
         """
         Tests that observations of one time each do not need valid ends, such
