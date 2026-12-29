@@ -15,7 +15,11 @@ from shapely.geometry import MultiPolygon, Polygon, box
 
 from ..constants import EARTH_MEAN_RADIUS
 from .._core.geometry import hash_geometries
-from ..utils._polygons import convert_collection_to_polygon, unproject_polygons
+from ..utils._polygons import (
+    check_drawn_latitudes,
+    convert_collection_to_polygon,
+    unproject_polygons,
+)
 
 Mask = Polygon | MultiPolygon | gpd.GeoSeries | gpd.GeoDataFrame
 """The types of masks that generators take."""
@@ -49,7 +53,8 @@ def resolve_mask(
 
     Raises:
         TypeError: if the mask is not of polygons.
-        ValueError: if the mask is not valid.
+        ValueError: if the mask is not valid, or a part of it lies wholly
+            beyond a pole (as if its latitudes and longitudes are swapped).
     """
     if mask is None:
         return None
@@ -75,6 +80,7 @@ def resolve_mask(
         resolved = parts[0]
     else:
         resolved = convert_collection_to_polygon(shapely.union_all(parts))
+    check_drawn_latitudes(resolved)
     west, south, east, north = resolved.bounds
     if clip_poles and (south < -90 or north > 90):
         resolved = convert_collection_to_polygon(

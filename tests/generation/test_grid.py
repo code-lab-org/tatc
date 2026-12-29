@@ -196,3 +196,27 @@ class TestMaskConventions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSwappedMasks(unittest.TestCase):
+    """
+    Tests masks drawn with their latitudes and longitudes swapped.
+    """
+
+    def test_beyond_pole(self):
+        """Masks wholly beyond a pole are rejected, not those across one."""
+        for mask in (
+            box(31, -115, 37, -109),
+            box(-37, 109, -31, 115),
+            MultiPolygon([box(0, 0, 10, 10), box(31, -115, 37, -109)]),
+        ):
+            for generate in (
+                generate_points_fibonacci_lattice,
+                generate_points_uniform_spacing,
+                generate_cells_uniform_spacing,
+            ):
+                with self.assertRaisesRegex(ValueError, "longitude, latitude"):
+                    generate(500e3, mask=mask)
+        self.assertGreater(
+            len(generate_cells_uniform_spacing(500e3, mask=box(0, 80, 40, 95))), 0
+        )
