@@ -166,7 +166,7 @@ def collect_imaging_opportunities(
     instrument_index: int | None = 0,
     uplinks: pd.DataFrame | None = None,
     command_delay: timedelta = timedelta(0),
-    limits: PointingLimits | Mapping[str, PointingLimits] | None = None,
+    limits: PointingLimits | Mapping[str, PointingLimits | None] | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Collects the opportunities to image requested targets: the periods in
@@ -207,7 +207,7 @@ def collect_imaging_opportunities(
             at the onsets.
         command_delay (datetime.timedelta): The time from a request's onset
             to when its command may be sent.
-        limits (PointingLimits | Mapping[str, PointingLimits] | None): The
+        limits (PointingLimits | Mapping[str, PointingLimits | None] | None): The
             limits to the pointing of the satellites, or of some (by name), or
             `None` for the field of regard alone.
 
@@ -464,7 +464,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     pointing_step: timedelta = timedelta(seconds=1),
     uplinks: pd.DataFrame | None = None,
     command_delay: timedelta = timedelta(0),
-    limits: PointingLimits | Mapping[str, PointingLimits] | None = None,
+    limits: PointingLimits | Mapping[str, PointingLimits | None] | None = None,
     prefer: str = "earliest",
     search_iterations: int = 0,
     time_limit: float | None = None,
@@ -578,7 +578,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             to the satellites at their onsets.
         command_delay (datetime.timedelta): The time from a request's onset
             to when its command may be sent.
-        limits (PointingLimits | Mapping[str, PointingLimits] | None): The
+        limits (PointingLimits | Mapping[str, PointingLimits | None] | None): The
             limits to the pointing of the satellites, or of some (by name), or
             `None` for the field of regard alone. Neither these nor a
             `max_off_nadir` apply to given opportunities with angles.

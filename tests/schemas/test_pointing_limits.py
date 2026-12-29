@@ -43,7 +43,8 @@ class TestPointingLimits(unittest.TestCase):
         ]
         roll, pitch, incidence, expected = np.array(within).T
         margins = limits.compute_margins(roll, pitch, incidence)
-        self.assertEqual(margins.shape, (5, len(within)))
+        # (the maximum roll and pitch angles in each direction)
+        self.assertEqual(margins.shape, (7, len(within)))
         np.testing.assert_array_equal((margins >= 0).all(axis=0), expected == 1)
 
     def test_sides(self):

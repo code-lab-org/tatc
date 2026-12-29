@@ -54,12 +54,28 @@ class _Image:
     cost: float = 0.0
 
 
+def _count_microseconds(time: timedelta) -> int:
+    """
+    Gets the whole microseconds of a time.
+    """
+    return int(pd.Timedelta(time) // pd.Timedelta(microseconds=1))
+
+
+def _get_orbits(microseconds, period: float):
+    """
+    Gets the orbits (counted from 0 at the start of the period) of times
+    (whole microseconds from the start, a number or an array), for an orbital
+    period (seconds, to the microsecond). They are counted in integers, so
+    that a time at the start of an orbit is in it however it is computed.
+    """
+    return microseconds // round(period * 1e6)
+
+
 def _get_orbit(time: pd.Timestamp, start: pd.Timestamp, period: float) -> int:
     """
-    Gets the orbit (counted from 0 at the start of the period) of a time, for
-    an orbital period (seconds).
+    Gets the orbit of a time (see `_get_orbits`).
     """
-    return int((time - start).total_seconds() // period)
+    return _get_orbits(_count_microseconds(time - start), period)
 
 
 def _get_gaps(
@@ -284,13 +300,10 @@ def _fit_between(
                 )
                 >= most
             ):
-                # the orbit is full: try from the start of the next one (the
-                # first microsecond counted in it, whatever the rounding)
-                earliest = (start + pd.Timedelta(seconds=(orbit + 1) * period)).ceil(
-                    "us"
+                # the orbit is full: try from the start of the next one
+                earliest = start + pd.Timedelta(
+                    microseconds=(orbit + 1) * round(period * 1e6)
                 )
-                while _get_orbit(earliest, start, period) <= orbit:
-                    earliest += pd.Timedelta(microseconds=1)
                 continue
         return time
 
@@ -337,7 +350,7 @@ def _get_costs(
     free = start if neighbors[0] is None else neighbors[0].end
     after, until = _get_conditions(neighbors, pointing, agility, dwell, (free, origin))
     offset = (origin - pointing.start).total_seconds()
-    elapsed = (origin - start).total_seconds()
+    elapsed = _count_microseconds(origin - start)
     held = pd.Timedelta(dwell).total_seconds()
 
     def get_costs(microseconds: npt.NDArray) -> npt.NDArray:
@@ -348,7 +361,8 @@ def _get_costs(
                 angles = pointing.get_off_nadir(offset + seconds + edge)
                 fits &= angles <= reach + _ANGLE_TOLERANCE
         if full is not None:
-            fits &= ~np.isin((elapsed + seconds) // full[0], full[1])
+            since = elapsed + microseconds.astype(np.int64)
+            fits &= ~np.isin(_get_orbits(since, full[0]), full[1])
         # (rounded, so that the earliest of equal ones is the best)
         angles = pointing.get_off_nadir(offset + seconds + held / 2)
         return np.where(fits, np.round(angles, 6), np.inf)

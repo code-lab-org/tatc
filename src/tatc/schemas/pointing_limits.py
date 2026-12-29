@@ -104,7 +104,8 @@ class PointingLimits(BaseModel):
 
         Returns:
             numpy.typing.NDArray: The margins, a row for each limit that is
-            given and a column for each view.
+            given (or two, one for each direction, for a maximum angle in
+            either) and a column for each view.
         """
         roll, pitch, incidence = np.broadcast_arrays(
             *(
@@ -116,10 +117,13 @@ class PointingLimits(BaseModel):
         margins = []
         if self.min_roll > 0 or self.side != "either":
             margins.append(turn - self.min_roll)
+        # a margin in each direction, rather than of the absolute angle, varies
+        # as smoothly as the angle does where it changes sign
         if self.max_roll is not None:
-            margins.append(self.max_roll - turn)
+            turns = [roll, -roll] if self.side == "either" else [turn]
+            margins.extend(self.max_roll - angle for angle in turns)
         if self.max_pitch is not None:
-            margins.append(self.max_pitch - np.abs(pitch))
+            margins.extend([self.max_pitch - pitch, self.max_pitch + pitch])
         if self.min_incidence > 0:
             margins.append(incidence - self.min_incidence)
         if self.max_incidence is not None:

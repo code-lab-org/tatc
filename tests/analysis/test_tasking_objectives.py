@@ -19,7 +19,9 @@ from skyfield.api import wgs84
 
 from tatc._core.time import to_time
 from tatc.analysis import (
+    _pointing_limits,
     _scheduler,
+    _timelines,
     collect_imaging_opportunities,
     compute_tasking_metrics,
     schedule_tasks,
@@ -246,6 +248,103 @@ class TestLimits(unittest.TestCase):
         )
         self.assertEqual(len(plan.unscheduled), 10)
 
+    def test_no_limits(self):
+        """
+        Tests that limits without any angle, or of `None` for a satellite,
+        leave the opportunities as they are, alone or with a maximum off-nadir
+        angle.
+        """
+        for requests in (_requests(20), _requests(20, max_off_nadir=[15.0] * 20)):
+            everything = collect_imaging_opportunities(SATELLITE, requests, START, END)
+            self.assertGreater(len(everything), 0)
+            for limits in (
+                PointingLimits(),
+                {"agile": PointingLimits()},
+                {"agile": None},
+            ):
+                found = collect_imaging_opportunities(
+                    SATELLITE, requests, START, END, limits=limits
+                )
+                pd.testing.assert_frame_equal(found, everything)
+        plans = [
+            schedule_tasks(
+                SATELLITE,
+                _requests(20),
+                START,
+                END,
+                AGILITY,
+                dwell=DWELL,
+                limits=limits,
+            )
+            for limits in (None, PointingLimits())
+        ]
+        pd.testing.assert_frame_equal(plans[0].observations, plans[1].observations)
+
+    def test_tight_pitch(self):
+        """
+        Tests that every pass over broadside has an opportunity, however tight
+        the limit to the pitch angle, for as long as the pitch is within it.
+        """
+        requests = _requests(40)
+        everything = collect_imaging_opportunities(SATELLITE, requests, START, END)
+        for most in (0.5, 0.1, 0.02):
+            limited = collect_imaging_opportunities(
+                SATELLITE, requests, START, END, limits=PointingLimits(max_pitch=most)
+            )
+            expected = []
+            for row in everything.itertuples():
+                times = pd.date_range(row.start, row.end, freq="1s")
+                pitch = _view(SATELLITE, row.geometry, times)[1]
+                crossed = np.flatnonzero((pitch[:-1] > 0) & (pitch[1:] <= 0))
+                # from the pitch rate at broadside (degrees per second)
+                expected.extend(2 * most / (pitch[crossed] - pitch[crossed + 1]))
+            self.assertGreater(len(expected), 20)
+            self.assertEqual(len(limited), len(expected))
+            lengths = (limited["end"] - limited["start"]).dt.total_seconds()
+            np.testing.assert_allclose(np.sort(lengths), np.sort(expected), rtol=0.01)
+
+    def test_brief(self):
+        """
+        Tests that limits to the off-nadir and incidence angles that a pass
+        overhead meets, or does not meet, for less than the time between
+        samples bound its opportunities at the right times.
+        """
+        middle = pd.Timestamp(START + timedelta(minutes=10))
+        place = wgs84.geographic_position_of(
+            SATELLITE.get_track(to_time(middle.to_pydatetime()))
+        )
+        beneath = Point(place.longitude.degrees, place.latitude.degrees)
+        # (sampled half a second before and after the middle)
+        window = pd.DataFrame(
+            {
+                "request": [0],
+                "geometry": [beneath],
+                "satellite": ["agile"],
+                "start": [middle - pd.Timedelta(seconds=20.5)],
+                "end": [middle + pd.Timedelta(seconds=20.5)],
+            }
+        )
+        times = pd.date_range(middle, periods=1001, freq="1ms")
+        roll, pitch, incidence = _view(SATELLITE, beneath, times)
+        for angle in (0.1, 0.3):
+            for limits, most, angles, count in (
+                ({}, pd.Series([angle]), _off_nadir(roll, pitch), 1),
+                ({"max_incidence": angle}, None, incidence, 1),
+                ({"min_incidence": angle}, None, incidence, 2),
+            ):
+                found = _pointing_limits.limit_opportunities(
+                    window,
+                    {"agile": (SATELLITE, IMAGER)},
+                    {"agile": PointingLimits(**limits)} if limits else {},
+                    most,
+                )
+                self.assertEqual(len(found), count)
+                # the time after the middle at which the angle is the limit
+                edge = times[np.argmax(angles >= angle)]
+                self.assertGreater(edge, middle)
+                bound = found["end"].iloc[0] if count == 1 else found["start"].iloc[1]
+                self.assertAlmostEqual((bound - edge).total_seconds(), 0, delta=0.005)
+
     def test_invalid_max_off_nadir(self):
         """
         Tests that maximum off-nadir angles must be positive.
@@ -352,6 +451,90 @@ class TestPreference(unittest.TestCase):
         self.assertGreater(len(orbits), 0)
         self.assertEqual(orbits.value_counts().max(), 2)
 
+    def test_least_between_samples(self):
+        """
+        Tests that an image is on the pass closest to nadir, if it is closest
+        between the samples of its angles.
+        """
+        requests = _requests(1)
+        starts = pd.to_datetime([START, START + timedelta(hours=2)], utc=True)
+        for step, pitch, other in (
+            (timedelta(seconds=10), [12.0, 4.0, -4.0, -12.0], 3.0),
+            (timedelta(seconds=1), [1.2, 0.4, -0.4, -1.2], 0.3),
+        ):
+            # passes over the target and to its side, in either order
+            for pitches, rolls in (
+                ([pitch, [0.0] * 4], [[0.0] * 4, [other] * 4]),
+                ([[0.0] * 4, pitch], [[other] * 4, [0.0] * 4]),
+            ):
+                opportunities = gpd.GeoDataFrame(
+                    {
+                        "request": [0, 0],
+                        "target_hash": [0, 0],
+                        "satellite": ["agile"] * 2,
+                        "start": starts + timedelta(minutes=5),
+                        "end": starts + timedelta(minutes=5) + 3 * step,
+                        "roll": rolls,
+                        "pitch": pitches,
+                    },
+                    geometry=[requests.geometry.iloc[0]] * 2,
+                    crs="EPSG:4326",
+                )
+                plan = schedule_tasks(
+                    SATELLITE,
+                    requests,
+                    START,
+                    END,
+                    AGILITY,
+                    dwell=step / 10,
+                    opportunities=opportunities,
+                    pointing_step=step,
+                    prefer="least_off_nadir",
+                )
+                self.assertAlmostEqual(
+                    plan.observations["off_nadir"].iloc[0], 0, delta=1e-3
+                )
+
+    def test_orbit_boundaries(self):
+        """
+        Tests that the preferred times are not in full orbits, as images are
+        counted in them, at the microseconds about the start of each orbit.
+        """
+        start = pd.Timestamp(START)
+        pointing = SimpleNamespace(
+            start=start,
+            get_slew_angles=lambda _, __, seconds: np.zeros(len(seconds)),
+            get_off_nadir=lambda seconds: np.zeros(len(seconds)),
+        )
+        near = np.arange(-2, 3)
+        before = pd.Timedelta(seconds=9)
+        for altitude in np.arange(400e3, 900e3, 50e3):
+            period = CircularOrbit(altitude=altitude, epoch=START).get_orbit_period()
+            seconds = period.total_seconds()
+            for number in range(1, 40):
+                origin = start + number * pd.Timedelta(period) - before
+                get_costs = _timelines._get_costs(
+                    (None, None),
+                    pointing,
+                    AGILITY,
+                    DWELL,
+                    (start, origin),
+                    None,
+                    (seconds, np.array([number - 1])),
+                )
+                orbits = [
+                    _timelines._get_orbit(
+                        origin + before + pd.Timedelta(microseconds=int(k)),
+                        start,
+                        seconds,
+                    )
+                    for k in near
+                ]
+                self.assertEqual(orbits, [number - 1] * 2 + [number] * 3)
+                np.testing.assert_array_equal(
+                    np.isfinite(get_costs(9_000_000 + near)), near >= 0
+                )
+
     def test_unknown(self):
         """
         Tests that an unknown preference is rejected.
@@ -454,6 +637,24 @@ class TestSearch(unittest.TestCase):
             value = compute_tasking_metrics(plan, requests, START, END)
             self.assertGreaterEqual(value["profit"], greedy["profit"])
 
+    def test_impossible_request(self):
+        """
+        Tests that a request of high profit that no satellite can image, as
+        its opportunities are shorter than its dwell time, does not take the
+        iterations of the search from the others.
+        """
+        requests = _crowd(12)
+        # (another of the crowded places, for longer than any pass)
+        impossible = requests.iloc[:1].set_axis([99]).assign(profit=1000.0)
+        added = pd.concat([requests, impossible])
+        added["dwell"] = [DWELL] * len(requests) + [timedelta(minutes=15)]
+        for prefer in ("earliest", "least_off_nadir"):
+            options = {"prefer": prefer, "search_iterations": 100}
+            expected = self._schedule(requests, **options)
+            found = self._schedule(added, **options)
+            self.assertIn(99, found.unscheduled.index)
+            pd.testing.assert_frame_equal(found.observations, expected.observations)
+
     def test_losses_do_not_add_up(self):
         """
         Tests that the search does not drift from the best schedule by many
@@ -463,7 +664,9 @@ class TestSearch(unittest.TestCase):
         window = SimpleNamespace(
             satellite="agile", start=pd.Timestamp(START), end=pd.Timestamp(END)
         )
-        scheduler = SimpleNamespace(records={0: window}, by_request={"request": [0]})
+        scheduler = SimpleNamespace(
+            records={0: window}, by_request={"request": [0]}, can_image=lambda _: True
+        )
         losses = []
 
         def lose(_, schedule):

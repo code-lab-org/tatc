@@ -15,10 +15,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from ..schemas.agility import Agility
-from ._pointing import _Pointing
+from ._pointing import _Pointing, compute_off_nadir
 from ._timelines import _ANGLE_TOLERANCE, _fit, _fit_least, _Image
 
 _Place = tuple[int, int, pd.Timestamp, float]
@@ -38,6 +39,18 @@ where it removed images."""
 _EXPLORING = 0.7
 """The share of a search in which it may lower the value of the schedule, to
 find others: it then improves the best that it found."""
+
+
+def _get_least_sizes(angles: npt.NDArray) -> npt.NDArray:
+    """
+    Gets the least absolute value of an angle between each two of its samples,
+    as interpolated: zero between those of opposite signs.
+    """
+    if len(angles) == 1:
+        return np.abs(angles)
+    before, after = angles[:-1], angles[1:]
+    least = np.minimum(np.abs(before), np.abs(after))
+    return np.where(before * after < 0, 0.0, least)
 
 
 @dataclass
@@ -113,12 +126,20 @@ class Scheduler:
     def _get_least(self, index: int) -> float:
         """
         Gets a lower bound of the off-nadir angle of an image in an
-        opportunity: the least of its samples, less a tolerance.
+        opportunity: that of the least roll and pitch angles between each two
+        samples (zero if of opposite signs), less a tolerance.
         """
         if index not in self._least:
             pointing = self.pointing_of(index)
             self._least[index] = (
-                float(np.min(pointing.get_off_nadir(pointing.seconds)))
+                float(
+                    np.min(
+                        compute_off_nadir(
+                            _get_least_sizes(pointing.roll),
+                            _get_least_sizes(pointing.pitch),
+                        )
+                    )
+                )
                 - _ANGLE_TOLERANCE
             )
         return self._least[index]
@@ -141,6 +162,24 @@ class Scheduler:
             ):
                 best, least = (index, *fitted), (fitted[2], fitted[1])
         return best
+
+    def can_image(self, request: Any) -> bool:
+        """
+        Gets whether the image of a request fits a timeline without others.
+        If not, it fits none, as a slew by way of another view is no quicker
+        (unless a table of slew times has long slews that take longer than
+        the short ones that make them up).
+        """
+        empty: Timelines = {
+            self.records[index].satellite: []
+            for index in self.by_request.get(request, [])
+        }
+        if self._find_earliest(empty, request) is not None:
+            return True
+        return (
+            self.prefer == "least_off_nadir"
+            and self._find_least_off_nadir(empty, request) is not None
+        )
 
     def insert(
         self, timelines: Timelines, request: Any, *, prefer: str | None = None
@@ -196,7 +235,8 @@ def _get_value(
 class _Search:
     """
     A local search of schedules (see `improve_schedule`), of the requests
-    that have opportunities (by number).
+    that can be imaged (by number): others would take its steps in vain, the
+    more so the higher their profit.
     """
 
     def __init__(
@@ -207,11 +247,7 @@ class _Search:
     ):
         self.scheduler = scheduler
         self.rng = rng
-        self.labels = [
-            request
-            for request in profits
-            if len(scheduler.by_request.get(request, [])) > 0
-        ]
+        self.labels = [request for request in profits if scheduler.can_image(request)]
         self.numbers = {request: k for k, request in enumerate(self.labels)}
         # (a request without profit may be chosen, but seldom)
         profit = np.array([profits[request] for request in self.labels], dtype=float)
@@ -394,10 +430,10 @@ def improve_schedule(
     Returns:
         Timelines: the improved schedule
     """
+    began = clock.monotonic()
     search = _Search(scheduler, profits, np.random.default_rng(seed))
     if not search.labels:
         return timelines
-    began = clock.monotonic()
     value = _get_value(timelines, profits)
     best, most = timelines, value
     # the scale of the losses to accept at first: the mean profit of a request
