@@ -1,10 +1,12 @@
 import unittest
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
 from tatc.analysis import collect_orbit_track, compute_energy_balance
+from tatc.constants import de421
 from tatc.schemas import (
     CircularOrbit,
     Instrument,
@@ -13,7 +15,7 @@ from tatc.schemas import (
     PowerSupply,
     Satellite,
 )
-from tatc.sizing import PowerSystem, size_power_system
+from tatc.sizing import PowerSystem, compute_eclipse_fraction, size_power_system
 
 START = datetime(2025, 3, 20, tzinfo=timezone.utc)
 ORBIT = CircularOrbit(altitude=500e3, inclination=0, epoch=START)
@@ -115,6 +117,60 @@ class TestLoads(unittest.TestCase):
                     row["duration"].total_seconds(), seconds, places=5
                 )
                 self.assertAlmostEqual(row["energy"], seconds * 50 / 3600, places=6)
+
+    def test_missing_time(self):
+        """
+        Tests that observations and links without a start or end take no
+        energy, and do not change that of the others.
+        """
+        observations = _periods(
+            [(60, 70), (100, 110), (200, 210), (300, 310)],
+            instrument="camera",
+            slew_time=pd.Timedelta(seconds=5),
+        )
+        links = _periods([(60, 70), (100, 110), (200, 210), (300, 310)])
+        for frame in (observations, links):
+            frame.loc[[1, 3], "start"] = pd.NaT
+            frame.loc[[2, 3], "end"] = pd.NaT
+        result = compute_energy_balance(
+            SATELLITE,
+            START,
+            START + HOUR,
+            SUPPLY,
+            LOADS,
+            observations=observations,
+            links=links,
+        )
+        for activity, seconds in (
+            ("imaging", 10),
+            ("slewing", 5),
+            ("transmitting", 10),
+        ):
+            with self.subTest(activity=activity):
+                duration = _get_activity(result, activity)["duration"]
+                self.assertAlmostEqual(duration.total_seconds(), seconds, places=5)
+
+    def test_clock_change(self):
+        """
+        Tests that the balance lasts the time between its start and end in a
+        time zone whose clocks change between them.
+        """
+        zone = ZoneInfo("America/New_York")
+        for month, day, hours in ((3, 8, 23), (11, 1, 25)):
+            with self.subTest(month=month):
+                start = datetime(2025, month, day, 12, tzinfo=zone)
+                end = datetime(2025, month, day + 1, 12, tzinfo=zone)
+                result = compute_energy_balance(
+                    SATELLITE, start, end, SUPPLY, LOADS, step=timedelta(minutes=5)
+                )
+                self.assertEqual(len(result.states), hours * 12)
+                self.assertEqual(result.states["time"].iloc[-1], pd.Timestamp(end))
+                self.assertAlmostEqual(result.summary["energy"].iloc[0], 40 * hours)
+        # and that it needs a time zone
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            compute_energy_balance(
+                SATELLITE, datetime(2025, 1, 1), datetime(2025, 1, 2), SUPPLY, LOADS
+            )
 
     def test_fractional_step(self):
         """
@@ -304,6 +360,66 @@ class TestCharge(unittest.TestCase):
         self.assertTrue(balance(98, 60)["sufficient"])
         self.assertFalse(balance(104, 60)["sufficient"])
 
+    def test_empty_battery(self):
+        """
+        Tests that a supply whose battery may be discharged fully is not
+        sufficient once it is empty and does not power its loads.
+        """
+
+        def balance(load):
+            return compute_energy_balance(
+                SATELLITE,
+                START,
+                START + 6 * HOUR,
+                PowerSupply(array_power=200, battery_capacity=40, depth_of_discharge=1),
+                PowerLoads(idle=load),
+            )
+
+        result = balance(100)
+        summary = result.summary.iloc[0]
+        self.assertGreater(summary["unmet_energy"], 1)
+        self.assertFalse(summary["sufficient"])
+        states = result.states
+        first = states["time"][states["unmet_energy"] > 0].iloc[0]
+        self.assertEqual(summary["first_below"], first)
+        self.assertGreater(summary["time_below"], pd.Timedelta(0))
+        summary = balance(40).summary.iloc[0]
+        self.assertEqual(summary["unmet_energy"], 0)
+        self.assertTrue(summary["sufficient"])
+
+    def test_sized_arrays_along_the_flow(self):
+        """
+        Tests that a power system with arrays whose power varies with the beta
+        angle powers the load for which it is sized, at the beta angle of the
+        period analyzed, but not a much larger one.
+        """
+        orbit = CircularOrbit(altitude=500e3, inclination=50, epoch=START)
+        satellite = Satellite(name="a", orbit=orbit)
+        for orientation in ("horizontal", "rolling"):
+            assumptions = PowerSystem(
+                efficiency=0.3,
+                specific_power=60,
+                specific_energy=125,
+                depth_of_discharge=0.3,
+                orientation_factor=orientation,
+            )
+            sized = size_power_system(assumptions, 100, orbit, life=1)
+            for days in (0, 25):
+                start = START + timedelta(days=days)
+                supply = assumptions.get_supply(sized, orbit, start=start)
+                for load, sufficient in ((98, True), (400, False)):
+                    with self.subTest(orientation=orientation, days=days, load=load):
+                        result = compute_energy_balance(
+                            satellite,
+                            start,
+                            start + timedelta(days=1),
+                            supply,
+                            PowerLoads(idle=load),
+                        )
+                        self.assertEqual(
+                            result.summary["sufficient"].iloc[0], sufficient
+                        )
+
     def test_sunlit_fraction(self):
         """
         Tests that the time sunlit does not depend on the step.
@@ -352,6 +468,50 @@ class TestPowerSupply(unittest.TestCase):
                 depth_of_discharge=1,
                 eclipse_efficiency=0.95,
             )
+
+    def test_array_power(self):
+        """
+        Tests that the supply gives the power of the area of its arrays at the
+        end of life, at the beta angle given or that of the orbit.
+        """
+        orbit = CircularOrbit(altitude=500e3, inclination=50, epoch=START)
+        for orientation in (0.8, "horizontal", "rolling"):
+            assumptions = PowerSystem(
+                efficiency=0.3,
+                specific_power=60,
+                specific_energy=125,
+                depth_of_discharge=0.3,
+                orientation_factor=orientation,
+                degradation=0.02,
+            )
+            sized = size_power_system(assumptions, 100, orbit, life=3)
+
+            def get_power(beta):
+                factor = assumptions.get_orientation_factor(
+                    beta, compute_eclipse_fraction(500e3, beta)
+                )
+                area = sized.array_area * assumptions.irradiance
+                return area * 0.3 * factor * 0.98**3
+
+            for beta in (0, -40, 40, 70):
+                with self.subTest(orientation=orientation, beta=beta):
+                    supply = assumptions.get_supply(sized, orbit, beta_angle=beta)
+                    self.assertAlmostEqual(supply.array_power, get_power(beta))
+            # by default, that of the orbit at its epoch, or at a start
+            for days in (0, 25):
+                time = START + timedelta(days=days)
+                track = SATELLITE.model_copy(update={"orbit": orbit}).get_track(time)
+                normal = np.cross(track.position.m, track.velocity.m_per_s)
+                sun = de421["earth"].at(track.t).observe(de421["sun"]).position.m
+                sine = normal @ sun / np.linalg.norm(normal) / np.linalg.norm(sun)
+                supply = assumptions.get_supply(
+                    sized, orbit, start=time if days else None
+                )
+                self.assertAlmostEqual(
+                    supply.array_power / get_power(np.degrees(np.arcsin(sine))),
+                    1,
+                    delta=0.01,
+                )
 
     def test_no_battery(self):
         """

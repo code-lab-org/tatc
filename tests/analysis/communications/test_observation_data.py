@@ -1,5 +1,6 @@
 import unittest
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import geopandas as gpd
 import numpy as np
@@ -163,6 +164,25 @@ class TestObservationVolumes(unittest.TestCase):
         )
         self.assertAlmostEqual(result.summary["generated"].iloc[0], 2.3e7, places=3)
 
+    def test_no_period(self):
+        """
+        Tests that the volume of an observation with a time alone, over which
+        a rate gives none, is missing, and that the data flow of its satellite
+        is not modeled, rather than of no data.
+        """
+        satellite = _satellite()
+        observations = _observations([(5, 5)], instrument="i0")
+        for columns in ({"start": "epoch"}, {"end": "time"}):
+            frame = observations.rename(columns=columns)
+            with self.subTest(columns=list(frame.columns)):
+                self.assertTrue(
+                    np.isnan(compute_observation_volumes(frame, [satellite])).all()
+                )
+                with self.assertRaisesRegex(ValueError, "with a start and end"):
+                    _analyze_no_contacts(satellite, frame, strict=True)
+                flow = _analyze_no_contacts(satellite, frame.assign(volume=1e6))
+                self.assertAlmostEqual(flow.summary["generated"].iloc[0], 1e6)
+
     def test_time_columns(self):
         """
         Tests that observations without an end are at their time, in any of
@@ -234,6 +254,26 @@ class TestObservationFlow(unittest.TestCase):
         result, *_ = _analyze(observations, [(50, 59)], _satellite())
         self.assertAlmostEqual(
             result.summary["generated"].iloc[0], 30 * 2e6 + 10 * 5e6, places=3
+        )
+
+    def test_overlapping_unnamed_instrument(self):
+        """
+        Tests that observations that name no instrument, at once with others
+        that do, do not generate the data of an instrument again.
+        """
+        # the only instrument observes for 25 s
+        observations = _observations([(0, 10), (5, 25)], instrument=["i0", None])
+        result, *_ = _analyze(observations, [(50, 59)], _satellite(rates=(1e6,)))
+        self.assertAlmostEqual(result.summary["generated"].iloc[0], 2.5e7, places=3)
+        # all instruments observe from 10 to 20 s and 30 to 40 s, and one of
+        # them for 20 s more (5 to 10, 20 to 30, and 40 to 45 s)
+        observations = _observations(
+            [(5, 45), (10, 20), (30, 40), (12, 18)],
+            instrument=["i0", None, None, "i1"],
+        )
+        result, *_ = _analyze(observations, [(50, 59)], _satellite())
+        self.assertAlmostEqual(
+            result.summary["generated"].iloc[0], 20 * 7e6 + 20 * 2e6, places=3
         )
 
     def test_lost(self):
@@ -402,6 +442,41 @@ class TestObservationFlow(unittest.TestCase):
         )
         self.assertAlmostEqual(result.summary["generated"].iloc[0], 1e8, places=3)
         self.assertAlmostEqual(seconds[0], 510)
+
+    def test_instant_at_start(self):
+        """
+        Tests that an observation of an instant at the start of the analysis
+        has the volume given, and that one before it has none.
+        """
+        result, seconds, lost = _analyze(
+            _observations([(0, 0), (0, 5), (-5, -5)], volume=[1e8, 1e8, 1e8]),
+            [(50, 59)],
+            _satellite(),
+        )
+        self.assertAlmostEqual(result.summary["generated"].iloc[0], 2e8, places=3)
+        np.testing.assert_allclose(seconds, [510, 520, np.nan])
+        self.assertFalse(lost.any())
+
+    def test_clock_change(self):
+        """
+        Tests that the data flow lasts the time between its start and end in a
+        time zone whose clocks change between them.
+        """
+        zone = ZoneInfo("America/New_York")
+        for month, day, hours in ((3, 8, 23), (11, 1, 25)):
+            with self.subTest(month=month):
+                start = datetime(2025, month, day, 12, tzinfo=zone)
+                end = datetime(2025, month, day + 1, 12, tzinfo=zone)
+                flow = analyze_data_flow(
+                    pd.DataFrame(),
+                    [_satellite()],
+                    [STATION],
+                    start=start,
+                    end=end,
+                    model=DataFlow(step=timedelta(minutes=30)),
+                )
+                self.assertEqual(len(flow.storage), hours * 2)
+                self.assertEqual(flow.storage["time"].iloc[-1], pd.Timestamp(end))
 
     def test_architecture(self):
         """

@@ -10,14 +10,19 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import TypeVar
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from .._core.time import check_time_window, to_time_from_offsets, to_utc_timestamp
+from .._core.time import (
+    check_aware,
+    check_time_window,
+    to_time_from_offsets,
+    to_utc_timestamp,
+)
 from ..constants import de421
 from ..schemas import PowerLoads, PowerSupply, Satellite
 from ._inputs import check_satellites
@@ -47,11 +52,12 @@ class EnergyBalance:
         summary (pandas.DataFrame): For each satellite: its `mean_load` and
             `peak_load` (watts, the most over a step), `energy` (watt-hours),
             `sunlit_fraction`, the least charge of its battery at the end of
-            a step and its final charge (`min_charge` and `final_charge`), the time its battery is
-            discharged below its allowed depth (`time_below`) and when it
+            a step and its final charge (`min_charge` and `final_charge`),
+            the time its battery is discharged below its allowed depth, or is
+            empty and does not power its loads (`time_below`) and when it
             first is (`first_below`, missing if never), the `unmet_energy`
             (watt-hours) that its loads need once the battery is empty, and
-            whether its supply is `sufficient` (never below that depth).
+            whether its supply is `sufficient` (never either).
     """
 
     states: pd.DataFrame
@@ -91,6 +97,19 @@ def _check_names(
         if found - names:
             unknown = sorted(str(name) for name in found - names)[:5]
             raise ValueError(f"{label} of unknown satellites: {unknown}")
+
+
+def _select(frame: pd.DataFrame | None, name: str) -> pd.DataFrame:
+    """
+    Selects the observations or links of a satellite, without those that have
+    no start or end (missing).
+    """
+    if frame is None:
+        return pd.DataFrame()
+    rows = frame[frame["satellite"] == name]
+    if len(rows) == 0:
+        return rows
+    return rows[rows["start"].notna() & rows["end"].notna()]
 
 
 def _get_seconds(times: pd.Series, origin: pd.Timestamp) -> npt.NDArray:
@@ -301,7 +320,8 @@ def compute_energy_balance(
     `start` to the `end` of the links that a data flow takes (the `schedule`
     of `compute_data_flow`), or of contacts, if all are used. A link with a
     `transmit_time` (as of a data flow) transmits for only that time, taken
-    evenly from its start to its end.
+    evenly from its start to its end. Observations and links without a start or
+    end (missing) take no energy.
 
     While sunlit, the arrays power the load, at the efficiency of that path,
     and charge the battery with the rest of their power. The battery powers
@@ -342,6 +362,11 @@ def compute_energy_balance(
             satellite has no supply or loads, or the load of an instrument
             that observes or of a link is not known.
     """
+    check_aware("start", start)
+    check_aware("end", end)
+    # (the time between two in a time zone is otherwise that of its clocks,
+    # which may change between them)
+    start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
     check_time_window(start, end)
     if step <= timedelta(0):
         raise ValueError("the step must be positive")
@@ -366,10 +391,7 @@ def compute_energy_balance(
     for satellite in members:
         source = _get_option(supply, satellite, "supply")
         load = _get_option(loads, satellite, "loads")
-        observed, linked = (
-            pd.DataFrame() if frame is None else frame[frame["satellite"] == name]
-            for frame, name in ((f, satellite.name) for f in frames.values())
-        )
+        observed, linked = (_select(frame, satellite.name) for frame in frames.values())
         if len(linked) and load.transmitting is None:
             raise ValueError(
                 f"the transmitting load of satellite {satellite.name!r}, which "
@@ -389,8 +411,10 @@ def compute_energy_balance(
         sunlit = _get_sunlit_fractions(satellite, start, edges)
         charges, unmet = _simulate_charge(source, power, sunlit, lengths)
         charge = charges / source.battery_capacity
-        # (beyond rounding)
-        below = charge < 1 - source.depth_of_discharge - 1e-9
+        # (beyond rounding), or empty with loads to power, as at any depth
+        below = (charge < 1 - source.depth_of_discharge - 1e-9) | (
+            unmet > 1e-9 * source.battery_capacity
+        )
         times = origin + pd.to_timedelta(edges[1:], unit="s")
         states.append(
             pd.DataFrame(

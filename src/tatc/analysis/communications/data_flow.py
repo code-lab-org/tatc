@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
 import numpy as np
@@ -31,10 +31,10 @@ from ..._core.results import get_observation_times
 from .._frames import get_empty_latency_frame
 from ._downlinks import _find_downlinks
 from ._observation_data import (
-    LEAST_DURATION,
     GenerationProfile,
     compute_observation_volumes,
     get_generation_profile,
+    get_volume_period,
 )
 from .link_sampling import (
     _get_terminals,
@@ -53,6 +53,9 @@ def _get_number_cells(start: datetime, end: datetime, step: timedelta) -> int:
 
 def _get_cell_lengths(start: datetime, end: datetime, step: timedelta) -> np.ndarray:
     """Gets the length (seconds) of each cell, the last one ending at the end."""
+    # (the time between two in a time zone is otherwise that of its clocks,
+    # which may change between them)
+    start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
     lengths = np.full(_get_number_cells(start, end, step), step.total_seconds())
     if len(lengths):
         lengths[-1] = (end - start).total_seconds() - step.total_seconds() * (
@@ -604,13 +607,15 @@ def _find_deliveries(
     """
     n_cells = len(storage.generated)
     profile = storage.profile
-    begins = np.clip(np.minimum(starts, ends - LEAST_DURATION), edges[0], edges[-1])
     # the rounding of the total volume, with that stored at the start
     rounding = 1e-12 * max(
         1.0, storage.initial_backlog + float(storage.generated.sum())
     )
     # (within a microsecond of the ends of the grid)
     known = (ends >= edges[0] - 1e-6) & (ends <= edges[-1] + 1e-6)
+    if profile is not None:
+        starts, ends = get_volume_period(starts, ends)
+    begins = np.clip(starts, edges[0], edges[-1])
     ends = np.where(known, ends, edges[0])
     # the cell in which the data up to each time was generated
     cell = np.clip(np.searchsorted(edges, ends, side="left") - 1, 0, n_cells - 1)
@@ -936,7 +941,7 @@ def analyze_data_flow(
             for s in satellites
             if profiles[s.name] is not None and bool(_get_terminals(s))
         ]
-        reason = "volumes or a data rate of its observations"
+        reason = "volumes or a data rate of its observations (with a start and end)"
     else:
         modeled = [s for s in satellites if is_data_flow_modeled(s)]
         reason = "a rate of generation"
@@ -1133,8 +1138,10 @@ def compute_data_flow(
     only as they observe, such as the images of a tasking plan (see
     `schedule_tasks`): the `volume` (bits) of each observation, if given, or
     else the rate of its instrument over its duration (see
-    `compute_observation_volumes`), once for observations at the same time. An
-    observation is lost if the storage fills before all of its data is stored.
+    `compute_observation_volumes`), once for observations at the same time. The
+    data flow of a satellite is not modeled if the volume of one of its
+    observations is not known, such as one with a time alone. An observation
+    is lost if the storage fills before all of its data is stored.
     One without a time (missing) generates no data, and is not downlinked.
 
     Links are scheduled cell by cell of the grid of time. Each transmitter

@@ -356,14 +356,22 @@ class PowerSystem(BaseModel):
         return float(angles[np.argmax(self.get_area_per_power(altitude, angles, life))])
 
     def get_supply(
-        self, sized: SizedPowerSystem, orbit: AllOrbits, initial_charge: float = 1.0
+        self,
+        sized: SizedPowerSystem,
+        orbit: AllOrbits,
+        initial_charge: float = 1.0,
+        *,
+        beta_angle: float | None = None,
+        start: datetime | None = None,
     ) -> PowerSupply:
         """
         Gets the arrays and battery sized by these assumptions as the supply
         of a satellite in operation (see
         `tatc.analysis.compute_energy_balance`). The power of the arrays is
-        that at the end of life at the beta angle for which they are sized,
-        the least they give relative to what their load needs.
+        that of their area at the end of life. That of arrays whose
+        orientation to the sun varies with the beta angle (`horizontal` or
+        `rolling`) is that at the beta angle of the period to analyze, which
+        may give much more or less than that for which they are sized.
 
         Args:
             sized (SizedPowerSystem): The sized power system (see
@@ -371,6 +379,10 @@ class PowerSystem(BaseModel):
             orbit (AllOrbits): The orbit for which it is sized.
             initial_charge (float): The charge of the battery at the start,
                 as a fraction of its capacity.
+            beta_angle (float | None): The beta angle (degrees) of the period
+                to analyze, or `None` for that of the orbit at its start.
+            start (datetime.datetime | None): The start of the period to
+                analyze, by default the epoch of the orbit.
 
         Returns:
             PowerSupply: The supply.
@@ -384,9 +396,20 @@ class PowerSystem(BaseModel):
                 "the sized power system has no battery: it is sized for no load or "
                 + "no eclipse"
             )
-        eclipse = compute_eclipse_fraction(get_mean_altitude(orbit), sized.beta_angle)
+        altitude = get_mean_altitude(orbit)
+        eclipse = compute_eclipse_fraction(altitude, sized.beta_angle)
+        power = float(self.get_array_power(sized.load, eclipse))
+        if isinstance(self.orientation_factor, str):
+            if beta_angle is None:
+                beta_angle = _compute_beta_angle(orbit, start)
+            # the same area gives power by its factor at each beta angle
+            power *= float(
+                self.get_orientation_factor(
+                    beta_angle, compute_eclipse_fraction(altitude, beta_angle)
+                )
+            ) / float(self.get_orientation_factor(sized.beta_angle, eclipse))
         return PowerSupply(
-            array_power=float(self.get_array_power(sized.load, eclipse)),
+            array_power=power,
             battery_capacity=sized.battery_capacity,
             depth_of_discharge=self.depth_of_discharge,
             daylight_efficiency=self.daylight_efficiency,
@@ -532,6 +555,24 @@ def _compute_beta_angles(
     )
     sun = _get_sun_directions(start, days)
     return np.degrees(np.arcsin(np.clip(np.sum(normal * sun, axis=0), -1, 1)))
+
+
+def _compute_beta_angle(orbit: AllOrbits, time: datetime | None) -> float:
+    """
+    Computes the beta angle (degrees) of an orbit at a time, by default its
+    epoch.
+    """
+    epoch = orbit.get_epoch()
+    angles = _compute_beta_angles(
+        float(orbit.get_semimajor_axis()),
+        float(orbit.get_eccentricity()),
+        float(orbit.get_inclination()),
+        float(orbit.get_right_ascension_ascending_node()),
+        epoch,
+        epoch if time is None else as_aware(time, "start"),
+        0.0,
+    )
+    return float(angles[0])
 
 
 @lru_cache(maxsize=4096)

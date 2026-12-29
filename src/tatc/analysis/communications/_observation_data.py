@@ -33,7 +33,8 @@ def _get_rates(
     rate given for the spacecraft (`DataGeneration.rate`), if any, or else
     that of the instrument that observes, or else (for an observation that
     names no instrument) the total of its instruments. The source is the name
-    of an instrument, or an empty name for the spacecraft.
+    of an instrument (its only one, if not named), or an empty name for the
+    spacecraft.
     """
     whole = get_generation_rate(satellite)
     rates = np.full(len(instruments), np.nan if whole is None else whole)
@@ -47,6 +48,8 @@ def _get_rates(
             resources = instrument.resources
             if resources is not None and resources.data_rate is not None:
                 known.setdefault(instrument.name, resources.data_rate)
+        if len(satellite.instruments) == 1:
+            sources[:] = satellite.instruments[0].name
         for name, rate in known.items():
             rates[instruments == name] = rate
             sources[instruments == name] = name
@@ -90,6 +93,14 @@ def _get_period(observations: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     return pd.to_datetime(observations["start"], utc=True), ends
 
 
+def _has_period(observations: pd.DataFrame) -> bool:
+    """
+    Checks whether observations have a period, over which a rate gives a
+    volume: a start and an end, rather than a time alone.
+    """
+    return "start" in observations.columns and "end" in observations.columns
+
+
 def compute_observation_volumes(
     observations: pd.DataFrame, satellites: Sequence[Satellite]
 ) -> npt.NDArray:
@@ -115,8 +126,8 @@ def compute_observation_volumes(
 
     Returns:
         numpy.typing.NDArray: The volumes (bits), `NaN` where not known
-        (without a volume, a rate, a period, or a satellite among those
-        given).
+        (without a volume, a rate, a start and end, or a satellite among
+        those given).
 
     Raises:
         ValueError: If a given volume is negative or infinite.
@@ -125,6 +136,8 @@ def compute_observation_volumes(
     names = _get_column(observations, "satellite")
     instruments = _get_column(observations, "instrument")
     if len(observations) == 0:
+        return volumes
+    if not _has_period(observations):
         return volumes
     starts, ends = _get_period(observations)
     seconds = (ends - starts).dt.total_seconds().to_numpy(dtype=float)
@@ -167,6 +180,40 @@ def _merge(starts: npt.NDArray, ends: npt.NDArray) -> tuple[npt.NDArray, npt.NDA
     return starts[first], ends[np.r_[first[1:], True]]
 
 
+def _remove(
+    starts: npt.NDArray,
+    ends: npt.NDArray,
+    others: tuple[npt.NDArray, npt.NDArray],
+) -> tuple[npt.NDArray, npt.NDArray]:
+    """
+    Removes other periods from periods, both merged (see `_merge`), and gets
+    the starts and ends of what is left, in parts.
+    """
+    edges = np.unique(np.concatenate([starts, ends, *others]))
+    first, last = edges[:-1], edges[1:]
+
+    def is_within(starts: npt.NDArray, ends: npt.NDArray) -> npt.NDArray:
+        index = np.searchsorted(starts, first, side="right") - 1
+        return (index >= 0) & (first < ends[index])
+
+    left = is_within(starts, ends) & ~is_within(*others)
+    return first[left], last[left]
+
+
+def get_volume_period(
+    starts: npt.NDArray, ends: npt.NDArray
+) -> tuple[npt.NDArray, npt.NDArray]:
+    """
+    Gets the period (seconds from the start of an analysis) in which each
+    observation generates the volume given for it: from its start to its end,
+    for at least `LEAST_DURATION`, that before its end, or that after the
+    start of the analysis for an observation of an instant at that start.
+    """
+    begins = np.minimum(starts, ends - LEAST_DURATION)
+    first = (starts >= 0) & (ends >= 0) & (begins < 0)
+    return np.where(first, 0.0, begins), np.where(first, LEAST_DURATION, ends)
+
+
 def get_generation_profile(
     satellite: Satellite, observations: pd.DataFrame, origin: pd.Timestamp
 ) -> GenerationProfile | None:
@@ -174,17 +221,19 @@ def get_generation_profile(
     Gets the volume of data that a satellite generates over time by its
     observations: the volume given for each, evenly over its duration, and
     otherwise the rate of its source (see `compute_observation_volumes`)
-    while it observes, once for observations at the same time. Observations
-    without a start or end (missing) generate none.
+    while it observes, once for observations at the same time: of an
+    instrument, or of any with one that names no instrument, which has the
+    total of all. Observations without a time (missing) generate none.
 
     Args:
         satellite (Satellite): The satellite.
         observations (pandas.DataFrame): Its observations.
-        origin (pandas.Timestamp): The origin of the times of the profile.
+        origin (pandas.Timestamp): The origin of the times of the profile:
+            the start of the analysis.
 
     Returns:
         GenerationProfile | None: the profile, or `None` if the volume of an
-        observation is not known
+        observation is not known (see `compute_observation_volumes`)
     """
     if len(observations):
         # (a missing time has no place in the profile)
@@ -199,14 +248,19 @@ def get_generation_profile(
         for times in _get_period(observations)
     )
     given = ~np.isnan(volumes)
-    if np.any(~given & np.isnan(rates)):
+    if np.any(~given & (np.isnan(rates) | (not _has_period(observations)))):
         return None
-    starts = np.where(given, np.minimum(starts, ends - LEAST_DURATION), starts)
-    periods = [(starts[given], ends[given], volumes[given] / (ends - starts)[given])]
+    first, last = get_volume_period(starts[given], ends[given])
+    periods = [(first, last, volumes[given] / (last - first))]
+    merged = {}
     for source in dict.fromkeys(sources[~given]):
         rows = ~given & (sources == source)
-        first, last = _merge(starts[rows], ends[rows])
-        periods.append((first, last, np.full(len(first), rates[rows][0])))
+        merged[source] = (*_merge(starts[rows], ends[rows]), rates[rows][0])
+    for source, (first, last, rate) in merged.items():
+        if source != "" and "" in merged:
+            # the total of the instruments includes the rate of each
+            first, last = _remove(first, last, merged[""][:2])
+        periods.append((first, last, np.full(len(first), rate)))
     opens, closes, rate = (np.concatenate(values) for values in zip(*periods))
     # the total rate changes at the start and end of each period
     times = np.concatenate([opens, closes])
