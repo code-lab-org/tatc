@@ -27,6 +27,9 @@ from .orbits import LIFETIME_HORIZON, MAX_ECCENTRICITY, OrbitError
 from .power import (
     SOLAR_IRRADIANCE,
     ArrayOrientation,
+    DutyCycles,
+    LoadItem,
+    PowerBudget,
     PowerSystem,
     SizedPowerSystem,
     compute_beta_angle_range,
@@ -35,7 +38,12 @@ from .power import (
     compute_orientation_factor,
     size_power_system,
 )
-from .spacecraft import SizedSpacecraft, SpacecraftSizing, size_spacecraft
+from .spacecraft import (
+    MassBudget,
+    SizedSpacecraft,
+    SpacecraftSizing,
+    size_spacecraft,
+)
 
 __all__ = [
     "DeltaVBudget",
@@ -51,6 +59,9 @@ __all__ = [
     "compute_fragment_count",
     "SOLAR_IRRADIANCE",
     "ArrayOrientation",
+    "DutyCycles",
+    "LoadItem",
+    "PowerBudget",
     "PowerSystem",
     "SizedPowerSystem",
     "compute_beta_angle_range",
@@ -61,6 +72,7 @@ __all__ = [
     "LIFETIME_HORIZON",
     "MAX_ECCENTRICITY",
     "OrbitError",
+    "MassBudget",
     "SizedSpacecraft",
     "SpacecraftSizing",
     "size_spacecraft",
