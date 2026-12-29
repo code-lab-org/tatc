@@ -6,12 +6,13 @@ Unit tests for the velocity budgets of the tatc.sizing module.
 
 import math
 import unittest
+import warnings
 from datetime import datetime, timedelta, timezone
 
 from pydantic import ValidationError
 
 from tatc.constants import EARTH_MEAN_RADIUS, EARTH_MU, STANDARD_GRAVITY
-from tatc.schemas import CircularOrbit, KeplerianOrbit
+from tatc.schemas import CircularOrbit, GeosynchronousOrbit, KeplerianOrbit
 from tatc.sizing import (
     DeltaVBudget,
     DisposalRule,
@@ -212,8 +213,26 @@ class TestDisposal(unittest.TestCase):
         # perigees of about 1968 km and 2088 km
         inside = compute_delta_v_budget(orbit(2010e3), 100, 5, disposal=rule)
         self.assertGreater(inside.disposal, 0)
-        above = compute_delta_v_budget(orbit(2130e3), 100, 5, disposal=rule)
+        with self.assertWarnsRegex(UserWarning, "graveyard"):
+            above = compute_delta_v_budget(orbit(2130e3), 100, 5, disposal=rule)
         self.assertEqual(above.disposal, 0)
+
+    def test_above_low_earth_orbit(self):
+        """
+        Tests that the budget of a geosynchronous orbit warns that it leaves
+        out station-keeping and disposal, unless their velocity is given or it
+        has no disposal.
+        """
+        orbit = GeosynchronousOrbit(longitude=-75, epoch=EPOCH)
+        with self.assertWarnsRegex(UserWarning, "station-keeping"):
+            budget = compute_delta_v_budget(orbit, 30, 15)
+        self.assertEqual(budget.total, 0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(
+                compute_delta_v_budget(orbit, 30, 15, other=750).total, 750
+            )
+            compute_delta_v_budget(orbit, 30, 15, disposal=None)
 
     def test_lowered_perigee(self):
         """

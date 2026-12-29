@@ -11,6 +11,7 @@ import math
 from datetime import datetime
 from functools import lru_cache
 
+from .._core.warnings import warn
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.orbit import AllOrbits
 from ..utils.atmosphere import SolarActivity, varies_over_time
@@ -65,6 +66,27 @@ def check_near_circular(orbit: AllOrbits) -> None:
         raise OrbitError(
             "velocity budgets (of propulsion) are of near-circular orbits "
             + f"(eccentricity at most {MAX_ECCENTRICITY}), not {eccentricity:.4f}"
+        )
+
+
+def warn_if_eccentric(orbit: AllOrbits) -> None:
+    """
+    Warns if an orbit is not near-circular, as those of eclipses are: the
+    fraction of an eccentric orbit in eclipse depends on where its perigee
+    is relative to the Earth's shadow, and may be much more than that of the
+    circular orbit of its mean altitude.
+
+    Args:
+        orbit (AllOrbits): The orbit.
+    """
+    eccentricity = orbit.get_eccentricity()
+    if eccentricity > MAX_ECCENTRICITY:
+        warn(
+            f"the eclipses of an orbit with an eccentricity of {eccentricity:.4g} "
+            + "are computed as those of a circular orbit of its mean altitude, and "
+            + "may be much longer (or shorter), as may the battery and arrays "
+            + "sized for them: find them from the orbit's track (see sat_sunlit of "
+            + "tatc.analysis.collect_orbit_track)"
         )
 
 
