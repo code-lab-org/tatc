@@ -99,6 +99,12 @@ Agility
 .. autopydantic_model:: tatc.schemas.Agility
   :members:
 
+Pointing Limits
+---------------
+
+.. autopydantic_model:: tatc.schemas.PointingLimits
+  :members:
+
 Satellite
 ---------
 

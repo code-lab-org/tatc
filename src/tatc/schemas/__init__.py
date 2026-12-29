@@ -57,6 +57,7 @@ from .orbit import (
     TundraOrbit,
     TwoLineElements,
 )
+from .pointing_limits import PointingLimits
 from .resources import InstrumentPerformance, InstrumentResources, SpacecraftResources
 from .space import (
     AllSpaceObjects,
@@ -133,6 +134,7 @@ __all__ = [
     "PixelShape",
     "Point",
     "PointedInstrument",
+    "PointingLimits",
     "PrecessingOrbit",
     "RadarBand",
     "ReceiverAntenna",
