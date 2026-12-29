@@ -21,6 +21,8 @@ from .._core.time import to_utc_timestamp
 from ..schemas import PowerLoads, PowerSupply, Satellite
 from ._tasking_storage import combine_downlinks, select_downlinks
 from ._timelines import _Image
+from .communications._observation_data import get_column
+from .communications.link_sampling import _get_terminals
 from .energy import _check_names, _find_sunlight, _get_option
 
 _TOLERANCE = 1e-9
@@ -235,6 +237,35 @@ def _get_battery_power(
     ) / supply.discharge_efficiency
 
 
+def _name_transmitters(satellite: Satellite, downlinks: pd.DataFrame) -> pd.DataFrame:
+    """
+    Names the transmitters of the downlinks of a satellite that name none: one
+    downlink by each of its transmitters for that link, since a data flow may
+    send by all of them at once, even to one station (of several antennas).
+    """
+    names, indices, relays = (
+        get_column(downlinks, column)
+        for column in ("transmitter", "transmitter_index", "relay")
+    )
+    links = [terminal.link for terminal in _get_terminals(satellite)]
+    # (one that is not known, for a satellite without any for the link)
+    among = {
+        link: [k for k, other in enumerate(links) if other == link] or [None]
+        for link in ("downlink", "crosslink")
+    }
+    found = [
+        (
+            among["downlink" if relay is None else "crosslink"]
+            if name is None and index is None
+            else [index]
+        )
+        for name, index, relay in zip(names, indices, relays)
+    ]
+    return downlinks.assign(
+        transmitter_index=pd.Series(found, index=downlinks.index, dtype=object)
+    ).explode("transmitter_index", ignore_index=True)
+
+
 def _get_energy_limit(
     satellite: Satellite,
     instrument_index: int,
@@ -262,7 +293,7 @@ def _get_energy_limit(
     is_lit, turns = _find_sunlight(satellite, start, duration)
     links = np.zeros(1), np.zeros(0)
     if downlinks is not None:
-        links = combine_downlinks(downlinks, period)
+        links = combine_downlinks(_name_transmitters(satellite, downlinks), period)
         if links[1].any() and loads.transmitting is None:
             raise ValueError(
                 f"the transmitting load of satellite {satellite.name!r}, which "
@@ -297,8 +328,9 @@ def _get_energy_limit(
         raise ValueError(
             f"the supply of satellite {satellite.name!r} does not power its idle "
             f"load and downlinks, without images: its battery is below its "
-            f"allowed charge by {time}. It transmits throughout its downlinks: "
-            "give those that it needs, or a larger supply"
+            f"allowed charge by {time}. It transmits throughout its downlinks, by "
+            "all of its transmitters if they name none: give those that it needs, "
+            "or a larger supply"
         )
     return limit
 

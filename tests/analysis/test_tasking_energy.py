@@ -29,7 +29,10 @@ from tatc.schemas import (
     PowerLoads,
     PowerSupply,
     Satellite,
+    SpacecraftCommunications,
     SpacecraftResources,
+    StationCommunications,
+    Transmitter,
 )
 
 START = datetime(2025, 3, 20, tzinfo=timezone.utc)
@@ -277,6 +280,70 @@ class TestScheduleEnergy(unittest.TestCase):
         for links in (contacts, flow.schedule):
             summary = _balance(satellite, plan, links=links)
             self.assertTrue(summary["sufficient"].iloc[0])
+
+    def test_transmitters(self):
+        """
+        Tests that the battery powers all transmitters of a satellite at once
+        during contacts that name none, by which a data flow sends with two
+        stations at once or with one of several antennas, and only those that
+        its links name.
+        """
+        satellite = _satellite(power=300).model_copy(
+            update={
+                "communications": SpacecraftCommunications(
+                    transmitters=[
+                        Transmitter(band="X", max_data_rate=50e6),
+                        Transmitter(band="S", max_data_rate=5e6),
+                        Transmitter(band="Ka", link="crosslink", max_data_rate=5e6),
+                    ]
+                )
+            }
+        )
+        supply = PowerSupply(
+            array_power=85, battery_capacity=90, depth_of_discharge=0.4
+        )
+        loads = PowerLoads(idle=20, slewing=60, transmitting=45)
+        single = StationCommunications(antennas=1)
+        near = GroundStation(
+            name="h", latitude=42, longitude=-80, communications=single
+        )
+        for name, stations, most in (
+            (
+                "stations",
+                [STATION.model_copy(update={"communications": single}), near],
+                2,
+            ),
+            ("antennas", [STATION], 2),
+            ("antenna", [near], 1),
+        ):
+            with self.subTest(name):
+                contacts = collect_downlinks(stations, satellite, START, END)
+                options = {"supply": supply, "loads": loads}
+                plan = _schedule(satellite, _requests(), downlinks=contacts, **options)
+                self.assertGreater(len(plan.observations), 30)
+                _, flow = compute_data_flow(
+                    plan.observations,
+                    contacts,
+                    [satellite],
+                    stations,
+                    start=START,
+                    end=END,
+                    model=DataFlow(generation="observations", release="end"),
+                )
+                self.assertEqual(
+                    flow.links.groupby("start")["transmitter_index"].nunique().max(),
+                    most,
+                )
+                summary = _balance(satellite, plan, supply, loads, flow.schedule)
+                self.assertTrue(summary["sufficient"].iloc[0])
+                named = _schedule(
+                    satellite, _requests(), downlinks=flow.links, **options
+                )
+                summary = _balance(satellite, named, supply, loads, flow.links)
+                self.assertTrue(summary["sufficient"].iloc[0])
+                if most == 1:
+                    # one transmitter at a time takes less than both
+                    self.assertGreater(len(named.observations), len(plan.observations))
 
     def test_search(self):
         """

@@ -570,7 +570,10 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     plan is then sufficient). A satellite transmits throughout its downlinks,
     if given, whether or not it has data for them, so that a plan has the
     energy to send its images. Contacts at once of a transmitter count once
-    (and each, in `compute_energy_balance`).
+    (and each, in `compute_energy_balance`). During those that name no
+    transmitter, such as those of `collect_downlinks`, it transmits by all of
+    its transmitters for the link, as a data flow may: give the `links` of a
+    data flow for only those that it takes.
 
     Opportunities may be given, rather than collected from the satellites'
     tracks (such as those of other tools, for comparisons), taken as they
