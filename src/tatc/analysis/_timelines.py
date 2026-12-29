@@ -210,13 +210,17 @@ def _get_conditions(
     agility: Agility,
     dwell: timedelta,
     times: tuple[pd.Timestamp, pd.Timestamp],
+    reach: float | None = None,
 ) -> tuple[Callable[[npt.NDArray], npt.NDArray], Callable[[npt.NDArray], npt.NDArray]]:
     """
     Gets the conditions of the times at which an image fits between two images
     of a timeline (or the start of the period, or none after it): that there
     is time to slew to its view from the previous image (or from nadir), from
     the time at which the satellite is free, and from its view to the next
-    image. They are functions of whole microseconds from an origin.
+    image; and that its target is within the reach of the body at its start (with
+    the first condition, as it begins to be when the target approaches) and at
+    its end (with the second, as it ceases to be when the target recedes).
+    They are functions of whole microseconds from an origin.
 
     Args:
         neighbors (tuple[_Image | None, _Image | None]): The images.
@@ -225,6 +229,8 @@ def _get_conditions(
         dwell (datetime.timedelta): The dwell time of the image.
         times (tuple[pandas.Timestamp, pandas.Timestamp]): The time at which
             the satellite is free, and the origin.
+        reach (float | None): The reach of the body (degrees from nadir), or
+            `None` for no limit.
 
     Returns:
         tuple[Callable[[numpy.typing.NDArray], numpy.typing.NDArray], ...]:
@@ -237,20 +243,28 @@ def _get_conditions(
     offset = (origin - pointing.start).total_seconds()
     held = pd.Timedelta(dwell).total_seconds()
 
+    def is_within(seconds: npt.NDArray) -> npt.NDArray:
+        if reach is None:
+            return np.ones(len(seconds), dtype=bool)
+        return pointing.is_within(reach, offset + seconds, _ANGLE_TOLERANCE)
+
     def after(microseconds: npt.NDArray) -> npt.NDArray:
         seconds = microseconds * 1e-6
         slews = pointing.get_slew_angles(agility, view, offset + seconds)
-        return waited + seconds + _TIME_TOLERANCE >= agility.get_slew_time(slews)
+        return (
+            waited + seconds + _TIME_TOLERANCE >= agility.get_slew_time(slews)
+        ) & is_within(seconds)
 
     def until(microseconds: npt.NDArray) -> npt.NDArray:
-        if following is None:
-            return np.ones(len(microseconds), dtype=bool)
         seconds = microseconds * 1e-6
+        within = is_within(held + seconds)
+        if following is None:
+            return within
         left = (following.start - origin).total_seconds() - held - seconds
         slews = pointing.get_slew_angles(
             agility, following.first, offset + held + seconds
         )
-        return left + _TIME_TOLERANCE >= agility.get_slew_time(slews)
+        return (left + _TIME_TOLERANCE >= agility.get_slew_time(slews)) & within
 
     return after, until
 
@@ -278,18 +292,12 @@ def _fit_between(
     while True:
         time = earliest.ceil("us")
         room = _find_first(
-            _get_conditions(neighbors, pointing, agility, dwell, (free, time)),
+            _get_conditions(neighbors, pointing, agility, dwell, (free, time), reach),
             (closes - pd.Timedelta(dwell) - time) // pd.Timedelta(microseconds=1),
         )
         if room is None:
             return None
         time += pd.Timedelta(microseconds=room)
-        finish = time + pd.Timedelta(dwell)
-        if reach is not None and any(
-            pointing.view(t).off_nadir > reach + _ANGLE_TOLERANCE
-            for t in (time, finish)
-        ):
-            return None
         if limit is not None:
             period, most = limit
             orbit = _get_orbit(time, start, period)
@@ -341,14 +349,16 @@ def _get_costs(
     """
     Gets the costs of the times of an image between two others: the angle
     (degrees) of its view from nadir in the middle of the image, or infinite
-    if it does not fit (see `_get_conditions`), is beyond the reach of the
-    body, or is in a full orbit (of an orbital period, in seconds, from the
+    if it does not fit within the reach of the body (see `_get_conditions`)
+    or is in a full orbit (of an orbital period, in seconds, from the
     start of the period). They are a function of whole microseconds from an
     origin, given with the start of the period.
     """
     start, origin = times
     free = start if neighbors[0] is None else neighbors[0].end
-    after, until = _get_conditions(neighbors, pointing, agility, dwell, (free, origin))
+    after, until = _get_conditions(
+        neighbors, pointing, agility, dwell, (free, origin), reach
+    )
     offset = (origin - pointing.start).total_seconds()
     elapsed = _count_microseconds(origin - start)
     held = pd.Timedelta(dwell).total_seconds()
@@ -356,10 +366,6 @@ def _get_costs(
     def get_costs(microseconds: npt.NDArray) -> npt.NDArray:
         seconds = microseconds * 1e-6
         fits = after(microseconds) & until(microseconds)
-        if reach is not None:
-            for edge in (0.0, held):
-                angles = pointing.get_off_nadir(offset + seconds + edge)
-                fits &= angles <= reach + _ANGLE_TOLERANCE
         if full is not None:
             since = elapsed + microseconds.astype(np.int64)
             fits &= ~np.isin(_get_orbits(since, full[0]), full[1])

@@ -451,6 +451,37 @@ class TestPreference(unittest.TestCase):
         self.assertGreater(len(orbits), 0)
         self.assertEqual(orbits.value_counts().max(), 2)
 
+    def test_beyond_reach(self):
+        """
+        Tests that images are at the same times during given opportunities
+        that also have times at which their targets are out of reach, or on the
+        other side of the Earth, where the angle from nadir is small as well.
+        """
+        requests = _requests(40)
+        opportunities = collect_imaging_opportunities(SATELLITE, requests, START, END)
+        images = [
+            schedule_tasks(
+                SATELLITE,
+                requests,
+                START,
+                END,
+                AGILITY,
+                dwell=DWELL,
+                opportunities=opportunities.assign(
+                    start=opportunities["start"] - margin,
+                    end=opportunities["end"] + margin,
+                ),
+                prefer="least_off_nadir",
+            ).observations
+            for margin in pd.to_timedelta([0, 1, 3600], unit="s")
+        ]
+        self.assertGreater(len(images[0]), 0)
+        for found in images[1:]:
+            self.assertGreater(found["platform_alt"].min(), 0)
+            self.assertEqual(list(found["request"]), list(images[0]["request"]))
+            shifts = (found["start"] - images[0]["start"]).dt.total_seconds()
+            self.assertLess(shifts.abs().max(), 0.1)
+
     def test_least_between_samples(self):
         """
         Tests that an image is on the pass closest to nadir, if it is closest
