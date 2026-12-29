@@ -12,7 +12,9 @@ import dataclasses
 import functools
 import io
 import json
+import sys
 import tempfile
+import types
 import unittest
 import warnings
 import zipfile
@@ -62,7 +64,12 @@ from tatc.tradespace import (
     summarize,
 )
 from tatc.tradespace.archives import read_frame, write_frame
-from tatc.tradespace.inventory import Inventory, _arguments_in, _units_in
+from tatc.tradespace.inventory import (
+    Inventory,
+    _arguments_in,
+    _class_source_of,
+    _units_in,
+)
 from tatc.tradespace.record import _escape, _parents_of
 
 START = datetime(2026, 7, 1, tzinfo=timezone.utc)
@@ -487,6 +494,92 @@ class TestInventory(unittest.TestCase):
                 "SCALE": 2.5,
             },
         )
+
+    def test_imports_of_functions(self):
+        # pylint: disable=import-outside-toplevel, import-error
+        def score(n):
+            import record_helpers
+            import record_package.gains as gains
+            import record_package.losses
+            from record_helpers import RATE, shifted as moved
+            from record_package import gains as others
+            from tatc.constants import EARTH_MEAN_RADIUS
+
+            def inner():
+                return moved(n) * RATE * others.LOW
+
+            return (
+                inner()
+                + record_helpers.scaled(n)
+                + gains.HIGH
+                + record_package.losses.LOSS
+                + EARTH_MEAN_RADIUS
+            )
+
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / "record_package"
+            package.mkdir()
+            for path, text in (
+                (
+                    Path(folder) / "record_helpers.py",
+                    "RATE = 3\nSHIFT = 4\nFACTOR = 5\nUNUSED = 6\n\n"
+                    "def shifted(n):\n    return n + SHIFT\n\n"
+                    "def scaled(n):\n    return n * FACTOR\n",
+                ),
+                (package / "__init__.py", ""),
+                (package / "gains.py", "LOW = 7\nHIGH = 8\nUNUSED = 9\n"),
+                (package / "losses.py", "LOSS = 10\nUNUSED = 11\n"),
+            ):
+                path.write_text(text, encoding="utf-8")
+            with mock.patch.object(sys, "path", [folder, *sys.path]):
+                self.addCleanup(
+                    lambda: [
+                        sys.modules.pop(name)
+                        for name in list(sys.modules)
+                        if name.startswith(("record_helpers", "record_package"))
+                    ]
+                )
+                inventory = Inventory()
+                inventory.add_function(score, "evaluate")
+        values = {row["name"]: row["value"] for row in inventory.assumptions}
+        radius = values.pop("EARTH_MEAN_RADIUS")
+        self.assertGreater(radius, 6e6)
+        self.assertEqual(
+            values,
+            {
+                "RATE": 3,
+                "SHIFT": 4,
+                "FACTOR": 5,
+                "others.LOW": 7,
+                "gains.HIGH": 8,
+                "record_package.losses.LOSS": 10,
+            },
+        )
+        functions = {row["name"]: row for row in inventory.functions}
+        self.assertEqual(set(functions), {"score", "shifted", "scaled"})
+        self.assertIn("return n + SHIFT", functions["shifted"]["code"])
+
+    def test_classes_of_notebooks(self):
+        cells = [
+            "",
+            "@dataclass\nclass Rate:\n    low: int = 1\n",
+            "class Rate(:",
+            "import dataclasses\n\n"
+            "@dataclasses.dataclass\nclass Rate:\n    low: int = 2\n\nx = 1",
+            "print(Rate)",
+        ]
+        names = {"__name__": "__main__", "_ih": cells}
+        exec(cells[3], names)  # pylint: disable=exec-used
+        notebook = types.ModuleType("__main__")
+        vars(notebook).update(names)
+        kind = names["Rate"]
+        with mock.patch.dict(sys.modules, {"__main__": notebook}):
+            self.assertEqual(
+                _class_source_of(kind),
+                "@dataclasses.dataclass\nclass Rate:\n    low: int = 2",
+            )
+            notebook.Rate = None  # (the cells may define another)
+            self.assertEqual(_class_source_of(kind), "")
 
     def test_classes_as_functions(self):
         record = record_study(Study(SPACE, Link, len))
