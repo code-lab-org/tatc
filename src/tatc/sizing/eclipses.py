@@ -113,7 +113,9 @@ def compute_eccentric_eclipses(
     parts = []
     for first in range(0, len(beta), _BLOCK):
         angle = np.radians(azimuth[first : first + _BLOCK, np.newaxis])
-        cosine = np.cos(np.radians(beta[first : first + _BLOCK, np.newaxis]))
+        degrees = beta[first : first + _BLOCK, np.newaxis]
+        # exactly 0 with the sun normal to the orbit
+        cosine = np.where(np.abs(degrees) < 90, np.cos(np.radians(degrees)), 0.0)
         # of the angles between the directions of the satellite and the sun,
         # from the zenith and from the flow
         zenith = cosine * (np.cos(angle) * along + np.sin(angle) * across)
@@ -154,10 +156,11 @@ def _compute_life_eclipses(
     epoch: datetime,
     start: datetime,
     duration: float,
+    hold_perigee: bool,
 ) -> EccentricEclipses:
     """
-    Computes the eclipses of an eccentric orbit each day of a duration (years),
-    cached for the many spacecraft that share orbits.
+    Computes the eclipses of an eccentric orbit each day of a duration (years; see
+    `compute_life_eclipses`), cached for the many spacecraft that share orbits.
     """
     # pylint: disable=too-many-positional-arguments
     days = max(1, math.ceil(duration * 365.25))
@@ -166,7 +169,8 @@ def _compute_life_eclipses(
     )
     elements = (semimajor_axis, inclination, eccentricity)
     nodes = np.radians(node + compute_j2_raan_rate(*elements) * elapsed)
-    perigees = np.radians(perigee + compute_j2_aop_rate(*elements) * elapsed)
+    turn = 0.0 if hold_perigee else compute_j2_aop_rate(*elements)
+    perigees = np.radians(perigee + turn * elapsed)
     tilt = math.radians(inclination)
     x, y, z = get_sun_directions(start, days)
     # along the line of nodes, ahead of it in the plane, and normal to it
@@ -183,17 +187,19 @@ def _compute_life_eclipses(
 
 
 def compute_life_eclipses(
-    orbit: AllOrbits, duration: float, start: datetime
+    orbit: AllOrbits, duration: float, start: datetime, hold_perigee: bool = False
 ) -> EccentricEclipses:
     """
     Computes the eclipses of an eccentric orbit each day of a duration, as the
-    sun moves and the orbit's node and perigee drift by the Earth's oblateness
-    (J2).
+    sun moves and the orbit's node and perigee (unless it is held) drift by the
+    Earth's oblateness (J2).
 
     Args:
         orbit (AllOrbits): The orbit.
         duration (float): The duration (years).
         start (datetime.datetime): The start.
+        hold_perigee (bool): Whether station-keeping holds the argument of
+            perigee (see `tatc.sizing.StationKeeping`).
 
     Returns:
         EccentricEclipses: The eclipses, a revolution each day.
@@ -207,6 +213,7 @@ def compute_life_eclipses(
         orbit.get_epoch(),
         start,
         float(duration),
+        hold_perigee,
     )
 
 

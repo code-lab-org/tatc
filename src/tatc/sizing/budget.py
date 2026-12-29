@@ -509,6 +509,26 @@ def _compute_disposal_delta_v(
     return lowering(lower)
 
 
+def get_graveyard_altitude(orbit: AllOrbits, rule: DisposalRule) -> float | None:
+    """
+    Gets the altitude of the graveyard orbit to which a disposal rule raises a
+    satellite.
+
+    Args:
+        orbit (AllOrbits): The orbit of the satellite.
+        rule (DisposalRule): The rule.
+
+    Returns:
+        float | None: The altitude (meters above the mean radius), or `None` if the
+            rule raises it to none: its orbit is not geosynchronous, or is already
+            as high.
+    """
+    if rule.graveyard_raise is None or not is_geosynchronous(orbit):
+        return None
+    altitude = GEOSYNCHRONOUS_ALTITUDE + rule.graveyard_raise
+    return altitude if altitude > get_mean_altitude(orbit) else None
+
+
 def compute_delta_v_budget(
     orbit: AllOrbits,
     ballistic_coefficient: float,
@@ -665,8 +685,8 @@ def compute_delta_v_budget(
                 start + timedelta(seconds=design_life * YEAR_S),
             )
         elif disposal.graveyard_raise is not None and is_geosynchronous(orbit):
-            graveyard = GEOSYNCHRONOUS_ALTITUDE + disposal.graveyard_raise
-            if graveyard > altitude:
+            graveyard = get_graveyard_altitude(orbit, disposal)
+            if graveyard is not None:
                 disposed = float(
                     compute_hohmann_delta_v(radius, EARTH_MEAN_RADIUS + graveyard)
                 )

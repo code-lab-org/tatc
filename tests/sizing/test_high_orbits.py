@@ -19,6 +19,7 @@ from tatc.schemas import (
     CircularOrbit,
     GeosynchronousOrbit,
     KeplerianOrbit,
+    MOGConstellation,
     MolniyaOrbit,
     PowerLoads,
     Satellite,
@@ -46,7 +47,11 @@ from tatc.sizing import (
     size_spacecraft,
 )
 from tatc.sizing.eclipses import compute_eccentric_eclipses, compute_life_eclipses
-from tatc.sizing.station_keeping import _get_drift_rates, _get_longitude_acceleration
+from tatc.sizing.station_keeping import (
+    _get_drift_rates,
+    _get_longitude_acceleration,
+    _get_vector_rates,
+)
 from tatc.utils import compute_drag_acceleration, compute_drag_delta_v
 from tatc.utils.decay import compute_decay_rates
 from tatc.utils.orbital import (
@@ -72,6 +77,17 @@ POWER_SYSTEM = PowerSystem(
     depth_of_discharge=0.6,
     degradation=0.02,
 )
+
+
+def _get_eccentric(semimajor_axis, eccentricity, inclination, perigee_argument=270):
+    return KeplerianOrbit(
+        semimajor_axis=semimajor_axis,
+        eccentricity=eccentricity,
+        inclination=inclination,
+        perigee_argument=perigee_argument,
+        right_ascension_ascending_node=40,
+        epoch=EPOCH,
+    )
 
 
 def _get_geosynchronous(eccentricity, inclination, node, epoch=EPOCH):
@@ -192,6 +208,105 @@ class TestStationKeeping(unittest.TestCase):
                 compute_station_keeping(orbit, 15).inclination / flat, 1, delta=0.05
             )
 
+    def test_low_equatorial(self):
+        """
+        Tests that the Earth's oblateness, which turns the plane of an equatorial
+        orbit as it tilts, keeps the pull of the Moon and the Sun from adding up
+        over a year: the tilt is at most `2 f / w`, for its rate `f` without the
+        oblateness and the rate `w` at which the oblateness turns it.
+        """
+        for semimajor_axis in (6971e3, 12000e3):
+            speed = math.sqrt(EARTH_MU / semimajor_axis)
+            turn = -math.radians(compute_j2_raan_rate(semimajor_axis, 0, 0))
+            fastest = max(
+                math.hypot(
+                    *_get_drift_rates((semimajor_axis, 0.0, 0.0, 0.0, 0.0), day)[:2]
+                )
+                for day in range(8766, 8766 + 5 * 366, 5)
+            )
+            for inclination in (0, 0.49):
+                held = compute_station_keeping(
+                    _get_eccentric(semimajor_axis, 0, inclination), 5
+                ).inclination
+                self.assertGreater(held, 0)
+                self.assertLess(held, 5 * speed * 2 * fastest / turn)
+                # far less than of a drift in a fixed direction
+                self.assertLess(held, 0.2 * speed * fastest * 5 * YEAR)
+
+    def test_equatorial_integration(self):
+        """
+        Tests that the velocity to hold equatorial orbits is that of the tilt, at the
+        end of each year, of the vector of their angular momentum, integrated with
+        the oblateness on its tilted plane.
+        """
+        cases = ((12000e3, 0.0, 0), (24400e3, 0.72, 178), (24400e3, 0.72, 270))
+        first = (EPOCH - datetime(2000, 1, 1, 12, tzinfo=timezone.utc)).days + 0.5
+        for semimajor_axis, eccentricity, perigee_argument in cases:
+            size = math.sqrt(1 - eccentricity**2)
+            turn = compute_j2_raan_rate(semimajor_axis, 0, eccentricity) * 86400
+
+            # pylint: disable-next=cell-var-from-loop
+            def get_rate(momentum, day):
+                angle = math.radians(40 + perigee_argument + turn * day)
+                toward = np.array([math.cos(angle), math.sin(angle), 0.0])
+                normal = momentum / size
+                toward -= normal * (toward @ normal)
+                toward *= eccentricity / np.linalg.norm(toward)
+                rates = _get_vector_rates(
+                    semimajor_axis, tuple(momentum), tuple(toward), first + day
+                )
+                return np.array(rates[0]) * 86400
+
+            tilt = 0.0
+            for year in range(2):
+                momentum = np.array([0.0, 0.0, size])
+                for day in 365.25 * year + np.arange(0, 365.25, 0.75):
+                    middle = momentum + 0.375 * get_rate(momentum, day)
+                    momentum = momentum + 0.75 * get_rate(middle, day + 0.375)
+                tilt += math.hypot(*momentum[:2]) / size
+            speed = math.sqrt(EARTH_MU / semimajor_axis) / size
+            farther = 1 - eccentricity * abs(math.cos(math.radians(perigee_argument)))
+            orbit = _get_eccentric(semimajor_axis, eccentricity, 0, perigee_argument)
+            self.assertAlmostEqual(
+                compute_station_keeping(orbit, 2).inclination
+                / (tilt * speed * farther),
+                1,
+                delta=0.02,
+            )
+
+    def test_free_perigee(self):
+        """
+        Tests that a perigee that is not held turns, by the Earth's oblateness,
+        from the epoch and over the life, and with it the drift of the inclination.
+        """
+        free = StationKeeping(perigee=False)
+        orbit = _get_eccentric(26561744, 0.7, 50)
+        # as integrated in steps of half a day
+        self.assertAlmostEqual(
+            compute_station_keeping(orbit, 5, free).inclination, 162, delta=5
+        )
+        self.assertAlmostEqual(
+            compute_station_keeping(orbit, 5).inclination, 52.8, delta=1
+        )
+        # a day, years after the epoch
+        for days in (0, 400, 1000):
+            start = EPOCH + timedelta(days=days)
+            node = 40 + compute_j2_raan_rate(26561744, 50, 0.7) * days * 86400
+            perigee = 270 + compute_j2_aop_rate(26561744, 50, 0.7) * days * 86400
+            elapsed = start - datetime(2000, 1, 1, 12, tzinfo=timezone.utc)
+            rate = _get_drift_rates(
+                (26561744, 0.7, *(math.radians(a) for a in (50, node, perigee))),
+                elapsed / timedelta(days=1) + 0.5,
+            )[0]
+            speed = math.sqrt(EARTH_MU / (26561744 * (1 - 0.7**2)))
+            farther = 1 - 0.7 * abs(math.cos(math.radians(perigee)))
+            self.assertAlmostEqual(
+                compute_station_keeping(orbit, 1 / 365.25, free, start).inclination
+                / (abs(rate) * 86400 * speed * farther),
+                1,
+                places=3,
+            )
+
     def test_inclination_burns(self):
         """
         Tests that the inclination of an eccentric orbit is corrected at the
@@ -228,18 +343,23 @@ class TestStationKeeping(unittest.TestCase):
 
     def test_options(self):
         """
-        Tests that only the elements to hold take velocity, by orbit.
+        Tests that only the elements to hold take velocity, by orbit, and that
+        holding the perigee changes that of the inclination of eccentric orbits.
         """
         none = StationKeeping(inclination=False, perigee=False, longitude=False)
         for orbit in (GEO, MOLNIYA, TUNDRA):
             self.assertEqual(compute_station_keeping(orbit, 5, none).total, 0)
             every = compute_station_keeping(orbit, 5)
+            free = compute_station_keeping(orbit, 5, StationKeeping(perigee=False))
+            if orbit is not GEO:
+                self.assertNotAlmostEqual(free.inclination, every.inclination, 1)
             for name in ("inclination", "perigee", "longitude"):
                 one = compute_station_keeping(
                     orbit, 5, none.model_copy(update={name: True})
                 )
-                self.assertAlmostEqual(getattr(one, name), getattr(every, name))
-                self.assertAlmostEqual(one.total, getattr(every, name))
+                expected = getattr(every if name == "perigee" else free, name)
+                self.assertAlmostEqual(getattr(one, name), expected)
+                self.assertAlmostEqual(one.total, expected)
         self.assertEqual(compute_station_keeping(GEO, 5).perigee, 0)
         self.assertEqual(compute_station_keeping(MOLNIYA, 5).longitude, 0)
         self.assertGreater(compute_station_keeping(MOLNIYA, 5).perigee, 0)
@@ -497,6 +617,52 @@ class TestEccentricEclipses(unittest.TestCase):
             anywhere = size_power_system(given, 100, orbit, 1)
             self.assertGreaterEqual(anywhere.eclipse_fraction, longest - 1e-3)
 
+    def test_normal_sun(self):
+        """
+        Tests that arrays in the local horizontal plane collect no power with the
+        sun normal to an eccentric orbit, as to a circular one.
+        """
+        normal = compute_eccentric_eclipses(
+            26561744, 0.7, np.array([-90.0, 90.0]), np.zeros(2)
+        )
+        np.testing.assert_array_equal(normal.horizontal, 0)
+        np.testing.assert_allclose(normal.rolling, 1)
+        np.testing.assert_array_equal(normal.fraction, 0)
+        system = POWER_SYSTEM.model_copy(
+            update={"orientation_factor": "horizontal", "beta_angle": (0, 90)}
+        )
+        for orbit in (MOLNIYA, _get_eccentric(8000e3, 0.001, 50)):
+            with self.assertRaisesRegex(OrbitError, "no power at a beta angle of 90"):
+                size_power_system(system, 100, orbit, 1)
+
+    def test_held_perigee(self):
+        """
+        Tests that the eclipses of an orbit whose perigee is held are those of its
+        perigee as it is, as the node drifts.
+        """
+        orbit = _get_eccentric(42164172, 0.4, 40)
+        drifting = compute_longest_eclipse_fraction(orbit, 15)
+        held = compute_longest_eclipse_fraction(orbit, 15, hold_perigee=True)
+        self.assertLess(held, 0.85 * drifting)
+        sized = size_power_system(POWER_SYSTEM, 100, orbit, 15, hold_perigee=True)
+        self.assertAlmostEqual(sized.eclipse_fraction, held)
+        # the perigee drifts by nothing at first, and years later
+        later = EPOCH + timedelta(days=3650)
+        first, last = (
+            [
+                compute_life_eclipses(orbit, 0.0, start, hold).fraction[0]
+                for hold in (False, True)
+            ]
+            for start in (EPOCH + timedelta(days=75), later)
+        )
+        self.assertAlmostEqual(first[0], first[1], delta=0.002)
+        turned = _get_eccentric(
+            42164172, 0.4, 40, 270 + compute_j2_aop_rate(42164172, 40, 0.4) * 3.1536e8
+        )
+        self.assertAlmostEqual(
+            compute_life_eclipses(turned, 0.0, later, True).fraction[0], last[0]
+        )
+
     def test_energy_balance(self):
         """
         Tests that the arrays and battery sized for a highly elliptical orbit
@@ -598,3 +764,88 @@ class TestSizeHighSpacecraft(unittest.TestCase):
                 getattr(sized.power_system, name),
                 max(getattr(member.power_system, name) for member in members),
             )
+
+    def test_held_perigee(self):
+        """
+        Tests that the battery is sized for the eclipses of a held perigee only if
+        propulsion and station-keeping hold it.
+        """
+        orbit = _get_eccentric(42164172, 0.4, 40)
+        satellite = Satellite(name="satellite", orbit=orbit)
+        drifting, held = (
+            compute_longest_eclipse_fraction(orbit, 10, hold_perigee=hold)
+            for hold in (False, True)
+        )
+        self.assertLess(held, drifting)
+        free = StationKeeping(perigee=False)
+        for update, expected in (
+            ({}, held),
+            ({"station_keeping": free}, drifting),
+            ({"station_keeping": None}, drifting),
+            ({"specific_impulse": None}, drifting),
+        ):
+            sizing = self.SIZING.model_copy(update={"disposal": None, **update})
+            sized = size_spacecraft(satellite, sizing)
+            self.assertAlmostEqual(sized.power_system.eclipse_fraction, expected)
+
+    def test_graveyard_propulsion(self):
+        """
+        Tests that a geosynchronous satellite below its graveyard orbit violates its
+        disposal rule without propulsion.
+        """
+        sizing = self.SIZING.model_copy(update={"specific_impulse": None})
+        above = GeosynchronousOrbit(longitude=0, epoch=EPOCH, altitude=35900e3)
+        low = DisposalRule(graveyard_raise=50e3)
+        for orbit, rule, violations in (
+            (GEO, RULE, {"disposal": 1.0}),
+            (GEO, DisposalRule(), {}),
+            (GEO, None, {}),
+            (above, RULE, {"disposal": 1.0}),
+            (above, low, {}),
+            (MOLNIYA.model_copy(), None, {}),
+            (TUNDRA, RULE, {}),
+        ):
+            sized = size_spacecraft(
+                Satellite(name="satellite", orbit=orbit),
+                sizing.model_copy(update={"disposal": rule}),
+            )
+            self.assertEqual(sized.violations, violations)
+            self.assertEqual(sized.feasible, not violations)
+
+    def test_mutual_orbiting_group(self):
+        """
+        Tests that station-keeping, that of the member that needs the most, changes
+        no other velocity of a constellation whose members' inclinations differ.
+        """
+        group = MOGConstellation(
+            name="group",
+            orbit=CircularOrbit(altitude=550e3, inclination=66, epoch=EPOCH),
+            parallel_axis=100e3,
+            transverse_axis=100e3,
+            number_satellites=6,
+        )
+        sizing = SpacecraftSizing(
+            dry_mass=100,
+            power=100,
+            design_life=5,
+            drag_area=1,
+            specific_impulse=200,
+            injection_altitude=500e3,
+            injection_inclination=66,
+            margin=0.1,
+        )
+        without = size_spacecraft(group, sizing).budget
+        budget = size_spacecraft(
+            group, sizing.model_copy(update={"station_keeping": StationKeeping()})
+        ).budget
+        for name in ("raising", "drag", "other"):
+            self.assertAlmostEqual(getattr(budget, name), getattr(without, name))
+        self.assertAlmostEqual(budget.disposal, without.disposal, delta=0.5)
+        self.assertAlmostEqual(
+            budget.station_keeping,
+            max(
+                compute_station_keeping(member.orbit, 5).total
+                for member in group.generate_members()
+            ),
+        )
+        self.assertAlmostEqual(budget.margin, 0.1 * (budget.total - budget.margin))

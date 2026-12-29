@@ -37,6 +37,7 @@ from .budget import (
     DisposalRule,
     _split_budget,
     compute_delta_v_budget,
+    get_graveyard_altitude,
 )
 from .collision import (
     DebrisFlux,
@@ -470,8 +471,8 @@ class SizedSpacecraft(BaseModel):
         + "orbit decays within its life: the shortfall over the life), "
         + "`disposal` (without propulsion, its orbit outlasts the disposal "
         + "rule's limit: the excess over the limit, or 1 for a controlled "
-        + "reentry), `power` (its payload, or loads, and thrusters, with the "
-        + "margin of the loads, use more than its "
+        + "reentry or a graveyard orbit), `power` (its payload, or loads, and "
+        + "thrusters, with the margin of the loads, use more than its "
         + "power: the excess over the power), `mass` (its dry mass exceeds its given launch "
         + "mass: the excess over the launch mass), and `propellant` (its "
         + "budget needs more propellant than its launch mass holds: the "
@@ -541,12 +542,13 @@ def size_spacecraft(
     given launch mass must hold (as it must hold the dry mass), and its
     launch mass is otherwise its dry mass and propellant. Without one, its
     orbit decays freely: its lifetime must exceed its life, and outlast it
-    by no more than its disposal rule's limit (a controlled reentry is not
-    possible).
+    by no more than its disposal rule's limit (a controlled reentry or a
+    graveyard orbit is not possible, nor is station-keeping).
 
     Satellites above low Earth orbit also need `station_keeping` (see
     `compute_station_keeping`), which for a constellation is that of the member
-    that needs the most, as it depends on the node and longitude; in
+    that needs the most, as it depends on the node and longitude (the other
+    velocities are those of the constellation's orbit); in
     geosynchronous orbit, a graveyard orbit for their disposal
     (`DisposalRule.graveyard_raise`); and mostly a transfer from their injection
     (`injection_apogee_altitude` and `injection_inclination`). A warning says that
@@ -676,7 +678,9 @@ def size_spacecraft(
     violations: dict[str, float] = {}
     if values.specific_impulse is None:
         violations.update(
-            _get_decay_violations(lifetime, values.life, sizing.disposal, perigee)
+            _get_decay_violations(
+                lifetime, values.life, sizing.disposal, orbit, perigee
+            )
         )
     launch_mass = dry_mass + propellant
     if given.launch_mass is not None:
@@ -989,7 +993,16 @@ def _size_power(
             ranges,
             (budget.daylight, budget.eclipse),
             growth * sizing.power_system.drag_coefficient * (1 + margin),
-            _get_eclipses(sizing.power_system, members, values.life, start),
+            _get_eclipses(
+                sizing.power_system,
+                members,
+                values.life,
+                start,
+                # (only propulsion holds a perigee)
+                hold_perigee=values.specific_impulse is not None
+                and sizing.station_keeping is not None
+                and sizing.station_keeping.perigee,
+            ),
         )
         drag += sizing.power_system.drag_coefficient * worst.array_area
     propulsion = None if per_drag is None else per_drag * drag
@@ -1051,12 +1064,16 @@ def _get_lifetime(
 
 
 def _get_decay_violations(
-    lifetime: float, life: float, rule: DisposalRule | None, perigee: float
+    lifetime: float,
+    life: float,
+    rule: DisposalRule | None,
+    orbit: AllOrbits,
+    perigee: float,
 ) -> dict[str, float]:
     """
     Gets the violations of a spacecraft without propulsion: an orbit that
-    decays within its life, or outlasts its disposal rule's limit (see
-    `SizedSpacecraft.violations`).
+    decays within its life, outlasts its disposal rule's limit, or is below the
+    rule's graveyard orbit (see `SizedSpacecraft.violations`).
     """
     violations = {}
     if lifetime < life:
@@ -1068,6 +1085,9 @@ def _get_decay_violations(
         elif lifetime - life > rule.limit:
             remaining = min(lifetime, _get_horizon(life, rule)) - life
             violations["disposal"] = (remaining - rule.limit) / rule.limit
+    elif rule is not None and get_graveyard_altitude(orbit, rule) is not None:
+        # a graveyard orbit needs propulsion
+        violations["disposal"] = 1.0
     return violations
 
 
@@ -1104,14 +1124,14 @@ def _size_mass(
     specific_impulse = values.specific_impulse
     if specific_impulse is None:
         return MassBudget(**parts), None
+    held = None
     if sizing.station_keeping is not None:
-        # the member of a constellation that needs the most, whose other
-        # velocities are the same
-        orbit = max(
-            members,
-            key=lambda member: compute_station_keeping(
+        # that of the member of a constellation that needs the most
+        held = max(
+            compute_station_keeping(
                 member, values.life, sizing.station_keeping, start
-            ).total,
+            ).total
+            for member in members
         )
     fixed_mass = dry_mass = MassBudget(**parts).dry
     for _ in range(_MAX_MASS_ITERATIONS):
@@ -1129,6 +1149,8 @@ def _size_mass(
             other=sizing.other_delta_v,
             margin=sizing.margin,
         )
+        if held is not None:
+            budget = _replace_station_keeping(budget, held, sizing.margin)
         maneuvers, drag_rate, growth = _split_budget(budget, specific_impulse)
         if not math.isfinite(maneuvers):
             raise OrbitError(
@@ -1153,6 +1175,24 @@ def _size_mass(
     if values.sized_mass:
         parts["tanks"] = sizing.tank_fraction * propellant
     return MassBudget(**parts, propellant=propellant), budget
+
+
+def _replace_station_keeping(
+    budget: DeltaVBudget, station_keeping: float, margin: float
+) -> DeltaVBudget:
+    """
+    Replaces the velocity of station-keeping of a budget, and so its margin (of a
+    fraction of the other velocities).
+    """
+    if station_keeping == budget.station_keeping:
+        return budget
+    others = budget.raising + budget.drag + budget.disposal + budget.other
+    return budget.model_copy(
+        update={
+            "station_keeping": station_keeping,
+            "margin": margin * (others + station_keeping),
+        }
+    )
 
 
 def _get_collision_risk(

@@ -825,7 +825,11 @@ def compute_beta_angle_range(
 
 
 def compute_longest_eclipse_fraction(
-    orbit: AllOrbits, duration: float, start: datetime | None = None
+    orbit: AllOrbits,
+    duration: float,
+    start: datetime | None = None,
+    *,
+    hold_perigee: bool = False,
 ) -> float:
     """
     Computes the largest fraction of an orbit in eclipse over a duration, at
@@ -835,21 +839,24 @@ def compute_longest_eclipse_fraction(
     its perigee is relative to the Earth's shadow, as a satellite is slowest at
     its apogee: it is the longest of its eclipses, by time, of a revolution each
     day, as the sun moves and the orbit's node and perigee drift by the Earth's
-    oblateness (J2). The Moon and the Sun also move the perigees of high orbits,
-    by a few degrees each year, which is not included.
+    oblateness (J2), unless its perigee is held. The Moon and the Sun also move the
+    perigees of high orbits, by a few degrees each year, which is not included.
 
     Args:
         orbit (AllOrbits): The orbit.
         duration (float): The duration (years).
         start (datetime.datetime | None): The start, by default the epoch
             of the orbit.
+        hold_perigee (bool): Whether station-keeping holds the argument of
+            perigee of an orbit that is not near-circular (see
+            `StationKeeping.perigee`).
 
     Returns:
         float: The fraction of the orbit in eclipse.
     """
     if orbit.get_eccentricity() > MAX_ECCENTRICITY:
         start = orbit.get_epoch() if start is None else as_aware(start, "start")
-        eclipses = compute_life_eclipses(orbit, max(1.0, duration), start)
+        eclipses = compute_life_eclipses(orbit, max(1.0, duration), start, hold_perigee)
         return float(np.max(eclipses.fraction))
     least, _ = compute_beta_angle_range(orbit, duration, start)
     return float(compute_eclipse_fraction(get_mean_altitude(orbit), least))
@@ -892,10 +899,12 @@ def _get_eclipses(
     orbits: Iterable[AllOrbits],
     life: float,
     start: datetime | None,
+    hold_perigee: bool,
 ) -> list[EccentricEclipses]:
     """
     Gets the eclipses for which to size a power system, over a life (or at the
-    beta angles that it gives), of each orbit that is not near-circular.
+    beta angles that it gives), of each orbit that is not near-circular, whose
+    argument of perigee is held or drifts.
     """
     eclipses = []
     for orbit in orbits:
@@ -906,7 +915,9 @@ def _get_eclipses(
             eclipses.append(compute_beta_eclipses(orbit, angles))
         else:
             time = orbit.get_epoch() if start is None else as_aware(start, "start")
-            eclipses.append(compute_life_eclipses(orbit, max(1.0, life), time))
+            eclipses.append(
+                compute_life_eclipses(orbit, max(1.0, life), time, hold_perigee)
+            )
     return eclipses
 
 
@@ -1010,6 +1021,8 @@ def size_power_system(
     life: float,
     start: datetime | None = None,
     eclipse_load: float | None = None,
+    *,
+    hold_perigee: bool = False,
 ) -> SizedPowerSystem:
     """
     Sizes an electrical power system for a load in daylight and eclipse in
@@ -1043,6 +1056,9 @@ def size_power_system(
             the epoch of the orbit.
         eclipse_load (float | None): The mean load (watts) in eclipse, if it
             differs from that in daylight, or `None`.
+        hold_perigee (bool): Whether station-keeping holds the argument of
+            perigee of an orbit that is not near-circular (see
+            `StationKeeping.perigee`).
 
     Returns:
         SizedPowerSystem: The sized power system.
@@ -1054,7 +1070,7 @@ def size_power_system(
     """
     beta_angles = power_system.get_beta_angles(orbit, life, start)
     loads = (load, load if eclipse_load is None else eclipse_load)
-    eclipses = _get_eclipses(power_system, [orbit], life, start)
+    eclipses = _get_eclipses(power_system, [orbit], life, start, hold_perigee)
     worst = _get_worst_case(
         power_system, orbit, life, [beta_angles], loads, eclipses=eclipses
     )

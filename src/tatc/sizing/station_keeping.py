@@ -174,11 +174,15 @@ def compute_station_keeping(
     perturbations that move it steadily: the pull of the Moon and the Sun and
     the Earth's oblateness (J2), averaged over revolutions (and that of the Moon
     over its month), and for a geosynchronous orbit, the variation of the Earth's
-    gravity with longitude. The node drifts freely, and the drift of the elements
-    held is corrected each year.
+    gravity with longitude. The node drifts freely, as does the argument of perigee
+    if it is not held (the eccentricity is taken as it is), and the drift of the
+    elements held is corrected each year. An orbit inclined by less than 0.5 degrees
+    is held as an equatorial one, against a tilt of its plane in any direction,
+    which may take more than holding the inclination alone of one just above.
 
     A drift of the inclination by `di` takes `h di / r`, for the orbit's specific
-    angular momentum `h` and the farther of its nodes at radius `r`. A drift of
+    angular momentum `h` and the farther of its nodes at radius `r` (which varies
+    as a perigee that is not held turns). A drift of
     the eccentricity by `de` and of the argument of perigee by `dw` takes
     `sqrt(mu / p) hypot(de, e dw) / 2`, for its semilatus rectum `p`, by pairs of
     burns along the velocity that leave its period as it is: the least possible
@@ -238,6 +242,7 @@ def compute_station_keeping(
             epoch,
             start,
             float(duration),
+            perigee,
         )
     longitude_delta_v = 0.0
     if held.longitude and is_geosynchronous(orbit):
@@ -444,11 +449,13 @@ def _compute_holding_delta_v(
     epoch: datetime,
     start: datetime,
     duration: float,
+    hold_perigee: bool,
 ) -> tuple[float, float]:
     """
     Computes the velocities to hold the inclination, and the eccentricity and
     argument of perigee, of an orbit (in degrees) over a duration (see
     `compute_station_keeping`), cached for the many spacecraft that share orbits.
+    The argument of perigee turns (from the epoch) unless it is held.
     """
     # pylint: disable=too-many-positional-arguments,too-many-locals
     tilt, turn = math.radians(inclination), math.radians(perigee)
@@ -463,13 +470,13 @@ def _compute_holding_delta_v(
         * (EARTH_EQUATORIAL_RADIUS / (semimajor_axis * momentum)) ** 2
     )
     precession = -oblateness * math.cos(tilt)
-    angle = (
-        math.radians(node) + precession * get_elapsed_time(epoch, start).total_seconds()
-    )
+    elapsed = get_elapsed_time(epoch, start).total_seconds()
+    angle = math.radians(node) + precession * elapsed
+    if not hold_perigee:
+        turn += oblateness * (2 - 2.5 * math.sin(tilt) ** 2) * elapsed
     days = (start.timestamp() - _J2000_TIMESTAMP) / 86400
     # the speed scale of its burns
     speed = math.sqrt(EARTH_MU / (semimajor_axis * momentum))
-    farther = 1 - eccentricity * abs(math.cos(turn))
     longest = min(_STEP, math.radians(_STEP_ANGLE) / max(2 * oblateness, 1e-12) / 86400)
     total_tilt = total_perigee = 0.0
     years = math.ceil(duration)
@@ -485,18 +492,24 @@ def _compute_holding_delta_v(
                 (semimajor_axis, eccentricity, tilt, angle, turn), middle
             )
             seconds = step * 86400
+            # the part of the speed scale that a burn at the farther node takes
+            farther = 1 - eccentricity * abs(math.cos(turn))
+            drift_x += about * seconds * farther
             if is_flat:
-                # its normal moves from near the pole in a fixed direction
-                drift_x += about * seconds
-                drift_y += over * seconds
-                node_change = 0.0
+                # its normal moves from near the pole in any direction, about which
+                # the oblateness turns it as it does the node: its drift adds up
+                # in axes that turn with the node
+                drift_y += over * seconds * farther
+                node_change = precession * seconds
             else:
-                drift_x += about * seconds
                 node_change = over * seconds / math.sin(tilt)
             angle += node_change
+            perigee_change = turning * seconds - math.cos(tilt) * node_change
+            if not hold_perigee:
+                turn += perigee_change
             drift_e += stretch * seconds
-            drift_w += turning * seconds - math.cos(tilt) * node_change
+            drift_w += perigee_change
         days += length
         total_tilt += math.hypot(drift_x, drift_y)
         total_perigee += math.hypot(drift_e, eccentricity * drift_w)
-    return speed * farther * total_tilt, speed / 2 * total_perigee
+    return speed * total_tilt, speed / 2 * total_perigee
