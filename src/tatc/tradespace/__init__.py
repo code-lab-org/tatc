@@ -141,6 +141,7 @@ from .plotting import (
     style_axes,
     use_style,
 )
+from .record import StudyRecord, record_study
 from .references import configure, value_of
 from .refinement import Refinement, refine
 from .relationships import CostRelationship, escalate
@@ -300,6 +301,9 @@ __all__ = [
     "summarize_scenarios",
     "target_curves",
     "value_of_flexibility",
+    # records
+    "StudyRecord",
+    "record_study",
     # refinement and searches
     "Attribution",
     "Confirmation",
