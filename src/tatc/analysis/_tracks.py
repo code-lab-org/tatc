@@ -42,9 +42,12 @@ from ..utils._polygons import split_drawn_polygon
 from ..utils.glint import compute_glint_angle
 from .._core.time import (
     check_times,
+    get_elapsed_time,
     index_orbit_track,
+    shift_time,
     to_time,
     to_time_from_offsets,
+    to_utc,
 )
 from ._frames import (
     BOOL,
@@ -408,7 +411,9 @@ def _get_half_spans(times: list[datetime]) -> npt.NDArray:
         numpy.typing.NDArray: The half spans (seconds), zero for a single
             time or a repeated time.
     """
-    seconds = np.array([(time - times[0]).total_seconds() for time in times])
+    seconds = np.array(
+        [get_elapsed_time(times[0], time).total_seconds() for time in times]
+    )
     order = np.argsort(seconds, kind="stable")
     gaps = np.diff(seconds[order])
     half = np.minimum(np.append(np.inf, gaps), np.append(gaps, np.inf)) / 2
@@ -510,7 +515,7 @@ def _get_observing_runs(
             track = platform.get_track(
                 to_time(
                     [
-                        times[k] + timedelta(seconds=float(m))
+                        shift_time(times[k], timedelta(seconds=float(m)))
                         for k, m in zip(steps, middle)
                     ]
                 )
@@ -598,8 +603,8 @@ def _compute_step_footprints(
     offset = half[step] * (2 * position / (counts[step] - 1) - 1)
     # the sub-times, as offsets from the earliest time (without building a
     # datetime for each)
-    reference = min(times[i] for i in index)
-    seconds = np.array([(times[i] - reference).total_seconds() for i in index])
+    reference = min(to_utc(times[i]) for i in index)
+    seconds = np.array([(to_utc(times[i]) - reference).total_seconds() for i in index])
     sub_track = platform.get_track(
         to_time_from_offsets(reference, seconds[step] + offset)
     )
@@ -618,14 +623,16 @@ def _compute_step_footprints(
     run_times, run_counts, owners = [], [], []
     for k, (i, step_runs) in enumerate(zip(index, runs)):
         for run in step_runs:
-            run_times.extend(times[i] + timedelta(seconds=float(s)) for s in run)
+            run_times.extend(
+                shift_time(times[i], timedelta(seconds=float(s))) for s in run
+            )
             run_counts.append(len(run))
             owners.append(k)
         if step_runs and not any(run[0] <= 0 <= run[-1] for run in step_runs):
             # evaluate validity in the middle of the longest run
             longest = max(step_runs, key=lambda run: run[-1] - run[0])
-            represent[i] = times[i] + timedelta(
-                seconds=float((longest[0] + longest[-1]) / 2)
+            represent[i] = shift_time(
+                times[i], timedelta(seconds=float((longest[0] + longest[-1]) / 2))
             )
     pieces = (
         instrument.compute_swept_footprints(
@@ -821,7 +828,11 @@ def _assemble_pixels(
         # the platform's track at the times of each group's samples, stacked
         # group by group
         stacked = platform.get_track(
-            [time + timedelta(seconds=float(o)) for o in offsets for time in time_list]
+            [
+                shift_time(time, timedelta(seconds=float(o)))
+                for o in offsets
+                for time in time_list
+            ]
         )
         steps = np.arange(len(time_list))
         group_tracks = [
@@ -898,7 +909,7 @@ def _assemble_pixels(
                 views
                 if group_tracks is None
                 else [
-                    view + timedelta(seconds=float(offsets[g]))
+                    shift_time(view, timedelta(seconds=float(offsets[g])))
                     for view, g in zip(views, group)
                 ]
             ),

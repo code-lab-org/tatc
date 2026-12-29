@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -433,6 +434,11 @@ class TestObservationStudy(unittest.TestCase):
         with self.assertRaises(ValueError):
             observations.start_of(None)
         self.assertEqual(Observations(TARGETS, START, HOURS).end_of(), START + HOURS)
+        # the duration elapses as the clocks of the start's time zone change
+        zone = ZoneInfo("America/New_York")
+        start = datetime(2025, 3, 8, 12, tzinfo=zone)
+        end = Observations(TARGETS, start, timedelta(days=1)).end_of()
+        self.assertEqual(end, datetime(2025, 3, 9, 13, tzinfo=zone))
         # a study with an epoch drawn for each replicate
         results = ObservationStudy(
             space, _build, observations, _metrics, layout="layout", replicates=4

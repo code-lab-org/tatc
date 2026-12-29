@@ -19,7 +19,7 @@ import numpy as np
 import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .._core.time import as_aware
+from .._core.time import as_aware, get_elapsed_time
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.orbit import AllOrbits
 from ..schemas.power import PowerSupply
@@ -544,7 +544,8 @@ def _compute_beta_angles(
     days = max(1, math.ceil(duration * 365.25))
     offsets = np.arange(days + 1) * 86400.0
     rate = compute_j2_raan_rate(semimajor_axis, inclination, eccentricity)
-    nodes = np.radians(node + rate * (offsets + (start - epoch).total_seconds()))
+    elapsed = get_elapsed_time(epoch, start).total_seconds()
+    nodes = np.radians(node + rate * (offsets + elapsed))
     i = math.radians(inclination)
     normal = np.array(
         [

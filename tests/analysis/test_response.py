@@ -1159,6 +1159,21 @@ class TestEstimateOnsetDensity(unittest.TestCase):
         )
         self.assertTrue(np.allclose(weighted, density))
 
+    def test_fractional_steps(self):
+        """
+        Tests that steps of a fraction of a second that divide the period have
+        none of no length at its end.
+        """
+        density = estimate_onset_density(
+            [START + timedelta(seconds=5), START + timedelta(seconds=100)],
+            START,
+            START + timedelta(seconds=290),
+            step=timedelta(seconds=0.29),
+            bandwidth=timedelta(seconds=30),
+        )
+        self.assertEqual(len(density), 1000)
+        self.assertFalse(density.isna().any())
+
     def test_last_step_shorter(self):
         """
         Tests that a last step shorter than the others has the rate of its

@@ -15,7 +15,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from ..._core.results import TIME_COLUMNS, get_observation_times
+from ..._core.results import get_observation_ends
 from ...schemas import Satellite
 from .._inputs import check_instrument_names
 from .link_sampling import get_generation_rate
@@ -88,25 +88,13 @@ def _get_given_volumes(observations: pd.DataFrame) -> npt.NDArray:
 def get_period(observations: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     """
     Gets the start and end of each observation (UTC). One without an end ends
-    at its time (see `get_observation_times`), and one without a start is of
-    the instant of its end, whether or not others have them (as in
-    observations of different kinds, concatenated). They are missing for one
-    without either.
+    at its time (see `get_observation_ends`), and one without a start is of the
+    instant of its end. They are missing for one without either.
     """
-    starts, ends = (
-        (
-            pd.to_datetime(observations[column], utc=True).dt.as_unit("ns")
-            if column in observations.columns
-            else pd.Series(pd.NaT, observations.index, dtype="datetime64[ns, UTC]")
-        )
-        for column in ("start", "end")
-    )
-    if "end" not in observations.columns or (
-        ends.isna().any()
-        and any(column in observations.columns for column in TIME_COLUMNS)
-    ):
-        times = get_observation_times(observations).dt.as_unit("ns")
-        ends = ends.where(ends.notna(), times)
+    ends = get_observation_ends(observations)
+    if "start" not in observations.columns:
+        return ends, ends
+    starts = pd.to_datetime(observations["start"], utc=True).dt.as_unit("ns")
     return starts.where(starts.notna(), ends), ends
 
 

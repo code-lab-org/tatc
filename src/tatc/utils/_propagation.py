@@ -24,7 +24,7 @@ from .. import config, constants
 from .._core.computation import TimeRequest
 from .._core.earth_orientation import interpolate_earth_orientation
 from .._core.warnings import warn
-from .._core.time import to_time
+from .._core.time import to_time, to_utc
 
 if TYPE_CHECKING:
     from ..schemas.orbit.gp_elements import GeneralPerturbationsElements
@@ -259,6 +259,7 @@ def search_repeat_cycle(
             and result[1] < search.max_delta_velocity
         )
 
+    epoch = to_utc(element.epoch)
     for i in np.flatnonzero(near_drift | near_semimajor_axis):
         candidate = timedelta(seconds=int(days_range[i]) * nodal_day)
         maintained = element.get_repeat_element(candidate)
@@ -269,8 +270,8 @@ def search_repeat_cycle(
         confirmed = near_drift[i] and is_confirmed(
             get_closest_return(
                 drag_free.to_skyfield(),
-                element.epoch,
-                element.epoch + candidate,
+                epoch,
+                epoch + candidate,
                 nodal_period,
             )
         )
@@ -278,8 +279,8 @@ def search_repeat_cycle(
             confirmed = is_confirmed(
                 get_closest_return(
                     maintained.to_skyfield(),
-                    element.epoch,
-                    element.epoch + maintained.refine_repeat_cycle(candidate),
+                    epoch,
+                    epoch + maintained.refine_repeat_cycle(candidate),
                     nodal_period,
                 )
             )
@@ -553,7 +554,7 @@ class RepeatTrack:
             repeat_cycle (timedelta): The (exact) repeat cycle of the maintained element.
         """
         self.satellite = element.to_skyfield()
-        self.epoch = element.epoch
+        self.epoch = to_utc(element.epoch)
         self.repeat_cycle = repeat_cycle
         self.epoch_time = to_time(element.epoch)
 
@@ -620,6 +621,7 @@ class RepeatTrack:
         Returns:
             list[datetime]: the ends of repeat cycles
         """
+        start, end = to_utc(start), to_utc(end)
         first = int(np.ceil((start - self.epoch) / self.repeat_cycle))
         last = int(np.floor((end - self.epoch) / self.repeat_cycle))
         return [
@@ -653,6 +655,7 @@ class RepeatTrack:
                 times and their rise (0) / culminate (1) / set (2) codes
                 (list[tuple[datetime, int]])
         """
+        start, end = to_utc(start), to_utc(end)
         after = start >= self.epoch
         cycle = self.repeat_cycle
         # pieces of the period within each repeat cycle, as their shift and

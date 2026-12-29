@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from .._core.results import get_observation_times
-from .._core.time import get_local_solar_hours
+from .._core.time import get_elapsed_time, get_local_solar_hours
 from ._inputs import get_quantile_names
 from ._targets import get_naive_utc, get_targets, group_overlapping
 from ._fields import (
@@ -402,7 +402,7 @@ def estimate_sampling_error(
             )
             print(errors[["samples", "relative_error"]])
     """
-    length = (end - start).total_seconds()
+    length = get_elapsed_time(start, end).total_seconds()
     result = get_targets(observations, targets)
     samples = _get_samples(
         observations,
@@ -519,7 +519,7 @@ def compute_revisit_statistics(
             print(statistics[["revisit p50", "revisit p90", "max_gap"]])
     """
     names = get_quantile_names("revisit", quantiles)
-    length = (end - start).total_seconds()
+    length = get_elapsed_time(start, end).total_seconds()
     result = get_targets(observations, targets)
     samples = _get_samples(
         observations,

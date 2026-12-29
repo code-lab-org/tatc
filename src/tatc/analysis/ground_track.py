@@ -16,7 +16,7 @@ from shapely.geometry import MultiPolygon, Polygon
 from skyfield.positionlib import Geocentric
 
 from ..schemas import AllInstruments, PixelShape, Satellite
-from .._core.time import index_orbit_track
+from .._core.time import index_orbit_track, to_utc
 from ._tracks import (
     Mask,
     _assemble,
@@ -84,8 +84,8 @@ def _cull_orbit_track(
     periods = compute_region_access_periods(
         mask,
         satellite,
-        min(time - step for time, step in zip(times, steps)),
-        max(time + step for time, step in zip(times, steps)),
+        min(to_utc(time) - step for time, step in zip(times, steps)),
+        max(to_utc(time) + step for time, step in zip(times, steps)),
         instrument.field_of_regard,
         elevation,
     )

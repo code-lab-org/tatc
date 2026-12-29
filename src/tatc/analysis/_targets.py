@@ -14,6 +14,7 @@ import pandas as pd
 import shapely
 
 from .._core.geometry import hash_geometries
+from .._core.results import get_span_seconds
 from ._frames import DURATION, INTEGER, TARGET, build_empty_frame
 from ._inputs import to_geographic
 from ..utils._polygons import find_cells
@@ -253,7 +254,7 @@ def reduce_by_target(
     gdf = frame.copy()
     # durations as numeric values for the means, and one sample per row
     for column in columns:
-        gdf[column] = pd.to_timedelta(gdf[column]).dt.total_seconds()
+        gdf[column] = get_span_seconds(gdf, column)
     gdf["samples"] = 1
     gdf = gdf.dissolve(
         get_target_keys(gdf),
@@ -296,7 +297,7 @@ def grid_means(
     # sum(samples) / sum(samples / value), over the points with a value
     sums = ["samples"]
     for column in [*arithmetic, *harmonic]:
-        value = pd.to_timedelta(gdf[column]).dt.total_seconds()
+        value = get_span_seconds(gdf, column)
         gdf[f"{column}_weight"] = samples.where(value.notna(), 0)
         gdf[f"{column}_sum"] = (
             samples * value if column in arithmetic else samples / value

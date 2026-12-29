@@ -7,6 +7,7 @@ observations.
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 TIME_COLUMNS = ("epoch", "time", "closest_time")
@@ -62,3 +63,38 @@ def get_observation_times(
         + ", ".join(repr(column) for column in TIME_COLUMNS)
         + ", or 'start' and 'end' column"
     )
+
+
+def get_observation_ends(observations: pd.DataFrame) -> pd.Series:
+    """
+    Gets the end of each observation (UTC): its `end`, or its time (see
+    `get_observation_times`) without one, whether or not others have them (as
+    in observations of different kinds, concatenated). It is missing for one
+    without either.
+    """
+    if "end" not in observations.columns:
+        return get_observation_times(observations).dt.as_unit("ns")
+    ends = pd.to_datetime(observations["end"], utc=True).dt.as_unit("ns")
+    if ends.isna().any() and any(c in observations.columns for c in TIME_COLUMNS):
+        times = get_observation_times(observations).dt.as_unit("ns")
+        ends = ends.where(ends.notna(), times)
+    return ends
+
+
+def get_span_seconds(frame: pd.DataFrame, column: str) -> pd.Series:
+    """
+    Gets a column of spans of time in seconds (`NaN` where missing), raising a
+    `ValueError` for numbers, whose unit is not known.
+    """
+    given = frame[column].dropna()
+    if len(given) == 0:
+        return pd.Series(np.nan, index=frame.index)
+    if (
+        given.dtype.kind != "m"
+        and pd.to_numeric(given.astype(str), errors="coerce").notna().any()
+    ):
+        raise ValueError(
+            f"the {column} must be spans of time, not numbers: give "
+            f"pandas.to_timedelta({column}, unit='s') for seconds"
+        )
+    return pd.to_timedelta(frame[column]).dt.total_seconds()

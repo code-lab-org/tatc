@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
+from ..._core.time import get_elapsed_time, shift_time
 from ...analysis.architecture import (
     ArchitectureEvaluation,
     collect_platform_observations,
@@ -597,7 +598,7 @@ class Observations(Forgetful):
         Returns:
             datetime: the end
         """
-        return self.start_of(design) + self.duration
+        return shift_time(self.start_of(design), self.duration)
 
     def _context_of(self, design: Design | None = None) -> tuple:
         """
@@ -625,7 +626,7 @@ class Observations(Forgetful):
         Gets the namespace of the cache of the targets of a seed over a
         period (by default, from a start for the duration).
         """
-        duration = self.duration if end is None else end - start
+        duration = self.duration if end is None else get_elapsed_time(start, end)
         context = f"targets of seed {seed}, from {start.isoformat()} for {duration}"
         return f"{self.namespace}: {context}" if self.namespace else context
 
@@ -653,8 +654,8 @@ class Observations(Forgetful):
         and end of a part. Its function generates the targets only if it
         computes a result.
         """
-        whole = end is None or end == start + self.duration
-        end = start + self.duration if end is None else end
+        whole = end is None or get_elapsed_time(start, end) == self.duration
+        end = shift_time(start, self.duration) if end is None else end
         return self._remember(
             ("observations", seed, start, end),
             lambda: SatelliteCache(
@@ -667,12 +668,14 @@ class Observations(Forgetful):
 
     def _contacts_namespace(self, start: datetime, end: datetime) -> str:
         """Gets the namespace of the cache of the contacts over a period."""
-        context = f"contacts from {start.isoformat()} for {end - start}"
+        duration = get_elapsed_time(start, end)
+        context = f"contacts from {start.isoformat()} for {duration}"
         return f"{self.namespace}: {context}" if self.namespace else context
 
     def _crosslinks_namespace(self, start: datetime, end: datetime) -> str:
         """Gets the namespace of the cache of the crosslinks over a period."""
-        context = f"crosslinks from {start.isoformat()} for {end - start}"
+        duration = get_elapsed_time(start, end)
+        context = f"crosslinks from {start.isoformat()} for {duration}"
         return f"{self.namespace}: {context}" if self.namespace else context
 
     def _crosslinks(self, start: datetime, end: datetime) -> SatelliteCache:
@@ -778,7 +781,7 @@ class Observations(Forgetful):
         analyses = _Cached(self, self.targets._seed_of(design))
         return evaluate_parts(
             _as_architecture(architecture),
-            ArchitectureParts(analyses, start, start + self.duration),
+            ArchitectureParts(analyses, start, shift_time(start, self.duration)),
             metrics,
             self.during_contact,
             self.data_flow,

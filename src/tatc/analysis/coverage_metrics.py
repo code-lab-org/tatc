@@ -20,7 +20,7 @@ from ._frames import (
     get_platform_columns,
     get_platform_kinds,
 )
-from .._core.time import check_time_window
+from .._core.time import check_time_window, get_elapsed_time
 from ._platforms import PLATFORM_COLUMNS
 from ._targets import (
     get_naive_utc,
@@ -291,12 +291,15 @@ def count_observations(
     check_time_window(start, end)
     if step <= timedelta(0):
         raise ValueError(f"step ({step}) must be positive")
-    count = int(np.ceil((end - start) / step))
+    count = int(np.ceil(get_elapsed_time(start, end) / step))
     index = pd.DatetimeIndex(
         [pd.Timestamp(start) + k * pd.Timedelta(step) for k in range(count)],
         name="start",
     ).tz_convert("UTC")
     columns = [] if by is None else [by] if isinstance(by, str) else list(by)
+    if len(observations) == 0 and "start" not in observations.columns:
+        # (which may have no columns)
+        observations = pd.DataFrame(columns=["start", "end", *columns])
     # the steps that each observation overlaps (from the step of its start to
     # that of its end), within the period
     origin = pd.Timestamp(start).tz_convert("UTC")

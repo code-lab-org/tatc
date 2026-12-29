@@ -10,17 +10,19 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import TypeVar
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from .._core.results import get_span_seconds
 from .._core.time import (
     check_aware,
     check_time_window,
     to_time_from_offsets,
+    to_utc,
     to_utc_timestamp,
 )
 from ..constants import de421
@@ -126,25 +128,6 @@ def _get_seconds(times: pd.Series, origin: pd.Timestamp) -> npt.NDArray:
     )
 
 
-def _get_spans(frame: pd.DataFrame, column: str) -> npt.NDArray:
-    """
-    Gets a column of spans of time in seconds (`NaN` where missing), raising a
-    `ValueError` for numbers, whose unit is not known.
-    """
-    given = frame[column].dropna()
-    if (
-        given.dtype.kind != "m"
-        and pd.to_numeric(given.astype(str), errors="coerce").notna().any()
-    ):
-        raise ValueError(
-            f"the {column} must be spans of time, not numbers: give "
-            f"pandas.to_timedelta({column}, unit='s') for seconds"
-        )
-    if len(given) == 0:
-        return np.full(len(frame), np.nan)
-    return pd.to_timedelta(frame[column]).dt.total_seconds().to_numpy(dtype=float)
-
-
 def _get_durations(
     starts: npt.NDArray,
     ends: npt.NDArray,
@@ -220,7 +203,7 @@ def _get_changes(
         if len(frame):
             times += [_get_seconds(frame[c], origin) for c in ("start", "end")]
     if len(observations) and "slew_time" in observations.columns:
-        slews = _get_spans(observations, "slew_time")
+        slews = get_span_seconds(observations, "slew_time").to_numpy()
         times.append(times[1] - np.nan_to_num(slews))
     return np.concatenate(times)
 
@@ -276,7 +259,7 @@ def _get_slewing(
     """
     if len(observations) == 0 or "slew_time" not in observations.columns:
         return np.zeros(len(edges) - 1)
-    slews = np.nan_to_num(_get_spans(observations, "slew_time"))
+    slews = np.nan_to_num(get_span_seconds(observations, "slew_time").to_numpy())
     starts = _get_seconds(observations["start"], origin)
     return _get_union_durations(starts - slews, starts, edges)
 
@@ -294,7 +277,7 @@ def _get_sending(
     starts, ends = (_get_seconds(links[c], origin) for c in ("start", "end"))
     shares = np.ones(len(links))
     if "transmit_time" in links.columns:
-        times = _get_spans(links, "transmit_time")
+        times = get_span_seconds(links, "transmit_time").to_numpy()
         given = ~np.isnan(times) & (ends > starts)
         shares[given] = np.clip(times[given] / (ends - starts)[given], 0, 1)
     return _get_durations(starts, ends, edges, shares)
@@ -430,7 +413,7 @@ def compute_energy_balance(
     check_aware("end", end)
     # (the time between two in a time zone is otherwise that of its clocks,
     # which may change between them)
-    start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+    start, end = to_utc(start), to_utc(end)
     check_time_window(start, end)
     if step <= timedelta(0):
         raise ValueError("the step must be positive")

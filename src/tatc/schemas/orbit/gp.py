@@ -10,6 +10,7 @@ import csv
 import json
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from itertools import pairwise
 from typing import Annotated, Literal, overload
 
 import numpy as np
@@ -30,7 +31,7 @@ from ..._core.computation import TimeRequest, run
 from ..._core.earth_orientation import interpolate_earth_orientation
 from ..._core.geometry import get_point_coordinates
 from ...utils._propagation import RepeatTrack, find_events
-from ..._core.time import index_time, to_time
+from ..._core.time import index_time, to_time, to_utc
 from ..surface import Point
 from .gp_elements import GeneralPerturbationsElements
 
@@ -672,7 +673,7 @@ class GeneralPerturbationsOrbit(BaseModel):
                 boundaries (length N).
         """
         if self.element_switch_times is None:
-            epochs = self.get_element_epochs()
+            epochs = [to_utc(epoch) for epoch in self.get_element_epochs()]
             switches = [
                 epochs[i] + (epochs[i + 1] - epochs[i]) / 2
                 for i in range(len(epochs) - 1)
@@ -684,8 +685,8 @@ class GeneralPerturbationsOrbit(BaseModel):
             [start] + sorted({t for t in switches if start < t < end}) + [end]
         )
         segment_midpoints = [
-            boundary_times[i] + (boundary_times[i + 1] - boundary_times[i]) / 2
-            for i in range(len(boundary_times) - 1)
+            before + (after - before) / 2
+            for before, after in pairwise(map(to_utc, boundary_times))
         ]
         return boundary_times, self.get_element_index(segment_midpoints)
 
@@ -1207,6 +1208,7 @@ class GeneralPerturbationsOrbit(BaseModel):
         """
         longitude, latitude, elevation = get_point_coordinates(point)
         topos = wgs84.latlon(latitude, longitude, elevation)
+        start, end = to_utc(start), to_utc(end)
         first, last = self._get_repeat_tracks()
         # events, and boundaries between the sources that propagate them
         events, boundaries = [], []

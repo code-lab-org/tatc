@@ -8,6 +8,7 @@ import math
 import unittest
 import warnings
 from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 from pydantic import ValidationError
@@ -31,7 +32,11 @@ from tatc.sizing import (
     compute_orientation_factor,
     size_power_system,
 )
-from tatc.sizing.power import _compute_beta_angles, _get_sun_directions
+from tatc.sizing.power import (
+    _compute_beta_angle,
+    _compute_beta_angles,
+    _get_sun_directions,
+)
 
 EPOCH = datetime(2027, 1, 1, tzinfo=timezone.utc)
 POWER_SYSTEM = PowerSystem(
@@ -64,6 +69,22 @@ class TestEclipse(unittest.TestCase):
         self.assertEqual(fractions[3], 0)
         self.assertGreater(
             compute_eclipse_fraction(220e3, 0), compute_eclipse_fraction(420e3, 0)
+        )
+
+    def test_beta_angle_of_time_zone(self):
+        """
+        Tests that the beta angle at a time in the time zone of the epoch,
+        whose clocks change between them, is that at the time in UTC.
+        """
+        zone = ZoneInfo("America/New_York")
+        orbit = CircularOrbit(
+            altitude=500e3, inclination=50, epoch=datetime(2025, 3, 8, tzinfo=zone)
+        )
+        time = datetime(2025, 3, 10, tzinfo=zone)
+        self.assertAlmostEqual(
+            _compute_beta_angle(orbit, time),
+            _compute_beta_angle(orbit, time.astimezone(timezone.utc)),
+            places=9,
         )
 
     def test_beta_angles(self):

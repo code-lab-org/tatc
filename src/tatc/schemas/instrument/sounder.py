@@ -13,6 +13,7 @@ from typing import Annotated, Any, ClassVar, Literal, NoReturn
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..._core.time import get_elapsed_time, shift_time, to_utc
 from .simple import Instrument
 
 
@@ -281,13 +282,14 @@ class LimbSounder(_Sounder):
         times: dict[ScanDirection, list[datetime]] = {
             scan.direction: [] for scan in scans
         }
-        if end <= start:
+        if to_utc(end) <= to_utc(start):
             return times
-        for cycle in range((end - start) // period + 1):
+        duration = get_elapsed_time(start, end)
+        for cycle in range(duration // period + 1):
             for scan in scans:
-                time_ = start + cycle * period + scan.offset
-                if time_ < end:
-                    times[scan.direction].append(time_)
+                offset = cycle * period + scan.offset
+                if offset < duration:
+                    times[scan.direction].append(shift_time(start, offset))
         return times
 
 

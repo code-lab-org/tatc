@@ -36,6 +36,7 @@ from .._core.frames import compute_line_of_sight, compute_nadir_axes
 from .._core.computation import TimeRequest, run
 from .._core.time import (
     check_time_window,
+    get_elapsed_time,
     index_orbit_track,
     to_time,
     to_time_from_offsets,
@@ -533,7 +534,7 @@ def _compute_access_periods(
     """
     orbit = satellite.orbit.to_gp_orbit()
     reference = pd.Timestamp(start.astimezone(tz=timezone.utc))
-    duration = (end - start).total_seconds()
+    duration = get_elapsed_time(start, end).total_seconds()
     _warn_if_propagating_with_drag(orbit, start, end)
     (_, _, elevation), xyz, up = _get_surface_points(points)
     minimum = np.asarray(min_elevation_angles, dtype=float)
@@ -641,7 +642,7 @@ def _collect_batch_observations(
     )
     half_angle = instrument.field_of_regard / 2
     reference = pd.Timestamp(start.astimezone(tz=timezone.utc))
-    duration = (end - start).total_seconds()
+    duration = get_elapsed_time(start, end).total_seconds()
     _warn_if_propagating_with_drag(orbit, start, end)
 
     def residual(seconds: np.ndarray, index: np.ndarray) -> TimeRequest:

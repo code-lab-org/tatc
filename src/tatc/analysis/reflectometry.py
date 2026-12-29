@@ -22,7 +22,7 @@ from .._core.ellipsoid import (
     rectangular_to_geodetic,
 )
 from .._core.frames import NadirReference, VelocityFrame, compute_nadir_axes
-from .._core.time import check_time_window, to_time_from_offsets
+from .._core.time import check_time_window, get_elapsed_time, to_time_from_offsets
 from ..schemas import ReflectometryReceiver, Satellite
 from ._frames import FLOAT, OBJECT, STRING, TIME, build_empty_frame
 from ._inputs import check_satellites, get_sounder_indices
@@ -275,8 +275,9 @@ def collect_reflections(
     ]
     if not members:
         return _get_empty_reflections()
-    step = time_step.total_seconds()
-    offsets = np.arange(0, (end - start).total_seconds(), step)
+    # (counted by whole microseconds, as rounding could add one at the end)
+    count = -(-get_elapsed_time(start, end) // time_step)
+    offsets = time_step.total_seconds() * np.arange(count)
     frames = []
     for begin in range(0, len(offsets), _CHUNK):
         chunk = offsets[begin : begin + _CHUNK]

@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from .._core.time import check_aware
+from .._core.time import check_aware, get_elapsed_time
 from ..schemas import (
     CircularOrbit,
     GeosynchronousOrbit,
@@ -137,7 +137,7 @@ class SunSynchronousPlane(CatalogModel):
         )
         # SGP4's secular rate of the node (radians per minute)
         rate = drifting.to_gp_orbit().elements[0].to_satrec().nodedot
-        minutes = (epoch - self.reference_time).total_seconds() / 60
+        minutes = get_elapsed_time(self.reference_time, epoch).total_seconds() / 60
         node = cataloged + math.degrees(rate * minutes)
         return drifting.model_copy(
             update={

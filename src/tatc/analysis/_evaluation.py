@@ -20,7 +20,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from .._core.results import get_observation_times
+from .._core.results import get_observation_ends, get_observation_times
 from .._core.warnings import warn
 from ..schemas import AllPlatforms, GroundStation, Satellite
 from ..schemas.architecture import (
@@ -469,10 +469,9 @@ def _assemble(
     )
     if data_path:
         observed = observations.assign(
-            epoch=get_observation_times(observations).dt.as_unit("ns").to_numpy()
+            epoch=get_observation_times(observations).dt.as_unit("ns").to_numpy(),
+            end=get_observation_ends(observations).array,
         )
-        if "end" not in observed.columns:
-            observed["end"] = observed["epoch"]
         routed = data_flow is None and architecture.crosslinks is not None
         if data_flow is None:
             found = _downlink_data(

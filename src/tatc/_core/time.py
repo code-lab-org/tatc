@@ -9,7 +9,7 @@ and indexing that carries over the Earth's orientation cached on times (see
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import numpy as np
@@ -81,6 +81,31 @@ def check_times(times: datetime | Iterable[datetime] | None) -> None:
             check_aware(f"time {value.isoformat()}", value)
 
 
+def to_utc(time: datetime) -> datetime:
+    """
+    Gets a datetime in UTC (a naive datetime is unchanged), between which
+    differences are of elapsed time. Those of datetimes that share another
+    time zone are of its clocks, which may change between them (as for
+    daylight saving time).
+    """
+    return time if time.tzinfo is None else time.astimezone(timezone.utc)
+
+
+def get_elapsed_time(start: datetime, end: datetime) -> timedelta:
+    """Gets the time that elapses from a start to an end (see `to_utc`)."""
+    return to_utc(end) - to_utc(start)
+
+
+def shift_time(time: datetime, duration: timedelta) -> datetime:
+    """
+    Gets the time, in the same time zone, once a duration elapses after
+    another (or, if negative, before it; see `to_utc`).
+    """
+    if time.tzinfo is None or time.tzinfo is timezone.utc:
+        return time + duration
+    return (to_utc(time) + duration).astimezone(time.tzinfo)
+
+
 def check_time_window(start: datetime, end: datetime) -> None:
     """
     Checks that an analysis time window has timezone-aware `start` and `end`
@@ -94,7 +119,7 @@ def check_time_window(start: datetime, end: datetime) -> None:
     """
     check_aware("start", start)
     check_aware("end", end)
-    if end < start:
+    if to_utc(end) < to_utc(start):
         raise ValueError(
             f"end ({end.isoformat()}) is before start ({start.isoformat()})"
         )

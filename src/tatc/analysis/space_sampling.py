@@ -28,6 +28,7 @@ from .._core.ellipsoid import (
 from .._core.geometry import hash_geometries
 from .._core.time import (
     check_time_window,
+    get_elapsed_time,
     index_time,
     to_time_from_offsets,
 )
@@ -428,7 +429,7 @@ def _collect_pair_observations(
 
     # residual of each pair at samples (with at least the end points) shared
     # by all pairs, at which each satellite is propagated once
-    duration = (end - start).total_seconds()
+    duration = get_elapsed_time(start, end).total_seconds()
     samples = np.linspace(
         0, duration, int(duration / (min_duration / 2).total_seconds()) + 2
     )

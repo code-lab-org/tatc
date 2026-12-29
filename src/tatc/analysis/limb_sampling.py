@@ -29,6 +29,7 @@ from .._core.time import (
     check_time_window,
     check_times,
     to_time_from_offsets,
+    to_utc,
 )
 from ._inputs import check_satellites, get_sounder_indices
 from ._access import interpolate_profile_point
@@ -177,6 +178,7 @@ def _sample_limb_scans(
     """
     if len(starts) == 0:
         return []
+    starts = [to_utc(start) for start in starts]
     orbit = satellite.orbit.to_gp_orbit()
     # reference satellite radius at each scan's start, used only to convert
     # target elevations to reference viewing angles for timing purposes
