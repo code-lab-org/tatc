@@ -507,6 +507,9 @@ def _assemble(
                 end=parts.end,
                 model=data_flow,
                 periods=periods,
+                observations=(
+                    observed if data_flow.generation == "observations" else None
+                ),
             )
             found = find_data_flow_downlinks(observed, downlinks, flow)
         observations = observations.assign(

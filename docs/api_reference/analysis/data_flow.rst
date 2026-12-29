@@ -31,6 +31,10 @@ Compute Generation
 
 .. autofunction:: tatc.analysis.is_data_flow_modeled
 
+Compute Observation Volumes
+---------------------------
+.. autofunction:: tatc.analysis.compute_observation_volumes
+
 Sample Link Geometry
 --------------------
 .. autofunction:: tatc.analysis.sample_link_geometry

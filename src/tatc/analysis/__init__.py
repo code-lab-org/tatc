@@ -45,6 +45,7 @@ from .coverage_metrics import (
     grid_observations,
     reduce_observations,
 )
+from .communications._observation_data import compute_observation_volumes
 from .communications.data_flow import (
     DataFlowResult,
     analyze_data_flow,
@@ -162,6 +163,7 @@ __all__ = [
     "compute_satellite_capacity",
     "DataFlowResult",
     "analyze_data_flow",
+    "compute_observation_volumes",
     "compute_data_flow",
     "compute_generation",
     "find_data_flow_downlinks",

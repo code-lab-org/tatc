@@ -1,0 +1,357 @@
+import unittest
+from datetime import datetime, timedelta, timezone
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import shapely
+
+from tatc.analysis import (
+    analyze_data_flow,
+    collect_downlinks,
+    compute_data_flow,
+    compute_observation_volumes,
+    evaluate_architecture,
+    schedule_tasks,
+)
+from tatc.schemas import (
+    Agility,
+    Architecture,
+    CircularOrbit,
+    DataFlow,
+    DataGeneration,
+    GroundStation,
+    Instrument,
+    InstrumentResources,
+    Satellite,
+    SpacecraftCommunications,
+    SpacecraftResources,
+    Transmitter,
+)
+
+START = datetime(2025, 1, 1, tzinfo=timezone.utc)
+STEP = timedelta(seconds=10)
+STATION = GroundStation(name="g", latitude=0, longitude=0)
+
+
+def _satellite(rate=None, storage=None, rates=(2e6, 5e6), downlink=10e6):
+    return Satellite(
+        name="a",
+        orbit=CircularOrbit(altitude=500e3, inclination=50, epoch=START),
+        instruments=[
+            Instrument(
+                name=f"i{index}",
+                resources=InstrumentResources(data_rate=value),
+            )
+            for index, value in enumerate(rates)
+        ],
+        resources=SpacecraftResources(storage=storage),
+        communications=SpacecraftCommunications(
+            transmitters=[Transmitter(band="X", max_data_rate=downlink)],
+            generation=DataGeneration(rate=rate),
+        ),
+    )
+
+
+def _observations(rows, **columns):
+    """Builds observations of the starts and ends (seconds) of each."""
+    starts, ends = np.array(rows, dtype=float).reshape(-1, 2).T
+    return pd.DataFrame(
+        {
+            "satellite": "a",
+            "start": pd.Timestamp(START) + pd.to_timedelta(starts, unit="s"),
+            "end": pd.Timestamp(START) + pd.to_timedelta(ends, unit="s"),
+            **columns,
+        }
+    )
+
+
+def _analyze(observations, contacts, satellite, cells=100, **model):
+    """Analyzes contacts, each of a first and last cell (of 10 s)."""
+    samples = pd.DataFrame(
+        [
+            {
+                "contact": index,
+                "satellite": "a",
+                "ground_station": "g",
+                "relay": None,
+                "relay_satellite": None,
+                "cell": cell,
+                "time": START + STEP * (cell + 0.5),
+                "fraction": 1.0,
+                "distance": 1e6,
+                "elevation": 45.0,
+            }
+            for index, (first, last) in enumerate(contacts)
+            for cell in range(first, last + 1)
+        ]
+    )
+    result = analyze_data_flow(
+        pd.DataFrame(),
+        [satellite],
+        [STATION],
+        start=START,
+        end=START + STEP * cells,
+        model=DataFlow(step=STEP, generation="observations", **model),
+        samples=samples,
+        observations=observations,
+    )
+    found = result.find(observations)
+    seconds = (found["downlinked"] - pd.Timestamp(START)).dt.total_seconds()
+    return result, seconds.to_numpy(), found["lost"].to_numpy()
+
+
+class TestObservationVolumes(unittest.TestCase):
+    def test_sources(self):
+        """
+        Tests that a volume is that given, or else follows from the rate of
+        the spacecraft, the instrument, or all of the instruments.
+        """
+        observations = _observations(
+            [(0, 10)] * 3, instrument=["i0", "i1", None], volume=[np.nan, np.nan, 3e6]
+        )
+        np.testing.assert_allclose(
+            compute_observation_volumes(observations, [_satellite()]), [2e7, 5e7, 3e6]
+        )
+        np.testing.assert_allclose(
+            compute_observation_volumes(observations, [_satellite(rate=1e6)]),
+            [1e7, 1e7, 3e6],
+        )
+        np.testing.assert_allclose(
+            compute_observation_volumes(
+                observations.drop(columns=["instrument", "volume"]), [_satellite()]
+            ),
+            [7e7] * 3,
+        )
+
+    def test_not_known(self):
+        """
+        Tests that a volume without a rate is missing, and that volumes that
+        are not possible are errors.
+        """
+        satellite = _satellite(rates=(None,))
+        volumes = compute_observation_volumes(_observations([(0, 10)]), [satellite])
+        self.assertTrue(np.isnan(volumes[0]))
+        for volume in (-1.0, np.inf):
+            with self.assertRaisesRegex(ValueError, "volumes of observations"):
+                compute_observation_volumes(
+                    _observations([(0, 10)], volume=volume), [satellite]
+                )
+
+
+class TestObservationFlow(unittest.TestCase):
+    def test_delivery_within_step(self):
+        """
+        Tests the delivery of images that are shorter than a step: each is
+        delivered once its own volume is, first in, first out.
+        """
+        # 50 Mbit and 150 Mbit in the same cell, sent at 10 Mbit/s from 500 s
+        observations = _observations([(1, 3), (6, 8)], volume=[5e7, 1.5e8])
+        result, seconds, lost = _analyze(observations, [(50, 59)], _satellite())
+        np.testing.assert_allclose(seconds, [505, 520])
+        self.assertFalse(lost.any())
+        summary = result.summary.iloc[0]
+        for column in ("generated", "delivered", "peak_backlog"):
+            self.assertAlmostEqual(summary[column], 2e8, places=3)
+
+    def test_volume_follows_plan(self):
+        """
+        Tests that satellites generate the data of the images they take, even
+        with no continuous generation, rather than the same for any plan.
+        """
+        for count in (0, 2, 9):
+            observations = _observations(
+                [(i * 40, i * 40 + 5) for i in range(count)], volume=1e7
+            )
+            result, seconds, _ = _analyze(
+                observations, [(50, 59)], _satellite(rate=0.0)
+            )
+            self.assertAlmostEqual(result.summary["generated"].iloc[0], count * 1e7)
+            self.assertEqual(np.isfinite(seconds).sum(), count)
+
+    def test_overlapping_observations(self):
+        """
+        Tests that observations at once by an instrument generate its data
+        once, and that those of other instruments add theirs.
+        """
+        observations = _observations(
+            [(0, 20), (10, 30), (15, 25)], instrument=["i0", "i0", "i1"]
+        )
+        result, *_ = _analyze(observations, [(50, 59)], _satellite())
+        self.assertAlmostEqual(
+            result.summary["generated"].iloc[0], 30 * 2e6 + 10 * 5e6, places=3
+        )
+
+    def test_lost(self):
+        """
+        Tests that an image is lost if the storage fills before all of its
+        data is stored, though part of it is stored.
+        """
+        observations = _observations([(1, 3), (20, 22), (40, 42)], volume=6e7)
+        result, seconds, lost = _analyze(
+            observations, [(50, 59)], _satellite(storage=1e8)
+        )
+        self.assertEqual(lost.tolist(), [False, True, True])
+        self.assertAlmostEqual(seconds[0], 506)
+        self.assertTrue(np.isnan(seconds[1:]).all())
+        self.assertAlmostEqual(result.summary["lost"].iloc[0], 8e7)
+
+    def test_lost_within_step(self):
+        """
+        Tests that of images in the step in which the storage fills, only
+        those stored by then are kept, and that later ones are kept again.
+        """
+        observations = _observations(
+            [(1, 2), (4, 5), (900, 905)], volume=[6e7, 6e7, 1e8]
+        )
+        _, seconds, lost = _analyze(
+            observations, [(50, 59), (95, 99)], _satellite(storage=1e8)
+        )
+        self.assertEqual(lost.tolist(), [False, True, False])
+        self.assertAlmostEqual(seconds[2], 960)
+
+    def test_contacts_that_empty_the_storage(self):
+        """
+        Tests that an image whose data a contact delivers last is delivered
+        by it, not (by rounding) by the next contact.
+        """
+        rng = np.random.default_rng(0)
+        for _ in range(20):
+            starts = np.sort(rng.uniform(0, 5000, 30))
+            observations = _observations(
+                np.c_[starts, starts + rng.uniform(1, 15, 30)],
+                volume=rng.uniform(1e6, 3e7, 30),
+            )
+            firsts = range(50, 600, 100)
+            result, seconds, _ = _analyze(
+                observations, [(c, c + 9) for c in firsts], _satellite(), cells=600
+            )
+            backlog = result.storage["backlog"].to_numpy()
+            for end, time in zip(
+                (observations["end"] - pd.Timestamp(START)).dt.total_seconds(), seconds
+            ):
+                emptied = [
+                    (c + 10) * 10
+                    for c in firsts
+                    if (c + 10) * 10 >= end and backlog[c + 9] < 1
+                ]
+                self.assertLessEqual(time, emptied[0] + 1e-6)
+
+    def test_instant(self):
+        """
+        Tests that an observation of an instant has the volume given.
+        """
+        result, seconds, _ = _analyze(
+            _observations([(10, 10)], volume=1e8), [(50, 59)], _satellite()
+        )
+        self.assertAlmostEqual(result.summary["generated"].iloc[0], 1e8, places=3)
+        self.assertAlmostEqual(seconds[0], 510)
+
+    def test_architecture(self):
+        """
+        Tests that the evaluation of an architecture passes its observations
+        to its data flow.
+        """
+        satellite = _satellite(rates=(2e6,))
+        end = START + timedelta(days=1)
+        points = gpd.GeoSeries(shapely.points([0, 1, 40], [0, 1, 20]), crs="EPSG:4326")
+        model = DataFlow(generation="observations")
+        evaluation = evaluate_architecture(
+            Architecture(satellites=[satellite], ground_stations=[STATION]),
+            points,
+            START,
+            end,
+            data_flow=model,
+        )
+        observations = evaluation.observations
+        self.assertGreater(len(observations), 0)
+        _, flow = compute_data_flow(
+            observations,
+            collect_downlinks([STATION], satellite, START, end),
+            [satellite],
+            [STATION],
+            start=START,
+            end=end,
+            model=model,
+        )
+        pd.testing.assert_frame_equal(evaluation.flow.summary, flow.summary)
+
+    def test_not_modeled(self):
+        """
+        Tests the error (if strict) or warning for observations without
+        volumes, and the error without observations.
+        """
+        satellite = _satellite(rates=(None,))
+        observations = _observations([(0, 10)])
+        with self.assertWarnsRegex(UserWarning, "volumes or a data rate"):
+            _analyze_no_contacts(satellite, observations)
+        with self.assertRaisesRegex(ValueError, "volumes or a data rate"):
+            _analyze_no_contacts(satellite, observations, strict=True)
+        with self.assertRaisesRegex(ValueError, "give the observations"):
+            _analyze_no_contacts(satellite, None)
+
+
+def _analyze_no_contacts(satellite, observations, **model):
+    return analyze_data_flow(
+        collect_downlinks([STATION], satellite, START, START + STEP),
+        [satellite],
+        [STATION],
+        start=START,
+        end=START + STEP,
+        model=DataFlow(generation="observations", **model),
+        observations=observations,
+    )
+
+
+class TestTaskingPlanFlow(unittest.TestCase):
+    def test_plan(self):
+        """
+        Tests that the images of a tasking plan, each with a volume, are
+        stored, downlinked, and reported.
+        """
+        satellite = Satellite(
+            name="a",
+            orbit=CircularOrbit(altitude=500e3, inclination=50, epoch=START),
+            instruments=[Instrument(name="camera", field_of_regard=60)],
+            communications=SpacecraftCommunications(
+                transmitters=[Transmitter(band="X", max_data_rate=100e6)]
+            ),
+        )
+        rng = np.random.default_rng(1)
+        requests = gpd.GeoDataFrame(
+            geometry=shapely.points(rng.uniform(-60, 60, 40), rng.uniform(-40, 40, 40)),
+            crs="EPSG:4326",
+        )
+        end = START + timedelta(days=1)
+        plan = schedule_tasks(
+            satellite,
+            requests,
+            START,
+            end,
+            Agility(max_rate=2, max_acceleration=0.5),
+            dwell=timedelta(seconds=10),
+        )
+        observations = plan.observations.assign(volume=1e9)
+        self.assertGreater(len(observations), 5)
+        station = GroundStation(name="g", latitude=40, longitude=-75)
+        contacts = collect_downlinks([station], satellite, START, end)
+        latencies, flow = compute_data_flow(
+            observations,
+            contacts,
+            [satellite],
+            [station],
+            start=START,
+            end=end,
+            model=DataFlow(generation="observations"),
+        )
+        self.assertAlmostEqual(
+            flow.summary["generated"].iloc[0] / len(observations), 1e9, delta=1
+        )
+        self.assertTrue((latencies["volume"] == 1e9).all())
+        delivered = latencies["downlinked"].notna().sum()
+        self.assertGreater(delivered, 0)
+        self.assertEqual(delivered, int(flow.summary["delivered"].iloc[0] / 1e9 + 1e-6))
+
+
+if __name__ == "__main__":
+    unittest.main()

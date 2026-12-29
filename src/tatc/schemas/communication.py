@@ -721,8 +721,8 @@ class DataFlow(BaseModel):
     Options of a data flow analysis (see `tatc.analysis.compute_data_flow`):
     the step of the grid of time on which links are scheduled and storage is
     tracked (the accuracy of times), the backlog of data stored on each
-    spacecraft at the start, when links are released, and whether data
-    generated during a link is streamed.
+    spacecraft at the start, what generates data, when links are released,
+    and whether data generated during a link is streamed.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -749,6 +749,15 @@ class DataFlow(BaseModel):
         ge=0,
         description="The volume (bits) stored above which a spacecraft "
         + 'requests a link, with `release="empty"`.',
+    )
+    generation: Literal["spacecraft", "observations"] = Field(
+        "spacecraft",
+        description="What generates data: each spacecraft at its rate while "
+        + "active (see `DataGeneration`), whether or not it observes, or its "
+        + "`observations`, each with its own volume, or at the rate of its "
+        + "instrument while it observes (see "
+        + "`tatc.analysis.compute_observation_volumes`), such as the images of "
+        + "a tasking plan.",
     )
     streaming: bool = Field(
         True,
