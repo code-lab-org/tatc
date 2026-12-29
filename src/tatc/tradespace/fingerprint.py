@@ -114,7 +114,9 @@ from .nodes import Node
 from .sources import (
     _ROOT,
     _is_tatc_module,
+    _is_own_file,
     _is_own_module,
+    _find_submodule,
     _import,
     _global_names,
     _imported_names,
@@ -523,10 +525,15 @@ class _Describer:
             if not names or "*" in names:
                 described["module"] = self.source(module)
             for attribute in names:
-                if hasattr(module, attribute):
-                    value = getattr(module, attribute)
-                else:  # a submodule that is not loaded yet, as the function does
-                    value = _import(f"{name}.{attribute}")
+                if not hasattr(module, attribute):
+                    # a submodule that is not loaded yet, described as it is
+                    # once the function loads it
+                    spec = _find_submodule(module, attribute)
+                    if spec is not None:
+                        file = spec.origin if spec.has_location else None
+                        described[attribute] = self.source_file(spec.name, file)
+                        continue
+                value = getattr(module, attribute, None)
                 described[attribute] = (
                     self.source(value)
                     if isinstance(value, types.ModuleType)
@@ -537,11 +544,16 @@ class _Describer:
     def source(self, module: types.ModuleType) -> dict:
         """Describes a module that a function imports whole: by its name, and,
         if it is of the study's own, its source (as code)."""
-        self.note(module.__name__)
-        described: dict[str, Any] = {"module": module.__name__}
-        if _is_own_module(module.__name__) and getattr(module, "__file__", None):
+        return self.source_file(module.__name__, getattr(module, "__file__", None))
+
+    def source_file(self, name: str, file: str | None) -> dict:
+        """Describes a module as `source` does, by its name and its file (if
+        any), whether or not it is loaded."""
+        self.note(name)
+        described: dict[str, Any] = {"module": name}
+        if file and not _is_tatc_module(name) and _is_own_file(file):
             described["source"] = {
-                "code": _hash(Path(module.__file__)),
+                "code": _hash(Path(file)),
                 "constants": [],
                 "names": [],
             }

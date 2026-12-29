@@ -462,6 +462,26 @@ class TestFingerprint(unittest.TestCase):
                     name = getattr(node.func, "id", getattr(node.func, "attr", None))
                     self.assertNotIn(name, ("import_module", "__import__"), module)
 
+    @staticmethod
+    def _run_with_package(evaluate, helpers, init=""):
+        """Gets the fingerprints of a study before and after it runs, and its
+        values, in a session of its own with a package of a submodule."""
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / "fingerprint_package"
+            package.mkdir()
+            (package / "__init__.py").write_text(init, encoding="utf-8")
+            (package / "helpers.py").write_text(helpers, encoding="utf-8")
+            with (
+                mock.patch.object(sys, "path", [folder, *sys.path]),
+                mock.patch.dict(sys.modules),
+                mock.patch.dict(os.environ),
+            ):
+                importlib.invalidate_caches()
+                study = Study(DesignSpace(a=Integer(1, 2)), lambda d: d, evaluate)
+                before = study.fingerprint
+                values = list(study.run()["value"])
+                return before, study.fingerprint, values
+
     def test_submodules_that_functions_import(self):
         """Submodules that functions import are described before they load."""
 
@@ -471,30 +491,69 @@ class TestFingerprint(unittest.TestCase):
 
             return {"value": helpers.scaled(d.a)}
 
-        def fingerprints(factor):
-            """Gets the fingerprints before and after the submodule loads, in
-            a session of its own."""
-            with tempfile.TemporaryDirectory() as folder:
-                package = Path(folder) / "fingerprint_package"
-                package.mkdir()
-                (package / "__init__.py").write_text("", encoding="utf-8")
-                (package / "helpers.py").write_text(
-                    f"def scaled(a):\n    return {factor} * a\n", encoding="utf-8"
-                )
-                with (
-                    mock.patch.object(sys, "path", [folder, *sys.path]),
-                    mock.patch.dict(sys.modules),
-                ):
-                    importlib.invalidate_caches()
-                    study = Study(_space(), lambda d: d, evaluate)
-                    before = study.fingerprint
-                    study.run()
-                    return before, study.fingerprint
-
-        before, after = fingerprints(2)
+        code = "def scaled(a):\n    return {} * a\n"
+        before, after, values = self._run_with_package(evaluate, code.format(2))
         self.assertEqual(before, after)
+        self.assertEqual(values, [2, 4])
         # (a store does not reuse the results of other code)
-        self.assertNotEqual(fingerprints(3)[0], before)
+        other, _, values = self._run_with_package(evaluate, code.format(3))
+        self.assertNotEqual(other, before)
+        self.assertEqual(values, [3, 6])
+
+    def test_submodules_load_when_functions_import_them(self):
+        """Fingerprints do not load submodules before what functions do first."""
+
+        def evaluate(d):
+            os.environ["FINGERPRINT_FACTOR"] = "10"
+            # pylint: disable-next=import-outside-toplevel, import-error
+            from fingerprint_package import helpers
+
+            return {"value": helpers.FACTOR * d.a}
+
+        before, after, values = self._run_with_package(
+            evaluate,
+            "import os\nFACTOR = int(os.environ.get('FINGERPRINT_FACTOR', 1))\n",
+        )
+        self.assertEqual(before, after)
+        self.assertEqual(values, [10, 20])
+
+    def test_submodules_that_functions_do_not_reach(self):
+        """Fingerprints do not run submodules that functions do not load."""
+
+        def evaluate(d):
+            if d.a > 2:
+                # pylint: disable-next=import-outside-toplevel, import-error
+                from fingerprint_package import helpers
+
+                return {"value": helpers.scaled(d.a)}
+            return {"value": d.a}
+
+        before, after, values = self._run_with_package(
+            evaluate, "raise SystemExit('loaded')\n"
+        )
+        self.assertEqual(before, after)
+        self.assertEqual(values, [1, 2])
+
+    def test_submodules_that_change_what_is_described(self):
+        """Submodules that add to a dictionary that a function refers to, such
+        as a registry, do not do so while it is described."""
+
+        def evaluate(d):
+            # pylint: disable-next=import-outside-toplevel, import-error
+            from fingerprint_package import REGISTRY
+
+            return {"value": REGISTRY["low"](d.a)}
+
+        _, _, values = self._run_with_package(
+            evaluate,
+            "from fingerprint_package import REGISTRY\nREGISTRY['high'] = abs\n",
+            "REGISTRY = {}\n"
+            "def low(a):\n"
+            "    from fingerprint_package import helpers\n"
+            "    return 2 * a\n"
+            "REGISTRY['low'] = low\n",
+        )
+        self.assertEqual(values, [2, 4])
 
     def test_compare(self):
         """Comparisons of definitions name what differs."""

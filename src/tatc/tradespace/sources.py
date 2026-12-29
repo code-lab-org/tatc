@@ -18,6 +18,7 @@ import sys
 import sysconfig
 import types
 from collections.abc import Iterable
+from importlib.machinery import ModuleSpec
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +94,18 @@ def _import(module: str) -> types.ModuleType | None:
         return importlib.import_module(module)
     except Exception:  # pylint: disable=broad-exception-caught
         return None  # as the function finds when it is called
+
+
+def _find_submodule(package: types.ModuleType, name: str) -> ModuleSpec | None:
+    """
+    Finds a submodule of a (loaded) package without loading it, as its code
+    may depend on what a function does before it imports it, or change what
+    is being described: `None` if there is none.
+    """
+    try:
+        return importlib.util.find_spec(f"{package.__name__}.{name}")
+    except (ImportError, ValueError):  # such as of a module, not a package
+        return None
 
 
 _GLOBAL_LOADS = ("LOAD_GLOBAL", "LOAD_NAME")
