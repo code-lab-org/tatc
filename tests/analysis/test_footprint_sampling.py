@@ -404,10 +404,10 @@ class TestAreaSampling(unittest.TestCase):
         farther from their centers than the corners of their bounds."""
         lon, lat = np.arange(-179.0, 180.0, 2.0), np.arange(-89.0, 90.0, 2.0)
         regular = _field(lambda hour, lon, lat: np.abs(lon) + lat, lon, lat)
-        cap = box(-180, 60, 180, 90).segmentize(5)
+        cap = box(-180, 60, 180, 90)
         for region in (
             box(-150, -60, 150, 60),
-            box(-180, -30, 180, 30).segmentize(5),
+            box(-180, -30, 180, 30),
             box(-170, -20, 100, 50),
             MultiPolygon([box(-180, -90, 0, 90), box(0, -90, 180, 90)]),
             MultiPolygon([box(100, -40, 180, 10), box(-180, -40, 60, 10)]),

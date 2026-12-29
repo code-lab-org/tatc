@@ -20,7 +20,7 @@ import shapely
 
 from .. import constants
 from ..utils._grids import FieldGrid
-from ..utils._polygons import get_centers
+from ..utils._polygons import get_centers, project_equal_area
 from ._fields import coordinate_extent
 
 _GAUSSIAN_REACH = 1.5
@@ -481,8 +481,10 @@ def _get_regions(
     """
     Gets the distance (meters) from the center of each region (see
     `get_centers`) within which to find its cells (to the farthest point of
-    the bounds of any of its parts), and its geodesic area (square meters,
-    zero for points and lines).
+    the bounds of any of its parts), and its area (square meters, zero for
+    points and lines), with its edges straight in longitude and latitude, as
+    its cells are found inside it (an edge along a parallel around the globe
+    is a point, along geodesics).
 
     The farthest point of bounds is on their meridian farthest from that of
     the center (as distances grow with the difference of longitude at any
@@ -514,7 +516,7 @@ def _get_regions(
             parallel,
         )
         np.fmax.at(reach, owner, np.asarray(distance, dtype=float))
-    area = np.array([abs(geod.geometry_area_perimeter(shape)[0]) for shape in geometry])
+    area = shapely.area(project_equal_area(geometry)) * constants.EARTH_MEAN_RADIUS**2
     return reach, area
 
 

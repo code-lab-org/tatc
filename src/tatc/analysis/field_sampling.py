@@ -240,7 +240,8 @@ def sample_field(
     centers are inside it, and a footprint without sizes or an azimuth (as
     of an instrument without samples), take the value of that cell. A
     region's cells on the antimeridian are inside it if it lies on both sides
-    (as split at it), and a region may be drawn beyond 180 degrees.
+    (as split at it), and a region may be drawn beyond 180 degrees. The edges
+    of regions are straight in longitude and latitude.
 
     The share of a sample's weight on cells with values is given as
     `{name}_valid_fraction`: the weights of those cells (with their areas)
