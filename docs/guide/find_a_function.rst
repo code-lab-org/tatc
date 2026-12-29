@@ -114,6 +114,9 @@ Data Delivery and Response
    * - Can a satellite store, downlink, and power its plan of images?
      - :py:obj:`~tatc.analysis.compute_data_flow` (with ``DataFlow(generation="observations")``), :py:obj:`~tatc.analysis.schedule_tasks` (with ``downlinks``, ``supply``, and ``loads``), :py:obj:`~tatc.analysis.compute_energy_balance`
      - :doc:`/examples/response/CheckPlanResources`
+   * - How do I save a plan, or return results from a service?
+     - :py:obj:`~tatc.export.to_dict`, :py:obj:`~tatc.export.from_dict`
+     - :doc:`/examples/response/CheckPlanResources`
    * - What throughput does a broadband constellation give?
      - :py:obj:`~tatc.analysis.compute_satellite_capacity`, :py:obj:`~tatc.analysis.compute_network_throughput`
      - :doc:`/validation/trade_studies/ValidateThroughputMegaConstellations`

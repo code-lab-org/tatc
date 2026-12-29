@@ -3,6 +3,9 @@
 ## Unreleased
 
 Added:
+ - Functions `to_dict` and `from_dict` of `tatc.export`: tables of results (such as observations), plans of `schedule_tasks`, data flows, and energy balances as plain values for `json.dumps`, and back. Times are in ISO 8601, durations in seconds, and geometries in GeoJSON.
+ - `ResultStore.merge`: adds the evaluations of other stores, such as those of parts of a study that ran on several computers. `ResultStore.studies` lists the studies that a store has, and `ResultStore.results` gives the evaluations of one without its code.
+ - TAT-C ships its type annotations (`py.typed`), so that type checkers use them in the code that calls it.
  - Option `paired` of `refine` and `pareto_probability`: designs with different numbers of replicates are compared over the replicates that both have (and in which both are feasible), in which common random numbers give them the same uncertain parameters, and an uncertain design is refined with the rivals that may dominate it. Refinements of studies whose designs vary together are more accurate. By default, each design is compared over all of its replicates, as before.
  - Option `initial` of `optimize_optuna` and `optimize_pymoo`: designs from which a search starts, such as the front of a cheaper study, and option `population` of `optimize_pymoo`: the size of the populations of its default algorithm (20, as before).
  - Margins of `SpacecraftSizing`: a growth allowance and a system margin of the dry mass (`mass_growth` and `mass_margin`), with which the propellant is sized, and a margin of the loads (`load_margin`), with which the arrays and battery are. Each is a fraction added to an estimate of the sizing, by default 0, as before; the spacecraft's own dry mass and power do not grow. `SizedSpacecraft` has a `mass_budget` (`MassBudget`) and a `power_budget` (`PowerBudget`), whose tables (`to_frame`) list each part with its growth and margin.

@@ -157,6 +157,19 @@ study warns if the store has evaluations of the same study with other code
 (`Study.prune` removes them, and not the evaluations of other studies that
 share the store).
 
+The parts of a large study may run on several computers, each with a store of
+its own. `ResultStore.merge` adds their evaluations to one store, with which
+the study evaluates only what no part did:
+
+.. code-block:: python
+
+    # on each computer (of number `part`, of `parts`)
+    study.run(designs[part::parts])
+
+    # then, with the stores of all parts
+    study.store.merge(*Path("parts").glob("*.sqlite"))
+    results = study.run(designs)
+
 .. toctree::
   :maxdepth: 1
 

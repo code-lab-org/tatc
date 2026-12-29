@@ -581,3 +581,149 @@ class TestUnseenState(unittest.TestCase):
         for first, second in ((slice(0, 2), slice(0, 3)), (range(2), range(3))):
             self.assertNotEqual(get_fingerprint(first), get_fingerprint(second))
             self.assertEqual(self._messages(first), [])
+
+
+def _evaluate_part(d):
+    return {"value": d.a + d.noise, "time": timedelta(seconds=d.a)}
+
+
+class TestMerge(unittest.TestCase):
+    """
+    Unit tests for merging stores, and for reading them without their studies.
+    """
+
+    def setUp(self):
+        # pylint: disable-next=consider-using-with
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.space = DesignSpace(a=Integer(1, 4), noise=Uncertain.uniform(0, 1))
+
+    def _study(self, name, evaluate=_evaluate_part, **kwargs):
+        store = ResultStore(self.directory / name)
+        return Study(
+            self.space, lambda d: d, evaluate, replicates=2, store=store, **kwargs
+        )
+
+    def _designs(self, *values):
+        return [d for d in self.space.enumerate() if d.a in values]
+
+    def test_merge(self):
+        """A study evaluates nothing that the merged stores of its parts have."""
+        everything = self._study("all.sqlite").run()
+        for name, values in {"1": (1, 2), "2": (3,), "3": (2, 4)}.items():
+            self._study(f"{name}.sqlite").run(self._designs(*values))
+        merged = self._study("merged.sqlite")
+        added = merged.store.merge(
+            self.directory / "1.sqlite", str(self.directory / "2.sqlite")
+        )
+        self.assertEqual(added, 6)
+        # (design 2 is in the first store already)
+        self.assertEqual(
+            merged.store.merge(ResultStore(self.directory / "3.sqlite")), 2
+        )
+        self.assertEqual(merged.store.merge(self.directory / "3.sqlite"), 0)
+        self.assertEqual(len(merged.store), 8)
+        with mock.patch.object(ResultStore, "_put") as put:
+            results = merged.run()
+        put.assert_not_called()
+        pd.testing.assert_frame_equal(
+            results.drop(columns="seconds"), everything.drop(columns="seconds")
+        )
+        # the merged stores are as they were
+        self.assertEqual(len(ResultStore(self.directory / "1.sqlite")), 4)
+
+    def test_merge_keeps_existing(self):
+        """An evaluation of both stores remains that of this one."""
+        ours, theirs = (ResultStore(self.directory / name) for name in ("a", "b"))
+        ours._put([("d", 0, [{"value": 1}])])
+        theirs._put([("d", 0, [{"value": 2}]), ("d", 1, [{"value": 3}])])
+        self.assertEqual(ours.merge(theirs), 1)
+        self.assertEqual(
+            ours._get([("d", 0), ("d", 1)]),
+            {("d", 0): [{"value": 1}], ("d", 1): [{"value": 3}]},
+        )
+
+    def test_merge_namespaces(self):
+        """Only the evaluations of the namespace are merged."""
+        path = self.directory / "b"
+        ResultStore(path, namespace="x")._put([("d", 0, [{"value": 1}])])
+        ResultStore(path, namespace="y")._put([("d", 0, [{"value": 2}])])
+        store = ResultStore(self.directory / "a", namespace="x")
+        with self.assertRaisesRegex(ValueError, "namespace 'y', not 'x'"):
+            store.merge(ResultStore(path, namespace="y"))
+        self.assertEqual(store.merge(path), 1)
+        self.assertEqual(len(ResultStore(store.path, namespace="y")), 0)
+        with self.assertWarnsRegex(UserWarning, "no evaluations of namespace 'z'"):
+            ResultStore(self.directory / "c", namespace="z").merge(path)
+
+    def test_merge_errors(self):
+        """Nothing is merged if any of the stores cannot be."""
+        store = ResultStore(self.directory / "a")
+        other = ResultStore(self.directory / "b")
+        other._put([("d", 0, [{"value": 1}])])
+        with self.assertRaisesRegex(FileNotFoundError, "no store.*missing"):
+            store.merge(other, self.directory / "missing")
+        self.assertFalse((self.directory / "missing").exists())
+        with self.assertRaisesRegex(ValueError, "into itself"):
+            store.merge(other, store.path)
+        self.assertEqual(len(store), 0)
+
+    def test_studies(self):
+        """The studies of a store are listed in the order they first ran."""
+        store = ResultStore(self.directory / "a")
+        self.assertEqual(len(store.studies()), 0)
+        first = self._study("a")
+        first.run(self._designs(1, 2, 3))
+        second = self._study("a", evaluate=lambda d: {"value": d.a})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # (its code differs)
+            second.run(self._designs(1))
+        studies = store.studies()
+        self.assertEqual(
+            list(studies["fingerprint"]), [first.fingerprint, second.fingerprint]
+        )
+        self.assertEqual(list(studies["designs"]), [3, 1])
+        self.assertEqual(list(studies["evaluations"]), [6, 2])
+        age = datetime.now(timezone.utc) - studies["defined"]
+        self.assertTrue((age.abs() < timedelta(minutes=10)).all())
+        self.assertTrue(studies["python"].str.match(r"\w+ \d+\.\d+").all())
+        # the definitions of studies are merged, too
+        merged = ResultStore(self.directory / "b")
+        merged.merge(store)
+        pd.testing.assert_frame_equal(merged.studies(), studies)
+
+    def test_results(self):
+        """The results of a store are those of the run of its study."""
+        study = self._study("a")
+        with self.assertRaisesRegex(ValueError, "no studies"):
+            study.store.results()
+        results = study.run()
+        stored = study.store.results()
+        pd.testing.assert_frame_equal(stored, results[list(stored)])
+        self.assertEqual(list(stored), list(results))
+        self.assertIn("time", stored)
+        pd.testing.assert_frame_equal(study.store.results(study.fingerprint), stored)
+        with self.assertRaisesRegex(KeyError, "no study 'other'"):
+            study.store.results("other")
+        study.store._put([("d", 0, [{"value": 1}])], context="other")
+        with self.assertRaisesRegex(ValueError, "2 studies: give the fingerprint"):
+            study.store.results()
+        self.assertEqual(study.store.results("other")["value"].tolist(), [1])
+
+    def test_results_of_scenarios(self):
+        """Scenarios are told apart, and evaluations of drawn shifts left out."""
+        study = self._study("a", scenarios={"base": {}, "loud": {"noise": 5.0}})
+        results = study.run()
+        study.run(self._designs(1), shift={"noise": 7})
+        stored = study.store.results()
+        self.assertEqual(len(stored), len(results))
+        self.assertEqual(list(stored)[:3], ["design", "replicate", "scenario"])
+        self.assertEqual(stored["scenario"].nunique(), 2)
+        keys = ["design", "replicate", "value"]
+        pd.testing.assert_frame_equal(
+            stored[keys].sort_values(keys, ignore_index=True),
+            results[keys].sort_values(keys, ignore_index=True),
+        )
+        loud = stored[stored["scenario"] != ""]
+        self.assertTrue((loud["value"] >= 6).all())
