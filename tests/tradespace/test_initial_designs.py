@@ -135,6 +135,26 @@ class TestPymoo(unittest.TestCase):
                 if count < 20:
                     self.assertGreater(len(search.evaluated), len(keys))
 
+    def test_on_constraint(self):
+        """
+        Tests that initial designs that just meet a constraint are evaluated
+        as given, though rounding could decode them beyond it.
+        """
+        for limit in np.random.default_rng(0).uniform(1, 699, 40):
+            space = DesignSpace(
+                x=Real(0.0, 700.0), constraints=[lambda d, limit=limit: d.x <= limit]
+            )
+            study = Study(space, lambda d: d, lambda d: {"value": d.x})
+            search = optimize_pymoo(
+                study,
+                {"value": "max"},
+                initial=[space.design(x=float(limit))],
+                population=4,
+                termination=("n_gen", 2),
+            )
+            self.assertEqual(search.evaluated[0].x, limit)
+            self.assertEqual([design.x for design in search.designs], [limit])
+
     def test_algorithm(self):
         """
         Tests that the algorithm given keeps its own sampling, and that one

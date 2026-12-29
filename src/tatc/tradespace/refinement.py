@@ -7,14 +7,16 @@ efficiency their replicates do not settle, within a budget of evaluations.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from .._core.warnings import warn as _warn
 from .criteria import Criteria, Objectives
+from .dominance import dominance_matrix
 from .space import Design, _designs
 from .study import Study
 from .pairing import Pairing, resampled
@@ -24,6 +26,10 @@ from .tables import draw_resamples, efficient_keys
 _RIVAL_RESAMPLES = 100
 """The most resamples by which to find the rivals of designs (see
 `_get_rivals`), which need not be as many as for probabilities."""
+
+_NEGLIGIBLE = 1e-9
+"""The share of the magnitude of an objective below which the standard error of
+a difference is that of rounding."""
 
 
 @dataclass
@@ -37,10 +43,13 @@ class Refinement:
         refinement = refine(study, criteria, results)
         confirmation = confirm(study, criteria, refinement.results, refinement.designs)
 
-    The designs a refinement selects are those efficient by the criteria over
-    every replicate after its last round (`pareto` of its `summary`), which a
-    confirmation checks with new replicates (see `confirm`, which selects
-    them by default): designs whose efficiency is still uncertain may be
+    The designs a refinement selects are those efficient by the criteria after
+    its last round (`pareto` of its `summary`: over every replicate of each, or,
+    of a paired refinement, by comparisons over the replicates that designs
+    share), which a confirmation checks with new replicates. Give them to
+    `confirm`, which otherwise selects the designs efficient over every
+    replicate of each, which may be others than a paired refinement selects.
+    Designs whose efficiency is still uncertain may be
     efficient by more replicates too, those that more replicates would
     settle::
 
@@ -58,9 +67,10 @@ class Refinement:
     efficiency is `uncertain` (its probability is strictly between the
     bounds of `refine`, or it has fewer feasible replicates than the least),
     and whether an uncertain design is `indifferent` (its objectives are
-    known to within the precision of their tolerances, so that whether it is
-    within the tolerances of the front does not matter, and it is not
-    refined). Designs that more replicates would settle are those uncertain
+    known to within the precision of their tolerances, or, in a paired
+    refinement, their differences from those of its rivals are, so that
+    whether it is within the tolerances of the front does not matter, and it
+    is not refined). Designs that more replicates would settle are those uncertain
     but not indifferent."""
     designs: list[Design]
     """list[Design]: The designs efficient after the last round (`pareto` of
@@ -100,21 +110,31 @@ def _precise(
     `pareto_probability` leaves out where it is zero for every design) does
     not vary, and one whose standard error is unknown (`NaN`) is not precise.
     """
-    precise = np.zeros(len(probability), dtype=bool)
-    if precision is None or not criteria.tolerances:
-        return precise
-    tolerances = criteria.tolerance_values
-    precise[:] = True
+    errors = np.zeros((len(probability), len(criteria.objectives)))
     for i, name in enumerate(criteria.objectives):
-        if f"{name} se" not in probability:
-            continue
-        error = probability[f"{name} se"].to_numpy(dtype=float)
-        value = np.abs(probability[name].to_numpy(dtype=float))
-        tolerance = tolerances[0, i] + tolerances[1, i] * value
-        # an unknown (NaN) error may vary, and is not less than any precision
-        varies = ~(error == 0)
-        precise &= ~varies | (error < precision * tolerance)
-    return precise
+        if f"{name} se" in probability:
+            errors[:, i] = probability[f"{name} se"].to_numpy(dtype=float)
+    values = probability[list(criteria.objectives)].to_numpy(dtype=float)
+    return _within(errors, values, criteria, precision)
+
+
+def _within(
+    errors: np.ndarray,
+    values: np.ndarray,
+    criteria: Criteria,
+    precision: float | None,
+) -> np.ndarray:
+    """
+    Gets whether every standard error of objectives (the last axis) that is
+    not zero is less than `precision` times the objective's tolerance (at its
+    value): never without tolerances or a precision.
+    """
+    if precision is None or not criteria.tolerances:
+        return np.zeros(errors.shape[:-1], dtype=bool)
+    absolute, relative = criteria.tolerance_values
+    # an unknown (NaN) error may vary, and is not less than any precision
+    known = errors < precision * (absolute + relative * np.abs(values))
+    return np.all((errors == 0) | known, axis=-1)
 
 
 def refine(
@@ -170,9 +190,18 @@ def refine(
     make it inefficient in at least the lower of the `bounds` of the resamples
     (or, without one, that which most often does), even if they are surely
     efficient: a comparison of two designs is as precise as the replicates that
-    both have. It suits studies whose designs vary together from replicate to
-    replicate. If they vary apart, it may spend more evaluations than needed,
-    as it does not learn from replicates that only one design has.
+    both have. A round gives them up to `step` more replicates in common (and
+    none of them more than `step`): first those that some of them have, then
+    new ones. A design whose rivals cannot be refined is given only replicates
+    that they have, unless its requirements are uncertain (or it has fewer than
+    `min_replicates`), which any replicate would help to settle. It is
+    `indifferent` by the standard errors of the differences of its objectives
+    from those of its rivals (by the bootstrap), rather than of its objectives,
+    if it shares at least `min_replicates` with each.
+
+    A paired refinement suits studies whose designs vary together from
+    replicate to replicate. If they vary apart, it may spend more evaluations
+    than needed, as it does not learn from replicates that only one design has.
 
     Designs that differ by less than any number of replicates could
     separate (such as designs near saturation) stay uncertain: give the
@@ -270,7 +299,7 @@ def refine(
     cost = len(study.scenarios or [None])
     combined, rounds, spent = results, [], 0
 
-    def estimate(round_: int) -> pd.DataFrame:
+    def estimate(round_: int) -> tuple[pd.DataFrame, list[list[str]] | None]:
         probability = pareto_probability(
             combined,
             criteria,
@@ -283,27 +312,31 @@ def refine(
             (probability["pareto_probability"] > low)
             & (probability["pareto_probability"] < high)
         ) | few
-        probability["indifferent"] = (
-            probability["uncertain"] & ~few & _precise(probability, criteria, precision)
-        )
-        return probability
+        precise, rivals = _precise(probability, criteria, precision), None
+        if paired:
+            rivals, precise = _get_rivals(
+                combined,
+                criteria,
+                probability["uncertain"].to_numpy(),
+                precise,
+                least=low,
+                precision=precision,
+                min_replicates=min_replicates,
+                n_resamples=min(n_resamples, _RIVAL_RESAMPLES),
+                seed=seed + round_,
+            )
+        probability["indifferent"] = probability["uncertain"] & ~few & precise
+        return probability, rivals
 
     for round_ in range(max_rounds):
-        probability = estimate(round_)
+        probability, rivals = estimate(round_)
         uncertain, indifferent, settling = _settling(probability)
-        following = combined.groupby("design")["replicate"].max() + 1
-        rivals = None
-        if paired:
-            draws = {
-                "n_resamples": min(n_resamples, _RIVAL_RESAMPLES),
-                "seed": seed + round_,
-            }
-            rivals = _get_rivals(combined, criteria, settling, low, **draws)
         added_to = _allocate(
             probability,
             settling,
-            following,
+            combined.groupby("design")["replicate"].agg(set),
             list(by_key),
+            bounds=bounds,
             step=step,
             min_replicates=min_replicates,
             max_replicates=max_replicates,
@@ -321,13 +354,13 @@ def refine(
         if not added_to:
             rounds.append(record)
             break
-        added = _evaluate_added(study, by_key, following, added_to)
+        added = _evaluate_added(study, by_key, added_to)
         combined = pd.concat([combined, *added], ignore_index=True)
         record["evaluations"] = sum(_count_evaluations(new) for new in added)
         spent += record["evaluations"]
         rounds.append(record)
     else:
-        probability = estimate(max_rounds)
+        probability, _ = estimate(max_rounds)
     remaining = probability.loc[
         probability["uncertain"] & ~probability["indifferent"], "design"
     ].nunique()
@@ -367,24 +400,26 @@ def _settling(probability: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Serie
 def _allocate(
     probability: pd.DataFrame,
     settling: pd.Series,
-    following: pd.Series,
+    held: pd.Series,
     refinable: list[str],
     *,
+    bounds: tuple[float, float],
     step: int,
     min_replicates: int,
     max_replicates: int | None,
     budget: int | None,
     cost: int = 1,
-    rivals: dict[str, list[str]] | None = None,
-) -> dict[str, int]:
+    rivals: list[list[str]] | None = None,
+) -> dict[str, list[int]]:
     """
     Gets the replicates to add to designs whose efficiency more replicates
     would settle (by key), for a round of `refine`: `step` each (up to
-    `max_replicates`), the fewest replicates and the least settled first
-    (nearest a probability of 0.5), within a budget of evaluations (if any),
-    of which each replicate spends `cost` (one in each scenario). With the
-    `rivals` of designs (of a paired refinement), each design and its rivals
-    are given replicates together (see `_allocate_pairs`).
+    `max_replicates`), after those that it has (`held`, by key), the fewest
+    replicates and the least settled first (nearest a probability of 0.5),
+    within a budget of evaluations (if any), of which each replicate spends
+    `cost` (one in each scenario). With the `rivals` of each design (of each
+    row of the probabilities, of a paired refinement), each design and its
+    rivals are given replicates together (see `_allocate_pairs`).
     """
     grouped = probability.groupby("design")
     distance = (probability["pareto_probability"] - 0.5).abs()
@@ -400,14 +435,29 @@ def _allocate(
         ["few", "distance", "replicates"], ascending=[False, True, True]
     )
     left: int | None = budget
-    added: dict[str, int] = {}
+    added: dict[str, list[int]] = {}
     allowed = set(refinable)
     if rivals is not None:
+        # the rivals of each design in the groups in which more replicates
+        # would settle it, and the designs whose own replicates would do so
+        unsettled = probability["uncertain"] & ~probability["indifferent"]
+        among: dict[str, list[str]] = {}
+        for key, others, use in zip(probability["design"], rivals, unsettled):
+            if not use:
+                continue
+            known = among.setdefault(key, [])
+            known += [other for other in others if other not in known]
+        met = probability["requirements_probability"]
+        own = unsettled & (
+            ((met > bounds[0]) & (met < bounds[1]))
+            | (probability["replicates"] < min_replicates)
+        )
         return _allocate_pairs(
             [key for key in candidates.index if key in allowed],
-            rivals,
-            following,
+            among,
+            held,
             allowed,
+            set(probability["design"][own]),
             step=step,
             max_replicates=max_replicates,
             budget=None if budget is None else budget // cost,
@@ -415,14 +465,14 @@ def _allocate(
     for key in candidates.index:
         if key not in allowed:
             continue
-        count = step
+        count, start = step, int(max(held[key])) + 1
         if max_replicates is not None:
-            count = min(count, max_replicates - int(following[key]))
+            count = min(count, max_replicates - start)
         if left is not None:
             count = min(count, left // cost)
         if count <= 0:
             continue
-        added[key] = count
+        added[key] = list(range(start, start + count))
         if left is not None:
             left -= count * cost
             if left < cost:
@@ -433,80 +483,162 @@ def _allocate(
 def _allocate_pairs(
     keys: list[str],
     rivals: dict[str, list[str]],
-    following: pd.Series,
+    held: Mapping[str, set[int]],
     allowed: set[str],
+    own: set[str],
     *,
     step: int,
     max_replicates: int | None,
     budget: int | None,
-) -> dict[str, int]:
+) -> dict[str, list[int]]:
     """
     Gets the replicates to add to designs and their rivals (by key), for a
     round of a paired `refine`: each design in turn and its rivals are given
-    replicates up to `step` more than the fewest that any of them has (up to
-    `max_replicates`, and to as many as a budget of replicates, if any, gives
-    all of them), so that they have as many in common. A design whose rivals
-    cannot be refined, and have no more replicates than it, gets none, which
-    would not be shared.
+    replicates until they have `step` more in common than before the round,
+    of which none is given more than `step` (or has more than
+    `max_replicates`), within a budget of replicates (if any).
+
+    The replicates are those that the most of them have (first those of the
+    rivals that cannot be refined), then those after every one that they have.
+    A design whose rivals cannot be refined is given only replicates that they
+    have, as others would not be shared, unless its `own` replicates would
+    help to settle it.
     """
-    added: dict[str, int] = {}
+    added: dict[str, set[int]] = {}
     left = budget
     for key in keys:
+        if left == 0:
+            break
         others = rivals.get(key, [])
-        group = [key, *(other for other in others if other in allowed)]
-        has = {k: int(following[k]) + added.get(k, 0) for k in {key, *others}}
-        if others and len(group) == 1 and has[key] >= max(has[k] for k in others):
-            continue
-        goal = min(has[k] for k in group) + step
-        if max_replicates is not None:
-            goal = min(goal, max_replicates)
-        need = {k: goal - has[k] for k in group if has[k] < goal}
-        while left is not None and sum(need.values()) > left:
-            goal -= 1
-            need = {k: goal - has[k] for k in group if has[k] < goal}
-        for k, count in need.items():
-            added[k] = added.get(k, 0) + count
-        if left is not None:
-            left -= sum(need.values())
-            if left == 0:
+        group = [key, *(k for k in others if k in allowed)]
+        fixed = [held[k] for k in others if k not in allowed]
+        has = {k: held[k] | added.get(k, set()) for k in group}
+        common = set.intersection(*has.values())
+        wanted = len(set.intersection(*(held[k] for k in group))) + step - len(common)
+        found = set().union(*has.values(), *fixed)
+        if len(group) > 1 or not fixed or key in own:
+            following = int(max(found)) + 1
+            found.update(range(following, following + step))
+        ordered = sorted(
+            found - common,
+            key=lambda r, has=has, fixed=fixed: (
+                sum(r not in other for other in fixed),
+                sum(r not in own for own in has.values()),
+                r,
+            ),
+        )
+        for replicate in ordered:
+            if wanted <= 0:
                 break
-    return added
+            lacking = [k for k in group if replicate not in has[k]]
+            if (
+                (left is not None and len(lacking) > left)
+                or any(len(added.get(k, ())) >= step for k in lacking)
+                or (
+                    max_replicates is not None
+                    and any(len(has[k]) >= max_replicates for k in lacking)
+                )
+            ):
+                continue
+            for k in lacking:
+                has[k].add(replicate)
+                added.setdefault(k, set()).add(replicate)
+            wanted -= 1
+            if left is not None:
+                left -= len(lacking)
+    return {k: sorted(int(r) for r in new) for k, new in added.items()}
 
 
 def _get_rivals(
     results: pd.DataFrame,
     criteria: Criteria,
-    settling: pd.Series,
-    least: float,
+    uncertain: np.ndarray,
+    precise: np.ndarray,
     *,
+    least: float,
+    precision: float | None,
+    min_replicates: int,
     n_resamples: int,
     seed: int,
-) -> dict[str, list[str]]:
+) -> tuple[list[list[str]], np.ndarray]:
     """
-    Gets the rivals of each design whose efficiency more replicates would
-    settle, for a paired `refine`: the designs that are efficient and dominate
-    it in at least the share `least` of the resamples of the bootstrap (see
-    `pareto_probability`), or, without one, that which most often does.
+    Gets the rivals of each `uncertain` design (of each row of the
+    probabilities of `pareto_probability`), for a paired `refine`: the designs
+    that are efficient and dominate it in at least the share `least` of the
+    resamples of the bootstrap, or, without one, that which most often does.
+
+    Also gets whether each design is known precisely enough (see `_precise`).
+    A design with rivals is by its differences from them, over the replicates
+    that they share (at least `min_replicates`): with common random numbers, a
+    difference can be known far better than either design, or, if they share
+    few replicates, far worse. One without rivals is as given (`precise`).
     """
     statistics = _with_feasibility(criteria.resolved_statistics)
     rng = np.random.default_rng(seed)
-    found: dict[str, list[str]] = {}
+    found: list[list[str]] = [[] for _ in uncertain]
+    precise = precise.copy()
+    start = 0
     for _, table in _summary_groups(results, statistics, criteria.by, criteria, []):
+        # (the rows of the probabilities are of the same groups, in order)
+        rows = np.flatnonzero(uncertain[start : start + len(table.designs)])
+        places = start + rows
+        start += len(table.designs)
         draws = draw_resamples(len(table.replicates), n_resamples, rng)
-        rows = np.flatnonzero(settling.reindex(table.designs, fill_value=False))
         if len(rows) == 0:
             continue
         pairing = Pairing(table, criteria)
-        counts = np.zeros((len(rows), len(table.designs)))
-        for _, _, front, costs in resampled(table, criteria, draws, pairing):
-            counts += pairing.dominators(rows, front, costs)
+        counts, errors = _compare_pairs(table, criteria, pairing, rows, draws)
         often = counts >= max(least * n_resamples, 1)
         most = (counts == counts.max(axis=1)[:, None]) & (counts > 0)
-        chosen = np.where(often.any(axis=1)[:, None], often, most)
-        for row, columns in zip(rows, chosen):
-            rivals = found.setdefault(table.designs[row], [])
-            rivals += [k for k in table.designs[columns] if k not in rivals]
-    return found
+        rivals = np.where(often.any(axis=1)[:, None], often, most)
+        costs = criteria.costs_of(table.evaluate()[0])[rows][:, None, :]
+        known = _within(errors, costs, criteria, precision)
+        known &= pairing.count_shared(rows, np.arange(len(table.designs))) >= (
+            min_replicates
+        )
+        for place, chosen, close in zip(places, rivals, known):
+            if chosen.any():
+                found[place] = list(table.designs[chosen])
+                precise[place] = close[chosen].all()
+    return found, precise
+
+
+def _compare_pairs(
+    table: Any,
+    criteria: Criteria,
+    pairing: Pairing,
+    rows: np.ndarray,
+    draws: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Compares designs (`rows`) with every design over resamples (`draws`): the
+    number in which each other is efficient and dominates the design (shape
+    (rows, designs)), and the standard errors of the differences of their
+    objectives (shape (rows, designs, objectives)).
+    """
+    everyone = np.arange(len(table.designs))
+    values, violation = table.evaluate()
+    costs = criteria.costs_of(values)
+    _, tables = pairing.judge(costs, violation == 0)
+    counts = np.zeros((len(rows), len(everyone)))
+    with np.errstate(invalid="ignore"):  # (inf - inf)
+        differences = np.subtract(*pairing.between(rows, everyone, tables))
+        # the deviations of the differences in the resamples, and their squares
+        sums, squares = np.zeros((2, *differences.shape))
+        for _, _, front, tables in resampled(table, criteria, draws, pairing):
+            mine, theirs = pairing.between(rows, everyone, tables)
+            chosen = np.flatnonzero(front)
+            counts[:, chosen] += dominance_matrix(
+                mine[:, chosen], theirs[:, chosen], criteria.tolerance_values
+            )
+            deviations = mine - theirs - differences
+            sums += deviations
+            squares += deviations**2
+        variances = np.maximum(squares - sums**2 / len(draws), 0.0)
+        errors = np.sqrt(variances / (len(draws) - 1))
+        # (errors of rounding are not of a difference that varies)
+        errors[errors <= _NEGLIGIBLE * np.abs(costs[rows])[:, None, :]] = 0.0
+    return counts, errors
 
 
 def _count_evaluations(results: pd.DataFrame) -> int:
@@ -519,23 +651,16 @@ def _count_evaluations(results: pd.DataFrame) -> int:
 
 
 def _evaluate_added(
-    study: Study,
-    designs: dict[str, Design],
-    following: pd.Series,
-    added: dict[str, int],
+    study: Study, designs: dict[str, Design], added: dict[str, list[int]]
 ) -> list[pd.DataFrame]:
     """
-    Evaluates the replicates added to designs (by key, after the replicates
-    each has): designs with the same new replicates together.
+    Evaluates the replicates added to designs (by key): designs with the same
+    new replicates together.
     """
-    plan = pd.DataFrame(
-        {"start": following[list(added)].astype(int), "count": list(added.values())},
-        index=list(added),
-    )
+    together: dict[tuple[int, ...], list[Design]] = {}
+    for key, replicates in added.items():
+        together.setdefault(tuple(replicates), []).append(designs[key])
     return [
-        study.run(
-            [designs[key] for key in keys.index],
-            replicate_indices=range(int(start), int(start) + int(count)),
-        )
-        for (start, count), keys in plan.groupby(["start", "count"])
+        study.run(together[replicates], replicate_indices=replicates)
+        for replicates in sorted(together, key=lambda r: (r[0], len(r), r))
     ]

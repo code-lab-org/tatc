@@ -69,7 +69,7 @@ class Search:
 
         search = optimize_optuna(study, criteria, n_trials=200)
         refinement = refine(study, criteria, search.results)
-        confirmation = confirm(study, criteria, refinement.results)
+        confirmation = confirm(study, criteria, refinement.results, refinement.designs)
     """
 
     results: pd.DataFrame
@@ -498,6 +498,10 @@ def make_pymoo_problem(study: Study, criteria: Criteria | Objectives) -> Any:
     design evaluated before; proposals that violate a constraint of the
     design space are not duplicates.
 
+    Points of the problem's `given` designs (by the bytes of each point) are
+    those designs, rather than what they decode to: rounding could decode a
+    continuous value slightly beyond a constraint that the design just meets.
+
     Args:
         study (Study): The study that evaluates designs.
         criteria (Criteria | Objectives): The criteria, without `by`
@@ -532,10 +536,14 @@ def make_pymoo_problem(study: Study, criteria: Criteria | Objectives) -> Any:
         except Infeasible as error:
             return max(error.violation, 1e-9)
 
+    given: dict[bytes, Design] = {}
+
     def design_of(point: Any) -> Design | float:
-        """The design of a proposal (see `decoded`), decoded once although a
-        search asks for it each time it looks for duplicates of others."""
-        return decoded(np.asarray(point, dtype=float).tobytes())
+        """The design of a proposal (given, or see `decoded`), decoded once
+        although a search asks for it each time it looks for duplicates of
+        others."""
+        proposal = np.asarray(point, dtype=float).tobytes()
+        return given[proposal] if proposal in given else decoded(proposal)
 
     def key_of(individual: Any) -> str | None:
         """The key of the design of a proposal, or `None` if it violates a
@@ -578,6 +586,7 @@ def make_pymoo_problem(study: Study, criteria: Criteria | Objectives) -> Any:
             )
             self.evaluations = evaluations
             self.duplicates = DesignDuplicates()
+            self.given = given
 
         def _evaluate(self, x, out, *args, **kwargs):
             designs = [design_of(row) for row in np.atleast_2d(x)]
@@ -793,6 +802,7 @@ def optimize_pymoo(
         rng = np.random.default_rng(seed)
         # pylint: disable-next=protected-access
         points = np.array([study.space._encode(design, rng) for design in starts])
+        problem.given.update(zip((point.tobytes() for point in points), starts))
         _start_from(algorithm, points)
     if max_designs is not None:
         termination = _designs_termination(

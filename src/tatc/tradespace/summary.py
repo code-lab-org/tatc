@@ -92,22 +92,37 @@ def _feasibility(
     return matrix
 
 
+def _chosen(
+    matrix: np.ndarray, columns: np.ndarray | None, beside: int | None
+) -> np.ndarray:
+    """
+    Gets the values of a metric of each design (rows) in chosen replicates
+    (`columns`, or all), without those in which the design `beside` them (its
+    row) has none, if any. The others are missing (`NaN`), rather than left
+    out, so that rounding is the same for two designs, each beside the other.
+    """
+    if columns is not None:
+        matrix = matrix[:, columns]
+    if beside is not None:
+        matrix = np.where(np.isnan(matrix[beside]), np.nan, matrix)
+    return matrix
+
+
 def _evaluate(
     statistics: Mapping[str, Statistic],
     values: Mapping[str, np.ndarray],
     columns: np.ndarray | None = None,
+    beside: int | None = None,
 ) -> dict[str, np.ndarray]:
     """
     Computes statistics of each design from the values of their metrics (by
-    the name of the statistic) in its replicates (`columns`, or all).
+    the name of the statistic) in its replicates (`columns`, or all, and only
+    those in which the design `beside` them has values, see `_chosen`).
     """
-    computed = {}
-    for name, statistic in statistics.items():
-        matrix = values[name]
-        computed[name] = statistic.reduce(
-            matrix if columns is None else matrix[:, columns]
-        )
-    return computed
+    return {
+        name: statistic.reduce(_chosen(values[name], columns, beside))
+        for name, statistic in statistics.items()
+    }
 
 
 def _across_groups(results: pd.DataFrame, across: Across | None) -> list | None:
@@ -266,18 +281,20 @@ class _Statistics:
         """numpy.ndarray: Whether each design (row) has a record (feasible or
         not) in each replicate (column), in any group."""
 
-    def _pooled(self, name: str, columns: np.ndarray | None) -> np.ndarray:
+    def _pooled(
+        self, name: str, columns: np.ndarray | None, beside: int | None = None
+    ) -> np.ndarray:
         """
-        Computes a statistic (of a name) over the replicates (`columns`, or all) of every
-        group together.
+        Computes a statistic (of a name) over the replicates (`columns`, or
+        all, see `compute`) of every group together.
         """
         matrix = np.hstack([values[name] for values in self.values])
         if columns is not None:
             n = len(self.replicates)
-            matrix = matrix[
-                :, np.concatenate([columns + k * n for k in range(len(self.matrices))])
-            ]
-        return self.statistics[name].reduce(matrix)
+            columns = np.concatenate(
+                [columns + k * n for k in range(len(self.matrices))]
+            )
+        return self.statistics[name].reduce(_chosen(matrix, columns, beside))
 
     def violation(self, values: Mapping[str, np.ndarray]) -> np.ndarray:
         """Gets the total violation of the requirements of the criteria."""
@@ -296,20 +313,25 @@ class _Statistics:
         return values, self.violation(values)
 
     def compute(
-        self, chosen: Iterable[str], columns: np.ndarray | None = None
+        self,
+        chosen: Iterable[str],
+        columns: np.ndarray | None = None,
+        beside: int | None = None,
     ) -> dict[str, np.ndarray]:
         """
-        Computes chosen statistics (by name) of each design (see `evaluate`).
+        Computes chosen statistics (by name) of each design (see `evaluate`),
+        over only the replicates in which the design `beside` them (its row)
+        has values too, if given.
         """
         chosen = list(chosen)
         combined = {
             name: self.statistics[name] for name in chosen if name not in self.pooled
         }
-        parts = [_evaluate(combined, values, columns) for values in self.values]
+        parts = [_evaluate(combined, values, columns, beside) for values in self.values]
         values = {}
         for name in chosen:
             if name in self.pooled:
-                values[name] = self._pooled(name, columns)
+                values[name] = self._pooled(name, columns, beside)
                 continue
             if len(parts) == 1:
                 values[name] = parts[0][name]
@@ -835,17 +857,20 @@ def pareto_probability(
     drawn in every scenario, in which it has the same uncertain parameters.
 
     With `paired`, two designs are compared over the (drawn) replicates that
-    both have. Otherwise, each design is compared over all of its own, so
+    both have, and in which both are feasible (or, without one, over all of
+    those of each). Otherwise, each design is compared over all of its own, so
     that, of designs with different numbers of replicates, one may be better
     only by the luck of the replicates that the other lacks. With common random
     numbers, the uncertain parameters of a replicate are the same for every
     design, and what they add to the objectives of all designs cancels in
     a paired comparison. A design is dominated by any design with as many
-    replicates or more, and by the efficient designs of those with fewer.
+    feasible replicates or more, and by the efficient designs of those with
+    fewer.
     Requirements are of the replicates of each design. The efficient designs
     (`pareto`) are then those of paired comparisons too, though the statistics
     listed are over every replicate of each design. Designs with the same
-    replicates are judged alike either way.
+    replicates are judged alike either way. Paired comparisons take longer the
+    more designs have replicates (or are feasible in replicates) of their own.
 
     Designs are judged by their feasible replicates, and the replicates in
     which a design is infeasible are drawn too: the statistics of a resample

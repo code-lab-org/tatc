@@ -173,6 +173,93 @@ class TestPairedProbability(unittest.TestCase):
         ):
             self.assertEqual(_front(_results(values))[0], {"b"})
 
+    def test_nothing_shared_means(self):
+        """
+        Tests that both of two designs without a feasible replicate in common
+        are compared over all of theirs, not only the one that lacks them.
+        """
+        results = _results(
+            {"a": {0: 1, 1: 1, 4: 9, 5: 9}, "b": {0: None, 1: None, 2: 3, 3: 3}}
+        )
+        front, summary = _front(results)
+        self.assertEqual(front, {"a"})
+        self.assertGreater(summary.pareto_probability["a"], 0.5)
+
+    def test_infeasible_replicates(self):
+        """
+        Tests that two designs are compared over the replicates in which both
+        are feasible: one that is better in each of them is efficient, though
+        it lacks the easy replicates.
+        """
+        noise = dict(enumerate([-1, -0.5, 0, 0.2, 1, 2]))
+        better = {k: z + 0.1 if z < 0.5 else None for k, z in noise.items()}
+        front, summary = _front(_results({"a": noise, "b": better}))
+        self.assertEqual(front, {"b"})
+        self.assertGreater(summary.pareto_probability["b"], 0.9)
+        self.assertLess(summary.pareto_probability["a"], 0.1)
+
+    def test_rounding(self):
+        """
+        Tests that two designs of the same cost are compared without errors of
+        rounding, though they are feasible in different replicates.
+        """
+        rng = np.random.default_rng(5)
+        for _ in range(20):
+            values: dict = {"a": {}, "b": {}}
+            for k in range(25):
+                feasible = rng.random(2) < 0.7
+                values["a"][k] = k + 1 if feasible[0] or k == 0 else None
+                values["b"][k] = k if feasible[1] or k == 0 else None
+            front, summary = _front(_results(values, {"a": 0.1, "b": 0.1}))
+            self.assertEqual(front, {"a"})
+            self.assertEqual(summary.pareto_probability["b"], 0)
+
+    def test_infeasible_brute_force(self):
+        """
+        Tests the efficient designs against comparisons of each pair, for
+        random replicates and feasibility, and that some design is efficient.
+        """
+        rng = np.random.default_rng(4)
+        for _ in range(40):
+            values = {}
+            for i in range(12):
+                own = rng.normal(size=12)
+                own[rng.random(12) < 0.4] = np.nan
+                own[rng.integers(12)] = 0.5
+                values[f"d{i}"] = {
+                    k: None if np.isnan(v) else v
+                    for k, v in enumerate(own[: rng.choice([4, 12])])
+                }
+            feasible = {
+                name: {k for k, v in own.items() if v is not None}
+                for name, own in values.items()
+            }
+            values = {name: own for name, own in values.items() if feasible[name]}
+            costs = {name: int(rng.integers(3)) for name in values}
+
+            def beats(a, b, values=values, costs=costs, feasible=feasible):
+                shared = feasible[a] & feasible[b]
+                mean = {
+                    k: np.mean([values[k][r] for r in sorted(shared or feasible[k])])
+                    for k in (a, b)
+                }
+                no_worse = costs[a] <= costs[b] and mean[a] >= mean[b]
+                return no_worse and (costs[a] < costs[b] or mean[a] > mean[b])
+
+            order = {
+                name: (len(feasible[name]), [k in feasible[name] for k in range(12)])
+                for name in values
+            }
+            expected: set = set()
+            for name in sorted(order, key=order.get):
+                rivals = [k for k in order if order[k] >= order[name]]
+                rivals += [k for k in expected if k not in rivals]
+                if not any(beats(k, name) for k in rivals if k != name):
+                    expected.add(name)
+            front, _ = _front(_results(values, costs))
+            self.assertEqual(front, expected)
+            self.assertTrue(front)
+
     def test_requirements(self):
         """
         Tests that requirements are of all of the replicates of each design,
@@ -296,32 +383,211 @@ class TestPairedRefinement(unittest.TestCase):
 
     def test_allocation(self):
         """
-        Tests that designs and their rivals are given replicates up to the
-        same number, within the budget, and none that would not be shared.
+        Tests that designs and their rivals are given the same replicates,
+        within the budget and the step, and none that would not be shared.
         """
-        following = pd.Series({"a": 5, "b": 5, "c": 20, "d": 10})
         rivals = {"a": ["c"], "b": ["d"], "d": ["b"]}
 
-        def allocate(keys, allowed="abcd", budget=None, most=None):
+        def allocate(keys, allowed="abcd", budget=None, most=None, own=()):
             return _allocate_pairs(
                 keys,
                 rivals,
-                following,
+                {k: set(range(n)) for k, n in zip("abcd", (5, 5, 20, 10))},
                 set(allowed),
+                set(own),
                 step=5,
                 max_replicates=most,
                 budget=budget,
             )
 
-        self.assertEqual(allocate(["a"]), {"a": 5})  # its rival has enough
-        self.assertEqual(allocate(["b"]), {"b": 5})
-        self.assertEqual(allocate(["b", "d"]), {"b": 10, "d": 5})
-        self.assertEqual(allocate(["b", "d"], budget=9), {"b": 7, "d": 2})
-        self.assertEqual(allocate(["b", "d"], most=12), {"b": 7, "d": 2})
+        first = [5, 6, 7, 8, 9]
+        self.assertEqual(allocate(["a"]), {"a": first})  # its rival has enough
+        self.assertEqual(allocate(["b"]), {"b": first})
+        # each is the rival of the other, which adds a step once
+        self.assertEqual(allocate(["b", "d"]), {"b": first})
+        self.assertEqual(allocate(["b", "d"], budget=3), {"b": [5, 6, 7]})
+        self.assertEqual(allocate(["b", "d"], most=7), {"b": [5, 6]})
         self.assertEqual(allocate(["b", "d"], budget=0), {})
         # a rival with fewer that cannot be refined
         self.assertEqual(allocate(["d"], allowed="d"), {})
-        self.assertEqual(allocate(["b"], allowed="b"), {"b": 5})
+        self.assertEqual(allocate(["b"], allowed="b"), {"b": first})
+        # unless its own replicates help
+        self.assertEqual(
+            allocate(["d"], allowed="d", own="d"), {"d": [10, 11, 12, 13, 14]}
+        )
+
+    def test_step(self):
+        """
+        Tests that a round gives no design more than a step of replicates,
+        however many rivals it has.
+        """
+        keys = list("abcdefgh")
+        added = _allocate_pairs(
+            keys,
+            {k: [other for other in keys if other != k] for k in keys},
+            {k: set(range(5)) for k in keys},
+            set(keys),
+            set(),
+            step=5,
+            max_replicates=None,
+            budget=None,
+        )
+        self.assertEqual(added, {k: [5, 6, 7, 8, 9] for k in keys})
+        study = _noisy_study(3)
+        refinement = refine(
+            study, {"value": "max"}, study.run(), max_rounds=1, paired=True
+        )
+        self.assertEqual(refinement.summary.replicates.max(), 10)
+
+    def test_gaps(self):
+        """
+        Tests that a design is given the replicates that its rival has, and
+        not those between them, which neither would share.
+        """
+        held = {"a": set(range(5)), "b": {*range(5), *range(40, 45)}}
+
+        def allocate(step):
+            return _allocate_pairs(
+                ["a"],
+                {"a": ["b"]},
+                held,
+                {"a", "b"},
+                set(),
+                step=step,
+                max_replicates=None,
+                budget=None,
+            )
+
+        self.assertEqual(allocate(5), {"a": [40, 41, 42, 43, 44]})
+        self.assertEqual(
+            allocate(7), {"a": [40, 41, 42, 43, 44, 45, 46], "b": [45, 46]}
+        )
+        # as when the replicates of a confirmation are added
+        study = _noisy_study(1)
+        results = study.run()
+        best = study.space.designs_of(results[results.i == 9])
+        results = pd.concat(
+            [results, study.run(best, replicate_indices=range(40, 45))],
+            ignore_index=True,
+        )
+        refinement = refine(study, {"value": "max"}, results, paired=True, max_rounds=3)
+        self.assertGreater(refinement.evaluations, 0)
+        self.assertFalse(refinement.results.replicate.between(5, 39).any())
+
+    def test_few_shared_replicates(self):
+        """
+        Tests that a design with many replicates is not indifferent if it is
+        compared with a rival over few, and that the rival is refined.
+        """
+        space = DesignSpace(i=Integer(0, 1), own=Uncertain.seed())
+
+        def evaluate(d):
+            return {"value": np.random.default_rng([d.own, d.i]).normal()}
+
+        criteria = Criteria({"value": "max"}, tolerances={"value": 0.3})
+        uncertain = 0
+        for seed in range(12):
+            study = Study(space, lambda d: d, evaluate, replicates=5, seed=seed)
+            results = study.run()
+            many = study.space.designs_of(results[results.i == 0])
+            results = pd.concat(
+                [results, study.run(many, replicate_indices=range(5, 100))],
+                ignore_index=True,
+            )
+            refinement = refine(study, criteria, results, max_rounds=1, paired=True)
+            first = pareto_probability(results, criteria, paired=True).set_index("i")
+            if 0.05 < first.pareto_probability[0] < 0.95:
+                uncertain += 1
+                counts = refinement.summary.set_index("i").replicates
+                self.assertEqual(list(counts[[0, 1]]), [100, 10])
+        self.assertGreater(uncertain, 2)
+
+    def test_precise_differences(self):
+        """
+        Tests that a design whose differences from its rivals are known is
+        indifferent, though what the replicates add to all designs varies.
+        """
+        space = DesignSpace(
+            i=Integer(0, 2), shared=Uncertain.normal(0, 1), own=Uncertain.seed()
+        )
+
+        def evaluate(d):
+            noise = np.random.default_rng([d.own, d.i]).normal()
+            return {"value": 0.5 * d.i + 100 * d.shared + 0.02 * noise}
+
+        study = Study(space, lambda d: d, evaluate, replicates=5)
+        criteria = Criteria({"value": "max"}, tolerances={"value": 0.5})
+        refinement = refine(study, criteria, study.run(), paired=True)
+        summary = refinement.summary.set_index("i")
+        self.assertTrue(summary.uncertain[1])
+        self.assertTrue(summary.indifferent[1])
+        self.assertGreater(summary["value se"][1], 1)
+        self.assertEqual(refinement.evaluations, 0)
+
+    def test_uncertain_requirement(self):
+        """
+        Tests that a design whose requirement is uncertain is refined, though
+        its rival cannot be and has no more replicates.
+        """
+        space = DesignSpace(i=Integer(0, 1), own=Uncertain.seed())
+
+        def evaluate(d):
+            value, quality = np.random.default_rng([d.own, d.i]).normal(size=2)
+            return {"value": d.i + 0.8 * value, "quality": 5 * d.i + 0.15 + quality}
+
+        criteria = Criteria(
+            {"value": "max"}, requirements=[Requirement("quality", ">=", 0)]
+        )
+        refined = 0
+        for seed in range(8):
+            study = Study(space, lambda d: d, evaluate, replicates=5, seed=seed)
+            results = study.run()
+            designs = study.space.designs_of(results[results.i == 0])
+            first = pareto_probability(results, criteria, paired=True).set_index("i")
+            refinement = refine(study, criteria, results, designs, paired=True)
+            if (
+                0.05 < first.pareto_probability[0] < 0.95
+                and 0.05 < first.requirements_probability[0] < 0.95
+            ):
+                refined += 1
+                self.assertGreater(refinement.evaluations, 0)
+        self.assertGreater(refined, 2)
+
+    def test_rivals_by_group(self):
+        """
+        Tests that a design is refined only with its rivals in the groups in
+        which it is uncertain.
+        """
+        # design 0 is surely worse than design 2 in the first group, and as good
+        # as design 1 in the second
+        means = {"first": (0, -50, 100), "second": (0, 0, -50)}
+        space = DesignSpace(i=Integer(0, 2), own=Uncertain.seed())
+
+        def evaluate(d):
+            noise = np.random.default_rng([d.own, d.i]).normal(size=2)
+            return pd.DataFrame(
+                {
+                    "group": list(means),
+                    "value": [mean[d.i] for mean in means.values()] + noise,
+                }
+            )
+
+        study = Study(space, lambda d: d, evaluate, replicates=5)
+        results = study.run()
+        others = study.space.designs_of(results[results.i < 2])
+        results = pd.concat(
+            [results, study.run(others, replicate_indices=range(5, 20))],
+            ignore_index=True,
+        )
+        refinement = refine(
+            study,
+            Criteria({"value": "max"}, by="group"),
+            results,
+            max_rounds=1,
+            paired=True,
+        )
+        counts = refinement.results.groupby("i").replicate.nunique()
+        self.assertEqual(counts.to_dict(), {0: 25, 1: 25, 2: 5})
 
     def test_infeasible_replicates(self):
         """Tests a paired refinement of designs infeasible in some replicates."""

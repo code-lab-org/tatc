@@ -10,47 +10,41 @@ replicates that only one of them has (with common random numbers, see
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
 from .criteria import Criteria
-from .dominance import (
-    dominance_matrix,
-    dominated_by,
-    dominated_plain,
-    efficient,
-)
+from .dominance import BLOCK_ELEMENTS, CHUNK, dominated_by, dominated_plain, efficient
 
-
-@dataclass(frozen=True)
-class _Shared:
-    """
-    Replicates (`columns`, whether each is one of them) that the designs of
-    pairs of sets of replicates (`pairs`, of the numbers of the sets, the
-    fewest replicates first) share.
-    """
-
-    columns: np.ndarray
-    pairs: list[tuple[int, int]]
+_FEW_COMPARISONS = 50_000
+"""The most comparisons of designs in pairs that are made without first leaving
+out the designs that others dominate."""
 
 
 class Pairing:
     """
     The designs of a group of results, judged in pairs by criteria: a design
-    dominates another by the statistics of both over the replicates that both
-    have. Requirements are of each design on its own, over all of its
-    replicates.
+    dominates another by the statistics of both over the replicates in which
+    both have values of the objectives (that both have, and in which both are
+    feasible). Two designs without such a replicate are compared over all of
+    the replicates of each. Requirements are of each design on its own, over
+    all of its replicates.
 
     Such dominance is not transitive, as each pair has its own replicates. A
     design that is dominated over its few replicates could dominate one with
     many over those few, and leave none efficient. The designs are therefore
-    judged by their sets of replicates, the fewest first: a design is
-    dominated by any design with as many replicates or more, but, of those with
-    fewer, only by the efficient ones. Some design is then always efficient
-    (if any meets the requirements).
+    judged by their sets of replicates (with values), the fewest first: a
+    design is dominated by any design with the same or more replicates, but, of
+    those with fewer, only by the efficient ones (different sets of as many
+    replicates are judged in a fixed order, as if the later had more). Some
+    design is then always efficient (if any meets the requirements).
+
+    Comparisons are by tables of costs: `tables[k][i]` are the costs of design
+    `i` over the replicates that it shares with designs of the set of
+    replicates `k`.
 
     Args:
         table (Any): The statistics of the designs (`_Statistics` of
@@ -60,49 +54,47 @@ class Pairing:
 
     def __init__(self, table: Any, criteria: Criteria):
         self.table, self.criteria = table, criteria
-        sets, members = np.unique(table.records, axis=0, return_inverse=True)
+        # whether each design has a value of each objective in each replicate
+        # (of each group that the criteria combine)
+        known = [
+            ~np.isnan(values[name])
+            for values in table.values
+            for name in criteria.objectives
+        ]
+        sets, first, members = np.unique(
+            np.hstack(known), axis=0, return_index=True, return_inverse=True
+        )
         # the sets of replicates, the fewest first
         order = np.argsort(sets.sum(axis=1), kind="stable")
         ranks = np.empty(len(order), dtype=int)
         ranks[order] = np.arange(len(order))
-        sets = sets[order]
         self.ranks = ranks[members.reshape(-1)]
         """numpy.ndarray: The number of the set of replicates of each design,
         in the order of their sizes."""
-        found: dict[bytes, _Shared] = {}
-        for a, first in enumerate(sets):
-            for b in range(a, len(sets)):
-                both = first & sets[b]
-                shared = found.setdefault(both.tobytes(), _Shared(both, []))
-                shared.pairs.append((a, b))
-        self.shared = list(found.values())
-        """list: The replicates that designs of each pair of sets share."""
-        self.sets = [self.ranks == a for a in range(len(sets))]
-        """list: Whether each design has each set of replicates."""
-        # for each set, the designs with which to compare its designs over
-        # each of the shared replicates: those of sets of as many replicates
-        # or more, and those of fewer
-        self.steps: list[list[tuple[int, np.ndarray, bool]]] = [[] for _ in sets]
-        for k, shared in enumerate(self.shared):
-            for a in range(len(sets)):
-                more = [d for c, d in shared.pairs if c == a]
-                fewer = [c for c, d in shared.pairs if d == a and c < a]
-                if more:
-                    self.steps[a].append((k, np.isin(self.ranks, more), True))
-                if fewer:
-                    self.steps[a].append((k, np.isin(self.ranks, fewer), False))
+        self.sets = sets[order]
+        """numpy.ndarray: Whether each set (row) has each replicate (column),
+        for each objective (and group) in turn."""
+        self.first = first[order]
+        """numpy.ndarray: A design of each set."""
+        self.by_set = np.argsort(self.ranks, kind="stable")
+        """numpy.ndarray: The designs, in the order of their sets."""
+        self.starts = np.searchsorted(
+            self.ranks[self.by_set], np.arange(len(self.sets))
+        )
+        """numpy.ndarray: The position of the first design of each set (in the
+        order of `by_set`)."""
+        self._numbers: dict[int, np.ndarray] = {}
 
     def judge(
         self, costs: np.ndarray, meets: np.ndarray, drawn: np.ndarray | None = None
-    ) -> tuple[np.ndarray, list[np.ndarray]]:
+    ) -> tuple[np.ndarray, np.ndarray]:
         """
         Finds the efficient designs of all of the replicates or a resample.
 
         Args:
             costs (numpy.ndarray): The costs of each design (a row each) over
-                all of its replicates (of the resample), by which it is
-                compared with designs with which it shares no feasible
-                replicate.
+                all of its replicates (of the resample), by which designs that
+                share no replicate are compared.
             meets (numpy.ndarray): Whether each design is judged and meets the
                 requirements.
             drawn (numpy.ndarray | None): The replicates of the resample
@@ -110,79 +102,144 @@ class Pairing:
 
         Returns:
             tuple: whether each design is efficient, and the costs of the
-                designs over each set of shared replicates (`shared`)
+                designs over the replicates that they share with those of each
+                set (shape (sets, designs, objectives))
         """
         tolerances = self.criteria.tolerance_values
         known = meets & ~np.isnan(costs).any(axis=1)
         if len(self.sets) == 1:
-            return efficient(costs, known, tolerances), [costs]
-        tables = [self._costs(shared, costs, drawn) for shared in self.shared]
+            return efficient(costs, known, tolerances), costs[None]
+        tables = self._tables(costs, known, drawn)
         beaten = ~known
-        for members, steps in zip(self.sets, self.steps):
-            own = np.flatnonzero(known & members)
+        for k, table in enumerate(tables):
+            own = np.flatnonzero(known & (self.ranks == k))
             if len(own) == 0:
                 continue
-            for k, others, more in steps:
-                table = tables[k]
-                if more:
-                    # (a design that any dominates, an efficient one of them does)
-                    front = table[known & others]
-                    front = front[~dominated_plain(front)]
-                else:
-                    front = table[~beaten & others]
-                beaten[own] |= dominated_by(table[own], front, tolerances)
+            others = np.flatnonzero(np.where(self.ranks >= k, known, ~beaten))
+            if len(own) * len(others) > _FEW_COMPARISONS:
+                others = self._undominated(k, others, table)
+            size = max(1, BLOCK_ELEMENTS // (len(others) * costs.shape[1]))
+            for part in np.split(own, range(size, len(own), size)):
+                mine = tables[self.ranks[others][None, :], part[:, None]]
+                beaten[part] |= dominated_by(mine, table[others], tolerances)
         return ~beaten, tables
 
-    def _costs(
-        self, shared: _Shared, costs: np.ndarray, drawn: np.ndarray | None
-    ) -> np.ndarray:
+    def between(
+        self, rows: np.ndarray, others: np.ndarray, tables: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
         """
-        Gets the costs of the designs over shared replicates (those of a
-        resample, or all of them if it draws none), or, for designs without a
-        feasible one of them, their `costs` over all of their replicates.
-        """
-        columns = np.flatnonzero(shared.columns)
-        if len(columns) == 0:
-            return costs
-        if drawn is not None:
-            of_both = drawn[shared.columns[drawn]]
-            columns = of_both if len(of_both) > 0 else columns
-        found = self.criteria.costs_of(
-            self.table.compute(self.criteria.objectives, columns)
-        )
-        missing = np.isnan(found).any(axis=1) | ~self.table.judged(columns)
-        found[missing] = costs[missing]
-        return found
-
-    def dominators(
-        self, rows: np.ndarray, front: np.ndarray, tables: list[np.ndarray]
-    ) -> np.ndarray:
-        """
-        Finds which efficient designs dominate designs in pairs.
+        Gets the costs by which designs are compared with others.
 
         Args:
             rows (numpy.ndarray): The designs (their positions).
-            front (numpy.ndarray): Whether each design is efficient.
-            tables (list[numpy.ndarray]): The costs over each set of shared
-                replicates (see `judge`).
+            others (numpy.ndarray): The others (their positions).
+            tables (numpy.ndarray): The costs over shared replicates (see
+                `judge`).
 
         Returns:
-            numpy.ndarray: whether each design (a row for each of `rows`) is
-                dominated by each efficient design (a column for each design)
+            tuple: the costs of each design, and those of each other (each of
+                shape (rows, others, objectives))
         """
-        found = np.zeros((len(rows), len(front)), dtype=bool)
-        tolerances = self.criteria.tolerance_values
-        for table, shared in zip(tables, self.shared):
-            for a, b in shared.pairs:
-                for own, other in dict.fromkeys([(a, b), (b, a)]):
-                    mine = np.flatnonzero(self.sets[own][rows])
-                    theirs = np.flatnonzero(front & self.sets[other])
-                    if len(mine) == 0 or len(theirs) == 0:
-                        continue
-                    found[np.ix_(mine, theirs)] = dominance_matrix(
-                        table[rows[mine]], table[theirs], tolerances
-                    )
-        return found
+        return (
+            tables[self.ranks[others][None, :], rows[:, None]],
+            tables[self.ranks[rows][:, None], others[None, :]],
+        )
+
+    def count_shared(self, rows: np.ndarray, others: np.ndarray) -> np.ndarray:
+        """
+        Counts the replicates over which designs are compared with others (the
+        fewest of any objective, and of any group that the criteria combine).
+
+        Args:
+            rows (numpy.ndarray): The designs (their positions).
+            others (numpy.ndarray): The others (their positions).
+
+        Returns:
+            numpy.ndarray: the replicates that each design (row) shares with
+                each other (column)
+        """
+        parts = [
+            part.astype(int)
+            for part in np.split(
+                self.sets, self.sets.shape[1] // len(self.table.replicates), axis=1
+            )
+        ]
+        counts = np.min([part @ part.T for part in parts], axis=0)
+        return counts[np.ix_(self.ranks[rows], self.ranks[others])]
+
+    @functools.cached_property
+    def _over_every(self) -> np.ndarray:
+        """
+        The costs over every replicate that designs share (see `judge`).
+        """
+        return self._over(None)
+
+    def _over(self, columns: np.ndarray | None) -> np.ndarray:
+        """
+        Computes the costs of the designs over the replicates (`columns`, or
+        all) that they share with those of each set (`NaN` without one).
+        """
+        objectives = self.criteria.objectives
+        return np.stack(
+            [
+                self.criteria.costs_of(self.table.compute(objectives, columns, row))
+                for row in self.first
+            ]
+        )
+
+    def _lacking(self, tables: np.ndarray, known: np.ndarray) -> np.ndarray:
+        """
+        Gets whether designs cannot be compared by tables of costs with those
+        of each set (shape (sets, designs)), as either lacks a cost.
+        """
+        missing = np.isnan(tables).any(axis=2) & known
+        lacking = np.logical_or.reduceat(missing[:, self.by_set], self.starts, axis=1)
+        return (lacking | lacking.T)[:, self.ranks]
+
+    def _tables(
+        self, costs: np.ndarray, known: np.ndarray, drawn: np.ndarray | None
+    ) -> np.ndarray:
+        """
+        Gets the costs of the designs over the replicates that they share with
+        those of each set: those of a resample, or, for two sets that share
+        none of these, every one that they share, or, for two that share none,
+        all of the replicates of each (`costs`). Two designs are always
+        compared in the same way.
+        """
+        tables = self._over(drawn) if drawn is not None else self._over_every
+        lacking = self._lacking(tables, known)
+        if not lacking.any():
+            return tables
+        others = np.broadcast_to(costs, tables.shape)
+        if drawn is not None:
+            every = self._over_every
+            others = np.where(self._lacking(every, known)[..., None], others, every)
+        return np.where(lacking[..., None], others, tables)
+
+    def _undominated(self, k: int, others: np.ndarray, table: np.ndarray) -> np.ndarray:
+        """
+        Leaves out designs with which those of a set (`k`) need not be
+        compared: those that another dominates over the same shared replicates
+        (a design that one dominates, an undominated one of them does).
+        """
+        shared = self._alike(k)[self.ranks[others]]
+        kept = np.ones(len(others), dtype=bool)
+        for group in np.unique(shared):
+            rows = np.flatnonzero(shared == group)
+            if len(rows) > CHUNK:
+                kept[rows] = ~dominated_plain(table[others[rows]])
+        return others[kept]
+
+    def _alike(self, k: int) -> np.ndarray:
+        """
+        Gets a number for each set of replicates, the same for those that share
+        the same replicates with a set (`k`).
+        """
+        if k not in self._numbers:
+            shared = self.sets & self.sets[k]
+            numbers = np.unique(shared, axis=0, return_inverse=True)[1]
+            self._numbers[k] = numbers.reshape(-1)
+        return self._numbers[k]
 
 
 def resampled(

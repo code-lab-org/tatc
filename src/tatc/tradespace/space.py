@@ -833,7 +833,8 @@ class DesignSpace(Group):
     def _encode(self, design: Design, rng: np.random.Generator) -> np.ndarray:
         """
         Encodes a design as a point of the unit hypercube that decodes to it
-        (see `_decoder`): the decisions that it does not make are drawn at
+        (see `_decoder`, but for the rounding of continuous values, which may
+        then violate a constraint that the design just meets): the decisions that it does not make are drawn at
         random, as are the keys of the options of subsets, those chosen above
         those that are not.
         """
