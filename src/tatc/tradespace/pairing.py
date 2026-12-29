@@ -107,7 +107,7 @@ class Pairing:
         """
         tolerances = self.criteria.tolerance_values
         known = meets & ~np.isnan(costs).any(axis=1)
-        if len(self.sets) == 1:
+        if len(self.sets) <= 1:  # (none without a design to judge)
             return efficient(costs, known, tolerances), costs[None]
         tables = self._tables(costs, known, drawn)
         beaten = ~known

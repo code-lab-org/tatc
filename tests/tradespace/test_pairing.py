@@ -292,6 +292,30 @@ class TestPairedProbability(unittest.TestCase):
         self.assertEqual(set(summary[summary.pareto].design), {"a"})
         self.assertEqual(summary.pareto.sum(), 2)
 
+    def test_no_designs(self):
+        """
+        Tests that results without a design feasible in every scenario have an
+        empty summary, and that a refinement of them adds none.
+        """
+        space = DesignSpace(i=Integer(0, 1))
+
+        def evaluate(d):
+            if (d.i == 0) != (d.demand == 1):
+                raise Infeasible("not in this scenario")
+            return {"value": d.i}
+
+        study = Study(
+            space.extend(demand=Fixed(1)),
+            lambda d: d,
+            evaluate,
+            replicates=3,
+            scenarios={"low": {"demand": 1}, "high": {"demand": 2}},
+        )
+        criteria = Criteria({"value": "max"}, across=Across("scenario", "worst"))
+        results = study.run()
+        self.assertTrue(pareto_probability(results, criteria, paired=True).empty)
+        self.assertEqual(refine(study, criteria, results, paired=True).evaluations, 0)
+
     def test_dominance_matrix(self):
         """Tests which points dominate each, with tolerances."""
         rng = np.random.default_rng(2)
@@ -523,6 +547,30 @@ class TestPairedRefinement(unittest.TestCase):
         self.assertTrue(summary.indifferent[1])
         self.assertGreater(summary["value se"][1], 1)
         self.assertEqual(refinement.evaluations, 0)
+
+    def test_precise_infeasible(self):
+        """
+        Tests that a design is indifferent by its differences from its rivals
+        though some resamples draw only replicates in which it is infeasible.
+        """
+        space = DesignSpace(
+            i=Integer(0, 2), demand=Uncertain.uniform(0, 1), own=Uncertain.seed()
+        )
+
+        def evaluate(d):
+            if d.demand > 0.15:
+                raise Infeasible("too much")
+            noise = np.random.default_rng([d.own, d.i]).normal()
+            return {"value": 0.5 * d.i + 0.02 * noise}
+
+        # feasible in 5 of 40 replicates: 0.5% of the resamples have none
+        study = Study(space, lambda d: d, evaluate, replicates=40, seed=1)
+        results = study.run()
+        self.assertEqual(results.groupby("i").feasible.sum().to_list(), [5, 5, 5])
+        criteria = Criteria({"value": "max"}, tolerances={"value": 0.5})
+        for seed in range(8):
+            refinement = refine(study, criteria, results, seed=seed, paired=True)
+            self.assertEqual(refinement.evaluations, 0)
 
     def test_uncertain_requirement(self):
         """

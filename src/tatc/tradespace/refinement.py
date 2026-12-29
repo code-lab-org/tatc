@@ -20,7 +20,12 @@ from .dominance import dominance_matrix
 from .space import Design, _designs
 from .study import Study
 from .pairing import Pairing, resampled
-from .summary import _summary_groups, _with_feasibility, pareto_probability
+from .summary import (
+    _bootstrap_error,
+    _summary_groups,
+    _with_feasibility,
+    pareto_probability,
+)
 from .tables import draw_resamples, efficient_keys
 
 _RIVAL_RESAMPLES = 100
@@ -623,8 +628,9 @@ def _compare_pairs(
     counts = np.zeros((len(rows), len(everyone)))
     with np.errstate(invalid="ignore"):  # (inf - inf)
         differences = np.subtract(*pairing.between(rows, everyone, tables))
-        # the deviations of the differences in the resamples, and their squares
-        sums, squares = np.zeros((2, *differences.shape))
+        # the deviations of the differences in the resamples in which both have
+        # costs (are feasible in a drawn replicate), their squares and number
+        sums, squares, known = np.zeros((3, *differences.shape))
         for _, _, front, tables in resampled(table, criteria, draws, pairing):
             mine, theirs = pairing.between(rows, everyone, tables)
             chosen = np.flatnonzero(front)
@@ -632,10 +638,11 @@ def _compare_pairs(
                 mine[:, chosen], theirs[:, chosen], criteria.tolerance_values
             )
             deviations = mine - theirs - differences
-            sums += deviations
-            squares += deviations**2
-        variances = np.maximum(squares - sums**2 / len(draws), 0.0)
-        errors = np.sqrt(variances / (len(draws) - 1))
+            found = ~np.isnan(deviations)
+            sums += np.where(found, deviations, 0.0)
+            squares += np.where(found, deviations, 0.0) ** 2
+            known += found
+        errors = _bootstrap_error(sums, squares, known)
         # (errors of rounding are not of a difference that varies)
         errors[errors <= _NEGLIGIBLE * np.abs(costs[rows])[:, None, :]] = 0.0
     return counts, errors
