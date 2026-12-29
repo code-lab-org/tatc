@@ -3,6 +3,7 @@
 ## Unreleased
 
 Added:
+ - Function `summarize_coverage`: one summary of the coverage of all targets by a design, observed or not: the fractions observed and observed again, the mean samples, and the revisit, longest gap, and time until observed, with their quantiles over the targets (optionally weighted, such as by area). A revisit is missing if it depends on targets that do not have one, so that a design does not look better for observing fewer targets, as it does by the mean revisit of `reduce_observations`.
  - Option `channels` of `to_ioda`: the number of the channel of each column of values, such as the brightness temperatures of a sounder's channels, which make one variable by `Location` and `Channel`, as JEDI takes radiances. The columns had to be variables of different names.
  - The `metadata` of `to_ioda` may be of text, such as `stationIdentification`, and of times, such as `releaseTime`, rather than of numbers only.
  - Function `sample_dataset`: the variables of a dataset (such as the temperature, humidity, and clouds of a nature run) averaged over the footprint of each observation, or inside its region, at its nearest cell, or by linear interpolation, at every level, as an `xarray.Dataset`. The weights of each footprint are found once for all variables and levels, and one time step (or two) is read at once, so that files larger than memory need not be loaded. Variables without a time, on several grids, or with other dimensions (such as members of an ensemble) are sampled, too.

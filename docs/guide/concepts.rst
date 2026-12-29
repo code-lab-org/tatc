@@ -51,6 +51,9 @@ statistics.
   last (``revisit``), from the end of one to the start of the next.
 * **Reduce** functions give a row for each target, such as its mean revisit.
   Give the ``targets`` to keep those that were never observed.
+* To compare designs, :py:obj:`~tatc.analysis.summarize_coverage` gives one row for
+  all targets, including those never observed. The mean of the targets' revisits
+  leaves those out, so it can look best where coverage is worst.
 * **Grid** functions, such as :py:obj:`~tatc.analysis.grid_observations`, summarize the targets in
   cells, and :doc:`tatc.visualization </api_reference/visualization>` plots
   these results.

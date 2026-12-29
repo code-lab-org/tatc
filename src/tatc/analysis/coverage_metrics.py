@@ -1,12 +1,13 @@
 """
 Methods to compute coverage metrics from observations of points and
-regions: the aggregation, reduction, and gridding of observations.
+regions: the aggregation, reduction, gridding, and summary of observations.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 import geopandas as gpd
@@ -20,11 +21,15 @@ from ._frames import (
     get_platform_columns,
     get_platform_kinds,
 )
+from .._core.results import get_observation_times
 from .._core.time import check_time_window, get_elapsed_time
+from .._core.warnings import warn
+from ._inputs import get_quantile_names
 from ._platforms import PLATFORM_COLUMNS
 from ._targets import (
     get_naive_utc,
     get_target_keys,
+    get_targets,
     grid_means,
     group_overlapping,
     reduce_by_target,
@@ -255,6 +260,251 @@ def grid_observations(
             revisit = grid_observations(statistics, cells)
     """
     return grid_means(reduced_observations, cells, ["access"], ["revisit"])
+
+
+def _get_periods(
+    observations: pd.DataFrame, start: datetime, end: datetime
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Gets the hash of the target, the start, and the end (seconds from the start
+    of a period) of the part of each observation within the period, for those
+    with one. Observations without a `start` and `end` last an instant.
+    """
+    times = [
+        (
+            pd.to_datetime(observations[column], utc=True)
+            if column in observations.columns
+            else pd.Series(pd.NaT, observations.index, "datetime64[ns, UTC]")
+        ).dt.as_unit("ns")
+        for column in ("start", "end")
+    ]
+    if any(time.isna().any() for time in times):
+        instants = get_observation_times(observations).dt.as_unit("ns")
+        known = times[0].notna() & times[1].notna()
+        times = [time.where(known, instants) for time in times]
+    first, last = (
+        (time - pd.Timestamp(start)).dt.total_seconds().to_numpy() for time in times
+    )
+    length = get_elapsed_time(start, end).total_seconds()
+    # an instant at the end is within the period, as is one at the start
+    at_end = np.logical_and(*(time == pd.Timestamp(end) for time in times)).to_numpy()
+    inside = ((first < length) & ((last > 0) | (first >= 0))) | at_end
+    return (
+        observations["target_hash"].to_numpy()[inside],
+        np.clip(first[inside], 0, length),
+        np.minimum(last[inside], length),
+    )
+
+
+def _get_coverage(
+    code: np.ndarray, first: np.ndarray, last: np.ndarray, count: int, length: float
+) -> dict[str, np.ndarray]:
+    """
+    Gets the coverage of each of a number of targets over a period from the
+    target (its code), start, and end (seconds) of each observation: its number
+    of `samples` (merged observations), and, in seconds, its mean `revisit`
+    (infinite without one), the longest time that it is not observed
+    (`max_gap`), and the time until it is (`coverage_time`, infinite if never).
+    """
+    samples = np.zeros(count, dtype=int)
+    max_gap = np.full(count, length, dtype=float)
+    revisit = np.full(count, np.inf)
+    coverage_time = np.full(count, np.inf)
+    if len(code) > 0:
+        order, group = group_overlapping(code, first, last)
+        begins = np.flatnonzero(np.concatenate([[True], group[1:] != group[:-1]]))
+        code = code[order][begins]
+        first = first[order][begins]
+        last = np.maximum.reduceat(last[order], begins)
+        samples = np.bincount(code, minlength=count)
+        observed = samples > 0
+        ends = np.cumsum(samples)
+        coverage_time[observed] = first[(ends - samples)[observed]]
+        max_gap[observed] = np.maximum(
+            coverage_time[observed], length - last[ends[observed] - 1]
+        )
+        same = code[1:] == code[:-1]
+        gaps, code = (first[1:] - last[:-1])[same], code[1:][same]
+        np.maximum.at(max_gap, code, gaps)
+        several = samples > 1
+        total = np.bincount(code, weights=gaps, minlength=count)
+        revisit[several] = total[several] / (samples[several] - 1)
+        # a target observed throughout the period does not wait for a revisit
+        revisit[max_gap <= 0] = 0
+    return {
+        "samples": samples,
+        "revisit": revisit,
+        "max_gap": max_gap,
+        "coverage_time": coverage_time,
+    }
+
+
+def _get_weights(targets: gpd.GeoDataFrame, weight: str | None) -> np.ndarray:
+    """Gets the weight of each target (1, or that of a column), checked."""
+    if len(targets) == 0:
+        raise ValueError("there are no targets to summarize")
+    if weight is None:
+        return np.ones(len(targets))
+    if weight not in targets.columns:
+        raise ValueError(f"the targets have no column {weight!r} of weights")
+    weights = targets[weight].to_numpy(dtype=float)
+    if not np.all(np.isfinite(weights) & (weights >= 0)) or weights.sum() == 0:
+        raise ValueError(
+            f"the weights ({weight!r}) must be numbers that are not negative, "
+            + "nor all zero"
+        )
+    return weights
+
+
+def summarize_coverage(
+    observations: gpd.GeoDataFrame,
+    start: datetime,
+    end: datetime,
+    targets: gpd.GeoDataFrame | gpd.GeoSeries,
+    quantiles: Sequence[float] = (0.5, 0.9),
+    weight: str | None = None,
+) -> pd.Series:
+    """
+    Summarizes the coverage of all targets over a period, such as to compare
+    designs: how many of them are observed, how often, and how long they wait.
+    Every target counts, observed or not, so that a design does not look better
+    for observing fewer of them: the mean of the revisits of
+    `reduce_observations` leaves out the targets observed less than twice, and
+    may be shortest for the design that observes the fewest.
+
+    As for `aggregate_observations`, overlapping observations of a target are one
+    sample, and its revisit is the time from the end of a sample to the start
+    of the next. A target observed throughout the period has a revisit of
+    zero, but one observed in a single sample for any less of it has no revisit,
+    however long the sample: compare designs that observe targets for most of
+    the period by their longest gaps. Observations outside the period, and of
+    other targets, are left out. A region is observed if any part of it is.
+
+    A statistic of a time that some targets do not have is given only if it does
+    not depend on them, as their times are longer than the period shows. The
+    median revisit is that of a target in the middle of all of them, in order of
+    their mean revisits, and is missing (`NaT`) if fewer than half have one; the
+    mean is missing if any does not. The longest gaps are always known, so they
+    compare any designs.
+
+    Args:
+        observations (geopandas.GeoDataFrame): The observations (see
+            `collect_observations`), with the `target_hash` and the `start`
+            and `end` (or else the time) of each.
+        start (datetime.datetime): The start of the period.
+        end (datetime.datetime): The end of the period.
+        targets (geopandas.GeoDataFrame | geopandas.GeoSeries): All of the
+            targets, including those not observed (such as the points given
+            to `collect_observations`).
+        quantiles (Sequence[float]): The quantiles over the targets of their
+            times (distinct, from 0 to 1): each is the least time that at
+            least that share of the targets do not exceed.
+        weight (str | None): The column of the `targets` that weighs each in
+            the fractions, means, and quantiles, such as its area or
+            population (those of zero weight are left out), or `None` (default)
+            to weigh them equally.
+
+    Returns:
+        pandas.Series: The summary (its times are durations):
+
+        - `targets`: the number of targets
+        - `observed_fraction`: the fraction of them observed
+        - `revisited_fraction`: the fraction of them observed again
+        - `samples`: the mean number of samples of a target
+        - `revisit`: the mean of their mean revisits, and its quantiles (such
+          as `revisit p50` and `revisit p90`)
+        - `max_gap`: the longest time that any target is not observed,
+          including the times before its first sample and after its last, and
+          the quantiles of the longest of each target
+        - `coverage_time`: the time from the start until every target has been
+          observed, and until each quantile of them has
+
+    Example:
+        A row for each design, from its observations of the same points (see
+        `collect_observations` for the other inputs)::
+
+            import geopandas as gpd
+            import pandas as pd
+            from tatc.analysis import collect_observations, summarize_coverage
+
+            targets = gpd.GeoSeries(points, crs="EPSG:4326")
+            summaries = pd.DataFrame(
+                {
+                    design.name: summarize_coverage(
+                        collect_observations(points, design, start, end),
+                        start,
+                        end,
+                        targets,
+                    )
+                    for design in [satellite]
+                }
+            ).T
+            print(summaries[["observed_fraction", "revisit p90", "max_gap"]])
+    """
+    check_time_window(start, end)
+    length = get_elapsed_time(start, end).total_seconds()
+    if length == 0:
+        raise ValueError("the period to summarize must not be empty")
+    if targets is None:
+        raise ValueError("give all of the targets, including those not observed")
+    names = ("revisit", "max_gap", "coverage_time")
+    columns = {name: get_quantile_names(name, quantiles) for name in names}
+    places = get_targets(observations, targets)
+    weights = _get_weights(places, weight)
+    counted = weights > 0
+    weights = weights[counted]
+    codes, keys = pd.factorize(places["target_hash"].to_numpy()[counted])
+    if len(observations) == 0:
+        # (which may have no columns)
+        observations = pd.DataFrame({"target_hash": [], "start": [], "end": []})
+    observed, first, last = _get_periods(observations, start, end)
+    code = pd.Index(keys).get_indexer(observed)
+    if len(code) > 0 and np.all(code < 0):
+        warn(
+            "none of the observations are of the targets: give the targets as "
+            + "they were observed"
+        )
+    known = code >= 0
+    coverage = {
+        name: values[codes]
+        for name, values in _get_coverage(
+            code[known],
+            first[known],
+            last[known],
+            len(keys),
+            length,
+        ).items()
+    }
+
+    def to_mean(values: np.ndarray) -> float:
+        # divided once, so that the mean of ones is exactly one
+        return float((weights * values).sum() / weights.sum())
+
+    def to_duration(seconds: float) -> pd.Timedelta:
+        if not np.isfinite(seconds):
+            return pd.NaT
+        return pd.Timedelta(seconds, unit="s").round("us")
+
+    summary = {
+        "targets": len(codes),
+        "observed_fraction": to_mean(coverage["samples"] > 0),
+        "revisited_fraction": to_mean(np.isfinite(coverage["revisit"])),
+        "samples": to_mean(coverage["samples"]),
+    }
+    for name in names:
+        values = coverage[name]
+        order = np.argsort(values, kind="stable")
+        # the weight of the targets of each time or less (within rounding)
+        share = np.cumsum(weights[order])
+        rounding = len(order) * np.finfo(float).eps
+        index = np.searchsorted(share, (np.asarray(quantiles) - rounding) * share[-1])
+        # all of the targets, however small the weight of the last
+        index[np.asarray(quantiles) == 1] = len(order) - 1
+        whole = to_mean(values) if name == "revisit" else values.max()
+        summary[name] = to_duration(whole)
+        for column, k in zip(columns[name], index):
+            summary[column] = to_duration(values[order[k]])
+    return pd.Series(summary, dtype=object)
 
 
 def count_observations(
