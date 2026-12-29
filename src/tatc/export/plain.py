@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone, tzinfo
 from decimal import Decimal
 from typing import Any
 
@@ -49,7 +49,8 @@ def to_dict(
       than a month), geometries are GeoJSON geometries (without elevations that are
       missing), and missing values are `null`. Infinite numbers are the text
       `"Infinity"` or `"-Infinity"`, as JSON has no such numbers.
-    * `columns`: the type of each column in pandas, by which to read it. That
+    * `columns`: the type of each column in pandas, by which to read it, with
+      a time zone by its name in the IANA database or its offset. That
       of a column of objects which are all times, durations, or geometries is
       `"object[time]"`, `"object[duration]"`, or `"object[geometry]"`. That of
       a categorical column is a mapping: its `categories` (their `type` and
@@ -87,9 +88,11 @@ def to_dict(
             that are neither numbers, text, times, durations, geometries, nor
             lists or mappings (with keys of text) of them.
         ValueError: if a table has several columns of a name, names that are
-            not text, an index of several levels, or geometries with
-            coordinates that are missing or infinite (other than elevations
-            that are all missing).
+            not text, an index of several levels, a time zone without a name
+            of the IANA database or a fixed offset from UTC (such as those of
+            `dateutil`), or geometries with measures, or with coordinates that
+            are missing or infinite (other than elevations that are all
+            missing).
     """
     header = {"type": type(result).__name__, "format": _FORMAT, "tatc": __version__}
     if isinstance(result, pd.DataFrame):
@@ -274,7 +277,10 @@ def _write_column(name: str, column: pd.Series) -> tuple[Any, list[Any]]:
     if dtype == "geometry":
         write = _write_geometry
     elif kind == "M":
-        write = pd.Timestamp.isoformat
+        write = _write_time
+        if isinstance(column.dtype, pd.DatetimeTZDtype):
+            zone = _write_zone(name, column.dtype.tz)
+            dtype = f"datetime64[{column.dtype.unit}, {zone}]"
     elif kind == "m":  # (of pyarrow)
         write = _write_duration
     elif kind == "f":
@@ -306,7 +312,9 @@ def _read_column(values: list[Any], kind: Any, crs: str | None = None) -> pd.Ser
         )
     if kind.startswith("datetime64"):
         times = pd.Series(values, dtype=object)
-        return pd.to_datetime(times, utc="," in kind, format="ISO8601").astype(kind)
+        unit, _, zone = kind[len("datetime64[") : -1].partition(", ")
+        dtype = pd.DatetimeTZDtype(unit, _read_zone(zone)) if zone else kind
+        return pd.to_datetime(times, utc=bool(zone), format="ISO8601").astype(dtype)
     if kind.startswith("timedelta64"):
         return pd.Series(_read_durations(values, kind))
     # the type of text is `str` from pandas 3, and `object` before
@@ -408,8 +416,43 @@ def _read_duration(seconds: float | str) -> pd.Timedelta:
 
 
 def _write_time(value: datetime | np.datetime64) -> str:
-    """Writes a time in ISO 8601."""
-    return pd.Timestamp(value).isoformat()
+    """Writes a time in ISO 8601 (in UTC, if its offset has seconds, as local
+    times before time zones do, which pandas does not read)."""
+    time = pd.Timestamp(value)
+    offset = time.utcoffset()
+    if offset is not None and offset % timedelta(minutes=1):
+        time = time.tz_convert("UTC")
+    return time.isoformat()
+
+
+def _write_zone(name: str, zone: tzinfo) -> str:
+    """
+    Writes the time zone of a column: its name in the IANA database, or its
+    offset from UTC if it is fixed (whose own name may be that of another
+    zone).
+
+    Raises:
+        ValueError: if it has neither.
+    """
+    # (of `zoneinfo` and of `pytz`)
+    key = getattr(zone, "key", None) or getattr(zone, "zone", None)
+    if key is not None:
+        return key
+    offset = zone.utcoffset(None)
+    if offset is None:
+        raise ValueError(
+            f"column {name!r}: the time zone {zone} has no name of the IANA "
+            + "database: see pandas.Series.dt.tz_convert"
+        )
+    text = datetime.min.replace(tzinfo=timezone(offset)).isoformat()
+    return text[len("0001-01-01T00:00:00") :] if offset else "UTC"
+
+
+def _read_zone(zone: str) -> str | tzinfo | None:
+    """Reads a time zone (see `_write_zone`)."""
+    if zone.startswith(("+", "-")):
+        return datetime.fromisoformat(f"2000-01-01T00:00:00{zone}").tzinfo
+    return zone
 
 
 def _write_geometry(value: shapely.Geometry) -> dict[str, Any]:
@@ -417,9 +460,14 @@ def _write_geometry(value: shapely.Geometry) -> dict[str, Any]:
     Writes a geometry in GeoJSON, without elevations that are missing.
 
     Raises:
-        ValueError: if other coordinates are missing, or any are infinite,
-            which GeoJSON does not allow.
+        ValueError: if other coordinates are missing, any are infinite, or
+            it has measures (M), none of which GeoJSON has.
     """
+    # (GEOS has measures from version 3.12)
+    if shapely.geos_version >= (3, 12, 0) and getattr(value, "has_m", False):
+        raise ValueError(
+            f"GeoJSON has no measures: {value} (see shapely.force_2d and force_3d)"
+        )
     if value.is_empty and value.geom_type == "Point":
         return {"type": "Point", "coordinates": []}  # (an error in shapely 2.0)
     if value.has_z:

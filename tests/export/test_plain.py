@@ -13,6 +13,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import shapely
+from dateutil.tz import gettz, tzoffset, tzutc
 from shapely.geometry import GeometryCollection, LineString, MultiPolygon, Point, box
 
 from tatc.analysis import (
@@ -191,6 +192,70 @@ class TestTables(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "'geometry'.*coordinates"):
                 to_dict(gpd.GeoDataFrame(geometry=[bad]))
+
+    @unittest.skipIf(
+        shapely.geos_version < (3, 12, 0) or not hasattr(Point, "has_m"),
+        "GEOS or shapely has no measures",
+    )
+    def test_measures(self):
+        """Measures are not written as elevations."""
+        for text in (
+            "POINT M (1 2 3)",
+            "POINT ZM (1 2 3 4)",
+            "LINESTRING M (0 0 1, 1 1 nan)",
+        ):
+            with self.subTest(text=text):
+                bad = shapely.from_wkt(text)
+                with self.assertRaisesRegex(ValueError, "'geometry'.*no measures"):
+                    to_dict(gpd.GeoDataFrame(geometry=[bad]))
+                with self.assertRaisesRegex(ValueError, "'a'.*no measures"):
+                    to_dict(pd.DataFrame({"a": pd.Series([[bad]], dtype=object)}))
+
+    def test_time_zones(self):
+        """Time zones are kept by their name in the IANA database or offset."""
+        times = pd.Series(pd.to_datetime(["2026-01-01", None, "2026-07-01"]))
+        hours = timedelta(hours=9)
+        for zone, written in (
+            (timezone.utc, "UTC"),
+            (ZoneInfo("UTC"), "UTC"),
+            (ZoneInfo("America/New_York"), "America/New_York"),
+            (timezone(hours), "+09:00"),
+            (timezone(hours, "JST"), "+09:00"),
+            # (the name of a zone of another offset)
+            (timezone(hours, "EST"), "+09:00"),
+            (timezone(-timedelta(hours=3, minutes=30)), "-03:30"),
+            (timezone(timedelta(hours=5, seconds=15)), "+05:00:15"),
+            (tzutc(), "UTC"),
+            (tzoffset("X", 3600), "+01:00"),
+        ):
+            with self.subTest(zone=repr(zone)):
+                frame = pd.DataFrame({"a": times.dt.tz_localize(zone)})
+                kind = to_dict(frame)["columns"]["a"]
+                self.assertEqual(kind.partition(", ")[2], f"{written}]")
+                after = send(frame)["a"]
+                self.assertEqual(list(after.dropna()), list(frame["a"].dropna()))
+                self.assertEqual(
+                    [time.utcoffset() for time in after.dropna()],
+                    [time.utcoffset() for time in frame["a"].dropna()],
+                )
+                labeled = pd.DataFrame({"n": [1]}, index=pd.DatetimeIndex(after[:1]))
+                self.assertEqual(send(labeled).index[0], after[0])
+
+        # (one of `dateutil` has only the path of its file)
+        time = pd.Series([pd.Timestamp(START)]).dt.tz_convert(gettz("America/New_York"))
+        with self.assertRaisesRegex(ValueError, "'a'.*time zone.*tz_convert"):
+            to_dict(pd.DataFrame({"a": time}))
+
+    def test_offsets_with_seconds(self):
+        """Local times before time zones, whose offsets have seconds."""
+        time = pd.Timestamp("1880-01-01 12:00", tz="America/New_York")
+        frame = pd.DataFrame(
+            {"a": pd.Series([time]), "b": pd.Series([time], dtype=object)}
+        )
+        after = send(frame)
+        self.assertEqual(after["a"][0], time)
+        self.assertEqual(after["a"].dtype, frame["a"].dtype)
+        self.assertEqual(after["b"][0], time)
 
     def test_long_durations(self):
         """Durations are exact in any unit, however long."""

@@ -716,13 +716,14 @@ class TestMerge(unittest.TestCase):
         """Values of types that only the study's code defines are missing."""
         path = self.directory / "helpers_of_study.py"
         path.write_text(
-            "from enum import Enum\n\nclass Mode(Enum):\n    FAST = 1\n",
+            "from enum import Enum\n\nclass Mode(Enum):\n    FAST = 1\n"
+            + "    SLOW = 2\n",
             encoding="utf-8",
         )
         sys.path.insert(0, str(self.directory))
         self.addCleanup(sys.modules.pop, "helpers_of_study", None)
         try:
-            mode = importlib.import_module("helpers_of_study").Mode.FAST
+            mode, slow = importlib.import_module("helpers_of_study").Mode
         finally:
             sys.path.remove(str(self.directory))
         store = ResultStore(self.directory / "a")
@@ -732,12 +733,22 @@ class TestMerge(unittest.TestCase):
                 ("d", 1, [{"value": 2.5, "mode": "slow", "modes": {1: mode}}]),
             ]
         )
+        by_mode = {mode: 1, slow: 2, (slow, 3): {mode: slow}, "x": 4}
+        store._put([("d", 0, [{"value": by_mode}])], context="keys")
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            self.assertIs(store.results()["mode"][0], mode)
+            self.assertIs(store.results("")["mode"][0], mode)
+            self.assertEqual(store.results("keys")["value"][0], by_mode)
         del sys.modules["helpers_of_study"]
         with self.assertWarnsRegex(UserWarning, "3 values.*helpers_of_study"):
-            results = store.results()
+            results = store.results("")
+        # (the entries of a mapping remain apart, whatever its keys)
+        with self.assertWarnsRegex(UserWarning, "5 values"):
+            value = store.results("keys")["value"][0]
+        first, second = "<unreadable 1>", "<unreadable 2>"
+        self.assertEqual(
+            value, {first: 1, second: 2, (second, 3): {first: None}, "x": 4}
+        )
         self.assertEqual(list(results["value"]), [1.5, 2.5])
         self.assertEqual(list(results["mode"].isna()), [True, False])
         self.assertEqual(list(results["modes"]), [(None, 2), {1: None}])

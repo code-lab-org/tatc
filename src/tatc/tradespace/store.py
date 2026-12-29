@@ -93,24 +93,35 @@ _DECODERS: dict[str, Callable[[Any], Any]] = {
 }
 
 
-def _decode(value: Any, unpickle: Callable[[str], Any] = _unpickle) -> Any:
+def _decode(
+    value: Any,
+    unpickle: Callable[[str], Any] = _unpickle,
+    unpickle_key: Callable[[str], Any] = _unpickle,
+) -> Any:
     """Decodes a value from JSON data (see `_encode`), and pickled values
-    within it by a function."""
+    within it by a function, or by another if within the keys of mappings."""
     # pylint: disable=too-many-return-statements
     if isinstance(value, list):
-        return [_decode(item, unpickle) for item in value]
+        return [_decode(item, unpickle, unpickle_key) for item in value]
     if isinstance(value, dict):
         if len(value) == 1:
             tag, data = next(iter(value.items()))
             if tag == "$pickle":
                 return unpickle(data)
             if tag == "$tuple":
-                return tuple(_decode(data, unpickle))
+                return tuple(_decode(data, unpickle, unpickle_key))
             if tag == "$dict":
-                return dict(_decode(data, unpickle))
+                return {
+                    _decode(key, unpickle_key, unpickle_key): _decode(
+                        item, unpickle, unpickle_key
+                    )
+                    for key, item in data
+                }
             if tag in _DECODERS:
                 return _DECODERS[tag](data)
-        return {key: _decode(item, unpickle) for key, item in value.items()}
+        return {
+            key: _decode(item, unpickle, unpickle_key) for key, item in value.items()
+        }
     return value
 
 
@@ -521,7 +532,9 @@ class ResultStore:
                 drawn as in other replicates (see the `shift` of `Study.run`)
                 are left out. A value that cannot be read, as its type is
                 defined by code that is not at hand (such as an enumeration
-                of the study), is missing, with a warning.
+                of the study), is missing, with a warning. Such a key of a
+                mapping is text (`"<unreadable 1>"`), numbered to tell it from
+                others.
 
         Raises:
             KeyError: if the store has no study of the fingerprint.
@@ -562,9 +575,18 @@ class ResultStore:
                 errors.append(error)
                 return None
 
+        unreadable: dict[str, str] = {}
+
+        def unpickle_key(text: str) -> Any:
+            count = len(errors)
+            key = unpickle(text)
+            if len(errors) == count:
+                return key
+            return unreadable.setdefault(text, f"<unreadable {len(unreadable) + 1}>")
+
         records = []
         for _, _, variant, text in rows:
-            for record in _decode(json.loads(text), unpickle):
+            for record in _decode(json.loads(text), unpickle, unpickle_key):
                 items = list(record.items())
                 if any(scenarios.values()):
                     # after the design and its replicate, as of `Study.run`
