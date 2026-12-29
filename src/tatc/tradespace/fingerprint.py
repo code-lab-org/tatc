@@ -523,7 +523,10 @@ class _Describer:
             if not names or "*" in names:
                 described["module"] = self.source(module)
             for attribute in names:
-                value = getattr(module, attribute, None)
+                if hasattr(module, attribute):
+                    value = getattr(module, attribute)
+                else:  # a submodule that is not loaded yet, as the function does
+                    value = _import(f"{name}.{attribute}")
                 described[attribute] = (
                     self.source(value)
                     if isinstance(value, types.ModuleType)

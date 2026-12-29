@@ -462,6 +462,40 @@ class TestFingerprint(unittest.TestCase):
                     name = getattr(node.func, "id", getattr(node.func, "attr", None))
                     self.assertNotIn(name, ("import_module", "__import__"), module)
 
+    def test_submodules_that_functions_import(self):
+        """Submodules that functions import are described before they load."""
+
+        def evaluate(d):
+            # pylint: disable-next=import-outside-toplevel, import-error
+            from fingerprint_package import helpers
+
+            return {"value": helpers.scaled(d.a)}
+
+        def fingerprints(factor):
+            """Gets the fingerprints before and after the submodule loads, in
+            a session of its own."""
+            with tempfile.TemporaryDirectory() as folder:
+                package = Path(folder) / "fingerprint_package"
+                package.mkdir()
+                (package / "__init__.py").write_text("", encoding="utf-8")
+                (package / "helpers.py").write_text(
+                    f"def scaled(a):\n    return {factor} * a\n", encoding="utf-8"
+                )
+                with (
+                    mock.patch.object(sys, "path", [folder, *sys.path]),
+                    mock.patch.dict(sys.modules),
+                ):
+                    importlib.invalidate_caches()
+                    study = Study(_space(), lambda d: d, evaluate)
+                    before = study.fingerprint
+                    study.run()
+                    return before, study.fingerprint
+
+        before, after = fingerprints(2)
+        self.assertEqual(before, after)
+        # (a store does not reuse the results of other code)
+        self.assertNotEqual(fingerprints(3)[0], before)
+
     def test_compare(self):
         """Comparisons of definitions name what differs."""
 
