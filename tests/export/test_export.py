@@ -388,6 +388,195 @@ class TestIODA(unittest.TestCase):
         self.assertEqual(read["duration"][0].tolist(), [60, None, 1.5])
         self.assertEqual(read["duration"][1], "s")
 
+    def test_categorical_metadata(self):
+        """Metadata of categories are of the type of the categories, with
+        their missing values."""
+        for values, expected, dtype in (
+            ([2**24 + 1, None, 3], [2**24 + 1, None, 3], np.int32),
+            ([2**40 + 1, None, 3], [2**40 + 1, None, 3], np.int64),
+            ([1, 2, 3], [1, 2, 3], np.int32),
+            ([True, None, False], [1, None, 0], np.int32),
+            ([True, True, False], [1, 1, 0], np.int32),
+            ([0.5, None, 3], [0.5, None, 3], np.float32),
+            (
+                pd.to_datetime([START, None, START], utc=True),
+                [int(START.timestamp()), None, int(START.timestamp())],
+                np.int64,
+            ),
+            (pd.to_timedelta([60, None, 1.5], unit="s"), [60, None, 1.5], np.float32),
+        ):
+            with self.subTest(values=values):
+                read = _export_ioda(
+                    _observations().assign(category=pd.Categorical(values)),
+                    "MetaData",
+                    variables={"temperature": "airTemperature"},
+                    metadata={"category": "category"},
+                )["category"][0]
+                self.assertEqual(read.dtype, dtype)
+                self.assertEqual(read.tolist(), expected)
+
+    def test_channels(self):
+        """Columns of the channels of a variable make one variable by location and
+        channel, in the order of their numbers, beside those without channels."""
+        observations = _observations().assign(
+            tb22_observed=[250.0, 251.0, 252.0],
+            tb3_observed=[230.0, np.nan, 232.0],
+            tb3_error_std=0.5,
+            emissivity=[0.9, 0.8, 0.7],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "radiances.nc4"
+            to_ioda(
+                observations,
+                path,
+                variables={
+                    "tb22_observed": "brightnessTemperature",
+                    "tb3_observed": "brightnessTemperature",
+                    "emissivity": "emissivity",
+                    "temperature": "airTemperature",
+                },
+                qc={"tb22_observed": "flag"},
+                units={"tb22_observed": "K", "tb3_observed": "K"},
+                channels={
+                    "tb22_observed": 22,
+                    "tb3_observed": np.int64(3),
+                    "emissivity": 5,
+                },
+            )
+            with netCDF4.Dataset(path) as dataset:
+                # ioda finds the index of each channel by the dimension's values
+                self.assertEqual(dataset["Channel"].dtype, np.int32)
+                self.assertEqual(dataset["Channel"][:].tolist(), [3, 5, 22])
+                number = dataset["MetaData"]["sensorChannelNumber"]
+                self.assertEqual(number.dtype, np.int32)
+                self.assertEqual(number.dimensions, ("Channel",))
+                self.assertEqual(number[:].tolist(), [3, 5, 22])
+                self.assertNotIn("units", number.ncattrs())
+                value = dataset["ObsValue"]["brightnessTemperature"]
+                self.assertEqual(value.dimensions, ("Location", "Channel"))
+                self.assertEqual((value.dtype, value.units), (np.float32, "K"))
+                self.assertEqual(
+                    value[:].tolist(),
+                    [[230, None, 250], [None, None, 251], [232, None, 252]],
+                )
+                np.testing.assert_allclose(
+                    dataset["ObsValue"]["emissivity"][:, 1], [0.9, 0.8, 0.7]
+                )
+                # the errors and flags of only some channels
+                self.assertEqual(
+                    dataset["ObsError"]["brightnessTemperature"][:].tolist(),
+                    [[0.5, None, None]] * 3,
+                )
+                self.assertEqual(
+                    dataset["PreQC"]["brightnessTemperature"][:].tolist(),
+                    [[None, None, 0], [None, None, 1], [None, None, 0]],
+                )
+                self.assertNotIn("emissivity", dataset["ObsError"].variables)
+                self.assertEqual(
+                    dataset["ObsValue"]["airTemperature"].dimensions, ("Location",)
+                )
+
+    def test_one_channel(self):
+        """A variable of one channel has the dimension of channels, too."""
+        read = _export_ioda(
+            _observations(),
+            "ObsValue",
+            variables={"temperature": "brightnessTemperature"},
+            channels={"temperature": 7},
+        )
+        self.assertEqual(read["brightnessTemperature"][0].shape, (3, 1))
+
+    def test_text_metadata(self):
+        """Metadata of text are strings, as given, with empty text if missing."""
+        text = ["00123", None, "Zürich"]
+        observations = _observations().assign(
+            object=np.array(text, dtype=object),
+            string=pd.array(text, dtype="string"),
+            category=pd.Categorical(text),
+            # text of digits only is text, too
+            digits=["01", "2", "03"],
+        )
+        names = {name: name for name in ("object", "string", "category", "digits")} | {
+            "satellite": "satellite"
+        }
+        arguments = {
+            "variables": {"temperature": "airTemperature"},
+            "metadata": names,
+        }
+        read = _export_ioda(observations, "MetaData", **arguments)
+        for name in ("object", "string", "category"):
+            with self.subTest(name=name):
+                self.assertEqual(read[name][0].tolist(), ["00123", "", "Zürich"])
+                self.assertIsNone(read[name][1])
+        self.assertEqual(read["digits"][0].tolist(), ["01", "2", "03"])
+        self.assertEqual(read["satellite"][0].tolist(), ["a", "a", "b"])
+        # without observations
+        empty = _export_ioda(observations.iloc[:0], "MetaData", **arguments)
+        for name in names:
+            with self.subTest(name=name):
+                self.assertEqual(len(empty[name][0]), 0)
+                self.assertEqual(empty[name][0].dtype, object)
+
+    def test_unknown_metadata(self):
+        """Metadata of objects that are all missing are text, as those of other
+        files are, unless they have units or another type."""
+        missing = np.array([None] * 3, dtype=object)
+        read = _export_ioda(
+            _observations().assign(
+                station=missing,
+                category=pd.Categorical(missing),
+                speed=missing,
+                number=missing.astype(float),
+            ),
+            "MetaData",
+            variables={"temperature": "airTemperature"},
+            metadata={
+                name: name for name in ("station", "category", "speed", "number")
+            },
+            units={"speed": "m s-1"},
+        )
+        for name in ("station", "category"):
+            self.assertEqual(read[name][0].tolist(), ["", "", ""])
+        for name in ("speed", "number"):
+            self.assertEqual(read[name][0].dtype, np.float32)
+            self.assertEqual(read[name][0].tolist(), [None] * 3)
+
+    def test_text_type(self):
+        """Text is of variable-length strings, with a fill value, as in ioda."""
+        h5py = pytest.importorskip("h5py")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "stations.nc4"
+            to_ioda(
+                _observations(),
+                path,
+                variables={"temperature": "airTemperature"},
+                metadata={"satellite": "stationIdentification"},
+            )
+            with h5py.File(path, "r") as file:
+                station = file["MetaData/stationIdentification"]
+                self.assertTrue(station.id.get_type().is_variable_str())
+                self.assertEqual(station.dims[0][0].name, "/Location")
+                self.assertIn("_FillValue", station.attrs)
+
+    def test_time_metadata(self):
+        """Metadata of times are in seconds, as the times of observations."""
+        times = [START, None, START + timedelta(seconds=1.6)]
+        epoch = int(START.timestamp())
+        read = _export_ioda(
+            _observations().assign(
+                launch=pd.to_datetime(times, utc=True),
+                release=np.array(times, dtype=object),
+            ),
+            "MetaData",
+            variables={"temperature": "airTemperature"},
+            metadata={"launch": "launchTime", "release": "releaseTime"},
+        )
+        for name in ("launchTime", "releaseTime"):
+            values, units = read[name]
+            self.assertEqual(values.dtype, np.int64)
+            self.assertEqual(values.tolist(), [epoch, None, epoch + 2])
+            self.assertEqual(units, "seconds since 1970-01-01T00:00:00Z")
+
     def test_missing_observation(self):
         """Values of no profile have a missing sequence number."""
         read = _export_ioda(
@@ -400,18 +589,42 @@ class TestIODA(unittest.TestCase):
     def test_invalid_arguments(self):
         """Invalid arguments are rejected before a file is replaced."""
         valid = {"variables": {"temperature": "airTemperature"}}
+        both = {"variables": {"temperature": "x", "temperature_observed": "x"}}
         invalid = {
             "that are not variables": [
                 {"errors": {"temperature_observed": "temperature_error_std"}},
                 {"qc": {"temp": "flag"}},
+                {"channels": {"solar_alt": 1}},
             ],
             "no columns": [{"units": {"temp": "K"}}],
             "more than one variable": [
                 {"metadata": {"flag": "latitude"}},
                 {"variables": {"temperature": "x", "temperature_observed": "x"}},
+                # of the same channel, and of a channel and none
+                both | {"channels": {"temperature": 1, "temperature_observed": 1}},
+                both | {"channels": {"temperature": 1}},
+                {
+                    "channels": {"temperature": 1},
+                    "metadata": {"flag": "sensorChannelNumber"},
+                },
+            ],
+            "must be an int32 integer": [
+                {"channels": {"temperature": number}}
+                for number in (1.0, True, -1, 2**31, "1", None)
+            ],
+            "different units": [
+                both
+                | {
+                    "channels": {"temperature": 1, "temperature_observed": 2},
+                    "units": {"temperature": "K"},
+                },
+            ],
+            "both text and other values": [{"metadata": {"mixed": "station"}}],
+            "are in seconds since": [
+                {"metadata": {"epoch": "launchTime"}, "units": {"epoch": "s"}},
             ],
             "must have numbers": [
-                {"metadata": {"satellite": "satelliteIdentifier"}},
+                {"variables": {"satellite": "x"}},
                 {"variables": {"epoch": "x"}},
             ],
             "must not have a group": [
@@ -424,7 +637,8 @@ class TestIODA(unittest.TestCase):
             "beyond those of int64": [{"metadata": {"huge": "huge"}}],
         }
         observations = _observations().assign(
-            huge=np.array([2**64 - 1, 2, 3], dtype=np.uint64)
+            huge=np.array([2**64 - 1, 2, 3], dtype=np.uint64),
+            mixed=["12", 3, None],
         )
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "observations.nc4"
