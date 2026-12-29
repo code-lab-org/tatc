@@ -8,7 +8,7 @@ uses, and the chances of success of observations.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TypeVar
 
 import geopandas as gpd
@@ -103,6 +103,28 @@ def check_distinct_names(platforms: list, kind: PlatformKind, name: str) -> None
                 f"is named {platform.name!r}"
             )
         seen.add(platform.name)
+
+
+def check_instrument_names(satellite: Satellite, names: Iterable[object]) -> None:
+    """
+    Checks that the instruments that observations of a satellite name are
+    each one of its instruments alone, raising a `ValueError` otherwise: the
+    resources (data rate and power) of an observation by one of several of the
+    same name (as of those not given one) are not known.
+
+    Args:
+        satellite (Satellite): The satellite.
+        names (Iterable[object]): The names (missing for observations that
+            name none).
+    """
+    carried = [instrument.name for instrument in satellite.instruments]
+    for name in dict.fromkeys(names):
+        if carried.count(name) > 1:
+            raise ValueError(
+                f"satellite {satellite.name!r} has more than one instrument named "
+                f"{name!r}, so the one that observes is not known: give them "
+                "distinct names"
+            )
 
 
 def _check_platform(platform: object, kind: PlatformKind, name: str) -> object:

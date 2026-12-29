@@ -150,6 +150,25 @@ class TestLoads(unittest.TestCase):
                 duration = _get_activity(result, activity)["duration"]
                 self.assertAlmostEqual(duration.total_seconds(), seconds, places=5)
 
+    def test_other_platforms(self):
+        """
+        Tests that observations of platforms of other kinds, which name no
+        satellite, are left out.
+        """
+        observations = _periods([(0, 10), (20, 30), (40, 50)], instrument="camera")
+        for missing in (None, np.nan):
+            observations["satellite"] = ["a", missing, missing]
+            result = compute_energy_balance(
+                SATELLITE,
+                START,
+                START + HOUR,
+                SUPPLY,
+                LOADS,
+                observations=observations,
+            )
+            duration = _get_activity(result, "imaging")["duration"]
+            self.assertAlmostEqual(duration.total_seconds(), 10, places=5)
+
     def test_clock_change(self):
         """
         Tests that the balance lasts the time between its start and end in a
@@ -229,6 +248,23 @@ class TestLoads(unittest.TestCase):
                 SUPPLY,
                 LOADS,
                 observations=observations,
+            )
+        unnamed = SATELLITE.model_copy(
+            update={
+                "instruments": [
+                    Instrument(resources=InstrumentResources(power=power))
+                    for power in (30, 100)
+                ]
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "more than one instrument named"):
+            compute_energy_balance(
+                unnamed,
+                START,
+                START + HOUR,
+                SUPPLY,
+                LOADS,
+                observations=observations.assign(instrument="Default"),
             )
         with self.assertRaisesRegex(ValueError, "transmitting load"):
             compute_energy_balance(
@@ -419,6 +455,50 @@ class TestCharge(unittest.TestCase):
                         self.assertEqual(
                             result.summary["sufficient"].iloc[0], sufficient
                         )
+
+    def test_coarse_step(self):
+        """
+        Tests that a step that is longer than an eclipse does not miss it, nor
+        the least charge of the battery through it.
+        """
+        observations = _periods([(1000, 1900), (9000, 9100)], instrument="camera")
+        supply = PowerSupply(
+            array_power=110, battery_capacity=60, depth_of_discharge=0.3
+        )
+        results = {
+            step: compute_energy_balance(
+                SATELLITE,
+                START,
+                START + 9 * HOUR,
+                supply,
+                PowerLoads(idle=40),
+                observations=observations,
+                step=timedelta(seconds=step),
+            )
+            for step in (60, 3600, 5400, 9 * 3600)
+        }
+        fine = results[60]
+        expected = fine.summary.iloc[0]
+        self.assertFalse(expected["sufficient"])
+        for step, result in results.items():
+            with self.subTest(step=step):
+                self.assertEqual(len(result.states), 9 * 3600 // step)
+                summary = result.summary.iloc[0]
+                for column in ("sunlit_fraction", "min_charge", "energy"):
+                    self.assertAlmostEqual(summary[column], expected[column])
+                for column in ("sufficient", "first_below", "time_below"):
+                    self.assertEqual(summary[column], expected[column])
+                # the states are those of the fine steps, over each step
+                per_step = step // 60
+                for column in ("load", "sunlit"):
+                    np.testing.assert_allclose(
+                        result.states[column],
+                        fine.states[column].to_numpy().reshape(-1, per_step).mean(1),
+                    )
+                ends = fine.states.iloc[per_step - 1 :: per_step]
+                self.assertEqual(result.states["time"].tolist(), ends["time"].tolist())
+                for column in ("charge", "unmet_energy"):
+                    np.testing.assert_allclose(result.states[column], ends[column])
 
     def test_sunlit_fraction(self):
         """

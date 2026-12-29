@@ -1,4 +1,5 @@
 import unittest
+import warnings
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -67,7 +68,7 @@ def _observations(rows, **columns):
     )
 
 
-def _analyze(observations, contacts, satellite, cells=100, **model):
+def _analyze(observations, contacts, satellite, cells=100, station=STATION, **model):
     """Analyzes contacts, each of a first and last cell (of 10 s)."""
     samples = pd.DataFrame(
         [
@@ -90,7 +91,7 @@ def _analyze(observations, contacts, satellite, cells=100, **model):
     result = analyze_data_flow(
         pd.DataFrame(),
         [satellite],
-        [STATION],
+        [station],
         start=START,
         end=START + STEP * cells,
         model=DataFlow(step=STEP, generation="observations", **model),
@@ -163,6 +164,35 @@ class TestObservationVolumes(unittest.TestCase):
             observations.assign(volume=[np.nan, 3e6]), [(50, 59)], satellite
         )
         self.assertAlmostEqual(result.summary["generated"].iloc[0], 2.3e7, places=3)
+
+    def test_instruments_of_the_same_name(self):
+        """
+        Tests that observations by one of several instruments of the same name
+        are an error, unless they need the rate of none.
+        """
+        satellite = _satellite()
+        satellite = satellite.model_copy(
+            update={
+                "instruments": [
+                    instrument.model_copy(update={"name": "Default"})
+                    for instrument in satellite.instruments
+                ]
+            }
+        )
+        observations = _observations([(0, 10)], instrument="Default")
+        message = "more than one instrument named 'Default'"
+        with self.assertRaisesRegex(ValueError, message):
+            compute_observation_volumes(observations, [satellite])
+        with self.assertRaisesRegex(ValueError, message):
+            _analyze(observations, [(50, 59)], satellite)
+        for frame, volume in (
+            (observations.assign(volume=1e6), 1e6),
+            (observations.assign(instrument=None), 7e7),
+        ):
+            result, *_ = _analyze(frame, [(50, 59)], satellite)
+            self.assertAlmostEqual(
+                result.summary["generated"].iloc[0], volume, places=3
+            )
 
     def test_no_period(self):
         """
@@ -397,24 +427,125 @@ class TestObservationFlow(unittest.TestCase):
 
     def test_missing_time(self):
         """
-        Tests that an observation without a start or end is not delivered, and
-        that the others of its satellite are.
+        Tests that an observation without an end or a time is not delivered,
+        and that the others of its satellite are.
         """
-        for column in ("start", "end"):
-            for columns in ({}, {"volume": 2e7}):
-                with self.subTest(column=column, **columns):
-                    observations = _observations(
-                        [(0, 10), (20, 30)], instrument="i0", **columns
-                    )
-                    observations.loc[1, column] = pd.NaT
-                    result, seconds, lost = _analyze(
-                        observations, [(50, 59)], _satellite()
-                    )
-                    np.testing.assert_allclose(seconds, [510, np.nan])
-                    self.assertFalse(lost.any())
-                    summary = result.summary.iloc[0]
-                    self.assertAlmostEqual(summary["generated"], 2e7, places=3)
-                    self.assertAlmostEqual(summary["delivered"], 2e7, places=3)
+        for columns in ({}, {"volume": 2e7}):
+            with self.subTest(**columns):
+                observations = _observations(
+                    [(0, 10), (20, 30)], instrument="i0", **columns
+                )
+                observations.loc[1, "end"] = pd.NaT
+                result, seconds, lost = _analyze(observations, [(50, 59)], _satellite())
+                np.testing.assert_allclose(seconds, [510, np.nan])
+                self.assertFalse(lost.any())
+                summary = result.summary.iloc[0]
+                self.assertAlmostEqual(summary["generated"], 2e7, places=3)
+                self.assertAlmostEqual(summary["delivered"], 2e7, places=3)
+
+    def test_concatenated(self):
+        """
+        Tests that observations with a time or an end alone have the same data
+        flow with others that have a start and end as without them.
+        """
+        satellite = _satellite()
+        other = _observations([(0, 10), (40, 50)]).assign(satellite="b", volume=1e6)
+        for columns in ({"end": "epoch"}, {"end": "time"}, {}):
+            # (the index repeats, as of frames that are concatenated)
+            alone = _observations([(5, 5), (30, 30)], volume=1e8, instrument="i0")
+            alone = alone.drop(columns="start").rename(columns=columns)
+            frame = pd.concat([other, alone])
+            with self.subTest(columns=list(alone.columns)):
+                result, seconds, _ = _analyze(frame, [(50, 59)], satellite)
+                self.assertAlmostEqual(
+                    result.summary["generated"].iloc[0], 2e8, places=3
+                )
+                np.testing.assert_allclose(seconds, [np.nan, np.nan, 510, 520])
+                # and without a volume, they are not known
+                frame.loc[(frame["satellite"] == "a").to_numpy(), "volume"] = np.nan
+                volumes = compute_observation_volumes(frame, [satellite])
+                np.testing.assert_allclose(volumes, [1e6, 1e6, np.nan, np.nan])
+                with self.assertRaisesRegex(ValueError, "with a start and end"):
+                    _analyze(frame, [(50, 59)], satellite, strict=True)
+
+    def test_concatenated_by_timing(self):
+        """
+        Tests that the observations of a satellite whose data flow is not
+        modeled are downlinked by timing at their time, with others or not.
+        """
+        satellite, end = _satellite(), START + timedelta(days=1)
+        contacts = collect_downlinks([STATION], satellite, START, end)
+
+        def get_frame(**columns):
+            return gpd.GeoDataFrame(
+                {"volume": [np.nan], **{key: [columns[key]] for key in columns}},
+                geometry=shapely.points([0], [0]),
+                crs="EPSG:4326",
+            )
+
+        time = pd.Timestamp(START)
+        alone = get_frame(satellite="a", epoch=time)
+        other = get_frame(satellite="b", epoch=time, start=time, end=time)
+        downlinked = []
+        for frame in (alone, pd.concat([other, alone])):
+            with self.assertWarnsRegex(UserWarning, "cannot be modeled"):
+                latencies, _ = compute_data_flow(
+                    frame,
+                    contacts,
+                    [satellite],
+                    [STATION],
+                    start=START,
+                    end=end,
+                    model=DataFlow(generation="observations"),
+                )
+            row = latencies[latencies["satellite"] == "a"].iloc[0]
+            downlinked.append(row["downlinked"])
+        self.assertFalse(pd.isna(downlinked[0]))
+        self.assertEqual(downlinked[0], downlinked[1])
+
+    def test_no_duration(self):
+        """
+        Tests that observations of no duration without a volume generate no
+        data, with a warning, and that the others of the satellite do.
+        """
+        satellite = _satellite()
+        observations = _observations([(100, 100), (200, 210)], instrument="i0")
+        np.testing.assert_allclose(
+            compute_observation_volumes(observations, [satellite]), [np.nan, 2e7]
+        )
+        with self.assertWarnsRegex(UserWarning, r"\['a'\] .* no duration"):
+            result, seconds, _ = _analyze(
+                observations, [(50, 59)], satellite, strict=True
+            )
+        np.testing.assert_allclose(seconds, [np.nan, 510])
+        self.assertAlmostEqual(result.summary["generated"].iloc[0], 2e7, places=3)
+        with self.assertWarnsRegex(UserWarning, "no duration"):
+            result, *_ = _analyze(observations.iloc[:1], [(50, 59)], satellite)
+        self.assertEqual(result.summary["generated"].iloc[0], 0)
+        # no warning with a volume, or if the satellite generates none
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _analyze(observations.assign(volume=1e6), [(50, 59)], satellite)
+            _analyze(observations, [(50, 59)], _satellite(rate=0.0))
+
+    def test_held_between_images(self):
+        """
+        Tests that without streaming, a link is held between images while more
+        are to come in its contact, and is released after the last.
+        """
+        station = STATION.model_copy(update={"min_access_time": timedelta(seconds=300)})
+        observations = _observations([(100, 110), (800, 810)], volume=1e8)
+        result, seconds, _ = _analyze(
+            observations, [(50, 99)], _satellite(), station=station, streaming=False
+        )
+        np.testing.assert_allclose(seconds, [510, 1000])
+        self.assertEqual(len(result.schedule), 1)
+        self.assertEqual(result.schedule["transmit_time"][0], pd.Timedelta(seconds=20))
+        # but not for one after the contact
+        result, *_ = _analyze(
+            observations, [(50, 79)], _satellite(), station=station, streaming=False
+        )
+        self.assertEqual(result.schedule["end"].tolist(), [START + STEP * 51])
 
     def test_transmit_time(self):
         """

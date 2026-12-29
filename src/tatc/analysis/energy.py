@@ -25,13 +25,17 @@ from .._core.time import (
 )
 from ..constants import de421
 from ..schemas import PowerLoads, PowerSupply, Satellite
-from ._inputs import check_satellites
+from ._inputs import check_instrument_names, check_satellites
 
 _Option = TypeVar("_Option", PowerLoads, PowerSupply)
 
 _BISECTIONS = 12
 """The bisections by which to find each entry to and exit from eclipse within
-a step (to 1/4096 of it)."""
+a cell (to 1/4096 of it)."""
+
+_LONGEST_CELL = 60.0
+"""The longest cell (seconds) over which to balance energy, into which longer
+steps are divided: much shorter than an eclipse."""
 
 
 @dataclass(frozen=True)
@@ -51,8 +55,8 @@ class EnergyBalance:
             that they send, if known) and `energy` (watt-hours).
         summary (pandas.DataFrame): For each satellite: its `mean_load` and
             `peak_load` (watts, the most over a step), `energy` (watt-hours),
-            `sunlit_fraction`, the least charge of its battery at the end of
-            a step and its final charge (`min_charge` and `final_charge`),
+            `sunlit_fraction`, the least charge of its battery and its final
+            charge (`min_charge` and `final_charge`),
             the time its battery is discharged below its allowed depth, or is
             empty and does not power its loads (`time_below`) and when it
             first is (`first_below`, missing if never), the `unmet_energy`
@@ -84,10 +88,11 @@ def _check_names(
 ) -> None:
     """
     Checks that options, observations, and links are of the satellites, so
-    that none is silently left out of the balance.
+    that none is silently left out of the balance (but for those that name no
+    satellite, as of platforms of other kinds).
     """
     given = {
-        label: set(frame["satellite"])
+        label: set(frame["satellite"].dropna())
         for label, frame in frames.items()
         if frame is not None and len(frame)
     }
@@ -213,6 +218,7 @@ def _get_imaging(
     if "instrument" in observations.columns:
         named = observations["instrument"].notna().to_numpy()
         names[named] = observations["instrument"].astype(object).to_numpy()[named]
+    check_instrument_names(satellite, names)
     for name in dict.fromkeys(names):
         power = powers.get(name) if load is None else load
         if power is None:
@@ -326,8 +332,9 @@ def compute_energy_balance(
     While sunlit, the arrays power the load, at the efficiency of that path,
     and charge the battery with the rest of their power. The battery powers
     the load in eclipse, and the part of it beyond the power of the arrays
-    in sunlight. The charge at the end of each `step` follows from the mean
-    load over it and the time in it that the satellite is sunlit. The power
+    in sunlight. The charge at the end of each `step` (in parts of at most a
+    minute, so that a longer one does not miss an eclipse) follows from the
+    mean load over it and the time in it that the satellite is sunlit. The power
     of the arrays in sunlight is constant: the turns of a satellite to its
     targets, which turn its arrays from the sun, do not change it.
 
@@ -346,11 +353,12 @@ def compute_energy_balance(
         observations (pandas.DataFrame | None): The observations, such as
             those of `schedule_tasks` (`TaskingPlan.observations`), each with
             its `satellite`, `start`, and `end`, and optionally its
-            `instrument` and `slew_time`, or `None` for none.
+            `instrument` and `slew_time`, or `None` for none. Those of no
+            satellite (missing, as of other platforms) are left out.
         links (pandas.DataFrame | None): The links or contacts, each with its
             `satellite`, `start`, and `end`, and optionally its
             `transmit_time`, or `None` for none.
-        step (datetime.timedelta): The step of time.
+        step (datetime.timedelta): The step of time of the states.
 
     Returns:
         EnergyBalance: The balance.
@@ -359,8 +367,9 @@ def compute_energy_balance(
         ValueError: If the end does not follow the start or either has no time
             zone, the step is not positive, satellites have the same name, a
             supply, load, observation, or link is of an unknown satellite, a
-            satellite has no supply or loads, or the load of an instrument
-            that observes or of a link is not known.
+            satellite has no supply or loads, the load of an instrument that
+            observes or of a link is not known, or observations name one of
+            several instruments of the same name.
     """
     check_aware("start", start)
     check_aware("end", end)
@@ -386,7 +395,18 @@ def compute_energy_balance(
     duration = (end - start).total_seconds()
     # (cells by whole microseconds, as rounding could add one of no length)
     n_cells = -((start - end) // step)
-    edges = np.append(step.total_seconds() * np.arange(n_cells), duration)
+    bounds = np.append(step.total_seconds() * np.arange(n_cells), duration)
+    parts_per_step = max(1, int(np.ceil(step.total_seconds() / _LONGEST_CELL)))
+    shares = np.arange(parts_per_step) / parts_per_step
+    edges = np.append(
+        (bounds[:-1, None] + np.diff(bounds)[:, None] * shares).ravel(), duration
+    )
+    lengths = np.diff(edges)
+
+    def total(values: npt.NDArray) -> npt.NDArray:
+        """Totals the values of cells over each step."""
+        return values.reshape(-1, parts_per_step).sum(axis=1)
+
     states, activities, summary = [], [], []
     for satellite in members:
         source = _get_option(supply, satellite, "supply")
@@ -397,7 +417,6 @@ def compute_energy_balance(
                 f"the transmitting load of satellite {satellite.name!r}, which "
                 "has links, is not known: give it"
             )
-        lengths = np.diff(edges)
         imaging = _get_imaging(satellite, observed, load.imaging, origin, edges)
         slewing = _get_slewing(observed, origin, edges)
         sending = _get_sending(linked, origin, edges)
@@ -407,7 +426,11 @@ def compute_energy_balance(
             "slewing": (slewing, slewing * load.slewing),
             "transmitting": (sending, sending * (load.transmitting or 0.0)),
         }
-        power = sum(energy for _, energy in parts.values()) / lengths
+        energies = np.sum([energy for _, energy in parts.values()], axis=0)
+        # (parts of a step of microseconds may have no length)
+        power = np.divide(
+            energies, lengths, out=np.zeros(len(lengths)), where=lengths > 0
+        )
         sunlit = _get_sunlit_fractions(satellite, start, edges)
         charges, unmet = _simulate_charge(source, power, sunlit, lengths)
         charge = charges / source.battery_capacity
@@ -416,17 +439,18 @@ def compute_energy_balance(
             unmet > 1e-9 * source.battery_capacity
         )
         times = origin + pd.to_timedelta(edges[1:], unit="s")
+        mean_load = total(energies) / np.diff(bounds)
+        # the cell at the end of each step
+        last = slice(parts_per_step - 1, None, parts_per_step)
         states.append(
             pd.DataFrame(
                 {
-                    "satellite": pd.Series(
-                        [satellite.name] * len(lengths), dtype=object
-                    ),
-                    "time": pd.DatetimeIndex(times).as_unit("ns"),
-                    "load": power,
-                    "sunlit": sunlit,
-                    "charge": charge,
-                    "unmet_energy": np.cumsum(unmet),
+                    "satellite": pd.Series([satellite.name] * n_cells, dtype=object),
+                    "time": pd.DatetimeIndex(times[last]).as_unit("ns"),
+                    "load": mean_load,
+                    "sunlit": total(sunlit * lengths) / np.diff(bounds),
+                    "charge": charge[last],
+                    "unmet_energy": np.cumsum(unmet)[last],
                 }
             )
         )
@@ -442,9 +466,9 @@ def compute_energy_balance(
         summary.append(
             {
                 "satellite": satellite.name,
-                "mean_load": float(np.average(power, weights=lengths)),
-                "peak_load": float(power.max()),
-                "energy": float(np.sum(power * lengths)) / 3600,
+                "mean_load": float(energies.sum()) / duration,
+                "peak_load": float(mean_load.max()),
+                "energy": float(energies.sum()) / 3600,
                 "sunlit_fraction": float(np.average(sunlit, weights=lengths)),
                 "min_charge": min(float(charge.min()), source.initial_charge),
                 "final_charge": float(charge[-1]),

@@ -34,6 +34,7 @@ from ._observation_data import (
     GenerationProfile,
     compute_observation_volumes,
     get_generation_profile,
+    get_period,
     get_volume_period,
 )
 from .link_sampling import (
@@ -325,6 +326,19 @@ class _Links:
         return grants
 
 
+def _get_volume_to_come(
+    profile: GenerationProfile | None, time: float, duration: float
+) -> float:
+    """
+    Gets the volume that observations generate in a duration after a time
+    (seconds): none for a satellite without a profile of its observations.
+    """
+    if profile is None:
+        return 0.0
+    now, last = profile.get_volume([time, time + duration])
+    return float(last - now)
+
+
 def _simulate(
     rates: pd.DataFrame,
     satellites: Sequence[Satellite],
@@ -405,10 +419,11 @@ def _simulate(
             for s, profile in observing:
                 # that of the observations still to come, not at the current rate
                 if capacity[s] > 0:
-                    now, last = profile.get_volume(
-                        step_s * (k + 1) + np.array([0, rest[s]])
+                    needed[s] = (
+                        backlog[s]
+                        + generation[s, k]
+                        + _get_volume_to_come(profile, step_s * (k + 1), rest[s])
                     )
-                    needed[s] = backlog[s] + generation[s, k] + last - now
             holding = (capacity > 0) & (later >= needed * (1 - 1e-9))
         # first in, first out storage, losing data generated while it is full
         sendable = np.where(holding, backlog - held, backlog + generation[:, k])
@@ -418,17 +433,22 @@ def _simulate(
         stored[:, k] = backlog = np.minimum(level, limits)
         held = np.where(holding, held + generation[:, k] - lost[:, k], 0.0)
         for row, rate in grants:
-            s = links.satellite[row]
+            s, left = links.satellite[row], links.remaining[row] - links.seconds[row]
             # the volume delivered through each link, by its share of capacity
             share = rate * links.seconds[row] / capacity[s] if capacity[s] > 0 else 0
             taken.append((links.order[row], rate, share * delivered[s, k]))
             if (
                 model.release == "empty"
                 and backlog[s] <= 0
-                and (model.streaming or generation[s, k] <= 0)
+                and (
+                    model.streaming
+                    or generation[s, k] <= 0
+                    and _get_volume_to_come(profiles[s], step_s * (k + 1), left) <= 0
+                )
             ):
                 # released once the satellite's storage empties (without
-                # streaming, held while it generates data to play back)
+                # streaming, held while it generates data to play back, or
+                # observations to come in the contact will)
                 active.pop(links.transmitter[row], None)
     storages = {
         s.name: _Storage(
@@ -541,17 +561,16 @@ class DataFlowResult:
                 .dt.total_seconds()
                 .to_numpy(dtype=float),
             ]
+            if any(s.profile is not None for s in self._storages.values()):
+                # as they generate their data
+                period = get_period(observations)
+            else:
+                period = (pd.to_datetime(observations["end"], utc=True),) * 2
             starts, ends = (
-                (
-                    pd.to_datetime(observations[column], utc=True)
-                    - to_utc_timestamp(self.start)
-                )
+                (times - to_utc_timestamp(self.start))
                 .dt.total_seconds()
                 .to_numpy(dtype=float)
-                for column in (
-                    "start" if "start" in observations.columns else "end",
-                    "end",
-                )
+                for times in period
             )
             names = observations["satellite"].astype(object).to_numpy()
             for name, storage in self._storages.items():
@@ -924,8 +943,9 @@ def analyze_data_flow(
     Raises:
         ValueError: If the data flow of a satellite cannot be modeled and the
             model is `strict`, if `start` or `end` has no time zone, or if
-            observations generate data and are not given, or have volumes that
-            are negative or infinite.
+            observations generate data and are not given, have volumes that
+            are negative or infinite, or need the rate of one of several
+            instruments of the same name.
     """
     check_aware("start", start)
     check_aware("end", end)
@@ -956,6 +976,17 @@ def analyze_data_flow(
             raise ValueError(message)
         warn(message)
     names = {s.name for s in modeled}
+    instants = [
+        name
+        for name, profile in profiles.items()
+        if name in names and profile is not None and profile.instants
+    ]
+    if instants:
+        warn(
+            f"satellites {instants} have observations of no duration "
+            + "(whose end is not after their start), which generate no data: "
+            + "give the volume of each"
+        )
     step = model.step
     lengths = _get_cell_lengths(start, end, step)
     n_cells = len(lengths)
@@ -1141,8 +1172,9 @@ def compute_data_flow(
     `compute_observation_volumes`), once for observations at the same time. The
     data flow of a satellite is not modeled if the volume of one of its
     observations is not known, such as one with a time alone. An observation
-    is lost if the storage fills before all of its data is stored.
-    One without a time (missing) generates no data, and is not downlinked.
+    is lost if the storage fills before all of its data is stored. One of no
+    duration and without a volume generates no data, with a warning, nor does
+    one without a time (missing), and neither is downlinked.
 
     Links are scheduled cell by cell of the grid of time. Each transmitter
     sends over one link at a time, and each ground station and relay
@@ -1220,7 +1252,9 @@ def compute_data_flow(
         return empty[columns], result
     obs = observations.copy()
     obs["epoch"] = get_observation_times(observations).dt.as_unit("ns").to_numpy()
-    if "end" not in obs.columns:
+    if model.generation == "observations":
+        obs["end"] = get_period(observations)[1].to_numpy()
+    elif "end" not in obs.columns:
         obs["end"] = obs["epoch"]
     found = find_data_flow_downlinks(obs, contacts, result)
     obs = obs.assign(**{column: found[column] for column in found.columns})

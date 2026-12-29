@@ -15,8 +15,9 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from ..._core.results import get_observation_times
+from ..._core.results import TIME_COLUMNS, get_observation_times
 from ...schemas import Satellite
+from .._inputs import check_instrument_names
 from .link_sampling import get_generation_rate
 
 LEAST_DURATION = 1e-6
@@ -34,13 +35,15 @@ def _get_rates(
     that of the instrument that observes, or else (for an observation that
     names no instrument) the total of its instruments. The source is the name
     of an instrument (its only one, if not named), or an empty name for the
-    spacecraft.
+    spacecraft. Raises a `ValueError` for an instrument whose name is that of
+    another, too (see `check_instrument_names`).
     """
     whole = get_generation_rate(satellite)
     rates = np.full(len(instruments), np.nan if whole is None else whole)
     sources = np.full(len(instruments), "", dtype=object)
     communications = satellite.communications
     if communications is None or communications.generation.rate is None:
+        check_instrument_names(satellite, instruments)
         # the rate of an instrument without one is not that of the others
         rates[~pd.isna(instruments)] = np.nan
         known: dict[str, float] = {}
@@ -78,27 +81,44 @@ def _get_given_volumes(observations: pd.DataFrame) -> npt.NDArray:
     return volumes
 
 
-def _get_period(observations: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+def get_period(observations: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     """
-    Gets the start and end of each observation (UTC): its time (see
-    `get_observation_times`), for observations without them.
+    Gets the start and end of each observation (UTC). One without an end ends
+    at its time (see `get_observation_times`), and one without a start is of
+    the instant of its end, whether or not others have them (as in
+    observations of different kinds, concatenated). They are missing for one
+    without either.
     """
-    ends = (
-        pd.to_datetime(observations["end"], utc=True)
-        if "end" in observations.columns
-        else get_observation_times(observations)
+    starts, ends = (
+        (
+            pd.to_datetime(observations[column], utc=True).dt.as_unit("ns")
+            if column in observations.columns
+            else pd.Series(pd.NaT, observations.index, dtype="datetime64[ns, UTC]")
+        )
+        for column in ("start", "end")
     )
-    if "start" not in observations.columns:
-        return ends, ends
-    return pd.to_datetime(observations["start"], utc=True), ends
+    if "end" not in observations.columns or (
+        ends.isna().any()
+        and any(column in observations.columns for column in TIME_COLUMNS)
+    ):
+        times = get_observation_times(observations).dt.as_unit("ns")
+        ends = ends.where(ends.notna(), times)
+    return starts.where(starts.notna(), ends), ends
 
 
-def _has_period(observations: pd.DataFrame) -> bool:
+def _has_period(observations: pd.DataFrame) -> npt.NDArray:
     """
-    Checks whether observations have a period, over which a rate gives a
+    Checks whether each observation has a period, over which a rate gives a
     volume: a start and an end, rather than a time alone.
     """
-    return "start" in observations.columns and "end" in observations.columns
+    known = np.ones(len(observations), dtype=bool)
+    for column in ("start", "end"):
+        known &= (
+            observations[column].notna().to_numpy()
+            if column in observations.columns
+            else False
+        )
+    return known
 
 
 def compute_observation_volumes(
@@ -126,21 +146,22 @@ def compute_observation_volumes(
 
     Returns:
         numpy.typing.NDArray: The volumes (bits), `NaN` where not known
-        (without a volume, a rate, a start and end, or a satellite among
-        those given).
+        (without a volume, a rate, an end after its start, or a satellite
+        among those given).
 
     Raises:
-        ValueError: If a given volume is negative or infinite.
+        ValueError: If a given volume is negative or infinite, or if an
+            observation needs the rate of one of several instruments of the
+            same name.
     """
     volumes = _get_given_volumes(observations)
     names = _get_column(observations, "satellite")
     instruments = _get_column(observations, "instrument")
     if len(observations) == 0:
         return volumes
-    if not _has_period(observations):
-        return volumes
-    starts, ends = _get_period(observations)
+    starts, ends = get_period(observations)
     seconds = (ends - starts).dt.total_seconds().to_numpy(dtype=float)
+    seconds = np.where(_has_period(observations) & (seconds > 0), seconds, np.nan)
     for satellite in satellites:
         rows = np.flatnonzero((names == satellite.name) & np.isnan(volumes))
         if len(rows):
@@ -157,10 +178,13 @@ class GenerationProfile:
     Attributes:
         seconds (numpy.typing.NDArray): The times (seconds from an origin).
         volumes (numpy.typing.NDArray): The volume (bits) generated by each.
+        instants (int): The number of observations that generate none as they
+            have no duration (nor a volume).
     """
 
     seconds: npt.NDArray
     volumes: npt.NDArray
+    instants: int = 0
 
     def get_volume(self, seconds: npt.ArrayLike) -> npt.NDArray:
         """Gets the volume (bits) generated by times (seconds)."""
@@ -223,7 +247,8 @@ def get_generation_profile(
     otherwise the rate of its source (see `compute_observation_volumes`)
     while it observes, once for observations at the same time: of an
     instrument, or of any with one that names no instrument, which has the
-    total of all. Observations without a time (missing) generate none.
+    total of all. Observations without a time (missing) generate none, nor do
+    those of no duration by a rate, which are counted.
 
     Args:
         satellite (Satellite): The satellite.
@@ -237,24 +262,26 @@ def get_generation_profile(
     """
     if len(observations):
         # (a missing time has no place in the profile)
-        period = _get_period(observations)
-        observations = observations[(period[0].notna() & period[1].notna()).to_numpy()]
+        observations = observations[get_period(observations)[1].notna().to_numpy()]
     if len(observations) == 0:
         return GenerationProfile(np.empty(0), np.empty(0))
-    volumes = _get_given_volumes(observations)
-    rates, sources = _get_rates(satellite, _get_column(observations, "instrument"))
     starts, ends = (
         (times - origin).dt.total_seconds().to_numpy(dtype=float)
-        for times in _get_period(observations)
+        for times in get_period(observations)
     )
+    volumes = _get_given_volumes(observations)
     given = ~np.isnan(volumes)
-    if np.any(~given & (np.isnan(rates) | (not _has_period(observations)))):
-        return None
     first, last = get_volume_period(starts[given], ends[given])
     periods = [(first, last, volumes[given] / (last - first))]
+    # and those of the rates of their sources
+    observations, starts, ends = observations[~given], starts[~given], ends[~given]
+    rates, sources = _get_rates(satellite, _get_column(observations, "instrument"))
+    if np.any(np.isnan(rates) | ~_has_period(observations)):
+        return None
+    lasting = ends > starts
     merged = {}
-    for source in dict.fromkeys(sources[~given]):
-        rows = ~given & (sources == source)
+    for source in dict.fromkeys(sources[lasting]):
+        rows = lasting & (sources == source)
         merged[source] = (*_merge(starts[rows], ends[rows]), rates[rows][0])
     for source, (first, last, rate) in merged.items():
         if source != "" and "" in merged:
@@ -272,4 +299,8 @@ def get_generation_profile(
     is_open = np.cumsum(np.bincount(index, weights=np.sign(changes))) > 0
     totals[~is_open] = 0
     grown = np.maximum(totals[:-1], 0) * np.diff(seconds)
-    return GenerationProfile(seconds, np.r_[0.0, np.cumsum(grown)])
+    return GenerationProfile(
+        seconds,
+        np.r_[0.0, np.cumsum(grown)][: len(seconds)],
+        instants=int(np.sum(~lasting & (rates > 0))),
+    )
