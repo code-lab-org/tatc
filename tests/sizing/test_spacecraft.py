@@ -235,7 +235,7 @@ class TestSizeSpacecraft(unittest.TestCase):
     def test_unmodeled_orbits(self):
         """
         Tests that orbits with perigees below 100 km, or eccentric orbits
-        with propulsion, raise errors.
+        whose inclination changes from their injection, raise errors.
         """
         eccentric = Satellite(
             name="satellite",
@@ -250,8 +250,10 @@ class TestSizeSpacecraft(unittest.TestCase):
             ),
             instruments=[PAYLOAD],
         )
-        with self.assertRaises(OrbitError):
-            size_spacecraft(eccentric, SIZING)
+        self.assertGreater(size_spacecraft(eccentric, SIZING).budget.drag, 0)
+        injected = {"injection_altitude": 200e3, "injection_inclination": 28.5}
+        with self.assertRaisesRegex(OrbitError, "inclination"):
+            size_spacecraft(eccentric, SIZING.model_copy(update=injected))
         drifting = SIZING.model_copy(update={"specific_impulse": None})
         self.assertGreater(size_spacecraft(eccentric, drifting).lifetime, 5)
         with self.assertRaises(OrbitError):
@@ -444,7 +446,7 @@ class TestElectricPropulsion(unittest.TestCase):
         expected = size_power_system(
             POWER_SYSTEM, sized.resources.power, satellite.orbit, 5
         )
-        for name, value in expected.model_dump().items():
+        for name, value in expected.model_dump(exclude_none=True).items():
             self.assertAlmostEqual(
                 getattr(system, name), value, delta=1e-9 * max(1, value), msg=name
             )

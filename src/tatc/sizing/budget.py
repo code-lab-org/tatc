@@ -24,10 +24,12 @@ from ..utils.atmosphere import (
 )
 from ..utils.decay import compute_drag_delta_v, compute_orbit_lifetime
 from ..utils.orbital import compute_hohmann_delta_v
-from .orbits import (  # pylint: disable=unused-import
-    MAX_ECCENTRICITY,  # (its former path)
-    check_near_circular,
-    get_mean_altitude,
+from .orbits import MAX_ECCENTRICITY, OrbitError, get_mean_altitude
+from .station_keeping import (
+    GEOSYNCHRONOUS_ALTITUDE,
+    StationKeeping,
+    compute_station_keeping,
+    is_geosynchronous,
 )
 
 _PERIGEE_TOLERANCE = 1e3
@@ -47,8 +49,8 @@ class DisposalRule(BaseModel):
     of 2022, FCC 22-74, and ESA's Zero Debris approach), or to a perigee
     altitude low enough to reenter at once (a controlled reentry). Orbits
     whose perigees are above the protected region of low Earth orbit (by
-    default, 2000 km) are not disposed of by these rules (as geostationary
-    satellites are, to graveyard orbits).
+    default, 2000 km) do not reenter: geosynchronous satellites are raised to
+    graveyard orbits, by `graveyard_raise`, and others are not disposed of.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -71,7 +73,16 @@ class DisposalRule(BaseModel):
         2000e3,
         gt=0,
         description="The highest perigee altitude (meters above the mean "
-        + "radius) of the orbits to dispose of.",
+        + "radius) of the orbits to dispose of by reentry.",
+    )
+    graveyard_raise: float | None = Field(
+        None,
+        ge=0,
+        description="The height (meters) above the geosynchronous altitude of the "
+        + "graveyard orbit to which to raise a satellite in a near-circular "
+        + "geosynchronous orbit (see `compute_graveyard_raise`), or `None` not "
+        + "to dispose of it.",
+        examples=[300e3],
     )
 
 
@@ -89,6 +100,12 @@ class DeltaVBudget(BaseModel):
     drag: float = Field(
         0.0, ge=0, description="To hold its orbit against drag over its life."
     )
+    station_keeping: float = Field(
+        0.0,
+        ge=0,
+        description="To hold its orbit against the pull of the Moon and the Sun and "
+        + "the shape of the Earth over its life.",
+    )
     disposal: float = Field(0.0, ge=0, description="To dispose of it.")
     other: float = Field(
         0.0, ge=0, description="For other maneuvers, such as collision avoidance."
@@ -99,7 +116,14 @@ class DeltaVBudget(BaseModel):
     @property
     def total(self) -> float:
         """float: The total velocity (meters per second)."""
-        return self.raising + self.drag + self.disposal + self.other + self.margin
+        return (
+            self.raising
+            + self.drag
+            + self.disposal
+            + self.other
+            + self.margin
+            + self.station_keeping
+        )
 
 
 def compute_propellant_mass(
@@ -146,8 +170,8 @@ def compute_budget_propellant_mass(
     of Crisp et al., 2021, https://doi.org/10.1016/j.actaastro.2021.07.004).
     The other velocities take propellant by the rocket equation (see
     `compute_propellant_mass`) in the order of a life: disposal at its end,
-    from the dry mass, and raising and other maneuvers at its start, with the
-    propellant of drag and disposal aboard (conservatively, for maneuvers
+    from the dry mass, and raising, station-keeping, and other maneuvers at its
+    start, with the propellant of drag and disposal aboard (conservatively, for maneuvers
     during the life). The margin scales each part (and is a maneuver at the
     start of a budget of no other velocity). The rocket equation of the
     budget's total velocity would overstate the propellant of drag by
@@ -160,8 +184,8 @@ def compute_budget_propellant_mass(
 
     Returns:
         float: The mass of propellant (kg), infinite for a velocity of
-            raising, disposal, or other maneuvers so large (relative to the
-            exhaust velocity) that no finite mass gives it.
+            raising, station-keeping, disposal, or other maneuvers so large
+            (relative to the exhaust velocity) that no finite mass gives it.
 
     Raises:
         ValueError: If the dry mass is negative or the specific impulse is
@@ -189,9 +213,15 @@ def _split_budget(
     the latter by the maneuvers at the start of the life.
     """
     exhaust = specific_impulse * STANDARD_GRAVITY
-    base = budget.raising + budget.drag + budget.disposal + budget.other
+    base = (
+        budget.raising
+        + budget.drag
+        + budget.disposal
+        + budget.other
+        + budget.station_keeping
+    )
     scale = 1 + budget.margin / base if base > 0 else 1.0
-    start = scale * (budget.raising + budget.other) + (
+    start = scale * (budget.raising + budget.other + budget.station_keeping) + (
         budget.margin if base == 0 else 0
     )
     exponent = (start + scale * budget.disposal) / exhaust
@@ -240,14 +270,120 @@ def compute_transfer_delta_v(
     return transfer + plane
 
 
-def _get_lowering_delta_v(radius: float, perigee_radius: float) -> float:
+def _get_apsis_speed(radius: float, other_radius: float) -> float:
     """
-    Gets the velocity of a burn that lowers the perigee of a circular orbit
-    of a radius to another radius.
+    Gets the speed at an apsis of a radius of an orbit whose other apsis is at
+    another radius.
     """
-    circular = math.sqrt(EARTH_MU / radius)
-    apogee = math.sqrt(EARTH_MU * (2 / radius - 2 / (radius + perigee_radius)))
-    return circular - apogee
+    return math.sqrt(EARTH_MU * (2 / radius - 2 / (radius + other_radius)))
+
+
+def compute_injection_delta_v(
+    orbit: AllOrbits,
+    altitude: float,
+    apogee_altitude: float | None = None,
+    inclination: float | None = None,
+) -> float:
+    """
+    Computes the velocity to raise a satellite to its orbit from the one in which
+    a launch injects it, such as a geostationary transfer orbit: the least of two
+    burns at the apsides, first at the perigee of its injection and then at the
+    apogee of its orbit, or first at the apogee of its injection and then at the
+    perigee of its orbit. A change of inclination is combined with either of the
+    burns, whichever takes less, and requires that the apsides of the transfer be at
+    its nodes, as those of a geostationary transfer orbit are. The apsides of the
+    injection of an orbit that is not near-circular are taken to be along its own.
+
+    The burns are at once, as of chemical thrusters: electric thrusters, which
+    raise an orbit over months, need more velocity.
+
+    Args:
+        orbit (AllOrbits): The orbit.
+        altitude (float): The altitude (meters above the mean radius) of the
+            perigee of its injection.
+        apogee_altitude (float | None): The altitude (meters) of the apogee of its
+            injection, or `None` for a circular orbit.
+        inclination (float | None): The inclination (degrees) of its injection, or
+            `None` for its own.
+
+    Returns:
+        float: The velocity (meters per second).
+
+    Raises:
+        OrbitError: If the inclination changes for an orbit that is not
+            near-circular, whose apsides are mostly not at its nodes (a
+            `ValueError`).
+        ValueError: If the altitude is negative or above that of the apogee.
+    """
+    if altitude < 0:
+        raise ValueError("the injection altitude must not be negative")
+    apogee_altitude = altitude if apogee_altitude is None else apogee_altitude
+    if apogee_altitude < altitude:
+        raise ValueError(
+            "the apogee of the injection must not be below its perigee, "
+            + f"{altitude / 1e3:.4g} km"
+        )
+    semimajor_axis = float(orbit.get_semimajor_axis())
+    eccentricity = float(orbit.get_eccentricity())
+    if eccentricity <= MAX_ECCENTRICITY:
+        eccentricity = 0.0
+    change = 0.0
+    if inclination is not None:
+        change = math.radians(abs(inclination - orbit.get_inclination()))
+    if change > 0 and eccentricity > 0:
+        raise OrbitError(
+            "the change of inclination from the injection is modeled for "
+            + "near-circular orbits: give the velocity as that of other maneuvers"
+        )
+    injected = (EARTH_MEAN_RADIUS + altitude, EARTH_MEAN_RADIUS + apogee_altitude)
+    final = (semimajor_axis * (1 - eccentricity), semimajor_axis * (1 + eccentricity))
+
+    def burn(radius: float, before: float, after: float, turn: float) -> float:
+        # at an apsis, from one other apsis to another
+        first = _get_apsis_speed(radius, before)
+        second = _get_apsis_speed(radius, after)
+        square = (first - second) ** 2 + 4 * first * second * math.sin(turn / 2) ** 2
+        return math.sqrt(square)
+
+    options = []
+    for start, end in ((0, 1), (1, 0)):
+        # from the injection's apsis `start` to the orbit's apsis `end`
+        apsis, other = injected[start], injected[1 - start]
+        target, last = final[end], final[1 - end]
+        for turn in (0.0, change):
+            options.append(
+                burn(apsis, other, target, change - turn)
+                + burn(target, apsis, last, turn)
+            )
+    return min(options)
+
+
+def compute_graveyard_raise(area_to_mass: float, reflectivity: float = 2.0) -> float:
+    """
+    Computes the least height of a graveyard orbit above the geosynchronous
+    altitude, `235 km + 1000 km Cr A / m`, from which a satellite does not return to
+    within 200 km of it by the pull of the Moon and the Sun and the pressure of
+    sunlight (Recommendation ITU-R S.1003-2, for eccentricities below 0.003, and
+    the guidelines of the Inter-Agency Space Debris Coordination Committee).
+
+    Args:
+        area_to_mass (float): The area (square meters) that the satellite exposes to
+            the sun, with its solar arrays, over its dry mass (kg): typically
+            0.01 to 0.1.
+        reflectivity (float): The coefficient `Cr` of the pressure of sunlight, from
+            1 (absorbed) to 2 (reflected, the default, which raises it the most).
+
+    Returns:
+        float: The height (meters), for `DisposalRule.graveyard_raise`.
+
+    Raises:
+        ValueError: If the area is negative or the reflectivity is not from 1 to 2.
+    """
+    if area_to_mass < 0:
+        raise ValueError("the area over the mass must not be negative")
+    if not 1 <= reflectivity <= 2:
+        raise ValueError(f"the reflectivity must be from 1 to 2, not {reflectivity}")
+    return 235e3 + 1000e3 * reflectivity * area_to_mass
 
 
 def compute_disposal_delta_v(
@@ -285,12 +421,13 @@ def compute_disposal_delta_v(
     if altitude > rule.region_altitude:
         return 0.0
     return _get_disposal_delta_v(
-        altitude, inclination, ballistic_coefficient, rule, activity, start
+        altitude, 0.0, inclination, ballistic_coefficient, rule, activity, start
     )
 
 
 def _get_disposal_delta_v(
     altitude: float,
+    eccentricity: float,
     inclination: float,
     ballistic_coefficient: float,
     rule: DisposalRule,
@@ -301,10 +438,12 @@ def _get_disposal_delta_v(
     Gets the velocity to dispose of a spacecraft (see
     `compute_disposal_delta_v`) whose perigee is in the rule's region.
     """
+    # pylint: disable=too-many-positional-arguments
     if not varies_over_time(activity):
         start = None  # the same for any start
     return _compute_disposal_delta_v(
         float(altitude),
+        float(eccentricity),
         float(inclination),
         float(ballistic_coefficient),
         rule,
@@ -316,6 +455,7 @@ def _get_disposal_delta_v(
 @lru_cache(maxsize=4096)
 def _compute_disposal_delta_v(
     altitude: float,
+    eccentricity: float,
     inclination: float,
     ballistic_coefficient: float,
     rule: DisposalRule,
@@ -325,13 +465,23 @@ def _compute_disposal_delta_v(
     """
     Computes the velocity to dispose of a spacecraft (see
     `compute_disposal_delta_v`), whose searches of perigees are cached for
-    the many spacecraft that share orbits and properties.
+    the many spacecraft that share orbits and properties. The perigee of an
+    eccentric orbit, of a semimajor axis at an altitude, is lowered at its apogee.
     """
+    # pylint: disable=too-many-positional-arguments
     radius = EARTH_MEAN_RADIUS + altitude
+    if eccentricity > 0:
+        altitude = radius * (1 - eccentricity) - EARTH_MEAN_RADIUS  # of its perigee
+        radius *= 1 + eccentricity  # of its apogee
+    speed = _get_apsis_speed(radius, EARTH_MEAN_RADIUS + altitude)
+
+    def lowering(perigee: float) -> float:
+        return speed - _get_apsis_speed(radius, EARTH_MEAN_RADIUS + perigee)
+
     if rule.perigee_altitude is not None:
         if rule.perigee_altitude >= altitude:
             return 0.0
-        return _get_lowering_delta_v(radius, EARTH_MEAN_RADIUS + rule.perigee_altitude)
+        return lowering(rule.perigee_altitude)
 
     def lifetime(perigee: float) -> float:
         perigee_radius = EARTH_MEAN_RADIUS + perigee
@@ -356,7 +506,7 @@ def _compute_disposal_delta_v(
             lower = middle
         else:
             upper = middle
-    return _get_lowering_delta_v(radius, EARTH_MEAN_RADIUS + lower)
+    return lowering(lower)
 
 
 def compute_delta_v_budget(
@@ -368,28 +518,39 @@ def compute_delta_v_budget(
     start: datetime | None = None,
     disposal: DisposalRule | None = DisposalRule(),
     injection_altitude: float | None = None,
+    injection_apogee_altitude: float | None = None,
+    injection_inclination: float | None = None,
+    station_keeping: StationKeeping | None = None,
     other: float = 0.0,
     margin: float = 0.0,
 ) -> DeltaVBudget:
     """
-    Computes the velocity budget of a spacecraft in a near-circular orbit
-    over its life: to raise its orbit from the altitude at which a launch
-    injects it (a Hohmann transfer), to hold its altitude against drag (see
-    `tatc.utils.compute_drag_delta_v`), to dispose of it at the end of its
-    life (see `compute_disposal_delta_v`, if its perigee is in the rule's
-    region), for other maneuvers, and a margin on these. Its altitude is the
-    orbit's mean altitude, held for its life, so that the solar activity of
-    its disposal is that at the end of its life.
+    Computes the velocity budget of a spacecraft over its life: to raise its
+    orbit from that in which a launch injects it (a Hohmann transfer from a
+    circular orbit to another, see `compute_injection_delta_v`), to hold its orbit
+    against drag (see `tatc.utils.compute_drag_delta_v`) and, with
+    `station_keeping`, against the pull of the Moon and the Sun and the shape of
+    the Earth (see `compute_station_keeping`), to dispose of it at the end of its
+    life, for other maneuvers, and a margin on these. Its orbit is held for its
+    life, so that the solar activity of its disposal is that at the end of its life.
+    An orbit of an eccentricity of at most 0.01 (see `MAX_ECCENTRICITY`) is taken as
+    circular at its mean altitude.
 
-    The budget has no velocity to keep a satellite at its station or to move
-    it to a graveyard orbit, as satellites above low Earth orbit (such as in
-    geosynchronous orbit) need: give it as that of `other` maneuvers. A
-    warning is given for an orbit above the region of the rule of its
-    disposal without other maneuvers.
+    A spacecraft whose perigee is in the region of the rule of its disposal is
+    disposed of by lowering its perigee, at its apogee (see
+    `compute_disposal_delta_v`). Drag alone brings it down in the limit of the rule:
+    the Moon and the Sun also raise or lower the perigees of highly elliptical
+    orbits, which may shorten or prolong their lives. A geosynchronous satellite is
+    raised to the graveyard orbit of the rule, if given. The rule disposes of no
+    others above its region.
+
+    Satellites that rise above low Earth orbit need station-keeping, and those that
+    stay above it a disposal that reentry does not give. A warning says which of these
+    the budget leaves out, unless it has `other` maneuvers, for which to give their
+    velocity, or no rule of disposal (`None`).
 
     Args:
-        orbit (AllOrbits): The orbit, with an eccentricity of at most 0.01
-            (see `MAX_ECCENTRICITY`).
+        orbit (AllOrbits): The orbit.
         ballistic_coefficient (float): The ballistic coefficient (kg/m^2).
         design_life (float): The life (years) for which the orbit is held.
         activity (SolarActivity): The solar activity.
@@ -398,8 +559,14 @@ def compute_delta_v_budget(
         disposal (DisposalRule | None): The rule of its disposal, or `None`
             not to dispose of it.
         injection_altitude (float | None): The altitude (meters above the mean
-            radius) of the circular orbit into which a launch injects it, or
-            `None` for its own orbit.
+            radius) of the orbit into which a launch injects it (of its perigee),
+            or `None` for its own orbit.
+        injection_apogee_altitude (float | None): The altitude (meters) of the
+            apogee of its injection, or `None` for a circular orbit.
+        injection_inclination (float | None): The inclination (degrees) of its
+            injection, or `None` for its own.
+        station_keeping (StationKeeping | None): Which elements of its orbit to
+            hold, or `None` for none (but its altitude against drag).
         other (float): The velocity (meters per second) of other maneuvers.
         margin (float): The margin, as a fraction of the other velocities.
 
@@ -407,26 +574,68 @@ def compute_delta_v_budget(
         DeltaVBudget: The budget.
 
     Raises:
-        OrbitError: If the orbit is not near-circular (a `ValueError`).
+        OrbitError: If the inclination changes from the injection of an orbit
+            that is not near-circular (a `ValueError`).
         ValueError: If the design life, a velocity, or the injection altitude
-            is negative, or the altitude is below 100 km.
+            is negative, an apogee or inclination of the injection is without its
+            altitude, or the altitude (of the perigee) is below 100 km.
+
+    Example:
+        A geostationary satellite for 15 years, from a transfer orbit::
+
+            from tatc.schemas import GeosynchronousOrbit
+            from tatc.sizing import DisposalRule, StationKeeping, compute_delta_v_budget
+
+            budget = compute_delta_v_budget(
+                GeosynchronousOrbit(longitude=-75),
+                ballistic_coefficient=50,  # kg per square meter
+                design_life=15,  # years
+                injection_altitude=250e3,  # m, of its perigee
+                injection_apogee_altitude=35786e3,  # m
+                injection_inclination=27,  # degrees
+                station_keeping=StationKeeping(),
+                disposal=DisposalRule(graveyard_raise=300e3),  # m
+            )
+            print(budget.raising, budget.station_keeping, budget.disposal)
     """
-    check_near_circular(orbit)
     if design_life < 0 or other < 0 or margin < 0:
         raise ValueError(
             "the design life, other velocity, and margin must not be negative"
         )
     if injection_altitude is not None and injection_altitude < 0:
         raise ValueError("the injection altitude must not be negative")
+    if injection_altitude is None and (
+        injection_apogee_altitude is not None or injection_inclination is not None
+    ):
+        raise ValueError(
+            "the apogee and inclination of the injection need its altitude (of its "
+            + "perigee)"
+        )
     radius = orbit.get_semimajor_axis()
+    # (a near-circular orbit is taken as circular)
+    eccentricity = float(orbit.get_eccentricity())
+    if eccentricity <= MAX_ECCENTRICITY:
+        eccentricity = 0.0
     altitude = get_mean_altitude(orbit)
     inclination = orbit.get_inclination()
     start = orbit.get_epoch() if start is None else as_aware(start, "start")
-    raising = (
-        0.0
-        if injection_altitude is None
-        else compute_hohmann_delta_v(EARTH_MEAN_RADIUS + injection_altitude, radius)
-    )
+    raising = 0.0
+    if injection_altitude is not None:
+        if (
+            injection_apogee_altitude is None
+            and injection_inclination is None
+            and eccentricity == 0
+        ):
+            raising = float(
+                compute_hohmann_delta_v(EARTH_MEAN_RADIUS + injection_altitude, radius)
+            )
+        else:
+            raising = compute_injection_delta_v(
+                orbit,
+                injection_altitude,
+                injection_apogee_altitude,
+                injection_inclination,
+            )
     drag = compute_drag_delta_v(
         altitude,
         inclination,
@@ -434,32 +643,75 @@ def compute_delta_v_budget(
         design_life,
         activity=activity,
         start=start,
+        eccentricity=eccentricity,
+    )
+    held = (
+        0.0
+        if station_keeping is None
+        else compute_station_keeping(orbit, design_life, station_keeping, start).total
     )
     perigee = radius * (1 - orbit.get_eccentricity()) - EARTH_MEAN_RADIUS
-    if disposal is not None and perigee > disposal.region_altitude and other == 0:
-        warn(
-            f"the velocity budget of an orbit at {altitude / 1e3:.0f} km leaves out "
-            + "station-keeping and disposal to a graveyard orbit, which satellites "
-            + "above low Earth orbit need: give their velocity as that of other "
-            + "maneuvers (other_delta_v of SpacecraftSizing), or no disposal rule "
-            + "(None) to leave them out"
+    apogee = radius * (1 + eccentricity) - EARTH_MEAN_RADIUS
+    disposed, is_disposed = 0.0, True
+    if disposal is not None:
+        if perigee <= disposal.region_altitude:
+            disposed = _get_disposal_delta_v(
+                altitude,
+                eccentricity,
+                inclination,
+                ballistic_coefficient,
+                disposal,
+                activity,
+                start + timedelta(seconds=design_life * YEAR_S),
+            )
+        elif disposal.graveyard_raise is not None and is_geosynchronous(orbit):
+            graveyard = GEOSYNCHRONOUS_ALTITUDE + disposal.graveyard_raise
+            if graveyard > altitude:
+                disposed = float(
+                    compute_hohmann_delta_v(radius, EARTH_MEAN_RADIUS + graveyard)
+                )
+        else:
+            is_disposed = False
+        is_high = perigee > disposal.region_altitude or (
+            eccentricity > 0 and apogee > disposal.region_altitude
         )
-    disposed = (
-        0.0
-        if disposal is None or perigee > disposal.region_altitude
-        else _get_disposal_delta_v(
-            altitude,
-            inclination,
-            ballistic_coefficient,
-            disposal,
-            activity,
-            start + timedelta(seconds=design_life * YEAR_S),
-        )
-    )
+        if other == 0 and is_high:
+            _warn_left_out(orbit, station_keeping is not None, is_disposed)
     return DeltaVBudget(
         raising=raising,
         drag=drag,
+        station_keeping=held,
         disposal=disposed,
         other=other,
-        margin=margin * (raising + drag + disposed + other),
+        margin=margin * (raising + drag + disposed + other + held),
+    )
+
+
+def _warn_left_out(orbit: AllOrbits, is_held: bool, is_disposed: bool) -> None:
+    """
+    Warns of what the budget of an orbit above low Earth orbit leaves out:
+    station-keeping, or its disposal.
+    """
+    parts, remedies = [], []
+    if not is_held:
+        parts.append("station-keeping")
+        remedies.append("a `StationKeeping` (station_keeping)")
+    if not is_disposed:
+        if is_geosynchronous(orbit):
+            parts.append("disposal to a graveyard orbit")
+            remedies.append("the raise of a graveyard orbit (graveyard_raise)")
+        else:
+            parts.append("disposal")
+    if not parts:
+        return
+    remedies.append(
+        ("their velocity" if len(parts) > 1 else "its velocity")
+        + " as that of other maneuvers (other_delta_v of SpacecraftSizing)"
+    )
+    warn(
+        f"the velocity budget of an orbit at {get_mean_altitude(orbit) / 1e3:.0f} km "
+        + f"leaves out {' and '.join(parts)}, which satellites above low Earth orbit "
+        + f"need: give {', '.join(remedies)}, or no disposal rule (None) to leave "
+        + ("them" if len(parts) > 1 else "it")
+        + " out"
     )

@@ -45,8 +45,8 @@ from .collision import (
 )
 from .orbits import (
     LIFETIME_HORIZON,
+    MAX_ECCENTRICITY,
     OrbitError,
-    check_near_circular,
     compute_lifetime,
     get_mean_altitude,
 )
@@ -57,9 +57,11 @@ from .power import (
     PowerSystem,
     SizedPowerSystem,
     _build_power_system,
+    _get_eclipses,
     _get_load_items,
     _get_worst_case,
 )
+from .station_keeping import StationKeeping, compute_station_keeping
 
 _MAX_MASS_ITERATIONS = 20
 """The most iterations of the dry mass of a spacecraft whose tanks' mass
@@ -223,8 +225,29 @@ class SpacecraftSizing(BaseModel):
         None,
         ge=0,
         description="The altitude (meters above the mean radius) at which a "
-        + "launch injects it, from which it raises its orbit, or `None` for "
-        + "its own orbit.",
+        + "launch injects it (of its perigee), from which it raises its orbit, or "
+        + "`None` for its own orbit.",
+    )
+    injection_apogee_altitude: float | None = Field(
+        None,
+        ge=0,
+        description="The altitude (meters above the mean radius) of the apogee of "
+        + "its injection, such as of a geostationary transfer orbit, or `None` for "
+        + "a circular orbit (see `compute_injection_delta_v`).",
+        examples=[35786e3],
+    )
+    injection_inclination: float | None = Field(
+        None,
+        ge=0,
+        le=180,
+        description="The inclination (degrees) of its injection, or `None` for "
+        + "that of its orbit.",
+    )
+    station_keeping: StationKeeping | None = Field(
+        None,
+        description="Which elements of its orbit to hold against the pull of the "
+        + "Moon and the Sun and the shape of the Earth (see `StationKeeping`), as "
+        + "satellites above low Earth orbit do, or `None` for none.",
     )
     other_delta_v: float = Field(
         0.0, ge=0, description="The velocity (m/s) of other maneuvers."
@@ -272,6 +295,19 @@ class SpacecraftSizing(BaseModel):
             )
         if self.collision_area is not None and self.debris_flux is None:
             raise ValueError("an area of collision needs a flux of debris")
+        return self
+
+    @model_validator(mode="after")
+    def _check_injection(self) -> SpacecraftSizing:
+        apogee = self.injection_apogee_altitude
+        if self.injection_altitude is None:
+            if apogee is not None or self.injection_inclination is not None:
+                raise ValueError(
+                    "the apogee and inclination of the injection need its altitude "
+                    + "(of its perigee)"
+                )
+        elif apogee is not None and apogee < self.injection_altitude:
+            raise ValueError("the apogee of the injection is below its perigee")
         return self
 
     @model_validator(mode="after")
@@ -508,6 +544,14 @@ def size_spacecraft(
     by no more than its disposal rule's limit (a controlled reentry is not
     possible).
 
+    Satellites above low Earth orbit also need `station_keeping` (see
+    `compute_station_keeping`), which for a constellation is that of the member
+    that needs the most, as it depends on the node and longitude; in
+    geosynchronous orbit, a graveyard orbit for their disposal
+    (`DisposalRule.graveyard_raise`); and mostly a transfer from their injection
+    (`injection_apogee_altitude` and `injection_inclination`). A warning says that
+    the first two are left out.
+
     With a flux of debris (`SpacecraftSizing.debris_flux`), the probability
     of a collision over its life (see `compute_collision_probability`) is
     that of its collision area in the flux of its orbit (summed over the
@@ -577,8 +621,9 @@ def size_spacecraft(
         ValueError: If a thruster efficiency is given without a specific
             impulse.
         OrbitError: If sizing does not model its orbit: a perigee below
-            100 km, or, with propulsion, an eccentricity above 0.01, a
-            velocity of raising, disposal, or other maneuvers that no finite
+            100 km, or, with propulsion, a change of inclination from the
+            injection of an orbit of an eccentricity above 0.01, a velocity of
+            raising, station-keeping, disposal, or other maneuvers that no finite
             mass of propellant gives, arrays that collect no power at a beta
             angle of the life or whose drag needs more power of the
             thrusters than the arrays give, tanks whose mass grows
@@ -619,11 +664,11 @@ def size_spacecraft(
     )
     orbit = spacecraft.orbit
     start = orbit.get_epoch() if start is None else as_aware(start, "start")
-    perigee = _check_orbit(orbit, values.specific_impulse is not None)
+    perigee = _check_orbit(orbit)
     members = _get_member_orbits(spacecraft, sizing)
     power = _size_power(values, sizing, orbit, members, start)
 
-    masses, budget = _size_mass(values, sizing, power, orbit, start)
+    masses, budget = _size_mass(values, sizing, power, orbit, start, members)
     # (the spacecraft's own dry mass is exact)
     dry_mass, propellant = masses.dry, masses.propellant
     lifetime = _get_lifetime(orbit, dry_mass / power.drag, values.life, sizing, start)
@@ -838,13 +883,14 @@ def _get_member_orbits(
     power_system = sizing.power_system
     if isinstance(spacecraft, BaseConstellation) and (
         sizing.debris_flux is not None
+        or sizing.station_keeping is not None
         or (power_system is not None and power_system.beta_angle is None)
     ):
         return [member.orbit for member in spacecraft.generate_members()]
     return [spacecraft.orbit]
 
 
-def _check_orbit(orbit: AllOrbits, propulsion: bool) -> float:
+def _check_orbit(orbit: AllOrbits) -> float:
     """
     Checks that sizing models an orbit (see `size_spacecraft`), and gets its
     perigee altitude (meters above the mean radius).
@@ -856,8 +902,6 @@ def _check_orbit(orbit: AllOrbits, propulsion: bool) -> float:
             f"the perigee ({perigee / 1e3:.4g} km) is below "
             + f"{MIN_DENSITY_ALTITUDE / 1e3:.4g} km, where an orbit reenters"
         )
-    if propulsion:
-        check_near_circular(orbit)
     return float(perigee)
 
 
@@ -898,6 +942,7 @@ def _size_power(
     """
     # the power (watts) of the thrusters per drag area (times its coefficient)
     per_drag = None
+    eccentricity = float(orbit.get_eccentricity())
     if values.specific_impulse is not None and sizing.thruster_efficiency is not None:
         per_drag = (
             compute_drag_acceleration(
@@ -907,6 +952,7 @@ def _size_power(
                 duration=values.life,
                 activity=sizing.activity,
                 start=start,
+                eccentricity=eccentricity if eccentricity > MAX_ECCENTRICITY else 0.0,
             )
             * STANDARD_GRAVITY
             * values.specific_impulse
@@ -943,6 +989,7 @@ def _size_power(
             ranges,
             (budget.daylight, budget.eclipse),
             growth * sizing.power_system.drag_coefficient * (1 + margin),
+            _get_eclipses(sizing.power_system, members, values.life, start),
         )
         drag += sizing.power_system.drag_coefficient * worst.array_area
     propulsion = None if per_drag is None else per_drag * drag
@@ -1030,6 +1077,7 @@ def _size_mass(
     power: _Power,
     orbit: AllOrbits,
     start: datetime,
+    members: list[AllOrbits],
 ) -> tuple[MassBudget, DeltaVBudget | None]:
     """
     Sizes the mass of a spacecraft, with the propellant of its propulsion, if
@@ -1056,6 +1104,15 @@ def _size_mass(
     specific_impulse = values.specific_impulse
     if specific_impulse is None:
         return MassBudget(**parts), None
+    if sizing.station_keeping is not None:
+        # the member of a constellation that needs the most, whose other
+        # velocities are the same
+        orbit = max(
+            members,
+            key=lambda member: compute_station_keeping(
+                member, values.life, sizing.station_keeping, start
+            ).total,
+        )
     fixed_mass = dry_mass = MassBudget(**parts).dry
     for _ in range(_MAX_MASS_ITERATIONS):
         budget = compute_delta_v_budget(
@@ -1066,6 +1123,9 @@ def _size_mass(
             start=start,
             disposal=sizing.disposal,
             injection_altitude=sizing.injection_altitude,
+            injection_apogee_altitude=sizing.injection_apogee_altitude,
+            injection_inclination=sizing.injection_inclination,
+            station_keeping=sizing.station_keeping,
             other=sizing.other_delta_v,
             margin=sizing.margin,
         )

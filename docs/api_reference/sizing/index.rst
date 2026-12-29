@@ -4,7 +4,7 @@ Sizing Functions
 
 Sizing functions estimate what a spacecraft needs to keep its orbit for its
 life: the velocity to raise its orbit from a launch's injection, to hold it
-against drag, and to dispose of it, and the propellant these take; and size
+against drag and the pull of the Moon and the Sun, and to dispose of it, and the propellant these take; and size
 spacecraft from their payloads by assumptions a study states, checking that
 their orbits last their lives and meet their disposal rules, with the
 power of electric thrusters and the solar arrays and batteries that give
@@ -71,11 +71,26 @@ Velocity Budgets
 
 .. autofunction:: tatc.sizing.compute_disposal_delta_v
 
+.. autofunction:: tatc.sizing.compute_graveyard_raise
+
+.. autofunction:: tatc.sizing.compute_injection_delta_v
+
 .. autofunction:: tatc.sizing.compute_transfer_delta_v
 
 .. autopydantic_model:: tatc.sizing.DisposalRule
 
 .. autodata:: tatc.sizing.orbits.MAX_ECCENTRICITY
+
+Station-Keeping
+---------------
+
+.. autofunction:: tatc.sizing.compute_station_keeping
+
+.. autopydantic_model:: tatc.sizing.StationKeeping
+
+.. autopydantic_model:: tatc.sizing.StationKeepingBudget
+
+.. autodata:: tatc.sizing.GEOSYNCHRONOUS_ALTITUDE
 
 Propellant
 ----------
