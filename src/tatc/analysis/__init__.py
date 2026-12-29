@@ -60,7 +60,12 @@ from .feature_sampling import (
     collect_feature_observations,
     summarize_lineage_observations,
 )
-from .field_sampling import sample_climatology, sample_field, sample_profiles
+from .field_sampling import (
+    sample_climatology,
+    sample_dataset,
+    sample_field,
+    sample_profiles,
+)
 from .footprints import (
     collect_footprint_observations,
     collect_footprints,
@@ -250,6 +255,7 @@ __all__ = [
     "collect_contact_gaps",
     "reduce_observations",
     "sample_climatology",
+    "sample_dataset",
     "sample_field",
     "sample_profiles",
     "sampling_error_variance",

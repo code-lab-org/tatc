@@ -541,14 +541,12 @@ class FieldGrid:
         areas[self.valid[rest]] = 2 * (self.reach[rest] * radius) ** 2
         return areas
 
-    def candidates(
+    def cells_within(
         self, longitude: npt.ArrayLike, latitude: npt.ArrayLike, reach: npt.ArrayLike
-    ) -> npt.NDArray[np.intp]:
+    ) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
         """
-        Finds the cells near each place: those within a distance (`reach`,
-        meters) of it, and others of a window around it (of a regular grid, the
-        rows and columns that span the distance), by their flat indices,
-        with `-1` for none (padding each place's cells to the same number).
+        Finds the cells within a distance (`reach`, meters) of each place, on a
+        sphere (and possibly others about as far).
 
         Args:
             longitude (numpy.typing.ArrayLike): The longitudes (degrees).
@@ -557,109 +555,162 @@ class FieldGrid:
                 place.
 
         Returns:
-            numpy.typing.NDArray: the flat indices of the cells, with shape
-                (places, cells)
+            tuple[numpy.typing.NDArray, numpy.typing.NDArray]: the place (by
+                position, in order) of each cell found, and its flat index
         """
         longitude = np.ravel(np.asarray(longitude, dtype=float))
         latitude = np.ravel(np.asarray(latitude, dtype=float))
         reach = np.broadcast_to(np.asarray(reach, dtype=float), longitude.shape)
         if len(longitude) == 0:
-            return np.zeros((0, 0), dtype=np.intp)
+            return np.zeros(0, dtype=np.intp), np.zeros(0, dtype=np.intp)
         if self.kind == "regular":
-            return self._window_candidates(longitude, latitude, reach)
-        return self._tree_candidates(longitude, latitude, reach)
+            return self._window_cells(longitude, latitude, reach)
+        # places with about as many cells at once, as each has as many candidates
+        owners, cells = [], []
+        counts = self.estimate_cells(longitude, latitude, reach)
+        order = np.ceil(np.log2(np.maximum(counts, 1)))
+        for value in np.unique(order):
+            rows = np.flatnonzero(order == value)
+            index = self._tree_candidates(
+                longitude[rows], latitude[rows], reach[rows], int(counts[rows].max())
+            )
+            owner, column = np.nonzero(index >= 0)
+            owners.append(rows[owner])
+            cells.append(index[owner, column])
+        owner, index = np.concatenate(owners), np.concatenate(cells)
+        order = np.argsort(owner, kind="stable")
+        return owner[order], index[order]
 
-    def _window_candidates(
+    def estimate_cells(
         self,
         longitude: npt.NDArray[np.float64],
         latitude: npt.NDArray[np.float64],
         reach: npt.NDArray[np.float64],
     ) -> npt.NDArray[np.intp]:
         """
-        Finds the cells of a regular grid in the rows and columns around each
-        place that span a distance from it (see `candidates`).
+        Counts the cells within a distance of each place (see `cells_within`),
+        or, of a regular grid, those of the rows and columns that it reaches
+        (somewhat more), without listing them, whatever the sizes of the
+        cells near it.
+
+        Args:
+            longitude (numpy.typing.NDArray): The longitudes (degrees).
+            latitude (numpy.typing.NDArray): The latitudes (degrees).
+            reach (numpy.typing.NDArray): The distance (meters) from each
+                place.
+
+        Returns:
+            numpy.typing.NDArray: the numbers of cells
         """
-        angle = np.degrees(reach / constants.EARTH_MEAN_RADIUS)
+        if self.kind != "regular":
+            return self.tree.query_ball_point(
+                unit_vectors(longitude, latitude), _chords(reach), return_length=True
+            )
+        angle = np.degrees(_angles_within(reach))
+        ordered = np.sort(self.latitude)
+        rows = np.searchsorted(ordered, latitude + angle, side="right")
+        rows -= np.searchsorted(ordered, latitude - angle, side="left")
+        # (as wide as at the farthest latitude reached)
+        farthest = np.minimum(np.abs(latitude) + angle, 89.99)
+        width = np.minimum(angle / np.cos(np.radians(farthest)), 180)
+        turns = _repeat_turns(np.sort(self.longitude))
+        center = self.to_field_longitudes(longitude)
+        columns = np.searchsorted(turns, center + width, side="right")
+        columns -= np.searchsorted(turns, center - width, side="left")
+        return rows * np.minimum(columns, len(self.longitude))
+
+    def _window_cells(
+        self,
+        longitude: npt.NDArray[np.float64],
+        latitude: npt.NDArray[np.float64],
+        reach: npt.NDArray[np.float64],
+    ) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
+        """
+        Finds the cells of a regular grid within a distance of each place (see
+        `cells_within`): in each row of latitude that it reaches, the columns
+        within the difference of longitude at which a circle of that distance
+        about the place crosses the row.
+        """
+        angle = _angles_within(reach)
         row_order = np.argsort(self.latitude, kind="stable")
-        column_order = np.argsort(self.longitude, kind="stable")
-        rows_sorted = self.latitude[row_order]
-        columns_sorted = self.longitude[column_order]
-        row_count, column_count = len(rows_sorted), len(columns_sorted)
-        row_step = median_step(rows_sorted)
-        column_step = median_step(columns_sorted)
-        around = longitudes_go_around(columns_sorted)
-        row = np.searchsorted(rows_sorted, latitude)
-        row = _nearer(rows_sorted, latitude, row)
-        column = _nearer(
-            columns_sorted,
-            self.to_field_longitudes(longitude),
-            np.searchsorted(columns_sorted, self.to_field_longitudes(longitude)),
-            around,
-        )
-        row_width = np.ceil(angle / row_step).astype(int)
-        # columns narrow toward the poles, at the farthest latitude reached
-        # (every column, within reach of a pole)
-        limit = column_count // 2 if around else column_count
-        farthest = np.abs(latitude) + angle
+        rows = self.latitude[row_order]
+        low = np.searchsorted(rows, latitude - np.degrees(angle), side="left")
+        high = np.searchsorted(rows, latitude + np.degrees(angle), side="right")
+        owner, row = _expand(low, high)
+        # the cosine of the difference of longitude at the edge of the circle
+        lat, row_lat = np.radians(latitude[owner]), np.radians(rows[row])
         with np.errstate(divide="ignore", invalid="ignore"):
-            width = np.ceil(angle / (column_step * np.cos(np.radians(farthest))))
-        column_width = np.where((farthest < 90) & (width < limit), width, limit).astype(
-            int
-        )
-        rows_offset = np.arange(-row_width.max(), row_width.max() + 1)
-        # (each column once: of an even number around the globe, the opposite
-        # column is on one side only)
-        widest = column_width.max()
-        columns_offset = np.arange(
-            -min(widest, (column_count - 1) // 2) if around else -widest, widest + 1
-        )
-        rows = row[:, None] + rows_offset[None, :]
-        row_valid = (
-            (rows >= 0)
-            & (rows < row_count)
-            & (np.abs(rows_offset)[None, :] <= row_width[:, None])
-        )
-        columns = column[:, None] + columns_offset[None, :]
-        column_valid = np.abs(columns_offset)[None, :] <= column_width[:, None]
-        if around:
-            columns = np.mod(columns, column_count)
-        else:
-            column_valid &= (columns >= 0) & (columns < column_count)
-        rows = row_order[np.clip(rows, 0, row_count - 1)]
-        columns = column_order[np.clip(columns, 0, column_count - 1)]
-        index = rows[:, :, None] * column_count + columns[:, None, :]
-        valid = row_valid[:, :, None] & column_valid[:, None, :]
-        return np.where(valid, index, -1).reshape(len(longitude), -1)
+            cosine = (np.cos(angle[owner]) - np.sin(lat) * np.sin(row_lat)) / (
+                np.cos(lat) * np.cos(row_lat)
+            )
+        # (every column of a row at a pole, or within the circle)
+        whole = ~(cosine > -1) | (np.cos(row_lat) < 1e-9) | (np.cos(lat) < 1e-9)
+        width = np.degrees(np.arccos(np.clip(cosine, -1, 1))) * (1 + 1e-6) + 1e-7
+        whole |= width >= 180
+        count = len(self.longitude)
+        column_order = np.argsort(self.longitude, kind="stable")
+        ordered = self.longitude[column_order]
+        turns = _repeat_turns(ordered)
+        center = self.to_field_longitudes(longitude)[owner]
+        first = np.searchsorted(turns, center - width, side="left")
+        last = np.searchsorted(turns, center + width, side="right")
+        first, last = np.where(whole, 0, first), np.where(whole, count, last)
+        cell, column = _expand(first, last)
+        index = row_order[row[cell]] * count + column_order[column % count]
+        return owner[cell], index
 
     def _tree_candidates(
         self,
         longitude: npt.NDArray[np.float64],
         latitude: npt.NDArray[np.float64],
         reach: npt.NDArray[np.float64],
+        count: int,
     ) -> npt.NDArray[np.intp]:
         """
         Finds the cells of a grid that is not regular within a distance of
-        each place (see `candidates`), as the nearest cells (by a number
-        estimated from the cells' size, doubled while any place has that many
-        within its distance).
+        each place (see `cells_within`), of at most a number of cells each (see
+        `estimate_cells`), as the nearest cells, with `-1` for none.
         """
-        vectors = unit_vectors(longitude, latitude)
-        angle = reach / constants.EARTH_MEAN_RADIUS
-        chord = 2 * np.sin(np.minimum(angle, np.pi) / 2)
-        cell = np.median(2 * self.reach[np.isfinite(self.reach)] ** 2)
-        total = len(self.valid)
-        count = int(min(total, np.ceil(1.5 * np.pi * np.max(angle) ** 2 / cell) + 4))
-        while True:
-            distance, index = self.tree.query(
-                vectors, k=count, distance_upper_bound=float(np.max(chord))
-            )
-            distance = np.reshape(distance, (len(vectors), -1))
-            index = np.reshape(index, (len(vectors), -1))
-            if count >= total or not np.any(np.isfinite(distance[:, -1])):
-                break
-            count = min(total, 2 * count)
+        vectors, chord = unit_vectors(longitude, latitude), _chords(reach)
+        # (cells at the upper bound itself are left out)
+        distance, index = self.tree.query(
+            vectors,
+            k=max(count, 1),
+            distance_upper_bound=float(np.max(chord)) * (1 + 1e-9),
+        )
+        distance = np.reshape(distance, (len(vectors), -1))
+        index = np.reshape(index, (len(vectors), -1))
         found = np.isfinite(distance) & (distance <= chord[:, None])
-        return np.where(found, self.valid[np.minimum(index, total - 1)], -1)
+        return np.where(found, self.valid[np.minimum(index, len(self.valid) - 1)], -1)
+
+
+def _angles_within(reach: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Gets the central angles (radians) within distances (meters), a little
+    farther, for rounding and distances in a tangent plane."""
+    sine = np.minimum(reach / constants.EARTH_MEAN_RADIUS, np.pi)
+    angle = np.where(sine < 1, np.arcsin(np.minimum(sine, 1)), sine)
+    return np.minimum(angle * (1 + 1e-6) + 1e-9, np.pi)
+
+
+def _chords(reach: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Gets the chords on the unit sphere of distances (meters) on the Earth."""
+    return 2 * np.sin(np.minimum(reach / constants.EARTH_MEAN_RADIUS, np.pi) / 2)
+
+
+def _repeat_turns(longitude: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Gets sorted longitudes (degrees) with those a turn to either side."""
+    return np.concatenate([longitude - 360, longitude, longitude + 360])
+
+
+def _expand(
+    low: npt.NDArray[np.intp], high: npt.NDArray[np.intp]
+) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]]:
+    """Lists the integers from each low value to before each high value: the
+    position of the range of each, and the integer."""
+    counts = np.maximum(high - low, 0)
+    owner = np.repeat(np.arange(len(counts)), counts)
+    before = np.cumsum(counts) - counts
+    return owner, np.arange(len(owner)) - before[owner] + low[owner]
 
 
 def _coordinate_bounds(

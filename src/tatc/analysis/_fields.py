@@ -15,6 +15,8 @@ import numpy as np
 import pandas as pd
 
 from ..utils._grids import (
+    LATITUDE_NAMES,
+    LONGITUDE_NAMES,
     FieldGrid,
     continuous_longitudes,
     longitudes_go_around,
@@ -184,6 +186,24 @@ def get_grid(field: Any, dimensions: Mapping[str, str], time_dim: str) -> FieldG
     return FieldGrid.from_field(
         field, dimensions.get("lat"), dimensions.get("lon"), time_dim
     )
+
+
+def fix_coordinates(field: Any, dimensions: Mapping[str, str], time_dim: str) -> Any:
+    """
+    Fixes the latitudes and longitudes of the grid of a field (or of the grids
+    of a dataset) that vary in time (as of a WRF run) at those of its first
+    time (see `tatc.utils._grids.FieldGrid.from_field`), so that they do not
+    depend on the times selected from it, and are also those of the variables
+    of a dataset without a time.
+    """
+    fixed = {}
+    for key, names in (("lat", LATITUDE_NAMES), ("lon", LONGITUDE_NAMES)):
+        for name in (dimensions[key],) if dimensions.get(key) else names:
+            if name in field.coords:
+                coordinate = field.coords[name]
+                if time_dim in coordinate.dims and coordinate.ndim > 1:
+                    fixed[name] = coordinate.isel({time_dim: 0}, drop=True)
+    return field.assign_coords(fixed) if fixed else field
 
 
 def _check_method(grid: FieldGrid, method: str) -> None:
@@ -356,6 +376,53 @@ def select_places(
     )
 
 
+def get_nearest_cells(
+    field: Any,
+    longitude: np.ndarray,
+    latitude: np.ndarray,
+    dimensions: Mapping[str, str],
+    time_dim: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the nearest cell (its flat index) of a field's grid to each place,
+    and whether each place is outside its extent, as `sample_values` finds
+    them (also of places as near to two cells).
+    """
+    # pylint: disable=import-outside-toplevel
+    import xarray as xr
+
+    grid = get_grid(field, dimensions, time_dim)
+    if grid.kind != "regular":
+        return grid.nearest(longitude, latitude)
+    index = xr.DataArray(
+        np.arange(int(np.prod(grid.shape))).reshape(grid.shape),
+        dims=grid.dims,
+        coords={dim: field[dim] for dim in grid.dims},
+    )
+    nearest, outside = select_places(
+        index, longitude, latitude, "nearest", dimensions, time_dim, "sample"
+    )
+    return nearest.to_numpy(), outside
+
+
+def select_period(field: Any, time_dim: str, times: pd.Series) -> Any:
+    """
+    Selects the time steps of a field around times, with those before and
+    after them, so that the others are not read, or the whole field if its
+    times are not in order. The selection has the same nearest steps, steps
+    before and after, and extent for the times as the field.
+    """
+    steps = _to_nanoseconds(field[time_dim].to_numpy())
+    times = _to_nanoseconds(field_times(field, time_dim, times.dropna()))
+    if len(steps) < 3 or np.any(np.diff(steps) <= 0) or len(times) == 0:
+        return field
+    first = int(np.searchsorted(steps, times.min(), side="right")) - 1
+    last = int(np.searchsorted(steps, times.max(), side="left"))
+    first = min(max(first - 1, 0), len(steps) - 2)
+    last = max(min(last + 1, len(steps) - 1), first + 1)
+    return field.isel({time_dim: slice(first, last + 1)})
+
+
 def sample_values(
     field: Any,
     times: pd.Series,
@@ -419,6 +486,15 @@ def sample_values(
         indexed, where = _regular_indexers(
             field, lat_dim, lon_dim, longitude, latitude, method, "sample"
         )
+        if method == "linear":
+            if indexed.dtype.kind == "b":
+                # (nor are booleans, such as those of a mask)
+                indexed = indexed.astype(float)
+            # (times of different resolutions are not interpolated)
+            sample_times = sample_times.astype("datetime64[ns]")
+            indexed = indexed.assign_coords(
+                {time_dim: indexed[time_dim].to_numpy().astype("datetime64[ns]")}
+            )
         where[time_dim] = xr.DataArray(sample_times, dims="sample")
         if method == "linear":
             return (
