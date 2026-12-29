@@ -398,6 +398,32 @@ class TestSelectGroundStations(unittest.TestCase):
                 min_value_per_day=1,
             )
 
+    def test_without_contacts(self):
+        """No stations are selected without contacts, whether or not the
+        candidates are named."""
+        contacts = _random_contacts(0).iloc[:0]
+        end = START + pd.Timedelta(days=1)
+        prices = GroundServicePrices(per_minute=1)
+        for options in (
+            {"max_stations": 1},
+            {"max_stations": 1, "antennas": 1},
+            {"max_stations": 1, "prices": prices},
+            {"objective": "cost", "prices": prices, "min_value_per_day": 1},
+        ):
+            for stations in (None, [], ["g0", "g1"]):
+                with self.subTest(options=options, stations=stations):
+                    selection = select_ground_stations(
+                        contacts, START, end, stations=stations, **options
+                    )
+                    self.assertEqual(selection.stations, [])
+                    self.assertEqual(len(selection.contacts), 0)
+                    self.assertEqual(selection.objective, 0)
+                    self.assertTrue(selection.optimal)
+        selection = select_ground_stations(
+            contacts, START, end, objective="gap", max_stations=1
+        )
+        self.assertEqual(selection.stations, [])
+
     def test_errors(self):
         """Options that do not fit the objective raise errors."""
         contacts = _random_contacts(0)

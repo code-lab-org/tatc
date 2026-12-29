@@ -77,6 +77,25 @@ class TestCountObservations(unittest.TestCase):
         self.assertIn(("a", 1), by_both.columns)
         self.assertEqual(by_both[("a", 1)].iloc[0], 1)
 
+    def test_groups_without_observations(self):
+        """
+        Test that there are no groups without observations in the period.
+        """
+        for observations, start in (
+            (self.observations.iloc[:0], START),
+            (self.observations, START + timedelta(days=1)),
+        ):
+            for by in ("kind", ["kind", "plane"]):
+                with self.subTest(observations=len(observations), by=by):
+                    counts = count_observations(
+                        observations,
+                        start,
+                        start + timedelta(minutes=2),
+                        timedelta(minutes=1),
+                        by=by,
+                    )
+                    self.assertEqual(counts.shape, (2, 0))
+
     def test_invalid(self):
         """
         Test that a step that is not positive or a reversed period raises a

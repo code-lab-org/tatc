@@ -979,7 +979,9 @@ def find_data_flow_downlinks(
                 contacts[column] = None
         alone = _find_downlinks(observations[timed], contacts, "end")
         for column in ["ground_station", "relay", "downlinked"]:
-            found.loc[timed, column] = alone[column].to_numpy()
+            # (an array of the same type, as pandas 2 makes the times objects
+            # if none of those of an array of objects is downlinked)
+            found.loc[timed, column] = alone[column].array
     return found
 
 

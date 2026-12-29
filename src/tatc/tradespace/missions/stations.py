@@ -96,9 +96,22 @@ class _Program:
         with HiGHS, returning the result (the objective and bound in the
         units of the objective)."""
         # pylint: disable-next=import-outside-toplevel
-        from scipy.optimize import Bounds, LinearConstraint, milp
+        from scipy.optimize import Bounds, LinearConstraint, OptimizeResult, milp
         from scipy.sparse import coo_array  # pylint: disable=import-outside-toplevel
 
+        if self.size == 0:
+            # (no variables, as without stations, which HiGHS does not solve:
+            # every row is zero)
+            feasible = all(low <= 0 for low in self.lower) and all(
+                high >= 0 for high in self.upper
+            )
+            return OptimizeResult(
+                x=np.zeros(0) if feasible else None,
+                fun=0.0 if feasible else None,
+                mip_dual_bound=0.0 if feasible else None,
+                status=0 if feasible else 2,
+                message="there are no stations or contacts",
+            )
         scale = np.abs(objective).max() / 100 if np.any(objective) else 1.0
         options: dict[str, Any] = {"mip_rel_gap": mip_gap}
         if time_limit is not None:
@@ -732,9 +745,9 @@ def select_ground_stations(  # pylint: disable=too-many-arguments,too-many-local
             maximum gap (positive).
 
     Returns:
-        StationSelection: the stations, their providers, the contacts
-            scheduled, the objective and its bound, and (with prices) the
-            costs of the services
+        StationSelection: the stations (none without contacts), their
+            providers, the contacts scheduled, the objective and its bound,
+            and (with prices) the costs of the services
 
     Raises:
         ValueError: if the contacts lack a column, the period is empty (or

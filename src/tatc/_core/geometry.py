@@ -18,7 +18,7 @@ from shapely.geometry import Point
 WGS84_GEOD = Geod(ellps="WGS84")
 
 
-def hash_geometries(geometries: Any) -> list[str]:
+def hash_geometries(geometries: Any) -> np.ndarray:
     """
     Computes the compact hash of each of many geometries (see
     `tatc.utils.hash_geometry`), with the geometry operations vectorized.
@@ -29,7 +29,8 @@ def hash_geometries(geometries: Any) -> list[str]:
             such as a `geopandas.GeoSeries`).
 
     Returns:
-        list[str]: The hashes, each as 16 hexadecimal digits.
+        numpy.ndarray: The hashes, each as 16 hexadecimal digits (objects,
+            as pandas would read a list of none as numbers).
     """
     values = shapely.force_3d(np.asarray(geometries))
     coordinates = shapely.get_coordinates(values, include_z=True)
@@ -37,7 +38,9 @@ def hash_geometries(geometries: Any) -> list[str]:
         # adding zero makes negative zeros positive
         values = shapely.set_coordinates(values, coordinates + 0.0)
     wkb = shapely.to_wkb(shapely.normalize(values), byte_order=1)
-    return [hashlib.blake2b(b, digest_size=8).hexdigest() for b in wkb]
+    return np.array(
+        [hashlib.blake2b(b, digest_size=8).hexdigest() for b in wkb], dtype=object
+    )
 
 
 def get_point_coordinates(point: Any) -> tuple[float, float, float]:

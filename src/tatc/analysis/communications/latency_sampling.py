@@ -588,15 +588,17 @@ def summarize_contacts(
     keys = _get_keys(by)
     frame, begin, stop = _clip_contacts(contacts, start, end, keys)
     days = (stop - begin).total_seconds() / 86400
-    columns = [
-        "contacts",
-        "minutes",
-        "contacts_per_day",
-        "minutes_per_day",
-        "mean_minutes",
-        "longest_gap",
-        "mean_gap",
-    ]
+    # (the types of the columns, which pandas would otherwise infer from their
+    # values: from none, or as times from mean gaps that are all missing)
+    types = {
+        "contacts": "int64",
+        "minutes": "float64",
+        "contacts_per_day": "float64",
+        "minutes_per_day": "float64",
+        "mean_minutes": "float64",
+        "longest_gap": "timedelta64[ns]",
+        "mean_gap": "timedelta64[ns]",
+    }
 
     def summary(group: pd.DataFrame) -> list[Any]:
         minutes = (group["end"] - group["start"]).dt.total_seconds().sum() / 60
@@ -615,16 +617,21 @@ def summarize_contacts(
             mean,
         ]
 
+    def build(rows: list[list[Any]], index: pd.Index | None = None) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                column: pd.Series([row[k] for row in rows], index=index, dtype=dtype)
+                for k, (column, dtype) in enumerate(types.items())
+            }
+        )
+
     if not keys:
-        rows = [summary(frame)] if len(frame) else []
-        return pd.DataFrame(rows, columns=columns)
+        return build([summary(frame)] if len(frame) else [])
     rows, index = [], []
     for key, group in frame.groupby(keys if len(keys) > 1 else keys[0], sort=True):
         index.append(key)
         rows.append(summary(group))
-    return pd.DataFrame(
-        rows, index=_group_index(index, keys) if rows else None, columns=columns
-    )
+    return build(rows, _group_index(index, keys) if rows else None)
 
 
 def collect_contact_gaps(

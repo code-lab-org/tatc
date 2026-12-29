@@ -8,6 +8,7 @@ import unittest
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 from shapely.geometry import MultiPolygon, Point, Polygon
 
 from tatc.utils import (
@@ -31,7 +32,7 @@ from tatc.utils._polygons import (
     get_nearest_arc_points,
     project_equal_area,
 )
-from tatc._core.geometry import get_point_coordinates
+from tatc._core.geometry import get_point_coordinates, hash_geometries
 
 
 class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-methods
@@ -80,6 +81,14 @@ class TestGeometry(unittest.TestCase):  # pylint: disable=too-many-public-method
         self.assertEqual(hash_geometry(Point(1, 2)), hash_geometry(Point(1, 2, 0)))
         # points at the same location but different elevations are distinct
         self.assertNotEqual(hash_geometry(Point(1, 2)), hash_geometry(Point(1, 2, 100)))
+
+    def test_hash_geometries_of_none(self):
+        """The hashes of no geometries are objects, not numbers, in a data
+        frame (such as of no targets, or no points in a mask)."""
+        self.assertEqual(
+            list(hash_geometries([Point(1, 2)])), [hash_geometry(Point(1, 2))]
+        )
+        self.assertEqual(pd.DataFrame({"hash": hash_geometries([])})["hash"].dtype, "O")
 
     def test_geodesic_distance_pole_to_equator(self):
         """
