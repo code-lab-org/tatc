@@ -177,8 +177,8 @@ def compute_station_keeping(
     gravity with longitude. The node drifts freely, as does the argument of perigee
     if it is not held (the eccentricity is taken as it is), and the drift of the
     elements held is corrected each year. An orbit inclined by less than 0.5 degrees
-    is held as an equatorial one, against a tilt of its plane in any direction,
-    which may take more than holding the inclination alone of one just above.
+    is held as an equatorial one, against a tilt of its plane in any direction, whose
+    nodes are where its plane tilts.
 
     A drift of the inclination by `di` takes `h di / r`, for the orbit's specific
     angular momentum `h` and the farther of its nodes at radius `r` (which varies
@@ -492,16 +492,17 @@ def _compute_holding_delta_v(
                 (semimajor_axis, eccentricity, tilt, angle, turn), middle
             )
             seconds = step * 86400
-            # the part of the speed scale that a burn at the farther node takes
-            farther = 1 - eccentricity * abs(math.cos(turn))
-            drift_x += about * seconds * farther
             if is_flat:
                 # its normal moves from near the pole in any direction, about which
                 # the oblateness turns it as it does the node: its drift adds up
                 # in axes that turn with the node
-                drift_y += over * seconds * farther
+                drift_x += about * seconds
+                drift_y += over * seconds
                 node_change = precession * seconds
             else:
+                # by a burn at the farther of its nodes
+                farther = 1 - eccentricity * abs(math.cos(turn))
+                drift_x += about * seconds * farther
                 node_change = over * seconds / math.sin(tilt)
             angle += node_change
             perigee_change = turning * seconds - math.cos(tilt) * node_change
@@ -510,6 +511,13 @@ def _compute_holding_delta_v(
             drift_e += stretch * seconds
             drift_w += perigee_change
         days += length
-        total_tilt += math.hypot(drift_x, drift_y)
+        if is_flat:
+            # by a burn on the axis of its tilt, whose angle from the node is
+            # arbitrary, as its node is
+            axis = math.atan2(drift_y, drift_x)
+            farther = 1 - eccentricity * abs(math.cos(axis - turn))
+            total_tilt += farther * math.hypot(drift_x, drift_y)
+        else:
+            total_tilt += abs(drift_x)
         total_perigee += math.hypot(drift_e, eccentricity * drift_w)
     return speed * total_tilt, speed / 2 * total_perigee

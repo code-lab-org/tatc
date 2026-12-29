@@ -237,7 +237,7 @@ class TestStationKeeping(unittest.TestCase):
         """
         Tests that the velocity to hold equatorial orbits is that of the tilt, at the
         end of each year, of the vector of their angular momentum, integrated with
-        the oblateness on its tilted plane.
+        the oblateness on its tilted plane, by a burn on the axis of the tilt.
         """
         cases = ((12000e3, 0.0, 0), (24400e3, 0.72, 178), (24400e3, 0.72, 270))
         first = (EPOCH - datetime(2000, 1, 1, 12, tzinfo=timezone.utc)).days + 0.5
@@ -263,16 +263,62 @@ class TestStationKeeping(unittest.TestCase):
                 for day in 365.25 * year + np.arange(0, 365.25, 0.75):
                     middle = momentum + 0.375 * get_rate(momentum, day)
                     momentum = momentum + 0.75 * get_rate(middle, day + 0.375)
-                tilt += math.hypot(*momentum[:2]) / size
+                # the axis is normal to the drift of the momentum
+                axis = np.array([-momentum[1], momentum[0]])
+                angle = math.radians(40 + perigee_argument + turn * 365.25 * (year + 1))
+                cosine = axis @ [math.cos(angle), math.sin(angle)]
+                tilt += (np.linalg.norm(axis) - eccentricity * abs(cosine)) / size
             speed = math.sqrt(EARTH_MU / semimajor_axis) / size
-            farther = 1 - eccentricity * abs(math.cos(math.radians(perigee_argument)))
             orbit = _get_eccentric(semimajor_axis, eccentricity, 0, perigee_argument)
             self.assertAlmostEqual(
-                compute_station_keeping(orbit, 2).inclination
-                / (tilt * speed * farther),
+                compute_station_keeping(orbit, 2).inclination / (tilt * speed),
                 1,
                 delta=0.02,
             )
+
+    def test_equatorial_threshold(self):
+        """
+        Tests that an eccentric orbit takes about as much just below the
+        inclination at which it is held as an equatorial one as just above it, and
+        that its perigee takes as much as at 2 degrees (nearer, the Moon and the Sun
+        may hold the node of so high an orbit, and so slow its perigee).
+        """
+        for perigee_argument in (0, 90, 178, 270):
+            below, above, inclined = (
+                compute_station_keeping(
+                    _get_eccentric(24400e3, 0.72, inclination, perigee_argument), 5
+                )
+                for inclination in (0.49, 0.51, 2)
+            )
+            self.assertLess(below.inclination, 1.6 * above.inclination)
+            self.assertGreater(below.inclination, above.inclination / 1.6)
+            self.assertAlmostEqual(below.perigee / inclined.perigee, 1, delta=0.05)
+
+    def test_equatorial_node(self):
+        """
+        Tests that the velocities to hold an equatorial orbit do not depend on its
+        node, which is arbitrary, but on the direction of its perigee.
+        """
+        for perigee in (True, False):
+            held = StationKeeping(perigee=perigee)
+            budgets = [
+                compute_station_keeping(
+                    KeplerianOrbit(
+                        semimajor_axis=24400e3,
+                        eccentricity=0.72,
+                        inclination=0,
+                        perigee_argument=(310 - node) % 360,
+                        right_ascension_ascending_node=node,
+                        epoch=EPOCH,
+                    ),
+                    5,
+                    held,
+                )
+                for node in (0, 40, 130, 310)
+            ]
+            for budget in budgets[1:]:
+                self.assertAlmostEqual(budget.inclination, budgets[0].inclination)
+                self.assertAlmostEqual(budget.perigee, budgets[0].perigee)
 
     def test_free_perigee(self):
         """
@@ -663,6 +709,44 @@ class TestEccentricEclipses(unittest.TestCase):
             compute_life_eclipses(turned, 0.0, later, True).fraction[0], last[0]
         )
 
+    def test_held_supply(self):
+        """
+        Tests that the supply of an orbit whose perigee is held is, at any time,
+        that of its perigee as it is.
+        """
+        orbit = _get_eccentric(42164172, 0.4, 40)
+        start = EPOCH + timedelta(days=3652)
+        node = 40 + compute_j2_raan_rate(42164172, 40, 0.4) * 3652 * 86400
+        later = orbit.model_copy(
+            update={"right_ascension_ascending_node": node % 360, "epoch": start}
+        )
+        for orientation in ("horizontal", "rolling"):
+            system = POWER_SYSTEM.model_copy(update={"orientation_factor": orientation})
+            sized = size_power_system(system, 100, orbit, 15, hold_perigee=True)
+            held, drifting = (
+                system.get_supply(sized, orbit, start=start, hold_perigee=hold)
+                for hold in (True, False)
+            )
+            expected = system.get_supply(sized, later)
+            self.assertAlmostEqual(held.array_power, expected.array_power, places=6)
+            self.assertNotAlmostEqual(held.array_power, drifting.array_power, 1)
+
+    def test_unsized_supply(self):
+        """
+        Tests that a power system without the factor of its arrays' orientation, as
+        one sized for a circular orbit, gives no supply in an eccentric one, unless
+        its factor is fixed.
+        """
+        circular = CircularOrbit(altitude=700e3, inclination=60, epoch=EPOCH)
+        for orientation in ("horizontal", "rolling"):
+            system = POWER_SYSTEM.model_copy(update={"orientation_factor": orientation})
+            sized = size_power_system(system, 100, circular, 1)
+            self.assertGreater(system.get_supply(sized, circular).array_power, 0)
+            with self.assertRaisesRegex(ValueError, "size it again"):
+                system.get_supply(sized, MOLNIYA)
+        sized = size_power_system(POWER_SYSTEM, 100, circular, 1)
+        self.assertGreater(POWER_SYSTEM.get_supply(sized, MOLNIYA).array_power, 0)
+
     def test_energy_balance(self):
         """
         Tests that the arrays and battery sized for a highly elliptical orbit
@@ -787,6 +871,24 @@ class TestSizeHighSpacecraft(unittest.TestCase):
             sizing = self.SIZING.model_copy(update={"disposal": None, **update})
             sized = size_spacecraft(satellite, sizing)
             self.assertAlmostEqual(sized.power_system.eclipse_fraction, expected)
+
+    def test_electric_station_keeping(self):
+        """
+        Tests that sizing warns that the power of electric thrusters leaves out
+        station-keeping, if it takes more velocity than drag.
+        """
+        electric = {"specific_impulse": 1800, "thruster_efficiency": 0.5}
+        satellite = Satellite(name="satellite", orbit=GEO)
+        with self.assertWarnsRegex(UserWarning, "leaves out that of its station"):
+            size_spacecraft(satellite, self.SIZING.model_copy(update=electric))
+        low = CircularOrbit(altitude=400e3, inclination=97, epoch=EPOCH)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            size_spacecraft(satellite, self.SIZING)
+            size_spacecraft(
+                Satellite(name="satellite", orbit=low),
+                self.SIZING.model_copy(update=electric),
+            )
 
     def test_graveyard_propulsion(self):
         """

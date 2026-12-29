@@ -436,8 +436,8 @@ class SizedSpacecraft(BaseModel):
     propulsion_power: float | None = Field(
         None,
         description="The power (watts) its electric thrusters use to hold its "
-        + "orbit against the largest drag over its life, or `None` without a "
-        + "thruster efficiency.",
+        + "orbit against the largest drag over its life (but not for its "
+        + "station-keeping), or `None` without a thruster efficiency.",
     )
     power_system: SizedPowerSystem | None = Field(
         None,
@@ -671,6 +671,16 @@ def size_spacecraft(
     power = _size_power(values, sizing, orbit, members, start)
 
     masses, budget = _size_mass(values, sizing, power, orbit, start, members)
+    if (
+        budget is not None
+        and sizing.thruster_efficiency is not None
+        and budget.station_keeping > budget.drag
+    ):
+        warn(
+            "the power of the electric thrusters is that to hold the orbit against "
+            + "drag, and leaves out that of its station-keeping, which takes more "
+            + "velocity: add their power when they fire to the loads or the power"
+        )
     # (the spacecraft's own dry mass is exact)
     dry_mass, propellant = masses.dry, masses.propellant
     lifetime = _get_lifetime(orbit, dry_mass / power.drag, values.life, sizing, start)

@@ -540,6 +540,7 @@ class PowerSystem(BaseModel):
         *,
         beta_angle: float | None = None,
         start: datetime | None = None,
+        hold_perigee: bool = False,
     ) -> PowerSupply:
         """
         Gets the arrays and battery sized by these assumptions as the supply
@@ -562,6 +563,11 @@ class PowerSystem(BaseModel):
                 do not depend on it alone).
             start (datetime.datetime | None): The start of the period to
                 analyze, by default the epoch of the orbit.
+            hold_perigee (bool): Whether station-keeping holds the argument of
+                perigee of an orbit that is not near-circular from its epoch to
+                the start (see `StationKeeping.perigee`). The energy balance
+                propagates the orbit, whose perigee drifts: give it the orbit
+                as it is at the start.
 
         Returns:
             PowerSupply: The supply.
@@ -569,7 +575,10 @@ class PowerSystem(BaseModel):
         Raises:
             ValueError: If the system is sized for no load, and so has no
                 battery, or for an orbit without eclipse; or if a beta angle
-                is given for an orbit that is not near-circular.
+                is given for an orbit that is not near-circular, or the system
+                was not sized for such an orbit (without an
+                `array_orientation_factor`) and its arrays' orientation to the
+                sun varies.
         """
         if sized.battery_capacity <= 0:
             raise ValueError(
@@ -588,10 +597,16 @@ class PowerSystem(BaseModel):
             eclipse = compute_eclipse_fraction(altitude, sized.beta_angle)
         power = float(self.get_array_power(sized.load, eclipse, sized.eclipse_load))
         if isinstance(self.orientation_factor, str) and eccentric:
+            if sized.array_orientation_factor is None:
+                raise ValueError(
+                    "the sized power system has no factor of the orientation of its "
+                    + "arrays (array_orientation_factor), as it is not sized for an "
+                    + "orbit that is not near-circular: size it again for the orbit"
+                )
             epoch = orbit.get_epoch() if start is None else as_aware(start, "start")
-            eclipses = compute_life_eclipses(orbit, 0.0, epoch)
-            power *= float(_get_factors(self, eclipses)[0]) / (
-                sized.array_orientation_factor or 1.0
+            eclipses = compute_life_eclipses(orbit, 0.0, epoch, hold_perigee)
+            power *= (
+                float(_get_factors(self, eclipses)[0]) / sized.array_orientation_factor
             )
         elif isinstance(self.orientation_factor, str):
             if beta_angle is None:
