@@ -14,6 +14,7 @@ import pandas as pd
 from shapely.geometry import Point
 from skyfield.api import wgs84
 
+from tatc._core.time import to_time
 from tatc.analysis import (
     TaskingPlan,
     collect_imaging_opportunities,
@@ -31,6 +32,7 @@ from tatc.schemas import (
     Satellite,
     WalkerConstellation,
 )
+from tatc.utils import compute_view_angles
 
 START = datetime(2026, 6, 1, tzinfo=timezone.utc)
 END = START + timedelta(days=1)
@@ -1067,6 +1069,75 @@ class TestSchedulingOptions(unittest.TestCase):
         )
         self.assertGreater(len(ended.observations), 0)
         self.assertLessEqual(ended.observations["end"].max(), expires)
+
+    def test_given_beyond_reach(self):
+        """
+        Tests that requests are imaged within reach during given opportunities
+        that start before their targets are within it and end after, even if
+        so long before or after that the targets are beyond the horizon.
+        """
+        requests = _requests()
+        opportunities = collect_imaging_opportunities(SATELLITE, requests, START, END)
+        reach = IMAGER.field_of_regard / 2
+        for seconds in (0, 0.1, 1, 30, 3600):
+            margin = pd.Timedelta(seconds=seconds)
+            plan = schedule_tasks(
+                SATELLITE,
+                requests,
+                START,
+                END,
+                FAST,
+                dwell=DWELL,
+                opportunities=opportunities.assign(
+                    start=opportunities["start"] - margin,
+                    end=opportunities["end"] + margin,
+                ),
+            )
+            images = plan.observations
+            self.assertEqual(set(images["request"]), set(opportunities["request"]))
+            self.assertGreater(images["platform_alt"].min(), 0)
+            for image in images.itertuples():
+                times = pd.DatetimeIndex([image.start, image.end]).to_pydatetime()
+                roll, pitch = compute_view_angles(
+                    SATELLITE.get_track(to_time(times)),
+                    wgs84.latlon(image.geometry.y, image.geometry.x),
+                )
+                self.assertLess(_off_nadir(roll, pitch).max(), reach + 0.02)
+
+    def test_reach(self):
+        """
+        Tests that an image is at the earliest time at which its target is
+        within reach at its start and end, if there is any, however brief.
+        """
+        start = pd.Timestamp(START)
+        # a target that passes from 40 degrees ahead to 40 degrees behind
+        pitch = np.arange(40.0, -41, -1)
+        pointing = _Pointing.from_samples(
+            start, timedelta(seconds=1), np.zeros(len(pitch)), pitch
+        )
+        opportunity = SimpleNamespace(
+            start=start + pd.Timedelta(seconds=0.5),
+            end=start + pd.Timedelta(seconds=80),
+        )
+        # within 30 degrees (and a tolerance of 0.01) from 9.99 to 70.01 s
+        for dwell, expected in ((10, 9.99), (60, 9.99), (60.1, None)):
+            fitted = _fit(
+                [],
+                opportunity,
+                pointing,
+                Agility(max_rate=10),
+                timedelta(seconds=dwell),
+                start,
+                30.0,
+            )
+            if expected is None:
+                self.assertIsNone(fitted)
+            else:
+                self.assertIsNotNone(fitted)
+                self.assertEqual(fitted[0], 0)
+                self.assertAlmostEqual(
+                    (fitted[1] - start).total_seconds(), expected, delta=2e-6
+                )
 
     def test_given_angles_checked(self):
         """

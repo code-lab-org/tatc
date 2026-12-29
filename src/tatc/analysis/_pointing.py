@@ -34,6 +34,15 @@ def _get_direction(roll: npt.ArrayLike, pitch: npt.ArrayLike) -> npt.NDArray:
     return np.stack([np.sin(p), -np.sin(r) * np.cos(p), np.cos(r) * np.cos(p)], axis=-1)
 
 
+def compute_off_nadir(roll: npt.ArrayLike, pitch: npt.ArrayLike) -> npt.NDArray:
+    """
+    Computes the angles (degrees) from nadir of the centers of views of roll
+    and pitch angles (degrees, see `_get_direction`).
+    """
+    cosine = np.cos(np.radians(roll)) * np.cos(np.radians(pitch))
+    return np.degrees(np.arccos(np.clip(cosine, -1, 1)))
+
+
 NADIR = np.array([0.0, 0.0, 1.0])
 """The direction of nadir in the nadir frame."""
 
@@ -81,7 +90,8 @@ class _Pointing:
     The pointing of a satellite's instrument at a target over a period:
     the roll, pitch, and yaw angles of the body that point its view at the
     target, sampled over the period and interpolated between (and held
-    beyond the samples).
+    beyond the samples), and the elevation angle of the satellite seen from
+    the target (90 degrees, if the angles are given).
     """
 
     def __init__(
@@ -101,6 +111,7 @@ class _Pointing:
             track, position, nadir_reference=instrument.nadir_reference
         )
         self._set(start, (times - start).total_seconds(), roll, pitch, None)
+        self.elevation = (track - position.at(track.t)).altaz()[0].degrees
 
     @classmethod
     def from_samples(
@@ -131,6 +142,7 @@ class _Pointing:
             if yaw is None
             else np.atleast_1d(np.asarray(yaw, dtype=float))
         )
+        self.elevation = np.full_like(self.roll, 90.0)
         if not len(self.seconds) == len(self.roll) == len(self.pitch) == len(self.yaw):
             raise ValueError(
                 "the roll, pitch, and yaw angles of an opportunity must have "
@@ -155,6 +167,30 @@ class _Pointing:
         second = (time - self.start).total_seconds()
         yaw = float(np.interp(second, self.seconds, self.yaw))
         return _View(_get_direction(roll, pitch), np.array([roll, pitch, yaw]))
+
+    def get_off_nadir(self, seconds: npt.ArrayLike) -> npt.NDArray:
+        """
+        Gets the angles (degrees) of the view's center from nadir at times
+        (seconds from the start of the period).
+        """
+        return compute_off_nadir(
+            np.interp(seconds, self.seconds, self.roll),
+            np.interp(seconds, self.seconds, self.pitch),
+        )
+
+    def is_within(
+        self, reach: float, seconds: npt.ArrayLike, tolerance: float
+    ) -> npt.NDArray:
+        """
+        Gets whether the target is within a reach (degrees from nadir) and
+        above the horizon at times (seconds from the start of the period), to
+        a tolerance (degrees). The angle from nadir alone does not tell, as
+        it is small again toward a target on the other side of the Earth.
+        """
+        elevation = np.interp(seconds, self.seconds, self.elevation)
+        return (self.get_off_nadir(seconds) <= reach + tolerance) & (
+            elevation >= -tolerance
+        )
 
     def get_slew_angles(
         self, agility: Agility, other: _View, seconds: npt.NDArray
