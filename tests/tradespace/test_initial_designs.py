@@ -12,10 +12,12 @@ import numpy as np
 from tatc.tradespace import (
     Categorical,
     Choice,
+    Criteria,
     DesignSpace,
     Integer,
     Real,
     Repeat,
+    Requirement,
     Study,
     Subset,
     optimize_optuna,
@@ -155,6 +157,30 @@ class TestPymoo(unittest.TestCase):
             self.assertEqual(search.evaluated[0].x, limit)
             self.assertEqual([design.x for design in search.designs], [limit])
 
+    def test_random_numbers(self):
+        """
+        Tests that the designs sampled after the initial ones do not repeat the
+        random numbers of the decisions that these do not make.
+        """
+        space = DesignSpace(
+            c=Choice(x=DesignSpace(u=Real(0.0, 1.0)), y=DesignSpace(v=Real(0.0, 1.0)))
+        )
+        study = Study(space, lambda d: d, lambda d: {"value": 0.0})
+        given = [space.design(c=("x", {"u": u})) for u in (0.1, 0.2, 0.3)]
+        for seed in (0, 1, None):
+            search = optimize_pymoo(
+                study,
+                {"value": "max"},
+                initial=given,
+                population=6,
+                termination=("n_gen", 1),
+                seed=seed,
+            )
+            points = search.state.pop.get("X")
+            self.assertEqual(len(points), 6)
+            values = points[:, space._unit_paths().index("c.y.v")]
+            self.assertEqual(len(np.unique(values)), 6)
+
     def test_algorithm(self):
         """
         Tests that the algorithm given keeps its own sampling, and that one
@@ -225,6 +251,23 @@ class TestOptuna(unittest.TestCase):
             )
             self.assertEqual(_keys(search.evaluated)[:12], _keys(given))
             self.assertEqual(len(search.state.trials), 16)
+
+    def test_rejected(self):
+        """Tests that a search that is rejected leaves the Optuna study as is."""
+        import optuna  # pylint: disable=import-outside-toplevel
+
+        study = _study()
+        criteria = Criteria(OBJECTIVES, requirements=[Requirement("value", ">=", 1)])
+        optuna_study = optuna.create_study(directions=["minimize", "maximize"])
+        with self.assertRaisesRegex(ValueError, "requirements need constraints"):
+            optimize_optuna(
+                study,
+                criteria,
+                optuna_study=optuna_study,
+                constraints=False,
+                initial=study.space.sample(2, seed=3),
+            )
+        self.assertEqual(optuna_study.trials, [])
 
     def test_other_space(self):
         """Tests that designs that are not of the design space are rejected."""

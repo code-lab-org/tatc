@@ -369,12 +369,13 @@ def optimize_optuna(
                 constant_liar=batch_size > 1, seed=seed
             )
         optuna_study = optuna.create_study(directions=directions, sampler=sampler)
-    if initial is not None:
-        for design in _designs(study.space, initial):
-            optuna_study.enqueue_trial(_get_parameters(study.space, design))
     constrained = constraints and hasattr(optuna.trial.Trial, "set_constraint")
     if requirements and not constrained:
         raise ValueError("requirements need constraints (and Optuna 5 or later)")
+    # (once the arguments are checked, as the caller keeps the trials of a study)
+    if initial is not None:
+        for design in _designs(study.space, initial):
+            optuna_study.enqueue_trial(_get_parameters(study.space, design))
     names = _constraint_names(requirements)
 
     def set_constraints(trial: Any, feasibility: float, violations) -> None:
@@ -799,7 +800,9 @@ def optimize_pymoo(
         _eliminate_duplicates(algorithm, problem.duplicates)
     starts = [] if initial is None else _designs(study.space, initial)
     if starts:
-        rng = np.random.default_rng(seed)
+        # (not the random numbers of the algorithm, whose sampling would repeat
+        # those of the decisions that the designs do not make)
+        rng = np.random.default_rng(None if seed is None else [seed, 1])
         # pylint: disable-next=protected-access
         points = np.array([study.space._encode(design, rng) for design in starts])
         problem.given.update(zip((point.tobytes() for point in points), starts))
