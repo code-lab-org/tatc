@@ -99,6 +99,10 @@ _GLOBAL_LOADS = ("LOAD_GLOBAL", "LOAD_NAME")
 """The instructions that load a global (rather than an attribute, whose names
 code also lists)."""
 
+_LOCAL_LOADS = ("LOAD_FAST", "LOAD_DEREF")
+"""The beginnings of the names of the instructions that load a variable of a
+function, or of one around it."""
+
 _ATTRIBUTE_LOADS = ("LOAD_ATTR", "LOAD_METHOD")
 """The instructions that load an attribute of the value loaded before."""
 
@@ -110,22 +114,43 @@ def _global_names(code: types.CodeType) -> dict[str, set[tuple[str, ...]]]:
     of unrelated globals), each with the chains of attributes that it loads
     of the global (such as `("score",)` of `helpers.score`).
     """
+    return _loaded_names(code, _GLOBAL_LOADS)
+
+
+def _loaded_names(
+    code: types.CodeType, loads: tuple[str, ...]
+) -> dict[str, set[tuple[str, ...]]]:
+    """
+    Gets the names that a code (and its nested code) loads by instructions
+    whose names begin with any of `loads`, each with the chains of attributes
+    that it loads of it (see `_global_names`).
+    """
     found: dict[str, set[tuple[str, ...]]] = {}
     instructions = list(dis.get_instructions(code))
     for i, instruction in enumerate(instructions):
-        if instruction.opname not in _GLOBAL_LOADS:
+        # (from Python 3.13, an instruction may store or load a variable, and then
+        # load another)
+        name = instruction.argval
+        if instruction.opname == "STORE_FAST_LOAD_FAST":
+            if "LOAD_FAST" not in loads:
+                continue
+        elif not instruction.opname.startswith(loads):
             continue
+        if isinstance(name, tuple):
+            for other in name[:-1]:
+                found.setdefault(other, set())
+            name = name[-1]
         chain = []
         for following in instructions[i + 1 :]:
             if following.opname not in _ATTRIBUTE_LOADS:
                 break
             chain.append(following.argval)
-        chains = found.setdefault(instruction.argval, set())
+        chains = found.setdefault(name, set())
         if chain:
             chains.add(tuple(chain))
     for constant in code.co_consts:
         if isinstance(constant, types.CodeType):
-            for name, chains in _global_names(constant).items():
+            for name, chains in _loaded_names(constant, loads).items():
                 found.setdefault(name, set()).update(chains)
     return found
 
@@ -150,6 +175,78 @@ def _imported_names(code: types.CodeType) -> list[tuple[str, int, tuple[str, ...
     for constant in code.co_consts:
         if isinstance(constant, types.CodeType):
             found.extend(_imported_names(constant))
+    return found
+
+
+def _import_bindings(
+    code: types.CodeType,
+) -> list[tuple[str, int, str | None, str]]:
+    """
+    Gets the variables to which a code (and its nested code) binds what it
+    imports: the module, the level (of a relative import), the name imported
+    from it (or `""` for the module itself, or `None` for the package that it
+    is within, as of `import a.b`), and the variable.
+    """
+    found = []
+    instructions = [
+        instruction
+        for instruction in dis.get_instructions(code)
+        if instruction.opname != "EXTENDED_ARG"
+    ]
+    module: str | None = None  # (`""` is that of `from . import a`)
+    level, names, attribute = 0, None, ""
+    for i, instruction in enumerate(instructions):
+        if instruction.opname == "IMPORT_NAME" and i >= 2:
+            module, attribute = instruction.argval, ""
+            level, names = instructions[i - 2].argval, instructions[i - 1].argval
+        elif instruction.opname == "IMPORT_FROM":
+            attribute = instruction.argval
+        elif instruction.opname.startswith("STORE_") and module is not None:
+            variable = instruction.argval
+            if isinstance(variable, tuple):  # (see `_loaded_names`)
+                variable = variable[0]
+            if names:
+                found.append((module, level, attribute, variable))
+            else:  # `import a.b as c` binds the module, and `import a.b` binds `a`
+                whole = attribute or "." not in (module or "")
+                found.append((module, level, "" if whole else None, variable))
+                module = None
+        elif instruction.opname == "POP_TOP" and names:
+            module = None
+    for constant in code.co_consts:
+        if isinstance(constant, types.CodeType):
+            found.extend(_import_bindings(constant))
+    return found
+
+
+def _local_imports(function: types.FunctionType) -> list[tuple[str, Any]]:
+    """
+    Gets what a function imports itself (rather than its module), by the
+    variables to which it binds them, but what cannot be imported, and what
+    is of installed modules that are not loaded.
+    """
+    found = []
+    for module, level, name, variable in _import_bindings(function.__code__):
+        if level:
+            try:
+                module = importlib.util.resolve_name(
+                    "." * level + module, function.__globals__.get("__package__")
+                )
+            except ImportError:
+                continue
+        value: Any = _import(module) or sys.modules.get(module)
+        if value is None:
+            continue
+        if name is None:
+            value = sys.modules[module.partition(".")[0]]
+        elif name and hasattr(value, name):
+            value = getattr(value, name)
+        elif name:  # a submodule that is not loaded yet
+            submodule = f"{module}.{name}"
+            value = _import(submodule) or sys.modules.get(submodule)
+            if value is None:
+                continue
+        found.append((variable, value))
     return found
 
 

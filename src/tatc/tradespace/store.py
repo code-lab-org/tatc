@@ -40,11 +40,16 @@ _JSON = (bool, int, str)
 """Types whose values are kept as they are in JSON (exactly these types)."""
 
 
-def _encode(value: Any) -> Any:
+def _pickled(value: Any) -> Any:
+    """Encodes a value that JSON cannot hold, pickled."""
+    return {"$pickle": base64.b64encode(pickle.dumps(value)).decode("ascii")}
+
+
+def _encode(value: Any, other: Callable[[Any], Any] = _pickled) -> Any:
     """
     Encodes a value as JSON data: plain values as they are, and others
     tagged (as `{"$tag": data}`), so that they are decoded exactly (numpy
-    scalars as Python's), or pickled if JSON cannot hold them.
+    scalars as Python's), or by `other` if JSON cannot hold them (pickled).
     """
     # pylint: disable=too-many-return-statements
     kind = type(value)
@@ -57,15 +62,16 @@ def _encode(value: Any) -> Any:
         times = isinstance(value, (np.datetime64, np.timedelta64))
         item = value if times else value.item()
         if type(item) in (*_JSON, float):
-            return _encode(item)
+            return _encode(item, other)
     elif kind is list:
-        return [_encode(item) for item in value]
+        return [_encode(item, other) for item in value]
     elif kind is tuple:
-        return {"$tuple": [_encode(item) for item in value]}
+        return {"$tuple": [_encode(item, other) for item in value]}
     elif kind is dict:
         if all(type(key) is str and not key.startswith("$") for key in value):
-            return {key: _encode(item) for key, item in value.items()}
-        return {"$dict": [[_encode(k), _encode(v)] for k, v in value.items()]}
+            return {key: _encode(item, other) for key, item in value.items()}
+        pairs = [[_encode(k, other), _encode(v, other)] for k, v in value.items()]
+        return {"$dict": pairs}
     elif kind is datetime and value.tzinfo in (None, timezone.utc):
         return {"$datetime": value.isoformat()}
     elif kind is date:
@@ -74,7 +80,17 @@ def _encode(value: Any) -> Any:
         return {"$time": value.isoformat()}
     elif kind is timedelta:
         return {"$timedelta": [value.days, value.seconds, value.microseconds]}
-    return {"$pickle": base64.b64encode(pickle.dumps(value)).decode("ascii")}
+    return other(value)
+
+
+def _decode_array(parts: Any) -> np.ndarray:
+    """Decodes an array from its type, shape, and items (see
+    `tatc.tradespace.archives`, as a store pickles its arrays)."""
+    dtype, shape, items = parts
+    array = np.empty(len(items), dtype=dtype)
+    for i, item in enumerate(items):
+        array[i] = _decode(item)
+    return array.reshape(shape)
 
 
 _DECODERS: dict[str, Callable[[Any], Any]] = {
@@ -85,6 +101,7 @@ _DECODERS: dict[str, Callable[[Any], Any]] = {
     "$date": date.fromisoformat,
     "$time": time.fromisoformat,
     "$timedelta": lambda parts: timedelta(*parts),
+    "$array": _decode_array,
     "$pickle": lambda text: pickle.loads(base64.b64decode(text)),
 }
 
