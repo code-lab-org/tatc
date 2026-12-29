@@ -11,7 +11,7 @@ values they close over, and their defaults), or are within other values:
 - By content:
 
   - plain values (`None`, booleans, numbers, strings, bytes, dates, times,
-    and durations) and their containers (lists, tuples, sets, and
+    durations, slices, and ranges) and their containers (lists, tuples, sets, and
     dictionaries, also as globals, such as a dictionary of instruments),
     long ones by a hash of their items;
   - pydantic models (such as satellites and instruments);
@@ -682,6 +682,18 @@ _RULES: tuple[tuple[tuple[type, ...] | Callable[[Any], bool], Callable], ...] = 
     ((bytes,), lambda _, value, *__: hashlib.sha1(value).hexdigest()),
     ((datetime, date, time), lambda _, value, *__: value.isoformat()),
     ((timedelta,), lambda _, value, *__: {"timedelta": value.total_seconds()}),
+    # (compiled code has slices as constants from Python 3.14)
+    ((complex,), lambda _, value, *__: {**_type(value), "value": repr(value)}),
+    (
+        (slice, range),
+        lambda describer, value, depth, seen: {
+            **_type(value),
+            "items": [
+                describer.describe(item, depth + 1, seen)
+                for item in (value.start, value.stop, value.step)
+            ],
+        },
+    ),
     (_has_fingerprint, _Describer.fingerprinted),
     (_is_dataclass, _Describer.dataclass),
     # pydantic models by their data, arrays and data frames by hashes of their

@@ -34,7 +34,7 @@ from tatc.tradespace import (
     Study,
     Uncertain,
 )
-from tatc.tradespace.fingerprint import compare_definitions
+from tatc.tradespace.fingerprint import compare_definitions, get_fingerprint
 from tatc.tradespace.store import _Buffer
 
 HAS_JOBLIB = importlib.util.find_spec("joblib") is not None
@@ -568,3 +568,16 @@ class TestUnseenState(unittest.TestCase):
             list[int],
         ):
             self.assertEqual(self._messages(value), [])
+
+    def test_constants_of_code(self):
+        """Functions that differ in a slice or a complex number, which are
+        constants of their code, have different fingerprints."""
+        for first, second in (
+            (lambda x: x[0:2], lambda x: x[0:3]),
+            (lambda x: x[1:], lambda x: x[2:]),
+            (lambda x: x * 1j, lambda x: x * 2j),
+        ):
+            self.assertNotEqual(get_fingerprint(first), get_fingerprint(second))
+        for first, second in ((slice(0, 2), slice(0, 3)), (range(2), range(3))):
+            self.assertNotEqual(get_fingerprint(first), get_fingerprint(second))
+            self.assertEqual(self._messages(first), [])
