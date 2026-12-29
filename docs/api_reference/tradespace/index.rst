@@ -46,6 +46,9 @@ before::
    criteria, and returns its `results`, the `summary` of its designs, the
    `designs` themselves, for the next step, and its `criteria` (as an outcome,
    such as a `Refinement`, see :doc:`search`).
+5. **Record** the study (:doc:`record`), to review and to keep: its
+   decisions, assumptions, requirements, and results, with their units and
+   sources, in a file that opens without its code.
 
 Results and Summaries
 =====================
@@ -155,7 +158,9 @@ fingerprints cannot see (such as data that the functions read from files). A
 study warns if the store has evaluations of the same study with other code
 (of its functions, of TAT-C, or of Python), which it does not reuse
 (`Study.prune` removes them, and not the evaluations of other studies that
-share the store).
+share the store). A store is to reuse evaluations on the computers of a study:
+to keep a study for years, or to give it to others, record it (see
+:doc:`record`).
 
 The parts of a large study may run on several computers, each with a store of
 its own. `ResultStore.merge` adds their evaluations to one store, with which
@@ -177,4 +182,5 @@ the study evaluates only what no part did:
   evaluate
   judge
   search
+  record
   missions

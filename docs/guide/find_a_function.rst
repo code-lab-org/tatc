@@ -160,6 +160,9 @@ Mission Design and Trade Studies
    * - How do I search a space too large to enumerate?
      - :py:obj:`~tatc.tradespace.screen`, :py:obj:`~tatc.tradespace.optimize_optuna`, :py:obj:`~tatc.tradespace.optimize_pymoo` (from `initial` designs)
      - :doc:`/examples/tradespace/SearchTradeSpace`
+   * - How do I record a study, for a review or to keep?
+     - :py:obj:`~tatc.tradespace.record_study`, :py:obj:`~tatc.tradespace.StudyRecord`
+     - :doc:`/examples/tradespace/TradeCostAndUtility`
    * - What does a mission cost?
      - :py:obj:`~tatc.tradespace.CostModel`, :py:obj:`~tatc.tradespace.DeploymentSchedule`
      - :doc:`/examples/tradespace/TradeCostAndUtility`
