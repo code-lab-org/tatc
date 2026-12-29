@@ -20,6 +20,7 @@ import pandas as pd
 
 from ..schemas.agility import Agility
 from ._pointing import _Pointing, compute_off_nadir
+from ._tasking_storage import StorageLimit, _State
 from ._timelines import _ANGLE_TOLERANCE, _fit, _fit_least, _Image
 
 _Place = tuple[int, int, pd.Timestamp, float]
@@ -74,8 +75,12 @@ class Scheduler:
         bounds (Mapping[Any, tuple[pandas.Timestamp, pandas.Timestamp]]): The
             times from and by which each request may be imaged.
         start (pandas.Timestamp): The start of the period.
+        volume_of (Callable[[Any, str], float]): Gets the volume (bits) of the
+            image of a request by a satellite.
         prefer (str): The preferred time of an image (see
             `tatc.analysis.tasking.PREFERENCES`).
+        storages (Mapping[str, StorageLimit]): The limits of the storage of
+            satellites (by name), if any.
     """
 
     records: Mapping[int, Any]
@@ -87,8 +92,33 @@ class Scheduler:
     dwells: Mapping[Any, pd.Timedelta]
     bounds: Mapping[Any, tuple[pd.Timestamp, pd.Timestamp]]
     start: pd.Timestamp
+    volume_of: Callable[[Any, str], float]
     prefer: str = "earliest"
+    storages: Mapping[str, StorageLimit] = field(default_factory=dict)
     _least: dict[int, float] = field(default_factory=dict)
+    _states: dict[str, tuple[list[_Image], int, _State]] = field(default_factory=dict)
+
+    def _get_room(
+        self, timeline: list[_Image], request: Any, name: str
+    ) -> tuple[npt.NDArray, npt.NDArray] | None:
+        """
+        Gets the first and last times of the image of a request in each gap
+        of the timeline of a satellite for which there is room to store it, or
+        `None` without a limit. Keeps the state of the last timeline of each
+        satellite, which changes only as images are inserted in it.
+        """
+        storage = self.storages.get(name)
+        if storage is None:
+            return None
+        kept = self._states.get(name)
+        if kept is None or kept[0] is not timeline or kept[1] != len(timeline):
+            kept = (timeline, len(timeline), storage.get_state(timeline))
+            self._states[name] = kept
+        return storage.get_spans(
+            kept[2],
+            self.volume_of(request, name),
+            self.dwells[request].total_seconds(),
+        )
 
     def _fit(self, fit: Callable, timelines: Timelines, request: Any, index: int):
         """Fits the image of a request in an opportunity to its timeline."""
@@ -103,6 +133,7 @@ class Scheduler:
             self.reach_of(name),
             limit=self.limit_of(name),
             bounds=self.bounds[request],
+            room=self._get_room(timelines[name], request, name),
         )
 
     def _find_earliest(self, timelines: Timelines, request: Any) -> _Place | None:
@@ -212,6 +243,7 @@ class Scheduler:
                 pointing.view(time),
                 pointing.view(finish),
                 cost,
+                self.volume_of(request, name),
             ),
         )
         return True
@@ -301,6 +333,28 @@ class _Search:
         near = sorted(near[:count], key=lambda i: i.start)
         return [self.numbers[image.request] for image in near]
 
+    def _choose_stored(self, name: str, line: list[_Image], span: tuple[int, int]):
+        """
+        Chooses images of a timeline to remove, to make room to store others
+        during a span (nanoseconds): those that share the storage with one
+        then, more often of low profit for their volume. Returns them, and
+        the span that they and the given one take.
+        """
+        among = self.scheduler.storages[name].get_busy_images(line, span)
+        if not among:
+            return [], span
+        numbers = np.array([self.numbers[image.request] for image in among])
+        volumes = np.array([image.volume for image in among]) + 1.0
+        share = volumes / self.weights[numbers]
+        count = min(int(self.rng.integers(1, _MOST_REMOVED + 1)), len(among))
+        chosen = np.sort(
+            self.rng.choice(len(among), count, replace=False, p=share / share.sum())
+        )
+        return [int(k) for k in numbers[chosen]], (
+            min(span[0], among[chosen[0]].start.value),
+            max(span[1], among[chosen[-1]].end.value),
+        )
+
     def _choose_added(
         self, name: str, span: tuple[int, int], imaged: np.ndarray
     ) -> set[int]:
@@ -380,7 +434,10 @@ class _Search:
         imaged = self._is_imaged(timelines)
         chosen, record = self._choose(imaged)
         name, span = record.satellite, (record.start.value, record.end.value)
-        removed = self._choose_removed(timelines[name], span)
+        if name in self.scheduler.storages and self.rng.random() < 0.5:
+            removed, span = self._choose_stored(name, timelines[name], span)
+        else:
+            removed = self._choose_removed(timelines[name], span)
         if imaged[chosen] and chosen not in removed:
             removed.append(chosen)
         others = self._choose_added(name, span, imaged)

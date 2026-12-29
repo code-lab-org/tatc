@@ -7,6 +7,7 @@ in order, and the times at which another image fits between them.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import timedelta
@@ -36,12 +37,18 @@ _TIME_TOLERANCE = 1e-9
 the microseconds to which images are timed."""
 
 
+_Room = tuple[npt.NDArray, npt.NDArray]
+"""The first and last times (seconds from the start of the period) at which
+an image may start in each gap of a timeline, for its data to be stored."""
+
+
 @dataclass
 class _Image:
     """
     An image scheduled on a satellite's timeline: its request, period, the
-    pointing of its view (at its start and end), and its cost, by which to
-    prefer other times for it (see `_fit_least`).
+    pointing of its view (at its start and end), its cost, by which to
+    prefer other times for it (see `_fit_least`), and the volume of its data
+    (bits, `NaN` if not known).
     """
 
     request: Any
@@ -52,6 +59,7 @@ class _Image:
     first: _View
     last: _View
     cost: float = 0.0
+    volume: float = np.nan
 
 
 def _count_microseconds(time: timedelta) -> int:
@@ -78,11 +86,27 @@ def _get_orbit(time: pd.Timestamp, start: pd.Timestamp, period: float) -> int:
     return _get_orbits(_count_microseconds(time - start), period)
 
 
+def _add_seconds(
+    start: pd.Timestamp, seconds: float, latest: pd.Timestamp, after: bool = True
+) -> pd.Timestamp:
+    """
+    Gets the time of a number of seconds from a start, to the microsecond
+    after (or before) it, or a latest time for one beyond that.
+    """
+    if seconds >= (latest - start).total_seconds():
+        return latest
+    round_ = math.ceil if after else math.floor
+    # (within the rounding of the seconds, well below a microsecond)
+    whole = round_(seconds * 1e6 - 1e-3 if after else seconds * 1e6 + 1e-3)
+    return start + pd.Timedelta(microseconds=whole)
+
+
 def _get_gaps(
     timeline: list[_Image],
     opportunity: Any,
     start: pd.Timestamp,
     bounds: tuple[pd.Timestamp, pd.Timestamp] | None,
+    room: tuple[_Room, timedelta] | None = None,
 ) -> Iterator[
     tuple[int, tuple[_Image | None, _Image | None], tuple[pd.Timestamp, pd.Timestamp]]
 ]:
@@ -90,7 +114,9 @@ def _get_gaps(
     Gets the gaps between the images of a timeline (and before the first and
     after the last) during an opportunity and its request's bounds, in order:
     the position of each, the images before and after it, and the span of
-    time in it.
+    time in it. With the first and last times at which there is room to store
+    an image that starts in each gap (seconds from the start of the period),
+    and its dwell time, the span is of those.
     """
     opens, closes = opportunity.start, opportunity.end
     if bounds is not None:
@@ -105,7 +131,20 @@ def _get_gaps(
             continue
         if free >= closes:
             return
-        yield position, (previous, following), (max(opens, free), closes)
+        first, last = max(opens, free), closes
+        if room is not None:
+            (firsts, lasts), dwell = room
+            if firsts[position] > lasts[position]:
+                continue
+            if firsts[position] > 0:
+                first = max(first, _add_seconds(start, firsts[position], closes))
+            if np.isfinite(lasts[position]):
+                last = min(
+                    last, _add_seconds(start, lasts[position], closes, False) + dwell
+                )
+            if first >= last:
+                continue
+        yield position, (previous, following), (first, last)
 
 
 def _fit(
@@ -119,6 +158,7 @@ def _fit(
     *,
     limit: tuple[float, int] | None = None,
     bounds: tuple[pd.Timestamp, pd.Timestamp] | None = None,
+    room: _Room | None = None,
 ) -> tuple[int, pd.Timestamp] | None:
     """
     Finds the earliest time at which an image of an opportunity fits a
@@ -128,11 +168,14 @@ def _fit(
     may be imaged, if given), and the reach of the body (the field of
     regard, unless None), leaving time to slew to the next image, and, with
     a limit (an orbital period in seconds and a number of images), in an
-    orbit with fewer images than the limit (the earliest such orbit). Returns
-    the position at which to insert it in the timeline and its start, or
-    `None` if it does not fit.
+    orbit with fewer images than the limit (the earliest such orbit), and,
+    with the room for its data, while there is room to store it. Returns the
+    position at which to insert it in the timeline and its start, or `None`
+    if it does not fit.
     """
-    for position, neighbors, span in _get_gaps(timeline, opportunity, start, bounds):
+    for position, neighbors, span in _get_gaps(
+        timeline, opportunity, start, bounds, None if room is None else (room, dwell)
+    ):
         fitted = _fit_between(
             neighbors,
             pointing,
@@ -387,6 +430,7 @@ def _fit_least(
     *,
     limit: tuple[float, int] | None = None,
     bounds: tuple[pd.Timestamp, pd.Timestamp] | None = None,
+    room: _Room | None = None,
 ) -> tuple[int, pd.Timestamp, float] | None:
     """
     Finds the time at which an image of an opportunity fits a satellite's
@@ -402,7 +446,9 @@ def _fit_least(
         full = (limit[0], numbers[counts >= limit[1]])
     best: tuple[int, pd.Timestamp, float] | None = None
     least = np.inf
-    for position, neighbors, span in _get_gaps(timeline, opportunity, start, bounds):
+    for position, neighbors, span in _get_gaps(
+        timeline, opportunity, start, bounds, None if room is None else (room, dwell)
+    ):
         time = span[0].ceil("us")
         last = (span[1] - pd.Timedelta(dwell) - time) // pd.Timedelta(microseconds=1)
         if last < 0:

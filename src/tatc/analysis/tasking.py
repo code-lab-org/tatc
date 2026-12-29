@@ -59,6 +59,7 @@ from ._tasking_inputs import _check_opportunities, _get_dwells
 from ._pointing import NADIR_VIEW, _get_slew_angle, _Pointing
 from ._pointing_limits import get_limits, get_max_off_nadir, limit_opportunities
 from ._scheduler import Scheduler, improve_schedule
+from ._tasking_storage import get_storage_limits, get_volume_function
 from ._timelines import _ANGLE_TOLERANCE, _Image
 
 _ENVELOPE_FIELDS = (
@@ -318,7 +319,9 @@ class TaskingPlan:
     `request`, the `roll`, `pitch`, and `off_nadir` angles (degrees) of the
     body that point its view at its target at its epoch, and the angle
     (degrees) and time of the slew to it from the previous image (or from
-    nadir), `slew_angle` and `slew_time`, in order of start."""
+    nadir), `slew_angle` and `slew_time`, in order of start. With downlinks,
+    or requests with a `volume`, each has the `volume` of its data (bits,
+    `NaN` if not known), as `compute_data_flow` reads it."""
     unscheduled: gpd.GeoDataFrame
     """geopandas.GeoDataFrame: The requests without images."""
     attitudes: dict[str, AttitudeSchedule]
@@ -465,6 +468,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     uplinks: pd.DataFrame | None = None,
     command_delay: timedelta = timedelta(0),
     limits: PointingLimits | Mapping[str, PointingLimits | None] | None = None,
+    downlinks: pd.DataFrame | None = None,
     prefer: str = "earliest",
     search_iterations: int = 0,
     time_limit: float | None = None,
@@ -515,10 +519,44 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     relative to its nadir and direction of motion) at the end of one image
     and the start of the next, as the agility measures it: the turn of the
     body relative to the orbit's frame, which itself turns with the orbit.
-    Each request is imaged once. The momentum, power, and data of the
-    satellites do not limit their images, except for a limit to the images
-    of each satellite in each orbit (counted from the start of the period
-    by its orbital period), as of budgets of energy or data by orbit.
+    Each request is imaged once. The momentum and power of the satellites do
+    not limit their images, except for a limit to the images of each
+    satellite in each orbit (counted from the start of the period by its
+    orbital period), as of budgets of energy by orbit.
+
+    With `downlinks`, the images of each satellite with a `storage` (of its
+    resources) also fit in it: an image is only at a time from which the
+    storage has room for all of its data, and leaves room for that of the
+    images scheduled after it. Its volume is that of its request, if given,
+    or else follows from the rate of its instrument over its dwell time (see
+    `compute_observation_volumes`). The storage is empty at the start, has
+    room for the data of an image from its start, and is emptied by the
+    downlinks, each of which sends its volume evenly from its start to its
+    end. Those of `collect_downlinks` send at the highest rate of the
+    satellite's transmitters, one at a time, as if no other satellite takes
+    their antennas. The links that a data flow takes account for link budgets
+    and antennas: give the `links` of `analyze_data_flow`, which are of each
+    cell of its grid of time (rather than its `schedule`, whose longer links
+    do not send evenly), held to the ends of contacts (`release="end"`),
+    whatever the images::
+
+        links = analyze_data_flow(
+            contacts,
+            satellites,
+            stations,
+            start=start,
+            end=end,
+            model=DataFlow(generation="observations", release="end"),
+            observations=pd.DataFrame(),
+        ).links
+
+    The data flow of the plan (see `compute_data_flow`) then loses no image,
+    if it is of the same contacts, period, and model: with `release="end"`,
+    `streaming=True` (the default), and no `initial_backlog`. Other models may
+    lose images of the plan. With `release="empty"` (the default), a satellite
+    does not hold an antenna while it has no data to send, and may find it
+    taken by another once it does. With `streaming=False`, the data of images
+    during a contact stays in the storage until the end of the contact.
 
     Opportunities may be given, rather than collected from the satellites'
     tracks (such as those of other tools, for comparisons), taken as they
@@ -545,7 +583,9 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             for none; times without time zones are UTC), `priority` and
             `profit` (higher first; by default, 1), `dwell` time (a
             `timedelta` or seconds; by default, the dwell time), and
-            `max_off_nadir` angle (degrees; `NaN` for none).
+            `max_off_nadir` angle (degrees; `NaN` for none), and the `volume`
+            of data of its image (bits; `NaN` for that of the instrument's
+            rate).
         start (datetime.datetime): The start of the period.
         end (datetime.datetime): The end of the period.
         agility (Agility | Mapping[str, Agility]): The agility of the
@@ -582,6 +622,13 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             limits to the pointing of the satellites, or of some (by name), or
             `None` for the field of regard alone. Neither these nor a
             `max_off_nadir` apply to given opportunities with angles.
+        downlinks (pandas.DataFrame | None): The downlinks that empty the
+            storage of the satellites, each with its `satellite`, `start`, and
+            `end`, and optionally its `transmitter` (and
+            `transmitter_index`, of those that share a name) and `capacity`
+            (the bits that it can send, by default at the highest rate of the
+            satellite's transmitters), or `None` for no limit of storage.
+            Satellites without a storage have no limit.
         prefer (str): The preferred time of each image, of those at which it
             fits: the `earliest`, or that of the `least_off_nadir` angle.
         search_iterations (int): The number of iterations of the search that
@@ -606,7 +653,10 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             satellites or (as a maximum off-nadir angle) given with
             opportunities with angles, the preference is not a rule, or the
             search has a negative number of iterations or time limit, or a
-            time limit without iterations.
+            time limit without iterations, or, with downlinks, no satellite
+            has a storage, the volume of an image or downlink is not known,
+            or downlinks lack columns or are of unknown satellites. Volumes
+            must then be finite and not negative.
 
     Example:
         The images of two cities by an agile satellite, that of the first with
@@ -741,6 +791,32 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         period = by_name[name].orbit.get_orbit_period().total_seconds()
         return period, max_images_per_orbit
 
+    storages = (
+        {}
+        if downlinks is None
+        else get_storage_limits(
+            [by_name[name] for name, index in imagers.items() if index is not None],
+            by_name.keys(),
+            downlinks,
+            (start, end),
+        )
+    )
+    # images have volumes in the plan if they limit it, or if requests give them
+    has_volumes = downlinks is not None or "volume" in requests.columns
+    volume_of = (
+        get_volume_function(
+            requests,
+            dwells,
+            {
+                name: (by_name[name], by_name[name].instruments[index].name)
+                for name, index in imagers.items()
+                if index is not None
+            },
+            None if downlinks is None else storages.keys(),
+        )
+        if has_volumes
+        else lambda request, name: np.nan
+    )
     scheduler = Scheduler(
         records=records,
         by_request=opportunities.groupby("request", sort=False).groups,
@@ -751,7 +827,9 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         dwells=dwells,
         bounds=dict(zip(requests.index, zip(first, last))),
         start=period_start,
+        volume_of=volume_of,
         prefer=prefer,
+        storages=storages,
     )
     for request in _get_order(requests, order, opportunities, (first, last)):
         scheduler.insert(timelines, request)
@@ -769,6 +847,8 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     observations = _get_observations(
         timelines, opportunities, pointings, by_name, agility, imagers
     )
+    if not has_volumes:
+        observations = observations.drop(columns="volume")
     attitudes = {
         name: _get_attitude_schedule(
             timelines[name], opportunities, period_start, reach_of(name)
@@ -822,10 +902,11 @@ def _get_observations(
                     "off_nadir": view.off_nadir,
                     "slew_angle": angle,
                     "slew_time": pd.Timedelta(seconds=measure.get_slew_time(angle)),
+                    "volume": image.volume,
                 }
             )
             origin = image.last
-    empty = get_empty_observation_frame(extra=_IMAGE_TYPES)
+    empty = get_empty_observation_frame(extra={**_IMAGE_TYPES, "volume": FLOAT})
     if not rows:
         return empty
     frame = pd.DataFrame(rows, columns=list(empty.columns)).sort_values(
