@@ -20,7 +20,8 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from .._core.results import get_observation_times
+from .._core.results import get_observation_ends, get_observation_times
+from .._core.time import to_utc
 from .._core.warnings import warn
 from ..schemas import AllPlatforms, GroundStation, Satellite
 from ..schemas.architecture import (
@@ -358,8 +359,8 @@ class ArchitectureParts:
         # to when both are (only those of pairs active for part of the period)
         frames, firsts, lasts = [], [], []
         for a, b in pairs:
-            first = max(periods[a.name][0], periods[b.name][0])
-            last = min(periods[a.name][1], periods[b.name][1])
+            first = max(to_utc(periods[name][0]) for name in (a.name, b.name))
+            last = min(to_utc(periods[name][1]) for name in (a.name, b.name))
             rows = self.crosslinks[keys[a.name, b.name]]
             if last > first and len(rows) > 0:
                 frames.append(rows)
@@ -468,11 +469,12 @@ def _assemble(
         get_empty_relay_contacts_frame,
     )
     if data_path:
+        # (one without an end is downlinked after its time, but generates data
+        # only as given)
         observed = observations.assign(
-            epoch=get_observation_times(observations).dt.as_unit("ns").to_numpy()
+            epoch=get_observation_times(observations).dt.as_unit("ns").to_numpy(),
+            end=get_observation_ends(observations).array,
         )
-        if "end" not in observed.columns:
-            observed["end"] = observed["epoch"]
         routed = data_flow is None and architecture.crosslinks is not None
         if data_flow is None:
             found = _downlink_data(
@@ -508,7 +510,7 @@ def _assemble(
                 model=data_flow,
                 periods=periods,
                 observations=(
-                    observed if data_flow.generation == "observations" else None
+                    observations if data_flow.generation == "observations" else None
                 ),
             )
             found = find_data_flow_downlinks(observed, downlinks, flow)

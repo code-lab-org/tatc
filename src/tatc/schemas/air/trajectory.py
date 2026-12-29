@@ -30,7 +30,7 @@ from ..._core.cache import get_cached
 from ..._core.geometry import WGS84_GEOD
 from ..._core.ellipsoid import geodetic_to_rectangular, rectangular_to_geodetic
 from ...utils._rays import earth_fixed_to_geocentric
-from ..._core.time import to_time
+from ..._core.time import get_elapsed_time, shift_time, to_time, to_utc
 from ._paths import (
     TIME_TOLERANCE,
     get_radius_of_curvature,
@@ -226,7 +226,8 @@ class Trajectory(BaseModel):
                 raise ValueError(
                     f"{name} has {len(values)} values for {len(self.time)} times"
                 )
-        if any(b <= a for a, b in zip(self.time[:-1], self.time[1:])):
+        times = [to_utc(time) for time in self.time]
+        if any(b <= a for a, b in zip(times[:-1], times[1:])):
             raise ValueError("times must be strictly increasing")
         if self.max_gap is not None and self.max_gap <= timedelta(0):
             raise ValueError(f"max_gap must be positive, not {self.max_gap}")
@@ -364,7 +365,9 @@ class Trajectory(BaseModel):
             np.concatenate([[0], np.cumsum(length)])[leg] + fraction * length[leg],
         )
         return cls(
-            time=[start + timedelta(seconds=float(value)) for value in seconds],
+            time=[
+                shift_time(start, timedelta(seconds=float(value))) for value in seconds
+            ],
             latitude=state_latitude.tolist(),
             longitude=state_longitude.tolist(),
             altitude=(
@@ -394,7 +397,10 @@ class Trajectory(BaseModel):
             list[numpy.typing.NDArray]: the indices of each part
         """
         return split_at_gaps(
-            [(time - self.time[0]).total_seconds() for time in self.time],
+            [
+                get_elapsed_time(self.time[0], time).total_seconds()
+                for time in self.time
+            ],
             self.max_gap,
         )
 

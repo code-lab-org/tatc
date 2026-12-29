@@ -1241,7 +1241,9 @@ def estimate_onset_density(
         width = None if bandwidth is None else bandwidth.total_seconds()
         if width is not None and width <= 0:
             raise ValueError(f"the bandwidth must be positive, not {bandwidth}")
-    edges = np.append(np.arange(0.0, length, step.total_seconds()), length)
+    # (steps by whole microseconds, as rounding could add one of no length)
+    count = -((start - end) // step)
+    edges = np.append(step.total_seconds() * np.arange(count), length)
     masses = _get_step_masses(positions, values, edges, width, repeat)
     total = float(np.sum(masses))
     if total <= 0:

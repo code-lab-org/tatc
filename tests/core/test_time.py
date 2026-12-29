@@ -7,6 +7,7 @@ where they are still taken as UTC (deprecated).
 
 import unittest
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -15,9 +16,12 @@ from skyfield.framelib import itrs
 
 from tatc._core.time import (
     as_aware,
+    check_time_window,
     check_times,
+    get_elapsed_time,
     get_local_solar_hours,
     index_orbit_track,
+    shift_time,
     to_time,
     to_time_from_offsets,
 )
@@ -34,6 +38,33 @@ class TestTime(unittest.TestCase):
     """
     Unit tests for the times of analyses.
     """
+
+    def test_elapsed_time(self):
+        """
+        Tests that the time between datetimes, and the times that a duration
+        elapses from them, count changes of the clocks of their time zone.
+        """
+        zone = ZoneInfo("America/New_York")
+        day = timedelta(days=1)
+        for start, hours in (
+            (datetime(2025, 3, 8, 12, tzinfo=zone), 23),
+            (datetime(2025, 11, 1, 12, tzinfo=zone), 25),
+            (AWARE, 24),
+            (NAIVE, 24),
+        ):
+            with self.subTest(start=start):
+                duration = timedelta(hours=hours)
+                self.assertEqual(get_elapsed_time(start, start + day), duration)
+                self.assertEqual(shift_time(start, duration), start + day)
+                self.assertEqual(shift_time(start + day, -duration), start)
+                self.assertIs(shift_time(start, duration).tzinfo, start.tzinfo)
+        # the clocks repeat an hour, whose times are in order
+        first = datetime(2025, 11, 2, 1, 30, tzinfo=zone)
+        second = datetime(2025, 11, 2, 1, 15, tzinfo=zone, fold=1)
+        self.assertEqual(get_elapsed_time(first, second), timedelta(minutes=45))
+        check_time_window(first, second)
+        with self.assertRaises(ValueError):
+            check_time_window(second, first)
 
     def test_check_times(self):
         """Naive datetimes raise a `ValueError` naming the first."""

@@ -10,6 +10,7 @@ import csv
 import json
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from itertools import pairwise
 from typing import Annotated, Literal, overload
 
 import numpy as np
@@ -30,7 +31,7 @@ from ..._core.computation import TimeRequest, run
 from ..._core.earth_orientation import interpolate_earth_orientation
 from ..._core.geometry import get_point_coordinates
 from ...utils._propagation import RepeatTrack, find_events
-from ..._core.time import index_time, to_time
+from ..._core.time import index_time, to_time, to_utc
 from ..surface import Point
 from .gp_elements import GeneralPerturbationsElements
 
@@ -123,7 +124,7 @@ class GeneralPerturbationsOrbit(BaseModel):
         provided at construction time; mutating `elements` in place
         afterward (e.g. via `append()`) can reintroduce unsorted order.
         """
-        self.elements.sort(key=lambda el: el.epoch)
+        self.elements.sort(key=lambda el: to_utc(el.epoch))
         return self
 
     @model_validator(mode="after")
@@ -151,9 +152,9 @@ class GeneralPerturbationsOrbit(BaseModel):
                 f"element_switch_times must have one fewer entry than elements "
                 f"({len(self.elements) - 1}), not {len(self.element_switch_times)}."
             )
-        epochs = self.get_element_epochs()
+        epochs = [to_utc(epoch) for epoch in self.get_element_epochs()]
         for k, switch in enumerate(self.element_switch_times):
-            if not epochs[k] <= switch <= epochs[k + 1]:
+            if not epochs[k] <= to_utc(switch) <= epochs[k + 1]:
                 raise ValueError(
                     f"element_switch_times[{k}] ({switch}) is not between the "
                     f"epochs of elements {k} ({epochs[k]}) and {k + 1} "
@@ -672,20 +673,22 @@ class GeneralPerturbationsOrbit(BaseModel):
                 boundaries (length N).
         """
         if self.element_switch_times is None:
-            epochs = self.get_element_epochs()
+            epochs = [to_utc(epoch) for epoch in self.get_element_epochs()]
             switches = [
                 epochs[i] + (epochs[i + 1] - epochs[i]) / 2
                 for i in range(len(epochs) - 1)
             ]
         else:
-            switches = self.element_switch_times
+            switches = [to_utc(switch) for switch in self.element_switch_times]
         # distinct switches only (consecutive switches may coincide)
         boundary_times = (
-            [start] + sorted({t for t in switches if start < t < end}) + [end]
+            [start]
+            + sorted({t for t in switches if to_utc(start) < t < to_utc(end)})
+            + [end]
         )
         segment_midpoints = [
-            boundary_times[i] + (boundary_times[i + 1] - boundary_times[i]) / 2
-            for i in range(len(boundary_times) - 1)
+            before + (after - before) / 2
+            for before, after in pairwise(map(to_utc, boundary_times))
         ]
         return boundary_times, self.get_element_index(segment_midpoints)
 
@@ -1207,6 +1210,7 @@ class GeneralPerturbationsOrbit(BaseModel):
         """
         longitude, latitude, elevation = get_point_coordinates(point)
         topos = wgs84.latlon(latitude, longitude, elevation)
+        start, end = to_utc(start), to_utc(end)
         first, last = self._get_repeat_tracks()
         # events, and boundaries between the sources that propagate them
         events, boundaries = [], []

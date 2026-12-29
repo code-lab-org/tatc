@@ -22,6 +22,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from .._core.time import get_elapsed_time
 from .._core.warnings import warn
 from ..constants import STANDARD_GRAVITY
 from ..schemas import Aircraft, PointedInstrument, Trajectory
@@ -543,7 +544,7 @@ def trajectory_from_waypoints(  # pylint: disable=too-many-positional-arguments
         altitude=list(altitudes),
         time_step=time_step,
     )
-    duration = (trajectory.time[-1] - trajectory.time[0]).total_seconds()
+    duration = get_elapsed_time(trajectory.time[0], trajectory.time[-1]).total_seconds()
     distance = duration * float(speed)
     endurance = getattr(aircraft, "endurance", None)
     if endurance is not None and duration > endurance.m_as("second"):

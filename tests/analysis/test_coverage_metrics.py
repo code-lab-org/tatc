@@ -121,6 +121,56 @@ class TestCountObservations(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+    def test_without_columns(self):
+        """
+        Test that a data frame without columns has no observations to count.
+        """
+        period = START, START + timedelta(minutes=3), timedelta(minutes=1)
+        counts = count_observations(pd.DataFrame(), *period)
+        self.assertListEqual(list(counts.observations), [0, 0, 0])
+        groups = count_observations(pd.DataFrame(), *period, by=["kind", "plane"])
+        self.assertEqual(groups.shape, (3, 0))
+
+
+class TestDurations(unittest.TestCase):
+    """
+    Unit tests for the durations of observations that are reduced or gridded.
+    """
+
+    def test_numbers(self):
+        """
+        Test that durations given as numbers, whose unit is not known, raise
+        an error rather than being read as nanoseconds, and that those given
+        as text are read.
+        """
+        import geopandas as gpd
+        from shapely.geometry import Point, box
+
+        from tatc.analysis import grid_observations, reduce_observations
+
+        spans = pd.to_timedelta([25.0, 35.0], unit="s")
+        observations = gpd.GeoDataFrame(
+            {"target_hash": ["0"] * 2, "access": spans, "revisit": spans},
+            geometry=[Point(0, 0)] * 2,
+            crs="EPSG:4326",
+        )
+        expected = reduce_observations(observations)
+        self.assertEqual(expected.access[0], pd.Timedelta(seconds=30))
+        text = observations.assign(access=observations.access.astype(str))
+        self.assertEqual(reduce_observations(text).access[0], expected.access[0])
+        missing = reduce_observations(observations.assign(revisit=None))
+        self.assertTrue(pd.isna(missing.revisit[0]))
+        cells = gpd.GeoDataFrame(
+            {"cell_id": [0]}, geometry=[box(-1, -1, 1, 1)], crs="EPSG:4326"
+        )
+        for column in ("access", "revisit"):
+            with self.subTest(column=column):
+                message = f"the {column} must be spans of time, not numbers"
+                with self.assertRaisesRegex(ValueError, message):
+                    reduce_observations(observations.assign(**{column: [25, 35]}))
+                with self.assertRaisesRegex(ValueError, message):
+                    grid_observations(expected.assign(**{column: 30.0}), cells)
+
 
 class TestAggregateKinds(unittest.TestCase):
     """

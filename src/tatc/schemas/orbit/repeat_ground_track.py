@@ -17,7 +17,7 @@ from ..._core.angles import wrap_degrees
 from .base import _GeneralPerturbationsGetters
 from .gp import GeneralPerturbationsOrbit
 from .gp_elements import GeneralPerturbationsElements
-from ..._core.time import to_time
+from ..._core.time import shift_time, to_time, to_utc
 
 
 class AscendingNode(BaseModel):
@@ -172,7 +172,7 @@ class RepeatGroundTrackOrbit(_GeneralPerturbationsGetters, BaseModel):
                 f"completes {round(refined / nodal_period)} revolutions, not "
                 f"{self.revolutions}"
             )
-        node_time = self.ascending_node.time
+        node_time = to_utc(self.ascending_node.time)
         for _ in range(10):
             orbit = GeneralPerturbationsOrbit(
                 elements=[element], remove_drag=True, repeat_cycle=repeat_cycle
@@ -335,7 +335,9 @@ class RepeatGroundTrackOrbit(_GeneralPerturbationsGetters, BaseModel):
             days=self.days,
             inclination=self.inclination,
             ascending_node=AscendingNode(
-                time=self.ascending_node.time - timedelta(seconds=delta_time),
+                time=shift_time(
+                    self.ascending_node.time, timedelta(seconds=-delta_time)
+                ),
                 longitude=(longitude + 180) % 360 - 180,
             ),
         )

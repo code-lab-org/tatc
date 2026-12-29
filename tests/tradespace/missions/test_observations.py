@@ -17,9 +17,12 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
+from shapely.geometry import Point
 
 from tatc.analysis import collect_observations, evaluate_architecture
 from tatc.generation import generate_points_fibonacci_lattice
@@ -31,6 +34,7 @@ from tatc.schemas import (
     DataGeneration,
     GroundStation,
     Instrument,
+    InstrumentResources,
     Satellite,
     SpacecraftCommunications,
     StationCommunications,
@@ -433,6 +437,11 @@ class TestObservationStudy(unittest.TestCase):
         with self.assertRaises(ValueError):
             observations.start_of(None)
         self.assertEqual(Observations(TARGETS, START, HOURS).end_of(), START + HOURS)
+        # the duration elapses as the clocks of the start's time zone change
+        zone = ZoneInfo("America/New_York")
+        start = datetime(2025, 3, 8, 12, tzinfo=zone)
+        end = Observations(TARGETS, start, timedelta(days=1)).end_of()
+        self.assertEqual(end, datetime(2025, 3, 9, 13, tzinfo=zone))
         # a study with an epoch drawn for each replicate
         results = ObservationStudy(
             space, _build, observations, _metrics, layout="layout", replicates=4
@@ -1491,6 +1500,65 @@ class TestDataFlowStudy(unittest.TestCase):
         evaluation = observations.evaluate(study.architecture_of(self.design), realized)
         self.assertIn("lost", evaluation.observations.columns)
         self.assertIsNotNone(evaluation.flow)
+
+    def test_missing_ends(self):
+        """
+        An observation without an end generates no data by a rate, so that its
+        satellite is not modeled, but is downlinked by timing alone.
+        """
+
+        def analyze(_, platform, start, end):
+            del end
+            time = pd.Timestamp(start) + pd.to_timedelta([10, 20], unit="min")
+            return gpd.GeoDataFrame(
+                {
+                    "target_hash": ["0", "1"],
+                    "satellite": platform.name,
+                    "instrument": platform.instruments[0].name,
+                    "start": time,
+                    "epoch": time + timedelta(minutes=5),
+                    "end": [time[0] + timedelta(minutes=10), pd.NaT],
+                },
+                geometry=[Point(0, 0)] * 2,
+                crs="EPSG:4326",
+            )
+
+        satellite = _communicating(_build(self.design))[0]
+        instrument = satellite.instruments[0].model_copy(
+            update={"resources": InstrumentResources(data_rate=1e6)}
+        )
+        satellite = satellite.model_copy(
+            update={
+                "instruments": [instrument],
+                "communications": satellite.communications.model_copy(
+                    update={"generation": DataGeneration()}
+                ),
+            }
+        )
+        architecture = Architecture(
+            satellites=[satellite],
+            ground_stations=[
+                GroundStation(name=str(x), latitude=30, longitude=x)
+                for x in range(-160, 180, 40)
+            ],
+        )
+        for strict in (False, True):
+            observations = Observations(
+                TARGETS,
+                START,
+                HOURS,
+                analyze,
+                data_flow=DataFlow(generation="observations", strict=strict),
+            )
+            message = "the data flow of satellites .* cannot be modeled"
+            with self.subTest(strict=strict):
+                if strict:
+                    with self.assertRaisesRegex(ValueError, message):
+                        observations.evaluate(architecture, self.design)
+                    continue
+                with self.assertWarnsRegex(UserWarning, message):
+                    evaluation = observations.evaluate(architecture, self.design)
+                self.assertTrue(evaluation.observations["downlinked"].notna().all())
 
     def test_communications_share_cache(self):
         """

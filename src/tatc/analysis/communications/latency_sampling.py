@@ -30,7 +30,7 @@ from .._frames import (
 )
 from .._inputs import check_satellites
 from ..._core.time import as_aware, check_time_window
-from ..._core.results import get_observation_times
+from ..._core.results import get_observation_ends, get_observation_times
 from .._targets import grid_means, reduce_by_target
 from ..point_sampling import _compute_access_periods
 from ..space_sampling import collect_space_observations
@@ -420,10 +420,11 @@ def compute_latencies(
     obs = observations.copy()
     # the time of each observation, and its end (or its time, if none)
     obs["epoch"] = get_observation_times(observations).dt.as_unit("ns").to_numpy()
-    if "end" not in obs.columns:
-        obs["end"] = obs["epoch"]
+    ends = get_observation_ends(observations)
     # the times its data is ready to send
-    ready = obs[[c for c in ["satellite", "epoch", "end"] if c in obs.columns]]
+    ready = obs[[c for c in ["satellite", "epoch"] if c in obs.columns]].assign(
+        end=ends.array
+    )
     if onboard_processing > timedelta(0):
         ready = ready.assign(
             epoch=ready["epoch"] + onboard_processing,
@@ -438,7 +439,8 @@ def compute_latencies(
         buffer_time=buffer_time,
     )
     obs = obs.assign(**{column: found[column] for column in found.columns})
-    obs = obs.sort_values(by="end").reset_index(drop=True)
+    obs = obs.iloc[ends.reset_index(drop=True).sort_values().index]
+    obs = obs.reset_index(drop=True)
 
     # compute latency
     obs["latency"] = obs["downlinked"] - obs["epoch"] + pd.Timedelta(processing)

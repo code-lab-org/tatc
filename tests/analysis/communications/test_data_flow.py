@@ -608,6 +608,45 @@ class TestComputeDataFlow(unittest.TestCase):
             [cls.station], [cls.satellite], START, cls.end
         )
 
+    def test_same_names(self):
+        """
+        Tests that satellites of the same name, whose data flow would be that
+        of one of them, are rejected.
+        """
+        other = self.satellite.model_copy(deep=True)
+        with self.assertRaisesRegex(ValueError, "satellites must have distinct names"):
+            analyze_data_flow(
+                self.downlinks,
+                [self.satellite, other],
+                [self.station],
+                start=START,
+                end=self.end,
+            )
+
+    def test_missing_ends(self):
+        """
+        Tests that observations of a time alone are delivered whether or not
+        others, concatenated with them, have an end.
+        """
+        alone = self.observations.drop(columns=["start", "end"]).iloc[:2]
+        combined = pd.concat([alone, self.observations.iloc[2:]])
+        latencies, expected = (
+            compute_data_flow(
+                observations,
+                self.downlinks,
+                [self.satellite],
+                [self.station],
+                start=START,
+                end=self.end,
+            )[0]
+            for observations in (combined, alone)
+        )
+        self.assertTrue(expected.downlinked.notna().all())
+        self.assertEqual(
+            list(latencies.downlinked[latencies.observed.isin(expected.observed)]),
+            list(expected.downlinked),
+        )
+
     def test_fast_links(self):
         """
         Tests that with fast links and no contention, data is delivered no

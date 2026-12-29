@@ -31,6 +31,7 @@ from .._core.frames import compute_line_of_sight, compute_nadir_axes
 from .._core.time import (
     index_orbit_track,
     to_time,
+    to_utc,
 )
 from .surface.point import Point
 
@@ -751,7 +752,7 @@ class AttitudeSchedule(BaseModel):
         """
         Sorts the segments by start time.
         """
-        return sorted(segments, key=lambda segment: segment.start)
+        return sorted(segments, key=lambda segment: to_utc(segment.start))
 
     @classmethod
     def from_attitudes(
@@ -798,7 +799,7 @@ class AttitudeSchedule(BaseModel):
         """
         index = 0
         for i, segment in enumerate(self.segments):
-            if segment.start <= time:
+            if to_utc(segment.start) <= to_utc(time):
                 index = i
         return self.segments[index].attitude
 

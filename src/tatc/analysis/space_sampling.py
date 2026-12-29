@@ -28,8 +28,10 @@ from .._core.ellipsoid import (
 from .._core.geometry import hash_geometries
 from .._core.time import (
     check_time_window,
+    get_elapsed_time,
     index_time,
     to_time_from_offsets,
+    to_utc,
 )
 from ._inputs import check_satellites
 from ._access import assemble_periods, find_crossings
@@ -415,6 +417,7 @@ def _collect_pair_observations(
         )
     if min_duration <= timedelta(0):
         raise ValueError(f"min_duration ({min_duration}) must be positive")
+    start, end = to_utc(start), to_utc(end)
     if len(pairs) == 0 or end == start:
         frame = _get_empty_space_frame()
         return frame if closest else frame.drop(columns=_CLOSEST)
@@ -428,7 +431,7 @@ def _collect_pair_observations(
 
     # residual of each pair at samples (with at least the end points) shared
     # by all pairs, at which each satellite is propagated once
-    duration = (end - start).total_seconds()
+    duration = get_elapsed_time(start, end).total_seconds()
     samples = np.linspace(
         0, duration, int(duration / (min_duration / 2).total_seconds()) + 2
     )

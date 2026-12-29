@@ -154,6 +154,22 @@ class TestCollectReflections(unittest.TestCase):
         self.assertTrue((frame.time >= START).all() and (frame.time < END).all())
         self.assertEqual(str(frame.crs), "EPSG:4326")
 
+    def test_fractional_steps(self):
+        """
+        Test that steps of a fraction of a second that divide the period have
+        none at its end.
+        """
+        end = START + timedelta(seconds=290)
+        frame = collect_reflections(
+            _receiver(max_reflections=1),
+            GPS[:8],
+            START,
+            end,
+            time_step=timedelta(seconds=0.29),
+        )
+        self.assertGreater(frame.time.max(), end - timedelta(seconds=1))
+        self.assertLess(frame.time.max(), end - timedelta(seconds=0.1))
+
     def test_thresholds(self):
         """
         Test the largest incidence angle and least range-corrected gain.

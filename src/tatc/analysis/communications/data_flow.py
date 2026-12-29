@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 import geopandas as gpd
 import numpy as np
@@ -25,10 +25,17 @@ from ..._core.warnings import warn
 from ...constants import de421
 from ...schemas import GroundStation, Relay, Satellite
 from ...schemas.communication import DataFlow
-from ..._core.time import check_aware, to_time_from_offsets, to_utc_timestamp
+from ..._core.time import (
+    check_aware,
+    to_time_from_offsets,
+    to_utc,
+    to_utc_timestamp,
+)
 from .._frames import get_platform_columns
-from ..._core.results import get_observation_times
+from ..._core.results import get_observation_ends, get_observation_times
 from .._frames import get_empty_latency_frame
+from .._inputs import check_distinct_names
+from .._platforms import SATELLITE
 from ._downlinks import _find_downlinks
 from ._observation_data import (
     GenerationProfile,
@@ -57,7 +64,7 @@ def _get_cell_lengths(start: datetime, end: datetime, step: timedelta) -> np.nda
     """Gets the length (seconds) of each cell, the last one ending at the end."""
     # (the time between two in a time zone is otherwise that of its clocks,
     # which may change between them)
-    start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+    start, end = to_utc(start), to_utc(end)
     lengths = np.full(_get_number_cells(start, end, step), step.total_seconds())
     if len(lengths):
         lengths[-1] = (end - start).total_seconds() - step.total_seconds() * (
@@ -939,13 +946,14 @@ def analyze_data_flow(
 
     Raises:
         ValueError: If the data flow of a satellite cannot be modeled and the
-            model is `strict`, if `start` or `end` has no time zone, or if
-            observations generate data and are not given, have volumes that
-            are negative or infinite, or need the rate of one of several
-            instruments of the same name.
+            model is `strict`, if satellites share a name, if `start` or `end`
+            has no time zone, or if observations generate data and are not
+            given, have volumes that are negative or infinite, or need the
+            rate of one of several instruments of the same name.
     """
     check_aware("start", start)
     check_aware("end", end)
+    check_distinct_names(list(satellites), SATELLITE, SATELLITE.argument)
     profiles: dict[str, GenerationProfile | None] = {}
     if model.generation == "observations":
         if observations is None:
@@ -1249,10 +1257,7 @@ def compute_data_flow(
         return empty[columns], result
     obs = observations.copy()
     obs["epoch"] = get_observation_times(observations).dt.as_unit("ns").to_numpy()
-    if model.generation == "observations":
-        obs["end"] = get_period(observations)[1].to_numpy()
-    elif "end" not in obs.columns:
-        obs["end"] = obs["epoch"]
+    obs["end"] = get_observation_ends(observations).array
     found = find_data_flow_downlinks(obs, contacts, result)
     obs = obs.assign(**{column: found[column] for column in found.columns})
     obs["latency"] = obs["downlinked"] - obs["epoch"]

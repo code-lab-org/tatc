@@ -1353,3 +1353,86 @@ class TestMissingEnds(IssConstellationTestCase):
         self.assertTrue(pd.isna(latencies.latency["b"]))
         self.assertGreater(latencies.latency["a"], latencies.latency["c"])
         self.assertGreater(latencies.latency["c"], pd.Timedelta(0))
+
+    def test_time_alone(self):
+        """
+        Test that observations of a time alone are downlinked whether or not
+        others, concatenated with them, have an end, which is kept as given.
+        """
+        start = pd.Timestamp("2022-06-01", tz="UTC")
+        hour = pd.Timedelta(hours=1)
+        downlinks = gpd.GeoDataFrame(
+            {
+                "ground_station": ["g"],
+                "satellite": ["A"],
+                "start": [start + 2 * hour],
+                "epoch": [start + 2.1 * hour],
+                "end": [start + 2.2 * hour],
+            },
+            geometry=[ShapelyPoint(0, 0)],
+            crs="EPSG:4326",
+        )
+        crosslinks = pd.DataFrame(
+            {
+                "satellite": ["B"],
+                "crosslink_satellite": ["A"],
+                "start": [start + hour],
+                "end": [start + 2 * hour],
+            }
+        )
+        observations = gpd.GeoDataFrame(
+            {
+                "target_hash": ["a", "b"],
+                "satellite": ["A", "B"],
+                "instrument": ["i", "i"],
+                "epoch": [start, start + hour],
+            },
+            geometry=[ShapelyPoint(0, 0)] * 2,
+            crs="EPSG:4326",
+        )
+        combined = pd.concat(
+            [
+                observations.iloc[:1],
+                observations.iloc[1:].assign(end=start + 1.5 * hour),
+            ]
+        )
+        for options, delivered in (({}, 1), ({"crosslinks": crosslinks}, 2)):
+            with self.subTest(**options):
+                alone, latencies = (
+                    compute_latencies(frame, downlinks, **options)
+                    for frame in (observations, combined)
+                )
+                self.assertEqual(alone.latency.notna().sum(), delivered)
+                self.assertEqual(
+                    list(latencies.latency.dropna()), list(alone.latency.dropna())
+                )
+        kept = compute_latencies(combined, downlinks, keep=["end"])
+        self.assertEqual(kept.end.isna().tolist(), [True, False])
+
+    def test_no_downlinks(self):
+        """
+        Test that a data frame of downlinks without columns downlinks no
+        observations.
+        """
+        observations = gpd.GeoDataFrame(
+            {
+                "target_hash": ["a"],
+                "satellite": ["A"],
+                "epoch": [pd.Timestamp("2022-06-01", tz="UTC")],
+            },
+            geometry=[ShapelyPoint(0, 0)],
+            crs="EPSG:4326",
+        )
+        crosslinks = pd.DataFrame(
+            {
+                "satellite": ["A"],
+                "crosslink_satellite": ["B"],
+                "start": [pd.Timestamp("2022-06-01", tz="UTC")],
+                "end": [pd.Timestamp("2022-06-02", tz="UTC")],
+            }
+        )
+        for options in ({}, {"crosslinks": crosslinks}):
+            with self.subTest(**options):
+                latencies = compute_latencies(observations, pd.DataFrame(), **options)
+                self.assertEqual(len(latencies), 1)
+                self.assertTrue(latencies.latency.isna().all())

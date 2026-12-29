@@ -15,6 +15,7 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 
+from .._frames import OBJECT, WINDOW, build_empty_frame
 from ._routes import (
     Windows,
     as_nanoseconds,
@@ -206,6 +207,16 @@ def _downlink_data(
     `crosslinks`, by any satellite they route the data to (see
     `_find_routed_downlinks`).
     """
+    if len(downlinks) == 0 and "satellite" not in downlinks.columns:
+        # (which may have no columns)
+        downlinks = build_empty_frame(
+            {
+                "ground_station": OBJECT,
+                "geometry": OBJECT,
+                "satellite": OBJECT,
+                **WINDOW,
+            }
+        )
     if crosslinks is None:
         return _find_downlinks(
             observations, downlinks, _get_during_contact(observations, during_contact)

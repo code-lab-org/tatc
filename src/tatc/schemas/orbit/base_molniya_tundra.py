@@ -18,7 +18,7 @@ from ..._core.angles import wrap_degrees
 from ..._core.cache import get_cached
 from .gp_elements import _init_satrec
 from .base import OrbitBase
-from ..._core.time import to_time
+from ..._core.time import shift_time, to_time
 
 
 class MolniyaTundraOrbitBase(OrbitBase):
@@ -119,7 +119,10 @@ class MolniyaTundraOrbitBase(OrbitBase):
         satellite = gp_orbit.elements[0].to_skyfield()
         track = satellite.at(
             to_time(
-                [self.epoch + timedelta(minutes=float(offset)) for offset in offsets]
+                [
+                    shift_time(self.epoch, timedelta(minutes=float(offset)))
+                    for offset in offsets
+                ]
             )
         )
         radius = np.linalg.norm(track.position.m, axis=0)
@@ -129,7 +132,9 @@ class MolniyaTundraOrbitBase(OrbitBase):
         shift = (
             0.5 * (radius[k - 1] - radius[k + 1]) / curvature if curvature < 0 else 0
         )
-        apogee_time = self.epoch + timedelta(minutes=float(offsets[k] + 0.5 * shift))
+        apogee_time = shift_time(
+            self.epoch, timedelta(minutes=float(offsets[k] + 0.5 * shift))
+        )
         position = wgs84.subpoint_of(satellite.at(to_time(apogee_time)))
         return float((position.longitude.degrees + 180) % 360 - 180)
 
