@@ -15,11 +15,14 @@ import math
 from collections import Counter
 from datetime import datetime
 
+import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .._core.time import as_aware
+from .._core.warnings import warn
 from ..constants import EARTH_MEAN_RADIUS, STANDARD_GRAVITY
 from ..schemas.orbit import AllOrbits
+from ..schemas.power import PowerLoads
 from ..schemas.resources import InstrumentResources, SpacecraftResources
 from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
@@ -48,9 +51,13 @@ from .orbits import (
     get_mean_altitude,
 )
 from .power import (
+    DutyCycles,
+    LoadItem,
+    PowerBudget,
     PowerSystem,
     SizedPowerSystem,
     _build_power_system,
+    _get_load_items,
     _get_worst_case,
 )
 
@@ -76,6 +83,20 @@ class SpacecraftSizing(BaseModel):
     hold its orbit against drag. With a power system, its solar arrays and
     battery are sized for its power, and the arrays' drag adds to its own.
     With a flux of debris, its risk of collision over its life is assessed.
+
+    Its loads may be given by activity (`loads`) with the fractions of time that
+    each is on (`duty`), in place of its power, to size its power system for the
+    mean loads in daylight and in eclipse.
+
+    Reviews of early designs expect estimates to grow. The margins of the mass
+    (`mass_growth` and `mass_margin`), loads (`load_margin`), and velocity
+    (`margin`) are fractions added to the estimates, by default none. The margin
+    philosophy of ESA for assessment studies (SRE-PA/2011.097, issue 1.3, 2012)
+    adds a growth of 5% (off-the-shelf equipment) to 20% (new equipment) to the
+    mass, and then a system margin of 20% to each of the mass and the loads.
+    Others state margins as fractions of the resource available, such as the 25%
+    of rule 1.06 of NASA's GSFC-STD-1000 before phase A: a fraction `f` of the
+    available resource is one of `f / (1 - f)` here (a third, for 25%).
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -97,6 +118,41 @@ class SpacecraftSizing(BaseModel):
     dry_mass: float | None = Field(None, gt=0, description="The dry mass (kg).")
     power: float | None = Field(
         None, gt=0, description="The power (watts) of the spacecraft."
+    )
+    mass_growth: float = Field(
+        0.0,
+        ge=0,
+        description="The growth allowance of the dry mass, for the maturity of its "
+        + "design, as a fraction of its estimate (that sized, or `dry_mass`; not "
+        + "that of the spacecraft's own resources).",
+        examples=[0.2],
+    )
+    mass_margin: float = Field(
+        0.0,
+        ge=0,
+        description="The system margin of the dry mass, as a fraction of its "
+        + "estimate with its growth allowance.",
+        examples=[0.2],
+    )
+    loads: PowerLoads | None = Field(
+        None,
+        description="The loads of the spacecraft by activity, in place of its power "
+        + "(their total, all on at once). The load of imaging is by default the "
+        + "power of its instruments, and one that is given is that of each. Those "
+        + "of electric thrusters are apart.",
+    )
+    duty: DutyCycles | None = Field(
+        None,
+        description="The fractions of time that each of the `loads` but the idle "
+        + "load is on.",
+    )
+    load_margin: float = Field(
+        0.0,
+        ge=0,
+        description="The margin of the loads (with those of electric thrusters), "
+        + "as a fraction, for which to size the power and the power system, and "
+        + "which a power of the spacecraft's own resources must cover.",
+        examples=[0.2],
     )
     design_life: float | None = Field(
         None, gt=0, description="The design life (years)."
@@ -216,6 +272,94 @@ class SpacecraftSizing(BaseModel):
             raise ValueError("an area of collision needs a flux of debris")
         return self
 
+    @model_validator(mode="after")
+    def _check_loads(self) -> SpacecraftSizing:
+        if (self.loads is None) != (self.duty is None):
+            raise ValueError("give the loads and their duty cycles together")
+        if self.loads is not None and (
+            self.power is not None or self.payload_power_fraction is not None
+        ):
+            raise ValueError(
+                "loads are in place of a power, or the payload's fraction of it"
+            )
+        return self
+
+
+class MassBudget(BaseModel):
+    """
+    The parts of the mass (kg) of a spacecraft (see `size_spacecraft`).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    spacecraft: float = Field(
+        ...,
+        gt=0,
+        description="The dry mass given, or sized by the payload's fraction (its "
+        + "payload and bus, but for the parts below).",
+    )
+    power_system: float = Field(
+        0.0, ge=0, description="The mass that its power system adds."
+    )
+    thrusters: float = Field(
+        0.0, ge=0, description="The mass that its thrusters and their power add."
+    )
+    tanks: float = Field(0.0, ge=0, description="The mass that its tanks add.")
+    growth: float = Field(
+        0.0, ge=0, description="The growth allowance, as a fraction of the estimate."
+    )
+    margin: float = Field(
+        0.0,
+        ge=0,
+        description="The system margin, as a fraction of the estimate with its "
+        + "growth allowance.",
+    )
+    propellant: float = Field(0.0, ge=0, description="The propellant.")
+
+    @property
+    def estimate(self) -> float:
+        """float: The dry mass (kg) without growth or margin."""
+        return self.spacecraft + self.power_system + self.thrusters + self.tanks
+
+    @property
+    def predicted(self) -> float:
+        """float: The dry mass (kg) with its growth allowance."""
+        return self.estimate * (1 + self.growth)
+
+    @property
+    def dry(self) -> float:
+        """float: The dry mass (kg) with its growth allowance and margin."""
+        return self.predicted * (1 + self.margin)
+
+    @property
+    def wet(self) -> float:
+        """float: The mass (kg) with propellant."""
+        return self.dry + self.propellant
+
+    def to_frame(self) -> pd.DataFrame:
+        """
+        Tabulates the budget: each part and total, in kilograms (`mass`) and as a
+        `fraction` of the mass with propellant.
+
+        Returns:
+            pandas.DataFrame: The table, by `item`.
+        """
+        rows = {
+            "spacecraft": self.spacecraft,
+            "power system": self.power_system,
+            "thrusters": self.thrusters,
+            "tanks": self.tanks,
+            "estimated dry mass": self.estimate,
+            "growth allowance": self.predicted - self.estimate,
+            "predicted dry mass": self.predicted,
+            "margin": self.dry - self.predicted,
+            "dry mass": self.dry,
+            "propellant": self.propellant,
+            "wet mass": self.wet,
+        }
+        table = pd.DataFrame({"mass": rows}).rename_axis("item")
+        return table.assign(fraction=table["mass"] / self.wet)
+
 
 class SizedSpacecraft(BaseModel):
     """
@@ -261,6 +405,14 @@ class SizedSpacecraft(BaseModel):
         description="Its sized arrays and battery, or `None` without a power "
         + "system.",
     )
+    mass_budget: MassBudget | None = Field(
+        None, description="The parts of its mass, with its growth and margin."
+    )
+    power_budget: PowerBudget | None = Field(
+        None,
+        description="Its loads, with their duty cycles and margin, or `None` "
+        + "without a power.",
+    )
     collision_probability: float | None = Field(
         None,
         description="The probability of at least one collision with debris "
@@ -280,7 +432,8 @@ class SizedSpacecraft(BaseModel):
         + "orbit decays within its life: the shortfall over the life), "
         + "`disposal` (without propulsion, its orbit outlasts the disposal "
         + "rule's limit: the excess over the limit, or 1 for a controlled "
-        + "reentry), `power` (its payload and thrusters use more than its "
+        + "reentry), `power` (its payload, or loads, and thrusters, with the "
+        + "margin of the loads, use more than its "
         + "power: the excess over the power), `mass` (its dry mass exceeds its given launch "
         + "mass: the excess over the launch mass), and `propellant` (its "
         + "budget needs more propellant than its launch mass holds: the "
@@ -306,13 +459,19 @@ class SizedSpacecraft(BaseModel):
     def power_margin(self) -> float:
         """float: The fraction of its power that its payload and thrusters do
         not use (of those given), or NaN if its power is not given, or
-        neither its payload's power nor its thrusters' is."""
-        if self.resources.power is None or (
-            self.payload_power is None and self.propulsion_power is None
-        ):
+        neither its payload's power nor its thrusters' is. With loads by
+        activity, it is that which they do not use, all on at once (without
+        their margin)."""
+        budget, power = self.power_budget, self.resources.power
+        if power is None:
+            return math.nan
+        # (only loads by activity have an idle load)
+        if budget is not None and any(item.name == "idle" for item in budget.items):
+            return 1 - budget.peak / (1 + budget.margin) / power
+        if self.payload_power is None and self.propulsion_power is None:
             return math.nan
         use = (self.payload_power or 0.0) + (self.propulsion_power or 0.0)
-        return 1 - use / self.resources.power
+        return 1 - use / power
 
 
 def _first(*values: float | None) -> float | None:
@@ -371,6 +530,26 @@ def size_spacecraft(
     the thrusters (by their specific mass), and the tanks (by their fraction
     of the propellant).
 
+    With loads by activity (`SpacecraftSizing.loads`), the power system is
+    sized for their means in daylight and in eclipse, by their duty cycles, and
+    the power is their total with all on at once, as at its peak, with the
+    thrusters'. The arrays and battery so sized give the mean loads, but the
+    charge of the battery in an orbit depends on when each load is on (such as a
+    load in daylight beyond the power of the arrays, which discharges the
+    battery): see `tatc.analysis.compute_energy_balance`, with
+    `PowerSystem.get_supply`.
+
+    The growth allowance and margin of the mass add to a dry mass that the
+    sizing gives or sizes, with the hardware above, and the propellant is that
+    of the mass with them. The margin of the loads adds to a power or loads that
+    the sizing gives or sizes (with the thrusters' power). The spacecraft's own
+    dry mass and power are as they are, with any margin they have, so that
+    sizing a spacecraft again with its sized resources does not add margins
+    twice: a warning says that its own dry mass takes no margin, and its own
+    power must cover the loads with theirs. A heavier spacecraft of the
+    same drag area decays more slowly, so without propulsion, check that the
+    orbit also lasts the life without the margins of the mass.
+
     Args:
         spacecraft (Satellite | BaseConstellation): The spacecraft, with its
             orbit, instruments, and resources.
@@ -391,6 +570,8 @@ def size_spacecraft(
             power, by which to size the spacecraft's, is 0.
         ValueError: If a power system has no power to size: neither the
             power, nor the payload's power and fraction of it.
+        ValueError: If a load is given without its duty cycle, or a duty cycle
+            without its load.
         ValueError: If a thruster efficiency is given without a specific
             impulse.
         OrbitError: If sizing does not model its orbit: a perigee below
@@ -427,14 +608,22 @@ def size_spacecraft(
     given = (
         SpacecraftResources() if spacecraft.resources is None else spacecraft.resources
     )
-    values = _get_values(given, sizing, spacecraft.get_payload_resources(), design_life)
+    values = _get_values(
+        given,
+        sizing,
+        spacecraft.get_payload_resources(),
+        len(spacecraft.instruments),
+        design_life,
+    )
     orbit = spacecraft.orbit
     start = orbit.get_epoch() if start is None else as_aware(start, "start")
     perigee = _check_orbit(orbit, values.specific_impulse is not None)
     members = _get_member_orbits(spacecraft, sizing)
     power = _size_power(values, sizing, orbit, members, start)
 
-    dry_mass, budget, propellant = _size_mass(values, sizing, power, orbit, start)
+    masses, budget = _size_mass(values, sizing, power, orbit, start)
+    # (the spacecraft's own dry mass is exact)
+    dry_mass, propellant = masses.dry, masses.propellant
     lifetime = _get_lifetime(orbit, dry_mass / power.drag, values.life, sizing, start)
 
     violations: dict[str, float] = {}
@@ -448,9 +637,11 @@ def size_spacecraft(
             violations["mass"] = dry_mass / given.launch_mass - 1
         else:
             launch_mass = given.launch_mass
-            if propellant > launch_mass - dry_mass:
+            # (within rounding, as for a launch mass that was sized)
+            if dry_mass + propellant > launch_mass * (1 + 1e-12):
                 violations["propellant"] = 1 - (launch_mass - dry_mass) / propellant
-    if power.power is not None and power.use > power.power:
+    # (within rounding, for a power sized for the same loads)
+    if power.power is not None and power.use > power.power * (1 + 1e-12):
         violations["power"] = power.use / power.power - 1
     probability, fragments = _get_collision_risk(
         members, sizing, values, power, launch_mass
@@ -475,6 +666,8 @@ def size_spacecraft(
         payload_power=values.payload_power,
         propulsion_power=power.propulsion,
         power_system=power.system,
+        mass_budget=masses,
+        power_budget=power.budget,
         collision_probability=probability,
         fragment_count=fragments,
         violations=violations,
@@ -494,8 +687,17 @@ class _Values:
     sized_mass: bool
     """Whether the dry mass is sized by the payload's fraction (to which the
     power system and propulsion hardware add)."""
+    growth: float
+    """The growth allowance of the dry mass, as a fraction."""
+    margin: float
+    """The margin of the dry mass, as a fraction."""
     power: float | None
     """The given power (watts), the whole spacecraft's."""
+    own_power: bool
+    """Whether the given power is of the spacecraft's own resources, with any
+    margin it has."""
+    loads: tuple[LoadItem, ...] | None
+    """The loads by activity, if given."""
     bus_power: float | None
     """The power (watts) sized by the payload's fraction, without a given
     power, to which the thrusters' power adds."""
@@ -517,6 +719,7 @@ def _get_values(
     given: SpacecraftResources,
     sizing: SpacecraftSizing,
     payload: InstrumentResources,
+    n_instruments: int,
     design_life: float | None,
 ) -> _Values:
     """
@@ -524,10 +727,23 @@ def _get_values(
     sizing, and its payload's resources.
     """
     mass, sized_mass = _get_base_mass(given, sizing, payload.mass)
+    own_mass = given.dry_mass is not None
+    if own_mass and (sizing.mass_growth or sizing.mass_margin):
+        warn(
+            "the growth and margin of the mass do not add to the dry mass of the "
+            + "spacecraft's own resources, which has any it needs: give an "
+            + "estimate in the sizing (`dry_mass`) to add them"
+        )
+    loads = None
+    if sizing.loads is not None:
+        # (a copy of a sizing may update one without the other)
+        duty = DutyCycles() if sizing.duty is None else sizing.duty
+        loads = _get_load_items(sizing.loads, duty, payload.power, n_instruments)
     power = _first(given.power, sizing.power)
     bus_power = None
     if (
         power is None
+        and loads is None
         and sizing.payload_power_fraction is not None
         and payload.power is not None
     ):
@@ -564,7 +780,11 @@ def _get_values(
     return _Values(
         mass=mass,
         sized_mass=sized_mass,
+        growth=0.0 if own_mass else sizing.mass_growth,
+        margin=0.0 if own_mass else sizing.mass_margin,
         power=power,
+        own_power=given.power is not None,
+        loads=loads,
         bus_power=bus_power,
         life=life,
         drag_area=drag_area,
@@ -646,7 +866,10 @@ class _Power:
     propulsion: float | None
     """The power (watts) of its electric thrusters, if any."""
     use: float
-    """The power (watts) its payload and thrusters use, of those given."""
+    """The power (watts) its payload (or loads by activity) and thrusters use, of
+    those given, with the margin of its loads."""
+    budget: PowerBudget | None
+    """Its loads, if any."""
     system: SizedPowerSystem | None
     """Its arrays and battery, if sized."""
     drag: float
@@ -683,23 +906,64 @@ def _size_power(
             * values.specific_impulse
             / (2 * sizing.thruster_efficiency)
         )
+    items = values.loads
+    if items is None:
+        load = _first(values.power, values.bus_power)
+        items = () if load is None else (LoadItem(name="spacecraft", load=load),)
+    # the thrusters' power is within a given power, and adds to other loads
+    adds = values.loads is not None or values.power is None
+    growth = (per_drag or 0.0) if adds else 0.0
+    # the spacecraft's own power has any margin it needs
+    margin = sizing.load_margin
+    if values.own_power and values.loads is None:
+        margin = 0.0
     drag, system = values.drag, None
     if sizing.power_system is not None:
-        # a given power is the load; a sized one grows with the arrays' drag
-        load, growth = values.power, 0.0
-        if values.bus_power is not None:
-            growth = per_drag or 0.0
-            load = values.bus_power + growth * drag
-        system = _size_power_system(
-            sizing.power_system, orbit, members, values.life, start, load, growth
+        if not items:
+            raise ValueError(
+                "sizing a power system requires the power: give it (in the "
+                + "spacecraft's resources or the sizing), or the payload's fraction "
+                + "of it, or loads"
+            )
+        budget = _add_propulsion(items, growth * drag, margin)
+        ranges = [
+            sizing.power_system.get_beta_angles(member, values.life, start)
+            for member in members
+        ]
+        worst = _get_worst_case(
+            sizing.power_system,
+            orbit,
+            values.life,
+            ranges,
+            (budget.daylight, budget.eclipse),
+            growth * sizing.power_system.drag_coefficient * (1 + margin),
         )
+        system = _build_power_system(sizing.power_system, orbit, worst)
         drag += sizing.power_system.drag_coefficient * system.array_area
     propulsion = None if per_drag is None else per_drag * drag
-    power = values.power
-    if values.bus_power is not None:
-        power = values.bus_power + (propulsion or 0.0)
-    use = (values.payload_power or 0.0) + (propulsion or 0.0)
-    return _Power(power=power, propulsion=propulsion, use=use, system=system, drag=drag)
+    budget = _add_propulsion(items, propulsion if adds else 0.0, margin)
+    # what the power must cover: the loads by activity, or else the payload's
+    use = budget.peak
+    if values.loads is None:
+        use = (values.payload_power or 0.0) + (propulsion or 0.0)
+        use *= 1 + sizing.load_margin
+    return _Power(
+        power=values.power if values.own_power else budget.peak if items else None,
+        propulsion=propulsion,
+        use=use,
+        budget=budget if items else None,
+        system=system,
+        drag=drag,
+    )
+
+
+def _add_propulsion(
+    items: tuple[LoadItem, ...], propulsion: float | None, margin: float
+) -> PowerBudget:
+    """Gets the budget of loads with those of electric thrusters, if any."""
+    if propulsion:
+        items = (*items, LoadItem(name="propulsion", load=propulsion))
+    return PowerBudget(items=items, margin=margin)
 
 
 def _get_horizon(life: float, rule: DisposalRule | None) -> float:
@@ -759,26 +1023,33 @@ def _size_mass(
     power: _Power,
     orbit: AllOrbits,
     start: datetime,
-) -> tuple[float, DeltaVBudget | None, float]:
+) -> tuple[MassBudget, DeltaVBudget | None]:
     """
-    Sizes the dry mass of a spacecraft, and the velocity budget and
-    propellant of its propulsion, if any. A sized dry mass adds the power
-    system, the thrusters, and tanks of a fraction of the propellant.
+    Sizes the mass of a spacecraft, with the propellant of its propulsion, if
+    any, and the velocity budget. A sized dry mass adds the power
+    system, the thrusters, and tanks of a fraction of the propellant, and
+    the growth allowance and margin multiply it all.
     For a budget, the propellant is linear in the dry mass (see
     `_split_budget`: the drag's impulse is the same at any dry mass, and the
     rest scales with it), so the dry mass with its tanks is exact; the budget
     changes with the dry mass only by its disposal (by the ballistic
     coefficient), over which it iterates.
     """
-    fixed_mass, tank_fraction = values.mass, 0.0
+    parts = {
+        "spacecraft": values.mass,
+        "growth": values.growth,
+        "margin": values.margin,
+    }
+    factor = (1 + values.growth) * (1 + values.margin)
+    tank_fraction = 0.0
     if values.sized_mass:
-        fixed_mass += 0.0 if power.system is None else power.system.mass
-        fixed_mass += sizing.thruster_specific_mass * (power.propulsion or 0.0)
-        tank_fraction = sizing.tank_fraction
+        parts["power_system"] = 0.0 if power.system is None else power.system.mass
+        parts["thrusters"] = sizing.thruster_specific_mass * (power.propulsion or 0.0)
+        tank_fraction = sizing.tank_fraction * factor
     specific_impulse = values.specific_impulse
     if specific_impulse is None:
-        return fixed_mass, None, 0.0
-    dry_mass = fixed_mass
+        return MassBudget(**parts), None
+    fixed_mass = dry_mass = MassBudget(**parts).dry
     for _ in range(_MAX_MASS_ITERATIONS):
         budget = compute_delta_v_budget(
             orbit,
@@ -811,40 +1082,10 @@ def _size_mass(
         dry_mass = mass
     # beyond the iterations, the disposal's perigee alternates within its
     # tolerance: the last mass is as accurate
-    return mass, budget, mass * maneuvers + drag_propellant
-
-
-def _size_power_system(
-    power_system: PowerSystem,
-    orbit: AllOrbits,
-    members: list[AllOrbits],
-    life: float,
-    start: datetime,
-    load: float | None,
-    power_per_drag: float,
-) -> SizedPowerSystem:
-    """
-    Sizes the power system of a spacecraft for a load and the power of the
-    thrusters that hold the drag of its arrays (per drag area): for arrays
-    of area `a` per watt (at the beta angle where it is largest) and drag
-    coefficient `c`, the thrusters' power `k` per drag area adds `k c a` per
-    watt, so that the whole load is `load / (1 - k c a)`.
-    """
-    # pylint: disable=too-many-positional-arguments
-    if load is None:
-        raise ValueError(
-            "sizing a power system requires the power: give it (in the "
-            + "spacecraft's resources or the sizing), or the payload's fraction of it"
-        )
-    ranges = [power_system.get_beta_angles(member, life, start) for member in members]
-    worst = _get_worst_case(power_system, orbit, life, ranges)
-    gain = power_per_drag * power_system.drag_coefficient * worst.area_per_power
-    if gain >= 1:
-        raise OrbitError(
-            "the drag of the solar arrays needs more power of the thrusters "
-            + "than the arrays give"
-        )
-    return _build_power_system(power_system, load / (1 - gain), orbit, worst)
+    propellant = mass * maneuvers + drag_propellant
+    if values.sized_mass:
+        parts["tanks"] = sizing.tank_fraction * propellant
+    return MassBudget(**parts, propellant=propellant), budget
 
 
 def _get_collision_risk(

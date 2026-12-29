@@ -163,6 +163,9 @@ Mission Design and Trade Studies
    * - How large a spacecraft, and how much propellant?
      - :py:obj:`~tatc.sizing.size_spacecraft`, :py:obj:`~tatc.sizing.compute_delta_v_budget`
      - :doc:`/examples/sizing/SizeSpacecraft`
+   * - How much mass and power with margins, and with loads by activity?
+     - :py:obj:`~tatc.sizing.SpacecraftSizing`, :py:obj:`~tatc.sizing.MassBudget`, :py:obj:`~tatc.sizing.PowerBudget`
+     - :doc:`/examples/sizing/SizeSpacecraft`
    * - How long does an orbit last?
      - :py:obj:`~tatc.utils.compute_orbit_lifetime`, :py:obj:`~tatc.utils.SolarCycle`
      - :doc:`/examples/sizing/PlanForSolarActivity`, :doc:`/validation/orbits/ValidateLifetimeDecay`

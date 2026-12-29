@@ -17,12 +17,13 @@ from typing import Annotated, Literal
 
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .._core.time import as_aware, get_elapsed_time
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.orbit import AllOrbits
-from ..schemas.power import PowerSupply
+from ..schemas.power import PowerLoads, PowerSupply
 from ..utils._arrays import broadcast_floats, to_float
 from ..utils.orbital import compute_j2_raan_rate
 from .orbits import OrbitError, get_mean_altitude, warn_if_eccentric
@@ -40,6 +41,156 @@ ArrayOrientation = Literal["horizontal", "rolling"]
 `"horizontal"`, fixed in the local horizontal plane (and lit on either
 side), or `"rolling"`, rolled about the flow to face the sun (see
 `compute_orientation_factor`)."""
+
+
+Duty = Annotated[float, Field(ge=0, le=1)]
+"""A fraction of time."""
+
+
+class DutyCycles(BaseModel):
+    """
+    The fractions of time that a spacecraft spends on each activity whose load
+    adds to its idle load (see `tatc.schemas.PowerLoads`), by which to size its
+    power system for the mean loads in daylight and in eclipse. Each is a
+    fraction of all of the time, or those of the daylight and of the eclipse of
+    an orbit: `(0.5, 0)` for an imager that observes for half of the daylight. As
+    the system must power every orbit, they are those of the orbits that need the
+    most, rather than means over many orbits.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    imaging: Duty | tuple[Duty, Duty] | None = Field(
+        None,
+        description="The fraction of time that its instruments observe, all at "
+        + "once.",
+        examples=[(0.5, 0)],
+    )
+    slewing: Duty | tuple[Duty, Duty] | None = Field(
+        None, description="The fraction of time that it slews."
+    )
+    transmitting: Duty | tuple[Duty, Duty] | None = Field(
+        None,
+        description="The fraction of time that it transmits, over one link at a "
+        + "time.",
+        examples=[0.1],
+    )
+
+
+class LoadItem(BaseModel):
+    """
+    An electrical load of a spacecraft in its `PowerBudget`.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(..., description="Its name, such as of an activity.")
+    load: float = Field(..., ge=0, description="The load (watts) while it is on.")
+    daylight_duty: float = Field(
+        1.0, ge=0, le=1, description="The fraction of the daylight that it is on."
+    )
+    eclipse_duty: float = Field(
+        1.0, ge=0, le=1, description="The fraction of the eclipse that it is on."
+    )
+
+
+class PowerBudget(BaseModel):
+    """
+    The electrical loads of a spacecraft and their margin (see
+    `size_spacecraft`).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    items: tuple[LoadItem, ...] = Field(..., description="The loads.")
+    margin: float = Field(
+        0.0, ge=0, description="The margin of the loads, as a fraction of them."
+    )
+
+    @property
+    def peak(self) -> float:
+        """float: The load (watts) with every load on at once, and margin."""
+        return sum(item.load for item in self.items) * (1 + self.margin)
+
+    @property
+    def daylight(self) -> float:
+        """float: The mean load (watts) in daylight, with margin."""
+        return sum(item.load * item.daylight_duty for item in self.items) * (
+            1 + self.margin
+        )
+
+    @property
+    def eclipse(self) -> float:
+        """float: The mean load (watts) in eclipse, with margin."""
+        return sum(item.load * item.eclipse_duty for item in self.items) * (
+            1 + self.margin
+        )
+
+    def to_frame(self) -> pd.DataFrame:
+        """
+        Tabulates the budget: each load (watts) while it is on (`peak`) and its
+        means in `daylight` and in `eclipse`, the `margin`, and the `total`.
+
+        Returns:
+            pandas.DataFrame: The table, by `item`.
+        """
+        rows = {
+            item.name: (
+                item.load,
+                item.load * item.daylight_duty,
+                item.load * item.eclipse_duty,
+            )
+            for item in self.items
+        }
+        total = (self.peak, self.daylight, self.eclipse)
+        rows["margin"] = tuple(
+            value * self.margin / (1 + self.margin) for value in total
+        )
+        rows["total"] = total
+        return pd.DataFrame.from_dict(
+            rows, orient="index", columns=["peak", "daylight", "eclipse"]
+        ).rename_axis("item")
+
+
+def _get_load_items(
+    loads: PowerLoads,
+    duty: DutyCycles,
+    payload_power: float | None,
+    n_instruments: int,
+) -> tuple[LoadItem, ...]:
+    """
+    Gets the loads of the activities of a spacecraft and their duty cycles,
+    raising a `ValueError` for an activity with only one of them. All of its
+    instruments observe at once.
+    """
+    items = [LoadItem(name="idle", load=loads.idle)]
+    imaging = payload_power
+    if loads.imaging is not None:
+        imaging = loads.imaging * max(1, n_instruments)
+    for name, load in (
+        ("imaging", imaging),
+        ("slewing", loads.slewing),
+        ("transmitting", loads.transmitting),
+    ):
+        cycle = getattr(duty, name)
+        if cycle is None:
+            if load:
+                raise ValueError(
+                    f"the load of {name} ({load:g} W) needs its duty cycle: give "
+                    + "it (in the sizing's `duty`), which may be 0"
+                )
+            continue
+        if load is None:
+            raise ValueError(
+                f"the duty cycle of {name} needs its load: give it (in the "
+                + "sizing's `loads`"
+                + (" or the instruments' resources)" if name == "imaging" else ")")
+            )
+        daylight, eclipse = cycle if isinstance(cycle, tuple) else (cycle, cycle)
+        items.append(
+            LoadItem(name=name, load=load, daylight_duty=daylight, eclipse_duty=eclipse)
+        )
+    return tuple(items)
 
 
 def compute_orientation_factor(
@@ -273,22 +424,32 @@ class PowerSystem(BaseModel):
         return self.orientation_factor
 
     def get_array_power(
-        self, load: float, eclipse_fraction: float | npt.ArrayLike
+        self,
+        load: float,
+        eclipse_fraction: float | npt.ArrayLike,
+        eclipse_load: float | None = None,
     ) -> float | npt.NDArray:
         """
         Gets the power the arrays must give in daylight to power a load in
         daylight and to charge the battery to power it in eclipse.
 
         Args:
-            load (float): The load (watts), in daylight and eclipse.
+            load (float): The mean load (watts), in daylight and eclipse.
             eclipse_fraction (float | numpy.typing.ArrayLike): The fraction
                 of the orbit in eclipse.
+            eclipse_load (float | None): The mean load (watts) in eclipse, if
+                it differs from that in daylight, or `None`.
 
         Returns:
             float | numpy.typing.NDArray: The power (watts) at the end of
                 life.
         """
         daylight = 1 - np.asarray(eclipse_fraction, dtype=float)
+        if eclipse_load is not None and eclipse_load != load:
+            return to_float(
+                eclipse_load * (1 - daylight) / self.eclipse_efficiency / daylight
+                + load / self.daylight_efficiency
+            )
         power = (
             load
             * (
@@ -350,9 +511,7 @@ class PowerSystem(BaseModel):
         Returns:
             float: The beta angle (degrees).
         """
-        least, greatest = beta_angles
-        steps = max(1, math.ceil((greatest - least) / 0.25))
-        angles = np.linspace(least, greatest, steps + 1)
+        angles = _get_beta_grid(beta_angles)
         return float(angles[np.argmax(self.get_area_per_power(altitude, angles, life))])
 
     def get_supply(
@@ -398,7 +557,7 @@ class PowerSystem(BaseModel):
             )
         altitude = get_mean_altitude(orbit)
         eclipse = compute_eclipse_fraction(altitude, sized.beta_angle)
-        power = float(self.get_array_power(sized.load, eclipse))
+        power = float(self.get_array_power(sized.load, eclipse, sized.eclipse_load))
         if isinstance(self.orientation_factor, str):
             if beta_angle is None:
                 beta_angle = _compute_beta_angle(orbit, start)
@@ -427,7 +586,16 @@ class SizedPowerSystem(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     load: float = Field(
-        ..., ge=0, description="The load (watts), in daylight and eclipse."
+        ...,
+        ge=0,
+        description="The mean load (watts) in daylight (and in eclipse, without "
+        + "an `eclipse_load`).",
+    )
+    eclipse_load: float | None = Field(
+        None,
+        ge=0,
+        description="The mean load (watts) in eclipse, or `None` for that in "
+        + "daylight.",
     )
     eclipse_fraction: float = Field(
         ...,
@@ -656,6 +824,14 @@ def compute_longest_eclipse_fraction(
     return float(compute_eclipse_fraction(get_mean_altitude(orbit), least))
 
 
+def _get_beta_grid(beta_angles: tuple[float, float]) -> npt.NDArray:
+    """Gets the beta angles to search between the least and greatest, in steps
+    of a quarter of a degree at most."""
+    least, greatest = beta_angles
+    steps = max(1, math.ceil((greatest - least) / 0.25))
+    return np.linspace(least, greatest, steps + 1)
+
+
 @dataclasses.dataclass(frozen=True)
 class _WorstCase:
     """
@@ -667,8 +843,12 @@ class _WorstCase:
     """The longest fraction of the orbit in eclipse, at the least beta angle."""
     beta_angle: float
     """The beta angle (degrees) at which the arrays need the largest area."""
-    area_per_power: float
-    """That area (square meters) per watt of load."""
+    array_area: float
+    """That area (square meters)."""
+    load: float
+    """The mean load (watts) in daylight, with that of the arrays' drag."""
+    eclipse_load: float
+    """The mean load (watts) in eclipse, with that of the arrays' drag."""
 
 
 def _get_worst_case(
@@ -676,31 +856,65 @@ def _get_worst_case(
     orbit: AllOrbits,
     life: float,
     ranges: Iterable[tuple[float, float]],
+    loads: tuple[float, float],
+    power_per_area: float = 0.0,
 ) -> _WorstCase:
     """
     Gets the worst cases for which to size a power system, over ranges of
     the magnitudes of the beta angle (one, or those of the members of a
     constellation), raising an `OrbitError` if its arrays collect no power,
     and warning of an orbit that is not near-circular.
+
+    The loads are the means in daylight and in eclipse, to both of which adds
+    the power of the thrusters that hold the drag of the arrays (per area). For
+    arrays of area `a` per watt of a load at all times, and `d` per watt of one in
+    daylight alone, a power `k` per area, and loads `P_e` in eclipse and `P_d` in
+    daylight, their area is `(P_e a + (P_d - P_e) d) / (1 - k a)`.
     """
+    # pylint: disable=too-many-positional-arguments
+    if min(loads) < 0:
+        raise ValueError("the load must not be negative")
     warn_if_eccentric(orbit)
     altitude = get_mean_altitude(orbit)
     ranges = sorted(set(ranges))
-    angles = [
-        power_system.get_worst_beta_angle(altitude, beta_angles, life)
-        for beta_angles in ranges
-    ]
-    areas = power_system.get_area_per_power(altitude, angles, life)
-    worst = int(np.argmax(areas))
-    if not math.isfinite(areas[worst]):
+    angles = np.concatenate([_get_beta_grid(beta_angles) for beta_angles in ranges])
+    per_power = np.asarray(power_system.get_area_per_power(altitude, angles, life))
+    if not np.all(np.isfinite(per_power)):
+        worst = int(np.argmax(per_power))
         raise OrbitError(
             f"the solar arrays collect no power at a beta angle of "
             f"{angles[worst]:.4g} degrees"
         )
+    fractions = np.asarray(compute_eclipse_fraction(altitude, angles))
+    # of the area for a load at all times, the part for that in daylight
+    in_daylight = per_power * np.asarray(
+        power_system.get_array_power(1.0, fractions, 0.0)
+        / power_system.get_array_power(1.0, fractions)
+    )
+    daylight, eclipse = loads
+    gain = power_per_area * per_power
+    if np.any(gain >= 1):
+        raise OrbitError(
+            "the drag of the solar arrays needs more power of the thrusters "
+            + "than the arrays give"
+        )
+    areas = eclipse / (1 - gain) * per_power
+    if daylight != eclipse:
+        areas = areas + (daylight - eclipse) / (1 - gain) * in_daylight
+    # (with no load, that of any load)
+    worst = int(np.argmax(areas if max(loads) > 0 else per_power))
+    area = float(areas[worst])
+    if daylight == eclipse:
+        daylight = eclipse = float(eclipse / (1 - gain[worst]))
+    else:
+        daylight += power_per_area * area
+        eclipse += power_per_area * area
     return _WorstCase(
         eclipse_fraction=float(compute_eclipse_fraction(altitude, ranges[0][0])),
-        beta_angle=angles[worst],
-        area_per_power=float(areas[worst]),
+        beta_angle=float(angles[worst]),
+        array_area=area,
+        load=daylight,
+        eclipse_load=eclipse,
     )
 
 
@@ -710,6 +924,7 @@ def size_power_system(
     orbit: AllOrbits,
     life: float,
     start: datetime | None = None,
+    eclipse_load: float | None = None,
 ) -> SizedPowerSystem:
     """
     Sizes an electrical power system for a load in daylight and eclipse in
@@ -718,63 +933,64 @@ def size_power_system(
     angle of the life (or the power system's, see
     `PowerSystem.get_beta_angles`): solar arrays that give, at the end of
     the life, the power of the load in daylight and the power to charge the
-    battery for the eclipse, `P (T_e / X_e + T_d / X_d) / T_d`, over the
+    battery for the eclipse, `(P_e T_e / X_e + P_d T_d / X_d) / T_d`, over the
     solar power their area collects, at the beta angle where that needs the
     largest area (see `PowerSystem.get_worst_beta_angle`); arrays whose
     mass is their power facing the sun at the start of life over their
-    specific power; a battery whose capacity, `P T_e / (DoD n)`, powers the
+    specific power; a battery whose capacity, `P_e T_e / (DoD n)`, powers the
     load through the longest eclipse (at the least beta angle); and
     regulation and distribution of a fixed mass and a mass per watt of the
-    load.
+    load (the greater of those in daylight and in eclipse).
 
     Args:
         power_system (PowerSystem): The assumptions of the power system.
-        load (float): The load (watts), in daylight and eclipse.
+        load (float): The mean load (watts), in daylight and eclipse.
         orbit (AllOrbits): The orbit.
         life (float): The life (years).
         start (datetime.datetime | None): The start of the life, by default
             the epoch of the orbit.
+        eclipse_load (float | None): The mean load (watts) in eclipse, if it
+            differs from that in daylight, or `None`.
 
     Returns:
         SizedPowerSystem: The sized power system.
 
     Raises:
-        ValueError: If the load is negative.
+        ValueError: If a load is negative.
         OrbitError: If the arrays collect no power at a beta angle of the
             life (arrays fixed in the local horizontal plane at 90 degrees).
     """
     beta_angles = power_system.get_beta_angles(orbit, life, start)
-    worst = _get_worst_case(power_system, orbit, life, [beta_angles])
-    return _build_power_system(power_system, load, orbit, worst)
+    loads = (load, load if eclipse_load is None else eclipse_load)
+    worst = _get_worst_case(power_system, orbit, life, [beta_angles], loads)
+    return _build_power_system(power_system, orbit, worst)
 
 
 def _build_power_system(
-    power_system: PowerSystem, load: float, orbit: AllOrbits, worst: _WorstCase
+    power_system: PowerSystem, orbit: AllOrbits, worst: _WorstCase
 ) -> SizedPowerSystem:
     """
-    Sizes an electrical power system for a load (see `size_power_system`)
-    in the worst cases of its life.
+    Sizes an electrical power system (see `size_power_system`) for the worst
+    cases of its life.
     """
-    if load < 0:
-        raise ValueError("the load must not be negative")
-    area = load * worst.area_per_power
-    rated = area * power_system.irradiance * power_system.efficiency
+    rated = worst.array_area * power_system.irradiance * power_system.efficiency
     period = orbit.get_orbit_period().total_seconds()
     capacity = (
-        load
+        worst.eclipse_load
         * worst.eclipse_fraction
         * period
         / 3600
         / (power_system.depth_of_discharge * power_system.discharge_efficiency)
     )
     return SizedPowerSystem(
-        load=load,
+        load=worst.load,
+        eclipse_load=worst.eclipse_load,
         eclipse_fraction=worst.eclipse_fraction,
         beta_angle=worst.beta_angle,
-        array_area=area,
+        array_area=worst.array_area,
         array_mass=rated / power_system.specific_power,
         battery_capacity=capacity,
         battery_mass=capacity / power_system.specific_energy,
         distribution_mass=power_system.fixed_mass
-        + power_system.distribution_specific_mass * load,
+        + power_system.distribution_specific_mass * max(worst.load, worst.eclipse_load),
     )
