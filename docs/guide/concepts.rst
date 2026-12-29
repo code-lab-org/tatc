@@ -99,7 +99,8 @@ raise a ``ValueError`` for a time without one, rather than guess. Times in
 results are in UTC.
 
 The equator crossing time of a sun-synchronous orbit, and columns such as
-``solar_time`` (hours), are in local solar time.
+``solar_time`` (hours), are in local solar time. Give a crossing time as a time or
+its text, such as ``time(10, 30)`` or ``"10:30"``, not as a number of hours.
 
 Columns of Results
 ==================
