@@ -234,13 +234,18 @@ def _local_imports(function: types.FunctionType) -> list[tuple[str, Any]]:
             except ImportError:
                 continue
         value: Any = _import(module) or sys.modules.get(module)
-        if value is not None and name is None:
-            value = sys.modules.get(module.partition(".")[0])
-        elif value is not None and name:
-            submodule = sys.modules.get(f"{module}.{name}")
-            value = getattr(value, name, submodule)
-        if value is not None:
-            found.append((variable, value))
+        if value is None:
+            continue
+        if name is None:
+            value = sys.modules[module.partition(".")[0]]
+        elif name and hasattr(value, name):
+            value = getattr(value, name)
+        elif name:  # a submodule that is not loaded yet
+            submodule = f"{module}.{name}"
+            value = _import(submodule) or sys.modules.get(submodule)
+            if value is None:
+                continue
+        found.append((variable, value))
     return found
 
 

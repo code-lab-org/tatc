@@ -27,7 +27,7 @@ import re
 import sys
 import textwrap
 import types
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, time, timedelta
 from enum import Enum
 from pathlib import Path, PurePath
@@ -59,7 +59,6 @@ from .sources import (
     _LOCAL_LOADS,
     _ROOT,
     _global_names,
-    _imported_names,
     _is_own_file,
     _is_own_module,
     _is_tatc_module,
@@ -233,17 +232,27 @@ def _fields_of(value: Any) -> Iterator[tuple[str, Any, str, bool]] | None:
             return ((str(name), item, "", False) for name, item in described.items())
         return None
     if _is_own_module(kind.__module__):
-        attributes = {
-            name: item
-            for name, item in getattr(value, "__dict__", {}).items()
-            if not name.startswith("_")
-        }
+        attributes = _attributes_of(value)
         if attributes:
             return (
                 (name, item, texts.get(name, ""), False)
                 for name, item in attributes.items()
             )
     return None
+
+
+def _attributes_of(value: Any) -> dict[str, Any]:
+    """Gets the public attributes of an object, by name (also those of the
+    `__slots__` of its class)."""
+    names = list(getattr(value, "__dict__", {}))
+    for kind in type(value).__mro__:
+        slots = vars(kind).get("__slots__", ())
+        names += [slots] if isinstance(slots, str) else list(slots)
+    return {
+        name: getattr(value, name)
+        for name in dict.fromkeys(names)
+        if not name.startswith("_") and hasattr(value, name)
+    }
 
 
 def _model_fields(kind: type) -> Mapping[str, Any]:
@@ -306,6 +315,29 @@ def _short(text: str) -> str:
     return text if len(text) <= _MAX_TEXT else text[: _MAX_TEXT - 4] + " ..."
 
 
+def _describe(value: Any) -> str:
+    """
+    Gets the text of a value that is not plain: of data, of an entry of the
+    catalog by its identifier, of a function by its name, and of others by
+    their representation, or their type if it has none of its own.
+    """
+    if value is None:
+        return "none"
+    data = _data(value)
+    if data is not None:
+        return data
+    if isinstance(value, (InstrumentEntry, SystemEntry)):
+        return f"catalog entry {value.id}"
+    if isinstance(value, type) or _is_function(value):
+        return name_of(value)
+    try:
+        text = repr(value)
+    except Exception:  # pylint: disable=broad-exception-caught
+        text = ""
+    # (that of `object` has only the address of the object)
+    return type(value).__qualname__ if not text or " at 0x" in text else _short(text)
+
+
 def _data(value: Any) -> str | None:
     """
     Gets the text of data (a table, an array, or a geometry), or `None` if a
@@ -322,7 +354,7 @@ def _data(value: Any) -> str | None:
         shape = " x ".join(map(str, value.shape))
         if value.dtype.kind in "iuf":
             low, high = np.nanmin(value), np.nanmax(value)
-            return f"{shape} values from {low:g} to {high:g}"
+            return f"{shape} values from {number_text(low)} to {number_text(high)}"
         return f"{shape} values ({value.dtype})"
     if isinstance(value, shapely.Geometry):
         text = value.wkt
@@ -494,11 +526,16 @@ def _defaults_of(kind: type) -> Iterator[tuple[str, Any]]:
     name."""
     if issubclass(kind, tuple):
         yield from getattr(kind, "_field_defaults", {}).items()
+    missing = (dataclasses.MISSING, PydanticUndefined, None)
     for name, field in _model_fields(kind).items():
-        if not any(
-            field.default is m for m in (dataclasses.MISSING, PydanticUndefined)
-        ):
+        if not any(field.default is m for m in missing[:2]):
             yield name, field.default
+        elif not any(field.default_factory is m for m in missing):
+            try:
+                value = field.default_factory()
+            except Exception:  # pylint: disable=broad-exception-caught
+                continue  # (such as one by the values of other fields)
+            yield name, value
 
 
 def _given_by(function: functools.partial) -> frozenset[str]:
@@ -511,7 +548,7 @@ def _given_by(function: functools.partial) -> frozenset[str]:
         return frozenset(function.keywords)
 
 
-def _number(value: Any) -> str:
+def number_text(value: Any) -> str:
     """Gets the text of a number, without the decimals of a whole one."""
     value = _plain(value)
     whole = isinstance(value, float) and value.is_integer() and abs(value) < 1e15
@@ -520,7 +557,7 @@ def _number(value: Any) -> str:
 
 def _bound(value: Any) -> str:
     """Gets the text of a bound of a design variable."""
-    return "a function of the design" if callable(value) else _number(value)
+    return "a function of the design" if callable(value) else number_text(value)
 
 
 def _options(node: Categorical | Subset) -> str:
@@ -528,7 +565,8 @@ def _options(node: Categorical | Subset) -> str:
     if callable(node.options):
         return "options by a function of the design"
     return ", ".join(
-        "none" if option is None else _number(option) for option in node.options
+        number_text(option) if isinstance(option, _PLAIN) else _describe(option)
+        for option in node.options
     )
 
 
@@ -556,7 +594,7 @@ def describe_domain(node: Variable) -> tuple[str, str]:
         kind = "real" if isinstance(node, Real) else "integer"
         values = f"{_bound(node.low)} to {_bound(node.high)}"
         if node.step is not None:
-            values += f" by {_number(node.step)}"
+            values += f" by {number_text(node.step)}"
         elif getattr(node, "log", False):
             values += " (continuous, logarithmic)"
         else:
@@ -585,8 +623,8 @@ class Inventory:
             the same.
         texts (set[str]): The text among the values and in the code of the
             study's own functions, which may identify entries of the catalog.
-        reads_catalog (bool): Whether the study's own functions refer to the
-            catalog.
+        catalog_kinds (set[str]): The kinds of the entries of the catalog
+            that the study's own functions look up (see `kind_of`).
     """
 
     # pylint: disable=too-many-instance-attributes
@@ -598,18 +636,29 @@ class Inventory:
         self.functions: list[dict[str, Any]] = []
         self.entries: dict[tuple[str, str], InstrumentEntry | SystemEntry] = {}
         self.texts: set[str] = set()
-        self.reads_catalog = False
+        self.catalog_kinds: set[str] = set()
         self._names: dict[str, Any] = {}  # the globals listed, by name
+        self._reserved: set[str] = set()  # the names of what is not a global
         self._seen: dict[int, Any] = {}  # what is listed (kept, for its identity)
+        self._paths: dict[int, str] = {}  # the names of what is listed
         self._classes: set[int] = set()  # those that have a row
         self._defaults: set[tuple[int, frozenset[str]]] = set()  # those listed
 
-    def _first(self, value: Any) -> bool:
-        """Whether an object is not listed yet (and notes that it is)."""
+    def _first(self, value: Any, name: str = "") -> bool:
+        """Whether an object is not listed yet (and notes that it is, by its
+        name, if it has one)."""
         if id(value) in self._seen:
             return False
         self._seen[id(value)] = value
+        if name:
+            self._paths[id(value)] = name
         return True
+
+    def _add_same(self, row: Callable[[str], None], name: str, value: Any) -> None:
+        """Adds a row of an object that is listed by another name."""
+        path = self._paths.get(id(value), name)
+        if path != name:
+            row(f"same as {path}")
 
     def leave(self, value: Any) -> None:
         """
@@ -619,6 +668,19 @@ class Inventory:
             value (Any): The object.
         """
         self._first(value)
+
+    def reserve(self, names: Iterable[str]) -> None:
+        """
+        Keeps names for the values of the study that have them (its design
+        variables, its arguments, and its metrics), so that a global of the
+        same name has another, and notes of one are not of the other.
+
+        Args:
+            names (Iterable[str]): The names, or the paths, of the values.
+        """
+        for name in names:
+            # (and those of what holds them, such as `layout` of `layout.planes`)
+            self._reserved.update((name, re.split(r"[.\[]", name, maxsplit=1)[0]))
 
     # design spaces
 
@@ -668,6 +730,7 @@ class Inventory:
                 self.add_function(node.sampler, f"distribution of {path}")
             if distribution is None:
                 distribution = name_of(node.sampler)
+            self.reserve([path])
             self.uncertainties.append(
                 {
                     "name": path,
@@ -678,16 +741,16 @@ class Inventory:
         elif isinstance(node, Derived):
             self.add_function(node.function, f"value of {path}")
         elif isinstance(node, Fixed):
+            self.reserve([path])
             self.add(path, node.value, "design space")
 
     def _add_decision(self, name: str, kind: str, values: str) -> None:
+        self.reserve([name])
         self.decisions.append({"name": name, "kind": kind, "values": values})
 
     def _text(self, value: Any) -> Any:
         """Gets the text (or number) of a value in a cell of a table."""
-        if isinstance(value, _PLAIN):
-            return _plain(value)
-        return _data(value) or _short(repr(value))
+        return _plain(value) if isinstance(value, _PLAIN) else _describe(value)
 
     # values
 
@@ -720,9 +783,10 @@ class Inventory:
         depth: int = 0,
     ) -> None:
         """
-        Adds a value, and those within it by their paths, but objects that
-        are already added. A `None` is listed as `none` within others (such
-        as the options of a model that are not used, or left to TAT-C).
+        Adds a value, and those within it by their paths, or the path of an
+        object that is already added. A `None` is listed as `none`, and an
+        empty container as `empty`, but as arguments that a study does not
+        use.
 
         Args:
             name (str): The name of the value, or its path.
@@ -758,8 +822,9 @@ class Inventory:
             isinstance(value, Enum) or _is_function(value)
         ):
             self.add_class(type(value), f"class of {name}", made=False)
+        listed = bool(depth) or part in ("design space", "functions")
         if value is None:
-            if depth or part == "design space":
+            if listed:
                 row("none")
             return
         if isinstance(value, str):
@@ -784,7 +849,7 @@ class Inventory:
             return
         if isinstance(value, (InstrumentEntry, SystemEntry)):
             self.add_texts(value)
-            row(f"catalog entry {value.id}")
+            row(_describe(value))
             return
         if isinstance(value, Node):
             row(_short(repr(value)))
@@ -812,8 +877,8 @@ class Inventory:
         else:
             fields = _fields_of(value)
             if fields is None:
-                row(type(value).__qualname__)
-            elif self._first(value):
+                row(_describe(value))
+            elif self._first(value, name):
                 for field, item, text, is_default in fields:
                     self.add(
                         f"{name}.{field}",
@@ -823,16 +888,30 @@ class Inventory:
                         default or is_default,
                         depth + 1,
                     )
+            else:
+                self._add_same(row, name, value)
             return
         if not items:
+            if listed and not default:
+                row("empty")
             return
-        if self._first(value):
+        if not self._first(value, name):
+            self._add_same(row, name, value)
+        else:
             for key, item in items[:_MAX_ITEMS]:
                 self.add(key, item, part, description, default, depth + 1)
             if len(items) > _MAX_ITEMS:
                 row(f"{len(items)} items, of which the first {_MAX_ITEMS} are listed")
 
     # functions
+
+    def _note_lookup(self, function: Any) -> None:
+        """Notes the kinds of the entries of the catalog that a function of
+        TAT-C looks up, if any."""
+        if isinstance(function, types.FunctionType) and _is_tatc_module(
+            function.__module__
+        ):
+            self.catalog_kinds.update(_LOOKUPS.get(function.__name__, ()))
 
     def add_function(
         self,
@@ -856,6 +935,7 @@ class Inventory:
         """
         # pylint: disable=too-many-branches
         path = path or role
+        self._note_lookup(function)
         if isinstance(function, type):
             self.add_class(function, role)
             return
@@ -974,11 +1054,6 @@ class Inventory:
                 self._add_reference(name, value.cell_contents, function)
             except ValueError:  # an empty cell
                 continue
-        self.reads_catalog |= any(
-            f"{module}.".startswith("tatc.catalog.")
-            or (module == "tatc" and "catalog" in names)
-            for module, _, names in _imported_names(function.__code__)
-        )
         referenced = [
             (name, function.__globals__[name], chains)
             for name, chains in _global_names(function.__code__).items()
@@ -1007,9 +1082,7 @@ class Inventory:
         (`own`, rather than an attribute of an installed module), or a
         function or a class of the study's own.
         """
-        module = getattr(value, "__module__", None) or ""
-        if isinstance(module, str) and module.startswith("tatc.catalog"):
-            self.reads_catalog = True
+        self._note_lookup(value)
         if _is_function(value):
             if _is_own_function(value):
                 self.add_function(value, f"used by {name_of(function)}", name)
@@ -1020,9 +1093,13 @@ class Inventory:
             return
         if not own:
             return
+        if self._paths.get(id(value)) == name:  # (an argument of the study)
+            return
         # (another value of the name is told apart by the function's name, and
         # those of functions of the same name by a number)
         path = name
+        if name in self._reserved:
+            path = f"{name_of(function)}: {name}"
         for number in itertools.count(1):
             if path not in self._names:
                 self._names[path] = value
@@ -1033,6 +1110,25 @@ class Inventory:
             path = f"{name_of(function)}: {name}"
             if number > 1:
                 path += f" ({number})"
+
+
+_LOOKUPS = {
+    "build_constellation": ("instrument",),
+    "build_payload": ("instrument",),
+    "find_entry": ("instrument",),
+    "find_reference": ("instrument",),
+    "get_entry": ("instrument",),
+    "get_entry_ids": ("instrument",),
+    "list_entries": ("instrument",),
+    "get_spacecraft": ("system",),
+    "get_spacecraft_system": ("system",),
+    "get_system": ("system",),
+    "get_system_ids": ("system",),
+    "get_transmitters": ("system",),
+    "list_systems": ("system",),
+}
+"""The functions of TAT-C that look up entries of the catalog by their
+identifiers, with the kinds of the entries (see `kind_of`)."""
 
 
 def kind_of(entry: InstrumentEntry | SystemEntry) -> str:

@@ -43,7 +43,7 @@ from ..catalog import (
 from .archives import decode_plain, encode_plain, read_frame, write_frame
 from .criteria import Criteria, Objectives
 from .fingerprint import _fingerprint_of, _is_own_class, compare_definitions
-from .inventory import Inventory, kind_of
+from .inventory import Inventory, kind_of, number_text
 from .space import STATUS_COLUMNS, Design
 from .statistics import Maximum, Mean, Minimum, Quantile, StandardDeviation
 from .study import Study
@@ -89,7 +89,17 @@ _TABLES: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     "catalog": (
         "Catalog entries",
-        ("id", "name", "kind", "configuration", "tier", "value", "origin", "source"),
+        (
+            "id",
+            "name",
+            "kind",
+            "configuration",
+            "basis",
+            "tier",
+            "value",
+            "origin",
+            "source",
+        ),
     ),
     "metrics": ("Metrics", ("name", "units", "description", "source")),
     "functions": (
@@ -146,7 +156,9 @@ class StudyRecord:  # pylint: disable=too-many-instance-attributes
             a `default` of TAT-C, rather than given by the study.
         catalog (pandas.DataFrame): The values of the entries of the catalog
             that the study uses: the `id`, `name`, and `kind` of the entry,
-            its `configuration` and the validation `tier` of that, and the
+            its `configuration`, the `basis` of that (`given` to
+            `record_study`, or `inferred` from the names in the study, which
+            may also name other things) and its validation `tier`, and the
             name (`value`), `origin` (such as `nominal` or `measured`), and
             `source` of each value.
         metrics (pandas.DataFrame): The metrics of the results: the `name`,
@@ -337,7 +349,14 @@ class StudyRecord:  # pylint: disable=too-many-instance-attributes
             "",
             text,
             "",
-            *_table(front.rename(columns=titles)),
+            # (statistics to six digits, as the summary has them in full)
+            *_table(
+                front.rename(columns=titles),
+                [
+                    12 if generic_path(str(c)) in set(self.decisions["name"]) else 6
+                    for c in front.columns
+                ],
+            ),
         ]
 
     # files
@@ -502,12 +521,16 @@ def record_study(
 
     The entries of the instrument and system catalog that the study uses are
     recorded with the validation tier of each configuration that it uses, and
-    the source of each value. They are found by the identifiers, names, or
-    aliases in the design space (the options of its variables, and the
-    branches of its choices), the scenarios, and the values and functions of
-    the study, if its functions get entries from the catalog (and their configurations
-    likewise, or else the default); name others in `catalog`, such as that of
-    an instrument that is built before the study is defined.
+    the source of each value. They are inferred, if the functions of the study
+    look up entries of the catalog, by the identifiers, names, aliases, and
+    references (such as `atms:swath_noaa_20`) in its design space (the options
+    of its variables, and the branches of its choices), its scenarios, and its
+    values and functions. Their configurations are inferred likewise, with the
+    default. As a word may name something else, the `basis` of these rows is
+    `inferred`: name the entries and their configurations in `catalog` to
+    record just those of an entry, and name there others that the study uses,
+    such as an instrument that is built before the study is defined, or those
+    that the satellites of a system carry.
 
     Args:
         study (Study): The study.
@@ -533,7 +556,7 @@ def record_study(
         descriptions (Mapping[str, str] | None): Descriptions of values and
             metrics, by name.
         catalog (Iterable[str] | Mapping[str, str | None]): The identifiers
-            (or names or aliases) of other entries of the catalog that the
+            (or names or aliases) of entries of the catalog that the
             study uses, or a mapping of each to the configuration that it
             uses (`None` for the default). Of an instrument and a system of
             the same identifier, a configuration names the one that has it.
@@ -559,8 +582,9 @@ def record_study(
         results = results.reset_index(drop=True)
     if summary is None and results is not None and criteria is not None:
         summary = summarize(results, criteria)
-    inventory = _take_inventory(study)
     paths = {path for design in designs for path in design.flat()}
+    metrics = _get_metrics(results, paths, criteria)
+    inventory = _take_inventory(study, [row["name"] for row in metrics])
     given: dict[str, dict[str, str]] = {
         "units": dict(units or {}),
         "source": dict(sources or {}),
@@ -570,7 +594,7 @@ def record_study(
         "decisions": inventory.decisions,
         "uncertainties": inventory.uncertainties,
         "assumptions": inventory.assumptions,
-        "metrics": _get_metrics(results, paths, criteria),
+        "metrics": metrics,
     }
     _annotate(frames, given)
     noted = {row["name"]: row for rows in frames.values() for row in rows}
@@ -582,7 +606,8 @@ def record_study(
             "units": noted.get(name, {}).get("units", ""),
         }
         for scenario, values in (study.scenarios or {}).items()
-        for name, value in values.items()
+        # (one that gives no value is the study as its design space has it)
+        for name, value in (values or {"": "no overrides"}).items()
     ]
     frames["catalog"] = _get_catalog(inventory, catalog)
     frames["functions"] = inventory.functions
@@ -652,10 +677,11 @@ def _designs_in(study: Study, results: pd.DataFrame) -> list[Design]:
     return designs
 
 
-def _take_inventory(study: Study) -> Inventory:
+def _take_inventory(study: Study, metrics: Iterable[str] = ()) -> Inventory:
     """
     Lists the values and functions that define a study: its design space, and
-    its other arguments but its settings (which the record gives apart).
+    its other arguments but its settings (which the record gives apart). The
+    globals of the names of its `metrics` have others.
     """
     # pylint: disable=protected-access
     inventory = Inventory()
@@ -667,6 +693,7 @@ def _take_inventory(study: Study) -> Inventory:
         for name, value in _get_arguments(study).items()
         if name not in settings and value is not None
     }
+    inventory.reserve([*arguments, *metrics])
     inventory.leave(study)  # (which its own methods, if functions of it, hold)
     # the parts before the functions, whose globals they often are
     for functions in (False, True):
@@ -762,16 +789,25 @@ def _parents_of(name: str) -> list[str]:
     """
     parents = []
     depth = 0
-    for i in range(len(name) - 1, 0, -1):
-        if name[i] == "]":
-            depth += 1
-        elif name[i] == "[":
-            depth -= 1
-            if depth == 0:
+    quote = ""  # (that of a key, whose text may have any of these characters)
+    skip = False
+    for i, character in enumerate(name):
+        if skip:
+            skip = False
+        elif quote:
+            skip = character == "\\"
+            quote = "" if character == quote else quote
+        elif depth and character in "'\"":
+            quote = character
+        elif character == "[":
+            if depth == 0 and i:
                 parents.append(name[:i])
-        elif name[i] == "." and depth == 0:
+            depth += 1
+        elif character == "]":
+            depth -= 1
+        elif character == "." and depth == 0 and i:
             parents.append(name[:i])
-    return parents
+    return parents[::-1]
 
 
 def _get_criteria(
@@ -826,7 +862,9 @@ def _get_criteria(
             described["source"] = requirement.source
         row = {
             "id": requirement.id or "",
-            "requirement": str(requirement),
+            # (with every digit of its value, unlike its text)
+            "requirement": f"{requirement.name} {requirement.operator} "
+            + number_text(requirement.value),
             "statistic": requirement.name,
             **described,
         }
@@ -858,21 +896,9 @@ def _get_catalog(
         KeyError: if the catalog has no entry of a name, or no entry of the
             name has a configuration.
     """
-    # pylint: disable=too-many-branches
     texts = {text.casefold() for text in inventory.texts}
-    entries: dict[tuple[str, str], InstrumentEntry | SystemEntry] = {}
+    entries = _infer_entries(inventory, texts)
     chosen: dict[tuple[str, str], str] = {}  # configurations, if given
-
-    def add(entry: InstrumentEntry | SystemEntry) -> None:
-        entries.setdefault((kind_of(entry), entry.id), entry)
-
-    for entry in inventory.entries.values():
-        add(entry)
-    if inventory.reads_catalog:
-        for ids, get in ((get_entry_ids, get_entry), (get_system_ids, get_system)):
-            for entry in map(get, ids()):
-                if _is_named(entry, texts) or _spacecraft_in(entry, texts):
-                    add(entry)
     given = catalog if isinstance(catalog, Mapping) else dict.fromkeys(catalog)
     for name, configuration in given.items():
         found = []
@@ -893,28 +919,34 @@ def _get_catalog(
             known = [key for entry in found for key in entry.configurations]
             raise KeyError(f"no configuration {configuration!r} of {name!r}: {known}")
         for entry in having:
-            add(entry)
-            if configuration is not None:
-                chosen[kind_of(entry), entry.id] = configuration
+            key = kind_of(entry), entry.id
+            entries.setdefault(key, entry)
+            chosen[key] = configuration or entry.default_configuration
     rows = []
     for (kind, _), entry in entries.items():
-        used = [key for key in entry.configurations if key.casefold() in texts]
         if (kind, entry.id) in chosen:
-            used = [chosen[kind, entry.id]]
+            used, basis = [chosen[kind, entry.id]], "given"
+        else:
+            used, basis = _infer_configurations(entry, texts), "inferred"
         members = _spacecraft_in(entry, texts) or getattr(entry, "spacecraft", ())
         validations = entry.validation.configurations
-        for key in used or [entry.default_configuration]:
+        for key in used:
             common = {
                 "id": entry.id,
                 "name": entry.name,
                 "kind": kind,
                 "configuration": key,
+                "basis": basis,
                 "tier": validations[key].tier.value,
             }
             sources = dict.fromkeys(
                 [
                     *_provenance_in(entry.configurations[key], members),
-                    *_provenance_in(members),
+                    *(
+                        (f"{member.id} {name}", origin, source)
+                        for member in members
+                        for name, origin, source in _provenance_in(member)
+                    ),
                 ]
             )
             rows += [
@@ -924,11 +956,80 @@ def _get_catalog(
     return rows
 
 
+def _infer_entries(
+    inventory: Inventory, texts: set[str]
+) -> dict[tuple[str, str], InstrumentEntry | SystemEntry]:
+    """
+    Gets the entries of the catalog that a study holds, and those named among
+    its texts, by kind and identifier, if its functions look up entries of the
+    kind. A system may be built with instruments (its payload), so those named
+    are of a study that looks up systems too, but by names that are not also
+    of a system.
+    """
+    entries = dict(inventory.entries)
+    kinds = inventory.catalog_kinds
+    found = {}
+    if "system" in kinds:
+        systems = map(get_system, get_system_ids())
+        found = {
+            ("system", entry.id): entry
+            for entry in systems
+            if _is_named(entry, texts) or _spacecraft_in(entry, texts)
+        }
+        if "instrument" not in kinds:
+            texts = texts - {
+                name
+                for entry in found.values()
+                for item in (entry, *getattr(entry, "spacecraft", ()))
+                for name in _names_of(item)
+            }
+    if kinds:
+        words = texts | {text.partition(":")[0] for text in texts}
+        for entry in map(get_entry, get_entry_ids()):
+            if _is_named(entry, words):
+                entries.setdefault(("instrument", entry.id), entry)
+    for key, system in found.items():
+        entries.setdefault(key, system)
+    return entries
+
+
+def _infer_configurations(
+    entry: InstrumentEntry | SystemEntry, texts: set[str]
+) -> list[str]:
+    """
+    Gets the configurations of an entry that a study may use: those of its
+    references among the texts (such as `atms:swath_noaa_20`), and, unless it
+    has only references, the default and those named among the texts.
+    """
+    names = _names_of(entry)
+    referred = []
+    for text in sorted(texts):
+        name, _, configuration = text.partition(":")
+        if configuration and name in names:
+            keys = {key.casefold(): key for key in entry.configurations}
+            try:
+                referred.append(
+                    entry.select_configuration(keys.get(configuration, configuration))
+                )
+            except (AttributeError, KeyError, ValueError):  # not a reference
+                continue
+    if referred and not names & texts:
+        return list(dict.fromkeys(referred))
+    used = [key for key in entry.configurations if key.casefold() in texts]
+    return list(dict.fromkeys([entry.default_configuration, *used, *referred]))
+
+
+def _names_of(entry: Any) -> set[str]:
+    """Gets the names of an entry or a spacecraft of the catalog (its
+    identifier, its name, and its aliases), without case."""
+    names = (entry.id, entry.name, *getattr(entry, "aliases", ()))
+    return {name.casefold() for name in names}
+
+
 def _is_named(entry: Any, texts: set[str]) -> bool:
     """Whether an entry or a spacecraft of the catalog is named (by its
     identifier, its name, or an alias, ignoring case) among texts."""
-    names = (entry.id, entry.name, *getattr(entry, "aliases", ()))
-    return any(name.casefold() in texts for name in names)
+    return not texts.isdisjoint(_names_of(entry))
 
 
 def _spacecraft_in(entry: InstrumentEntry | SystemEntry, texts: set[str]) -> list[Any]:
@@ -1066,17 +1167,20 @@ def _section(title: str, frame: pd.DataFrame) -> list[str]:
     return [f"## {title}", "", *_table(frame.rename(columns=titles))]
 
 
-def _table(frame: pd.DataFrame) -> list[str]:
-    """Writes a table in Markdown."""
+def _table(frame: pd.DataFrame, digits: Sequence[int] | None = None) -> list[str]:
+    """Writes a table in Markdown, with the numbers of each column to some
+    digits, or else in full."""
+    digits = digits or [0] * frame.shape[1]
     rows = [[_cell(column) for column in frame.columns], ["---"] * frame.shape[1]] + [
-        [_cell(value) for value in row]
+        [_cell(value, count) for value, count in zip(row, digits)]
         for row in frame.astype(object).itertuples(index=False, name=None)
     ]
     return ["| " + " | ".join(row) + " |" for row in rows] + [""]
 
 
-def _cell(value: Any) -> str:
-    """Writes a value in a cell of a table in Markdown."""
+def _cell(value: Any, digits: int = 0) -> str:
+    """Writes a value in a cell of a table in Markdown (a number to some
+    digits, or in full if 0)."""
     # pylint: disable=too-many-return-statements
     if value is None or value is pd.NaT or value is pd.NA:
         return ""
@@ -1087,7 +1191,7 @@ def _cell(value: Any) -> str:
             return ""
         if float(value).is_integer() and abs(value) < 1e15:
             return str(int(value))
-        return f"{value:.6g}"
+        return f"{value:.{digits}g}" if digits else repr(float(value))
     if isinstance(value, Mapping):
         return ", ".join(f"{_cell(k)}: {_cell(item)}" for k, item in value.items())
     if isinstance(value, (list, tuple)):

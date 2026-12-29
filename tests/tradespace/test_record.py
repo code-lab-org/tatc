@@ -26,7 +26,8 @@ from unittest import mock
 
 import numpy as np
 import pandas as pd
-from pydantic import BaseModel
+import shapely
+from pydantic import BaseModel, Field
 
 from tatc import __version__, catalog
 from tatc.schemas import Agility, Instrument
@@ -135,6 +136,28 @@ class Model(Base):
     def run(self, n):
         assert UNUSED
         return n * self.RATE + self.start
+
+
+class Slots:
+    """An object without a dictionary."""
+
+    __slots__ = ("rate", "_hidden")
+
+    def __init__(self, rate):
+        self.rate = rate
+
+
+@dataclasses.dataclass
+class Options:
+    """Options."""
+
+    values: list = dataclasses.field(default_factory=lambda: [7, 8])
+
+
+class Filters(BaseModel):
+    """Filters."""
+
+    values: list = Field(default_factory=lambda: [9])
 
 
 class Layout(NamedTuple):
@@ -559,6 +582,124 @@ class TestInventory(unittest.TestCase):
         self.assertEqual(set(functions), {"score", "shifted", "scaled"})
         self.assertIn("return n + SHIFT", functions["shifted"]["code"])
 
+    def test_submodules_that_are_not_loaded(self):
+        def score(n):
+            # pylint: disable-next=import-outside-toplevel, import-error
+            from record_other import helpers
+
+            return helpers.scaled(n)
+
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / "record_other"
+            package.mkdir()
+            (package / "__init__.py").write_text("", encoding="utf-8")
+            (package / "helpers.py").write_text(
+                "FACTOR = 42.5\n\ndef scaled(n):\n    return n * FACTOR\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(sys, "path", [folder, *sys.path]):
+                with mock.patch.dict(sys.modules):
+                    inventory = Inventory()
+                    inventory.add_function(score, "evaluate")
+        self.assertEqual(
+            [(row["name"], row["value"]) for row in inventory.assumptions],
+            [("FACTOR", 42.5)],
+        )
+
+    def test_objects_in_two_places(self):
+        def score(n, up, down):
+            return n * up.rate * down.rate
+
+        pair = functools.partial(score, up=LINK, down=LINK)
+        sources = {"evaluate.down": "Memo"}
+        record = record_study(Study(SPACE, build, pair), sources=sources)
+        values = by_name(record.assumptions)
+        self.assertEqual(values.value["evaluate.up.rate"], 1e6)
+        self.assertEqual(values.value["evaluate.down"], "same as evaluate.up")
+        self.assertEqual(values.source["evaluate.down"], "Memo")
+
+    def test_globals_with_names_of_the_study(self):
+        limit, score, unique = 3, 4, 5
+        plan = Link(6.0)
+
+        def evaluate_with(n):
+            return {"score": n * limit * score * unique * plan.rate}
+
+        space = DesignSpace(n=Integer(1, 2), limit=Real(1, 5, step=1))
+        study = Study(space, build, evaluate_with)
+        notes = {"limit": "km", "score": "points"}
+        record = record_study(study, {"score": "max"}, units=notes)
+        values = by_name(record.assumptions)
+        self.assertEqual(
+            dict(values.value),
+            {
+                "evaluate_with: limit": 3,
+                "evaluate_with: score": 4,
+                "unique": 5,
+                "plan.rate": 6.0,
+                "plan.margin": 3.0,
+            },
+        )
+        self.assertEqual(values.units["evaluate_with: limit"], "")
+        self.assertEqual(by_name(record.decisions).units["limit"], "km")
+        self.assertEqual(by_name(record.metrics).units["score"], "points")
+
+    def test_values_by_their_text(self):
+        inventory = Inventory()
+        for name, value in {
+            "range": range(1, 5),
+            "bytes": b"ab",
+            "complex": 1 + 2j,
+            "zone": timezone.utc,
+            "slots": Slots(4),
+            "object": object(),
+            "list": [],
+            "map": {},
+            "nothing": None,
+            "within": {"empty": (), "none": None},
+            "array": np.array([0.1234567891, *range(20)]),
+        }.items():
+            inventory.add(name, value, "functions")
+        self.assertEqual(
+            {row["name"]: row["value"] for row in inventory.assumptions},
+            {
+                "range": "range(1, 5)",
+                "bytes": "b'ab'",
+                "complex": "(1+2j)",
+                "zone": "datetime.timezone.utc",
+                "slots.rate": 4,
+                "object": "object",
+                "list": "empty",
+                "map": "empty",
+                "nothing": "none",
+                "within['empty']": "empty",
+                "within['none']": "none",
+                "array": "21 values from 0 to 19",
+            },
+        )
+
+    def test_options_that_are_objects(self):
+        inventory = Inventory()
+        entry = catalog.get_entry("viirs")
+        inventory.add_space(
+            DesignSpace(option=Categorical([entry, LINK, scaled, None, 1.5]))
+        )
+        self.assertEqual(
+            inventory.decisions[0]["values"],
+            f"catalog entry viirs, {LINK!r}, scaled, none, 1.5",
+        )
+
+    def test_defaults_by_factories(self):
+        def score(n):
+            return Options().values[0] * Filters().values[0] * n
+
+        inventory = Inventory()
+        inventory.add_function(score, "evaluate")
+        self.assertEqual(
+            {row["name"]: row["value"] for row in inventory.assumptions},
+            {"Options.values": "7, 8", "Filters.values": "9"},
+        )
+
     def test_classes_of_notebooks(self):
         cells = [
             "",
@@ -768,6 +909,11 @@ class TestRecord(unittest.TestCase):
         self.assertEqual(
             record.scenarios.to_numpy().tolist(),
             [["low", "limit", 1.0, "units"], ["high", "limit", 20.0, "units"]],
+        )
+        baseline = make_study(scenarios={"baseline": {}, "low": {"limit": 1.0}})
+        self.assertEqual(
+            record_study(baseline).scenarios.to_numpy().tolist(),
+            [["baseline", "", "no overrides", ""], ["low", "limit", 1.0, ""]],
         )
         self.assertEqual(record.settings["judged_across"], "scenario, by the worst")
         with self.assertRaisesRegex(ValueError, "scenarios that the study does not"):
@@ -988,6 +1134,63 @@ class TestCatalogRecord(unittest.TestCase):
         rows = record_study(Study(SPACE, of_both, len)).catalog
         self.assertEqual(set(rows.kind), {"instrument", "system"})
 
+    def test_configurations_are_inferred_with_the_default(self):
+        def score(_):
+            return {"cost": len(catalog.get_entry("abi").id), "pixels": 1}
+
+        study = Study(SPACE, build, score)
+        rows = record_study(study).catalog
+        self.assertEqual(set(rows.configuration), {"full_disk", "pixels"})
+        self.assertEqual(set(rows.basis), {"inferred"})
+        rows = record_study(study, catalog=["abi"]).catalog
+        self.assertEqual(set(rows.configuration), {"full_disk"})
+        self.assertEqual(set(rows.basis), {"given"})
+
+    def test_kinds_of_lookups(self):
+        def of_system(_):
+            return catalog.get_system("landsat")
+
+        def with_payload(_):
+            return catalog.get_system("jpss").build(START, payload="viirs")
+
+        def of_instrument(_):
+            return catalog.get_entry("landsat")
+
+        for build_of, expected in (
+            (of_system, {("system", "landsat")}),
+            (with_payload, {("system", "jpss"), ("instrument", "viirs")}),
+            (of_instrument, {("instrument", "oli")}),
+        ):
+            with self.subTest(name=build_of.__name__):
+                rows = record_study(Study(SPACE, build_of, len)).catalog
+                self.assertEqual(set(zip(rows.kind, rows["id"])), expected)
+
+    def test_payloads_of_constellations(self):
+        def build_with(d):
+            return build_constellation(d.layout, d.payload, epoch=START)
+
+        layout = planes_space(planes=1, altitude=500e3, inclination=60)
+        payloads = Categorical(["atms:swath_noaa_20", ("gmi", "cris:swath")])
+        space = DesignSpace(layout=layout, payload=payloads)
+        rows = record_study(Study(space, build_with, len)).catalog
+        found = set(zip(rows["id"], rows.configuration))
+        cris = catalog.get_entry("cris").select_configuration("swath")
+        default = catalog.get_entry("gmi").default_configuration
+        self.assertEqual(
+            found, {("atms", "swath_noaa_20"), ("gmi", default), ("cris", cris)}
+        )
+        # (also of the function itself, with some arguments)
+        partial = functools.partial(build_constellation, payload="viirs")
+        rows = record_study(Study(space, partial, len)).catalog
+        self.assertIn("viirs", set(rows["id"]))
+
+    def test_values_of_each_spacecraft(self):
+        rows = record_study(make_study(), catalog=["landsat"]).catalog
+        values = list(rows[rows.kind == "system"].value)
+        self.assertIn("landsat-8 launch_mass", values)
+        self.assertIn("landsat-9 launch_mass", values)
+        self.assertNotIn("launch_mass", values)
+
     def test_given(self):
         study = make_study()
         rows = record_study(study, catalog=["atms"]).catalog
@@ -1020,6 +1223,26 @@ class TestMarkdown(unittest.TestCase):
         for line in text.split("```python")[0].splitlines():
             if line.startswith("|"):
                 self.assertTrue(line.endswith(" |"))
+
+    def test_numbers_in_full(self):
+        speed = 299792.458
+
+        def score(n):
+            return {"score": n * speed}
+
+        space = DesignSpace(n=Integer(1, 2), limit=1234567.5)
+        study = Study(space, build, score, scenarios={"other": {"limit": 7654321.25}})
+        criteria = Criteria(
+            {"score": "min"}, requirements=[Requirement("score", "<=", 1234568.25)]
+        )
+        record = record_study(study, criteria, study.run())
+        self.assertEqual(record.requirements.requirement[0], "score <= 1234568.25")
+        text = record.to_markdown()
+        for number in (r"| score \<= 1234568.25 |", "| 299792.458 |", "| 1234567.5 |"):
+            self.assertIn(number, text)
+        self.assertIn("| other | limit | 7654321.25 |", text)
+        section = text.partition("## Efficient designs")[2].partition("## ")[0]
+        self.assertIn("| 299792 |", section)  # (a statistic, to six digits)
 
     def test_efficient_designs(self):
         text = self.record.to_markdown()
@@ -1175,6 +1398,44 @@ class TestArchive(unittest.TestCase):
         self.assertIn('"x\ry",0\r\n', text)
         pd.testing.assert_frame_equal(read_frame(text, columns), frame)
 
+    def test_arrays_in_full(self):
+        times = np.array(["2026-01-01T00:00:01", "NaT"], dtype="datetime64[ns]")
+        arrays = [
+            np.linspace(0, 1 / 3, 2000),
+            np.array([[1.5, np.nan], [np.inf, 0.1]], dtype=np.float32),
+            np.arange(6).reshape(1, 2, 3),
+            np.array([True, False]),
+            np.array(["a", "bcd"]),
+            times,
+            times - times[0],
+            np.array([1, "a", None], dtype=object),
+            np.array(2.5),
+            np.empty((0, 2)),
+        ]
+        frame = pd.DataFrame(
+            {"a": pd.Series([*arrays, {"b": arrays[0]}], dtype=object)}
+        )
+        text, columns = write_frame(frame)
+        *read, within = read_frame(text, json.loads(json.dumps(columns)))["a"]
+        for before, after in zip(arrays, read):
+            with self.subTest(dtype=before.dtype, shape=before.shape):
+                self.assertEqual(
+                    (after.dtype, after.shape), (before.dtype, before.shape)
+                )
+                np.testing.assert_array_equal(after, before)
+        np.testing.assert_array_equal(within["b"], arrays[0])
+
+    def test_other_data_in_full(self):
+        series = pd.Series(np.arange(500.0))
+        point = shapely.Point(1 / 3, 2 / 3).buffer(1)
+        values = [series, series.to_frame("x"), point, Link(np.arange(2000))]
+        frame = pd.DataFrame({"a": pd.Series(values, dtype=object)})
+        read = read_frame(*write_frame(frame))["a"].tolist()
+        self.assertEqual(len(read[0].splitlines()), 501)
+        self.assertEqual(len(read[1].splitlines()), 501)
+        self.assertTrue(shapely.from_wkt(read[2]).equals(point))
+        self.assertIn("1234", read[3])
+
     def test_refuses_pickles(self):
         study = make_study()
         record_study(study).save(self.path)
@@ -1219,6 +1480,15 @@ class TestPaths(unittest.TestCase):
         self.assertEqual(_parents_of("a.b[0].c"), ["a.b[0]", "a.b", "a"])
         self.assertEqual(_parents_of("a['x.y'].b"), ["a['x.y']", "a"])
         self.assertEqual(_parents_of("a"), [])
+        self.assertEqual(_parents_of("a['[0, 10)'].b"), ["a['[0, 10)']", "a"])
+        self.assertEqual(_parents_of("""a["it's ]"][1]"""), ["""a["it's ]"]""", "a"])
+        self.assertEqual(_parents_of(r"a['\\'].b"), [r"a['\\']", "a"])
+
+    def test_sources_of_mappings_by_intervals(self):
+        rates = {"[0, 10)": 1.0, "[10, 20)": 2.0}
+        study = Study(SPACE, build, lambda n: {"score": n * rates["[0, 10)"]})
+        record = record_study(study, sources={"rates": "Memo"})
+        self.assertEqual(list(record.assumptions.source)[-2:], ["Memo", "Memo"])
 
 
 if __name__ == "__main__":

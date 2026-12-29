@@ -6,8 +6,8 @@ with the types of their columns, and other values as JSON.
 
 A store of results (see `ResultStore`) also encodes values as JSON, but
 pickles those that JSON cannot hold, to give them back as they were: only a
-store of one's own is safe to read. Here, such values are given by their
-representations.
+store of one's own is safe to read. Here, arrays are given by their items,
+and other such values by their representations.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -18,10 +18,13 @@ import csv
 import io
 import json
 import math
+import sys
 from collections.abc import Callable, Mapping
 from typing import Any
 
+import numpy as np
 import pandas as pd
+import shapely
 
 from .store import _decode, _encode
 
@@ -81,15 +84,37 @@ def _write_column(column: pd.Series) -> tuple[str, list[str]]:
 
 def encode_plain(value: Any) -> Any:
     """
-    Encodes a value as JSON data (see `_encode`), or by its representation if
-    JSON cannot hold it: never as a pickled object, which a later version may
-    not read, and which it is not safe to.
+    Encodes a value as JSON data (see `_encode`), with what JSON cannot hold
+    in full as text: never as a pickled object, which a later version may not
+    read, and which it is not safe to.
     """
-    try:
-        encoded = _encode(value)
-    except Exception:  # pylint: disable=broad-exception-caught
-        return repr(value)  # of an object that cannot be pickled, either
-    return repr(value) if _is_pickled(encoded) else encoded
+    return _encode(value, _encode_other)
+
+
+def _encode_other(value: Any) -> Any:
+    """
+    Encodes a value that JSON cannot hold: an array by its type, shape, and
+    items (which is decoded as an array), and others by text that leaves
+    nothing out: tables as comma-separated values, geometries as well-known
+    text, and others by their representations.
+    """
+    # (not of a class of its own, such as one with a mask)
+    # pylint: disable-next=unidiomatic-typecheck
+    if type(value) is np.ndarray and value.dtype.kind in "biufUMmO":
+        items = value.ravel()
+        if value.dtype.kind == "M":
+            items = np.datetime_as_string(items)
+        elif value.dtype.kind == "m":  # (counts of the unit of its type)
+            items = items.astype(np.int64)
+        encoded = [encode_plain(item) for item in items.tolist()]
+        return {"$array": [str(value.dtype), list(value.shape), encoded]}
+    if isinstance(value, (pd.DataFrame, pd.Series)):
+        return value.to_csv()
+    if isinstance(value, shapely.Geometry):
+        return shapely.to_wkt(value, rounding_precision=17)
+    # (numpy leaves out the middle of long arrays, and digits, unless told not to)
+    with np.printoptions(threshold=sys.maxsize, floatmode="unique"):
+        return repr(value)
 
 
 def _is_pickled(data: Any) -> bool:
