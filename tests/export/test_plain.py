@@ -7,18 +7,25 @@ Unit tests for tatc.export.plain: results as JSON data.
 import json
 import unittest
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
 from shapely.geometry import GeometryCollection, LineString, MultiPolygon, Point, box
 
 from tatc.analysis import (
+    OrbitOutput,
     analyze_data_flow,
     collect_downlinks,
+    collect_limb_soundings,
     collect_observations,
+    collect_occultations,
+    collect_orbit_track,
     compute_data_flow,
     compute_energy_balance,
+    compute_observation_quality,
     schedule_tasks,
 )
 from tatc.export import from_dict, to_dict
@@ -29,6 +36,8 @@ from tatc.schemas import (
     GroundStation,
     Instrument,
     InstrumentResources,
+    LimbSounder,
+    OccultationReceiver,
     PointedInstrument,
     PowerLoads,
     PowerSupply,
@@ -120,13 +129,14 @@ class TestTables(unittest.TestCase):
 
     def test_geometries(self):
         frame = gpd.GeoDataFrame(
-            {"n": range(6)},
+            {"n": range(7)},
             geometry=[
                 Point(1.1, 2.2, 3.3),
                 None,
                 MultiPolygon([box(0, 0, 1, 1)]),
                 LineString([(0, 0), (1, 1)]),
                 GeometryCollection([Point(0, 0)]),
+                Point(),
                 box(0, 0, 9, 9).difference(box(1, 1, 2, 2)),
             ],
             crs="EPSG:4326",
@@ -140,6 +150,179 @@ class TestTables(unittest.TestCase):
         after = send(renamed)
         self.assertEqual(after.geometry.name, "place")
         self.assertEqual(after.crs, renamed.crs)
+
+    def test_geometry_columns(self):
+        """Any columns of geometries are kept, each with its reference system."""
+        places = gpd.GeoDataFrame(
+            {"n": [1, 2]}, geometry=[Point(0, 0), Point(1, 2)], crs="EPSG:4326"
+        )
+        places["other"] = places.geometry.to_crs("EPSG:3857")
+        places["local"] = gpd.GeoSeries([Point(5, 5), None])
+        after = send(places)
+        assert_same(places, after)
+        self.assertEqual(after["other"].crs, "EPSG:3857")
+        self.assertIsNone(after["local"].crs)
+        for frame in (
+            # without an active column, and a plain data frame
+            places.rename(columns={"geometry": "place"}),
+            places.drop(columns="geometry"),
+            pd.DataFrame(places),
+        ):
+            after = send(frame)
+            self.assertIsInstance(after, gpd.GeoDataFrame)
+            self.assertIsNone(to_dict(frame)["geometry"])
+            pd.testing.assert_frame_equal(pd.DataFrame(frame), pd.DataFrame(after))
+            self.assertEqual(after["other"].crs, "EPSG:3857")
+
+    def test_missing_coordinates(self):
+        """What is written can be read: GeoJSON has no missing coordinates."""
+        frame = gpd.GeoDataFrame(
+            geometry=gpd.points_from_xy([1, 2], [3, 4], [np.nan, 5]), crs="EPSG:4326"
+        )
+        rows = to_dict(frame)["rows"]
+        self.assertEqual(rows[0]["geometry"]["coordinates"], [1, 3])
+        self.assertEqual(rows[1]["geometry"]["coordinates"], [2, 4, 5])
+        after = send(frame)
+        self.assertEqual(list(after.geometry), [Point(1, 3), Point(2, 4, 5)])
+        for bad in (
+            LineString([(0, 0, 1), (1, 1, np.nan)]),
+            LineString([(0, 0), (np.nan, 1)]),
+            Point(np.inf, 0),
+        ):
+            with self.assertRaisesRegex(ValueError, "'geometry'.*coordinates"):
+                to_dict(gpd.GeoDataFrame(geometry=[bad]))
+
+    def test_long_durations(self):
+        """Durations are exact in any unit, however long."""
+        rng = np.random.default_rng(1)
+        for unit, per in {"s": 1, "ms": 10**3, "us": 10**6, "ns": 10**9}.items():
+            for days in (1, 104, 1000, 50_000):
+                with self.subTest(unit=unit, days=days):
+                    counts = days * 86400 * per + rng.integers(0, 10**9, 500)
+                    counts = np.concatenate([counts, -counts])
+                    values = pd.Series(counts.view(f"timedelta64[{unit}]"))
+                    frame = pd.DataFrame({"a": values})
+                    after = send(frame)["a"]
+                    self.assertEqual(after.dtype, frame["a"].dtype)
+                    np.testing.assert_array_equal(after.astype("int64"), counts)
+        # as numbers, unless they do not hold the duration
+        long = pd.to_timedelta([10**16 + 1000, 10**16 + 1], unit="ns")
+        rows = to_dict(pd.DataFrame({"a": long.as_unit("ns")}))["rows"]
+        self.assertEqual(rows[0]["a"], 10000000.000001)
+        self.assertEqual(rows[1]["a"], "10000000.000000001")
+
+    def test_categories(self):
+        """Categories keep their order, those not used, and their type."""
+        sizes = pd.CategoricalDtype(["low", "mid", "high"], ordered=True)
+        frame = pd.DataFrame(
+            {
+                "size": pd.Series(["low", "high", None], dtype=sizes),
+                "number": pd.Categorical([3, None, 1], categories=[3, 2, 1]),
+                "infinite": pd.Categorical([1.5, np.inf, None]),
+                "time": pd.Categorical([pd.Timestamp(START), None, pd.Timestamp(END)]),
+                "mixed": pd.Categorical(["a", np.inf, None], categories=["a", np.inf]),
+                "none": pd.Categorical([None, None, None], categories=["x"]),
+            }
+        )
+        after = send(frame)
+        assert_same(frame, after)
+        self.assertEqual(list(after["size"] < "high"), [True, False, False])
+        labeled = frame.set_index("size")
+        assert_same(labeled, send(labeled))
+        with self.assertRaisesRegex(TypeError, "'pair'.*tuple"):
+            to_dict(pd.DataFrame({"pair": pd.Categorical([(1, 2), (3, 4)])}))
+
+    def test_objects(self):
+        """Columns of objects hold what JSON does not have."""
+        aware = datetime(2026, 1, 1, tzinfo=ZoneInfo("America/New_York"))
+        columns = {
+            "time": [aware, pd.Timestamp(START), None],
+            "numpy": [np.datetime64("2026-01-01T00:00:00.123456789", "ns"), None, None],
+            "duration": [timedelta(days=200_000, microseconds=1), None, pd.NaT],
+            "geometry": [None, Point(1, 2, 3), box(0, 0, 1, 1)],
+            "infinite": [np.inf, "a", "Infinity"],
+            "mixed": [aware, timedelta(seconds=5), Point(1, 2)],
+            "within": [
+                {"at": [START, np.timedelta64(5, "ns")], "in": {"p": Point(0, 1)}},
+                [-np.inf, "Infinity", {}],
+                {"$time": "text", "a": [{"$number": 1}]},
+            ],
+        }
+        frame = pd.DataFrame(
+            {k: pd.Series(v, dtype=object) for k, v in columns.items()}
+        )
+        data = to_dict(frame)
+        self.assertEqual(data["columns"]["time"], "object[time]")
+        self.assertEqual(data["columns"]["geometry"], "object[geometry]")
+        self.assertEqual(data["columns"]["mixed"], "object")
+        self.assertEqual(data["rows"][0]["time"], "2026-01-01T00:00:00-05:00")
+        self.assertEqual(
+            data["rows"][1]["geometry"], {"type": "Point", "coordinates": [1, 2, 3]}
+        )
+        self.assertEqual(data["rows"][1]["mixed"], {"$duration": 5})
+        after = send(frame)
+        self.assertNotIsInstance(after, gpd.GeoDataFrame)
+        for name, values in columns.items():
+            with self.subTest(column=name):
+                expected = [None if v is pd.NaT else v for v in values]
+                self.assertEqual(after[name].dtype, object)
+                self.assertEqual(list(after[name]), expected)
+        self.assertEqual(after["numpy"][0].nanosecond, 789)
+
+    def test_arrays_of_times(self):
+        """Times of numpy within arrays are not written as integers."""
+        times = np.array(["2026-01-01", "NaT"], dtype="datetime64[ns]")
+        frame = pd.DataFrame({"a": pd.Series([times, times - times], dtype=object)})
+        after = send(frame)["a"]
+        self.assertEqual(after[0], [pd.Timestamp("2026-01-01"), None])
+        self.assertEqual(after[1], [pd.Timedelta(0), None])
+
+    def test_positions(self):
+        """The results whose positions are in columns of objects."""
+        orbit = CircularOrbit(altitude=700e3, inclination=98, epoch=START)
+        sounder, receiver = (
+            Satellite(name=instrument.name, orbit=orbit, instruments=[instrument])
+            for instrument in (
+                LimbSounder(
+                    name="limb",
+                    scan_azimuth=180,
+                    scan_elevations=[10e3, 50e3],
+                    scan_duration=timedelta(seconds=30),
+                ),
+                OccultationReceiver(name="occultations"),
+            )
+        )
+        transmitters = [
+            Satellite(
+                name=f"T{i}",
+                orbit=CircularOrbit(
+                    altitude=20200e3, inclination=55, true_anomaly=90 * i, epoch=START
+                ),
+            )
+            for i in range(4)
+        ]
+        end = START + timedelta(hours=2)
+        soundings = collect_limb_soundings(sounder, START, START + timedelta(minutes=3))
+        wide = SATELLITE.model_copy(
+            update={"instruments": [Instrument(name="wide", field_of_regard=60)]}
+        )
+        images = collect_observations(
+            [Point(x, y) for x in range(-180, 180, 20) for y in (0, 55)],
+            wide,
+            START,
+            END,
+        )
+        for name, table in {
+            "soundings": soundings,
+            "occultations": collect_occultations(receiver, transmitters, START, end),
+            "quality": compute_observation_quality(images, wide),
+            "track": collect_orbit_track(
+                sounder, [START, end], orbit_output=OrbitOutput.POSITION_VELOCITY
+            ),
+        }.items():
+            with self.subTest(table=name):
+                self.assertGreater(len(table), 0)
+                assert_same(table, send(table))
 
     def test_observations(self):
         observations = collect_observations(
@@ -164,10 +347,6 @@ class TestTables(unittest.TestCase):
             to_dict([1, 2])
         with self.assertRaisesRegex(ValueError, "not of results"):
             from_dict({"rows": []})
-        places = gpd.GeoDataFrame(geometry=[Point(0, 0)], crs="EPSG:4326")
-        places["other"] = places.geometry.to_crs("EPSG:3857")
-        with self.assertRaisesRegex(ValueError, "'other'.*another coordinate"):
-            to_dict(places)
         data = to_dict(pd.DataFrame({"a": [1]}))
         with self.assertRaisesRegex(ValueError, "a later version of TAT-C"):
             from_dict({**data, "format": 99})
@@ -231,6 +410,61 @@ class TestResults(unittest.TestCase):
         assert_same(
             before, collect_observations(targets, after.satellites(), START, END)
         )
+
+    def test_plan_of_other_requests(self):
+        """Requests may have times and durations in columns of objects, and
+        points without an elevation."""
+        requests = gpd.GeoDataFrame(
+            {
+                "expires": pd.Series(
+                    [END, END.astimezone(ZoneInfo("Asia/Tokyo")), None] * 10,
+                    dtype=object,
+                ),
+                "dwell": pd.Series([timedelta(seconds=5)] * 30, dtype=object),
+            },
+            geometry=gpd.points_from_xy(
+                np.linspace(-180, 170, 30), [0, 80, 20] * 10, [np.nan, 0, 100] * 10
+            ),
+            crs="EPSG:4326",
+        )
+        plan = schedule_tasks(
+            SATELLITE,
+            requests,
+            START,
+            END,
+            Agility(max_rate=1, max_acceleration=0.2, settle_time=5),
+        )
+        after = send(plan)
+        self.assertGreater(len(plan.unscheduled), 0)
+        for name in ("observations", "unscheduled"):
+            before, table = getattr(plan, name), getattr(after, name)
+            self.assertEqual(list(before), list(table))
+            self.assertEqual(len(before), len(table))
+            for column in {"expires", "dwell"} & set(before):
+                self.assertTrue(
+                    before[column].dropna().eq(table[column].dropna()).all()
+                )
+            np.testing.assert_array_equal(
+                shapely.get_coordinates(before.geometry),
+                shapely.get_coordinates(table.geometry),
+            )
+
+    def test_data_flow_of_nanoseconds(self):
+        """The grid of time of a data flow is kept exactly, and is of Python's
+        types unless it has nanoseconds."""
+        for start in (pd.Timestamp("2026-07-01T00:10:00.123456789Z"), START):
+            flow = compute_data_flow(
+                self.plan.observations,
+                self.contacts,
+                [SATELLITE],
+                [STATION],
+                start=start,
+                end=END,
+            )[1]
+            after = send(flow)
+            self.assertEqual((after.start, after.step), (flow.start, flow.step))
+            self.assertEqual(type(after.start), type(start))
+            self.assertIs(type(after.step), timedelta)
 
     def test_data_flows(self):
         images = self.plan.observations

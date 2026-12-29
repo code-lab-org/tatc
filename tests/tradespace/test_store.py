@@ -12,6 +12,7 @@ import logging
 import math
 import re
 import sqlite3
+import sys
 import tempfile
 import threading
 import unittest
@@ -710,6 +711,39 @@ class TestMerge(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "2 studies: give the fingerprint"):
             study.store.results()
         self.assertEqual(study.store.results("other")["value"].tolist(), [1])
+
+    def test_results_without_code(self):
+        """Values of types that only the study's code defines are missing."""
+        path = self.directory / "helpers_of_study.py"
+        path.write_text(
+            "from enum import Enum\n\nclass Mode(Enum):\n    FAST = 1\n",
+            encoding="utf-8",
+        )
+        sys.path.insert(0, str(self.directory))
+        self.addCleanup(sys.modules.pop, "helpers_of_study", None)
+        try:
+            mode = importlib.import_module("helpers_of_study").Mode.FAST
+        finally:
+            sys.path.remove(str(self.directory))
+        store = ResultStore(self.directory / "a")
+        store._put(
+            [
+                ("d", 0, [{"value": 1.5, "mode": mode, "modes": (mode, 2)}]),
+                ("d", 1, [{"value": 2.5, "mode": "slow", "modes": {1: mode}}]),
+            ]
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertIs(store.results()["mode"][0], mode)
+        del sys.modules["helpers_of_study"]
+        with self.assertWarnsRegex(UserWarning, "3 values.*helpers_of_study"):
+            results = store.results()
+        self.assertEqual(list(results["value"]), [1.5, 2.5])
+        self.assertEqual(list(results["mode"].isna()), [True, False])
+        self.assertEqual(list(results["modes"]), [(None, 2), {1: None}])
+        # (a study, which has its code, still reads its values exactly)
+        with self.assertRaises(ModuleNotFoundError):
+            store._get([("d", 0)])
 
     def test_results_of_scenarios(self):
         """Scenarios are told apart, and evaluations of drawn shifts left out."""

@@ -49,6 +49,7 @@ Changed:
  - `Point` (and `GroundStation`, `RadarStation`, and `SurfacePlatform`) accepts longitudes up to 360 degrees east or west, rather than 180, and keeps them as given, so that points generated for a mask across the antimeridian can be made into `Point` objects whose observations match them (#273).
 
 Fixed:
+ - Fingerprints of studies are the same for source files that differ only in their line endings, such as checkouts of git on Windows and on Linux. Those of checkouts with Windows line endings change once, so that their stored evaluations are not reused.
  - `size_spacecraft` finds a spacecraft that has its sized resources feasible. Rounding could find that its launch mass did not hold its propellant (a violation of about 1e-14). With a `ballistic_coefficient`, the sized resources have the `drag_area` that gives its drag, so that hardware that adds to the dry mass does not add drag to a spacecraft sized again.
  - `to_ioda` writes `metadata` of text that is all digits, such as the identifiers of stations, as text. It wrote them as float32 numbers, without leading zeros and with only about seven correct digits.
  - `to_ioda` writes `metadata` of categories of integers as integers, as it does other integers, rather than as float32 numbers, and accepts missing values in those of booleans.

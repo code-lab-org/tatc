@@ -79,28 +79,38 @@ def _encode(value: Any) -> Any:
     return {"$pickle": base64.b64encode(pickle.dumps(value)).decode("ascii")}
 
 
+def _unpickle(text: str) -> Any:
+    """Decodes a pickled value (see `_encode`)."""
+    return pickle.loads(base64.b64decode(text))
+
+
 _DECODERS: dict[str, Callable[[Any], Any]] = {
     "$float": float,
-    "$tuple": lambda items: tuple(_decode(item) for item in items),
-    "$dict": lambda pairs: {_decode(k): _decode(v) for k, v in pairs},
     "$datetime": datetime.fromisoformat,
     "$date": date.fromisoformat,
     "$time": time.fromisoformat,
     "$timedelta": lambda parts: timedelta(*parts),
-    "$pickle": lambda text: pickle.loads(base64.b64decode(text)),
 }
 
 
-def _decode(value: Any) -> Any:
-    """Decodes a value from JSON data (see `_encode`)."""
+def _decode(value: Any, unpickle: Callable[[str], Any] = _unpickle) -> Any:
+    """Decodes a value from JSON data (see `_encode`), and pickled values
+    within it by a function."""
+    # pylint: disable=too-many-return-statements
     if isinstance(value, list):
-        return [_decode(item) for item in value]
+        return [_decode(item, unpickle) for item in value]
     if isinstance(value, dict):
         if len(value) == 1:
             tag, data = next(iter(value.items()))
+            if tag == "$pickle":
+                return unpickle(data)
+            if tag == "$tuple":
+                return tuple(_decode(data, unpickle))
+            if tag == "$dict":
+                return dict(_decode(data, unpickle))
             if tag in _DECODERS:
                 return _DECODERS[tag](data)
-        return {key: _decode(item) for key, item in value.items()}
+        return {key: _decode(item, unpickle) for key, item in value.items()}
     return value
 
 
@@ -392,7 +402,8 @@ class ResultStore:
         that this store has already is kept as it is. A study reuses the
         evaluations of the same definition only (see `Study.fingerprint`),
         so the computers need the same versions of Python and of TAT-C, and
-        the same code of the study.
+        the same code of the study (whose files may differ in their line
+        endings, as those of a checkout by git on Windows do).
 
         Args:
             *others (ResultStore | str | os.PathLike): The other stores, or
@@ -508,7 +519,9 @@ class ResultStore:
                 values, the `scenario` of an evaluation in one is a hash of
                 them (`""` of one without any). Evaluations with parameters
                 drawn as in other replicates (see the `shift` of `Study.run`)
-                are left out.
+                are left out. A value that cannot be read, as its type is
+                defined by code that is not at hand (such as an enumeration
+                of the study), is missing, with a warning.
 
         Raises:
             KeyError: if the store has no study of the fingerprint.
@@ -540,14 +553,28 @@ class ResultStore:
         }
         scenarios = {row[2]: variants[row[2]].get("scenario", "") for row in rows}
         rows.sort(key=lambda row: (order[row[0]], scenarios[row[2]], row[1]))
+        errors: list[Exception] = []
+
+        def unpickle(text: str) -> Any:
+            try:
+                return _unpickle(text)
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                errors.append(error)
+                return None
+
         records = []
         for _, _, variant, text in rows:
-            for record in _decode(json.loads(text)):
+            for record in _decode(json.loads(text), unpickle):
                 items = list(record.items())
                 if any(scenarios.values()):
                     # after the design and its replicate, as of `Study.run`
                     items.insert(2, ("scenario", scenarios[variant]))
                 records.append(dict(items))
+        if errors:
+            _warn(
+                f"{len(errors)} values cannot be read without the code that defines "
+                + f"their types, and are missing ({type(errors[0]).__name__}: {errors[0]})"
+            )
         if not records:
             return pd.DataFrame(columns=["design", "replicate"])
         return pd.DataFrame.from_records(records)
