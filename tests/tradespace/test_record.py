@@ -1158,7 +1158,9 @@ class TestArchive(unittest.TestCase):
         study = make_study()
         results = study.run()
         record_study(study, CRITERIA, results, title="Kept").save(self.path)
-        bad = record_study(study, CRITERIA, results.assign(error="\udc80"))
+        # (of objects, as text of pandas may refuse the character)
+        error = pd.Series("\udc80", results.index, dtype=object)
+        bad = record_study(study, CRITERIA, results.assign(error=error))
         with self.assertRaises(UnicodeEncodeError):
             bad.save(self.path)
         self.assertEqual(StudyRecord.load(self.path).title, "Kept")
