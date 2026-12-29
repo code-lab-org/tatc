@@ -321,7 +321,7 @@ class TestGrids(unittest.TestCase):
             expected = sample_field(areas, field, method="area")
             self.assertFalse(expected.temperature.isna().any())
             for chunk in (1, 500):
-                with mock.patch("tatc.analysis.field_sampling._CHUNK", chunk):
+                with mock.patch("tatc.analysis._weighted_means._CHUNK", chunk):
                     sampled = sample_field(areas, field, method="area")
                 np.testing.assert_allclose(sampled.temperature, expected.temperature)
 
@@ -471,6 +471,22 @@ class TestTimeInterpolation(unittest.TestCase):
                     self.assertAlmostEqual(
                         sampled.temperature[0], 3.25 + 10 * 35 - 0.1 * 102
                     )
+
+    def test_resolution_of_times(self):
+        """
+        Test that values are interpolated between times of any resolution, of
+        the field and of the observations.
+        """
+        observations = _observations([(-100, 35)], [1.25])
+        for unit in ("s", "us", "ns"):
+            field = _regular()
+            field = field.assign_coords(time=field.time.astype(f"datetime64[{unit}]"))
+            for other in ("us", "ns"):
+                epoch = observations["epoch"].dt.as_unit(other)
+                sampled = sample_field(
+                    observations.assign(epoch=epoch), field, method="linear"
+                )
+                np.testing.assert_allclose(sampled["temperature"], [1.25 + 350 - 10])
 
     def test_one_time(self):
         """

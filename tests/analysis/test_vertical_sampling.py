@@ -111,8 +111,15 @@ class TestLevels(unittest.TestCase):
         weights = xr.DataArray(weights, dims=("observation", "level"))
         sampled = sample_field(self.observations, self.field, weights=weights)
         np.testing.assert_allclose(sampled.temperature, [3.1, 0.5 * 9.8])
-        with self.assertRaisesRegex(ValueError, "nearest"):
-            sample_field(self.observations, self.field, weights=weights, method="area")
+        # (points have no area: the levels of their nearest cells)
+        sampled = sample_field(
+            self.observations, self.field, weights=weights, method="area"
+        )
+        np.testing.assert_allclose(sampled.temperature, [3.1, 0.5 * 9.8])
+        with self.assertRaisesRegex(ValueError, "other than 'radiometer'"):
+            sample_field(
+                self.observations, self.field, weights=weights, method="radiometer"
+            )
 
     def test_levels_without_values(self):
         """Levels without values (below the ground) are left out of the sum."""
