@@ -65,6 +65,11 @@ values they close over, and their defaults), or are within other values:
   objects described by type that changes results, by a namespace (see
   `ResultStore` and `SatelliteCache`).
 
+A store or a cache on disk without a namespace gives a warning of the state
+that a definition leaves out of the objects that it describes (see
+`warn_unseen`): the mutable containers of objects of the study's own classes
+(unless empty), and the state of objects described by type.
+
 TAT-C is described by the source of the modules that the values depend on:
 the modules that define the functions, classes, and objects of TAT-C they
 refer to, the modules of TAT-C that those import (anywhere in their code,
@@ -82,6 +87,7 @@ not after changes that can.
 
 from __future__ import annotations
 
+import copyreg
 import dataclasses
 import dis
 import functools
@@ -89,9 +95,10 @@ import hashlib
 import importlib
 import importlib.util
 import json
+import logging
 import sys
 import types
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -154,6 +161,32 @@ def _is_own_class(value: Any) -> bool:
 def _is_own_object(value: Any) -> bool:
     """Whether a value is an object of a class of the study's own."""
     return _is_own_module(type(value).__module__)
+
+
+def _has_state(value: Any) -> bool:
+    """
+    Whether a value that is described by its type may have a state that
+    changes results: one of an installed class (not of TAT-C's, whose state
+    does not) that has attributes, or that can be copied by its contents (as
+    a random generator, not a lock or a connection), and that is not one of
+    the objects that its module defines (such as `scipy.stats.norm` or
+    `numpy.sqrt`), nor a logger or the type of an annotation.
+    """
+    kind = type(value)
+    if _is_tatc_module(kind.__module__) or kind.__module__ == "typing":
+        return False
+    if isinstance(value, (logging.Logger, types.GenericAlias)):
+        return False
+    module = sys.modules.get(kind.__module__)
+    if any(value is named for named in vars(module).values()) if module else False:
+        return False
+    if getattr(value, "__dict__", None):
+        return True
+    return (
+        any(getattr(base, "__slots__", ()) for base in kind.__mro__)
+        or kind.__reduce__ is not object.__reduce__
+        or kind in copyreg.dispatch_table
+    )
 
 
 def _wrapped(value: Any) -> types.FunctionType | None:
@@ -266,6 +299,9 @@ class _Describer:
     def __init__(self):
         self.modules: set[str] = set()
         """The modules of the package that the described values refer to."""
+        self.unseen: dict[str, None] = {}
+        """What of the described values has a state that their descriptions
+        leave out (see `warn_unseen`), each once, in order."""
 
     def note(self, module: Any) -> None:
         """Notes a module that a value refers to (if it is of the package)."""
@@ -282,6 +318,8 @@ class _Describer:
             for test, rule in _RULES:
                 if isinstance(value, test) if isinstance(test, tuple) else test(value):
                     return rule(self, value, depth, seen)
+        if depth > _MAX_DEPTH or _has_state(value):
+            self.unseen[_type(value)["type"]] = None
         self.note(type(value).__module__)
         return _type(value)
 
@@ -613,10 +651,19 @@ class _Describer:
             slots = getattr(type(value), "__slots__", ())
             slots = [slots] if isinstance(slots, str) else list(slots)
             attributes = {n: getattr(value, n) for n in slots if hasattr(value, n)}
+        state = {
+            name: attribute
+            for name, attribute in attributes.items()
+            if isinstance(attribute, (list, dict, set, bytearray))
+        }
+        for name, attribute in state.items():
+            if attribute:  # (empty ones are likely to be records of calls)
+                kind = f"a {type(attribute).__name__}"
+                self.unseen[f"{type(value).__qualname__}.{name} ({kind})"] = None
         attributes = {
             name: attribute
             for name, attribute in attributes.items()
-            if not isinstance(attribute, (list, dict, set, bytearray))
+            if name not in state
         }
         return {
             **_type(value),
@@ -718,17 +765,52 @@ def get_definition(*values: Any, **named: Any) -> dict:
         dict: the definition, as plain data (`python`, `values`, `modules`,
             and `resources`), which `compare_definitions` compares
     """
+    return _define(*values, **named)[0]
+
+
+def _define(*values: Any, **named: Any) -> tuple[dict, list[str]]:
+    """
+    Gets the definition of values (see `get_definition`), and what of them it
+    does not see (see `warn_unseen`): the attributes of objects of the study's
+    own classes that are lists, dictionaries, or sets (but empty ones), by
+    name, and other objects that are described only by their type, by type.
+    """
     describer = _Describer()
     described = {str(i): describer.describe(value) for i, value in enumerate(values)}
     described.update({name: describer.describe(value) for name, value in named.items()})
     modules, resources = _get_dependencies(describer.modules)
     files = _module_files()
-    return {
+    definition = {
         "python": f"{sys.implementation.name} {sys.version_info[0]}.{sys.version_info[1]}",
         "values": described,
         "modules": {module: _hash(files[module]) for module in modules},
         "resources": {path: _hash(_ROOT / path) for path in resources},
     }
+    return definition, list(describer.unseen)
+
+
+def warn_unseen(unseen: Sequence[str], keeper: str, results: str) -> None:
+    """
+    Warns of what the definition of kept results does not see (see
+    `_define`), if anything: results are reused although it changes.
+
+    Args:
+        unseen (Sequence[str]): What the definition does not see.
+        keeper (str): What keeps the results (such as `"the store"`).
+        results (str): The results that it keeps (such as `"evaluations"`).
+    """
+    if not unseen:
+        return
+    listed = ", ".join(unseen[:5])
+    if len(unseen) > 5:
+        listed += f", and {len(unseen) - 5} more"
+    _warn(
+        f"the functions refer to values that their fingerprint does not see: "
+        + f"{listed}. If these change, {keeper} gives the {results} of their "
+        + "former values. Give an attribute as a tuple or an array, the class "
+        + "as a dataclass or with a method __fingerprint__ (which returns what "
+        + f"identifies its objects), or {keeper} a namespace that changes with them"
+    )
 
 
 def _fingerprint_of(definition: dict) -> str:

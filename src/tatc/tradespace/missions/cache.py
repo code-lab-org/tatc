@@ -27,7 +27,13 @@ import pandas as pd
 
 from ...analysis._platforms import get_platform_kind
 from ...schemas import AllPlatforms, Satellite
-from ..fingerprint import _find_stale, _fingerprint_of, get_definition, warn_stale
+from ..fingerprint import (
+    _define,
+    _find_stale,
+    _fingerprint_of,
+    warn_stale,
+    warn_unseen,
+)
 from ..hashing import canonical, digest
 from ..memory import Forgetful
 from ..store import _decode, _encode
@@ -161,7 +167,9 @@ class SatelliteCache(Forgetful):
         self._folder: Path | None = None
         self._definition: dict | None = None
         if self.directory is not None:
-            definition = get_definition(function=function)
+            definition, unseen = _define(function=function)
+            if not namespace:
+                warn_unseen(unseen, "the cache", "results")
             self.fingerprint = _fingerprint_of(definition)
             space = digest(namespace, 16)
             self._folder = self.directory / space / self.fingerprint
