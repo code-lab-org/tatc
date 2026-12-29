@@ -388,6 +388,33 @@ class TestIODA(unittest.TestCase):
         self.assertEqual(read["duration"][0].tolist(), [60, None, 1.5])
         self.assertEqual(read["duration"][1], "s")
 
+    def test_categorical_metadata(self):
+        """Metadata of categories are of the type of the categories, with
+        their missing values."""
+        for values, expected, dtype in (
+            ([2**24 + 1, None, 3], [2**24 + 1, None, 3], np.int32),
+            ([2**40 + 1, None, 3], [2**40 + 1, None, 3], np.int64),
+            ([1, 2, 3], [1, 2, 3], np.int32),
+            ([True, None, False], [1, None, 0], np.int32),
+            ([True, True, False], [1, 1, 0], np.int32),
+            ([0.5, None, 3], [0.5, None, 3], np.float32),
+            (
+                pd.to_datetime([START, None, START], utc=True),
+                [int(START.timestamp()), None, int(START.timestamp())],
+                np.int64,
+            ),
+            (pd.to_timedelta([60, None, 1.5], unit="s"), [60, None, 1.5], np.float32),
+        ):
+            with self.subTest(values=values):
+                read = _export_ioda(
+                    _observations().assign(category=pd.Categorical(values)),
+                    "MetaData",
+                    variables={"temperature": "airTemperature"},
+                    metadata={"category": "category"},
+                )["category"][0]
+                self.assertEqual(read.dtype, dtype)
+                self.assertEqual(read.tolist(), expected)
+
     def test_channels(self):
         """Columns of the channels of a variable make one variable by location and
         channel, in the order of their numbers, beside those without channels."""
@@ -485,7 +512,34 @@ class TestIODA(unittest.TestCase):
         self.assertEqual(read["satellite"][0].tolist(), ["a", "a", "b"])
         # without observations
         empty = _export_ioda(observations.iloc[:0], "MetaData", **arguments)
-        self.assertEqual(len(empty["string"][0]), 0)
+        for name in names:
+            with self.subTest(name=name):
+                self.assertEqual(len(empty[name][0]), 0)
+                self.assertEqual(empty[name][0].dtype, object)
+
+    def test_unknown_metadata(self):
+        """Metadata of objects that are all missing are text, as those of other
+        files are, unless they have units or another type."""
+        missing = np.array([None] * 3, dtype=object)
+        read = _export_ioda(
+            _observations().assign(
+                station=missing,
+                category=pd.Categorical(missing),
+                speed=missing,
+                number=missing.astype(float),
+            ),
+            "MetaData",
+            variables={"temperature": "airTemperature"},
+            metadata={
+                name: name for name in ("station", "category", "speed", "number")
+            },
+            units={"speed": "m s-1"},
+        )
+        for name in ("station", "category"):
+            self.assertEqual(read[name][0].tolist(), ["", "", ""])
+        for name in ("speed", "number"):
+            self.assertEqual(read[name][0].dtype, np.float32)
+            self.assertEqual(read[name][0].tolist(), [None] * 3)
 
     def test_text_type(self):
         """Text is of variable-length strings, with a fill value, as in ioda."""

@@ -79,33 +79,44 @@ def _seconds(observations: pd.DataFrame, column: str | None) -> np.ndarray:
     return np.where(np.isnat(seconds), INT64_FILL, seconds.astype(np.int64))
 
 
-def _get_kind(observations: pd.DataFrame, column: str) -> str:
+def _from_categories(values: pd.Series) -> pd.Series:
+    """Gets the values of a categorical column in the type of its categories,
+    or that which also holds missing values, for integers and booleans."""
+    categories = values.cat.categories
+    if pd.api.types.is_integer_dtype(categories) or pd.api.types.is_bool_dtype(
+        categories
+    ):
+        categories = pd.Series(categories).convert_dtypes()
+    return values.astype(categories.dtype)
+
+
+def _get_kind(observations: pd.DataFrame, column: str, has_units: bool) -> str:
     """Gets whether a column of metadata has `"text"`, `"times"`, or
-    `"numbers"` (or durations), by its values that are not missing."""
+    `"numbers"` (or durations), by its type or else its values that are not
+    missing. Without any, those of objects are text, unless they have units."""
     values = observations[column]
-    if isinstance(values.dtype, pd.CategoricalDtype):
-        values = values.astype(values.cat.categories.dtype)
     if pd.api.types.is_datetime64_any_dtype(values):
         return "times"
     if values.dtype != object:
         return "text" if pd.api.types.is_string_dtype(values) else "numbers"
     known = values.dropna()
+    if known.empty:
+        return "numbers" if has_units else "text"
     is_text = known.map(lambda value: isinstance(value, str)).to_numpy(dtype=bool)
     if is_text.any():
         if not is_text.all():
             raise ValueError(f"column {column!r} has both text and other values")
         return "text"
-    if len(known) and known.map(lambda value: isinstance(value, datetime)).all():
+    if known.map(lambda value: isinstance(value, datetime)).all():
         return "times"
     return "numbers"
 
 
-def _metadata(observations: pd.DataFrame, column: str) -> np.ndarray:
-    """Gets the values of a column of metadata: text as objects, times as int64
-    seconds, integers (such as identifiers) and booleans as int32, or int64 if
-    they need it, and other numbers as float32."""
+def _metadata(observations: pd.DataFrame, column: str, kind: str) -> np.ndarray:
+    """Gets the values of a column of metadata of a kind (see `_get_kind`): text
+    as objects, times as int64 seconds, integers (such as identifiers) and
+    booleans as int32, or int64 if they need it, and other numbers as float32."""
     values = observations[column]
-    kind = _get_kind(observations, column)
     if kind == "text":
         return values.astype(object).where(values.notna(), TEXT_FILL).to_numpy()
     if kind == "times":
@@ -328,7 +339,10 @@ def to_ioda(
         metadata (Mapping[str, str] | None): The IODA name of other columns
             to write to `MetaData` (such as `{"station":
             "stationIdentification"}`), of text, times, or numbers, each
-            unlike those written from the observations (above).
+            unlike those written from the observations (above). A column of
+            objects whose values are all missing, or that has no rows, is of
+            text, unless it has `units`: give it another type (such as
+            `float`) if it is not.
         global_attributes (Mapping[str, Any] | None): The global attributes
             of the file (besides `converter`).
         time_column (str | None): The column of the times of the
@@ -362,6 +376,13 @@ def to_ioda(
         unknown = [column for column in given if column not in variables]
         if unknown:
             raise ValueError(f"{name} of columns {unknown} that are not variables")
+    observations = observations.assign(
+        **{
+            column: _from_categories(observations[column])
+            for column in metadata
+            if isinstance(observations[column].dtype, pd.CategoricalDtype)
+        }
+    )
     columns = _get_channels(channels, variables)
     # the channels of the file, in order
     numbers = np.array(sorted(set(channels.values())), dtype=np.int32)
@@ -414,11 +435,12 @@ def to_ioda(
         add("MetaData", "sensorChannelNumber", numbers, None, ("Channel",))
     for column, name in metadata.items():
         unit = get_unit(column)
-        if _get_kind(observations, column) == "times":
+        kind = _get_kind(observations, column, column in units)
+        if kind == "times":
             if unit not in (None, DATETIME_UNITS):
                 raise ValueError(f"times of column {column!r} are in {DATETIME_UNITS}")
             unit = DATETIME_UNITS
-        add("MetaData", name, _metadata(observations, column), unit)
+        add("MetaData", name, _metadata(observations, column, kind), unit)
     for group, name, values, column in _get_variables(
         observations, columns, numbers, errors, qc
     ):
