@@ -155,7 +155,7 @@ Mission Design and Trade Studies
      - :py:obj:`~tatc.tradespace.DesignSpace`, :py:obj:`~tatc.tradespace.Study`, :py:obj:`~tatc.tradespace.Criteria`, :py:obj:`~tatc.tradespace.summarize`, :py:obj:`~tatc.tradespace.sensitivity`
      - :doc:`/examples/tradespace/EvaluateTradeSpace`, :doc:`/examples/tradespace/ExplainTradeSpace`
    * - How do I search a space too large to enumerate?
-     - :py:obj:`~tatc.tradespace.screen`, :py:obj:`~tatc.tradespace.optimize_optuna`, :py:obj:`~tatc.tradespace.optimize_pymoo`
+     - :py:obj:`~tatc.tradespace.screen`, :py:obj:`~tatc.tradespace.optimize_optuna`, :py:obj:`~tatc.tradespace.optimize_pymoo` (from `initial` designs)
      - :doc:`/examples/tradespace/SearchTradeSpace`
    * - What does a mission cost?
      - :py:obj:`~tatc.tradespace.CostModel`, :py:obj:`~tatc.tradespace.DeploymentSchedule`

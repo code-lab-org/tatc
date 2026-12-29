@@ -15,7 +15,7 @@ feasible replicate are infeasible, and are left out of summaries.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 
 import numpy as np
@@ -23,6 +23,7 @@ import pandas as pd
 
 from .criteria import Across, Criteria, Objectives
 from .dominance import efficient
+from .pairing import Pairing, resampled
 from .statistics import (
     Mean,
     Statistic,
@@ -91,22 +92,37 @@ def _feasibility(
     return matrix
 
 
+def _chosen(
+    matrix: np.ndarray, columns: np.ndarray | None, beside: int | None
+) -> np.ndarray:
+    """
+    Gets the values of a metric of each design (rows) in chosen replicates
+    (`columns`, or all), without those in which the design `beside` them (its
+    row) has none, if any. The others are missing (`NaN`), rather than left
+    out, so that rounding is the same for two designs, each beside the other.
+    """
+    if columns is not None:
+        matrix = matrix[:, columns]
+    if beside is not None:
+        matrix = np.where(np.isnan(matrix[beside]), np.nan, matrix)
+    return matrix
+
+
 def _evaluate(
     statistics: Mapping[str, Statistic],
     values: Mapping[str, np.ndarray],
     columns: np.ndarray | None = None,
+    beside: int | None = None,
 ) -> dict[str, np.ndarray]:
     """
     Computes statistics of each design from the values of their metrics (by
-    the name of the statistic) in its replicates (`columns`, or all).
+    the name of the statistic) in its replicates (`columns`, or all, and only
+    those in which the design `beside` them has values, see `_chosen`).
     """
-    computed = {}
-    for name, statistic in statistics.items():
-        matrix = values[name]
-        computed[name] = statistic.reduce(
-            matrix if columns is None else matrix[:, columns]
-        )
-    return computed
+    return {
+        name: statistic.reduce(_chosen(values[name], columns, beside))
+        for name, statistic in statistics.items()
+    }
 
 
 def _across_groups(results: pd.DataFrame, across: Across | None) -> list | None:
@@ -259,19 +275,26 @@ class _Statistics:
         if column is not None:
             counts = counts.groupby(level="design").min()
         self.counts = counts.reindex(self.designs).to_numpy()
+        self.records = np.any(
+            [~np.isnan(values[FEASIBLE]) for values in self.matrices], axis=0
+        )
+        """numpy.ndarray: Whether each design (row) has a record (feasible or
+        not) in each replicate (column), in any group."""
 
-    def _pooled(self, name: str, columns: np.ndarray | None) -> np.ndarray:
+    def _pooled(
+        self, name: str, columns: np.ndarray | None, beside: int | None = None
+    ) -> np.ndarray:
         """
-        Computes a statistic (of a name) over the replicates (`columns`, or all) of every
-        group together.
+        Computes a statistic (of a name) over the replicates (`columns`, or
+        all, see `compute`) of every group together.
         """
         matrix = np.hstack([values[name] for values in self.values])
         if columns is not None:
             n = len(self.replicates)
-            matrix = matrix[
-                :, np.concatenate([columns + k * n for k in range(len(self.matrices))])
-            ]
-        return self.statistics[name].reduce(matrix)
+            columns = np.concatenate(
+                [columns + k * n for k in range(len(self.matrices))]
+            )
+        return self.statistics[name].reduce(_chosen(matrix, columns, beside))
 
     def violation(self, values: Mapping[str, np.ndarray]) -> np.ndarray:
         """Gets the total violation of the requirements of the criteria."""
@@ -286,16 +309,29 @@ class _Statistics:
         Computes the statistics of each design (of the replicates `columns`
         of the matrices, or all) and the total violation of the requirements.
         """
+        values = self.compute(self.statistics, columns)
+        return values, self.violation(values)
+
+    def compute(
+        self,
+        chosen: Iterable[str],
+        columns: np.ndarray | None = None,
+        beside: int | None = None,
+    ) -> dict[str, np.ndarray]:
+        """
+        Computes chosen statistics (by name) of each design (see `evaluate`),
+        over only the replicates in which the design `beside` them (its row)
+        has values too, if given.
+        """
+        chosen = list(chosen)
         combined = {
-            name: statistic
-            for name, statistic in self.statistics.items()
-            if name not in self.pooled
+            name: self.statistics[name] for name in chosen if name not in self.pooled
         }
-        parts = [_evaluate(combined, values, columns) for values in self.values]
+        parts = [_evaluate(combined, values, columns, beside) for values in self.values]
         values = {}
-        for name in self.statistics:
+        for name in chosen:
             if name in self.pooled:
-                values[name] = self._pooled(name, columns)
+                values[name] = self._pooled(name, columns, beside)
                 continue
             if len(parts) == 1:
                 values[name] = parts[0][name]
@@ -308,7 +344,7 @@ class _Statistics:
                 values[name] = stacked.min(axis=0)
             else:
                 values[name] = self.weights @ stacked
-        return values, self.violation(values)
+        return values
 
     def judged(self, columns: np.ndarray) -> np.ndarray:
         """
@@ -325,10 +361,7 @@ class _Statistics:
         Gets whether each design has a record (feasible or not) among some
         replicates (`columns`), in any group.
         """
-        found = np.zeros(len(self.designs), dtype=bool)
-        for values in self.matrices:
-            found |= np.any(~np.isnan(values[FEASIBLE][:, columns]), axis=1)
-        return found
+        return np.any(self.records[:, columns], axis=1)
 
     def spread(self, name: str, statistic: Statistic) -> tuple[np.ndarray, np.ndarray]:
         """
@@ -797,6 +830,7 @@ def pareto_probability(
     *,
     n_resamples: int = 500,
     seed: int = 0,
+    paired: bool = False,
 ) -> pd.DataFrame:
     """
     Estimates the probability that each design is Pareto-efficient by
@@ -822,6 +856,22 @@ def pareto_probability(
     `across` the scenarios of a study (see `Across`), a drawn replicate is
     drawn in every scenario, in which it has the same uncertain parameters.
 
+    With `paired`, two designs are compared over the (drawn) replicates that
+    both have, and in which both are feasible (or, without one, over all of
+    those of each). Otherwise, each design is compared over all of its own, so
+    that, of designs with different numbers of replicates, one may be better
+    only by the luck of the replicates that the other lacks. With common random
+    numbers, the uncertain parameters of a replicate are the same for every
+    design, and what they add to the objectives of all designs cancels in
+    a paired comparison. A design is dominated by any design with as many
+    feasible replicates or more, and by the efficient designs of those with
+    fewer.
+    Requirements are of the replicates of each design. The efficient designs
+    (`pareto`) are then those of paired comparisons too, though the statistics
+    listed are over every replicate of each design. Designs with the same
+    replicates are judged alike either way. Paired comparisons take longer the
+    more designs have replicates (or are feasible in replicates) of their own.
+
     Designs are judged by their feasible replicates, and the replicates in
     which a design is infeasible are drawn too: the statistics of a resample
     are those of the drawn replicates in which the design is feasible, and
@@ -840,6 +890,8 @@ def pareto_probability(
             (`"min"` or `"max"`).
         n_resamples (int): The number of resamples (at least 2).
         seed (int): The seed of the resamples.
+        paired (bool): `True` to compare designs over the replicates that
+            both have, `False` over all of the replicates of each.
 
     Returns:
         pandas.DataFrame: a row per feasible design (and group), empty
@@ -872,7 +924,6 @@ def pareto_probability(
     _check_metrics(statistics, results)
     _check_names(statistics, results, columns)
     order = _ordered(statistics, added)
-    tolerances = criteria.tolerance_values
     rng = np.random.default_rng(seed)
     frames = []
     for frame, table in _summary_groups(results, statistics, criteria.by, criteria):
@@ -884,17 +935,10 @@ def pareto_probability(
         sums = {name: np.zeros(len(table.designs)) for name in booted}
         squares = {name: np.zeros(len(table.designs)) for name in booted}
         known = {name: np.zeros(len(table.designs)) for name in booted}
-        for drawn in draw_resamples(len(table.replicates), n_resamples, rng):
-            sample, sample_violation = table.evaluate(drawn)
-            # designs without a drawn replicate keep the statistics of all of
-            # theirs, and those without a feasible one are not judged
-            undrawn = ~table.recorded(drawn)
-            for name in sample:
-                sample[name][undrawn] = values[name][undrawn]
-            sample_violation[undrawn] = violation[undrawn]
-            judged = table.judged(drawn) | undrawn
-            meets = (sample_violation == 0) & judged
-            counts += efficient(criteria.costs_of(sample), meets, tolerances)
+        pairing = Pairing(table, criteria) if paired else None
+        draws = draw_resamples(len(table.replicates), n_resamples, rng)
+        for sample, meets, front, _ in resampled(table, criteria, draws, pairing):
+            counts += front
             met += meets
             for name in booted:
                 value = sample[name]
@@ -910,6 +954,10 @@ def pareto_probability(
             )
         ordered = {name: computed[name] for name in order}
         _assemble(frame, table, ordered, violation, criteria)
+        if pairing is not None:
+            frame["pareto"], _ = pairing.judge(
+                criteria.costs_of(values), violation == 0
+            )
         frame["pareto_probability"] = counts / n_resamples
         frame["requirements_probability"] = met / n_resamples
         frames.append(frame)

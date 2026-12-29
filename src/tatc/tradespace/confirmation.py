@@ -114,7 +114,8 @@ def confirm(
             such as rows of a summary, or the `designs` of another step),
             or `None` for those efficient by
             the criteria over every replicate of the results (see
-            `summarize` and `pareto_front`).
+            `summarize` and `pareto_front`), which may be others than a paired
+            refinement selects (give its `designs`).
         replicates (int | None): The number of new replicates, or `None` for
             the study's number.
 
