@@ -10,7 +10,7 @@ on regular, curvilinear, and unstructured grids.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 import geopandas as gpd
@@ -18,24 +18,28 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from .. import constants
 from ..utils._grids import FieldGrid
-from ..utils._polygons import get_centers
 from .._core.results import get_observation_times
 from .._core.time import get_local_solar_hours
 from .._core.warnings import warn
 from ._inputs import to_geographic
 from ._radiometer import sample_radiometer
 from ._fields import (
-    check_dimensions,
-    coordinate_extent,
     field_times,
+    fix_coordinates,
     get_dimension,
     get_grid,
+    get_nearest_cells,
     get_points,
-    get_slice,
     get_time_steps,
     sample_values,
+    select_period,
+)
+from ._weighted_means import (
+    FieldSlices,
+    SampleWeights,
+    TimeSteps,
+    compute_weighted_means,
 )
 
 _METHODS = ("nearest", "linear", "footprint", "area", "radiometer")
@@ -43,380 +47,6 @@ _METHODS = ("nearest", "linear", "footprint", "area", "radiometer")
 
 _FOOTPRINTS = ("gaussian", "uniform")
 """The shapes of footprints over which to weight a field."""
-
-_GAUSSIAN_REACH = 1.5
-"""The distance (in the larger of a Gaussian footprint's full widths at half
-maximum) within which cells are weighted: beyond it, weights are below about
-0.2% of the center's."""
-
-_SIZE_COLUMNS = ("sample_along", "sample_cross", "sample_azimuth")
-"""The columns of the sizes and orientation of samples (see
-`compute_sample_sizes`) by which footprints are weighted."""
-
-_CHUNK = 10_000_000
-"""The most cells to weight at once (over the samples of a chunk)."""
-
-
-def _get_footprints(
-    observations: gpd.GeoDataFrame, footprint: str
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Gets the footprint of each observation's sample (see
-    `compute_sample_sizes`): its along-track and cross-track sizes (meters,
-    full widths at half maximum of a Gaussian footprint, or the sides of a
-    uniform one), the azimuth of its along-track axis, the distance (meters)
-    within which cells are weighted, and its area (square meters, the
-    integral of its weights).
-    """
-    missing = [column for column in _SIZE_COLUMNS if column not in observations]
-    if missing:
-        raise ValueError(
-            f"observations need the columns {missing} to weight a field over "
-            + "their footprints: see tatc.analysis.compute_sample_sizes"
-        )
-    along = observations["sample_along"].to_numpy(dtype=float)
-    cross = observations["sample_cross"].to_numpy(dtype=float)
-    azimuth = observations["sample_azimuth"].to_numpy(dtype=float)
-    if footprint == "gaussian":
-        reach = _GAUSSIAN_REACH * np.fmax(along, cross)
-        area = np.pi * along * cross / (4 * np.log(2))
-    else:
-        reach = np.hypot(along, cross) / 2
-        area = along * cross
-    # footprints without an azimuth are not known (as without sizes)
-    reach = np.where(np.isfinite(azimuth), reach, np.nan)
-    return along, cross, azimuth, reach, area
-
-
-def _local_offsets(
-    longitude: np.ndarray,
-    latitude: np.ndarray,
-    cell_longitude: np.ndarray,
-    cell_latitude: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Gets the offsets (meters) east and north of cells from places, in the
-    plane tangent to a sphere at each place (from Earth-centered unit
-    vectors, so that they are continuous across the antimeridian).
-    """
-    lon, lat = np.radians(longitude)[:, None], np.radians(latitude)[:, None]
-    cell_lon, cell_lat = np.radians(cell_longitude), np.radians(cell_latitude)
-    x = np.cos(cell_lat) * np.cos(cell_lon)
-    y = np.cos(cell_lat) * np.sin(cell_lon)
-    z = np.sin(cell_lat)
-    east = -np.sin(lon) * x + np.cos(lon) * y
-    north = -np.sin(lat) * np.cos(lon) * x - np.sin(lat) * np.sin(lon) * y
-    north = north + np.cos(lat) * z
-    facing = np.cos(lat) * np.cos(lon) * x + np.cos(lat) * np.sin(lon) * y
-    facing = facing + np.sin(lat) * z
-    radius = constants.EARTH_MEAN_RADIUS
-    # cells on the far side of the sphere are not near
-    east = np.where(facing > 0, east * radius, np.nan)
-    north = np.where(facing > 0, north * radius, np.nan)
-    return east, north
-
-
-_EDGE_POINTS = 10
-"""The points along each axis of a footprint (or of the bounds of each part
-of a region) at which to find the share of it within the extent of a grid."""
-
-
-def _destinations(
-    longitude: np.ndarray, latitude: np.ndarray, east: np.ndarray, north: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Gets the longitudes and latitudes (degrees) of offsets (meters) east and
-    north of places (with shape (places, ...)), at their distances and
-    bearings on a sphere.
-    """
-    shape = (-1,) + (1,) * (np.ndim(east) - 1)
-    lon = np.radians(longitude).reshape(shape)
-    lat = np.radians(latitude).reshape(shape)
-    angle = np.hypot(east, north) / constants.EARTH_MEAN_RADIUS
-    bearing = np.arctan2(east, north)
-    sin_lat = np.sin(lat) * np.cos(angle) + np.cos(lat) * np.sin(angle) * np.cos(
-        bearing
-    )
-    destination_lat = np.arcsin(np.clip(sin_lat, -1, 1))
-    destination_lon = lon + np.arctan2(
-        np.sin(bearing) * np.sin(angle) * np.cos(lat),
-        np.cos(angle) - np.sin(lat) * sin_lat,
-    )
-    return (
-        (np.degrees(destination_lon) + 180) % 360 - 180,
-        np.degrees(destination_lat),
-    )
-
-
-class _Weights:
-    """
-    The weights of the cells of a grid near samples: over the footprint of
-    each sample (`method="footprint"`), or inside the region of each
-    observation (`method="area"`), with the area of each sample (the integral
-    of its weights), and the share of each sample within the extent of the
-    grid (see `inside`).
-    """
-
-    def __init__(
-        self,
-        observations: gpd.GeoDataFrame,
-        grid: FieldGrid,
-        areas: np.ndarray,
-        method: str,
-        footprint: str,
-    ):
-        self.grid = grid
-        self.areas = areas
-        self.method = method
-        self.footprint = footprint
-        geometry = observations.geometry.to_numpy()
-        self.longitude, self.latitude = get_centers(geometry)
-        if method == "footprint":
-            (
-                self.along,
-                self.cross,
-                self.azimuth,
-                self.reach,
-                self.area,
-            ) = _get_footprints(observations, footprint)
-        else:
-            self.geometry = geometry
-            self.reach, self.area = _get_regions(
-                geometry, self.longitude, self.latitude
-            )
-        self.nearest, self.outside = grid.nearest(self.longitude, self.latitude)
-
-    def is_weighted(self) -> np.ndarray:
-        """
-        Gets whether each sample is weighted over cells: whether its
-        footprint (or region) is known, and larger than its nearest cell
-        (else it takes the value of its nearest cell).
-        """
-        with np.errstate(invalid="ignore"):
-            return (
-                np.isfinite(self.reach)
-                & (self.reach > 0)
-                & np.isfinite(self.area)
-                & (self.area > self.areas[self.nearest])
-            )
-
-    def get(self, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """
-        Gets the cells (flat indices, `-1` for none) near samples (by
-        position) and their weights (with their areas), each with shape
-        (samples, cells).
-        """
-        index = self.grid.candidates(
-            self.longitude[rows], self.latitude[rows], self.reach[rows]
-        )
-        cell_longitude, cell_latitude = self.grid.positions(index)
-        if self.method == "footprint":
-            east, north = _local_offsets(
-                self.longitude[rows], self.latitude[rows], cell_longitude, cell_latitude
-            )
-            azimuth = np.radians(self.azimuth[rows])[:, None]
-            along = east * np.sin(azimuth) + north * np.cos(azimuth)
-            cross = east * np.cos(azimuth) - north * np.sin(azimuth)
-            weight = self._footprint_weights(rows, along, cross)
-        else:
-            geometry = self.geometry[rows][:, None]
-            cell_longitude = (cell_longitude + 180) % 360 - 180
-            inside = shapely.contains_xy(geometry, cell_longitude, cell_latitude)
-            # (of regions drawn beyond 180 degrees)
-            west = cell_longitude <= 0
-            if west.any():
-                inside |= west & shapely.contains_xy(
-                    geometry, cell_longitude + 360, cell_latitude
-                )
-            # cells on the antimeridian, the edge of both parts of a split region
-            seam = (cell_longitude == -180) & ~inside
-            if seam.any():
-                inside |= (
-                    seam
-                    & shapely.intersects_xy(geometry, -180.0, cell_latitude)
-                    & shapely.intersects_xy(geometry, 180.0, cell_latitude)
-                )
-            weight = inside.astype(float)
-        weight = np.where(index >= 0, np.nan_to_num(weight), 0)
-        return index, weight * self.areas[np.maximum(index, 0)]
-
-    def _footprint_weights(
-        self, rows: np.ndarray, along: np.ndarray, cross: np.ndarray
-    ) -> np.ndarray:
-        """
-        Gets the weights of footprints (by position) at offsets (meters)
-        along and across their tracks, with shape (samples, ...).
-        """
-        shape = (-1,) + (1,) * (np.ndim(along) - 1)
-        size_along = self.along[rows].reshape(shape)
-        size_cross = self.cross[rows].reshape(shape)
-        if self.footprint == "gaussian":
-            weight = np.exp(
-                -4 * np.log(2) * ((along / size_along) ** 2 + (cross / size_cross) ** 2)
-            )
-            return np.where(
-                np.hypot(along, cross) <= self.reach[rows].reshape(shape), weight, 0
-            )
-        return (
-            (np.abs(along) <= size_along / 2) & (np.abs(cross) <= size_cross / 2)
-        ).astype(float)
-
-    def inside(self, rows: np.ndarray) -> np.ndarray:
-        """
-        Gets the share of the weight of samples (by position) within the
-        extent of the grid (see `tatc.utils._grids.FieldGrid.nearest`): of
-        the weights of points over each footprint (`_EDGE_POINTS` along each
-        axis), or of points inside each region (over the bounds of each of
-        its parts); or 1 for samples within the extent of a regular grid by
-        more than their reach.
-        """
-        share = np.ones(len(rows))
-        near = np.flatnonzero(~self._within_extent(rows))
-        for start in range(0, len(near), 1024):
-            chunk = near[start : start + 1024]
-            if self.method == "footprint":
-                longitude, latitude, weight, owner = self._footprint_points(rows[chunk])
-            else:
-                longitude, latitude, weight, owner = self._region_points(rows[chunk])
-            _, outside = self.grid.nearest(longitude, latitude)
-            total = np.bincount(owner, weights=weight, minlength=len(chunk))
-            within = np.bincount(
-                owner, weights=np.where(outside, 0, weight), minlength=len(chunk)
-            )
-            with np.errstate(invalid="ignore", divide="ignore"):
-                share[chunk] = np.where(total > 0, within / total, 1.0)
-        return share
-
-    def _within_extent(self, rows: np.ndarray) -> np.ndarray:
-        """
-        Finds the samples (by position) within the extent of a regular grid
-        (see `coordinate_extent`) by more than their reach (none, of other
-        grids).
-        """
-        if self.grid.kind != "regular":
-            return np.zeros(len(rows), dtype=bool)
-        latitude = self.latitude[rows]
-        angle = np.degrees(self.reach[rows] / constants.EARTH_MEAN_RADIUS)
-        low, high = coordinate_extent(self.grid.latitude)
-        within = ((latitude - angle >= low) | (low <= -90)) & (
-            (latitude + angle <= high) | (high >= 90)
-        )
-        low, high = coordinate_extent(self.grid.longitude)
-        if high - low < 360 - 1e-9:
-            longitude = self.grid.to_field_longitudes(self.longitude[rows])
-            farthest = np.minimum(np.abs(latitude) + angle, 89.9)
-            width = angle / np.cos(np.radians(farthest))
-            within &= (longitude - width >= low) & (longitude + width <= high)
-        return within
-
-    def _footprint_points(
-        self, rows: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """
-        Gets points over footprints (by position): the longitudes, latitudes,
-        and weights of a lattice over each footprint's sides (uniform) or the
-        square of its reach (Gaussian), and the sample (in order) of each.
-        """
-        step = (np.arange(_EDGE_POINTS) + 0.5) / _EDGE_POINTS - 0.5
-        if self.footprint == "gaussian":
-            sides = np.column_stack([2 * self.reach[rows], 2 * self.reach[rows]])
-        else:
-            sides = np.column_stack([self.along[rows], self.cross[rows]])
-        along = np.broadcast_to(
-            (sides[:, 0, None] * step)[:, :, None],
-            (len(rows), _EDGE_POINTS, _EDGE_POINTS),
-        )
-        cross = np.broadcast_to(
-            (sides[:, 1, None] * step)[:, None, :],
-            (len(rows), _EDGE_POINTS, _EDGE_POINTS),
-        )
-        weight = self._footprint_weights(rows, along, cross)
-        azimuth = np.radians(self.azimuth[rows])[:, None, None]
-        east = along * np.sin(azimuth) + cross * np.cos(azimuth)
-        north = along * np.cos(azimuth) - cross * np.sin(azimuth)
-        longitude, latitude = _destinations(
-            self.longitude[rows], self.latitude[rows], east, north
-        )
-        owner = np.repeat(np.arange(len(rows)), _EDGE_POINTS**2)
-        return longitude.ravel(), latitude.ravel(), weight.ravel(), owner
-
-    def _region_points(
-        self, rows: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """
-        Gets points inside regions (by position): the longitudes, latitudes,
-        and weights of a lattice over the bounds of each part of each region
-        (those inside it, weighted by the cosines of their latitudes to sum
-        to the part's area, or else its representative point), and the
-        sample (in order) of each.
-        """
-        parts, owner = shapely.get_parts(self.geometry[rows], return_index=True)
-        count = len(parts)
-        bounds = shapely.bounds(parts)
-        step = (np.arange(_EDGE_POINTS) + 0.5) / _EDGE_POINTS
-        shape = (count, _EDGE_POINTS, _EDGE_POINTS)
-        longitude = np.broadcast_to(
-            (bounds[:, 0, None] + (bounds[:, 2] - bounds[:, 0])[:, None] * step)[
-                :, None, :
-            ],
-            shape,
-        ).reshape(count, -1)
-        latitude = np.broadcast_to(
-            (bounds[:, 1, None] + (bounds[:, 3] - bounds[:, 1])[:, None] * step)[
-                :, :, None
-            ],
-            shape,
-        ).reshape(count, -1)
-        weight = shapely.contains_xy(parts[:, None], longitude, latitude) * np.cos(
-            np.radians(latitude)
-        )
-        total = weight.sum(axis=1)
-        part_area = shapely.area(parts) * np.cos(
-            np.radians(shapely.get_y(shapely.centroid(parts)))
-        )
-        with np.errstate(invalid="ignore", divide="ignore"):
-            weight = np.where(total[:, None] > 0, weight / total[:, None], 0)
-        # parts without points of the lattice inside: their representative points
-        point = shapely.point_on_surface(parts)
-        return (
-            np.concatenate([longitude.ravel(), shapely.get_x(point)]),
-            np.concatenate([latitude.ravel(), shapely.get_y(point)]),
-            np.concatenate(
-                [
-                    (weight * part_area[:, None]).ravel(),
-                    np.where(total > 0, 0.0, part_area),
-                ]
-            ),
-            np.concatenate([np.repeat(owner, _EDGE_POINTS**2), owner]),
-        )
-
-
-def _get_regions(
-    geometry: np.ndarray, longitude: np.ndarray, latitude: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Gets the distance (meters) from the center of each region (see
-    `get_centers`) within which to find its cells (to the farthest corner of
-    the bounds of any of its parts), and its geodesic area (square meters,
-    zero for points and lines).
-    """
-    # pylint: disable=import-outside-toplevel
-    from pyproj import Geod
-
-    geod = Geod(ellps="WGS84")
-    parts, owner = shapely.get_parts(geometry, return_index=True)
-    bounds = shapely.bounds(parts)
-    reach = np.zeros(len(geometry))
-    for corner in ((0, 1), (0, 3), (2, 1), (2, 3)):
-        _, _, distance = geod.inv(
-            longitude[owner],
-            latitude[owner],
-            bounds[:, corner[0]],
-            bounds[:, corner[1]],
-        )
-        np.fmax.at(reach, owner, np.asarray(distance, dtype=float))
-    area = np.array([abs(geod.geometry_area_perimeter(shape)[0]) for shape in geometry])
-    return reach, area
 
 
 def _sample_weighted(
@@ -431,101 +61,28 @@ def _sample_weighted(
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Samples a field over the footprint or region of each observation (see
-    `sample_field`): the mean of its cells, weighted by the footprint (or
-    inside the region) and by their areas, at the nearest time step or
-    interpolated linearly between two (or the value of its nearest cell, if
-    no cell has weight), and the share of the footprint's weight on cells
-    with values (`NaN` below `min_valid_fraction`): the share of the weight
-    of its cells on those with values, times the share of the footprint
-    within the extent of the field (see `_Weights.inside`).
+    `sample_field` and `compute_weighted_means`), at each of its levels, if
+    any.
 
     Returns:
         tuple[numpy.ndarray, numpy.ndarray]: the values, and the share of
-            each sample's weight on cells with values
+            each sample's weight on cells with values (`NaN` for a footprint
+            of unknown sizes)
     """
     time_dim = get_dimension(field, ["time"], dimensions.get("time"))
     grid = get_grid(field, dimensions, time_dim)
-    check_dimensions(field, grid, time_dim)
-    weights = _Weights(observations, grid, grid.cell_areas(field), method, footprint)
-    weighted = weights.is_weighted()
-    step, following, fraction, outside = get_time_steps(
+    weights = SampleWeights(
+        observations, grid, grid.cell_areas(field), method, footprint
+    )
+    steps = get_time_steps(
         field, time_dim, field_times(field, time_dim, times), time_method
     )
-    shares = (1 - fraction, fraction)
-    count = len(observations)
-    total = np.zeros(count)
-    weight_sum = np.zeros(count)
-    # the weights of all cells, with values or not
-    cell_sum = np.zeros(count)
-    nearest_value = np.full(count, np.nan)
-    for first in np.unique(step[~outside]):
-        group = np.flatnonzero((step == first) & ~outside)
-        slices = [get_slice(field, grid, time_dim, first)]
-        if np.any(fraction[group] > 0):
-            slices.append(get_slice(field, grid, time_dim, following[group[0]]))
-        nearest = np.zeros(len(group))
-        for values, share in zip(slices, shares):
-            nearest += np.where(
-                share[group] > 0, share[group] * values[weights.nearest[group]], 0
-            )
-        nearest_value[group] = nearest
-        rows = group[weighted[group]]
-        rows = rows[np.argsort(weights.reach[rows], kind="stable")]
-        for chunk, index, weight in _chunked(weights, rows):
-            combined = np.zeros(index.shape)
-            known = np.ones(index.shape, dtype=bool)
-            for values, share in zip(slices, shares):
-                part = share[chunk][:, None]
-                cell = np.where(index >= 0, values[np.maximum(index, 0)], np.nan)
-                known &= np.isfinite(cell) | (part == 0)
-                combined += np.where(part > 0, part * np.nan_to_num(cell), 0)
-            valid = known & (weight > 0)
-            total[chunk] = np.sum(np.where(valid, weight * combined, 0), axis=1)
-            weight_sum[chunk] = np.sum(np.where(valid, weight, 0), axis=1)
-            cell_sum[chunk] = np.sum(np.where(weight > 0, weight, 0), axis=1)
-    inside = np.ones(count)
-    rows = np.flatnonzero(weighted & ~outside)
-    inside[rows] = weights.inside(rows)
-    # footprints and regions without cells (none of whose centers are inside)
-    # take the value of their nearest cell
-    weighted = weighted & ~((cell_sum == 0) & ~outside)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        value = np.where(weighted, total / weight_sum, nearest_value)
-        share = inside * np.where(
-            weighted,
-            weight_sum / cell_sum,
-            np.isfinite(nearest_value).astype(float),
-        )
-    # samples at their nearest cells outside the grid have no value
-    beyond = ~weighted & weights.outside
-    value[beyond] = np.nan
-    share[beyond] = 0.0
-    value[outside] = np.nan
-    share[outside] = 0.0
-    if method == "footprint":
-        # footprints without sizes: of an unknown share
-        share[~np.isfinite(weights.reach) & ~outside & ~beyond] = np.nan
-    with np.errstate(invalid="ignore"):
-        value[(share < min_valid_fraction) | ~np.isfinite(value)] = np.nan
-    return value, share
-
-
-def _chunked(weights: _Weights, rows: np.ndarray):
-    """
-    Gets the cells near samples (see `_Weights.get`) in chunks of samples,
-    each of at most about `_CHUNK` cells (halving a chunk of more), as the
-    samples, their cells, and the cells' weights.
-    """
-    size = 1024
-    start = 0
-    while start < len(rows):
-        chunk = rows[start : start + size]
-        index, weight = weights.get(chunk)
-        if index.size > _CHUNK and len(chunk) > 1:
-            size = max(1, len(chunk) // 2)
-            continue
-        yield chunk, index, weight
-        start += len(chunk)
+    return compute_weighted_means(
+        weights,
+        [FieldSlices(field, grid, time_dim)],
+        TimeSteps(*steps),
+        min_valid_fraction,
+    )[0]
 
 
 def _get_vertical(
@@ -554,11 +111,19 @@ def _select_level(field: Any, vertical: str, level: float) -> Any:
     """
     Selects a level of a field: the values at a value of its vertical
     coordinate, interpolated linearly between the levels around it (`NaN`
-    beyond its levels).
+    beyond its levels), or at a position (from zero) among levels without a
+    coordinate.
     """
     coordinate = field[vertical].to_numpy()
+    if vertical not in field.coords:
+        # (so that the levels selected keep their positions)
+        field = field.assign_coords({vertical: coordinate})
     if np.any(coordinate == level):
         return field.sel({vertical: level})
+    below, above = coordinate[coordinate < level], coordinate[coordinate > level]
+    if len(below) and len(above):
+        # (the others need not be read)
+        field = field.sel({vertical: [below.max(), above.min()]})
     return field.interp({vertical: level})
 
 
@@ -590,18 +155,23 @@ def _get_weights(weights: Any, field: Any, vertical: str, count: int) -> np.ndar
     return weights.to_numpy().astype(float)
 
 
-def _weigh_field(field: Any, vertical: str, weights: np.ndarray) -> Any:
+def _weigh_field(field: Any, vertical: str, weights: np.ndarray, time_dim: str) -> Any:
     """
     Sums the levels of a field weighted by their weights (see
     `_weigh_levels`), over the levels with values, as a field without its
-    vertical dimension.
+    vertical dimension. Reads the levels of one time step at once.
     """
     # pylint: disable=import-outside-toplevel
     import xarray as xr
 
     weight = xr.DataArray(weights, dims=vertical)
-    total = field.fillna(0).dot(weight, dim=vertical)
-    return total.where(field.notnull().any(vertical)).rename(field.name)
+    totals = []
+    for step in range(field.sizes[time_dim]):
+        levels = field.isel({time_dim: slice(step, step + 1)}).load()
+        total = levels.fillna(0).dot(weight, dim=vertical)
+        totals.append(total.where(levels.notnull().any(vertical)))
+    result = xr.concat(totals, dim=time_dim, coords="minimal", compat="override")
+    return result.assign_attrs(field.attrs).rename(field.name)
 
 
 def _weigh_levels(values: np.ndarray, weights: np.ndarray) -> np.ndarray:
@@ -670,7 +240,8 @@ def sample_field(
     centers are inside it, and a footprint without sizes or an azimuth (as
     of an instrument without samples), take the value of that cell. A
     region's cells on the antimeridian are inside it if it lies on both sides
-    (as split at it), and a region may be drawn beyond 180 degrees.
+    (as split at it), and a region may be drawn beyond 180 degrees. The edges
+    of regions are straight in longitude and latitude.
 
     The share of a sample's weight on cells with values is given as
     `{name}_valid_fraction`: the weights of those cells (with their areas)
@@ -716,7 +287,9 @@ def sample_field(
     weights that vary by observation (along a dimension `observation`, in
     the order of the observations, as of averaging kernels that depend on the
     scene) are applied to the nearest or interpolated values of each
-    observation's levels. See `sample_profiles` for the values of each level.
+    observation's levels, or to their means over its footprint or region. See
+    `sample_profiles` for the values of each level, and `sample_dataset` for
+    those over footprints and of several variables at once.
 
     The time of a sample is that of the nearest time step of the field
     (`time_method="nearest"`, as suits a field of means over intervals
@@ -798,11 +371,16 @@ def sample_field(
         return result
     dimensions = dict(dimensions or {})
     time_dim = get_dimension(field, ["time"], dimensions.get("time"))
+    field = fix_coordinates(field, dimensions, time_dim)
     vertical = _get_vertical(
         field, get_grid(field, dimensions, time_dim), time_dim, dimensions
     )
     if vertical is None and (level is not None or weights is not None):
         raise ValueError("a level or weights need a field with a vertical dimension")
+    times = get_observation_times(observations, time_column)
+    if vertical is not None:
+        # (levels are read only for the times of the observations)
+        field = select_period(field, time_dim, times)
     if vertical is not None and level is not None:
         if weights is not None:
             raise ValueError("give a level or weights, not both")
@@ -819,13 +397,12 @@ def sample_field(
     )
     if level_weights is not None and level_weights.ndim == 1:
         # weights of the levels alone: the weighted column, sampled by any method
-        field = _weigh_field(field, vertical, level_weights)
+        field = _weigh_field(field, vertical, level_weights, time_dim)
         level_weights, vertical = None, None
-    if level_weights is not None and weighted:
+    if level_weights is not None and method == "radiometer":
         raise ValueError(
-            "weights that vary by observation need method 'nearest' or 'linear'"
+            "weights that vary by observation need a method other than 'radiometer'"
         )
-    times = get_observation_times(observations, time_column)
     if method == "radiometer":
         result[name], result[f"{name}_valid_fraction"] = sample_radiometer(
             observations,
@@ -839,7 +416,7 @@ def sample_field(
         return result
     observations = to_geographic(observations)
     if weighted:
-        result[name], result[f"{name}_valid_fraction"] = _sample_weighted(
+        values, share = _sample_weighted(
             observations,
             field,
             times,
@@ -849,6 +426,9 @@ def sample_field(
             min_valid_fraction,
             dimensions,
         )
+        if level_weights is not None:
+            values, share = _weigh_levels(values, level_weights), share.max(axis=1)
+        result[name], result[f"{name}_valid_fraction"] = values, share
         return result
     longitude, latitude = get_points(observations.geometry)
     values = sample_values(
@@ -858,6 +438,271 @@ def sample_field(
         values = _weigh_levels(values, level_weights)
     result[name] = values
     return result
+
+
+def _find_variables(
+    dataset: Any,
+    variables: str | Sequence[str] | None,
+    dimensions: Mapping[str, str],
+    time_dim: str,
+) -> dict[str, tuple[Any, FieldGrid]]:
+    """
+    Finds the variables of a dataset to sample (see `sample_dataset`), and
+    their grids: those given, or else those of numbers on a grid.
+    """
+    names = [variables] if isinstance(variables, str) else variables
+    found = {}
+    for name in list(dataset.data_vars) if names is None else names:
+        if name not in dataset.data_vars:
+            raise ValueError(
+                f"the dataset has no variable {name!r}, only "
+                f"{list(dataset.data_vars)}"
+            )
+        field = dataset[name]
+        if field.dtype.kind not in "biuf":
+            if names is None:
+                continue
+            raise ValueError(f"variable {name!r} is not of numbers: {field.dtype}")
+        try:
+            grid = get_grid(field, dimensions, time_dim)
+        except ValueError as error:
+            if names is None:
+                continue
+            raise ValueError(f"variable {name!r}: {error}") from error
+        for dim in set(field.dims) - {time_dim, *grid.dims}:
+            if "time" in str(dim).lower() or field[dim].dtype.kind == "M":
+                raise ValueError(
+                    f"variable {name!r} has a dimension {dim!r}, which looks like "
+                    f"its time, besides {time_dim!r}: give dimensions="
+                    f"{{'time': {dim!r}}}, or select one of its values"
+                )
+        if "sphere_radius" in dataset.attrs:
+            # (of the areas of a mesh, which may be a global attribute)
+            radius = dataset.attrs["sphere_radius"]
+            field = field.assign_attrs({"sphere_radius": radius, **field.attrs})
+        found[str(name)] = field, grid
+    if not found:
+        raise ValueError(
+            "the dataset has no variables on a grid of latitudes and longitudes "
+            f"to sample, of {list(dataset.data_vars)}"
+        )
+    return found
+
+
+def _sample_linear(
+    field: Any,
+    times: pd.Series,
+    places: tuple[np.ndarray, np.ndarray],
+    dimensions: Mapping[str, str],
+    time_dim: str,
+) -> np.ndarray:
+    """
+    Samples a field with any other dimensions by linear interpolation in time
+    (if it has it) and space (see `sample_values`).
+    """
+    if time_dim not in field.dims:
+        # the same before and after all times
+        period = pd.to_datetime([times.min(), times.max()], utc=True)
+        period = period.tz_localize(None) + pd.to_timedelta([-1, 1], unit="D")
+        period = period.to_numpy().astype("datetime64[ns]")
+        field = field.expand_dims({time_dim: period})
+    return sample_values(field, times, *places, "linear", dimensions)
+
+
+def sample_dataset(  # pylint: disable=too-many-locals
+    observations: gpd.GeoDataFrame,
+    dataset: Any,
+    variables: str | Sequence[str] | None = None,
+    method: str = "footprint",
+    time_column: str | None = None,
+    dimensions: Mapping[str, str] | None = None,
+    footprint: str = "gaussian",
+    time_method: str = "nearest",
+    min_valid_fraction: float = 0.5,
+) -> Any:
+    """
+    Samples the variables of a dataset (such as the temperature, humidity, and
+    clouds of a nature run) at the time and place of each observation, at every
+    level of each: such as the profiles averaged over the footprint of each
+    sounding that a forward model of its radiances needs. Requires xarray.
+
+    Each variable is sampled as `sample_field` samples a field, over the
+    footprint of each sample (the default), inside each region, at the
+    nearest cell, or by linear interpolation. Its dimensions besides time and
+    those of its grid (such as levels, which may differ among variables, or
+    the members of an ensemble) are kept, whatever their number. A variable
+    without a time (such as the elevation of the surface) is that of any
+    time.
+
+    The weights of the cells of each footprint or region are computed once for
+    all variables on a grid, and the levels of one time step (or two, for
+    `time_method="linear"`) are read at once, a few levels at a time if
+    they are large. A dataset of files larger than memory may therefore be
+    given as opened (`xarray.open_dataset` or `xarray.open_mfdataset`),
+    without loading it, for any method but `"linear"`.
+
+    The mean over a footprint is of each variable alone, over the cells with
+    values at each level (such as of pressure levels above the ground), of
+    which `{name}_valid_fraction` gives the share. Means of products (such as
+    the flux of moisture) need a variable of the product. To sum the levels
+    by weights, multiply the result by them::
+
+        profiles = sample_dataset(soundings, nature_run, ["T", "QV"])
+        column = (profiles["QV"] * layer_mass).sum("lev", min_count=1)
+
+    Args:
+        observations (geopandas.GeoDataFrame): The observations, with the time
+            (`time_column`) of each (and, for footprints, the sizes and
+            azimuth of each sample, see `compute_sample_sizes`). The heights
+            of their points are not used (see `sample_profiles`).
+        dataset (xarray.Dataset): The variables, with the time, latitudes, and
+            longitudes of their grids as the fields of `sample_field`. They
+            may be on several grids of different dimensions.
+        variables (str | Sequence[str] | None): The names of the variables to
+            sample, or `None` for all those of numbers on a grid.
+        method (str): `"footprint"`, `"area"`, `"nearest"`, or `"linear"` (of
+            regular grids, in time and space), see `sample_field`.
+        time_column (str | None): The column of the times of the samples,
+            or `None` (default) for the first of `epoch`, `time`, or
+            `closest_time`, or else the midpoint of `start` and `end`.
+        dimensions (Mapping[str, str] | None): The names of the dataset's
+            `time` dimension, latitudes (`lat`), and longitudes (`lon`), if
+            not the defaults (see `sample_field`).
+        footprint (str): The shape of footprints (`method="footprint"`):
+            `"gaussian"` or `"uniform"`.
+        time_method (str): The times of samples: `"nearest"` or `"linear"`
+            (always linear for `method="linear"`).
+        min_valid_fraction (float): The least share of a footprint's or
+            region's weight on cells with values, at each level, for it to
+            have a value there.
+
+    Returns:
+        xarray.Dataset: the variables, with their attributes, over the
+            dimension `observation` (the index of the observations, in
+            order) and their other dimensions, with the `time` (UTC),
+            `latitude`, and `longitude` of each observation as coordinates,
+            and, of footprints and regions, the share of the weight of each
+            on cells with values (`{name}_valid_fraction`)
+
+    Raises:
+        ValueError: If an option is not known, the dataset has no variables to
+            sample or not one of those given, or one given is not of numbers
+            or has no grid or another dimension of times, or if observations
+            have no sizes of their footprints.
+    """
+    # pylint: disable=import-outside-toplevel
+    import xarray as xr
+
+    if method not in ("footprint", "area", "nearest", "linear"):
+        raise ValueError(
+            "method must be 'footprint', 'area', 'nearest', or 'linear', not "
+            f"{method!r}"
+        )
+    if footprint not in _FOOTPRINTS:
+        raise ValueError(
+            f"footprint must be one of {list(_FOOTPRINTS)}, not {footprint!r}"
+        )
+    if time_method not in ("nearest", "linear"):
+        raise ValueError(
+            f"time_method must be 'nearest' or 'linear', not {time_method!r}"
+        )
+    if isinstance(dataset, xr.DataArray):
+        dataset = dataset.to_dataset(name=dataset.name or "value")
+    dimensions = dict(dimensions or {})
+    time_dim = dimensions.setdefault("time", "time")
+    dataset = fix_coordinates(dataset, dimensions, time_dim)
+    found = _find_variables(dataset, variables, dimensions, time_dim)
+    times = pd.to_datetime(get_observation_times(observations, time_column), utc=True)
+    observations = to_geographic(observations)
+    places = get_points(observations.geometry)
+    weighted = method in ("footprint", "area")
+    # the variables of each grid, whose weights are the same
+    grids: dict[tuple, list[str]] = {}
+    for name, (_, grid) in found.items():
+        grids.setdefault(grid.dims, []).append(name)
+    values: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    steps = _get_steps(dataset, time_dim, times, time_method)
+    for names in grids.values():
+        if len(observations) == 0 or method == "linear":
+            for name in names:
+                field, grid = found[name]
+                slices = FieldSlices(field, grid, time_dim)
+                sampled = np.zeros((0, *slices.shape))
+                if len(observations):
+                    sampled = _sample_linear(field, times, places, dimensions, time_dim)
+                values[name] = sampled, np.zeros((0, *slices.shape))
+            continue
+        field, grid = found[names[0]]
+        weights = SampleWeights(
+            observations,
+            grid,
+            (
+                grid.cell_areas(field)
+                if weighted
+                else np.broadcast_to(1.0, int(np.prod(grid.shape)))
+            ),
+            method,
+            footprint,
+            (
+                None
+                if weighted
+                else get_nearest_cells(field, *places, dimensions, time_dim)
+            ),
+        )
+        means = compute_weighted_means(
+            weights,
+            [FieldSlices(found[name][0], grid, time_dim) for name in names],
+            steps,
+            min_valid_fraction if weighted else 0.0,
+        )
+        values.update(zip(names, means))
+    result = xr.Dataset(
+        coords={
+            "observation": _get_labels(observations.index),
+            "time": (
+                "observation",
+                times.dt.tz_localize(None).to_numpy().astype("datetime64[ns]"),
+            ),
+            "latitude": ("observation", places[1], {"units": "degrees_north"}),
+            "longitude": ("observation", places[0], {"units": "degrees_east"}),
+        },
+        attrs=dataset.attrs,
+    )
+    for name, (field, grid) in found.items():
+        dims = FieldSlices(field, grid, time_dim).dims
+        coords = {
+            key: coordinate.variable
+            for key, coordinate in field.coords.items()
+            if coordinate.dims and set(coordinate.dims) <= set(dims)
+        }
+        result = result.assign_coords(coords)
+        means, shares = values[name]
+        result[name] = (("observation", *dims), means, dataset[name].attrs)
+        if weighted:
+            result[f"{name}_valid_fraction"] = (("observation", *dims), shares)
+    return result
+
+
+def _get_steps(
+    dataset: Any, time_dim: str, times: pd.Series, time_method: str
+) -> TimeSteps:
+    """
+    Gets the time steps of a dataset at which to sample times, or the first for
+    all if it has no time.
+    """
+    if time_dim not in dataset.dims:
+        none = np.zeros(len(times), dtype=int)
+        return TimeSteps(none, none, none.astype(float), none.astype(bool))
+    return TimeSteps(
+        *get_time_steps(
+            dataset, time_dim, field_times(dataset, time_dim, times), time_method
+        )
+    )
+
+
+def _get_labels(index: pd.Index) -> np.ndarray:
+    """Gets the labels of an index, or positions of one of several levels."""
+    return np.arange(len(index)) if index.nlevels > 1 else index.to_numpy()
 
 
 def _interpolate_heights(
@@ -974,7 +819,10 @@ def sample_profiles(
             are not of length.
     """
     if method not in ("nearest", "linear"):
-        raise ValueError(f"method must be 'nearest' or 'linear', not {method!r}")
+        raise ValueError(
+            f"method must be 'nearest' or 'linear', not {method!r} (see "
+            "sample_dataset for profiles over footprints and regions)"
+        )
     if at not in (None, "heights", "levels"):
         raise ValueError(f"at must be 'heights', 'levels', or None, not {at!r}")
     name = name or field.name or "value"

@@ -86,6 +86,20 @@ class TestLevels(unittest.TestCase):
         sampled = sample_field(self.observations, self.field, level=30000.0)
         self.assertTrue(sampled.temperature.isna().all())
 
+    def test_level_without_coordinate(self):
+        """Levels without a coordinate (as WRF's `bottom_top`) are numbered."""
+        field = self.field.drop_vars("level")
+        for level, expected in (
+            (0.5, [0.6, 0.3]),
+            (2.0, [2.1, 1.8]),
+            (2.5, [2.6, 2.3]),
+            (19.5, [19.6, 19.3]),
+            (20.5, [np.nan, np.nan]),
+        ):
+            with self.subTest(level=level):
+                sampled = sample_field(self.observations, field, level=level)
+                np.testing.assert_allclose(sampled.temperature, expected)
+
     def test_weights(self):
         """Weights of the levels sum the levels, by any method."""
         weights = xr.DataArray(np.full(len(HEIGHTS), 1 / len(HEIGHTS)), dims="level")
@@ -111,8 +125,15 @@ class TestLevels(unittest.TestCase):
         weights = xr.DataArray(weights, dims=("observation", "level"))
         sampled = sample_field(self.observations, self.field, weights=weights)
         np.testing.assert_allclose(sampled.temperature, [3.1, 0.5 * 9.8])
-        with self.assertRaisesRegex(ValueError, "nearest"):
-            sample_field(self.observations, self.field, weights=weights, method="area")
+        # (points have no area: the levels of their nearest cells)
+        sampled = sample_field(
+            self.observations, self.field, weights=weights, method="area"
+        )
+        np.testing.assert_allclose(sampled.temperature, [3.1, 0.5 * 9.8])
+        with self.assertRaisesRegex(ValueError, "other than 'radiometer'"):
+            sample_field(
+                self.observations, self.field, weights=weights, method="radiometer"
+            )
 
     def test_levels_without_values(self):
         """Levels without values (below the ground) are left out of the sum."""

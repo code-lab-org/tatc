@@ -130,7 +130,7 @@ class TestFieldGrid(unittest.TestCase):
             self.assertAlmostEqual(areas.sum() / total, 1)
             self.assertGreater(areas.min(), 0)
 
-    def test_candidates_include_every_cell_within_reach(self):
+    def test_cells_within_reach(self):
         """
         Test that the cells near a place include every one within the
         distance, once each, near the poles as elsewhere.
@@ -142,15 +142,42 @@ class TestFieldGrid(unittest.TestCase):
         reach = 400e3
         for place in ((10, 0), (359.9, 45), (0, 85), (50, 89), (100, -90), (0, 90)):
             with self.subTest(place=place):
-                found = grid.candidates([place[0]], [place[1]], reach)[0]
-                found = found[found >= 0]
+                owner, found = grid.cells_within([place[0]], [place[1]], reach)
+                self.assertFalse(owner.any())
                 self.assertEqual(len(np.unique(found)), len(found))
                 cosine = cells @ unit_vectors(*place)[0]
                 within = np.flatnonzero(
                     np.arccos(np.clip(cosine, -1, 1)) * constants.EARTH_MEAN_RADIUS
                     <= reach
                 )
-                self.assertEqual(set(within) - set(found), set())
+                self.assertEqual(set(within), set(found))
+
+    def test_cells_within_reaches(self):
+        """
+        Test that the cells within different distances of places are those of
+        each place alone, in order, and about as many as estimated.
+        """
+        rng = np.random.default_rng(0)
+        lat, lon = np.arange(-88.0, 89.0, 4.0), np.arange(-178.0, 180.0, 4.0)
+        longitudes, latitudes = np.meshgrid(lon, lat)
+        places = rng.uniform(-180, 180, 40), rng.uniform(-90, 90, 40)
+        reach = 10 ** rng.uniform(4, 6.5, 40)
+        for grid in (
+            _get_regular(lat, lon),
+            FieldGrid("curvilinear", ("y", "x"), latitudes, longitudes),
+            FieldGrid("unstructured", ("cell",), latitudes.ravel(), longitudes.ravel()),
+        ):
+            with self.subTest(kind=grid.kind):
+                owner, index = grid.cells_within(*places, reach)
+                self.assertTrue(np.all(np.diff(owner) >= 0))
+                for k in range(40):
+                    _, alone = grid.cells_within(places[0][k], places[1][k], reach[k])
+                    self.assertEqual(set(index[owner == k]), set(alone))
+                estimate = grid.estimate_cells(*places, reach)
+                if grid.kind == "regular":
+                    self.assertTrue(
+                        np.all(np.bincount(owner, minlength=40) <= estimate)
+                    )
 
     def test_one_cell(self):
         """
@@ -164,9 +191,9 @@ class TestFieldGrid(unittest.TestCase):
 
     def test_no_places(self):
         """
-        Test that no places have no nearest cells or candidates.
+        Test that no places have no nearest cells or cells within reach.
         """
         grid = _get_regular(np.arange(-90, 91.0), np.arange(-180, 180.0))
         index, outside = grid.nearest([], [])
         self.assertEqual((len(index), len(outside)), (0, 0))
-        self.assertEqual(grid.candidates([], [], 1.0).shape[0], 0)
+        self.assertEqual(len(grid.cells_within([], [], 1.0)[1]), 0)
