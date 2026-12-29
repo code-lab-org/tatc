@@ -290,6 +290,10 @@ the time over which the slews to a target change by much."""
 _SEARCH_TIMES = 256
 """The number of times at the first step to search at once."""
 
+_TIME_TOLERANCE = 1e-9
+"""The tolerance (seconds) of the time for a slew, for rounding: well below
+the microseconds to which images are timed."""
+
 
 @dataclass
 class _Image:
@@ -511,46 +515,74 @@ def _fit(
     return None
 
 
-def _find_first(holds: Callable[[npt.NDArray], npt.NDArray], last: int) -> int | None:
+def _refine(
+    holds: Callable[[npt.NDArray], npt.NDArray], before: int, found: int
+) -> int:
     """
-    Finds the first time (whole microseconds, from 0 to a last one) at which
-    a condition holds, or `None` if it holds at none: the first of those a
-    second apart, and then the first since the one before it. (A condition
-    that holds for less than a second may be missed.)
+    Finds the first time (whole microseconds) at which a condition holds,
+    after one at which it does not and up to one at which it does.
     """
-    if last < 0:
-        return None
-    coarse = _SEARCH_STEPS[0]
-    found = None
-    for first in range(0, last + 1, _SEARCH_TIMES * coarse):
-        times = np.arange(first, min(first + _SEARCH_TIMES * coarse, last + 1), coarse)
-        held = holds(times)
-        if held.any():
-            found = int(times[np.argmax(held)])
-            break
-    if found is None:
-        if not holds(np.array([last]))[0]:
-            return None
-        found = last
-    for before, step in zip(_SEARCH_STEPS, _SEARCH_STEPS[1:]):
-        times = np.arange(found, max(found - before, -1), -step)[::-1]
+    for step in _SEARCH_STEPS[1:]:
+        times = np.arange(found, before, -step)[::-1]
         found = int(times[np.argmax(holds(times))])
+        before = max(before, found - step)
     return found
 
 
-def _get_room(
+def _find_first(
+    conditions: tuple[
+        Callable[[npt.NDArray], npt.NDArray], Callable[[npt.NDArray], npt.NDArray]
+    ],
+    last: int,
+) -> int | None:
+    """
+    Finds the first time (whole microseconds, from 0 to a last one) at which
+    two conditions hold, or `None` if they hold together at none. Searches
+    times a second apart (and the last), and between two of them if both
+    conditions hold at the later, or if one begins to hold as the other ends:
+    they may then hold together for less than a second, from the time at
+    which the one begins. (A condition that both begins and ends to hold
+    between two of the times may be missed.)
+    """
+
+    def both(times: npt.NDArray) -> npt.NDArray:
+        return conditions[0](times) & conditions[1](times)
+
+    span = _SEARCH_TIMES * _SEARCH_STEPS[0]
+    for first in range(0, last + 1, span):
+        end = min(first + span, last)
+        times = np.append(np.arange(first, end, _SEARCH_STEPS[0]), end)
+        after = conditions[0](times)
+        if not after.any():
+            continue
+        until = conditions[1](times)
+        held = after & until
+        if held[0]:
+            return first
+        crossed = (after[1:] & until[:-1]) | (until[1:] & after[:-1])
+        for i in np.flatnonzero(held[1:] | crossed):
+            before, found = int(times[i]), int(times[i + 1])
+            if held[i + 1]:
+                return _refine(both, before, found)
+            found = _refine(conditions[0 if after[i + 1] else 1], before, found)
+            if both(np.array([found]))[0]:
+                return found
+    return None
+
+
+def _get_conditions(
     neighbors: tuple[_Image | None, _Image | None],
     pointing: _Pointing,
     agility: Agility,
     dwell: timedelta,
     times: tuple[pd.Timestamp, pd.Timestamp],
-) -> Callable[[npt.NDArray], npt.NDArray]:
+) -> tuple[Callable[[npt.NDArray], npt.NDArray], Callable[[npt.NDArray], npt.NDArray]]:
     """
-    Gets the condition of the times at which an image fits between two images
+    Gets the conditions of the times at which an image fits between two images
     of a timeline (or the start of the period, or none after it): that there
     is time to slew to its view from the previous image (or from nadir), from
     the time at which the satellite is free, and from its view to the next
-    image. It is a function of whole microseconds from an origin.
+    image. They are functions of whole microseconds from an origin.
 
     Args:
         neighbors (tuple[_Image | None, _Image | None]): The images.
@@ -561,28 +593,32 @@ def _get_room(
             the satellite is free, and the origin.
 
     Returns:
-        Callable[[numpy.typing.NDArray], numpy.typing.NDArray]: the condition
+        tuple[Callable[[numpy.typing.NDArray], numpy.typing.NDArray], ...]:
+            the conditions of the slews from the previous image and to the next
     """
     previous, following = neighbors
     free, origin = times
-    before = NADIR_VIEW if previous is None else previous.last
+    view = NADIR_VIEW if previous is None else previous.last
     waited = (origin - free).total_seconds()
     offset = (origin - pointing.start).total_seconds()
     held = pd.Timedelta(dwell).total_seconds()
 
-    def holds(microseconds: npt.NDArray) -> npt.NDArray:
+    def after(microseconds: npt.NDArray) -> npt.NDArray:
         seconds = microseconds * 1e-6
-        slews = pointing.get_slew_angles(agility, before, offset + seconds)
-        fits = waited + seconds >= agility.get_slew_time(slews)
-        if following is None or not np.any(fits):
-            return fits
+        slews = pointing.get_slew_angles(agility, view, offset + seconds)
+        return waited + seconds + _TIME_TOLERANCE >= agility.get_slew_time(slews)
+
+    def until(microseconds: npt.NDArray) -> npt.NDArray:
+        if following is None:
+            return np.ones(len(microseconds), dtype=bool)
+        seconds = microseconds * 1e-6
         left = (following.start - origin).total_seconds() - held - seconds
         slews = pointing.get_slew_angles(
             agility, following.first, offset + held + seconds
         )
-        return fits & (left >= agility.get_slew_time(slews))
+        return left + _TIME_TOLERANCE >= agility.get_slew_time(slews)
 
-    return holds
+    return after, until
 
 
 def _fit_between(
@@ -608,7 +644,7 @@ def _fit_between(
     while True:
         time = earliest.ceil("us")
         room = _find_first(
-            _get_room(neighbors, pointing, agility, dwell, (free, time)),
+            _get_conditions(neighbors, pointing, agility, dwell, (free, time)),
             (closes - pd.Timedelta(dwell) - time) // pd.Timedelta(microseconds=1),
         )
         if room is None:

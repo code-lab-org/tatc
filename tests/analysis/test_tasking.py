@@ -546,6 +546,41 @@ class TestScheduleTasks(unittest.TestCase):
             self.assertAlmostEqual(seconds, 1 / (1 - rate), places=5)
         self.assertIsNone(self._fit_receding(1))
 
+    def test_brief_fits(self):
+        """
+        Tests that an image that fits between two others for less than a
+        second is scheduled between them, at the earliest such time, and that
+        one that does not quite fit is not.
+        """
+        start = pd.Timestamp(START)
+
+        def second(value):
+            return start + pd.Timedelta(microseconds=round(value * 1e6))
+
+        def image(begin, end):
+            nadir = _View(np.array([0.0, 0.0, 1.0]), np.zeros(3))
+            return _Image(0, "agile", 0, second(begin), second(end), nadir, nadir)
+
+        # from nadir at 10 s: 10 s to slew, 1 s to image, and 10 s to slew back
+        for spare in (0, 0.001, 0.25, 0.5, 0.9, -0.001):
+            for opens in (0, 10.3, 12.71, 19.999, 20):
+                with self.subTest(spare=spare, opens=opens):
+                    fitted = _fit(
+                        [image(5, 10), image(31 + spare, 36 + spare)],
+                        SimpleNamespace(start=second(opens), end=second(40)),
+                        _Pointing.from_samples(
+                            second(opens), timedelta(seconds=1), [10] * 60, [0] * 60
+                        ),
+                        Agility(max_rate=1),
+                        timedelta(seconds=1),
+                        start,
+                        None,
+                    )
+                    if spare < 0:
+                        self.assertIsNone(fitted)
+                    else:
+                        self.assertEqual(fitted, (1, second(20)))
+
     def test_earliest_feasible_times(self):
         """
         Tests that the second of two images is scheduled if it is feasible, at

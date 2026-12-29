@@ -927,7 +927,8 @@ def sample_profiles(
 
     Other observations (points without heights, and regions, at their
     representative points) are sampled at every level, each a row with its
-    `level` (and its `height`, from `heights`, if given), as the profile of a
+    `level` (and its `height`, from `heights`, if given, or `NaN`, with a
+    warning, if their units are not of length), as the profile of a
     sounding below a satellite. The geometry of each row is the point at
     which it is sampled.
 
@@ -1046,6 +1047,12 @@ def sample_profiles(
         frame["level"] = np.tile(levels, len(flat))
         if heights is None:
             frame["height"] = np.nan
+        elif _get_meters(heights) is None:
+            warn(
+                f"{_describe_units(heights)} does not give the heights of the "
+                "field's levels in meters: the heights of the profiles are NaN"
+            )
+            frame["height"] = np.nan
         else:
             positions = np.column_stack(
                 [flat_longitude, flat_latitude, np.zeros(len(flat))]
@@ -1120,24 +1127,24 @@ _METERS = {
 """The units of heights, and their lengths (meters)."""
 
 
-def _get_meters(heights: Any) -> float:
+def _get_meters(heights: Any) -> float | None:
     """
     Gets the length (meters) of the units of heights (of a field's levels),
-    by their attribute `units` (meters without it), raising a `ValueError` if
-    they are not of length (or have the standard name of a pressure).
+    by their attribute `units` (meters without it), or `None` if they are not
+    of length (or have the standard name of a pressure).
+    """
+    units = str(heights.attrs.get("units", "")).strip().lower()
+    if "pressure" in str(heights.attrs.get("standard_name", "")):
+        return None
+    return _METERS.get(units) if units else 1.0
+
+
+def _describe_units(heights: Any) -> str:
+    """
+    Describes heights (of a field's levels) by their name and units.
     """
     units = str(heights.attrs.get("units", "")).strip()
-    pressure = "pressure" in str(heights.attrs.get("standard_name", ""))
-    if units.lower() in _METERS and not pressure:
-        return _METERS[units.lower()]
-    if units or pressure:
-        raise ValueError(
-            f"{heights.name or 'heights'!r} (units {units!r}) does not give the "
-            "heights of the field's levels in meters, at which to sample points "
-            "with heights: give them as `heights` (such as the geopotential "
-            "height), or at='levels' to sample every level"
-        )
-    return 1.0
+    return f"{heights.name or 'heights'!r} (units {units!r})"
 
 
 def _sample_heights(
@@ -1152,12 +1159,20 @@ def _sample_heights(
     """
     Gets the heights of a field's levels at times and positions (see
     `sample_profiles`): those of `heights`, over the vertical dimension alone
-    or sampled as the field, or else the field's vertical coordinate.
+    or sampled as the field, or else the field's vertical coordinate. Raises
+    a `ValueError` if their units are not of length.
     """
     count = len(positions)
     if heights is None:
         heights = field[vertical]
     meters = _get_meters(heights)
+    if meters is None:
+        raise ValueError(
+            f"{_describe_units(heights)} does not give the heights of the "
+            "field's levels in meters, at which to sample points with heights: "
+            "give them as `heights` (such as the geopotential height), or "
+            "at='levels' to sample every level"
+        )
     if set(heights.dims) == {vertical}:
         values = heights.sel({vertical: field[vertical].to_numpy()}).to_numpy()
         values = values.astype(float) * meters

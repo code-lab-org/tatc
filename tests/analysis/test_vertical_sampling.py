@@ -306,6 +306,37 @@ class TestProfiles(unittest.TestCase):
             (value,) = sample_profiles(observations, field).temperature
             self.assertAlmostEqual(value, 0.6)
 
+    def test_units_of_heights_at_levels(self):
+        """Heights whose units are not of length do not prevent sampling every
+        level: those of the profiles are missing, with a warning."""
+        field = _field(levels=np.array([1000.0, 500.0, 250.0]))
+        geopotential = xr.DataArray(
+            [1000.0, 50000.0, 100000.0], dims="level", attrs={"units": "m2 s-2"}
+        ).assign_coords(level=field.level)
+        for geometry, at in (
+            (Point(10, 5), None),
+            (box(9, 4, 11, 6), None),
+            (Point(10, 5), "levels"),
+            (Point(10, 5, 500), "levels"),
+        ):
+            observations = _observations([geometry])
+            with self.assertWarnsRegex(UserWarning, "m2 s-2"):
+                profiles = sample_profiles(
+                    observations, field, heights=geopotential, at=at
+                )
+            self.assertEqual(list(profiles.level), [1000.0, 500.0, 250.0])
+            np.testing.assert_allclose(profiles.temperature, [1.1, 0.6, 0.35])
+            self.assertTrue(profiles.height.isna().all())
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                profiles = sample_profiles(
+                    observations,
+                    field,
+                    heights=geopotential.assign_attrs(units="m"),
+                    at=at,
+                )
+            self.assertEqual(list(profiles.height), [1000.0, 50000.0, 100000.0])
+
     def test_without_vertical_dimension(self):
         """Profiles need a vertical dimension."""
         with self.assertRaisesRegex(ValueError, "vertical dimension"):
