@@ -104,6 +104,7 @@ def compute_command_times(
     )
     in_progress = (before["reach"] >= before["ready"]).fillna(False)
     received = before["ready"].where(in_progress, after["next"])
-    result = pd.Series(pd.NaT, index=range(len(names)), dtype="datetime64[ns, UTC]")
-    result.iloc[ordered["_row"].to_numpy()] = received.to_numpy()
-    return result
+    # (in the order given, with none for a command that is never ready)
+    return pd.Series(received.array, index=ordered["_row"].to_numpy()).reindex(
+        range(len(names))
+    )

@@ -336,16 +336,17 @@ def _commanded(
         ["event", "satellite"]
     )
     tasked = pairs["satellite"].notna().to_numpy()
-    pairs = pairs.assign(
-        commanded=pd.Series(pd.NaT, index=pairs.index, dtype="datetime64[ns, UTC]")
-    )
     received = compute_command_times(
         pairs["satellite"].to_numpy()[tasked],
         pairs["onset"][tasked],
         uplinks,
         delay=delay,
     )
-    pairs.loc[tasked, "commanded"] = received.to_numpy()
+    pairs = pairs.assign(
+        commanded=pd.Series(received.array, index=pairs.index[tasked]).reindex(
+            pairs.index
+        )
+    )
     matched = matched.merge(
         pairs[["event", "satellite", "commanded"]],
         on=["event", "satellite"],
