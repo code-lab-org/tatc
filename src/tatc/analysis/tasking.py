@@ -258,7 +258,9 @@ def collect_imaging_opportunities(
                 uplinks,
                 delay=command_delay,
             )
-            matched["start"] = np.maximum(matched["start"].array, commanded.array)
+            matched["start"] = matched["start"].where(
+                matched["start"] >= commanded, commanded
+            )
         frames.append(matched[matched["start"] < matched["end"]])
     if not frames:
         return build_empty_frame(_OPPORTUNITY_TYPES)

@@ -63,6 +63,26 @@ class TestCommandTimes(unittest.TestCase):
         found = compute_command_times(["b"], [datetime(2026, 1, 1, 0, 11)], UPLINKS)
         self.assertEqual(found.iloc[0], _at(11))
 
+    def test_without_uplinks(self):
+        """No command is received without contacts, whatever the type of the
+        names of the (empty) contacts."""
+        for uplinks in (
+            UPLINKS[:0],
+            UPLINKS[:0].astype({"satellite": object}),
+            UPLINKS[UPLINKS["satellite"] == "c"],
+        ):
+            found = compute_command_times(["a", "b"], [_at(0), _at(10)], uplinks)
+            self.assertEqual(len(found), 2)
+            self.assertTrue(found.isna().all())
+            self.assertEqual(found.dtype, "datetime64[ns, UTC]")
+
+    def test_without_commands(self):
+        """No commands have no times, with or without contacts."""
+        for uplinks in (UPLINKS, UPLINKS[:0]):
+            found = compute_command_times([], [], uplinks)
+            self.assertEqual(len(found), 0)
+            self.assertEqual(found.dtype, "datetime64[ns, UTC]")
+
     def test_validation(self):
         """The uplinks need satellites and times."""
         with self.assertRaises(ValueError):

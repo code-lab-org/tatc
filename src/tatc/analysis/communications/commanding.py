@@ -62,12 +62,20 @@ def compute_command_times(
     ready = _get_utc(times) + pd.Timedelta(delay)
     if len(names) != len(ready):
         raise ValueError("expected a time of each satellite's command")
+    # (satellites as series of objects, as pandas would infer another dtype for
+    # names than for none, and commands or contacts may have none)
     queries = pd.DataFrame(
-        {"_row": np.arange(len(names)), "satellite": names, "ready": ready.array}
+        {
+            "_row": np.arange(len(names)),
+            "satellite": pd.Series(names, dtype=object),
+            "ready": ready.array,
+        }
     )
     contacts = pd.DataFrame(
         {
-            "satellite": uplinks["satellite"].to_numpy(dtype=object),
+            "satellite": pd.Series(
+                uplinks["satellite"].to_numpy(dtype=object), dtype=object
+            ),
             "start": _get_utc(uplinks["start"]).array,
             "end": _get_utc(uplinks["end"]).array,
         }
@@ -96,6 +104,7 @@ def compute_command_times(
     )
     in_progress = (before["reach"] >= before["ready"]).fillna(False)
     received = before["ready"].where(in_progress, after["next"])
-    result = pd.Series(pd.NaT, index=range(len(names)), dtype="datetime64[ns, UTC]")
-    result.iloc[ordered["_row"].to_numpy()] = received.to_numpy()
-    return result
+    # (in the order given, with none for a command that is never ready)
+    return pd.Series(received.array, index=ordered["_row"].to_numpy()).reindex(
+        range(len(names))
+    )
