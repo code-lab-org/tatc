@@ -172,7 +172,9 @@ class SpacecraftSizing(BaseModel):
         description="The ballistic coefficient (kg/m^2), in place of a drag "
         + "area: the drag of the body is the dry mass, given or sized by the "
         + "payload's fraction, over it (so that the power system and propulsion "
-        + "hardware, which add to a sized dry mass, add no drag of the body).",
+        + "hardware, which add to a sized dry mass, and the growth and margin of "
+        + "the mass add no drag of the body). The sized resources have the drag "
+        + "area that gives that drag.",
     )
     specific_impulse: float | None = Field(
         None,
@@ -239,8 +241,8 @@ class SpacecraftSizing(BaseModel):
         None,
         gt=0,
         description="The mean area (square meters) that the spacecraft exposes "
-        + "to debris, or `None` for its drag area (or its drag over a drag "
-        + "coefficient of 2.2, with a ballistic coefficient) and half the "
+        + "to debris, or `None` for its drag area (or its drag over its drag "
+        + "coefficient, by default 2.2, with a ballistic coefficient) and half the "
         + "area of its solar arrays (the mean projection of a flat plate); "
         + "only with a flux of debris.",
     )
@@ -523,21 +525,21 @@ def size_spacecraft(
     of all members' of a constellation, unless the power system gives
     them), and the arrays' drag (their drag
     coefficient times their area) adds to that of its drag area (or of its
-    ballistic coefficient, at its dry mass before the power system), which
-    the thrusters' power must also hold. A dry mass sized by the payload's
-    fraction is then that of the rest of the spacecraft, to which add the
-    power system (its arrays, battery, and regulation and distribution),
-    the thrusters (by their specific mass), and the tanks (by their fraction
-    of the propellant).
+    ballistic coefficient, at its dry mass before the power system and the
+    growth and margin of the mass), which the thrusters' power must also
+    hold. A dry mass sized by the payload's fraction is then that of the rest
+    of the spacecraft, to which add the power system (its arrays, battery, and
+    regulation and distribution), the thrusters (by their specific mass), and
+    the tanks (by their fraction of the propellant).
 
     With loads by activity (`SpacecraftSizing.loads`), the power system is
     sized for their means in daylight and in eclipse, by their duty cycles, and
     the power is their total with all on at once, as at its peak, with the
-    thrusters'. The arrays and battery so sized give the mean loads, but the
-    charge of the battery in an orbit depends on when each load is on (such as a
-    load in daylight beyond the power of the arrays, which discharges the
-    battery): see `tatc.analysis.compute_energy_balance`, with
-    `PowerSystem.get_supply`.
+    thrusters', which its regulation and distribution must pass. The arrays
+    and battery so sized give the mean loads, but the charge of the battery in
+    an orbit depends on when each load is on (such as a load in daylight beyond
+    the power of the arrays, which discharges the battery): see
+    `tatc.analysis.compute_energy_balance`, with `PowerSystem.get_supply`.
 
     The growth allowance and margin of the mass add to a dry mass that the
     sizing gives or sizes, with the hardware above, and the propellant is that
@@ -703,8 +705,9 @@ class _Values:
     power, to which the thrusters' power adds."""
     life: float
     """The design life (years)."""
-    drag_area: float | None
-    """The drag area (square meters)."""
+    drag_area: float
+    """The drag area (square meters) of the body, given or by the ballistic
+    coefficient."""
     drag_coefficient: float | None
     """The drag coefficient."""
     drag: float
@@ -765,7 +768,10 @@ def _get_values(
     if drag_area is not None:
         drag = _first(drag_coefficient, DEFAULT_DRAG_COEFFICIENT) * drag_area
     elif sizing.ballistic_coefficient is not None:
+        # (the area holds that drag for a spacecraft sized again, whose own dry
+        # mass has the hardware, growth, and margin)
         drag = mass / sizing.ballistic_coefficient
+        drag_area = drag / _first(drag_coefficient, DEFAULT_DRAG_COEFFICIENT)
     else:
         raise ValueError(
             "the drag area is not given: give it (in the spacecraft's resources or "
@@ -938,10 +944,11 @@ def _size_power(
             (budget.daylight, budget.eclipse),
             growth * sizing.power_system.drag_coefficient * (1 + margin),
         )
-        system = _build_power_system(sizing.power_system, orbit, worst)
-        drag += sizing.power_system.drag_coefficient * system.array_area
+        drag += sizing.power_system.drag_coefficient * worst.array_area
     propulsion = None if per_drag is None else per_drag * drag
     budget = _add_propulsion(items, propulsion if adds else 0.0, margin)
+    if sizing.power_system is not None:
+        system = _build_power_system(sizing.power_system, orbit, worst, budget.peak)
     # what the power must cover: the loads by activity, or else the payload's
     use = budget.peak
     if values.loads is None:
@@ -1105,11 +1112,7 @@ def _get_collision_risk(
         return None, None
     area = sizing.collision_area
     if area is None:
-        area = (
-            values.drag / DEFAULT_DRAG_COEFFICIENT
-            if values.drag_area is None
-            else values.drag_area
-        )
+        area = values.drag_area
         if power.system is not None:
             area += power.system.array_area / 2
     # members' orbits mostly differ only in their nodes and anomalies, which

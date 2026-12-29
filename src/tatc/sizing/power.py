@@ -372,7 +372,8 @@ class PowerSystem(BaseModel):
         0.0,
         ge=0,
         description="The mass (kg/W) of the regulation and distribution of power "
-        + "per watt of the load.",
+        + "per watt of the load they pass: with loads by activity, that with every "
+        + "load on at once.",
     )
 
     _check_beta = field_validator("beta_angle")(_check_beta_angle)
@@ -940,7 +941,8 @@ def size_power_system(
     specific power; a battery whose capacity, `P_e T_e / (DoD n)`, powers the
     load through the longest eclipse (at the least beta angle); and
     regulation and distribution of a fixed mass and a mass per watt of the
-    load (the greater of those in daylight and in eclipse).
+    load (the greater of those in daylight and in eclipse, whereas
+    `size_spacecraft` takes the peak of its loads by activity).
 
     Args:
         power_system (PowerSystem): The assumptions of the power system.
@@ -963,15 +965,17 @@ def size_power_system(
     beta_angles = power_system.get_beta_angles(orbit, life, start)
     loads = (load, load if eclipse_load is None else eclipse_load)
     worst = _get_worst_case(power_system, orbit, life, [beta_angles], loads)
-    return _build_power_system(power_system, orbit, worst)
+    peak = max(worst.load, worst.eclipse_load)
+    return _build_power_system(power_system, orbit, worst, peak)
 
 
 def _build_power_system(
-    power_system: PowerSystem, orbit: AllOrbits, worst: _WorstCase
+    power_system: PowerSystem, orbit: AllOrbits, worst: _WorstCase, peak: float
 ) -> SizedPowerSystem:
     """
     Sizes an electrical power system (see `size_power_system`) for the worst
-    cases of its life.
+    cases of its life, and the peak load (watts) that its regulation and
+    distribution pass.
     """
     rated = worst.array_area * power_system.irradiance * power_system.efficiency
     period = orbit.get_orbit_period().total_seconds()
@@ -992,5 +996,5 @@ def _build_power_system(
         battery_capacity=capacity,
         battery_mass=capacity / power_system.specific_energy,
         distribution_mass=power_system.fixed_mass
-        + power_system.distribution_specific_mass * max(worst.load, worst.eclipse_load),
+        + power_system.distribution_specific_mass * peak,
     )

@@ -224,7 +224,8 @@ class TestLoads(unittest.TestCase):
             system.battery_capacity,
             eclipse * system.eclipse_fraction * hours / (0.3 * 0.9),
         )
-        self.assertAlmostEqual(system.distribution_mass, 0.01 * daylight)
+        # regulation and distribution pass every load on at once
+        self.assertAlmostEqual(system.distribution_mass, 0.01 * 1.2 * 165)
 
     def test_constant_loads(self):
         """
@@ -290,6 +291,9 @@ class TestLoads(unittest.TestCase):
         self.assertAlmostEqual(
             table["eclipse"]["total"], sized.power_system.eclipse_load
         )
+        self.assertAlmostEqual(
+            sized.power_system.distribution_mass, 0.01 * table["peak"]["total"]
+        )
         parts = table.drop(index="total").sum()
         pd.testing.assert_series_equal(parts, table.loc["total"], check_names=False)
 
@@ -314,6 +318,35 @@ class TestLoads(unittest.TestCase):
                 self.assertAlmostEqual(
                     again.power_system.array_area, first.power_system.array_area
                 )
+
+    def test_size_again_ballistic_coefficient(self):
+        """
+        Tests that a spacecraft sized again by a ballistic coefficient, which is
+        that of its mass before the hardware, growth, and margin, has the same
+        drag, whether or not its resources give a drag coefficient.
+        """
+        margins = {"mass_growth": 0.2, "mass_margin": 0.2, "load_margin": 0.2}
+        by_drag = {"drag_area": None, "ballistic_coefficient": 60}
+        electric = {
+            "specific_impulse": 1500,
+            "thruster_efficiency": 0.5,
+            "power_system": POWER_SYSTEM.model_copy(update={"drag_coefficient": 0.1}),
+        }
+        passive = {"specific_impulse": None, "disposal": None}
+        for options in ({}, electric, passive):
+            for resources in (None, SpacecraftResources(drag_coefficient=2.5)):
+                sizing = FRACTIONS | by_drag | options
+                first = _size(sizing, _satellite(resources), **margins)
+                coefficient = 2.2 if resources is None else 2.5
+                self.assertAlmostEqual(
+                    first.resources.drag_area, 160 / 60 / coefficient
+                )
+                with self.assertWarns(UserWarning):
+                    again = _size(sizing, _satellite(first.resources), **margins)
+                self.assertEqual(again.violations, first.violations)
+                self.assertEqual(again.resources, first.resources)
+                for name in ("ballistic_coefficient", "lifetime", "propellant_mass"):
+                    self.assertAlmostEqual(getattr(again, name), getattr(first, name))
 
     def test_energy_balance(self):
         """
