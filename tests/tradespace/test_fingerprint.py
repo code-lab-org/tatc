@@ -993,6 +993,16 @@ class TestImportsWithinFunctions(unittest.TestCase):
             self.assertEqual(get_fingerprint(function), first)  # once loaded
         return first
 
+    def test_line_endings(self):
+        """Files are hashed alike with the line endings of any computer."""
+        hashes = []
+        for text in (b"a = 1\nb = 2\n", b"a = 1\r\nb = 2\r\n", b"a = 1\nb = 3\n"):
+            self.path.write_bytes(text)
+            sources._hash_file.cache_clear()  # pylint: disable=protected-access
+            hashes.append(sources._hash(self.path))  # pylint: disable=protected-access
+        self.assertEqual(hashes[0], hashes[1])
+        self.assertNotEqual(hashes[0], hashes[2])
+
     def test_own_modules(self):
         """Functions are told apart by what they import from modules of the
         study's own."""

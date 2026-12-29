@@ -114,6 +114,9 @@ Data Delivery and Response
    * - Can a satellite store, downlink, and power its plan of images?
      - :py:obj:`~tatc.analysis.compute_data_flow` (with ``DataFlow(generation="observations")``), :py:obj:`~tatc.analysis.schedule_tasks` (with ``downlinks``, ``supply``, and ``loads``), :py:obj:`~tatc.analysis.compute_energy_balance`
      - :doc:`/examples/response/CheckPlanResources`
+   * - How do I save a plan, or return results from a service?
+     - :py:obj:`~tatc.export.to_dict`, :py:obj:`~tatc.export.from_dict`
+     - :doc:`/examples/response/CheckPlanResources`
    * - What throughput does a broadband constellation give?
      - :py:obj:`~tatc.analysis.compute_satellite_capacity`, :py:obj:`~tatc.analysis.compute_network_throughput`
      - :doc:`/validation/trade_studies/ValidateThroughputMegaConstellations`
@@ -157,6 +160,9 @@ Mission Design and Trade Studies
    * - How do I search a space too large to enumerate?
      - :py:obj:`~tatc.tradespace.screen`, :py:obj:`~tatc.tradespace.optimize_optuna`, :py:obj:`~tatc.tradespace.optimize_pymoo` (from `initial` designs)
      - :doc:`/examples/tradespace/SearchTradeSpace`
+   * - How do I record a study, for a review or to keep?
+     - :py:obj:`~tatc.tradespace.record_study`, :py:obj:`~tatc.tradespace.StudyRecord`
+     - :doc:`/examples/tradespace/TradeCostAndUtility`
    * - What does a mission cost?
      - :py:obj:`~tatc.tradespace.CostModel`, :py:obj:`~tatc.tradespace.DeploymentSchedule`
      - :doc:`/examples/tradespace/TradeCostAndUtility`

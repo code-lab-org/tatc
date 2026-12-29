@@ -51,7 +51,7 @@ Stores of Results
 =================
 
 .. autoclass:: tatc.tradespace.ResultStore
-   :members: clear
+   :members: merge, studies, results, clear
 
 Caches of Satellites
 ====================

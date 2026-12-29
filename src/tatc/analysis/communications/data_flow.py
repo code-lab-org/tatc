@@ -613,6 +613,85 @@ class DataFlowResult:
         )
 
 
+_VOLUMES = ("generated", "lost", "delivered", "backlog")
+"""The volumes of the storage of a satellite in each cell of the grid."""
+
+
+def get_storage_state(flow: DataFlowResult) -> dict[str, dict[str, Any]]:
+    """
+    Gets what a data flow holds besides its tables, from which it finds the
+    delivery of observations (see `DataFlowResult.find`), as numbers, text,
+    and arrays of them, such as to keep it (see `tatc.export.to_dict`).
+
+    Args:
+        flow (DataFlowResult): The data flow.
+
+    Returns:
+        dict[str, dict[str, Any]]: for each satellite, the volumes in each
+            cell of the grid of time, the backlog at its start, the profile of
+            generation by observations (if any), and the ground station and
+            relay of each cell (if any)
+    """
+    # pylint: disable=protected-access
+    states = {}
+    for name, storage in flow._storages.items():
+        state = {volume: getattr(storage, volume) for volume in _VOLUMES}
+        state["initial_backlog"] = float(storage.initial_backlog)
+        if storage.profile is not None:
+            state["profile"] = {
+                "seconds": storage.profile.seconds,
+                "volumes": storage.profile.volumes,
+                "instants": int(storage.profile.instants),
+            }
+        if name in flow._endpoints:
+            state["ground_station"], state["relay"] = flow._endpoints[name]
+        states[name] = state
+    return states
+
+
+def restore_data_flow(
+    tables: Mapping[str, pd.DataFrame],
+    start: datetime,
+    step: timedelta,
+    states: Mapping[str, Mapping[str, Any]],
+) -> DataFlowResult:
+    """
+    Gets a data flow from its tables and what it holds besides them.
+
+    Args:
+        tables (Mapping[str, pandas.DataFrame]): Its tables, by name.
+        start (datetime.datetime): The start of its grid of time.
+        step (datetime.timedelta): The step of its grid of time.
+        states (Mapping[str, Mapping[str, Any]]): The state of each satellite
+            (see `get_storage_state`), whose arrays may be lists.
+
+    Returns:
+        DataFlowResult: the data flow
+    """
+    storages, endpoints = {}, {}
+    for name, state in states.items():
+        profile = state.get("profile")
+        if profile is not None:
+            profile = GenerationProfile(
+                np.asarray(profile["seconds"], dtype=float),
+                np.asarray(profile["volumes"], dtype=float),
+                profile["instants"],
+            )
+        storages[name] = _Storage(
+            **{volume: np.asarray(state[volume], dtype=float) for volume in _VOLUMES},
+            initial_backlog=state["initial_backlog"],
+            profile=profile,
+        )
+        if "ground_station" in state:
+            endpoints[name] = (
+                np.array(state["ground_station"], dtype=object),
+                np.array(state["relay"], dtype=object),
+            )
+    return DataFlowResult(
+        **tables, start=start, step=step, _storages=storages, _endpoints=endpoints
+    )
+
+
 def _get_lost(
     storage: _Storage, profile: GenerationProfile, times: np.ndarray, edges: np.ndarray
 ) -> np.ndarray:
