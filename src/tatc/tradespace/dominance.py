@@ -8,6 +8,8 @@ which differences do not matter.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import numpy as np
 
 BLOCK_ELEMENTS = 2_000_000
@@ -26,7 +28,8 @@ def dominated_by(
     whose temporary arrays are limited to a few million elements.
 
     Args:
-        points (numpy.ndarray): The points (a row each).
+        points (numpy.ndarray): The points (a row each, or see
+            `dominance_matrix`).
         others (numpy.ndarray): The others (a row each).
         tolerances (numpy.ndarray | None): The tolerances of the costs (see
             `dominated`), or `None` for none.
@@ -35,27 +38,66 @@ def dominated_by(
         numpy.ndarray: whether each point is dominated
     """
     beaten = np.zeros(len(points), dtype=bool)
-    if len(points) == 0 or len(others) == 0:
-        return beaten
+    for start, part in _dominance_blocks(points, others, tolerances):
+        beaten[start : start + len(part)] = np.any(part, axis=1)
+    return beaten
+
+
+def dominance_matrix(
+    points: np.ndarray, others: np.ndarray, tolerances: np.ndarray | None = None
+) -> np.ndarray:
+    """
+    Finds which of others dominate each point, as `dominated_by` does.
+
+    Args:
+        points (numpy.ndarray): The points (a row each), or the points by which
+            each is compared with each other (shape (points, others, costs)).
+        others (numpy.ndarray): The others (a row each), or those with which
+            each point is compared (of the same shape).
+        tolerances (numpy.ndarray | None): The tolerances of the costs (see
+            `dominated`), or `None` for none.
+
+    Returns:
+        numpy.ndarray: whether each point (row) is dominated by each other
+            (column)
+    """
+    found = np.zeros((len(points), others.shape[-2]), dtype=bool)
+    for start, part in _dominance_blocks(points, others, tolerances):
+        found[start : start + len(part)] = part
+    return found
+
+
+def _dominance_blocks(
+    points: np.ndarray, others: np.ndarray, tolerances: np.ndarray | None
+) -> Iterator[tuple[int, np.ndarray]]:
+    """
+    Iterates over blocks of points: the first of each, and whether each point
+    of the block (row) is dominated by each other (column). Points and others
+    are a row each, or, if each point is compared with each other by costs of
+    their own, those costs (shape (points, others, costs)).
+    """
+    if points.size == 0 or others.size == 0:
+        return
+    if points.ndim == 2:
+        points = points[:, None, :]
     if tolerances is None:
-        tolerances = np.zeros((2, points.shape[1]))
+        tolerances = np.zeros((2, points.shape[-1]))
     absolute, relative = tolerances
     penalties = np.any(tolerances)
     # (the tolerance of an infinite cost is no share of it: any finite cost is
     # better)
     magnitudes = np.where(np.isfinite(points), np.abs(points), 0.0)
-    block = max(1, BLOCK_ELEMENTS // max(len(others) * points.shape[1], 1))
+    block = max(1, BLOCK_ELEMENTS // max(others.shape[-2] * points.shape[-1], 1))
     for start in range(0, len(points), block):
         part = points[start : start + block]
         sizes = magnitudes[start : start + block]
         # [i, j]: other j dominates point i of the block
-        penalized = others[None, :, :]
+        penalized = others[None] if others.ndim == 2 else others[start : start + block]
         if penalties:
-            penalized = penalized + absolute + relative * sizes[:, None, :]
-        no_worse = np.all(penalized <= part[:, None, :], axis=2)
-        better = np.any(penalized < part[:, None, :], axis=2)
-        beaten[start : start + block] = np.any(no_worse & better, axis=1)
-    return beaten
+            penalized = penalized + absolute + relative * sizes
+        no_worse = np.all(penalized <= part, axis=2)
+        better = np.any(penalized < part, axis=2)
+        yield start, no_worse & better
 
 
 def dominated_plain(costs: np.ndarray) -> np.ndarray:
