@@ -363,7 +363,7 @@ class TestSizing(unittest.TestCase):
                 update={
                     "orbit": KeplerianOrbit(
                         semimajor_axis=EARTH_MEAN_RADIUS + 1000e3,
-                        eccentricity=0.05,
+                        eccentricity=0.129,
                         inclination=97,
                         right_ascension_ascending_node=0,
                         perigee_argument=0,
@@ -377,7 +377,7 @@ class TestSizing(unittest.TestCase):
         capability = Capability(eccentric, pd.DataFrame({"satellite": []}), len)
         with self.assertRaises(Infeasible) as raised:
             plan.plan_mission(design, design.layout, capability)
-        self.assertIn("near-circular", str(raised.exception))
+        self.assertIn("perigee", str(raised.exception))
 
     def test_sizing_requires_satellites(self):
         """

@@ -388,6 +388,7 @@ def compute_drag_delta_v(
     *,
     activity: SolarActivity = "moderate",
     start: datetime | None = None,
+    eccentricity: float = 0.0,
 ) -> float:
     """
     Computes the velocity a satellite must add to hold a circular orbit at an
@@ -395,10 +396,14 @@ def compute_drag_delta_v(
     acceleration, `rho * F * v ** 2 / (2 * B)`, over the duration, for its
     speed `v`, the density `rho` of the thermosphere (see
     `compute_atmospheric_density`), the factor `F` of the rotation of the
-    atmosphere with the Earth, and the ballistic coefficient `B`.
+    atmosphere with the Earth, and the ballistic coefficient `B`. That to hold
+    an eccentric orbit is of the burns along the velocity at its perigee and
+    apogee that restore its semimajor axis and eccentricity as drag decays them
+    (see `compute_decay_rates`).
 
     Args:
-        altitude (float): The altitude (meters) above the mean radius.
+        altitude (float): The altitude (meters) above the mean radius, that of
+            the semimajor axis for an eccentric orbit.
         inclination (float): The inclination (degrees).
         ballistic_coefficient (float): The ballistic coefficient (kg/m^2):
             the mass over the drag coefficient times the drag area.
@@ -407,17 +412,19 @@ def compute_drag_delta_v(
             index from 0 (low) to 1 (high), a solar cycle, or a history.
         start (datetime.datetime | None): The start, required for a solar
             cycle or a history.
+        eccentricity (float): The eccentricity.
 
     Returns:
         float: The velocity (meters per second).
 
     Raises:
-        ValueError: If the altitude is below 100 km, the ballistic
+        ValueError: If the altitude (of the perigee) is below 100 km, the ballistic
             coefficient is not positive, the duration is negative, or a solar
             cycle or a history has no start (or one without a time zone).
     """
-    _check_drag_arguments(altitude, ballistic_coefficient, duration)
-    if duration == 0 or altitude > MAX_DENSITY_ALTITUDE:
+    perigee = _get_perigee_altitude(altitude, eccentricity)
+    _check_drag_arguments(perigee, ballistic_coefficient, duration)
+    if duration == 0 or perigee > MAX_DENSITY_ALTITUDE:
         return 0.0
     activity_at, step_at = _get_activity_function(activity, start)
     # the ends of longest steps over the duration, each sampled four times
@@ -430,11 +437,22 @@ def compute_drag_delta_v(
         (ends[:-1, np.newaxis] + np.diff(ends)[:, np.newaxis] * fractions).ravel(),
         duration,
     )
-    density = interpolate_density(
-        altitude, np.broadcast_to(activity_at(years), years.shape)
-    )
     from scipy.integrate import trapezoid  # pylint: disable=import-outside-toplevel
 
+    levels = np.broadcast_to(activity_at(years), years.shape)
+    if eccentricity > 0:
+        # (once for each level of activity)
+        distinct, index = np.unique(levels, return_inverse=True)
+        accelerations = np.array(
+            [
+                _get_holding_acceleration(
+                    altitude, eccentricity, inclination, ballistic_coefficient, level
+                )
+                for level in distinct
+            ]
+        )[index]
+        return float(trapezoid(accelerations, years)) * YEAR_S
+    density = interpolate_density(altitude, levels)
     mean_density = float(trapezoid(density, years) / duration)
     return (
         _get_drag_acceleration(
@@ -443,6 +461,48 @@ def compute_drag_delta_v(
         * duration
         * YEAR_S
     )
+
+
+def _get_perigee_altitude(altitude: float, eccentricity: float) -> float:
+    """
+    Gets the altitude (meters above the mean radius) of the perigee of an orbit,
+    from that of its semimajor axis.
+    """
+    if not 0 <= eccentricity < 1:
+        raise ValueError(f"the eccentricity must be in [0, 1), not {eccentricity}")
+    if eccentricity == 0:
+        return altitude
+    return (EARTH_MEAN_RADIUS + altitude) * (1 - eccentricity) - EARTH_MEAN_RADIUS
+
+
+def _get_holding_acceleration(
+    altitude: float,
+    eccentricity: float,
+    inclination: float,
+    ballistic_coefficient: float,
+    activity: float,
+) -> float:
+    """
+    Gets the mean acceleration (m/s^2) by which burns at the perigee and apogee
+    of an eccentric orbit hold it against drag at an index of activity: burns
+    `p` and `q` along the velocities there, `v_p` and `v_q`, change its semimajor
+    axis by `2 a ** 2 (v_p p + v_q q) / mu` and its eccentricity by
+    `2 (1 + e) p / v_p - 2 (1 - e) q / v_q`.
+    """
+    a, e = EARTH_MEAN_RADIUS + altitude, eccentricity
+    rate_a, rate_e = compute_decay_rates(
+        a, e, inclination, ballistic_coefficient, activity
+    )
+    ratio = math.sqrt((1 + e) / (1 - e))
+    circular = math.sqrt(EARTH_MU / a)
+    fastest, slowest = circular * ratio, circular / ratio
+    work = -rate_a * EARTH_MU / (2 * a**2)  # v_p p + v_q q
+    shape = -rate_e / 2  # (1 + e) p / v_p - (1 - e) q / v_q
+    at_perigee = (shape + work * (1 - e) / slowest**2) / (
+        (1 + e) / fastest + (1 - e) * fastest / slowest**2
+    )
+    at_apogee = (work - fastest * at_perigee) / slowest
+    return abs(at_perigee) + abs(at_apogee)
 
 
 def _check_drag_arguments(
@@ -498,16 +558,20 @@ def compute_drag_acceleration(
     duration: float = 0.0,
     activity: SolarActivity = "moderate",
     start: datetime | None = None,
+    eccentricity: float = 0.0,
 ) -> float:
     """
     Computes the largest drag acceleration, `rho * F * v ** 2 / (2 * B)`, of
     a satellite in a circular orbit at an altitude over a duration (as for
     `compute_drag_delta_v`): at its most active time, as density grows with
     solar activity. Under a constant level of activity, it is the mean drag
-    acceleration, whose force a thruster must give to hold the orbit.
+    acceleration, whose force a thruster must give to hold the orbit. For an
+    eccentric orbit, it is the mean over a revolution of the acceleration that
+    holds it (see `compute_drag_delta_v`), much less than its drag at its perigee.
 
     Args:
-        altitude (float): The altitude (meters) above the mean radius.
+        altitude (float): The altitude (meters) above the mean radius, that of
+            the semimajor axis for an eccentric orbit.
         inclination (float): The inclination (degrees).
         ballistic_coefficient (float): The ballistic coefficient (kg/m^2):
             the mass over the drag coefficient times the drag area.
@@ -517,19 +581,24 @@ def compute_drag_acceleration(
             index from 0 (low) to 1 (high), a solar cycle, or a history.
         start (datetime.datetime | None): The start, required for a solar
             cycle or a history.
+        eccentricity (float): The eccentricity.
 
     Returns:
         float: The acceleration (meters per second squared).
 
     Raises:
-        ValueError: If the altitude is below 100 km, the ballistic
+        ValueError: If the altitude (of the perigee) is below 100 km, the ballistic
             coefficient is not positive, the duration is negative, or a solar
             cycle or a history has no start (or one without a time zone).
     """
-    _check_drag_arguments(altitude, ballistic_coefficient, duration)
-    if altitude > MAX_DENSITY_ALTITUDE:
+    perigee = _get_perigee_altitude(altitude, eccentricity)
+    _check_drag_arguments(perigee, ballistic_coefficient, duration)
+    if perigee > MAX_DENSITY_ALTITUDE:
         return 0.0
-    density = float(
-        interpolate_density(altitude, _get_peak_activity(activity, start, duration))
-    )
+    peak = _get_peak_activity(activity, start, duration)
+    if eccentricity > 0:
+        return _get_holding_acceleration(
+            altitude, eccentricity, inclination, ballistic_coefficient, peak
+        )
+    density = float(interpolate_density(altitude, peak))
     return _get_drag_acceleration(altitude, inclination, ballistic_coefficient, density)
