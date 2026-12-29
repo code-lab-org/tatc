@@ -274,6 +274,31 @@ class TestGrids(unittest.TestCase):
         regular = sample_field(self.observations, self.field)
         np.testing.assert_allclose(sampled.temperature, regular.temperature)
 
+    def test_moving_coordinates(self):
+        """Coordinates that move in time are taken at the field's first time,
+        also at a level or by weights, whichever times are observed."""
+        curvilinear = _curvilinear(self.field)
+        north = 5.0 * np.arange(len(curvilinear.time))[:, None, None]
+        field = curvilinear.assign_coords(
+            lat=(("time", "y", "x"), curvilinear.lat.values + north),
+            lon=(("time", "y", "x"), curvilinear.lon.values + 0 * north),
+        )
+        levels = xr.concat([field, field + 1], pd.Index([0.0, 1.0], name="level"))
+        late = self.observations[
+            self.observations["epoch"] > START + timedelta(hours=20)
+        ]
+        self.assertGreater(len(late), 0)
+        weights = xr.DataArray([1.0, 0.0], dims="level")
+        for method in ("nearest", "area"):
+            expected = sample_field(late, self.field, method=method)
+            self.assertFalse(expected.temperature.isna().any())
+            for options in ({"level": 0.0}, {"weights": weights}):
+                with self.subTest(method=method, options=list(options)):
+                    sampled = sample_field(late, levels, method=method, **options)
+                    np.testing.assert_allclose(
+                        sampled.temperature, expected.temperature
+                    )
+
     def test_named_coordinates(self):
         """Coordinates of other names are given by the dimensions."""
         field = _unstructured(self.field).rename(lat="latCell", lon="lonCell")
@@ -285,6 +310,16 @@ class TestGrids(unittest.TestCase):
         np.testing.assert_allclose(sampled.temperature, regular.temperature)
         with self.assertRaisesRegex(ValueError, "no latitude and longitude"):
             sample_field(self.observations, field)
+
+    def test_linear_of_booleans(self):
+        """A field of booleans (as a mask) is interpolated as zeros and ones."""
+        mask = self.field > self.field.mean()
+        sampled = sample_field(self.observations, mask, "mask", method="linear")
+        expected = sample_field(
+            self.observations, mask.astype(float), "mask", method="linear"
+        )
+        self.assertFalse(sampled["mask"].isna().any())
+        np.testing.assert_array_equal(sampled["mask"], expected["mask"])
 
     def test_compare_means(self):
         """The true means at targets are the same on every kind of grid."""
@@ -321,7 +356,7 @@ class TestGrids(unittest.TestCase):
             expected = sample_field(areas, field, method="area")
             self.assertFalse(expected.temperature.isna().any())
             for chunk in (1, 500):
-                with mock.patch("tatc.analysis.field_sampling._CHUNK", chunk):
+                with mock.patch("tatc.analysis._weighted_means._CHUNK", chunk):
                     sampled = sample_field(areas, field, method="area")
                 np.testing.assert_allclose(sampled.temperature, expected.temperature)
 
@@ -471,6 +506,22 @@ class TestTimeInterpolation(unittest.TestCase):
                     self.assertAlmostEqual(
                         sampled.temperature[0], 3.25 + 10 * 35 - 0.1 * 102
                     )
+
+    def test_resolution_of_times(self):
+        """
+        Test that values are interpolated between times of any resolution, of
+        the field and of the observations.
+        """
+        observations = _observations([(-100, 35)], [1.25])
+        for unit in ("s", "us", "ns"):
+            field = _regular()
+            field = field.assign_coords(time=field.time.astype(f"datetime64[{unit}]"))
+            for other in ("us", "ns"):
+                epoch = observations["epoch"].dt.as_unit(other)
+                sampled = sample_field(
+                    observations.assign(epoch=epoch), field, method="linear"
+                )
+                np.testing.assert_allclose(sampled["temperature"], [1.25 + 350 - 10])
 
     def test_one_time(self):
         """

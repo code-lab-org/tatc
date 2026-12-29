@@ -129,7 +129,7 @@ Simulated Observations (OSSEs)
      - Start with
      - See
    * - What would an instrument measure in a nature run?
-     - :py:obj:`~tatc.analysis.sample_field`, :py:obj:`~tatc.analysis.sample_profiles`, :py:obj:`~tatc.analysis.simulate_observation_errors`
+     - :py:obj:`~tatc.analysis.sample_field`, :py:obj:`~tatc.analysis.sample_dataset`, :py:obj:`~tatc.analysis.sample_profiles`, :py:obj:`~tatc.analysis.simulate_observation_errors`
      - :doc:`/examples/osse/SimulateObservations`
    * - Will clouds block the view?
      - :py:obj:`~tatc.preprocess.build_climatology`, :py:obj:`~tatc.analysis.sample_climatology`, :py:obj:`~tatc.analysis.simulate_clear_sky`
