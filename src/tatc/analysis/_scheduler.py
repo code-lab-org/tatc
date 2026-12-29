@@ -375,9 +375,10 @@ def improve_schedule(
     that are near each other on a satellite's timeline, during an opportunity
     of a request (more often one without an image, of high profit), and
     inserts them again with it and others without images there, in another
-    order. In the first part of the search, keeps the steps that do not
-    lower the total profit by more than a random loss, less and less (as
-    simulated annealing); in the last, starts from the best schedule found,
+    order. In the first part of the search, keeps the steps whose total
+    profit is below that of the best schedule found by no more than a random
+    loss, less and less (of the best, rather than of the last, so that small
+    losses do not add up); in the last, starts from the best schedule found,
     and keeps those that do not lower its value (see `_get_value`). The result
     is the best found, and so never worse than the given one.
 
@@ -415,7 +416,7 @@ def improve_schedule(
         found = _get_value(trial, profits)
         if exploring:
             allowed = loss * (1 - done / _EXPLORING) * search.rng.exponential()
-            keeps = found[0] >= value[0] - allowed
+            keeps = found[0] >= most[0] - allowed
         else:
             keeps = found >= value
         if keeps:

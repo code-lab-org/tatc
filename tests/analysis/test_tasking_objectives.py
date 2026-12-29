@@ -8,6 +8,8 @@ of the tatc.analysis.tasking module.
 import itertools
 import unittest
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest import mock
 
 import geopandas as gpd
 import numpy as np
@@ -17,6 +19,7 @@ from skyfield.api import wgs84
 
 from tatc._core.time import to_time
 from tatc.analysis import (
+    _scheduler,
     collect_imaging_opportunities,
     compute_tasking_metrics,
     schedule_tasks,
@@ -450,6 +453,35 @@ class TestSearch(unittest.TestCase):
             plan = self._schedule(requests, search_iterations=iterations)
             value = compute_tasking_metrics(plan, requests, START, END)
             self.assertGreaterEqual(value["profit"], greedy["profit"])
+
+    def test_losses_do_not_add_up(self):
+        """
+        Tests that the search does not drift from the best schedule by many
+        small losses: with steps that each lose a tenth of the mean profit of
+        a request, it goes on only from those a few such profits below it.
+        """
+        window = SimpleNamespace(
+            satellite="agile", start=pd.Timestamp(START), end=pd.Timestamp(END)
+        )
+        scheduler = SimpleNamespace(records={0: window}, by_request={"request": [0]})
+        losses = []
+
+        def lose(_, schedule):
+            losses.append(schedule["loss"])
+            return {"loss": schedule["loss"] + 0.1}
+
+        with (
+            mock.patch.object(_scheduler._Search, "step", lose),
+            mock.patch.object(
+                _scheduler, "_get_value", lambda schedule, _: (-schedule["loss"], 0, 0)
+            ),
+        ):
+            best = _scheduler.improve_schedule(
+                scheduler, {"loss": 0.0}, {"request": 1.0}, 1000
+            )
+        self.assertEqual(best, {"loss": 0.0})
+        self.assertGreater(max(losses), 0)
+        self.assertLess(max(losses), 10)
 
     def test_priority(self):
         """
