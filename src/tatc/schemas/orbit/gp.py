@@ -41,6 +41,9 @@ _FIRST_REPEAT = -1
 """Source code of times propagated with the first element's repeat track."""
 _LAST_REPEAT = -2
 """Source code of times propagated with the last element's repeat track."""
+_MAX_APOGEE_RATIO = 1.5
+"""The greatest radius of an orbit that has not decayed, relative to the
+highest apogee of its elements (see `_warn_if_decayed`)."""
 
 
 class GeneralPerturbationsOrbit(BaseModel):
@@ -895,6 +898,29 @@ class GeneralPerturbationsOrbit(BaseModel):
                 sources,
             )
         self._warn_if_propagating_with_drag(t, sources)
+        track = self._propagate_sources(t, sources, first, last)
+        self._warn_if_decayed(track)
+        return track
+
+    def _propagate_sources(
+        self,
+        t: Time,
+        sources: npt.NDArray,
+        first: RepeatTrack | None,
+        last: RepeatTrack | None,
+    ) -> Geocentric:
+        """
+        Propagates times, each from its source (see `_propagate`).
+
+        Args:
+            t (skyfield.timelib.Time): time(s) at which to compute position/velocity.
+            sources (numpy.typing.NDArray): The source of each time.
+            first (_RepeatTrack | None): The first element's repeat track.
+            last (_RepeatTrack | None): The last element's repeat track.
+
+        Returns:
+            skyfield.positionlib.Geocentric: the orbit track position/velocity
+        """
         unique = np.unique(sources)
         if len(unique) == 1:
             return self._propagate(int(unique[0]), t, first, last)
@@ -1066,6 +1092,33 @@ class GeneralPerturbationsOrbit(BaseModel):
                 + "from an orbit maintained against drag. To model a "
                 + "maintained orbit, set `remove_drag=True` and "
                 + '`repeat_cycle="auto"` (or declare its repeat cycle).',
+            )
+
+    def _warn_if_decayed(self, track: Geocentric) -> None:
+        """
+        Warns if elements with drag are propagated to when their orbit has
+        decayed: to positions below the Earth's equatorial radius, or, as
+        SGP4's drag grows without bound after that, far above their apogees.
+
+        Args:
+            track (skyfield.positionlib.Geocentric): The propagated track.
+        """
+        if self.remove_drag or not any(el.has_drag for el in self.elements):
+            return
+        radius = np.atleast_1d(np.linalg.norm(track.position.m, axis=0))
+        highest = _MAX_APOGEE_RATIO * max(
+            el.get_semimajor_axis() * (1 + el.eccentricity) for el in self.elements
+        )
+        # (positions that are not numbers are not within the limits either)
+        decayed = ~((radius >= constants.EARTH_EQUATORIAL_RADIUS) & (radius <= highest))
+        if np.any(decayed):
+            time = np.atleast_1d(track.t.utc_datetime())[np.argmax(decayed)]
+            warn(
+                "Propagating general perturbations elements past the decay of "
+                + f"their orbit from drag (by {time:%Y-%m-%d %H:%M} UTC): the "
+                + "satellite would have reentered, and results after it are not "
+                + "meaningful. Use elements of a later epoch, or, to model a "
+                + "maintained orbit, set `remove_drag=True`.",
             )
 
     def _get_boundary_events(

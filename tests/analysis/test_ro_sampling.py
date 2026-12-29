@@ -356,8 +356,8 @@ class TestCollectRoObservations(unittest.TestCase):
             name="TX",
             orbit=GeneralPerturbationsOrbit.from_tle(
                 [
-                    "1 24876U 97035A   22171.50000000  .00000015  00000-0  00000-0 0  9990",
-                    "2 24876  55.0000 100.0000 0100000  90.0000 270.0000  2.00561000123456",
+                    "1 24876U 97035A   22171.50000000  .00000015  00000-0  00000-0 0  9995",
+                    "2 24876  55.0000 100.0000 0100000  90.0000 270.0000  2.00561000123458",
                 ]
             ),
             instruments=[Instrument(name="RO Transmitter", field_of_regard=180.0)],
@@ -421,8 +421,8 @@ class TestCollectRoObservations(unittest.TestCase):
             name="TX2",
             orbit=GeneralPerturbationsOrbit.from_tle(
                 [
-                    "1 24876U 97035A   22171.50000000  .00000015  00000-0  00000-0 0  9990",
-                    "2 24876  55.0000  50.0000 0100000 200.0000  90.0000  2.00561000123456",
+                    "1 24876U 97035A   22171.50000000  .00000015  00000-0  00000-0 0  9995",
+                    "2 24876  55.0000  50.0000 0100000 200.0000  90.0000  2.00561000123455",
                 ]
             ),
             instruments=[Instrument(name="RO Transmitter", field_of_regard=180.0)],

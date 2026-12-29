@@ -20,6 +20,7 @@ from skyfield.api import EarthSatellite
 from ... import constants, utils
 from ..._core.angles import wrap_degrees
 from ..._core.cache import get_cached
+from ...utils._element_sets import check_lines
 from ...utils._propagation import (
     RepeatCycleSearch,
     compute_repeat_element,
@@ -283,7 +284,13 @@ class GeneralPerturbationsElements(BaseModel):
 
         Returns:
             GeneralPerturbationsElements: the GP elements
+
+        Raises:
+            ValueError: If the lines are not those of an element set: their
+                fields are not in their columns, their catalog numbers
+                differ, or a checksum is not that of its line.
         """
+        check_lines(tle_lines[0], tle_lines[1])
         return GeneralPerturbationsElements.from_satrec(
             Satrec.twoline2rv(tle_lines[0], tle_lines[1])
         )
@@ -317,7 +324,10 @@ class GeneralPerturbationsElements(BaseModel):
         # the name and any catalog number above those of two-line element sets
         # have no equivalent on Satrec: take them from the OMM dictionary
         catalog_number = int(omm_dict["NORAD_CAT_ID"])
-        omm.initialize(satrec, {**omm_dict, "NORAD_CAT_ID": 0})
+        # (sgp4 reads only epochs with a fraction of a second and no time zone)
+        epoch = str(omm_dict["EPOCH"]).strip().removesuffix("Z")
+        epoch = epoch if "." in epoch else f"{epoch}.0"
+        omm.initialize(satrec, {**omm_dict, "NORAD_CAT_ID": 0, "EPOCH": epoch})
         elements = GeneralPerturbationsElements.from_satrec(satrec)
         return elements.model_copy(
             update={

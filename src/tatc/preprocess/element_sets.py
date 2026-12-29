@@ -52,6 +52,11 @@ def _parse(text: str) -> list[GeneralPerturbationsElements]:
         messages = json.loads(stripped)
         if isinstance(messages, dict):
             messages = [messages]
+        if not all(isinstance(m, dict) and "NORAD_CAT_ID" in m for m in messages):
+            raise ValueError(
+                "the JSON is not of orbit mean-elements messages (OMM), which have "
+                f"a NORAD_CAT_ID: {stripped[:60]!r}"
+            )
         return [GeneralPerturbationsElements.from_omm_dict(m) for m in messages]
     first = stripped.split("\n", 1)[0]
     if "NORAD_CAT_ID" in first:
@@ -115,8 +120,10 @@ def satellites_from_element_sets(
 
     Raises:
         ValueError: if a line of an element set is missing (a first line
-            not followed by its second, or a second line without its first),
-            or a name or catalog number matches no element set.
+            not followed by its second, or a second line without its first)
+            or corrupted (its checksum is not that of its contents), the
+            text is not empty but has no element sets (such as an error page,
+            or OMM as XML, which is not read), or a name or catalog number matches no element set.
     """
     if names is None:
         patterns = []

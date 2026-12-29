@@ -89,7 +89,7 @@ class TestSatellitesFromElementSets(unittest.TestCase):
         """The sets are read as `read_element_sets` reads them: by catalog
         number, in order of epoch, the last read of those of an epoch."""
         later = (
-            "1 43800U 18099AU  25240.26220130  .00006739  00000+0  38626-3 0  9992",
+            "1 43800U 18099AU  25240.26220130  .00006739  00000+0  38626-3 0  9993",
             ICEYE[1],
         )
         text = "\n".join([*later, "ICEYE-X2", *ICEYE, "AGAIN", *ICEYE])
@@ -113,6 +113,24 @@ class TestSatellitesFromElementSets(unittest.TestCase):
             ],
         )
 
+    def test_other_texts(self):
+        """Texts that are not of element sets (as of a failed download) are
+        rejected, rather than read as of no satellites, unless empty."""
+        for text in (
+            "<html><body>503 Service Unavailable</body></html>\n",
+            "<?xml version='1.0'?>\n<ndm><omm></omm></ndm>\n",
+            "No GP data found\n",
+        ):
+            with self.assertRaisesRegex(ValueError, "no two-line element sets"):
+                satellites_from_element_sets(text)
+        with self.assertRaisesRegex(ValueError, "NORAD_CAT_ID"):
+            satellites_from_element_sets('{"error": "You must be logged in"}')
+        for text in ("\n", "[]"):
+            self.assertEqual(satellites_from_element_sets(text), [])
+        corrupted = "\n".join([ICEYE[0], ICEYE[1].replace("97.4805", "91.4805")])
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            satellites_from_element_sets(corrupted)
+
     def test_omm(self):
         """Orbit mean-elements messages are read as JSON and CSV."""
         satellites = satellites_from_element_sets(TEXT)
@@ -135,7 +153,7 @@ class TestSatellitesFromElementSets(unittest.TestCase):
         """The sets of a satellite are the elements of its orbit, named by the
         latest, and a name of several satellites takes their catalog numbers."""
         later = (
-            "1 43800U 18099AU  25240.26220130  .00006739  00000+0  38626-3 0  9992",
+            "1 43800U 18099AU  25240.26220130  .00006739  00000+0  38626-3 0  9993",
             ICEYE[1],
         )
         history = "\n".join(["ICEYE-X2", *ICEYE, "ICEYE-X2 (RENAMED)", *later])

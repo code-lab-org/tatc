@@ -49,6 +49,52 @@ def is_line(line: str, number: int) -> bool:
     return line.startswith(f"{number} ") and len(line) >= 64
 
 
+_COLUMNS = (
+    ((8, 23, 32, 34, 43, 52, 61, 63), " . .    "),
+    ((7, 11, 16, 20, 25, 33, 37, 42, 46, 51), " . .  . . "),
+)
+"""The positions (from 0) in each line of an element set of the spaces between
+its fields and the decimal points within them, and these characters."""
+
+
+def compute_checksum(line: str) -> int:
+    """Gets the checksum of the first 68 characters of a line of an element
+    set: the last digit of the sum of its digits, with a minus sign as 1."""
+    return sum(int(c) if c.isdigit() else c == "-" for c in line[:68]) % 10
+
+
+def check_lines(first: str, second: str) -> None:
+    """
+    Checks the two lines of an element set: that they are its first and
+    second lines, with their fields in their columns, of the same catalog
+    number, and that their checksums (in column 69, which some files leave
+    out) are those of their contents.
+
+    Raises:
+        ValueError: If they are not.
+    """
+    for number, line, (positions, characters) in zip((1, 2), (first, second), _COLUMNS):
+        if not is_line(line, number) or any(
+            line[p] != c for p, c in zip(positions, characters)
+        ):
+            raise ValueError(
+                f"not line {number} of an element set, or its fields are not in "
+                f"their columns: {line!r}"
+            )
+        checksum = line[68:69].strip()
+        if checksum and checksum != str(compute_checksum(line)):
+            raise ValueError(
+                f"the checksum of line {number} of an element set is {checksum}, "
+                f"not {compute_checksum(line)}, that of its contents, so that it "
+                f"may be corrupted: {line!r}"
+            )
+    if first[2:7] != second[2:7]:
+        raise ValueError(
+            "the lines of an element set have different catalog numbers: "
+            f"{first[2:7]!r} and {second[2:7]!r}"
+        )
+
+
 def parse_element_sets(lines: Iterable[str], origin: str = "") -> list[ElementSet]:
     """
     Parses the two-line element sets of lines, each with the name of the
@@ -59,7 +105,8 @@ def parse_element_sets(lines: Iterable[str], origin: str = "") -> list[ElementSe
     Raises:
         ValueError: If a first line of an element set is not followed by its
             second line, of the same catalog number, or a second line follows
-            no first line (at a line of the origin, such as a file).
+            no first line (at a line of the origin, such as a file), or if
+            there are lines but no element sets (as of an error page).
     """
     rows = [line.rstrip() for line in lines]
     where = f"{origin}, " if origin else ""
@@ -91,6 +138,10 @@ def parse_element_sets(lines: Iterable[str], origin: str = "") -> list[ElementSe
         if line.strip():
             name = (line[2:] if line.startswith("0 ") else line).strip()
         index += 1
+    if not sets and name is not None:
+        raise ValueError(
+            f"{where}no two-line element sets in the text, which ends with {name[:60]!r}"
+        )
     return sets
 
 
