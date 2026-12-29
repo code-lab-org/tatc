@@ -15,6 +15,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from ..._core.results import get_observation_times
 from ...schemas import Satellite
 from .link_sampling import get_generation_rate
 
@@ -30,15 +31,17 @@ def _get_rates(
     Gets the rate (bits per second, `NaN` if not known) at which a satellite
     generates data during each observation, and the source of the data: the
     rate given for the spacecraft (`DataGeneration.rate`), if any, or else
-    that of the instrument that observes, or else the total of its
-    instruments. The source is the name of an instrument, or an empty name
-    for the spacecraft.
+    that of the instrument that observes, or else (for an observation that
+    names no instrument) the total of its instruments. The source is the name
+    of an instrument, or an empty name for the spacecraft.
     """
     whole = get_generation_rate(satellite)
     rates = np.full(len(instruments), np.nan if whole is None else whole)
     sources = np.full(len(instruments), "", dtype=object)
     communications = satellite.communications
     if communications is None or communications.generation.rate is None:
+        # the rate of an instrument without one is not that of the others
+        rates[~pd.isna(instruments)] = np.nan
         known: dict[str, float] = {}
         for instrument in satellite.instruments:
             resources = instrument.resources
@@ -74,11 +77,13 @@ def _get_given_volumes(observations: pd.DataFrame) -> npt.NDArray:
 
 def _get_period(observations: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     """
-    Gets the start and end of each observation (UTC): its time (`epoch`), for
-    one without them.
+    Gets the start and end of each observation (UTC): its time (see
+    `get_observation_times`), for observations without them.
     """
-    ends = pd.to_datetime(
-        observations["end" if "end" in observations.columns else "epoch"], utc=True
+    ends = (
+        pd.to_datetime(observations["end"], utc=True)
+        if "end" in observations.columns
+        else get_observation_times(observations)
     )
     if "start" not in observations.columns:
         return ends, ends
@@ -93,8 +98,9 @@ def compute_observation_volumes(
     `volume` (bits), if given, or else the rate at which its satellite
     generates data over its duration, from its `start` to its `end`. The rate
     is that given for the spacecraft (its communications' `generation`), if
-    any, or else that of the instrument that observes, or else the total of
-    the satellite's instruments (see `tatc.schemas.InstrumentResources`).
+    any, or else that of the instrument that observes, or else, for an
+    observation that names no instrument, the total of the satellite's
+    instruments (see `tatc.schemas.InstrumentResources`).
 
     Observations at once by an instrument (such as of many points in its
     swath) share its data, so their volumes from its rate do not add up to
@@ -109,7 +115,8 @@ def compute_observation_volumes(
 
     Returns:
         numpy.typing.NDArray: The volumes (bits), `NaN` where not known
-        (without a volume, a rate, or a satellite among those given).
+        (without a volume, a rate, a period, or a satellite among those
+        given).
 
     Raises:
         ValueError: If a given volume is negative or infinite.
@@ -167,7 +174,8 @@ def get_generation_profile(
     Gets the volume of data that a satellite generates over time by its
     observations: the volume given for each, evenly over its duration, and
     otherwise the rate of its source (see `compute_observation_volumes`)
-    while it observes, once for observations at the same time.
+    while it observes, once for observations at the same time. Observations
+    without a start or end (missing) generate none.
 
     Args:
         satellite (Satellite): The satellite.
@@ -178,6 +186,10 @@ def get_generation_profile(
         GenerationProfile | None: the profile, or `None` if the volume of an
         observation is not known
     """
+    if len(observations):
+        # (a missing time has no place in the profile)
+        period = _get_period(observations)
+        observations = observations[(period[0].notna() & period[1].notna()).to_numpy()]
     if len(observations) == 0:
         return GenerationProfile(np.empty(0), np.empty(0))
     volumes = _get_given_volumes(observations)
@@ -201,5 +213,9 @@ def get_generation_profile(
     changes = np.concatenate([rate, -rate])
     seconds, index = np.unique(times, return_inverse=True)
     totals = np.cumsum(np.bincount(index, weights=changes, minlength=len(seconds)))
+    # and is exactly zero while no period with data is open: the rounding of the
+    # sum would otherwise be data to send, for which a satellite requests links
+    is_open = np.cumsum(np.bincount(index, weights=np.sign(changes))) > 0
+    totals[~is_open] = 0
     grown = np.maximum(totals[:-1], 0) * np.diff(seconds)
     return GenerationProfile(seconds, np.r_[0.0, np.cumsum(grown)])

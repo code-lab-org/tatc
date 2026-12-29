@@ -42,8 +42,8 @@ class EnergyBalance:
             `unmet_energy` (watt-hours).
         activities (pandas.DataFrame): For each satellite and activity
             (`idle`, `imaging`, `slewing`, and `transmitting`): its `duration`
-            (totaled over the instruments or links at once) and `energy`
-            (watt-hours).
+            (totaled over the instruments or links at once; of links, the time
+            that they send, if known) and `energy` (watt-hours).
         summary (pandas.DataFrame): For each satellite: its `mean_load` and
             `peak_load` (watts, the most over a step), `energy` (watt-hours),
             `sunlit_fraction`, the least charge of its battery at the end of
@@ -103,16 +103,20 @@ def _get_seconds(times: pd.Series, origin: pd.Timestamp) -> npt.NDArray:
 
 
 def _get_durations(
-    starts: npt.NDArray, ends: npt.NDArray, edges: npt.NDArray
+    starts: npt.NDArray,
+    ends: npt.NDArray,
+    edges: npt.NDArray,
+    shares: npt.NDArray | float = 1.0,
 ) -> npt.NDArray:
     """
     Gets the total time (seconds) that periods take in each cell between
-    edges, which counts periods at the same time each.
+    edges, which counts periods at the same time each, or a share of the time
+    of each.
     """
     starts, ends = (np.clip(x, edges[0], edges[-1]) for x in (starts, ends))
     ends = np.maximum(starts, ends)
     times = np.concatenate([starts, ends])
-    signs = np.repeat([1.0, -1.0], len(starts))
+    signs = np.outer([1.0, -1.0], np.broadcast_to(shares, len(starts))).ravel()
     order = np.argsort(times, kind="stable")
     times, signs = times[order], signs[order]
     # the time taken by an edge: that since each start, less that since each end
@@ -221,6 +225,27 @@ def _get_slewing(
     )
 
 
+def _get_sending(
+    links: pd.DataFrame, origin: pd.Timestamp, edges: npt.NDArray
+) -> npt.NDArray:
+    """
+    Gets the time (seconds) in each cell that a satellite transmits over its
+    links, each counted: the `transmit_time` of each, if given, evenly from
+    its start to its end, or else all of that time.
+    """
+    if len(links) == 0:
+        return np.zeros(len(edges) - 1)
+    starts, ends = (_get_seconds(links[c], origin) for c in ("start", "end"))
+    shares = np.ones(len(links))
+    if "transmit_time" in links.columns:
+        times = pd.to_timedelta(links["transmit_time"]).dt.total_seconds()
+        given = times.notna().to_numpy() & (ends > starts)
+        shares[given] = np.clip(
+            times.to_numpy(dtype=float)[given] / (ends - starts)[given], 0, 1
+        )
+    return _get_durations(starts, ends, edges, shares)
+
+
 def _simulate_charge(
     supply: PowerSupply,
     load: npt.NDArray,
@@ -274,7 +299,9 @@ def compute_energy_balance(
     instrument); its slews, for the `slew_time` before each observation, if
     given (as by `schedule_tasks`); and each link as it transmits, from the
     `start` to the `end` of the links that a data flow takes (the `schedule`
-    of `compute_data_flow`), or of contacts, if all are used.
+    of `compute_data_flow`), or of contacts, if all are used. A link with a
+    `transmit_time` (as of a data flow) transmits for only that time, taken
+    evenly from its start to its end.
 
     While sunlit, the arrays power the load, at the efficiency of that path,
     and charge the battery with the rest of their power. The battery powers
@@ -301,7 +328,8 @@ def compute_energy_balance(
             its `satellite`, `start`, and `end`, and optionally its
             `instrument` and `slew_time`, or `None` for none.
         links (pandas.DataFrame | None): The links or contacts, each with its
-            `satellite`, `start`, and `end`, or `None` for none.
+            `satellite`, `start`, and `end`, and optionally its
+            `transmit_time`, or `None` for none.
         step (datetime.timedelta): The step of time.
 
     Returns:
@@ -321,12 +349,19 @@ def compute_energy_balance(
         raise ValueError("the end must be after the start")
     members = check_satellites(satellites)
     names = {satellite.name for satellite in members}
+    if len(names) < len(members):
+        raise ValueError(
+            "satellites must have different names, by which observations and "
+            "links are of each"
+        )
     frames = {"observations": observations, "links": links}
     _check_names(names, supply, frames)
     _check_names(names, loads, {})
     origin = to_utc_timestamp(start)
     duration = (end - start).total_seconds()
-    edges = np.append(np.arange(0, duration, step.total_seconds()), duration)
+    # (cells by whole microseconds, as rounding could add one of no length)
+    n_cells = -((start - end) // step)
+    edges = np.append(step.total_seconds() * np.arange(n_cells), duration)
     states, activities, summary = [], [], []
     for satellite in members:
         source = _get_option(supply, satellite, "supply")
@@ -343,13 +378,7 @@ def compute_energy_balance(
         lengths = np.diff(edges)
         imaging = _get_imaging(satellite, observed, load.imaging, origin, edges)
         slewing = _get_slewing(observed, origin, edges)
-        sending = (
-            _get_durations(
-                *(_get_seconds(linked[c], origin) for c in ("start", "end")), edges
-            )
-            if len(linked)
-            else np.zeros(len(lengths))
-        )
+        sending = _get_sending(linked, origin, edges)
         parts = {
             "idle": (lengths, lengths * load.idle),
             "imaging": imaging,

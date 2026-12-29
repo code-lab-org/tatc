@@ -89,6 +89,61 @@ class TestLoads(unittest.TestCase):
             self.assertAlmostEqual(result.summary["energy"].iloc[0], total / 3600)
             self.assertAlmostEqual(result.summary["mean_load"].iloc[0], total / 3600)
 
+    def test_transmit_time(self):
+        """
+        Tests that a link transmits for its transmit time, if given, evenly
+        over its period, of which only the part within the window counts.
+        """
+        links = _periods(
+            [(300, 400), (350, 450), (500, 510), (3500, 3700), (700, 700)],
+            transmit_time=pd.to_timedelta([25, None, 10, 100, 0], unit="s"),
+        )
+        for step in (7, 30, 600):
+            with self.subTest(step=step):
+                result = compute_energy_balance(
+                    SATELLITE,
+                    START,
+                    START + HOUR,
+                    SUPPLY,
+                    LOADS,
+                    links=links,
+                    step=timedelta(seconds=step),
+                )
+                row = _get_activity(result, "transmitting")
+                seconds = 25 + 100 + 10 + 50
+                self.assertAlmostEqual(
+                    row["duration"].total_seconds(), seconds, places=5
+                )
+                self.assertAlmostEqual(row["energy"], seconds * 50 / 3600, places=6)
+
+    def test_fractional_step(self):
+        """
+        Tests that a step that divides the window only up to rounding gives
+        no cell without a length, whose load would be missing.
+        """
+        for step, duration, cells in (
+            (0.29, 290, 1000),
+            (0.35, 350, 1000),
+            (0.58, 580, 1000),
+            (0.7, 100, 143),
+        ):
+            with self.subTest(step=step):
+                result = compute_energy_balance(
+                    SATELLITE,
+                    START,
+                    START + timedelta(seconds=duration),
+                    PowerSupply(
+                        array_power=0, battery_capacity=1, depth_of_discharge=0.3
+                    ),
+                    LOADS,
+                    step=timedelta(seconds=step),
+                )
+                self.assertEqual(len(result.states), cells)
+                summary = result.summary.iloc[0]
+                self.assertAlmostEqual(summary["mean_load"], 40)
+                self.assertAlmostEqual(summary["energy"], 40 * duration / 3600)
+                self.assertFalse(summary["sufficient"])
+
     def test_outside_window(self):
         """
         Tests that only the parts of activities within the window count.
@@ -139,6 +194,10 @@ class TestLoads(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "no supply"):
             compute_energy_balance(SATELLITE, START, START + HOUR, {}, LOADS)
+        with self.assertRaisesRegex(ValueError, "different names"):
+            compute_energy_balance(
+                [SATELLITE, SATELLITE], START, START + HOUR, SUPPLY, LOADS
+            )
         with self.assertRaisesRegex(ValueError, "after the start"):
             compute_energy_balance(SATELLITE, START, START, SUPPLY, LOADS)
 

@@ -138,6 +138,60 @@ class TestObservationVolumes(unittest.TestCase):
                     _observations([(0, 10)], volume=volume), [satellite]
                 )
 
+    def test_instrument_without_rate(self):
+        """
+        Tests that the volume of an instrument without a rate is missing,
+        rather than that of the other instruments, unless the spacecraft has
+        a rate, and that the data flow of its satellite is not modeled.
+        """
+        observations = _observations([(0, 10)] * 2, instrument=["i0", "i1"])
+        satellite = _satellite(rates=(2e6, None))
+        np.testing.assert_allclose(
+            compute_observation_volumes(observations, [satellite]), [2e7, np.nan]
+        )
+        np.testing.assert_allclose(
+            compute_observation_volumes(
+                observations, [_satellite(rate=1e6, rates=(2e6, None))]
+            ),
+            [1e7, 1e7],
+        )
+        with self.assertRaisesRegex(ValueError, "volumes or a data rate"):
+            _analyze(observations, [(50, 59)], satellite, strict=True)
+        # (a volume given for its observation is enough)
+        result, *_ = _analyze(
+            observations.assign(volume=[np.nan, 3e6]), [(50, 59)], satellite
+        )
+        self.assertAlmostEqual(result.summary["generated"].iloc[0], 2.3e7, places=3)
+
+    def test_time_columns(self):
+        """
+        Tests that observations without an end are at their time, in any of
+        the columns that give it.
+        """
+        satellite = _satellite()
+        for column in ("epoch", "time", "closest_time"):
+            with self.subTest(column=column):
+                observations = gpd.GeoDataFrame(
+                    {
+                        "satellite": ["a"],
+                        column: [pd.Timestamp(START) + pd.Timedelta(seconds=5)],
+                        "volume": [1e6],
+                    },
+                    geometry=shapely.points([0], [0]),
+                    crs="EPSG:4326",
+                )
+                latencies, flow = compute_data_flow(
+                    observations,
+                    collect_downlinks([STATION], satellite, START, START + STEP),
+                    [satellite],
+                    [STATION],
+                    start=START,
+                    end=START + STEP,
+                    model=DataFlow(generation="observations"),
+                )
+                self.assertAlmostEqual(flow.summary["generated"].iloc[0], 1e6)
+                self.assertEqual(latencies["volume"].tolist(), [1e6])
+
 
 class TestObservationFlow(unittest.TestCase):
     def test_delivery_within_step(self):
@@ -236,6 +290,108 @@ class TestObservationFlow(unittest.TestCase):
                     if (c + 10) * 10 >= end and backlog[c + 9] < 1
                 ]
                 self.assertLessEqual(time, emptied[0] + 1e-6)
+
+    def test_contacts_that_empty_an_initial_backlog(self):
+        """
+        Tests that an image whose data a contact delivers last is delivered
+        by it, though much more data was stored before it.
+        """
+        rng = np.random.default_rng(0)
+        for _ in range(50):
+            starts = np.sort(rng.uniform(0, 900, 10))
+            _, seconds, _ = _analyze(
+                _observations(
+                    np.c_[starts, starts + rng.uniform(1, 15, 10)],
+                    volume=rng.uniform(1e4, 1e5, 10),
+                ),
+                [(100, 109), (300, 309)],
+                _satellite(downlink=1e9),
+                cells=400,
+                initial_backlog=rng.uniform(5e10, 9e10),
+            )
+            self.assertLessEqual(seconds.max(), 1100)
+
+    def test_no_links_without_data(self):
+        """
+        Tests that a satellite takes no link between images, when it has no
+        data to send: the rounding of the rates of images at once is not data.
+        """
+        rows = [(i * 0.7, 10 + i * 1.3) for i in range(8)] + [(900, 901)]
+        observations = _observations(rows, volume=[*(np.arange(1, 9) * 1e9), 1e9])
+        result, seconds, _ = _analyze(observations, [(0, 99)], _satellite(downlink=1e9))
+        self.assertTrue(np.isfinite(seconds).all())
+        schedule = result.schedule
+        self.assertEqual(len(schedule), 2)
+        self.assertGreater(schedule["volume"].min(), 1e8)
+        busy = (schedule["end"] - schedule["start"]).dt.total_seconds().sum()
+        self.assertLessEqual(busy, 37 + 4 * 10)
+        # nor between images of which one has no data
+        observations = _observations([*rows[:8], (0, 900)], volume=[*[0.1] * 8, 0])
+        profile = _analyze(observations, [(0, 99)], _satellite())[0].storage
+        self.assertEqual(len(profile["generated"].iloc[2:].unique()), 1)
+
+    def test_recorded(self):
+        """
+        Tests that without streaming, an image taken during a contact is
+        played back at its end, whatever the rate at which it is taken, if the
+        rest of the contact can carry it.
+        """
+        for volume in (9e7, 1e8, 8e8):
+            with self.subTest(volume=volume):
+                _, seconds, _ = _analyze(
+                    _observations([(520, 530)], volume=volume),
+                    [(50, 99)],
+                    _satellite(),
+                    streaming=False,
+                )
+                self.assertAlmostEqual(seconds[0], 1000, places=5)
+        # the images to come in the contact count: 3 Gbit, then 1.5 of 1.7
+        _, seconds, _ = _analyze(
+            _observations([(520, 530), (700, 710)], volume=[3e9, 1.5e9]),
+            [(50, 99)],
+            _satellite(),
+            streaming=False,
+        )
+        self.assertAlmostEqual(seconds[0], 850, delta=30)
+        self.assertAlmostEqual(seconds[1], 1000, places=5)
+
+    def test_missing_time(self):
+        """
+        Tests that an observation without a start or end is not delivered, and
+        that the others of its satellite are.
+        """
+        for column in ("start", "end"):
+            for columns in ({}, {"volume": 2e7}):
+                with self.subTest(column=column, **columns):
+                    observations = _observations(
+                        [(0, 10), (20, 30)], instrument="i0", **columns
+                    )
+                    observations.loc[1, column] = pd.NaT
+                    result, seconds, lost = _analyze(
+                        observations, [(50, 59)], _satellite()
+                    )
+                    np.testing.assert_allclose(seconds, [510, np.nan])
+                    self.assertFalse(lost.any())
+                    summary = result.summary.iloc[0]
+                    self.assertAlmostEqual(summary["generated"], 2e7, places=3)
+                    self.assertAlmostEqual(summary["delivered"], 2e7, places=3)
+
+    def test_transmit_time(self):
+        """
+        Tests that a link transmits only for the time its volume takes, rather
+        than for whole cells.
+        """
+        observations = _observations([(1, 3), (700, 705)], volume=[3e7, 1.25e8])
+        result, *_ = _analyze(observations, [(50, 59), (80, 89)], _satellite())
+        schedule = result.schedule
+        np.testing.assert_allclose(
+            schedule["transmit_time"].dt.total_seconds(), [3, 12.5]
+        )
+        self.assertEqual(
+            (schedule["end"] - schedule["start"]).tolist(), [STEP, 2 * STEP]
+        )
+        empty = _analyze(observations.iloc[:0], [(50, 59)], _satellite())[0].schedule
+        self.assertEqual(empty["transmit_time"].dtype, schedule["transmit_time"].dtype)
 
     def test_instant(self):
         """
