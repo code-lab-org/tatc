@@ -8,6 +8,7 @@ the data of an image, with downlinks that empty the storage.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -195,16 +196,31 @@ def _get_link_rate(satellite: Satellite, link: str) -> float | None:
     return max(known) if known else None
 
 
-def _get_drain(
-    satellite: Satellite, downlinks: pd.DataFrame, period: tuple[datetime, datetime]
-) -> _Drain:
+def combine_downlinks(
+    downlinks: pd.DataFrame,
+    period: tuple[datetime, datetime],
+    get_rates: Callable[[pd.DataFrame, npt.NDArray], npt.NDArray] | None = None,
+) -> tuple[npt.NDArray, npt.NDArray]:
     """
-    Gets the volume that the downlinks of a satellite can send by each time of
-    a period: the `capacity` of each, if given, evenly from its start to its
-    end, or else the highest rate of its transmitters. Of downlinks at once by
-    a transmitter (by its `transmitter_index`, or else its name, or else by a
-    satellite, without either), it sends by the fastest.
+    Combines the downlinks of a satellite during a period: the times (seconds
+    from its start, from 0) at which they change, and the total of their rates
+    between each two. Of downlinks at once by a transmitter (by its
+    `transmitter_index`, or else its name, or else by a satellite, without
+    either), only the fastest counts.
+
+    Args:
+        downlinks (pandas.DataFrame): The downlinks of the satellite.
+        period (tuple[datetime.datetime, datetime.datetime]): The period.
+        get_rates (Callable | None): Gets the rates of downlinks, given with
+            their durations (seconds), or `None` for 1 each, so that the total
+            is the number of transmitters that send.
+
+    Returns:
+        tuple[numpy.typing.NDArray, numpy.typing.NDArray]: The times and
+            rates.
     """
+    if len(downlinks) == 0:
+        return np.zeros(1), np.zeros(0)
     origin = to_utc_timestamp(period[0])
     duration = (to_utc_timestamp(period[1]) - origin).total_seconds()
     starts, ends = (
@@ -216,30 +232,11 @@ def _get_drain(
     # (a missing time is of no downlink)
     rows = (ends > starts) & (ends > 0) & (starts < duration)
     downlinks, starts, ends = downlinks[rows], starts[rows], ends[rows]
-    if len(downlinks) == 0:
-        return _Drain(np.zeros(1), np.zeros(1))
-    rates = np.full(len(downlinks), np.nan)
-    if "capacity" in downlinks.columns:
-        given = pd.to_numeric(downlinks["capacity"]).to_numpy(
-            dtype=float, na_value=np.nan
-        )
-        if np.any(given < 0) or np.any(np.isinf(given)):
-            raise ValueError(
-                "the capacities of downlinks must be finite and not negative"
-            )
-        rates = given / (ends - starts)
-    relays = pd.notna(get_column(downlinks, "relay"))
-    for link, among in (("downlink", ~relays), ("crosslink", relays)):
-        unknown = among & np.isnan(rates)
-        if unknown.any():
-            rate = _get_link_rate(satellite, link)
-            if rate is None:
-                raise ValueError(
-                    f"the rate of the {link}s of satellite {satellite.name!r} is not "
-                    + "known: give the capacity (bits) of each, or its "
-                    + "transmitter's maximum data rate"
-                )
-            rates[unknown] = rate
+    rates = (
+        np.ones(len(downlinks))
+        if get_rates is None
+        else get_rates(downlinks, ends - starts)
+    )
     starts, ends = np.clip(starts, 0, duration), np.clip(ends, 0, duration)
     edges = np.unique(np.concatenate([[0.0], starts, ends]))
     total = np.zeros(len(edges) - 1)
@@ -255,7 +252,87 @@ def _get_drain(
         fastest[first:last] = np.maximum(fastest[first:last], rates[k])
     for fastest in transmitters.values():
         total += fastest
-    return _Drain(edges, np.r_[0.0, np.cumsum(total * np.diff(edges))])
+    return edges, total
+
+
+def _get_rates_of_links(
+    satellite: Satellite, downlinks: pd.DataFrame, durations: npt.NDArray
+) -> npt.NDArray:
+    """
+    Gets the rates (bits per second) of the downlinks of a satellite: the
+    `capacity` of each, if given, over its duration (seconds), or else the
+    highest rate of its transmitters.
+    """
+    rates = np.full(len(downlinks), np.nan)
+    if "capacity" in downlinks.columns:
+        given = pd.to_numeric(downlinks["capacity"]).to_numpy(
+            dtype=float, na_value=np.nan
+        )
+        if np.any(given < 0) or np.any(np.isinf(given)):
+            raise ValueError(
+                "the capacities of downlinks must be finite and not negative"
+            )
+        rates = given / durations
+    relays = pd.notna(get_column(downlinks, "relay"))
+    for link, among in (("downlink", ~relays), ("crosslink", relays)):
+        unknown = among & np.isnan(rates)
+        if unknown.any():
+            rate = _get_link_rate(satellite, link)
+            if rate is None:
+                raise ValueError(
+                    f"the rate of the {link}s of satellite {satellite.name!r} is not "
+                    + "known: give the capacity (bits) of each, or its "
+                    + "transmitter's maximum data rate"
+                )
+            rates[unknown] = rate
+    return rates
+
+
+def select_downlinks(
+    downlinks: pd.DataFrame | None, names: Collection[str]
+) -> dict[str, pd.DataFrame]:
+    """
+    Selects the downlinks of each satellite that has any, by name. (Those that
+    name none are left out.)
+
+    Args:
+        downlinks (pandas.DataFrame | None): The downlinks (see
+            `schedule_tasks`), or `None` for none.
+        names (Collection[str]): The names of the satellites.
+
+    Returns:
+        dict[str, pandas.DataFrame]: The downlinks.
+
+    Raises:
+        ValueError: If downlinks lack columns or are of unknown satellites.
+    """
+    if downlinks is None or len(downlinks) == 0:
+        return {}
+    missing = {"satellite", "start", "end"} - set(downlinks.columns)
+    if missing:
+        raise ValueError(f"downlinks without columns {sorted(missing)}")
+    owners = get_column(downlinks, "satellite")
+    unknown = sorted({str(n) for n in owners if n is not None and n not in names})
+    if unknown:
+        raise ValueError(f"downlinks of unknown satellites: {unknown[:5]}")
+    return {
+        name: downlinks[owners == name]
+        for name in dict.fromkeys(owners)
+        if name is not None
+    }
+
+
+def _get_drain(
+    satellite: Satellite, downlinks: pd.DataFrame, period: tuple[datetime, datetime]
+) -> _Drain:
+    """
+    Gets the volume that the downlinks of a satellite can send by each time of
+    a period (see `combine_downlinks`).
+    """
+    edges, rates = combine_downlinks(
+        downlinks, period, functools.partial(_get_rates_of_links, satellite)
+    )
+    return _Drain(edges, np.r_[0.0, np.cumsum(rates * np.diff(edges))])
 
 
 def get_storage_limits(
@@ -279,37 +356,18 @@ def get_storage_limits(
         dict[str, StorageLimit]: The limits.
 
     Raises:
-        ValueError: If no satellite has a storage, downlinks lack columns or
-            are of unknown satellites, or the volume that one can send is not
-            known or is negative.
+        ValueError: If downlinks lack columns or are of unknown satellites, or
+            the volume that one can send is not known or is negative.
     """
-    stores = [s for s in satellites if s.resources and s.resources.storage]
-    if not stores:
-        raise ValueError(
-            "downlinks empty the storage of satellites, but none has a storage: "
-            + "give the storage of their resources"
-        )
-    owners = np.empty(0, dtype=object)
-    if len(downlinks):
-        missing = {"satellite", "start", "end"} - set(downlinks.columns)
-        if missing:
-            raise ValueError(f"downlinks without columns {sorted(missing)}")
-        owners = get_column(downlinks, "satellite")
-        unknown = sorted({str(n) for n in owners if n is not None and n not in names})
-        if unknown:
-            raise ValueError(f"downlinks of unknown satellites: {unknown[:5]}")
-    start = to_utc_timestamp(period[0])
+    selected = select_downlinks(downlinks, names)
     return {
         satellite.name: StorageLimit(
             satellite.resources.storage,
-            (
-                _get_drain(satellite, downlinks[owners == satellite.name], period)
-                if len(downlinks)
-                else _Drain(np.zeros(1), np.zeros(1))
-            ),
-            start,
+            _get_drain(satellite, selected.get(satellite.name, pd.DataFrame()), period),
+            to_utc_timestamp(period[0]),
         )
-        for satellite in stores
+        for satellite in satellites
+        if satellite.resources and satellite.resources.storage
     }
 
 
