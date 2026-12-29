@@ -155,3 +155,20 @@ class _Pointing:
         second = (time - self.start).total_seconds()
         yaw = float(np.interp(second, self.seconds, self.yaw))
         return _View(_get_direction(roll, pitch), np.array([roll, pitch, yaw]))
+
+    def get_slew_angles(
+        self, agility: Agility, other: _View, seconds: npt.NDArray
+    ) -> npt.NDArray:
+        """
+        Gets the angles (degrees) of slews between a view and those of the
+        target at times (seconds from the start of the period), as the
+        agility measures them (see `_get_slew_angle`).
+        """
+        roll = np.interp(seconds, self.seconds, self.roll)
+        pitch = np.interp(seconds, self.seconds, self.pitch)
+        if agility.slew_angle == "axes":
+            yaw = np.interp(seconds, self.seconds, self.yaw)
+            angles = np.stack([roll, pitch, yaw], axis=-1)
+            return np.abs(angles - other.angles).sum(axis=-1)
+        cosine = _get_direction(roll, pitch) @ other.direction
+        return np.degrees(np.arccos(np.clip(cosine, -1, 1)))

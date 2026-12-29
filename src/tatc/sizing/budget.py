@@ -13,6 +13,7 @@ from functools import lru_cache
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from .._core.time import as_aware
+from .._core.warnings import warn
 from ..constants import EARTH_MEAN_RADIUS, EARTH_MU, STANDARD_GRAVITY
 from ..schemas.orbit import AllOrbits
 from ..utils.atmosphere import (
@@ -380,6 +381,12 @@ def compute_delta_v_budget(
     orbit's mean altitude, held for its life, so that the solar activity of
     its disposal is that at the end of its life.
 
+    The budget has no velocity to keep a satellite at its station or to move
+    it to a graveyard orbit, as satellites above low Earth orbit (such as in
+    geosynchronous orbit) need: give it as that of `other` maneuvers. A
+    warning is given for an orbit above the region of the rule of its
+    disposal without other maneuvers.
+
     Args:
         orbit (AllOrbits): The orbit, with an eccentricity of at most 0.01
             (see `MAX_ECCENTRICITY`).
@@ -429,6 +436,14 @@ def compute_delta_v_budget(
         start=start,
     )
     perigee = radius * (1 - orbit.get_eccentricity()) - EARTH_MEAN_RADIUS
+    if disposal is not None and perigee > disposal.region_altitude and other == 0:
+        warn(
+            f"the velocity budget of an orbit at {altitude / 1e3:.0f} km leaves out "
+            + "station-keeping and disposal to a graveyard orbit, which satellites "
+            + "above low Earth orbit need: give their velocity as that of other "
+            + "maneuvers (other_delta_v of SpacecraftSizing), or no disposal rule "
+            + "(None) to leave them out"
+        )
     disposed = (
         0.0
         if disposal is None or perigee > disposal.region_altitude

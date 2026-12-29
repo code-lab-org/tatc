@@ -228,8 +228,8 @@ class TestDopAnalysis(unittest.TestCase):
             "2 25544  51.6448 322.0970 0003980 282.3738 231.6559 15.49798078345636",
         ]
         tle_2 = [
-            "1 25544U 98067A   22200.50000000  .00008307  00000+0  15444-3 0  9994",
-            "2 25544  51.6448  10.0000 0003980 100.0000  50.0000 15.49798078350000",
+            "1 25544U 98067A   22200.50000000  .00008307  00000+0  15444-3 0  9999",
+            "2 25544  51.6448  10.0000 0003980 100.0000  50.0000 15.49798078350003",
         ]
         multi_element_orbit = GeneralPerturbationsOrbit.from_tle(tle_1 + tle_2)
         single_element_orbit = GeneralPerturbationsOrbit.from_tle(tle_2)

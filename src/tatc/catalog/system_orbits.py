@@ -9,7 +9,7 @@ ground tracks (`tatc.schemas.RepeatGroundTrackOrbit`) at the ground track grade.
 from __future__ import annotations
 
 import math
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 
 from pydantic import AwareDatetime, Field, model_validator
@@ -21,6 +21,7 @@ from ..schemas import (
     RepeatGroundTrackOrbit,
     SunSynchronousOrbit,
 )
+from ..schemas.orbit.base_local_time import TimeOfDay
 from ._base import CatalogModel
 
 SLOT_EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -56,7 +57,7 @@ class SunSynchronousPlane(CatalogModel):
     mean_altitude: float = Field(
         ..., gt=0, description="Mean altitude (meters), as TAT-C defines it."
     )
-    equator_crossing_time: time = Field(
+    equator_crossing_time: TimeOfDay = Field(
         ...,
         description="Local mean solar time of the ascending node (at the "
         + "`reference_time` of an orbit whose local time drifts).",

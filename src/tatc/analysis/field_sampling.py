@@ -11,7 +11,7 @@ on regular, curvilinear, and unstructured grids.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
 import geopandas as gpd
 import numpy as np
@@ -23,6 +23,7 @@ from ..utils._grids import FieldGrid
 from ..utils._polygons import get_centers
 from .._core.results import get_observation_times
 from .._core.time import get_local_solar_hours
+from .._core.warnings import warn
 from ._inputs import to_geographic
 from ._radiometer import sample_radiometer
 from ._fields import (
@@ -899,6 +900,7 @@ def sample_profiles(
     method: str = "nearest",
     time_column: str | None = None,
     dimensions: Mapping[str, str] | None = None,
+    at: Literal["heights", "levels"] | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Samples the levels of a field with a vertical dimension (such as a
@@ -917,15 +919,26 @@ def sample_profiles(
     each a row with its `height` (and no `level`). The heights of the levels
     are those of `heights` (such as the geopotential height of each level,
     sampled as the field, which may vary in time and space), or else the
-    field's vertical coordinate (in meters). Nature runs usually give heights
+    field's vertical coordinate, in meters unless their `units` say
+    kilometers (those of other units, such as pressures, are not heights, and
+    raise an error). Nature runs usually give heights
     above the geoid (mean sea level) rather than the ellipsoid: they differ
     by up to about 100 meters (see `tatc.utils.compute_geoid_height`).
 
     Other observations (points without heights, and regions, at their
     representative points) are sampled at every level, each a row with its
-    `level` (and its `height`, from `heights`, if given), as the profile of a
+    `level` (and its `height`, from `heights`, if given, or `NaN`, with a
+    warning, if their units are not of length), as the profile of a
     sounding below a satellite. The geometry of each row is the point at
     which it is sampled.
+
+    The points that satellites observe on the ground (as of
+    `collect_observations` or `collect_ground_pixels`) also have heights, of
+    zero. If every point is at the surface (within a meter of the ellipsoid),
+    the observations are therefore sampled at every level. Those of targets
+    with elevations are taken as points at heights, with a warning, unless
+    `at` says which they are: `"levels"` to sample a profile of every
+    observation, or `"heights"` to sample every point that has a height at it.
 
     Args:
         observations (geopandas.GeoDataFrame): The observations, with the time
@@ -946,13 +959,24 @@ def sample_profiles(
         dimensions (Mapping[str, str] | None): The names of the field's
             dimensions (see `sample_field`), including its vertical dimension
             (`level`), if not the defaults.
+        at (Literal["heights", "levels"] | None): Whether to sample points
+            with heights at their `"heights"` or at every one of the
+            `"levels"`, or `None` for the levels if all are at the surface,
+            and otherwise their heights.
 
     Returns:
         geopandas.GeoDataFrame: a row for each level (or height) of each
             observation
+
+    Raises:
+        ValueError: If the field has no vertical dimension, or points are
+            sampled at heights and the units of the heights of its levels
+            are not of length.
     """
     if method not in ("nearest", "linear"):
         raise ValueError(f"method must be 'nearest' or 'linear', not {method!r}")
+    if at not in (None, "heights", "levels"):
+        raise ValueError(f"at must be 'heights', 'levels', or None, not {at!r}")
     name = name or field.name or "value"
     dimensions = dict(dimensions or {})
     time_dim = get_dimension(field, ["time"], dimensions.get("time"))
@@ -973,9 +997,9 @@ def sample_profiles(
     coordinates, owner = shapely.get_coordinates(
         np.where(pointed, geometry, None), include_z=True, return_index=True
     )
-    at_height = np.isfinite(coordinates[:, 2]) if len(coordinates) else np.zeros(0)
-    vertex_owner = owner[at_height.astype(bool)]
-    vertices = coordinates[at_height.astype(bool)]
+    at_height = _find_heights(coordinates, observations, at)
+    vertex_owner = owner[at_height]
+    vertices = coordinates[at_height]
     # the other observations: at their representative points
     elevated = np.zeros(len(observations), dtype=bool)
     elevated[vertex_owner] = True
@@ -1023,6 +1047,12 @@ def sample_profiles(
         frame["level"] = np.tile(levels, len(flat))
         if heights is None:
             frame["height"] = np.nan
+        elif _get_meters(heights) is None:
+            warn(
+                f"{_describe_units(heights)} does not give the heights of the "
+                "field's levels in meters: the heights of the profiles are NaN"
+            )
+            frame["height"] = np.nan
         else:
             positions = np.column_stack(
                 [flat_longitude, flat_latitude, np.zeros(len(flat))]
@@ -1059,6 +1089,64 @@ def sample_profiles(
     )
 
 
+_SURFACE_HEIGHT = 1.0
+"""The greatest height (meters) of a point at the surface (see
+`sample_profiles`)."""
+
+
+def _find_heights(
+    coordinates: np.ndarray, observations: gpd.GeoDataFrame, at: str | None
+) -> np.ndarray:
+    """
+    Finds which points (longitudes, latitudes, and heights) of observations
+    to sample at their heights, rather than at every level (see
+    `sample_profiles`).
+    """
+    at_height = np.isfinite(coordinates[:, 2])
+    if at == "levels":
+        return np.zeros(len(coordinates), dtype=bool)
+    if at is None and np.any(at_height):
+        if np.all(np.abs(coordinates[at_height, 2]) < _SURFACE_HEIGHT):
+            return np.zeros(len(coordinates), dtype=bool)
+        if "target_hash" in observations.columns:
+            warn(
+                "observations of targets with elevations are sampled at their "
+                "heights only: give at='levels' to sample a profile of each, or "
+                "at='heights' to confirm"
+            )
+    return at_height
+
+
+_METERS = {
+    **dict.fromkeys(("m", "meter", "meters", "metre", "metres", "gpm"), 1.0),
+    **dict.fromkeys(("geopotential meter", "geopotential metre"), 1.0),
+    **dict.fromkeys(("geopotential meters", "geopotential metres"), 1.0),
+    **dict.fromkeys(("km", "kilometer", "kilometers"), 1e3),
+    **dict.fromkeys(("kilometre", "kilometres"), 1e3),
+}
+"""The units of heights, and their lengths (meters)."""
+
+
+def _get_meters(heights: Any) -> float | None:
+    """
+    Gets the length (meters) of the units of heights (of a field's levels),
+    by their attribute `units` (meters without it), or `None` if they are not
+    of length (or have the standard name of a pressure).
+    """
+    units = str(heights.attrs.get("units", "")).strip().lower()
+    if "pressure" in str(heights.attrs.get("standard_name", "")):
+        return None
+    return _METERS.get(units) if units else 1.0
+
+
+def _describe_units(heights: Any) -> str:
+    """
+    Describes heights (of a field's levels) by their name and units.
+    """
+    units = str(heights.attrs.get("units", "")).strip()
+    return f"{heights.name or 'heights'!r} (units {units!r})"
+
+
 def _sample_heights(
     heights: Any,
     field: Any,
@@ -1071,18 +1159,28 @@ def _sample_heights(
     """
     Gets the heights of a field's levels at times and positions (see
     `sample_profiles`): those of `heights`, over the vertical dimension alone
-    or sampled as the field, or else the field's vertical coordinate.
+    or sampled as the field, or else the field's vertical coordinate. Raises
+    a `ValueError` if their units are not of length.
     """
     count = len(positions)
     if heights is None:
         heights = field[vertical]
+    meters = _get_meters(heights)
+    if meters is None:
+        raise ValueError(
+            f"{_describe_units(heights)} does not give the heights of the "
+            "field's levels in meters, at which to sample points with heights: "
+            "give them as `heights` (such as the geopotential height), or "
+            "at='levels' to sample every level"
+        )
     if set(heights.dims) == {vertical}:
         values = heights.sel({vertical: field[vertical].to_numpy()}).to_numpy()
-        return np.broadcast_to(values.astype(float), (count, len(values))).copy()
+        values = values.astype(float) * meters
+        return np.broadcast_to(values, (count, len(values))).copy()
     sampled = sample_values(
         heights, times, positions[:, 0], positions[:, 1], method, dimensions
     )
-    return np.reshape(sampled, (count, -1))
+    return np.reshape(sampled, (count, -1)) * meters
 
 
 _CLIMATOLOGY_TIME = "_climatology_time"

@@ -513,29 +513,155 @@ class TestScheduleTasks(unittest.TestCase):
         )
         self.assertEqual(_get_order(requests), [1, 0])
 
-    def test_slews_that_do_not_settle(self):
+    def _fit_receding(self, rate):
         """
-        Tests that an image is not scheduled if the slew to its target does
-        not settle: a target that recedes from nadir nearly as fast as the
-        body slews.
+        Fits an image of a target that recedes from nadir at a rate (degrees
+        per second), from 1 degree, by a body that slews 1 degree per second.
         """
         start = pd.Timestamp(START)
-
-        def direction(time):
-            angle = np.radians(1 + 0.99 * (time - start).total_seconds())
-            return np.array([np.sin(angle), 0.0, np.cos(angle)])
-
-        opportunity = SimpleNamespace(start=start, end=start + timedelta(hours=1))
-        fitted = _fit(
+        seconds = np.arange(151)
+        pointing = _Pointing.from_samples(
+            start, timedelta(seconds=1), 0 * seconds, 1 + rate * seconds
+        )
+        return _fit(
             [],
-            opportunity,
-            SimpleNamespace(view=lambda time: _View(direction(time), np.zeros(3))),
+            SimpleNamespace(start=start, end=start + timedelta(seconds=150)),
+            pointing,
             Agility(max_rate=1),
             timedelta(seconds=1),
             start,
             180,
         )
-        self.assertIsNone(fitted)
+
+    def test_receding_targets(self):
+        """
+        Tests that an image of a target that recedes nearly as fast as the
+        body slews is scheduled when the slew catches up with it, and that of
+        one that it does not catch up with is not scheduled.
+        """
+        for rate in (0.5, 0.9, 0.99):
+            position, time = self._fit_receding(rate)
+            self.assertEqual(position, 0)
+            seconds = (time - pd.Timestamp(START)).total_seconds()
+            self.assertAlmostEqual(seconds, 1 / (1 - rate), places=5)
+        self.assertIsNone(self._fit_receding(1))
+
+    def test_brief_fits(self):
+        """
+        Tests that an image that fits between two others for less than a
+        second is scheduled between them, at the earliest such time, and that
+        one that does not quite fit is not.
+        """
+        start = pd.Timestamp(START)
+
+        def second(value):
+            return start + pd.Timedelta(microseconds=round(value * 1e6))
+
+        def image(begin, end):
+            nadir = _View(np.array([0.0, 0.0, 1.0]), np.zeros(3))
+            return _Image(0, "agile", 0, second(begin), second(end), nadir, nadir)
+
+        # from nadir at 10 s: 10 s to slew, 1 s to image, and 10 s to slew back
+        for spare in (0, 0.001, 0.25, 0.5, 0.9, -0.001):
+            for opens in (0, 10.3, 12.71, 19.999, 20):
+                with self.subTest(spare=spare, opens=opens):
+                    fitted = _fit(
+                        [image(5, 10), image(31 + spare, 36 + spare)],
+                        SimpleNamespace(start=second(opens), end=second(40)),
+                        _Pointing.from_samples(
+                            second(opens), timedelta(seconds=1), [10] * 60, [0] * 60
+                        ),
+                        Agility(max_rate=1),
+                        timedelta(seconds=1),
+                        start,
+                        None,
+                    )
+                    if spare < 0:
+                        self.assertIsNone(fitted)
+                    else:
+                        self.assertEqual(fitted, (1, second(20)))
+
+    def test_earliest_feasible_times(self):
+        """
+        Tests that the second of two images is scheduled if it is feasible, at
+        the earliest such time, by a scan of the times of its opportunity.
+        """
+        end = START + timedelta(minutes=12)
+        orbit = SATELLITE.orbit.to_gp_orbit()
+        track = orbit.get_geographic_position(START + timedelta(minutes=5))
+        rng = np.random.default_rng(0)
+        dwell, step = pd.Timedelta(seconds=10), pd.Timedelta(seconds=1)
+        found = 0
+        for rate in (1, 1.25, 1.5) * 8:
+            offsets = rng.uniform(-3, 3, (2, 2))
+            places = [
+                Point(track.longitude.degrees + x, track.latitude.degrees + y)
+                for x, y in offsets
+            ]
+            requests = gpd.GeoDataFrame(geometry=places, crs="EPSG:4326")
+            agility = Agility(max_rate=rate, max_acceleration=rate / 2, settle_time=5)
+            opportunities = collect_imaging_opportunities(
+                SATELLITE, requests, START, end
+            ).set_index("request")
+            images = schedule_tasks(
+                SATELLITE, requests, START, end, agility, dwell=dwell, order=[0, 1]
+            ).observations.set_index("request")
+            if 0 not in images.index or 1 not in opportunities.index:
+                continue
+            pointings = [
+                _Pointing(SATELLITE, IMAGER, o.geometry, o.start, o.end, step)
+                for o in (opportunities.loc[0], opportunities.loc[1])
+            ]
+            first, window = images.loc[0], opportunities.loc[1]
+
+            def fits(time):
+                if time >= first.end:
+                    views = pointings[0].view(first.end), pointings[1].view(time)
+                    left = time - first.end
+                elif time + dwell <= first.start:
+                    nadir = _View(np.array([0.0, 0.0, 1.0]), np.zeros(3))
+                    slew = _get_slew_angle(agility, nadir, pointings[1].view(time))
+                    if (time - START).total_seconds() < agility.get_slew_time(slew):
+                        return False
+                    views = (
+                        pointings[1].view(time + dwell),
+                        pointings[0].view(first.start),
+                    )
+                    left = first.start - time - dwell
+                else:
+                    return False
+                slew = agility.get_slew_time(_get_slew_angle(agility, *views))
+                return left.total_seconds() >= slew
+
+            times = pd.date_range(window.start, window.end - dwell, freq="100ms")
+            earliest = next((time for time in times if fits(time)), None)
+            if earliest is None:
+                continue
+            found += 1
+            self.assertIn(1, images.index)
+            time = images.start[1]
+            self.assertLessEqual(time, earliest + pd.Timedelta(microseconds=1))
+            self.assertGreater(time, earliest - pd.Timedelta(milliseconds=101))
+        self.assertGreater(found, 10)
+
+    def test_repeated_names(self):
+        """
+        Tests that satellites of the same name, whose images would be merged,
+        are rejected.
+        """
+        other = SATELLITE.model_copy(
+            update={"orbit": CircularOrbit(altitude=600e3, inclination=60, epoch=START)}
+        )
+        for function in (
+            lambda: schedule_tasks(
+                [SATELLITE, other], _requests(), START, END, FAST, dwell=timedelta(1)
+            ),
+            lambda: collect_imaging_opportunities(
+                [SATELLITE, other], _requests(), START, END
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "distinct names.*'agile'"):
+                function()
 
     def test_attitudes(self):
         """

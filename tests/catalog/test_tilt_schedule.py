@@ -218,7 +218,7 @@ class TestTiltSchedule(unittest.TestCase):
         orbit = GeneralPerturbationsOrbit.from_tle(
             [
                 "1 39574U 14009C   26277.54227627  .00004528  00000+0  10004-3 0  9997",
-                "2 39574  10.0000 301.6724 0010793 268.6572  91.3332 15.45217995714704",
+                "2 39574  10.0000 301.6724 0010793 268.6572  91.3332 15.45217995714708",
             ]
         )
         with self.assertRaisesRegex(ValueError, "does not reach"):

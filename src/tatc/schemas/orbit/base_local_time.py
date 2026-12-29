@@ -8,9 +8,10 @@ their equator crossings.
 from __future__ import annotations
 
 from datetime import time
-from typing import Any
+from numbers import Number
+from typing import Annotated, Any
 
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 
 from ..._core.cache import get_cached
 from ._precession import (
@@ -21,6 +22,23 @@ from ._precession import (
 from .base_circular import CircularOrbitBase
 
 
+def _check_time_of_day(value: Any) -> Any:
+    """
+    Checks that a time of day is not a number, which would be read as seconds
+    of the day, although local times are usually written in hours.
+    """
+    if isinstance(value, Number):
+        raise ValueError(
+            f"the time of day {value} is a number, whose unit is unclear: give a "
+            'time, such as datetime.time(10, 30) or "10:30"'
+        )
+    return value
+
+
+TimeOfDay = Annotated[time, BeforeValidator(_check_time_of_day)]
+"""A time of day, as a time or its text (such as `"10:30"`), not a number."""
+
+
 class LocalTimeOrbitBase(CircularOrbitBase):  # pylint: disable=abstract-method
     """
     Base class for circular orbits whose planes precess relative to the
@@ -28,7 +46,7 @@ class LocalTimeOrbitBase(CircularOrbitBase):  # pylint: disable=abstract-method
     their equator crossings at the epoch. Its subclasses define the rate.
     """
 
-    equator_crossing_time: time = Field(
+    equator_crossing_time: TimeOfDay = Field(
         ..., description="Equator crossing time (local solar time) at the epoch."
     )
     equator_crossing_ascending: bool = Field(

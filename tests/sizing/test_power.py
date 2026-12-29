@@ -6,6 +6,7 @@ Unit tests for the sizing of power systems of the tatc.sizing module.
 
 import math
 import unittest
+import warnings
 from datetime import datetime, time, timedelta, timezone
 
 import numpy as np
@@ -13,7 +14,12 @@ from pydantic import ValidationError
 
 from tatc.analysis import collect_orbit_track
 from tatc.constants import EARTH_MEAN_RADIUS
-from tatc.schemas import CircularOrbit, Satellite, SunSynchronousOrbit
+from tatc.schemas import (
+    CircularOrbit,
+    KeplerianOrbit,
+    Satellite,
+    SunSynchronousOrbit,
+)
 from tatc.constants import de421, timescale
 from tatc.sizing import (
     SOLAR_IRRADIANCE,
@@ -165,6 +171,37 @@ class TestEclipse(unittest.TestCase):
         self.assertAlmostEqual(
             compute_longest_eclipse_fraction(late, 5), fraction, places=2
         )
+
+
+class TestEccentricOrbits(unittest.TestCase):
+    """
+    Unit tests for the warning of the eclipses of eccentric orbits.
+    """
+
+    def test_warning(self):
+        """
+        Tests that the eclipses of an orbit that is not near-circular, and the
+        power system sized for them, give a warning, but not a near-circular
+        one's.
+        """
+
+        def orbit(eccentricity):
+            return KeplerianOrbit(
+                semimajor_axis=24400e3,
+                eccentricity=eccentricity,
+                inclination=7,
+                epoch=EPOCH,
+            )
+
+        for function in (
+            lambda o: compute_longest_eclipse_fraction(o, 1),
+            lambda o: size_power_system(POWER_SYSTEM, 100, o, 1),
+        ):
+            with self.assertWarnsRegex(UserWarning, "eccentricity of 0.72"):
+                function(orbit(0.72))
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                function(orbit(0.001))
 
 
 class TestSizePowerSystem(unittest.TestCase):

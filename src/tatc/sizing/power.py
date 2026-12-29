@@ -24,7 +24,7 @@ from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.orbit import AllOrbits
 from ..utils._arrays import broadcast_floats, to_float
 from ..utils.orbital import compute_j2_raan_rate
-from .orbits import OrbitError, get_mean_altitude
+from .orbits import OrbitError, get_mean_altitude, warn_if_eccentric
 
 SOLAR_IRRADIANCE = 1361.0
 """float: The mean total solar irradiance (W/m^2) at 1 au (Kopp and Lean,
@@ -555,7 +555,9 @@ def compute_longest_eclipse_fraction(
     """
     Computes the largest fraction of a near-circular orbit in eclipse (see
     `compute_eclipse_fraction`) over a duration, at least a year: the
-    eclipse at its least beta angle (see `compute_beta_angle_range`).
+    eclipse at its least beta angle (see `compute_beta_angle_range`). Warns
+    of an orbit that is not near-circular (see
+    `tatc.sizing.MAX_ECCENTRICITY`), whose eclipses may be much longer.
 
     Args:
         orbit (AllOrbits): The orbit.
@@ -566,6 +568,7 @@ def compute_longest_eclipse_fraction(
     Returns:
         float: The fraction of the orbit in eclipse.
     """
+    warn_if_eccentric(orbit)
     least, _ = compute_beta_angle_range(orbit, duration, start)
     return float(compute_eclipse_fraction(get_mean_altitude(orbit), least))
 
@@ -594,8 +597,10 @@ def _get_worst_case(
     """
     Gets the worst cases for which to size a power system, over ranges of
     the magnitudes of the beta angle (one, or those of the members of a
-    constellation), raising an `OrbitError` if its arrays collect no power.
+    constellation), raising an `OrbitError` if its arrays collect no power,
+    and warning of an orbit that is not near-circular.
     """
+    warn_if_eccentric(orbit)
     altitude = get_mean_altitude(orbit)
     ranges = sorted(set(ranges))
     angles = [

@@ -506,3 +506,22 @@ class TestCollectRegionObservations(IssConstellationTestCase):
                 else:
                     self.assertEqual(len(observed), 0)
                     self.assertIn("epoch", observed.columns)
+
+
+class TestSwappedRegions(IssConstellationTestCase):
+    """
+    Tests regions drawn with their latitudes and longitudes swapped.
+    """
+
+    def test_beyond_pole(self):
+        """A region wholly beyond a pole is rejected, not one across a pole."""
+        satellite = Satellite(name="ISS", orbit=self.orbit)
+        start = datetime(2022, 6, 1, tzinfo=timezone.utc)
+        end = start + timedelta(hours=3)
+        with self.assertRaisesRegex(ValueError, "longitude, latitude"):
+            collect_region_observations(box(31, -115, 37, -109), satellite, start, end)
+        with self.assertRaisesRegex(ValueError, "longitude, latitude"):
+            collect_multi_region_observations(
+                [box(31, -115, 37, -109)], satellite, start, end
+            )
+        collect_region_observations(box(0, 50, 40, 95), satellite, start, end)

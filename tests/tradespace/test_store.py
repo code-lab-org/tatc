@@ -8,9 +8,12 @@ Unit tests for persistent stores of results.
 
 import importlib.util
 import json
+import logging
 import math
+import re
 import sqlite3
 import tempfile
+import threading
 import unittest
 from unittest import mock
 from types import SimpleNamespace
@@ -27,10 +30,11 @@ from tatc.tradespace import (
     DesignSpace,
     Integer,
     ResultStore,
+    SatelliteCache,
     Study,
     Uncertain,
 )
-from tatc.tradespace.fingerprint import compare_definitions
+from tatc.tradespace.fingerprint import compare_definitions, get_fingerprint
 from tatc.tradespace.store import _Buffer
 
 HAS_JOBLIB = importlib.util.find_spec("joblib") is not None
@@ -491,3 +495,89 @@ class TestBufferedStore(unittest.TestCase):
             stored = self.store._get([("d", 0)])["d", 0][0]["t"]
             self.assertEqual(stored, value)
             self.assertEqual(stored.dtype, value.dtype)
+
+
+class _Model:
+    """A model of the study's own, with parameters of any type."""
+
+    def __init__(self, parameters):
+        self.parameters = parameters
+
+
+class _Fingerprinted(_Model):
+    """A model that describes itself."""
+
+    def __fingerprint__(self):
+        return self.parameters
+
+
+class TestUnseenState(unittest.TestCase):
+    """
+    Unit tests for the warning of state that the fingerprint does not see.
+    """
+
+    def _messages(self, value, namespace="", results=ResultStore):
+        """Gets the warnings of a study whose function refers to a value."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "results"
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                if results is ResultStore:
+                    study = Study(
+                        DesignSpace(a=Integer(1, 2)),
+                        lambda d: d,
+                        lambda d: {"value": 0 if value is None else d.a},
+                        store=ResultStore(path, namespace=namespace),
+                    )
+                    study.run()
+                else:
+                    SatelliteCache(
+                        lambda satellite: value, directory=path, namespace=namespace
+                    )
+        return [str(w.message) for w in caught if "does not see" in str(w.message)]
+
+    def test_unseen(self):
+        """The state of objects that a fingerprint leaves out is warned of."""
+        for value, name in (
+            (_Model([1.0]), r"_Model.parameters \(a list\)"),
+            (_Model({"a": 1.0}), r"_Model.parameters \(a dict\)"),
+            ([_Model({1.0})], r"_Model.parameters \(a set\)"),
+            (np.random.default_rng(0), "Generator"),
+            (SimpleNamespace(a=1), "SimpleNamespace"),
+            (re.compile("a"), "re.Pattern"),
+        ):
+            for results in (ResultStore, SatelliteCache):
+                (message,) = self._messages(value, results=results)
+                self.assertRegex(message, name)
+                # a namespace identifies it
+                self.assertEqual(self._messages(value, "a", results), [])
+
+    def test_seen(self):
+        """Values that a fingerprint describes, or without a state that may
+        change results, are not warned of."""
+        for value in (
+            _Model((1.0,)),
+            _Model(np.ones(2)),
+            _Model([]),  # as a record of calls
+            _Fingerprinted([1.0]),
+            {"a": [1.0]},
+            pd.DataFrame({"a": [1.0]}),
+            np.sqrt,
+            threading.Lock(),
+            logging.getLogger("a"),
+            list[int],
+        ):
+            self.assertEqual(self._messages(value), [])
+
+    def test_constants_of_code(self):
+        """Functions that differ in a slice or a complex number, which are
+        constants of their code, have different fingerprints."""
+        for first, second in (
+            (lambda x: x[0:2], lambda x: x[0:3]),
+            (lambda x: x[1:], lambda x: x[2:]),
+            (lambda x: x * 1j, lambda x: x * 2j),
+        ):
+            self.assertNotEqual(get_fingerprint(first), get_fingerprint(second))
+        for first, second in ((slice(0, 2), slice(0, 3)), (range(2), range(3))):
+            self.assertNotEqual(get_fingerprint(first), get_fingerprint(second))
+            self.assertEqual(self._messages(first), [])

@@ -32,6 +32,26 @@ class TestSunSynchronousOrbit(unittest.TestCase):
         }
         self.test_orbit = SunSynchronousOrbit(**self.test_data)
 
+    def test_numeric_crossing_times(self):
+        """
+        Test that an equator crossing time given as a number (such as of
+        hours), which would be read as seconds of the day, is rejected, and
+        that a time or its text is not.
+        """
+        for value in (10, 10.5, 1030, np.float64(10.5), np.int64(10)):
+            with self.assertRaisesRegex(ValidationError, "10:30"):
+                SunSynchronousOrbit(mean_altitude=567e3, equator_crossing_time=value)
+        for value in (time(10, 30), "10:30", "10:30:00"):
+            orbit = SunSynchronousOrbit(
+                mean_altitude=567e3, equator_crossing_time=value
+            )
+            self.assertEqual(
+                orbit.equator_crossing_time.replace(tzinfo=None), time(10, 30)
+            )
+            self.assertEqual(
+                SunSynchronousOrbit.model_validate_json(orbit.model_dump_json()), orbit
+            )
+
     def test_bad_mean_altitude_too_large(self):
         """
         Test that a mean_altitude at or above 12,352,000 - EARTH_MEAN_RADIUS

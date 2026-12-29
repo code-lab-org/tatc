@@ -1497,6 +1497,37 @@ class TestGetObservationEvents(unittest.TestCase):
             abs((times.utc_datetime()[-1] - self.base.epoch).total_seconds()), 1e-3
         )
 
+    def test_warns_of_decayed_orbits(self):
+        """
+        Test that propagating an element with drag past the decay of its orbit
+        warns, as SGP4 gives positions below the ground, and then far from
+        the Earth, but not before it, or without drag.
+        """
+        elements = (
+            CircularOrbit(
+                altitude=250e3,
+                inclination=51.6,
+                epoch=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            )
+            .to_gp_orbit()
+            .elements[0]
+        )
+
+        def caught(bstar, days, **options):
+            orbit = GeneralPerturbationsOrbit(
+                elements=[elements.model_copy(update={"bstar": bstar})], **options
+            )
+            start = orbit.get_epoch() + timedelta(days=days)
+            with warnings.catch_warnings(record=True) as found:
+                warnings.simplefilter("always")
+                orbit.get_orbit_track([start, start + timedelta(hours=1)])
+            return any("past the decay" in str(w.message) for w in found)
+
+        self.assertFalse(caught(5e-4, 10))
+        self.assertTrue(caught(5e-4, 29))  # below the ground
+        self.assertTrue(caught(5e-2, 25))  # far from the Earth
+        self.assertFalse(caught(5e-4, 29, remove_drag=True))
+
     def test_warns_when_propagating_with_drag_far_from_epoch(self):
         """
         Test that propagating an element directly with drag far from its

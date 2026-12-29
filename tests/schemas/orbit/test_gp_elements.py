@@ -30,6 +30,47 @@ class TestGeneralPerturbationsElements(unittest.TestCase):
         )
         self.test_elements = GeneralPerturbationsElements.from_tle(self.test_tle)
 
+    def test_corrupted_lines(self):
+        """
+        Test that lines that are not those of an element set are rejected:
+        with other contents than their checksums, of different satellites,
+        with a character left out, or in the wrong order. Lines without
+        checksums, as some files have, are not.
+        """
+        first, second = self.test_tle
+        other = "2 43800  97.4805 293.4821 0010087 235.5908 124.4370 15.12871731368304"
+        for lines, message in (
+            ((first, second.replace("51.6455", "91.6455")), "checksum"),
+            ((first.replace("3432", "3433"), second), "checksum"),
+            ((first, other), "different catalog numbers"),
+            ((first, second.replace("51.6455", "51.645")), "columns"),
+            ((second, first), "columns"),
+            ((first, ""), "columns"),
+        ):
+            with self.assertRaisesRegex(ValueError, message):
+                GeneralPerturbationsElements.from_tle(lines)
+        self.assertEqual(
+            GeneralPerturbationsElements.from_tle((first[:68], second[:68])),
+            self.test_elements,
+        )
+
+    def test_omm_epochs(self):
+        """
+        Test that the epochs of orbit mean-elements messages may leave out the
+        fraction of a second and may end with the UTC designator.
+        """
+        message = self.test_elements.to_omm_dict()
+        for text, microsecond in (
+            ("2026-12-28T01:02:03", 0),
+            ("2026-12-28T01:02:03Z", 0),
+            ("2026-12-28T01:02:03.250000Z", 250000),
+        ):
+            elements = GeneralPerturbationsElements.from_omm_dict(
+                {**message, "EPOCH": text}
+            )
+            expected = datetime(2026, 12, 28, 1, 2, 3, microsecond, timezone.utc)
+            self.assertLess(abs(elements.epoch - expected), timedelta(microseconds=100))
+
     def test_bad_mean_motion_non_positive(self):
         """
         Test that a zero or negative mean_motion is rejected.

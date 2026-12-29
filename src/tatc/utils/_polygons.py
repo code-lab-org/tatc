@@ -738,6 +738,29 @@ def get_angular_distance_to_arcs(
     return get_nearest_arc_points(directions, arcs)[0]
 
 
+def check_drawn_latitudes(polygon: Polygon | MultiPolygon) -> None:
+    """
+    Checks that no part of a polygon given by a user lies wholly beyond a
+    pole, as those drawn with their latitudes and longitudes swapped may. (A
+    polygon that extends beyond a pole continues on its other side.)
+
+    Args:
+        polygon (shapely.geometry.Polygon | shapely.geometry.MultiPolygon): The
+            polygon, in longitude and latitude (degrees).
+
+    Raises:
+        ValueError: if a part has no latitudes from -90 to 90 degrees.
+    """
+    bounds = shapely.bounds(shapely.get_parts(polygon))
+    beyond = np.flatnonzero((bounds[:, 1] > 90) | (bounds[:, 3] < -90))
+    if len(beyond):
+        _, south, _, north = bounds[beyond[0]]
+        raise ValueError(
+            f"a polygon has latitudes from {south:g} to {north:g} degrees, wholly "
+            "beyond a pole: give its coordinates as (longitude, latitude)"
+        )
+
+
 def split_drawn_polygon(polygon: Polygon | MultiPolygon) -> Polygon | MultiPolygon:
     """
     Splits a polygon given by a user (such as a mask, a region, or a feature)
@@ -756,9 +779,14 @@ def split_drawn_polygon(polygon: Polygon | MultiPolygon) -> Polygon | MultiPolyg
     Returns:
         shapely.geometry.Polygon | shapely.geometry.MultiPolygon: The split
             polygon (without elevations, if it is divided or split).
+
+    Raises:
+        ValueError: if a part of the polygon lies wholly beyond a pole (see
+            `check_drawn_latitudes`).
     """
     if polygon.is_empty:
         return Polygon()
+    check_drawn_latitudes(polygon)
     longitude, ring = shapely.get_coordinates(
         shapely.get_rings(shapely.get_parts(polygon)), return_index=True
     )

@@ -18,7 +18,13 @@ from pydantic import ValidationError
 
 from .._core.warnings import warn as _warn
 from .executors import _count_processors, _get_executor
-from .fingerprint import _find_stale, _fingerprint_of, get_definition, warn_stale
+from .fingerprint import (
+    _define,
+    _find_stale,
+    _fingerprint_of,
+    warn_stale,
+    warn_unseen,
+)
 from .fingerprint import describe as describe_value
 from .hashing import canonical, digest
 from .nodes import Infeasible
@@ -172,7 +178,9 @@ class Study:
             `ResultStore`), by the workers that evaluate them (so its file
             must be reachable from them). Studies of other definitions may
             share a store (and its namespace): their fingerprints keep their
-            evaluations apart. A warning is given if the store has
+            evaluations apart. A warning is given if the fingerprint leaves
+            out the state of an object that the functions refer to, unless
+            the store has a namespace, and if the store has
             evaluations of the same study with other code (of its functions,
             of TAT-C, or of Python), which are not reused.
         scenarios (Mapping[str, Mapping[str, Any]] | None): The scenarios
@@ -494,7 +502,14 @@ class Study:
         code, the values they close over, and the globals they refer to, see
         `tatc.tradespace.fingerprint`), and the source of the modules of
         TAT-C that these, and studies, depend on."""
-        return get_definition(
+        return self._define()[0]
+
+    def _define(self) -> tuple[dict, list[str]]:
+        """
+        Gets the definition of the study (see `definition`), and what of its
+        values the definition does not see (see `warn_unseen`).
+        """
+        return _define(
             study=Study,
             seed=self.seed,
             common_random_numbers=self.common_random_numbers,
@@ -672,11 +687,15 @@ class Study:
         earlier run), if the study has a store: the context of its
         evaluations in the store (its fingerprint, `""` without a store), the
         outcomes of the stored tasks, and the tasks left to evaluate. Warns of
-        evaluations of the study with other code if none is stored.
+        evaluations of the study with other code if none is stored, and, if
+        the store has no namespace, of the state of the study's values that
+        its fingerprint does not see (see `warn_unseen`).
         """
         if self.store is None:
             return "", [], tasks
-        definition = self.definition
+        definition, unseen = self._define()
+        if not self.store.namespace:
+            warn_unseen(unseen, "the store", "evaluations")
         context = _fingerprint_of(definition)
         stored = {}
         for k, case in enumerate(cases):
