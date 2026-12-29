@@ -160,6 +160,45 @@ class TestOpportunities(unittest.TestCase):
             0,
         )
 
+    def test_never_commanded(self):
+        """
+        Tests that a satellite that receives no command has no opportunities:
+        without uplinks, with only those of another satellite, or with only
+        contacts before the onsets.
+        """
+        contact = pd.Timestamp(START + timedelta(hours=1))
+        uplinks = pd.DataFrame(
+            {
+                "satellite": [SATELLITE.name],
+                "start": [contact],
+                "end": [contact + pd.Timedelta(minutes=10)],
+            }
+        )
+        requests = _requests(onset=[START + timedelta(hours=2)] * 30)
+        self.assertGreater(
+            len(collect_imaging_opportunities(SATELLITE, requests, START, END)), 0
+        )
+        for case, contacts in (
+            ("none", uplinks[:0]),
+            ("another satellite", uplinks.assign(satellite="other")),
+            ("before the onsets", uplinks),
+        ):
+            with self.subTest(case):
+                found = collect_imaging_opportunities(
+                    SATELLITE, requests, START, END, uplinks=contacts
+                )
+                self.assertEqual(len(found), 0)
+        plan = schedule_tasks(
+            SATELLITE,
+            requests,
+            START,
+            END,
+            Agility(max_rate=1),
+            dwell=timedelta(seconds=1),
+            uplinks=uplinks[:0],
+        )
+        self.assertEqual(len(plan.observations), 0)
+
     def test_constellations(self):
         """
         Tests that constellations are their members, and that requests

@@ -62,12 +62,20 @@ def compute_command_times(
     ready = _get_utc(times) + pd.Timedelta(delay)
     if len(names) != len(ready):
         raise ValueError("expected a time of each satellite's command")
+    # (satellites as series of objects, as pandas would infer another dtype for
+    # names than for none, and commands or contacts may have none)
     queries = pd.DataFrame(
-        {"_row": np.arange(len(names)), "satellite": names, "ready": ready.array}
+        {
+            "_row": np.arange(len(names)),
+            "satellite": pd.Series(names, dtype=object),
+            "ready": ready.array,
+        }
     )
     contacts = pd.DataFrame(
         {
-            "satellite": uplinks["satellite"].to_numpy(dtype=object),
+            "satellite": pd.Series(
+                uplinks["satellite"].to_numpy(dtype=object), dtype=object
+            ),
             "start": _get_utc(uplinks["start"]).array,
             "end": _get_utc(uplinks["end"]).array,
         }

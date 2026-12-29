@@ -1470,6 +1470,21 @@ class TestCommandedResponses(unittest.TestCase):
             crs="EPSG:4326",
         )
 
+    def test_without_uplinks_or_commands(self):
+        """Without uplinks, only other platforms observe events; with them,
+        events that no satellite observes need no commands."""
+        events = self._events([(PLACE, 1.0), (OTHER, 0.0)])
+        found = compute_event_responses(PASSES, events, uplinks=UPLINKS[:0])
+        self.assertTrue(pd.isna(found["first_look"][0]))
+        self.assertEqual(found["first_look"][1], _hours(1.5))
+        # observed by the radar only, and not at all
+        for onset, looks in ((0.0, 1), (3.0, 0)):
+            found = compute_event_responses(
+                PASSES, self._events([(OTHER, onset)]), uplinks=UPLINKS
+            )
+            self.assertEqual(found["looks"][0], looks)
+            self.assertTrue(pd.isna(found["commanded"][0]))
+
     def test_commands(self):
         """Satellites observe an event once commanded at an uplink contact: a
         pass in progress then is taken at once, and a satellite without
