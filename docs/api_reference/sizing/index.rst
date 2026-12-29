@@ -35,7 +35,7 @@ Power Systems
 .. autofunction:: tatc.sizing.size_power_system
 
 .. autopydantic_model:: tatc.sizing.PowerSystem
-   :members: get_beta_angles, get_orientation_factor, get_array_power, get_area_per_power, get_worst_beta_angle
+   :members: get_beta_angles, get_orientation_factor, get_array_power, get_area_per_power, get_worst_beta_angle, get_supply
 
 .. autopydantic_model:: tatc.sizing.SizedPowerSystem
    :members: mass

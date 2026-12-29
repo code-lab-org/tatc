@@ -108,6 +108,9 @@ Data Delivery and Response
    * - Which images can an agile satellite take?
      - :py:obj:`~tatc.schemas.Agility`, :py:obj:`~tatc.schemas.PointingLimits`, :py:obj:`~tatc.analysis.collect_imaging_opportunities`, :py:obj:`~tatc.analysis.schedule_tasks`
      - :doc:`/examples/response/RespondToEvents`, :doc:`/validation/trade_studies/ValidateGeometryEOSBench`
+   * - Can a satellite store, downlink, and power its plan of images?
+     - :py:obj:`~tatc.analysis.compute_data_flow` (with ``DataFlow(generation="observations")``), :py:obj:`~tatc.analysis.compute_energy_balance`
+     - :doc:`/examples/response/CheckPlanResources`
    * - What throughput does a broadband constellation give?
      - :py:obj:`~tatc.analysis.compute_satellite_capacity`, :py:obj:`~tatc.analysis.compute_network_throughput`
      - :doc:`/validation/trade_studies/ValidateThroughputMegaConstellations`

@@ -58,6 +58,7 @@ from .orbit import (
     TwoLineElements,
 )
 from .pointing_limits import PointingLimits
+from .power import PowerLoads, PowerSupply
 from .resources import InstrumentPerformance, InstrumentResources, SpacecraftResources
 from .space import (
     AllSpaceObjects,
@@ -135,6 +136,8 @@ __all__ = [
     "Point",
     "PointedInstrument",
     "PointingLimits",
+    "PowerLoads",
+    "PowerSupply",
     "PrecessingOrbit",
     "RadarBand",
     "ReceiverAntenna",

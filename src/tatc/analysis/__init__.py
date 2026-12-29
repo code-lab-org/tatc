@@ -45,6 +45,7 @@ from .coverage_metrics import (
     grid_observations,
     reduce_observations,
 )
+from .communications._observation_data import compute_observation_volumes
 from .communications.data_flow import (
     DataFlowResult,
     analyze_data_flow,
@@ -54,6 +55,7 @@ from .communications.data_flow import (
     is_data_flow_modeled,
 )
 from .dop_sampling import DopMethod, compute_dop
+from .energy import EnergyBalance, compute_energy_balance
 from .feature_sampling import (
     collect_feature_observations,
     summarize_lineage_observations,
@@ -162,6 +164,9 @@ __all__ = [
     "compute_satellite_capacity",
     "DataFlowResult",
     "analyze_data_flow",
+    "compute_observation_volumes",
+    "EnergyBalance",
+    "compute_energy_balance",
     "compute_data_flow",
     "compute_generation",
     "find_data_flow_downlinks",
