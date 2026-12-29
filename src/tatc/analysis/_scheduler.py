@@ -20,7 +20,7 @@ import pandas as pd
 
 from ..schemas.agility import Agility
 from ._pointing import _Pointing, compute_off_nadir
-from ._tasking_storage import StorageLimit
+from ._tasking_storage import StorageLimit, _State
 from ._timelines import _ANGLE_TOLERANCE, _fit, _fit_least, _Image
 
 _Place = tuple[int, int, pd.Timestamp, float]
@@ -96,7 +96,7 @@ class Scheduler:
     prefer: str = "earliest"
     storages: Mapping[str, StorageLimit] = field(default_factory=dict)
     _least: dict[int, float] = field(default_factory=dict)
-    _states: dict[str, tuple[list[_Image], int, tuple]] = field(default_factory=dict)
+    _states: dict[str, tuple[list[_Image], int, _State]] = field(default_factory=dict)
 
     def _get_room(
         self, timeline: list[_Image], request: Any, name: str
@@ -114,7 +114,11 @@ class Scheduler:
         if kept is None or kept[0] is not timeline or kept[1] != len(timeline):
             kept = (timeline, len(timeline), storage.get_state(timeline))
             self._states[name] = kept
-        return storage.get_spans(kept[2], self.volume_of(request, name))
+        return storage.get_spans(
+            kept[2],
+            self.volume_of(request, name),
+            self.dwells[request].total_seconds(),
+        )
 
     def _fit(self, fit: Callable, timelines: Timelines, request: Any, index: int):
         """Fits the image of a request in an opportunity to its timeline."""

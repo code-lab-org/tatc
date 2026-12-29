@@ -46,6 +46,7 @@ from .link_sampling import (
 )
 
 _ENDPOINT_COLUMNS = ["ground_station", "relay", "relay_satellite"]
+_LINK_COLUMNS = ["satellite", "transmitter", "transmitter_index", *_ENDPOINT_COLUMNS]
 
 
 def _get_number_cells(start: datetime, end: datetime, step: timedelta) -> int:
@@ -133,6 +134,7 @@ def _empty_schedule() -> pd.DataFrame:
             "transmitter_index": pd.Series([], dtype="int64"),
             "contact": pd.Series([], dtype="int64"),
             "cell": pd.Series([], dtype="int64"),
+            "begins": pd.Series([], dtype=float),
             "fraction": pd.Series([], dtype=float),
             "rate": pd.Series([], dtype=float),
             "capacity": pd.Series([], dtype=float),
@@ -474,6 +476,7 @@ def _simulate(
             "contact",
             "cell",
             "fraction",
+            "begins",
         ]
     ].reset_index(drop=True)
     schedule["rate"] = taken_rates
@@ -491,13 +494,19 @@ class DataFlowResult:
 
     Attributes:
         schedule (pandas.DataFrame): The links taken, as runs of consecutive
-            cells: `satellite`, `transmitter`, `ground_station`, `relay`,
+            cells: `satellite`, `transmitter`, `transmitter_index` (within
+            its satellite, as names may repeat), `ground_station`, `relay`,
             `relay_satellite`, `start`, `end`, the `volume` (bits) delivered,
             the `mean_rate` (bits per second) of the link, the
             `transmit_time` in which it sends the volume (less than from its
             start to its end, which are those of cells, if the contact or the
             data stored starts or ends within a cell, or the link is held),
             and the `capacity` (bits), the most that it could send.
+        links (pandas.DataFrame): The links taken in each cell of the grid of
+            time, such as for the `downlinks` of `schedule_tasks`: the
+            columns that identify those of the `schedule`, the `start` and
+            `end` of the contact within the cell, and the `capacity` (bits),
+            the most that the link could send in it.
         storage (pandas.DataFrame): The storage of each satellite at the end
             of each cell of the grid of time: `satellite`, `time`, `backlog`
             (bits), and the cumulative volumes `generated`, `delivered`, and
@@ -513,6 +522,7 @@ class DataFlowResult:
     """
 
     schedule: pd.DataFrame
+    links: pd.DataFrame
     storage: pd.DataFrame
     summary: pd.DataFrame
     utilization: pd.DataFrame
@@ -681,11 +691,11 @@ def _get_runs(
     that of the grid of time), `volume`, `mean_rate`, `transmit_time`, and
     `capacity`.
     """
-    columns = ["satellite", "transmitter", *_ENDPOINT_COLUMNS]
+    columns = _LINK_COLUMNS
     if schedule.empty:
         return pd.DataFrame(
             {
-                **{column: pd.Series([], dtype=object) for column in columns},
+                **_empty_schedule()[columns],
                 "start": pd.Series([], dtype="datetime64[ns, UTC]"),
                 "end": pd.Series([], dtype="datetime64[ns, UTC]"),
                 "volume": pd.Series([], dtype=float),
@@ -743,6 +753,27 @@ def _get_runs(
             "capacity",
         ]
     ]
+
+
+def _get_cell_links(
+    schedule: pd.DataFrame, start: datetime, step: timedelta
+) -> pd.DataFrame:
+    """
+    Gets the links of each cell of a schedule (see `_simulate`), with the
+    `start` and `end` of the contact within the cell and the `capacity`.
+    """
+    begins = schedule["begins"].to_numpy(dtype=float)
+    ends = begins + schedule["fraction"].to_numpy(dtype=float) * step.total_seconds()
+    begins, ends = (
+        (to_utc_timestamp(start) + pd.to_timedelta(times, unit="s")).as_unit("ns")
+        for times in (begins, ends)
+    )
+    links = schedule[_LINK_COLUMNS].assign(
+        start=begins, end=ends, capacity=schedule["capacity"]
+    )
+    return links.sort_values(["start", "satellite"], kind="stable").reset_index(
+        drop=True
+    )
 
 
 def _get_endpoint_by_cell(
@@ -1010,10 +1041,14 @@ def analyze_data_flow(
         samples = samples[samples["satellite"].isin(names)]
     if len(samples):
         # the contacts end with the period, within a shorter last cell
-        after = pd.to_datetime(samples["time"], utc=True) - to_utc_timestamp(end)
+        times = pd.to_datetime(samples["time"], utc=True)
+        after = times - to_utc_timestamp(end)
         excess = after / step + samples["fraction"] / 2
         samples = samples.assign(
-            fraction=samples["fraction"] - excess.clip(0, samples["fraction"])
+            fraction=samples["fraction"] - excess.clip(0, samples["fraction"]),
+            # the start of the contact within the cell (seconds)
+            begins=(times - to_utc_timestamp(start)).dt.total_seconds()
+            - samples["fraction"] * step.total_seconds() / 2,
         )
         samples = samples[samples["fraction"] > 0]
     rates = _compute_indexed_rates(samples, modeled, ground_stations, relays)
@@ -1086,6 +1121,7 @@ def analyze_data_flow(
     storage_columns = ["satellite", "time", "backlog", "generated", "delivered", "lost"]
     return DataFlowResult(
         schedule=_get_runs(schedule, start, end, step),
+        links=_get_cell_links(schedule, start, step),
         storage=(
             pd.concat(series, ignore_index=True)
             if series

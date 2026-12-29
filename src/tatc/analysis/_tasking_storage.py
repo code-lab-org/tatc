@@ -23,9 +23,10 @@ from .communications._observation_data import _get_rates, get_column
 from .communications.link_sampling import _get_terminals
 from ._timelines import _Image
 
-_TOLERANCE = 1e-9
+_TOLERANCE = 1e-12
 """The tolerance of the volume stored beyond the capacity of a storage, as a
-share of it, for rounding."""
+share of it, for rounding (no more than that of a data flow, which otherwise
+loses it)."""
 
 
 @dataclass(frozen=True)
@@ -68,11 +69,37 @@ class _Drain:
 
 
 @dataclass(frozen=True)
+class _State:
+    """
+    The state of a storage with the images of a timeline: at the start of the
+    period, and then for each image (volumes in bits).
+
+    Attributes:
+        times (numpy.typing.NDArray): The time (seconds from the start of the
+            period) from which another image may follow: the end of each.
+        total (numpy.typing.NDArray): The volume of the images so far.
+        idle (numpy.typing.NDArray): The volume that the downlinks could send
+            by the end of each but do not, for want of data.
+        before (numpy.typing.NDArray): The volume stored as each starts.
+        excess (numpy.typing.NDArray): The most by which the volume of the
+            images through a later one exceeds that which the downlinks could
+            send by its start (negative infinity after the last).
+    """
+
+    times: npt.NDArray
+    total: npt.NDArray
+    idle: npt.NDArray
+    before: npt.NDArray
+    excess: npt.NDArray
+
+
+@dataclass(frozen=True)
 class StorageLimit:
     """
-    The limit of the storage of a satellite: it holds the data of each image
-    from its start (all of it, as room to store it), until the downlinks send
-    it, first in, first out.
+    The limit of the storage of a satellite, which has room for all of the
+    data of each image from its start, and holds it until the downlinks send
+    it, first in, first out, from its end. As the satellite generates the data
+    over the image, and may send it as it does, it stores no more than this.
 
     Attributes:
         capacity (float): The capacity (bits).
@@ -84,64 +111,51 @@ class StorageLimit:
     drain: _Drain
     start: pd.Timestamp
 
-    def get_state(
-        self, timeline: Sequence[_Image]
-    ) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray]:
-        """
-        Gets the state of the storage at the start of the period and as each
-        image of a timeline starts: the time (seconds from the start), the
-        volume that the downlinks could send by it, the volume stored (with
-        the image), and the volume that they could send but did not, for want
-        of data.
-        """
-        times = np.array(
-            [0.0, *((i.start - self.start).total_seconds() for i in timeline)]
+    def get_state(self, timeline: Sequence[_Image]) -> _State:
+        """Gets the state of the storage with the images of a timeline."""
+        starts, ends = (
+            np.array([0.0, *((t - self.start).total_seconds() for t in times)])
+            for times in ([i.start for i in timeline], [i.end for i in timeline])
         )
         volumes = np.array([0.0, *(i.volume for i in timeline)])
-        sendable = self.drain.get_volume(times)
-        # the queue of data is empty when the volume stored, less that sendable,
-        # is the least so far
-        before = np.cumsum(volumes) - volumes - sendable
-        idle = -np.minimum.accumulate(before)
-        return times, sendable, before + idle + volumes, idle
+        total = np.cumsum(volumes)
+        sendable = self.drain.get_volume(starts)
+        # the storage is empty as each image ends, but for its data, if the
+        # downlinks could send more than the images before it by then
+        idle = np.maximum.accumulate(self.drain.get_volume(ends) - (total - volumes))
+        before = np.maximum(0, total - volumes - sendable + np.r_[0.0, idle[:-1]])
+        excess = np.r_[(total - sendable)[1:], -np.inf]
+        return _State(
+            ends, total, idle, before, np.maximum.accumulate(excess[::-1])[::-1]
+        )
 
     def get_spans(
-        self,
-        state: tuple[npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray],
-        volume: float,
+        self, state: _State, volume: float, dwell: float
     ) -> tuple[npt.NDArray, npt.NDArray]:
         """
         Gets the first and last times (seconds from the start of the period)
-        at which an image with a volume (bits) may start in each gap of a
-        timeline (before its first image, between each two, and after its
-        last), of a state (see `get_state`): from when downlinks have made
-        room for it, to when they still send enough before each later image
-        to leave room for that. A gap without such times has the last before
-        the first.
-
-        The data of an image adds to that stored at a later time by its
-        volume, less the volume that the downlinks could send between them
-        but did not without it.
+        at which an image with a volume (bits) and dwell time (seconds) may
+        start in each gap of a timeline (before its first image, between each
+        two, and after its last), of a state: from when downlinks have made
+        room for it, to when they still send enough after its end and before
+        each later image to leave room for that. A gap without such times has
+        the last before the first.
         """
-        times, sendable, stored, idle = state
-        allowance = _TOLERANCE * self.capacity
-        excess = stored - (self.capacity - volume) - allowance
+        room = self.capacity * (1 + _TOLERANCE) - volume
+        if room < 0:
+            return np.full(len(state.times), np.inf), np.full(len(state.times), -np.inf)
         first = np.maximum(
-            self.drain.get_first_times(sendable + np.maximum(excess, 0)), times
+            self.drain.get_first_times(np.maximum(state.total + state.idle - room, 0)),
+            state.times,
         )
-        # the room at later images, for that sent in the time left idle
-        room = np.r_[(self.capacity - stored + idle)[1:], np.inf]
-        room = np.minimum.accumulate(room[::-1])[::-1] - volume + allowance - idle
-        last = np.full(len(room), np.inf)
-        rows = np.isfinite(room)
-        last[rows] = np.where(
-            room[rows] >= 0,
-            self.drain.get_last_times((sendable + stored + room)[rows]),
-            -np.inf,
+        last = np.full(len(first), np.inf)
+        rows = np.flatnonzero(np.isfinite(state.excess))
+        last[rows] = (
+            self.drain.get_last_times((room + state.total - state.excess)[rows]) - dwell
         )
-        if volume > self.capacity + allowance:
-            first[:] = np.inf
-        last[np.isinf(first)] = -np.inf
+        # no time leaves room for a later image if the downlinks have data to
+        # send throughout, to which the volume of this one only adds
+        last[(state.excess + state.idle > room) | np.isinf(first)] = -np.inf
         return first, last
 
     def get_busy_images(
@@ -154,9 +168,7 @@ class StorageLimit:
         """
         if not timeline:
             return []
-        _, _, stored, _ = self.get_state(timeline)
-        left = stored[1:] - np.array([i.volume for i in timeline])
-        empty = left <= _TOLERANCE * self.capacity
+        empty = self.get_state(timeline).before[1:] <= _TOLERANCE * self.capacity
         starts = np.array([i.start.value for i in timeline])
         before = np.flatnonzero(empty & (starts <= span[0]))
         after = np.flatnonzero(empty & (starts >= span[1]))
@@ -190,8 +202,8 @@ def _get_drain(
     Gets the volume that the downlinks of a satellite can send by each time of
     a period: the `capacity` of each, if given, evenly from its start to its
     end, or else the highest rate of its transmitters. Of downlinks at once by
-    a transmitter (or by a satellite, without a `transmitter`), it sends by
-    the fastest.
+    a transmitter (by its `transmitter_index`, or else its name, or else by a
+    satellite, without either), it sends by the fastest.
     """
     origin = to_utc_timestamp(period[0])
     duration = (to_utc_timestamp(period[1]) - origin).total_seconds()
@@ -231,12 +243,17 @@ def _get_drain(
     starts, ends = np.clip(starts, 0, duration), np.clip(ends, 0, duration)
     edges = np.unique(np.concatenate([[0.0], starts, ends]))
     total = np.zeros(len(edges) - 1)
-    transmitters = get_column(downlinks, "transmitter")
-    for transmitter in dict.fromkeys(transmitters):
-        fastest = np.zeros(len(total))
-        for k in np.flatnonzero(transmitters == transmitter):
-            first, last = np.searchsorted(edges, (starts[k], ends[k]))
-            fastest[first:last] = np.maximum(fastest[first:last], rates[k])
+    # (unnamed transmitters of a satellite may share a name)
+    names, indices = (
+        get_column(downlinks, column) for column in ("transmitter", "transmitter_index")
+    )
+    transmitters: dict[tuple, npt.NDArray] = {}
+    for k, (name, index) in enumerate(zip(names, indices)):
+        key = ("name", name) if index is None else ("index", index)
+        fastest = transmitters.setdefault(key, np.zeros(len(total)))
+        first, last = np.searchsorted(edges, (starts[k], ends[k]))
+        fastest[first:last] = np.maximum(fastest[first:last], rates[k])
+    for fastest in transmitters.values():
         total += fastest
     return _Drain(edges, np.r_[0.0, np.cumsum(total * np.diff(edges))])
 
@@ -296,25 +313,51 @@ def get_storage_limits(
     }
 
 
-def get_request_volumes(requests: pd.DataFrame) -> dict[Any, float]:
+def _get_request_volumes(requests: pd.DataFrame, strict: bool) -> dict[Any, float]:
     """
-    Gets the volume (bits) given for the image of each request (by label),
-    `NaN` for those without one, raising a `ValueError` for one that is
-    negative or infinite.
+    Gets the volume (bits) given for the image of each request (by label) with
+    one. One that is not a number, or is negative or infinite, raises a
+    `ValueError` if strict, or else is `NaN`.
     """
     if "volume" not in requests.columns:
-        return dict.fromkeys(requests.index, np.nan)
-    volumes = pd.to_numeric(requests["volume"]).to_numpy(dtype=float, na_value=np.nan)
-    if np.any(volumes < 0) or np.any(np.isinf(volumes)):
+        return {}
+    given = requests["volume"].dropna()
+    volumes = pd.to_numeric(given, errors="raise" if strict else "coerce").to_numpy(
+        dtype=float, na_value=np.nan, copy=True
+    )
+    wrong = (volumes < 0) | np.isinf(volumes)
+    if strict and wrong.any():
         raise ValueError("the volumes of requests must be finite and not negative")
-    return dict(zip(requests.index, volumes.tolist()))
+    volumes[wrong] = np.nan
+    return dict(zip(given.index, volumes.tolist()))
+
+
+def _get_image_rate(satellite: Satellite, instrument: str, strict: bool) -> float:
+    """
+    Gets the rate (bits per second) at which a satellite generates data as an
+    instrument (by name) images. One that is not known raises a `ValueError`
+    if strict, or else is `NaN`.
+    """
+    try:
+        rate = float(_get_rates(satellite, np.array([instrument], dtype=object))[0][0])
+    except ValueError:  # (of one of several instruments of the same name)
+        if strict:
+            raise
+        return np.nan
+    if strict and np.isnan(rate):
+        raise ValueError(
+            f"the volume of images by satellite {satellite.name!r} is not known: give "
+            + "the data_rate of its instrument's resources, or the volume "
+            + "of each request"
+        )
+    return rate
 
 
 def get_volume_function(
     requests: pd.DataFrame,
     dwells: Mapping[Any, pd.Timedelta],
     imagers: Mapping[str, tuple[Satellite, str]],
-    limited: Mapping[str, StorageLimit],
+    limited: Collection[str] | None,
 ) -> Callable[[Any, str], float]:
     """
     Gets a function of the volume (bits) of the image of a request by a
@@ -328,36 +371,28 @@ def get_volume_function(
         dwells (Mapping[Any, pandas.Timedelta]): The dwell time of each.
         imagers (Mapping[str, tuple[Satellite, str]]): Each satellite that
             images, and the name of its instrument that does.
-        limited (Mapping[str, StorageLimit]): The limits of storage, of which
-            each satellite must have known volumes.
+        limited (Collection[str] | None): The names of the satellites with a
+            limit of storage, of which volumes must be known, or `None` if
+            volumes limit no images, and those that are not possible are `NaN`.
 
     Returns:
         Callable[[Any, str], float]: The function.
 
     Raises:
-        ValueError: If the volume of an image by a satellite with a limit is
-            not known.
+        ValueError: If volumes limit images, and one given is not possible, or
+            that of an image by a satellite with a limit is not known.
     """
-    given = get_request_volumes(requests)
-    some_missing = any(np.isnan(volume) for volume in given.values())
+    given = _get_request_volumes(requests, limited is not None)
     rates: dict[str, float] = {}
-    for name, (satellite, instrument) in imagers.items():
-        rates[name] = np.nan
-        if some_missing:
-            rates[name] = float(
-                _get_rates(satellite, np.array([instrument], dtype=object))[0][0]
-            )
-            if name in limited and np.isnan(rates[name]):
-                raise ValueError(
-                    f"the volume of images by satellite {name!r} is not known: give "
-                    + "the data_rate of its instrument's resources, or the volume "
-                    + "of each request"
-                )
+    if len(given) < len(requests):
+        rates = {
+            name: _get_image_rate(satellite, instrument, name in (limited or ()))
+            for name, (satellite, instrument) in imagers.items()
+        }
 
     def get_volume(request: Any, name: str) -> float:
-        volume = given[request]
-        if np.isnan(volume):
-            return rates[name] * dwells[request].total_seconds()
-        return volume
+        if request in given:
+            return given[request]
+        return rates[name] * dwells[request].total_seconds()
 
     return get_volume

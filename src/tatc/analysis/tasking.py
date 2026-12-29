@@ -529,14 +529,16 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     storage has room for all of its data, and leaves room for that of the
     images scheduled after it. Its volume is that of its request, if given,
     or else follows from the rate of its instrument over its dwell time (see
-    `compute_observation_volumes`). The storage is empty at the start, holds
-    the data of an image from its start, and is emptied by the downlinks at
-    the volume that each can send. Those of `collect_downlinks` send at the
-    highest rate of the satellite's transmitters, one at a time, as if no
-    other satellite takes their antennas. The links that a data flow takes
-    account for link budgets and antennas: give the `schedule` of
-    `analyze_data_flow`, of links held to the ends of contacts
-    (`release="end"`), whatever the images::
+    `compute_observation_volumes`). The storage is empty at the start, has
+    room for the data of an image from its start, and is emptied by the
+    downlinks, each of which sends its volume evenly from its start to its
+    end. Those of `collect_downlinks` send at the highest rate of the
+    satellite's transmitters, one at a time, as if no other satellite takes
+    their antennas. The links that a data flow takes account for link budgets
+    and antennas: give the `links` of `analyze_data_flow`, which are of each
+    cell of its grid of time (rather than its `schedule`, whose longer links
+    do not send evenly), held to the ends of contacts (`release="end"`),
+    whatever the images::
 
         links = analyze_data_flow(
             contacts,
@@ -546,7 +548,15 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             end=end,
             model=DataFlow(generation="observations", release="end"),
             observations=pd.DataFrame(),
-        ).schedule
+        ).links
+
+    The data flow of the plan (see `compute_data_flow`) then loses no image,
+    if it is of the same contacts, period, and model: with `release="end"`,
+    `streaming=True` (the default), and no `initial_backlog`. Other models may
+    lose images of the plan. With `release="empty"` (the default), a satellite
+    does not hold an antenna while it has no data to send, and may find it
+    taken by another once it does. With `streaming=False`, the data of images
+    during a contact stays in the storage until the end of the contact.
 
     Opportunities may be given, rather than collected from the satellites'
     tracks (such as those of other tools, for comparisons), taken as they
@@ -614,8 +624,9 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             `max_off_nadir` apply to given opportunities with angles.
         downlinks (pandas.DataFrame | None): The downlinks that empty the
             storage of the satellites, each with its `satellite`, `start`, and
-            `end`, and optionally its `transmitter` and `capacity` (the bits
-            that it can send, by default at the highest rate of the
+            `end`, and optionally its `transmitter` (and
+            `transmitter_index`, of those that share a name) and `capacity`
+            (the bits that it can send, by default at the highest rate of the
             satellite's transmitters), or `None` for no limit of storage.
             Satellites without a storage have no limit.
         prefer (str): The preferred time of each image, of those at which it
@@ -645,7 +656,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             time limit without iterations, or, with downlinks, no satellite
             has a storage, the volume of an image or downlink is not known,
             or downlinks lack columns or are of unknown satellites. Volumes
-            must be finite and not negative.
+            must then be finite and not negative.
 
     Example:
         The images of two cities by an agile satellite, that of the first with
@@ -801,7 +812,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
                 for name, index in imagers.items()
                 if index is not None
             },
-            storages,
+            None if downlinks is None else storages.keys(),
         )
         if has_volumes
         else lambda request, name: np.nan

@@ -22,8 +22,13 @@ from tatc.schemas import (
     GroundStation,
     Instrument,
     InstrumentResources,
+    Receiver,
     Satellite,
+    ShannonModem,
+    SpacecraftCommunications,
     SpacecraftResources,
+    StationCommunications,
+    Transmitter,
     WalkerConstellation,
 )
 
@@ -92,19 +97,46 @@ def _schedule(satellite, requests, downlinks, **options):
     )
 
 
+def _analyze_links(contacts, satellites, stations):
+    """Analyzes the links that a data flow takes, whatever the images."""
+    return analyze_data_flow(
+        contacts,
+        satellites,
+        stations,
+        start=START,
+        end=END,
+        model=DataFlow(generation="observations", release="end"),
+        observations=pd.DataFrame(),
+    )
+
+
 def _get_drain(downlinks, satellite=None, period=(START, END)):
     satellite = satellite or _satellite()
     return get_storage_limits([satellite], {"a", "b"}, downlinks, period)["a"].drain
 
 
-def _is_stored(times, volumes, drain, capacity):
-    """Simulates whether a storage always has room for volumes at times."""
+def _image(start, volume, dwell=0.0):
+    """Builds an image on a timeline, from a time (seconds)."""
+    return SimpleNamespace(
+        start=ORIGIN + pd.Timedelta(seconds=start),
+        end=ORIGIN + pd.Timedelta(seconds=start + dwell),
+        volume=volume,
+    )
+
+
+def _is_stored(images, drain, capacity):
+    """
+    Simulates whether a storage always has room for images (the start, volume,
+    and dwell time of each), whose data may be sent from their ends.
+    """
     level, last = 0.0, 0.0
-    for time, volume in sorted(zip(times, volumes)):
-        sent = np.diff(drain.get_volume(np.array([last, time])))[0]
-        level, last = max(0.0, level - sent) + volume, time
-        if level > capacity * (1 + 1e-7):
+    for start, volume, dwell in sorted(images):
+        times = np.array([last, start, start + dwell])
+        before, during = np.diff(drain.get_volume(times))
+        level = max(0.0, level - before)
+        if level + volume > capacity * (1 + 1e-7):
             return False
+        level, last = max(0.0, level - during) + volume, times[-1]
     return True
 
 
@@ -116,36 +148,46 @@ class TestStorageLimit(unittest.TestCase):
         """
         rng = np.random.default_rng(0)
         fits = []
-        for _ in range(100):
+        for _ in range(150):
             edges = np.r_[0, np.sort(rng.uniform(0, 1000, 2 * rng.integers(1, 6)))]
             rates = rng.uniform(0.1, 1, len(edges) - 1) * (
                 np.arange(len(edges) - 1) % 2
             )
             drain = _Drain(edges, np.r_[0.0, np.cumsum(rates * np.diff(edges))])
             capacity = float(rng.choice([30, 50, 100]))
+
+            def is_free(time, dwell, images):
+                return all(time + dwell < t or time > t + d for t, _, d in images)
+
             images = []
             for _ in range(rng.integers(0, 14)):
-                image = (rng.uniform(0, 1000), float(rng.choice([10, 20])))
-                if _is_stored(*zip(*images, image), drain, capacity):
+                image = (
+                    rng.uniform(0, 1000),
+                    float(rng.choice([10, 20])),
+                    rng.uniform(0, 40),
+                )
+                if is_free(image[0], image[2], images) and _is_stored(
+                    [*images, image], drain, capacity
+                ):
                     images.append(image)
             images.sort()
-            timeline = [
-                SimpleNamespace(start=ORIGIN + pd.Timedelta(seconds=t), volume=v)
-                for t, v in images
-            ]
             limit = StorageLimit(capacity, drain, ORIGIN)
-            state = limit.get_state(timeline)
+            state = limit.get_state([_image(*image) for image in images])
             for volume in (10.0, 20.0, rng.uniform(1, 1.2 * capacity)):
-                first, last = limit.get_spans(state, volume)
+                dwell = rng.uniform(0, 40)
+                first, last = limit.get_spans(state, volume, dwell)
                 for time in rng.uniform(0, 1100, 20):
-                    k = int(np.searchsorted([t for t, _ in images], time))
-                    if min(abs(time - first[k]), abs(time - last[k])) < 1e-3:
+                    k = int(np.searchsorted([image[0] for image in images], time))
+                    if min(
+                        abs(time - first[k]), abs(time - last[k])
+                    ) < 1e-3 or not is_free(time, dwell, images):
                         continue
                     expected = _is_stored(
-                        *zip(*images, (time, volume)), drain, capacity
+                        [*images, (time, volume, dwell)], drain, capacity
                     )
                     self.assertEqual(first[k] <= time <= last[k], expected)
                     fits.append(expected)
+        self.assertGreater(len(fits), 1000)
         self.assertTrue(0.2 < np.mean(fits) < 0.8)
 
     def test_exact_fit(self):
@@ -154,17 +196,27 @@ class TestStorageLimit(unittest.TestCase):
         they do not add up exactly.
         """
         limit = StorageLimit(0.3, _Drain(np.zeros(1), np.zeros(1)), ORIGIN)
-        timeline = [
-            SimpleNamespace(start=ORIGIN + pd.Timedelta(seconds=t), volume=0.1)
-            for t in (1, 2)
-        ]
-        first, last = limit.get_spans(limit.get_state(timeline), 0.1)
+        timeline = [_image(1, 0.1), _image(2, 0.1)]
+        first, last = limit.get_spans(limit.get_state(timeline), 0.1, 0)
         self.assertTrue((first <= last).all())
-        timeline.append(
-            SimpleNamespace(start=ORIGIN + pd.Timedelta(seconds=3), volume=0.1)
-        )
-        first, last = limit.get_spans(limit.get_state(timeline), 0.1)
+        timeline.append(_image(3, 0.1))
+        first, last = limit.get_spans(limit.get_state(timeline), 0.1, 0)
         self.assertTrue((first > last).all())
+
+    def test_contact_ends_within_image(self):
+        """
+        Tests that a downlink that ends during an image does not make room of
+        the data that the image has yet to generate.
+        """
+        # it could send 10 bits from the start of the image, which has only
+        # generated 5 by its end
+        drain = _Drain(np.array([0.0, 100, 105]), np.array([0.0, 0, 10]))
+        limit = StorageLimit(15, drain, ORIGIN)
+        state = limit.get_state([_image(100, 10, dwell=10)])
+        first, last = limit.get_spans(state, 10, 10)
+        self.assertGreater(first[1], last[1])
+        first, last = limit.get_spans(state, 5, 10)
+        self.assertLessEqual(first[1], last[1])
 
 
 class TestDownlinks(unittest.TestCase):
@@ -194,6 +246,24 @@ class TestDownlinks(unittest.TestCase):
         self.assertAlmostEqual(once.volumes[-1], 0.5e9 + 2e9)
         both = _get_drain(_downlinks(rows, capacity=capacity, transmitter=["x", "s"]))
         self.assertAlmostEqual(both.volumes[-1], 3e9)
+
+    def test_unnamed_transmitters(self):
+        """
+        Tests that the links of transmitters of a satellite that share a name
+        add theirs, as the data flow takes them.
+        """
+        transmitter = Transmitter(band="X", max_data_rate=50e6)
+        satellite = _satellite(
+            communications=SpacecraftCommunications(transmitters=[transmitter] * 2)
+        )
+        contacts = collect_downlinks([STATION], satellite, START, END)
+        flow = _analyze_links(contacts, [satellite], [STATION])
+        self.assertEqual(flow.links["transmitter"].nunique(), 1)
+        seconds = (contacts["end"] - contacts["start"]).dt.total_seconds().sum()
+        for links in (flow.links, flow.schedule):
+            self.assertEqual(set(links["transmitter_index"]), {0, 1})
+            drain = _get_drain(links, satellite)
+            self.assertAlmostEqual(drain.volumes[-1] / (100e6 * seconds), 1, places=6)
 
     def test_missing_values(self):
         """
@@ -298,6 +368,37 @@ class TestScheduleStorage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "volumes of requests"):
             _schedule(_satellite(), _requests(3).assign(volume=-1.0), _downlinks([]))
 
+    def test_volume_without_downlinks(self):
+        """
+        Tests that volumes that are not possible or not known are no error
+        without downlinks, and those not known none for a satellite without a
+        storage.
+        """
+        requests = _requests()
+        expected = _schedule(_satellite(), requests, None).observations
+        for volume in ("large", -1.0, np.inf):
+            volumes = pd.Series([volume, 2e9, None] * 20, dtype=object)
+            images = _schedule(
+                _satellite(), requests.assign(volume=volumes), None
+            ).observations
+            self.assertListEqual(list(images["request"]), list(expected["request"]))
+            kinds = images["request"].to_numpy() % 3
+            np.testing.assert_array_equal(
+                images["volume"], np.choose(kinds, [np.nan, 2e9, 1e9])
+            )
+        # the rate of one of two instruments of the same name is not known
+        camera = _satellite().instruments[0]
+        twins = _satellite().model_copy(update={"instruments": [camera, camera]})
+        volumes = requests.assign(volume=[1e9, np.nan] * 30)
+        images = _schedule(twins, volumes, None).observations
+        self.assertListEqual(list(images["request"]), list(expected["request"]))
+        self.assertTrue(images["volume"].isna().any())
+        free = twins.model_copy(update={"name": "b", "resources": None})
+        images = _schedule([_satellite(), free], volumes, _downlinks([])).observations
+        self.assertTrue(images.loc[images["satellite"] == "b", "volume"].isna().any())
+        with self.assertRaisesRegex(ValueError, "more than one instrument"):
+            _schedule(twins, volumes, _downlinks([]))
+
     def test_data_flow(self):
         """
         Tests that the data flow of a plan within the storage loses no image,
@@ -321,13 +422,7 @@ class TestScheduleStorage(unittest.TestCase):
             model = DataFlow(generation="observations", **options)
             return {"start": START, "end": END, "model": model}
 
-        links = analyze_data_flow(
-            contacts,
-            satellites,
-            [STATION],
-            observations=pd.DataFrame(),
-            **flow(release="end"),
-        ).schedule
+        links = _analyze_links(contacts, satellites, [STATION]).links
         self.assertGreater(links["capacity"].min(), 0)
         lost = {}
         for name, options in {
@@ -353,6 +448,75 @@ class TestScheduleStorage(unittest.TestCase):
         self.assertGreater(lost.pop(("none", "end")), 10)
         self.assertGreater(lost.pop(("none", "empty")), 10)
         self.assertEqual(set(lost.values()), {0})
+
+    def test_data_flow_dense(self):
+        """
+        Tests that the data flow of a plan loses no image where satellites
+        fill their storage throughout contacts: of many targets near a
+        station, by links whose rates change through each contact, and that
+        share an antenna.
+        """
+        budget = SpacecraftCommunications(
+            transmitters=[
+                Transmitter(
+                    band="X",
+                    frequency=8.2e9,
+                    eirp=14,
+                    max_data_rate=400e6,
+                    modem=ShannonModem(bandwidth=100e6),
+                )
+            ]
+        )
+        camera = _satellite().instruments[0].model_copy(update={"field_of_regard": 100})
+        fixed, varying = (
+            _satellite(storage=3e9, **options).model_copy(
+                update={"instruments": [camera]}
+            )
+            for options in (
+                {"downlink_rate": 100e6},
+                {"downlink_rate": None, "communications": budget},
+            )
+        )
+        orbit = ORBIT.model_copy(update={"true_anomaly": 8})
+        behind = fixed.model_copy(update={"name": "b", "orbit": orbit})
+        station = STATION.model_copy(
+            update={
+                "communications": StationCommunications(
+                    receivers=[Receiver(band="X", g_over_t=25)], antennas=1
+                )
+            }
+        )
+        for satellites, seeds in (([varying], (0, 1)), ([fixed, behind], (0, 2))):
+            contacts = collect_downlinks([station], satellites, START, END)
+            links = _analyze_links(contacts, satellites, [station]).links
+            for seed in seeds:
+                rng = np.random.default_rng(seed)
+                requests = _requests(250, seed).set_geometry(
+                    shapely.points(
+                        rng.uniform(-100, -50, 250), rng.uniform(20, 49, 250)
+                    ),
+                    crs="EPSG:4326",
+                )
+                plan = schedule_tasks(
+                    satellites,
+                    requests.assign(volume=1e9),
+                    START,
+                    END,
+                    Agility(max_rate=3, max_acceleration=1),
+                    dwell=timedelta(seconds=5),
+                    downlinks=links,
+                )
+                self.assertGreater(len(plan.observations), 150)
+                latencies, _ = compute_data_flow(
+                    plan.observations,
+                    contacts,
+                    satellites,
+                    [station],
+                    start=START,
+                    end=END,
+                    model=DataFlow(generation="observations", release="end"),
+                )
+                self.assertEqual(latencies["lost"].sum(), 0)
 
     def test_search(self):
         """
