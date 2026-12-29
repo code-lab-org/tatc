@@ -8,6 +8,7 @@ of result, and the combination of the results of several platforms.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
@@ -53,8 +54,17 @@ def build_empty_frame(columns: Mapping[str, str]) -> gpd.GeoDataFrame:
     Returns:
         geopandas.GeoDataFrame: Empty data frame (in WGS 84 coordinates).
     """
+    return _build_empty_frame(tuple(columns.items())).copy()
+
+
+@functools.lru_cache
+def _build_empty_frame(columns: tuple[tuple[str, str], ...]) -> gpd.GeoDataFrame:
+    """
+    Builds the empty data frame of some columns (the name and type of each)
+    once, as a copy of it takes much less time.
+    """
     return gpd.GeoDataFrame(
-        {column: pd.Series([], dtype=dtype) for column, dtype in columns.items()},
+        {column: pd.Series([], dtype=dtype) for column, dtype in columns},
         crs="EPSG:4326",
     )
 

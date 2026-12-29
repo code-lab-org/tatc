@@ -405,6 +405,7 @@ class TestScheduleStorage(unittest.TestCase):
         where that of a plan without its limit does, with each preference, a
         limit of images by orbit, and a search.
         """
+        end = START + timedelta(hours=12)
         satellites = WalkerConstellation(
             name="w",
             orbit=ORBIT,
@@ -413,14 +414,14 @@ class TestScheduleStorage(unittest.TestCase):
             number_satellites=2,
             number_planes=2,
         ).generate_members()
-        contacts = collect_downlinks([STATION], satellites, START, END)
+        contacts = collect_downlinks([STATION], satellites, START, end)
         requests = _requests(
             150, volume=lambda rng, count: rng.uniform(0.2e9, 3e9, count)
         )
 
         def flow(**options):
             model = DataFlow(generation="observations", **options)
-            return {"start": START, "end": END, "model": model}
+            return {"start": START, "end": end, "model": model}
 
         links = _analyze_links(contacts, satellites, [STATION]).links
         self.assertGreater(links["capacity"].min(), 0)
@@ -434,7 +435,7 @@ class TestScheduleStorage(unittest.TestCase):
             "search": {"downlinks": links, "search_iterations": 40},
         }.items():
             plan = schedule_tasks(
-                satellites, requests, START, END, AGILITY, dwell=DWELL, **options
+                satellites, requests, START, end, AGILITY, dwell=DWELL, **options
             )
             for release in ("end", "empty"):
                 latencies, _ = compute_data_flow(

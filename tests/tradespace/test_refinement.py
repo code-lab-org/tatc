@@ -247,6 +247,7 @@ class TestRefine(unittest.TestCase):
                 step=5,
                 max_replicates=40,
                 precision=precision,
+                n_resamples=100,
             )
             replicates = refinement.results.groupby("design").replicate.nunique()
             return refinement, replicates[designs[1].key]

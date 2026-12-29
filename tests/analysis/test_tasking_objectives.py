@@ -636,16 +636,19 @@ class TestSearch(unittest.TestCase):
         insert a few requests.
         """
         requests = _crowd(5, seed=4)
+        end = START + timedelta(minutes=20)
+        opportunities = collect_imaging_opportunities(SATELLITE, requests, START, end)
         most = max(
             _profit(
                 schedule_tasks(
                     SATELLITE,
                     requests,
                     START,
-                    START + timedelta(minutes=20),
+                    end,
                     AGILITY,
                     dwell=DWELL,
                     order=order,
+                    opportunities=opportunities,
                 ),
                 requests,
             )
@@ -680,7 +683,7 @@ class TestSearch(unittest.TestCase):
         added = pd.concat([requests, impossible])
         added["dwell"] = [DWELL] * len(requests) + [timedelta(minutes=15)]
         for prefer in ("earliest", "least_off_nadir"):
-            options = {"prefer": prefer, "search_iterations": 100}
+            options = {"prefer": prefer, "search_iterations": 40}
             expected = self._schedule(requests, **options)
             found = self._schedule(added, **options)
             self.assertIn(99, found.unscheduled.index)

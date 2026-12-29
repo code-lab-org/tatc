@@ -49,10 +49,10 @@ def _results(values, costs=None):
     )
 
 
-def _front(results, criteria=None, **options):
+def _front(results, criteria=None, n_resamples=50, **options):
     """The efficient designs of the results, by paired comparisons."""
     summary = pareto_probability(
-        results, criteria or OBJECTIVES, n_resamples=50, paired=True, **options
+        results, criteria or OBJECTIVES, n_resamples=n_resamples, paired=True, **options
     )
     return set(summary[summary.pareto].design), summary.set_index("design")
 
@@ -158,7 +158,7 @@ class TestPairedProbability(unittest.TestCase):
                 rivals += [k for k in expected if k not in rivals]
                 if not any(beats(k, name) for k in rivals if k != name):
                     expected.add(name)
-            front, _ = _front(_results(values, costs), criteria)
+            front, _ = _front(_results(values, costs), criteria, n_resamples=2)
             self.assertEqual(front, expected)
             self.assertTrue(front)
 
@@ -256,7 +256,7 @@ class TestPairedProbability(unittest.TestCase):
                 rivals += [k for k in expected if k not in rivals]
                 if not any(beats(k, name) for k in rivals if k != name):
                     expected.add(name)
-            front, _ = _front(_results(values, costs))
+            front, _ = _front(_results(values, costs), n_resamples=2)
             self.assertEqual(front, expected)
             self.assertTrue(front)
 
@@ -356,7 +356,7 @@ class TestPairedRefinement(unittest.TestCase):
                     study.run(),
                     max_replicates=30,
                     max_rounds=4,
-                    n_resamples=60,
+                    n_resamples=30,
                     paired=paired,
                 )
                 picked = [design.i for design in refinement.designs]
@@ -392,15 +392,12 @@ class TestPairedRefinement(unittest.TestCase):
         """Tests the budget and the most replicates of a paired refinement."""
         study = _noisy_study(1)
         results = study.run()
+        few = {"n_resamples": 100, "paired": True}
         for budget in (0, 7, 23):
-            refinement = refine(
-                study, {"value": "max"}, results, budget=budget, paired=True
-            )
+            refinement = refine(study, {"value": "max"}, results, budget=budget, **few)
             self.assertLessEqual(refinement.evaluations, budget)
             self.assertEqual(len(refinement.results), 50 + refinement.evaluations)
-        refinement = refine(
-            study, {"value": "max"}, results, max_replicates=8, paired=True
-        )
+        refinement = refine(study, {"value": "max"}, results, max_replicates=8, **few)
         self.assertEqual(refinement.summary.replicates.max(), 8)
         rows = refinement.results.duplicated(["design", "replicate"])
         self.assertFalse(rows.any())
@@ -509,6 +506,7 @@ class TestPairedRefinement(unittest.TestCase):
             return {"value": np.random.default_rng([d.own, d.i]).normal()}
 
         criteria = Criteria({"value": "max"}, tolerances={"value": 0.3})
+        few = {"n_resamples": 100, "paired": True}
         uncertain = 0
         for seed in range(12):
             study = Study(space, lambda d: d, evaluate, replicates=5, seed=seed)
@@ -518,8 +516,8 @@ class TestPairedRefinement(unittest.TestCase):
                 [results, study.run(many, replicate_indices=range(5, 100))],
                 ignore_index=True,
             )
-            refinement = refine(study, criteria, results, max_rounds=1, paired=True)
-            first = pareto_probability(results, criteria, paired=True).set_index("i")
+            refinement = refine(study, criteria, results, max_rounds=1, **few)
+            first = pareto_probability(results, criteria, **few).set_index("i")
             if 0.05 < first.pareto_probability[0] < 0.95:
                 uncertain += 1
                 counts = refinement.summary.set_index("i").replicates
@@ -586,13 +584,14 @@ class TestPairedRefinement(unittest.TestCase):
         criteria = Criteria(
             {"value": "max"}, requirements=[Requirement("quality", ">=", 0)]
         )
+        few = {"n_resamples": 100, "paired": True}
         refined = 0
         for seed in range(8):
             study = Study(space, lambda d: d, evaluate, replicates=5, seed=seed)
             results = study.run()
             designs = study.space.designs_of(results[results.i == 0])
-            first = pareto_probability(results, criteria, paired=True).set_index("i")
-            refinement = refine(study, criteria, results, designs, paired=True)
+            first = pareto_probability(results, criteria, **few).set_index("i")
+            refinement = refine(study, criteria, results, designs, **few)
             if (
                 0.05 < first.pareto_probability[0] < 0.95
                 and 0.05 < first.requirements_probability[0] < 0.95

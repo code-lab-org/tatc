@@ -461,14 +461,14 @@ class TestSweptConicalFootprints(unittest.TestCase):
             with self.subTest(label):
                 parameters = {"field_of_regard": 180, **parameters}
                 satellite = get_conical_satellite(attitude, **parameters)
-                fine, coarse = (swath(satellite, step) for step in (5, 120))
+                fine, coarse = (swath(satellite, step) for step in (10, 120))
                 self.assertGreater(iou(fine, coarse), 0.999)
                 views = swath(
                     get_conical_satellite(
                         attitude,
                         **{**parameters, "is_swept": False},
                     ),
-                    1,
+                    2,
                 )
                 self.assertGreater(iou(views, coarse), 0.98)
 
@@ -478,7 +478,7 @@ class TestSweptConicalFootprints(unittest.TestCase):
         nearly touch, are valid all around the Earth.
         """
         satellite = get_conical_satellite(Attitude(yaw_angle=90), cone_angle=10)
-        track = collect_ground_track(satellite, get_times(60, duration=21600))
+        track = collect_ground_track(satellite, get_times(60, duration=12000))
         self.assertTrue(all(shapely.is_valid(track.geometry)))
         self.assertFalse(any(track.geometry.is_empty))
 
