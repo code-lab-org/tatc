@@ -40,6 +40,7 @@ from .._core.time import (
     index_orbit_track,
     to_time,
     to_time_from_offsets,
+    to_utc,
 )
 from ._frames import combine_results
 from ._inputs import (
@@ -786,6 +787,7 @@ def _warn_if_propagating_with_drag(
         end (datetime.datetime): End of analysis period.
     """
     first, last = orbit._get_repeat_tracks()  # pylint: disable=protected-access
+    start, end = to_utc(start), to_utc(end)
     direct_start = start if first is None else max(start, first.epoch)
     direct_end = end if last is None else min(end, last.epoch)
     if direct_start < direct_end:

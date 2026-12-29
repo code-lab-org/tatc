@@ -29,6 +29,7 @@ from .._core.time import (
     index_time,
     to_time,
     to_time_from_offsets,
+    to_utc,
 )
 from ._inputs import check_satellites, get_sounder_indices
 from ._access import interpolate_profile_point
@@ -201,6 +202,7 @@ def _find_ro_arcs(
             and in time order.
     """
     pairs = [(r, k) for r in range(len(receivers)) for k in range(len(transmitters))]
+    start, end = to_utc(start), to_utc(end)
     if len(pairs) == 0 or end <= start:
         return []
     t_start, t_end = to_time(start), to_time(end)

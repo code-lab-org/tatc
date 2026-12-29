@@ -13,6 +13,8 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from .._core.time import to_utc
+
 if TYPE_CHECKING:
     from ..schemas.space.satellite import Satellite
 
@@ -74,7 +76,7 @@ def align_element_switches(
         return list(satellites)
     # publication events: epochs within tolerance of the next, as (epoch, satellite, element)
     epochs = sorted(
-        (element.epoch, i, k)
+        (to_utc(element.epoch), i, k)
         for i in members
         for k, element in enumerate(orbits[i].elements)
     )

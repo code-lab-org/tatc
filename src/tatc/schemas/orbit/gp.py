@@ -124,7 +124,7 @@ class GeneralPerturbationsOrbit(BaseModel):
         provided at construction time; mutating `elements` in place
         afterward (e.g. via `append()`) can reintroduce unsorted order.
         """
-        self.elements.sort(key=lambda el: el.epoch)
+        self.elements.sort(key=lambda el: to_utc(el.epoch))
         return self
 
     @model_validator(mode="after")
@@ -152,9 +152,9 @@ class GeneralPerturbationsOrbit(BaseModel):
                 f"element_switch_times must have one fewer entry than elements "
                 f"({len(self.elements) - 1}), not {len(self.element_switch_times)}."
             )
-        epochs = self.get_element_epochs()
+        epochs = [to_utc(epoch) for epoch in self.get_element_epochs()]
         for k, switch in enumerate(self.element_switch_times):
-            if not epochs[k] <= switch <= epochs[k + 1]:
+            if not epochs[k] <= to_utc(switch) <= epochs[k + 1]:
                 raise ValueError(
                     f"element_switch_times[{k}] ({switch}) is not between the "
                     f"epochs of elements {k} ({epochs[k]}) and {k + 1} "
@@ -679,10 +679,12 @@ class GeneralPerturbationsOrbit(BaseModel):
                 for i in range(len(epochs) - 1)
             ]
         else:
-            switches = self.element_switch_times
+            switches = [to_utc(switch) for switch in self.element_switch_times]
         # distinct switches only (consecutive switches may coincide)
         boundary_times = (
-            [start] + sorted({t for t in switches if start < t < end}) + [end]
+            [start]
+            + sorted({t for t in switches if to_utc(start) < t < to_utc(end)})
+            + [end]
         )
         segment_midpoints = [
             before + (after - before) / 2

@@ -21,14 +21,20 @@ from tatc.analysis import (
     collect_limb_soundings,
     collect_observations,
     collect_reflections,
+    collect_ro_observations,
     collect_space_observations,
     compute_access_periods,
     compute_revisit_statistics,
     count_observations,
     estimate_sampling_error,
+    evaluate_architecture,
 )
 from tatc.schemas import (
+    ActiveWindow,
+    Architecture,
+    AttitudeSchedule,
     CircularOrbit,
+    Crosslinks,
     GeneralPerturbationsOrbit,
     GroundStation,
     Instrument,
@@ -41,6 +47,7 @@ from tatc.schemas import (
     Satellite,
     Trajectory,
 )
+from tatc.schemas.attitude import Attitude
 from tatc.schemas.orbit import AscendingNode
 
 ZONE = ZoneInfo("America/New_York")
@@ -48,6 +55,12 @@ SPRING = datetime(2025, 3, 8, 12, tzinfo=ZONE), datetime(2025, 3, 9, 12, tzinfo=
 AUTUMN = datetime(2025, 11, 1, 12, tzinfo=ZONE), datetime(2025, 11, 2, 12, tzinfo=ZONE)
 HOURS = ((SPRING, 23), (AUTUMN, 25))
 """The periods, and the hours that elapse in each."""
+REPEATED = (
+    datetime(2025, 11, 2, 1, 10, tzinfo=ZONE),
+    datetime(2025, 11, 2, 1, 5, tzinfo=ZONE, fold=1),
+)
+"""A period of 55 minutes within the hour that the clocks repeat, whose end is
+at an earlier time of day than its start."""
 EPOCH = datetime(2025, 3, 8, 17, tzinfo=timezone.utc)
 CHANGES = (
     datetime(2025, 3, 9, 7, tzinfo=timezone.utc),
@@ -146,6 +159,88 @@ class TestClockChanges(unittest.TestCase):
             )
         )
         self.assert_same(lambda start, end: collect_limb_soundings(sounder, start, end))
+
+    def test_repeated_hour(self):
+        """
+        Tests that analyses over a period within the hour that the clocks
+        repeat, and the windows of members in it, are those of the period in
+        UTC.
+        """
+        instruments = [Instrument(name="i", field_of_regard=120)]
+        satellite = make_satellite(instruments=instruments)
+        other = make_satellite("b", 700e3, instruments=instruments)
+        transmitters = [make_satellite(f"t{i}", 20200e3 + i * 500e3) for i in range(3)]
+        points = gpd.GeoSeries(
+            shapely.points(np.linspace(-175, 175, 71), np.resize([0, 20, 40], 71)),
+            crs=4326,
+        )
+        architecture = Architecture(
+            satellites=[satellite, other],
+            ground_stations=[
+                GroundStation(name=str(x), latitude=30, longitude=x)
+                for x in range(-160, 180, 40)
+            ],
+            crosslinks=Crosslinks(),
+        )
+        half = REPEATED[0] + timedelta(minutes=30)
+        windowed = architecture.model_copy(
+            update={
+                "windows": {
+                    "a": ActiveWindow(start=half),
+                    "b": ActiveWindow(end=REPEATED[1]),
+                }
+            }
+        )
+        same_time = REPEATED[0], REPEATED[0].replace(fold=1)
+        for analyze in (
+            lambda start, end: collect_observations(points, satellite, start, end),
+            lambda start, end: collect_ro_observations(
+                satellite, transmitters, start, end
+            ),
+            lambda start, end: collect_space_observations(
+                satellite, start, end, to_satellites=other
+            ),
+            lambda start, end: evaluate_architecture(
+                architecture, points, start, end
+            ).observations,
+            lambda start, end: evaluate_architecture(
+                windowed, points, start, end
+            ).observations,
+        ):
+            self.assert_same(analyze, periods=(REPEATED, same_time))
+
+    def test_order_in_repeated_hour(self):
+        """
+        Tests that windows, attitudes, and elements within the hour that the
+        clocks repeat are in the order of their times in UTC.
+        """
+        start, end = REPEATED
+        window = ActiveWindow(start=start, end=end)
+        self.assertEqual(to_utc(window.overlap(start, end)), to_utc(REPEATED))
+        self.assertTrue(window.contains(start + timedelta(minutes=10)))
+        # (sums of times and durations are of the first of the hours)
+        later = end.replace(minute=15)
+        self.assertFalse(window.contains(later))
+        self.assertIsNone(window.overlap(end, later))
+        with self.assertRaises(ValueError):
+            ActiveWindow(start=end, end=start)
+        attitudes = [Attitude(roll=10), Attitude(roll=20)]
+        schedule = AttitudeSchedule.from_attitudes([end, start], attitudes[::-1])
+        self.assertEqual(to_utc([s.start for s in schedule.segments]), to_utc(REPEATED))
+        self.assertEqual(schedule.get_attitude(start), attitudes[0])
+        self.assertEqual(schedule.get_attitude(end), attitudes[1])
+        element = CircularOrbit(altitude=500e3, epoch=EPOCH).to_gp_orbit().elements[0]
+        middle = datetime(2025, 11, 2, 1, 40, tzinfo=ZONE)
+        orbit = GeneralPerturbationsOrbit(
+            elements=[
+                element.model_copy(update={"epoch": epoch}) for epoch in (end, start)
+            ],
+            element_switch_times=[middle],
+        )
+        self.assertEqual(to_utc(orbit.get_element_epochs()), to_utc(REPEATED))
+        times, indices = orbit.partition_by_element_index(start, end)
+        self.assertEqual(to_utc(times), to_utc([start, middle, end]))
+        self.assertEqual(list(indices), [0, 1])
 
     def test_statistics(self):
         """

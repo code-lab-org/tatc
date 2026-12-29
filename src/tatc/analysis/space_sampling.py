@@ -31,6 +31,7 @@ from .._core.time import (
     get_elapsed_time,
     index_time,
     to_time_from_offsets,
+    to_utc,
 )
 from ._inputs import check_satellites
 from ._access import assemble_periods, find_crossings
@@ -416,6 +417,7 @@ def _collect_pair_observations(
         )
     if min_duration <= timedelta(0):
         raise ValueError(f"min_duration ({min_duration}) must be positive")
+    start, end = to_utc(start), to_utc(end)
     if len(pairs) == 0 or end == start:
         frame = _get_empty_space_frame()
         return frame if closest else frame.drop(columns=_CLOSEST)

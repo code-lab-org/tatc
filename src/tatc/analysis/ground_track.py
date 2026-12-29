@@ -419,6 +419,7 @@ def compute_ground_track(
         )
     checked = check_satellites(satellites)
     check_distinct_names(checked, SATELLITE, SATELLITE.argument)
+    first = min(map(to_utc, times), default=None)
     orbits = []
     for satellite in checked if len(times) > 0 else []:
         for index in get_instrument_indices(satellite, instrument_index):
@@ -426,7 +427,7 @@ def compute_ground_track(
             if track is not None:
                 track = track[track["valid_obs"]]
                 if not track.empty:
-                    orbits.append(_compute_orbit_coverage(satellite, track, min(times)))
+                    orbits.append(_compute_orbit_coverage(satellite, track, first))
     if len(orbits) == 0:
         return _get_empty_orbit_coverage()
     return (

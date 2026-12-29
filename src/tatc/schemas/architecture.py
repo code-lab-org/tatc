@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from .._core.deprecation import deprecate
-from .._core.time import as_aware
+from .._core.time import as_aware, to_utc
 from .air import Aircraft
 from .communication import RelayCommunications
 from .space import Satellite
@@ -62,7 +62,11 @@ class ActiveWindow(BaseModel):
 
     @model_validator(mode="after")
     def _check_order(self) -> ActiveWindow:
-        if self.start is not None and self.end is not None and self.end <= self.start:
+        if (
+            self.start is not None
+            and self.end is not None
+            and to_utc(self.end) <= to_utc(self.start)
+        ):
             raise ValueError(
                 f"the window ends ({self.end}) before it starts ({self.start})"
             )
@@ -83,9 +87,9 @@ class ActiveWindow(BaseModel):
                 within the window, or `None` if none is (or only an instant)
         """
         start, end = as_aware(start, "start"), as_aware(end, "end")
-        first = start if self.start is None else max(start, self.start)
-        last = end if self.end is None else min(end, self.end)
-        if last <= first:
+        first = start if self.start is None else max(start, self.start, key=to_utc)
+        last = end if self.end is None else min(end, self.end, key=to_utc)
+        if to_utc(last) <= to_utc(first):
             return None
         return first, last
 
@@ -100,9 +104,9 @@ class ActiveWindow(BaseModel):
         Returns:
             bool: `True` if the time is within the window
         """
-        time = as_aware(time, "time")
-        return (self.start is None or self.start <= time) and (
-            self.end is None or time < self.end
+        time = to_utc(as_aware(time, "time"))
+        return (self.start is None or to_utc(self.start) <= time) and (
+            self.end is None or time < to_utc(self.end)
         )
 
 
