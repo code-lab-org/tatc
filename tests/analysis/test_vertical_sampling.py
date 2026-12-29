@@ -3,6 +3,7 @@ Tests for sampling fields with a vertical dimension.
 """
 
 import unittest
+import warnings
 from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
@@ -11,8 +12,13 @@ import pandas as pd
 import pytest
 from shapely.geometry import MultiPoint, Point, box
 
-from tatc.analysis import collect_limb_observations, sample_field, sample_profiles
-from tatc.schemas import Satellite, SunSynchronousOrbit
+from tatc.analysis import (
+    collect_limb_observations,
+    collect_observations,
+    sample_field,
+    sample_profiles,
+)
+from tatc.schemas import Instrument, Satellite, SunSynchronousOrbit
 
 xr = pytest.importorskip("xarray")
 
@@ -232,6 +238,73 @@ class TestProfiles(unittest.TestCase):
         self.assertEqual(len(profiles), 3 * len(observations))
         expected = profiles.height / 1e3 + profiles.geometry.x / 100
         np.testing.assert_allclose(profiles.temperature, expected, atol=0.006)
+
+    def test_ground_observations(self):
+        """The points that satellites observe on the ground, which have heights
+        of zero, are sampled at every level."""
+        satellite = Satellite(
+            name="sat",
+            orbit=SunSynchronousOrbit(
+                altitude=800e3, equator_crossing_time="13:30", epoch=START
+            ),
+            instruments=[Instrument(name="sounder", field_of_regard=100)],
+        )
+        points = [Point(x, y) for x in range(-180, 180, 30) for y in (-60, 0, 60)]
+        observations = collect_observations(
+            points, satellite, START, START + timedelta(hours=2)
+        )
+        self.assertTrue(observations.geometry.has_z.all())
+        self.assertGreater(len(observations), 0)
+        profiles = sample_profiles(observations, self.field)
+        self.assertEqual(len(profiles), len(observations) * len(HEIGHTS))
+        self.assertTrue(profiles.temperature.notna().all())
+        # (as those on levels of pressure, without heights)
+        pressure = np.array([1000.0, 500.0, 250.0])
+        field = _field(levels=pressure, name="pressure")
+        field.pressure.attrs["units"] = "hPa"
+        profiles = sample_profiles(observations, field)
+        np.testing.assert_allclose(profiles.level[:3], pressure)
+        self.assertTrue(profiles.temperature.notna().all())
+
+    def test_at(self):
+        """Points with heights are sampled at them or at every level, as given,
+        with a warning for targets with elevations if not."""
+        surface = _observations([Point(10, 5, 0)])
+        self.assertEqual(len(sample_profiles(surface, self.field)), len(HEIGHTS))
+        (value,) = sample_profiles(surface, self.field, at="heights").temperature
+        self.assertAlmostEqual(value, 0.1)
+        station = _observations([Point(10, 5, 1500)])
+        self.assertEqual(len(sample_profiles(station, self.field)), 1)
+        station["target_hash"] = "a"
+        with self.assertWarnsRegex(UserWarning, "at='levels'"):
+            self.assertEqual(len(sample_profiles(station, self.field)), 1)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for at, count in (("heights", 1), ("levels", len(HEIGHTS))):
+                profiles = sample_profiles(station, self.field, at=at)
+                self.assertEqual(len(profiles), count)
+        with self.assertRaisesRegex(ValueError, "at must be"):
+            sample_profiles(station, self.field, at="surface")
+
+    def test_units_of_heights(self):
+        """Heights are in the units they give, which must be of length."""
+        observations = _observations([Point(10, 5, 500)])
+        field = _field(levels=np.array([1000.0, 500.0, 250.0]))
+        for attributes in ({"units": "hPa"}, {"standard_name": "air_pressure"}):
+            field.level.attrs = attributes
+            with self.assertRaisesRegex(ValueError, "heights"):
+                sample_profiles(observations, field)
+        geopotential = xr.DataArray(
+            [1000.0, 50000.0, 100000.0], dims="level", attrs={"units": "m2 s-2"}
+        ).assign_coords(level=field.level)
+        with self.assertRaisesRegex(ValueError, "m2 s-2"):
+            sample_profiles(observations, field, heights=geopotential)
+        for units, scale in (("m", 1), ("km", 1e-3), ("", 1)):
+            field = _field()
+            field = field.assign_coords(level=HEIGHTS * scale)
+            field.level.attrs["units"] = units
+            (value,) = sample_profiles(observations, field).temperature
+            self.assertAlmostEqual(value, 0.6)
 
     def test_without_vertical_dimension(self):
         """Profiles need a vertical dimension."""
