@@ -193,25 +193,26 @@ def _import_bindings(
         for instruction in dis.get_instructions(code)
         if instruction.opname != "EXTENDED_ARG"
     ]
-    module, level, names, attribute = "", 0, None, ""
+    module: str | None = None  # (`""` is that of `from . import a`)
+    level, names, attribute = 0, None, ""
     for i, instruction in enumerate(instructions):
         if instruction.opname == "IMPORT_NAME" and i >= 2:
             module, attribute = instruction.argval, ""
             level, names = instructions[i - 2].argval, instructions[i - 1].argval
         elif instruction.opname == "IMPORT_FROM":
             attribute = instruction.argval
-        elif instruction.opname.startswith("STORE_") and module:
+        elif instruction.opname.startswith("STORE_") and module is not None:
             variable = instruction.argval
             if isinstance(variable, tuple):  # (see `_loaded_names`)
                 variable = variable[0]
             if names:
                 found.append((module, level, attribute, variable))
             else:  # `import a.b as c` binds the module, and `import a.b` binds `a`
-                whole = attribute or "." not in module
+                whole = attribute or "." not in (module or "")
                 found.append((module, level, "" if whole else None, variable))
-                module = ""
+                module = None
         elif instruction.opname == "POP_TOP" and names:
-            module = ""
+            module = None
     for constant in code.co_consts:
         if isinstance(constant, types.CodeType):
             found.extend(_import_bindings(constant))

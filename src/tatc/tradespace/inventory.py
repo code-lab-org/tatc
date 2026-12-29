@@ -40,7 +40,13 @@ from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
 from ..catalog import InstrumentEntry, SystemEntry
-from .fingerprint import _attribute, _has_fingerprint, _is_own_class, _wrapped
+from .fingerprint import (
+    _attribute,
+    _has_contents,
+    _has_fingerprint,
+    _is_own_class,
+    _wrapped,
+)
 from .nodes import (
     Categorical,
     Choice,
@@ -224,7 +230,7 @@ def _fields_of(value: Any) -> Iterator[tuple[str, Any, str, bool]] | None:
                 and _is_tatc_field(kind, field.name),
             )
             for field in dataclasses.fields(value)
-            if field.metadata.get("fingerprint", True)
+            if field.metadata.get("fingerprint", True) or field.metadata.get("record")
         )
     if _has_fingerprint(value):
         described = value.__fingerprint__()
@@ -336,6 +342,18 @@ def _describe(value: Any) -> str:
         text = ""
     # (that of `object` has only the address of the object)
     return type(value).__qualname__ if not text or " at 0x" in text else _short(text)
+
+
+def _is_text(value: Any) -> bool:
+    """Whether the text of a value (see `_describe`) says all of it: that of a
+    plain value, of an entry of the catalog, or of a short sequence."""
+    if value is None or isinstance(value, (*_PLAIN, InstrumentEntry, SystemEntry)):
+        return True
+    return (
+        isinstance(value, (list, tuple, set, frozenset))
+        and all(item is None or isinstance(item, _PLAIN) for item in value)
+        and not _describe(value).endswith(" ...")
+    )
 
 
 def _data(value: Any) -> str | None:
@@ -719,13 +737,17 @@ class Inventory:
                     if callable(bound):
                         self.add_function(bound, f"{part} of {path}")
                     elif part == "options" and bound is not None:
-                        self.add_texts(list(bound))
+                        self._add_options(path, bound)
         elif isinstance(node, Uncertain):
             nominal = node.nominal
             if isinstance(nominal, float) and np.isnan(nominal):
                 nominal = None
             distribution = node.label
-            # (the label says all of the distributions of TAT-C)
+            self.add_texts(nominal)
+            # (the label says all of the distributions of TAT-C, but the options of
+            # `Uncertain.choice`, which its sampler closes over)
+            if not _is_own_function(node.sampler):
+                self._add_options(path, _closed_over(node.sampler).get("options", ()))
             if distribution is None or _is_own_function(node.sampler):
                 self.add_function(node.sampler, f"distribution of {path}")
             if distribution is None:
@@ -743,6 +765,33 @@ class Inventory:
         elif isinstance(node, Fixed):
             self.reserve([path])
             self.add(path, node.value, "design space")
+
+    def add_scenarios(self, scenarios: Mapping[str, Mapping[str, Any]]) -> None:
+        """
+        Adds what the text of the values of scenarios does not describe (see
+        `_add_options`), by paths such as `scenarios['low'].rule`.
+
+        Args:
+            scenarios (Mapping[str, Mapping[str, Any]]): The values that each
+                scenario gives, by name.
+        """
+        for scenario, values in scenarios.items():
+            for name, value in values.items():
+                self.add_texts(value)
+                if not _is_text(value):
+                    self.add(f"scenarios[{scenario!r}].{name}", value, "scenarios")
+
+    def _add_options(self, path: str, options: Iterable[Any]) -> None:
+        """
+        Adds the options of a value of the design space: what may identify
+        entries of the catalog in them, and those that their text does not
+        describe in full (functions, and objects with values of their own).
+        """
+        options = list(options)
+        self.add_texts(options)
+        for i, option in enumerate(options):
+            if not _is_text(option):
+                self.add(f"{path}.options[{i}]", option, "design space")
 
     def _add_decision(self, name: str, kind: str, values: str) -> None:
         self.reserve([name])
@@ -997,8 +1046,13 @@ class Inventory:
             self._add_row(kind, role, _class_source_of(kind) if own else "")
         if own and made and (id(kind), frozenset()) not in self._defaults:
             self._defaults.add((id(kind), frozenset()))
+            texts = _arguments_in(kind)
             for name, value in _defaults_of(kind):
-                self._add_reference(f"{name_of(kind)}.{name}", value, kind)
+                field = _model_fields(kind).get(name)
+                text = getattr(field, "description", None) or texts.get(name, "")
+                default = field is not None and _is_tatc_field(kind, name)
+                path = f"{name_of(kind)}.{name}"
+                self._add_reference(path, value, kind, True, text, default)
         if not self._first(kind) or not own:
             return
         for name, value in _constants_of(kind):
@@ -1047,13 +1101,8 @@ class Inventory:
     def _add_references(self, function: types.FunctionType) -> None:
         """Adds what the code of a function of the study's own refers to."""
         self.texts.update(_strings(function.__code__))
-        for name, value in zip(
-            function.__code__.co_freevars, function.__closure__ or ()
-        ):
-            try:
-                self._add_reference(name, value.cell_contents, function)
-            except ValueError:  # an empty cell
-                continue
+        for name, value in _closed_over(function).items():
+            self._add_reference(name, value, function)
         referenced = [
             (name, function.__globals__[name], chains)
             for name, chains in _global_names(function.__code__).items()
@@ -1075,13 +1124,21 @@ class Inventory:
                     self._add_reference(f"{name}.{path}", item, function, own)
 
     def _add_reference(
-        self, name: str, value: Any, function: Callable, own: bool = True
+        self,
+        name: str,
+        value: Any,
+        function: Callable,
+        own: bool = True,
+        description: str = "",
+        default: bool = False,
     ) -> None:
         """
         Adds a value that a function (or a class) refers to by a name: a value
         (`own`, rather than an attribute of an installed module), or a
-        function or a class of the study's own.
+        function or a class of the study's own. Its description, and whether it
+        is a default of TAT-C, are those of `add`.
         """
+        # pylint: disable=too-many-arguments, too-many-positional-arguments
         self._note_lookup(value)
         if _is_function(value):
             if _is_own_function(value):
@@ -1103,13 +1160,21 @@ class Inventory:
         for number in itertools.count(1):
             if path not in self._names:
                 self._names[path] = value
-                self.add(path, value, "functions")
+                self.add(path, value, "functions", description, default)
                 return
             if self._names[path] is value or _same(self._names[path], value):
                 return
             path = f"{name_of(function)}: {name}"
             if number > 1:
                 path += f" ({number})"
+
+
+def _closed_over(function: Any) -> dict[str, Any]:
+    """Gets the values that a function closes over, by name."""
+    if not isinstance(function, types.FunctionType):
+        return {}
+    cells = zip(function.__code__.co_freevars, function.__closure__ or ())
+    return {name: cell.cell_contents for name, cell in cells if _has_contents(cell)}
 
 
 _LOOKUPS = {

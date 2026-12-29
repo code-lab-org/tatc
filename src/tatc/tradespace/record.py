@@ -37,6 +37,7 @@ from ..catalog import (
     SystemEntry,
     get_entry,
     get_entry_ids,
+    get_spacecraft,
     get_system,
     get_system_ids,
 )
@@ -330,7 +331,11 @@ class StudyRecord:  # pylint: disable=too-many-instance-attributes
             (self.objectives, "name"),
         ):
             if len(table):
-                units.update(zip(table[key], table["units"]))
+                units.update(
+                    (name, unit)
+                    for name, unit in zip(table[key], table["units"])
+                    if unit
+                )
         titles = {}
         for column in front.columns:
             unit = units.get(column, units.get(generic_path(str(column)), ""))
@@ -344,6 +349,8 @@ class StudyRecord:  # pylint: disable=too-many-instance-attributes
         text = f"{count} of the {total} designs judged are efficient{place}" + (
             " and meet the requirements." if len(self.requirements) else "."
         )
+        if len(front) == 0:
+            return ["## Efficient designs", "", text, ""]
         return [
             "## Efficient designs",
             "",
@@ -532,6 +539,13 @@ def record_study(
     such as an instrument that is built before the study is defined, or those
     that the satellites of a system carry.
 
+    A record finds what a study assumes in the values that it holds and in the
+    code of its functions, which cannot show everything: not what a function
+    computes the name of, or reads (such as from a file, a database, or the
+    environment), nor the code and the constants of installed packages. Read
+    the record before relying on it, and note what it leaves out in `notes`,
+    or give it to the study as a value of its design space or a constant.
+
     Args:
         study (Study): The study.
         criteria (Criteria | Mapping[str | Statistic, str] | None): The
@@ -541,7 +555,8 @@ def record_study(
         results (pandas.DataFrame | None): Its results (see `Study.run`).
         summary (pandas.DataFrame | None): The summary of its designs, such as
             that of a refinement or a confirmation, or `None` for that of the
-            results by the criteria (see `summarize`), if both are given.
+            results by the criteria (see `summarize`), if both are given. The
+            names of its index (such as `design`), if any, are kept as columns.
         title (str): A title.
         notes (str): Notes, such as the purpose of the study, and what was
             decided and why (Markdown is kept).
@@ -558,8 +573,11 @@ def record_study(
         catalog (Iterable[str] | Mapping[str, str | None]): The identifiers
             (or names or aliases) of entries of the catalog that the
             study uses, or a mapping of each to the configuration that it
-            uses (`None` for the default). Of an instrument and a system of
-            the same identifier, a configuration names the one that has it.
+            uses (`None` for the default). A reference such as
+            `atms:swath_noaa_20` gives both, and several those of an entry
+            that is used in several configurations. Of an instrument and a
+            system of the same identifier, a configuration names the one that
+            has it.
 
     Returns:
         StudyRecord: the record
@@ -578,9 +596,11 @@ def record_study(
         criteria = Criteria.of(criteria)
     designs: list[Design] = []
     if results is not None:
+        results = _without_index(results)
         designs = _designs_in(study, results)
-        results = results.reset_index(drop=True)
-    if summary is None and results is not None and criteria is not None:
+    if summary is not None:
+        summary = _without_index(summary)
+    elif results is not None and criteria is not None:
         summary = summarize(results, criteria)
     paths = {path for design in designs for path in design.flat()}
     metrics = _get_metrics(results, paths, criteria)
@@ -635,6 +655,20 @@ def record_study(
     )
 
 
+def _without_index(frame: pd.DataFrame) -> pd.DataFrame:
+    """Gets a table whose rows are numbered, with the named levels of its index
+    (such as its designs) as its first columns, unless it has them."""
+    levels = {
+        name: frame.index.get_level_values(i).array
+        for i, name in enumerate(frame.index.names)
+        if name is not None and name not in frame.columns
+    }
+    frame = frame.reset_index(drop=True)
+    for i, (name, values) in enumerate(levels.items()):
+        frame.insert(i, name, values)
+    return frame
+
+
 def _frame_of(rows: list[list[Any]], columns: Sequence[str]) -> pd.DataFrame:
     """
     Gets a table of a record, whose columns of values of several kinds (and
@@ -686,7 +720,6 @@ def _take_inventory(study: Study, metrics: Iterable[str] = ()) -> Inventory:
     # pylint: disable=protected-access
     inventory = Inventory()
     inventory.add_space(study.space)
-    inventory.add_texts(study.scenarios)
     settings = {"space", *study._settings()}
     arguments = {
         name: value
@@ -695,6 +728,7 @@ def _take_inventory(study: Study, metrics: Iterable[str] = ()) -> Inventory:
     }
     inventory.reserve([*arguments, *metrics])
     inventory.leave(study)  # (which its own methods, if functions of it, hold)
+    inventory.add_scenarios(study.scenarios or {})
     # the parts before the functions, whose globals they often are
     for functions in (False, True):
         for name, value in arguments.items():
@@ -773,9 +807,11 @@ def _annotate(
             )
         for row in rows:
             row.setdefault(note, "")
-            holders = [row["name"]]
+            # (notes of the decisions of any item are also of those of each, that
+            # criteria may name as metrics)
+            holders = [row["name"], generic_path(row["name"])]
             if note == "source":
-                holders += _parents_of(row["name"])
+                holders += [parent for name in holders for parent in _parents_of(name)]
             for name in holders:
                 if name in given[note]:
                     row[note] = given[note][name]
@@ -898,9 +934,13 @@ def _get_catalog(
     """
     texts = {text.casefold() for text in inventory.texts}
     entries = _infer_entries(inventory, texts)
-    chosen: dict[tuple[str, str], str] = {}  # configurations, if given
+    chosen: dict[tuple[str, str], list[str]] = {}  # configurations, if given
     given = catalog if isinstance(catalog, Mapping) else dict.fromkeys(catalog)
-    for name, configuration in given.items():
+    for text, configuration in given.items():
+        name, _, reference = text.partition(":")
+        if reference and configuration not in (None, reference):
+            raise ValueError(f"two configurations of {text!r}: {configuration!r}")
+        configuration = configuration or reference or None
         found = []
         for get in (get_entry, get_system):
             try:
@@ -911,21 +951,22 @@ def _get_catalog(
             raise KeyError(f"the catalog has no instrument or system {name!r}")
         # (an instrument and a system may have the same name)
         having = [
-            entry
+            (entry, key)
             for entry in found
-            if configuration is None or configuration in entry.configurations
+            if (key := _select(entry, configuration)) is not None
         ]
         if not having:
             known = [key for entry in found for key in entry.configurations]
             raise KeyError(f"no configuration {configuration!r} of {name!r}: {known}")
-        for entry in having:
-            key = kind_of(entry), entry.id
-            entries.setdefault(key, entry)
-            chosen[key] = configuration or entry.default_configuration
+        for entry, key in having:
+            entries.setdefault((kind_of(entry), entry.id), entry)
+            keys = chosen.setdefault((kind_of(entry), entry.id), [])
+            if key not in keys:
+                keys.append(key)
     rows = []
     for (kind, _), entry in entries.items():
         if (kind, entry.id) in chosen:
-            used, basis = [chosen[kind, entry.id]], "given"
+            used, basis = chosen[kind, entry.id], "given"
         else:
             used, basis = _infer_configurations(entry, texts), "inferred"
         members = _spacecraft_in(entry, texts) or getattr(entry, "spacecraft", ())
@@ -999,24 +1040,60 @@ def _infer_configurations(
     """
     Gets the configurations of an entry that a study may use: those of its
     references among the texts (such as `atms:swath_noaa_20`), and, unless it
-    has only references, the default and those named among the texts.
+    has only references, the default and those named among the texts, by
+    their identifiers or those of their variants (such as `swath`), for any
+    platform, and for the platforms among the texts.
     """
     names = _names_of(entry)
-    referred = []
-    for text in sorted(texts):
-        name, _, configuration = text.partition(":")
-        if configuration and name in names:
-            keys = {key.casefold(): key for key in entry.configurations}
-            try:
-                referred.append(
-                    entry.select_configuration(keys.get(configuration, configuration))
-                )
-            except (AttributeError, KeyError, ValueError):  # not a reference
-                continue
-    if referred and not names & texts:
-        return list(dict.fromkeys(referred))
-    used = [key for key in entry.configurations if key.casefold() in texts]
-    return list(dict.fromkeys([entry.default_configuration, *used, *referred]))
+    carriers: list[str | None] = [None]  # (platforms)
+    if isinstance(entry, InstrumentEntry):
+        carriers += [
+            carrier
+            for carrier in dict.fromkeys(
+                name for c in entry.configurations.values() for name in c.platforms
+            )
+            if not texts.isdisjoint(_platform_names(carrier))
+        ]
+    references = [text.partition(":") for text in sorted(texts)]
+    referred = [part for name, _, part in references if part and name in names]
+    words: list[str | None] = [*referred]
+    if not referred or names & texts:
+        words = [None, *sorted(texts), *referred]
+    found = [_select(entry, word, carrier) for word in words for carrier in carriers]
+    return [key for key in dict.fromkeys(found) if key is not None] or [
+        entry.default_configuration
+    ]
+
+
+def _select(
+    entry: InstrumentEntry | SystemEntry,
+    configuration: str | None,
+    carrier: str | None = None,
+) -> str | None:
+    """
+    Gets the identifier of a configuration of an entry of the catalog by its
+    name (ignoring case, or of a variant of an instrument, for a platform if
+    given), of its default by `None`, or `None` if it has none of the name.
+    """
+    keys = {key.casefold(): key for key in entry.configurations}
+    if configuration is not None:
+        configuration = keys.get(configuration.casefold(), configuration)
+    if isinstance(entry, InstrumentEntry):
+        try:
+            return entry.select_configuration(configuration, platform=carrier)
+        except ValueError:
+            return None
+    if configuration is None:
+        return entry.default_configuration
+    return configuration if configuration in entry.configurations else None
+
+
+def _platform_names(carrier: str) -> set[str]:
+    """Gets the names of a platform of an instrument, without case."""
+    try:
+        return _names_of(get_spacecraft(carrier)) | {carrier.casefold()}
+    except KeyError:  # one that is not a spacecraft of the catalog
+        return {carrier.casefold()}
 
 
 def _names_of(entry: Any) -> set[str]:

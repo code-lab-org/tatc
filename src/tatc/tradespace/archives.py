@@ -37,17 +37,29 @@ def write_frame(frame: pd.DataFrame) -> tuple[str, dict[str, Any]]:
     """
     Writes a data frame as comma-separated values, and gives the names,
     types, and encodings of its columns, with which `read_frame` reads it
-    exactly.
+    exactly. The levels of its index, if it is not of the numbers of its rows,
+    are the first columns.
     """
-    index = frame.index.name
-    if index is not None:
-        frame = frame.reset_index()
+    index = None
+    if frame.index.names != [None] or not frame.index.equals(pd.RangeIndex(len(frame))):
+        index = list(frame.index.names)
+        levels = [
+            pd.Series(frame.index.get_level_values(i).array) for i in range(len(index))
+        ]
+        names = ["" if name is None else name for name in index] + list(frame.columns)
+        frame = pd.concat([*levels, frame.reset_index(drop=True)], axis="columns")
+        frame.columns = pd.Index(names, dtype=object)
     columns, cells = [], []
     for i, name in enumerate(frame.columns):
         column = frame.iloc[:, i]
         encoding, values = _write_column(column)
         columns.append(
-            {"name": str(name), "type": str(column.dtype), "encoding": encoding}
+            {
+                "name": str(name),
+                "type": str(column.dtype),
+                "kind": getattr(column.dtype, "kind", "O"),
+                "encoding": encoding,
+            }
         )
         cells.append(values)
     text = io.StringIO()
@@ -57,6 +69,10 @@ def write_frame(frame: pd.DataFrame) -> tuple[str, dict[str, Any]]:
     writer.writerow([column["name"] for column in columns])
     writer.writerows(zip(*cells))
     return text.getvalue(), {"index": index, "columns": columns}
+
+
+# (what pandas raises for the name of a type that it cannot make)
+_NO_TYPE = (ImportError, NotImplementedError, TypeError, ValueError)
 
 
 def _write_column(column: pd.Series) -> tuple[str, list[str]]:
@@ -69,7 +85,14 @@ def _write_column(column: pd.Series) -> tuple[str, list[str]]:
     kind = getattr(column.dtype, "kind", "O")
     values = column.tolist()
     if kind in _NATIVE:
-        write = {"M": pd.Timestamp.isoformat, "m": pd.Timedelta.isoformat}
+        write = {
+            "M": lambda value: pd.Timestamp(value).isoformat(),
+            "m": lambda value: pd.Timedelta(value).isoformat(),
+        }
+        # (sparse columns give their values as numpy's)
+        values = [
+            v.item() if isinstance(v, (np.number, np.bool_)) else v for v in values
+        ]
         text = write.get(kind, repr)
         return "native", ["" if pd.isna(value) else text(value) for value in values]
     missing = {repr(value) for value in values if not isinstance(value, str)}
@@ -147,16 +170,27 @@ def read_frame(text: str, frame: Mapping[str, Any]) -> pd.DataFrame:
         skip_blank_lines=False,
     ).iloc[1:]
     series = [
-        _read_column(cells.iloc[:, i].tolist(), column["type"], column["encoding"])
+        _read_column(cells.iloc[:, i].tolist(), **column)
         for i, column in enumerate(columns)
     ]
+    names = frame["index"] or []  # (those of the levels of the index)
+    levels, series = series[: len(names)], series[len(names) :]
     data = pd.concat(series, axis="columns") if series else pd.DataFrame()
-    data.columns = [column["name"] for column in columns]
-    return data.set_index(frame["index"]) if frame["index"] is not None else data
+    data.columns = [column["name"] for column in columns[len(names) :]]
+    if len(names) == 1:
+        data.index = pd.Index(levels[0], name=names[0])
+    elif names:
+        data.index = pd.MultiIndex.from_arrays(levels, names=names)
+    return data
 
 
-def _read_column(cells: list[str], dtype: str, encoding: str) -> pd.Series:
-    """Reads the values of a column from text (see `_write_column`)."""
+def _read_column(cells: list[str], encoding: str, kind: str, **column) -> pd.Series:
+    """
+    Reads the values of a column from text (see `_write_column`), as its type,
+    or, if that is of a package that is not installed (or it has values of its
+    own, such as that of a sparse column), as the type of pandas for its kind.
+    """
+    dtype = column["type"]
     if encoding == "json":
         return pd.Series(
             [decode_plain(json.loads(cell)) for cell in cells],
@@ -165,22 +199,24 @@ def _read_column(cells: list[str], dtype: str, encoding: str) -> pd.Series:
     if encoding != "native":
         empty = None if encoding == "text, or none" else math.nan
         values = [cell if cell else empty for cell in cells]
-        if dtype == "object":
-            return pd.Series(values, dtype=object)
+        if dtype in ("object", "string"):
+            return pd.Series(values, dtype=dtype)
         return pd.Series(values, dtype=None if values else object)
-    if dtype.startswith("datetime64"):
-        times = pd.to_datetime(
-            pd.Series([cell or None for cell in cells], dtype=object),
-            utc="," in dtype,
-            format="ISO8601",
-        )
-        return times.astype(dtype)
-    if dtype.startswith("timedelta64"):
-        durations = pd.Series([cell or None for cell in cells], dtype=object)
-        return pd.to_timedelta(durations).astype(dtype)
-    kind: Callable[[str], Any] = int
-    if dtype.casefold().startswith("bool"):
-        kind = "True".__eq__
-    elif dtype.casefold().startswith("float"):
-        kind = float
-    return pd.Series([kind(cell) if cell else None for cell in cells], dtype=dtype)
+    if kind in "mM":
+        given = pd.Series([cell or None for cell in cells], dtype=object)
+        if kind == "M":
+            zone = "," in dtype or "tz=" in dtype
+            values = pd.to_datetime(given, utc=zone, format="ISO8601")
+        else:
+            values = pd.to_timedelta(given)
+        try:
+            return values.astype(dtype)
+        except _NO_TYPE:
+            return values
+    parse: Callable[[str], Any] = {"b": "True".__eq__, "f": float}.get(kind, int)
+    parsed = [parse(cell) if cell else None for cell in cells]
+    try:
+        return pd.Series(parsed, dtype=dtype)
+    except _NO_TYPE:
+        other = {"b": "boolean", "f": "float64", "i": "Int64", "u": "UInt64"}[kind]
+        return pd.Series(parsed, dtype=other)

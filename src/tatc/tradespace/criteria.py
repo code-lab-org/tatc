@@ -84,9 +84,12 @@ class Requirement:
     value: float
     scale: float | None = None
     _: KW_ONLY
-    id: str | None = field(default=None, compare=False, metadata={"fingerprint": False})
+    # (notes that do not change results, but that a record gives)
+    id: str | None = field(
+        default=None, compare=False, metadata={"fingerprint": False, "record": True}
+    )
     source: str | None = field(
-        default=None, compare=False, metadata={"fingerprint": False}
+        default=None, compare=False, metadata={"fingerprint": False, "record": True}
     )
     statistic: Statistic | None = field(
         default=None, init=False, repr=False, metadata={"fingerprint": False}

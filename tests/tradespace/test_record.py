@@ -10,6 +10,8 @@ import contextlib
 import csv
 import dataclasses
 import functools
+import importlib
+import importlib.util
 import io
 import json
 import sys
@@ -678,6 +680,66 @@ class TestInventory(unittest.TestCase):
             },
         )
 
+    def test_modules_of_the_same_package(self):
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / "record_relative"
+            package.mkdir()
+            for name, text in (
+                ("__init__", ""),
+                ("rates", "RATE = 6.5\nUNUSED = 1\n"),
+                (
+                    "scores",
+                    "def score(n):\n    from . import rates\n\n"
+                    "    return n * rates.RATE\n",
+                ),
+            ):
+                (package / f"{name}.py").write_text(text, encoding="utf-8")
+            with mock.patch.object(sys, "path", [folder, *sys.path]):
+                with mock.patch.dict(sys.modules):
+                    scores = importlib.import_module("record_relative.scores")
+                    inventory = Inventory()
+                    inventory.add_function(scores.score, "evaluate")
+        self.assertEqual(
+            [(row["name"], row["value"]) for row in inventory.assumptions],
+            [("rates.RATE", 6.5)],
+        )
+
+    def test_values_of_options(self):
+        def doubled(n):
+            return n * 2
+
+        imagers = [
+            Instrument(
+                name="imager", field_of_regard=60, min_access_time=timedelta(seconds=t)
+            )
+            for t in (1, 2)
+        ]
+        inventory = Inventory()
+        inventory.add_space(
+            DesignSpace(
+                rule=Categorical([scaled, doubled]),
+                imager=Categorical(imagers),
+                unsure=Uncertain.choice([LINK, None, "a"]),
+            )
+        )
+        self.assertEqual(
+            [row["name"] for row in inventory.functions], ["scaled", "doubled"]
+        )
+        values = {row["name"]: row["value"] for row in inventory.assumptions}
+        self.assertEqual(values["SCALE"], SCALE)
+        self.assertEqual(values["unsure.options[0].rate"], LINK.rate)
+        times = [values[f"imager.options[{i}].min_access_time"] for i in (0, 1)]
+        self.assertNotEqual(*times)
+
+    def test_defaults_that_own_classes_inherit(self):
+        def score(n):
+            return OwnSizing(payload_mass_fraction=0.3).specific_impulse * n
+
+        rows = by_name(record_study(Study(SPACE, build, score)).assumptions)
+        self.assertFalse(rows.default["OwnSizing.specific_impulse"])
+        self.assertTrue(rows.default["OwnSizing.drag_coefficient"])
+        self.assertTrue(rows.description["OwnSizing.drag_coefficient"])
+
     def test_options_that_are_objects(self):
         inventory = Inventory()
         entry = catalog.get_entry("viirs")
@@ -927,6 +989,50 @@ class TestRecord(unittest.TestCase):
         self.assertIn("| scenario | design |", text)
         self.assertNotIn("A design meets a requirement", text)  # (there is none)
 
+    def test_functions_of_scenarios(self):
+        def halved(n):
+            return n / 2
+
+        study = Study(
+            SPACE.extend(rule=scaled),
+            build,
+            evaluate,
+            scenarios={"half": {"rule": halved, "limit": 3}},
+        )
+        record = record_study(study)
+        roles = by_name(record.functions)["role"]
+        self.assertEqual(roles["halved"], "scenarios['half'].rule")
+        self.assertNotIn("scenarios['half'].limit", set(record.assumptions.name))
+
+    def test_tables_indexed_by_design(self):
+        study = make_study()
+        results = study.run()
+        summary = summarize(results, CRITERIA)
+        expected = record_study(study, CRITERIA, results, summary=summary)
+        record = record_study(
+            study,
+            CRITERIA,
+            results.set_index(["design", "replicate"]),
+            summary=summary.set_index("design"),
+        )
+        pd.testing.assert_frame_equal(record.summary, expected.summary)
+        pd.testing.assert_frame_equal(record.results, expected.results)
+        self.assertEqual(record.to_markdown(), expected.to_markdown())
+
+    def test_units_of_items_of_repetitions(self):
+        space = DesignSpace(layers=Repeat(DesignSpace(alt=Integer(1, 2)), count=2))
+        study = Study(space, lambda d: d, lambda d: {"m": 1.0})
+        record = record_study(
+            study,
+            Criteria({"m": "max", "layers[0].alt": "min"}),
+            study.run(),
+            units={"layers[*].alt": "km"},
+        )
+        self.assertEqual(by_name(record.objectives).units["layers[0].alt"], "km")
+        text = record.to_markdown()
+        self.assertIn("layers[0].alt (km)", text)
+        self.assertIn("layers[1].alt (km)", text)
+
     def test_designs_in_groups_count_once(self):
         def score(n, limit):
             return {"score": n * limit}
@@ -1048,6 +1154,17 @@ class TestMissionRecord(unittest.TestCase):
         self.assertEqual(
             roles["observations.analysis"], "collect_platform_observations"
         )
+        study = ObservationStudy(
+            space,
+            satellites,
+            study.observations,
+            len,
+            plan=plan,
+            phases=[Requirement("a", ">=", 5, id="R-9", source="Charter 3")],
+        )
+        values = by_name(record_study(study).assumptions).value
+        self.assertEqual(values["phases[0].id"], "R-9")
+        self.assertEqual(values["phases[0].source"], "Charter 3")
 
 
 class TestCatalogRecord(unittest.TestCase):
@@ -1145,6 +1262,56 @@ class TestCatalogRecord(unittest.TestCase):
         rows = record_study(study, catalog=["abi"]).catalog
         self.assertEqual(set(rows.configuration), {"full_disk"})
         self.assertEqual(set(rows.basis), {"given"})
+
+    def test_configurations_by_variants_and_platforms(self):
+        def of_variant(d):
+            return catalog.get_entry("atms").build(d.n, configuration="beams")
+
+        def of_platform(d):
+            return catalog.get_entry("atms").build(d.n, platform="NOAA-21")
+
+        def of_both(d):
+            return catalog.get_entry("atms").build(
+                d.n, configuration="beams", platform="noaa-21"
+            )
+
+        atms = catalog.get_entry("atms")
+        for build_of, given in (
+            (of_variant, {"configuration": "beams"}),
+            (of_platform, {"platform": "noaa-21"}),
+            (of_both, {"configuration": "beams", "platform": "noaa-21"}),
+        ):
+            with self.subTest(name=build_of.__name__):
+                rows = record_study(Study(SPACE, build_of, len)).catalog
+                self.assertIn(
+                    atms.select_configuration(**given), set(rows.configuration)
+                )
+                self.assertIn(atms.default_configuration, set(rows.configuration))
+
+    def test_options_of_uncertain_values(self):
+        def build_of(d):
+            return catalog.get_entry(d.instrument)
+
+        space = DesignSpace(instrument=Uncertain.choice(["viirs", "gmi"]))
+        rows = record_study(Study(space, build_of, len)).catalog
+        self.assertEqual(set(rows["id"]), {"viirs", "gmi"})
+
+    def test_several_configurations_given(self):
+        study = make_study()
+        beams, swath = "beams_suomi_npp", "swath_noaa_20"
+        for given, expected in (
+            ({"atms": swath, "ATMS": beams}, {swath, beams}),
+            ([f"atms:{swath}", f"atms:{beams}"], {swath, beams}),
+            ([f"atms:{swath}"], {swath}),
+        ):
+            with self.subTest(given=given):
+                rows = record_study(study, catalog=given).catalog
+                self.assertEqual(set(rows.configuration), expected)
+                self.assertEqual(set(rows.basis), {"given"})
+        with self.assertRaisesRegex(KeyError, "no configuration 'zone' of 'viirs'"):
+            record_study(study, catalog=["viirs:zone"])
+        with self.assertRaisesRegex(ValueError, "two configurations"):
+            record_study(study, catalog={f"atms:{swath}": beams})
 
     def test_kinds_of_lookups(self):
         def of_system(_):
@@ -1252,6 +1419,17 @@ class TestMarkdown(unittest.TestCase):
         rows = [line for line in section.splitlines() if line.startswith("| ")]
         self.assertEqual(len(rows), len(front) + 2)
 
+    def test_no_efficient_designs(self):
+        criteria = Criteria(
+            {"score": "max"}, requirements=[Requirement("score", ">=", 1e9)]
+        )
+        text = record_study(self.study, criteria, self.study.run()).to_markdown()
+        section = text.partition("## Efficient designs")[2].partition("## ")[0]
+        self.assertEqual(
+            section.strip(),
+            "0 of the 8 designs judged are efficient and meet the requirements.",
+        )
+
     def test_options(self):
         text = self.record.to_markdown(defaults=False, functions=False)
         self.assertIn("LINK.margin", text)  # (a default of the study's own)
@@ -1345,6 +1523,68 @@ class TestArchive(unittest.TestCase):
             list(read_frame(*write_frame(empty)).columns), list(frame.columns)
         )
         self.assertEqual(next(csv.reader(io.StringIO(text)))[0], "float")
+
+    def test_indexes(self):
+        frame = pd.DataFrame(
+            {"s": ["a", "b"], "d": [1, 2], "x": [0.1, 0.2], "t": [START, START]}
+        )
+        for indexed in (
+            frame.set_index(["s", "d"]),
+            frame.set_index("t"),
+            frame.set_axis([5, 3]),
+            frame.set_axis(pd.MultiIndex.from_arrays([[1, 2], ["a", "b"]])),
+            frame.rename_axis("x"),
+        ):
+            with self.subTest(index=indexed.index.names):
+                text, columns = write_frame(indexed)
+                read = read_frame(text, json.loads(json.dumps(columns)))
+                pd.testing.assert_frame_equal(read, indexed, check_index_type=False)
+
+    def test_types_that_cannot_be_made(self):
+        series = [
+            pd.Series([True, None], dtype="boolean"),
+            pd.Series([2**60, None], dtype="Int64"),
+            pd.Series([2**63, None], dtype="UInt64"),
+            pd.Series([0.1, None], dtype="float64"),
+            pd.Series([pd.Timestamp("2026-01-01T00:00:00.5"), None]),
+            pd.Series([pd.Timestamp("2026-01-01", tz="UTC"), None]),
+            pd.Series([pd.Timedelta("1h1us"), None]),
+        ]
+        for values in series:
+            with self.subTest(dtype=values.dtype):
+                text, columns = write_frame(values.to_frame("a"))
+                columns["columns"][0]["type"] += "[unknown]"
+                read = read_frame(text, columns)["a"]
+                self.assertEqual(read.dtype.kind, values.dtype.kind)
+                self.assertEqual(read[0], values[0])
+                self.assertTrue(pd.isna(read[1]))
+
+    def test_sparse_columns(self):
+        for values in ([1.5, np.nan], [0, 3], [True, False]):
+            with self.subTest(values=values):
+                sparse = pd.Series(pd.arrays.SparseArray(values))
+                read = read_frame(*write_frame(sparse.to_frame("a")))["a"]
+                np.testing.assert_array_equal(read.to_numpy(), values)
+
+    @unittest.skipUnless(importlib.util.find_spec("pyarrow"), "needs pyarrow")
+    def test_arrow_columns(self):
+        time = pd.Timestamp("2026-01-01T00:00:00.5")
+        for dtype, value in (
+            ("double[pyarrow]", 1.5),
+            ("int64[pyarrow]", 2**60),
+            ("bool[pyarrow]", True),
+            ("timestamp[ns][pyarrow]", time),
+            ("duration[ns][pyarrow]", pd.Timedelta("1h1us")),
+            ("string[pyarrow]", "007"),
+        ):
+            with self.subTest(dtype=dtype):
+                frame = pd.DataFrame({"a": pd.array([value, None], dtype=dtype)})
+                read = read_frame(*write_frame(frame))
+                pd.testing.assert_frame_equal(read, frame)
+        aware = pd.Series([time.tz_localize("UTC"), None])
+        arrow = aware.convert_dtypes(dtype_backend="pyarrow")
+        read = read_frame(*write_frame(arrow.to_frame("a")))["a"]
+        self.assertEqual(read[0], aware[0])
 
     def test_objects_without_pickles(self):
         frame = pd.DataFrame({"a": pd.Series([Link(1.0), {"$pickle": 1}])})
