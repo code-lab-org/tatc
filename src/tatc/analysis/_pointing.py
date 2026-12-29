@@ -34,6 +34,15 @@ def _get_direction(roll: npt.ArrayLike, pitch: npt.ArrayLike) -> npt.NDArray:
     return np.stack([np.sin(p), -np.sin(r) * np.cos(p), np.cos(r) * np.cos(p)], axis=-1)
 
 
+def compute_off_nadir(roll: npt.ArrayLike, pitch: npt.ArrayLike) -> npt.NDArray:
+    """
+    Computes the angles (degrees) from nadir of the centers of views of roll
+    and pitch angles (degrees, see `_get_direction`).
+    """
+    cosine = np.cos(np.radians(roll)) * np.cos(np.radians(pitch))
+    return np.degrees(np.arccos(np.clip(cosine, -1, 1)))
+
+
 NADIR = np.array([0.0, 0.0, 1.0])
 """The direction of nadir in the nadir frame."""
 
@@ -155,6 +164,16 @@ class _Pointing:
         second = (time - self.start).total_seconds()
         yaw = float(np.interp(second, self.seconds, self.yaw))
         return _View(_get_direction(roll, pitch), np.array([roll, pitch, yaw]))
+
+    def get_off_nadir(self, seconds: npt.ArrayLike) -> npt.NDArray:
+        """
+        Gets the angles (degrees) of the view's center from nadir at times
+        (seconds from the start of the period).
+        """
+        return compute_off_nadir(
+            np.interp(seconds, self.seconds, self.roll),
+            np.interp(seconds, self.seconds, self.pitch),
+        )
 
     def get_slew_angles(
         self, agility: Agility, other: _View, seconds: npt.NDArray

@@ -18,6 +18,8 @@ Schedules
 
 .. autodata:: tatc.analysis.tasking.ORDERS
 
+.. autodata:: tatc.analysis.tasking.PREFERENCES
+
 .. autoclass:: tatc.analysis.TaskingPlan
    :members: observations, unscheduled, attitudes, satellites
 
@@ -27,4 +29,5 @@ Metrics
 
 .. autodata:: tatc.analysis.tasking.TASKING_METRICS
 
-(See :class:`tatc.schemas.Agility` for the agility of satellites.)
+(See :class:`tatc.schemas.Agility` for the agility of satellites, and
+:class:`tatc.schemas.PointingLimits` for the limits to their pointing.)

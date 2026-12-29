@@ -21,7 +21,8 @@ from tatc.analysis import (
     schedule_tasks,
 )
 from tatc.analysis._pointing import _get_direction, _get_slew_angle, _Pointing, _View
-from tatc.analysis.tasking import _fit, _get_order, _Image
+from tatc.analysis._timelines import _fit, _Image
+from tatc.analysis.tasking import _get_order
 from tatc.constants import timescale
 from tatc.schemas import (
     Agility,
@@ -997,9 +998,9 @@ class TestSchedulingOptions(unittest.TestCase):
                 limit=(period, 1),
             )
         )
-        # a period whose next orbit starts, rounded to a microsecond, at a
-        # time counted in the full orbit
-        odd = 5606.569132000923
+        # a period that is not of whole seconds, to the microsecond (as those
+        # of orbits are): the image is at the very start of the next orbit
+        odd = 5606.569132
         crossing = SimpleNamespace(
             start=start + pd.Timedelta(seconds=odd - 100),
             end=start + pd.Timedelta(seconds=odd + 100),
@@ -1015,8 +1016,7 @@ class TestSchedulingOptions(unittest.TestCase):
             limit=(odd, 1),
         )
         self.assertEqual(position, 1)
-        self.assertEqual(int((time - start).total_seconds() // odd), 1)
-        self.assertLess(time - start, pd.Timedelta(seconds=odd + 1e-5))
+        self.assertEqual(time - start, pd.Timedelta(seconds=odd))
         # bounds of the request narrow the opportunity
         bounded = _fit(
             [],
