@@ -323,6 +323,53 @@ class TestSummarizeCoverage(unittest.TestCase):
         self.assertEqual(summary["observed_fraction"], 1)
         self.assert_minutes(summary, revisit=25, revisit_p50=10, coverage_time=40)
 
+    def test_full_coverage(self):
+        """The fractions and samples of full coverage are exactly one."""
+        generator = np.random.default_rng(5)
+        end = START + timedelta(minutes=1)
+        for count in range(1, 40):
+            targets = gpd.GeoDataFrame(
+                {"area": generator.random(count) + 0.1},
+                geometry=[Point(x, 0) for x in range(count)],
+                crs="EPSG:4326",
+            )
+            observations = gpd.GeoDataFrame(
+                {
+                    "target_hash": [hash_geometry(place) for place in targets.geometry],
+                    "start": START,
+                    "end": end,
+                },
+                geometry=targets.geometry,
+            )
+            for weight in (None, "area"):
+                with self.subTest(count=count, weight=weight):
+                    summary = summarize_coverage(
+                        observations, START, end, targets, weight=weight
+                    )
+                    self.assertEqual(summary["observed_fraction"], 1)
+                    self.assertEqual(summary["revisited_fraction"], 1)
+                    self.assertEqual(summary["samples"], 1)
+
+    def test_small_weights(self):
+        """The quantile of all targets includes those of the smallest weights."""
+        targets = self.targets.iloc[:2].assign(area=[1e20, 1])
+        summary = self._summarize(
+            self._observe((0, 10, 10)), targets=targets, weight="area", quantiles=[1]
+        )
+        self.assert_minutes(summary, max_gap=100, max_gap_p100=100)
+        self.assert_minutes(summary, coverage_time=None, coverage_time_p100=None)
+        # others include them if they are more than the rest
+        targets = targets.assign(area=[1e10, 1])
+        summary = self._summarize(
+            self._observe((0, 10, 10)),
+            targets=targets,
+            weight="area",
+            quantiles=[0.99, 1 - 1e-11],
+        )
+        self.assertEqual(
+            [summary.iloc[-2], summary.iloc[-1]], [pd.Timedelta(minutes=10), pd.NaT]
+        )
+
     def test_random(self):
         """The coverage is that of a timeline of each second."""
         generator = np.random.default_rng(3)
@@ -381,6 +428,11 @@ class TestSummarizeCoverage(unittest.TestCase):
         self.assertEqual(summary["revisited_fraction"], 1)
         self.assertEqual(summary["samples"], 1)
         self.assert_minutes(summary, revisit=0, max_gap=0, coverage_time=0)
+        # one sample of any less of the period has no revisit
+        observations = self._observe((0, 1, 100))
+        summary = self._summarize(observations, targets=self.targets.iloc[:1])
+        self.assertEqual(summary["revisited_fraction"], 0)
+        self.assert_minutes(summary, revisit=None, max_gap=1, coverage_time=1)
 
     def test_outside(self):
         """Observations outside the period are left out, and others are cut."""
@@ -408,6 +460,11 @@ class TestSummarizeCoverage(unittest.TestCase):
         # also with others that have periods
         both = pd.concat([instants, self._observe((1, 5, 8))])
         self.assertEqual(self._summarize(both)["observed_fraction"], 0.5)
+        # those at the start and at the end are within the period
+        observations = self._observe((0, 0, 0), (0, 100, 100), (1, 101, 101))
+        summary = self._summarize(observations, targets=self.targets.iloc[:2])
+        self.assertEqual(summary["samples"], 1)
+        self.assert_minutes(summary, revisit_p50=100, max_gap_p50=100)
 
     def test_other_targets(self):
         """Observations of none of the targets give a warning."""

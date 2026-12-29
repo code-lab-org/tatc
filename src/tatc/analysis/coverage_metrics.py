@@ -286,10 +286,12 @@ def _get_periods(
         (time - pd.Timestamp(start)).dt.total_seconds().to_numpy() for time in times
     )
     length = get_elapsed_time(start, end).total_seconds()
-    inside = (first < length) & ((last > 0) | (first >= 0))
+    # an instant at the end is within the period, as is one at the start
+    at_end = np.logical_and(*(time == pd.Timestamp(end) for time in times)).to_numpy()
+    inside = ((first < length) & ((last > 0) | (first >= 0))) | at_end
     return (
         observations["target_hash"].to_numpy()[inside],
-        np.maximum(first[inside], 0),
+        np.clip(first[inside], 0, length),
         np.minimum(last[inside], length),
     )
 
@@ -373,8 +375,10 @@ def summarize_coverage(
     As for `aggregate_observations`, overlapping observations of a target are one
     sample, and its revisit is the time from the end of a sample to the start
     of the next. A target observed throughout the period has a revisit of
-    zero. Observations outside the period, and of other targets, are left
-    out. A region is observed if any part of it is.
+    zero, but one observed in a single sample for any less of it has no revisit,
+    however long the sample: compare designs that observe targets for most of
+    the period by their longest gaps. Observations outside the period, and of
+    other targets, are left out. A region is observed if any part of it is.
 
     A statistic of a time that some targets do not have is given only if it does
     not depend on them, as their times are longer than the period shows. The
@@ -448,7 +452,7 @@ def summarize_coverage(
     places = get_targets(observations, targets)
     weights = _get_weights(places, weight)
     counted = weights > 0
-    weights = weights[counted] / weights.sum()
+    weights = weights[counted]
     codes, keys = pd.factorize(places["target_hash"].to_numpy()[counted])
     if len(observations) == 0:
         # (which may have no columns)
@@ -472,6 +476,10 @@ def summarize_coverage(
         ).items()
     }
 
+    def to_mean(values: np.ndarray) -> float:
+        # divided once, so that the mean of ones is exactly one
+        return float((weights * values).sum() / weights.sum())
+
     def to_duration(seconds: float) -> pd.Timedelta:
         if not np.isfinite(seconds):
             return pd.NaT
@@ -479,20 +487,23 @@ def summarize_coverage(
 
     summary = {
         "targets": len(codes),
-        "observed_fraction": float(weights[coverage["samples"] > 0].sum()),
-        "revisited_fraction": float(weights[np.isfinite(coverage["revisit"])].sum()),
-        "samples": float(weights @ coverage["samples"]),
+        "observed_fraction": to_mean(coverage["samples"] > 0),
+        "revisited_fraction": to_mean(np.isfinite(coverage["revisit"])),
+        "samples": to_mean(coverage["samples"]),
     }
     for name in names:
         values = coverage[name]
         order = np.argsort(values, kind="stable")
-        # the share of the targets of each time or less (within rounding)
+        # the weight of the targets of each time or less (within rounding)
         share = np.cumsum(weights[order])
-        index = np.searchsorted(share, np.asarray(quantiles) - 1e-9)
-        whole = weights @ values if name == "revisit" else values.max()
+        rounding = len(order) * np.finfo(float).eps
+        index = np.searchsorted(share, (np.asarray(quantiles) - rounding) * share[-1])
+        # all of the targets, however small the weight of the last
+        index[np.asarray(quantiles) == 1] = len(order) - 1
+        whole = to_mean(values) if name == "revisit" else values.max()
         summary[name] = to_duration(whole)
         for column, k in zip(columns[name], index):
-            summary[column] = to_duration(values[order[min(k, len(order) - 1)]])
+            summary[column] = to_duration(values[order[k]])
     return pd.Series(summary, dtype=object)
 
 
