@@ -6,12 +6,12 @@ as tables to read, rather than as a key to compare (see
 An inventory finds the values where the study holds them: in its design
 space, in its other arguments (such as the period of its observations and
 the cost model of its plan), and in what its own functions refer to (the
-globals of its modules, the values they close over, and their defaults, but
-those that a partial function replaces). The study's own classes, whose
-objects it holds or makes, are listed with its functions, by the code of
-their methods, and the values that these refer to and the public constants
-of the classes with its values. A value within others is named by its path,
-such as `plan.sizing.specific_impulse`.
+globals of its modules, what they import themselves, the values they close
+over, and their defaults, but those that a partial function replaces). The
+study's own classes, whose objects it holds or makes, are listed with its
+functions, by the code of their methods, and the values that these refer to
+and the public constants of the classes with its values. A value within
+others is named by its path, such as `plan.sizing.specific_impulse`.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -24,6 +24,7 @@ import functools
 import inspect
 import itertools
 import re
+import sys
 import textwrap
 import types
 from collections.abc import Callable, Iterator, Mapping
@@ -55,12 +56,15 @@ from .nodes import (
     Variable,
 )
 from .sources import (
+    _LOCAL_LOADS,
     _ROOT,
     _global_names,
     _imported_names,
     _is_own_file,
     _is_own_module,
     _is_tatc_module,
+    _loaded_names,
+    _local_imports,
 )
 from .statistics import Statistic
 
@@ -364,28 +368,59 @@ def _source_of(function: types.FunctionType) -> str:
 def _class_source_of(kind: type) -> str:
     """
     Gets the source of a class, or `""` if there is none. It is found by the
-    methods of the class, if it has some, as `inspect` finds none of the
-    classes of notebooks.
+    methods of the class, if it has some, or else in the cells of a notebook,
+    as `inspect` finds none of the classes of notebooks.
     """
     try:
         for method in _methods_of(kind):
             lines, _ = inspect.findsource(method.__code__)
             line = method.__code__.co_firstlineno
-            found = [
-                node
-                for node in ast.walk(ast.parse("".join(lines)))
-                if isinstance(node, ast.ClassDef)
-                and node.name == kind.__name__
-                and node.lineno <= line <= (node.end_lineno or 0)
-            ]
-            if found:
-                node = max(found, key=lambda node: node.lineno)
-                first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
-                text = "".join(lines[first - 1 : node.end_lineno])
-                return textwrap.dedent(text).rstrip()
+            if text := _find_class("".join(lines), kind.__name__, line):
+                return text
+        if kind.__module__ == "__main__" and (text := _cell_source_of(kind)):
+            return text
         return textwrap.dedent(inspect.getsource(kind)).rstrip()
     except (OSError, TypeError, SyntaxError, IndentationError):
         return ""
+
+
+def _find_class(source: str, name: str, line: int | None = None) -> str:
+    """
+    Gets the source of the last class of a name in the source of a module (or
+    the innermost of those around a line), or `""` if there is none.
+    """
+    found = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.ClassDef)
+        and node.name == name
+        and (line is None or node.lineno <= line <= (node.end_lineno or 0))
+    ]
+    if not found:
+        return ""
+    node = max(found, key=lambda node: node.lineno)
+    first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+    # (not by `splitlines`, which also splits at other characters than Python)
+    lines = source.split("\n")[first - 1 : node.end_lineno]
+    return textwrap.dedent("\n".join(lines)).rstrip()
+
+
+def _cell_source_of(kind: type) -> str:
+    """
+    Gets the source of a class of a notebook from the last cell run that
+    defines it (of which IPython keeps the source, as `_ih`), or `""` if there
+    is none, or if the notebook has since given its name to another value.
+    """
+    names = vars(sys.modules["__main__"])
+    if names.get(kind.__qualname__) is not kind:  # (or it is within another)
+        return ""
+    for cell in reversed(names.get("_ih") or []):
+        try:
+            if text := _find_class(cell, kind.__name__):
+                return text
+        except SyntaxError:  # of a cell that did not run
+            continue
+    return ""
 
 
 def _is_own_code(function: types.FunctionType) -> bool:
@@ -944,14 +979,21 @@ class Inventory:
             or (module == "tatc" and "catalog" in names)
             for module, _, names in _imported_names(function.__code__)
         )
-        for name, chains in _global_names(function.__code__).items():
-            if name not in function.__globals__:  # built in, or not defined
-                continue
-            value = function.__globals__[name]
+        referenced = [
+            (name, function.__globals__[name], chains)
+            for name, chains in _global_names(function.__code__).items()
+            if name in function.__globals__  # (rather than built in, or not defined)
+        ]
+        if imported := _local_imports(function):
+            loaded = _loaded_names(function.__code__, _LOCAL_LOADS)
+            referenced += [
+                (name, value, loaded.get(name, set())) for name, value in imported
+            ]
+        for name, value, chains in referenced:
             if not isinstance(value, types.ModuleType):
                 self._add_reference(name, value, function)
                 continue
-            for chain in chains:
+            for chain in sorted(chains):
                 path, item = _attribute(value, chain)
                 if path:
                     own = _is_own_module(value.__name__)
