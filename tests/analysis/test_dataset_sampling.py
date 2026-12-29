@@ -12,6 +12,7 @@ import pytest
 import shapely
 
 from tatc.analysis import _weighted_means, sample_dataset, sample_field
+from tatc.utils._grids import FieldGrid
 
 xr = pytest.importorskip("xarray")
 
@@ -281,6 +282,47 @@ class TestSampleDataset(unittest.TestCase):
             )
             np.testing.assert_allclose(result[name], expected[name])
 
+    def test_coordinates_in_time(self):
+        """
+        Test that variables with and without a time are sampled on a grid whose
+        coordinates vary in time (as of a WRF run), as at its first time.
+        """
+        dataset = self.dataset[["T", "PS", "PHIS"]]
+        longitude, latitude = np.meshgrid(dataset.lon, dataset.lat)
+        fixed = dataset.drop_vars(["lat", "lon"]).rename(lat="y", lon="x")
+        fixed = fixed.assign_coords(
+            XLAT=(("y", "x"), latitude), XLONG=(("y", "x"), longitude)
+        )
+        north = 5.0 * np.arange(4)[:, None, None]
+        moving = fixed.assign_coords(
+            XLAT=(("time", "y", "x"), latitude + north),
+            XLONG=(("time", "y", "x"), longitude + 0 * north),
+        )
+        for method in ("footprint", "nearest"):
+            with self.subTest(method=method):
+                expected = sample_dataset(self.observations, fixed, method=method)
+                result = sample_dataset(self.observations, moving, method=method)
+                self.assertIn("PHIS", result)
+                xr.testing.assert_allclose(result, expected)
+                alone = sample_dataset(self.observations, moving, "PHIS", method=method)
+                np.testing.assert_allclose(alone.PHIS, expected.PHIS)
+
+    def test_booleans(self):
+        """
+        Test that a variable of booleans (as a mask of the land) is sampled as
+        one of zeros and ones, by each method.
+        """
+        land = self.dataset["PHIS"] > 0
+        dataset = self.dataset[["PS"]].assign(land=land)
+        numbers = dataset.assign(land=land.astype(float))
+        for method in ("footprint", "nearest", "linear"):
+            with self.subTest(method=method):
+                result = sample_dataset(self.observations, dataset, method=method)
+                self.assertGreater(np.isfinite(result.land).sum(), 0)
+                xr.testing.assert_equal(
+                    result, sample_dataset(self.observations, numbers, method=method)
+                )
+
     def test_no_observations(self):
         """
         Test that no observations give a dataset of none.
@@ -313,6 +355,94 @@ class TestSampleDataset(unittest.TestCase):
                 sample_dataset(self.observations, self.dataset, **options)
         with self.assertRaisesRegex(ValueError, "sample_along"):
             sample_dataset(self.observations.drop(columns="sample_along"), self.dataset)
+
+
+class TestRefinedMesh(unittest.TestCase):
+    """
+    Unit tests for the cells weighted at once on grids of cells of different
+    sizes.
+    """
+
+    def _check(self, dataset):
+        """Checks that parts have few cells near samples of many cells, without
+        changing the means over their footprints."""
+        count = 40
+        rng = np.random.default_rng(3)
+        observations = gpd.GeoDataFrame(
+            {
+                "epoch": [TIMES[0].tz_localize("UTC")] * count,
+                "sample_along": 30e3,
+                "sample_cross": 30e3,
+                "sample_azimuth": 0.0,
+            },
+            geometry=shapely.points(
+                rng.uniform(0.4, 0.6, count), rng.uniform(0.4, 0.6, count)
+            ),
+            crs="EPSG:4326",
+        )
+        found = []
+        cells_within = FieldGrid.cells_within
+
+        def find_cells(grid, longitude, *args):
+            owner, index = cells_within(grid, longitude, *args)
+            found.append((len(longitude), len(index)))
+            return owner, index
+
+        expected = sample_dataset(observations, dataset)
+        with (
+            mock.patch.object(_weighted_means, "_CHUNK", 10_000),
+            mock.patch.object(FieldGrid, "cells_within", find_cells),
+        ):
+            result = sample_dataset(observations, dataset)
+        self.assertEqual(sum(samples for samples, _ in found), count)
+        # (about 5,000 cells within the reach of each sample)
+        self.assertGreater(sum(cells for _, cells in found), 100_000)
+        for samples, cells in found:
+            self.assertTrue(cells <= 10_000 or samples == 1)
+        xr.testing.assert_allclose(result, expected)
+
+    def test_unstructured(self):
+        """
+        Test a mesh of coarse cells with a small refined area.
+        """
+        coarse = np.meshgrid(np.arange(-179.5, 180.0, 2), np.arange(-89.5, 90.0, 2))
+        fine = np.meshgrid(np.arange(0.0, 1.0, 0.01), np.arange(0.0, 1.0, 0.01))
+        longitude, latitude = (
+            np.concatenate([a.ravel(), b.ravel()]) for a, b in zip(coarse, fine)
+        )
+        values = np.random.default_rng(4).normal(size=(1, len(longitude)))
+        self._check(
+            xr.Dataset(
+                {"T": (("time", "cell"), values)},
+                coords={
+                    "time": TIMES[:1],
+                    "lat": ("cell", latitude),
+                    "lon": ("cell", longitude),
+                },
+            )
+        )
+
+    def test_regular(self):
+        """
+        Test a regular grid of latitudes and longitudes closer together in a
+        small area.
+        """
+        fine, step = np.arange(0.0, 1.0, 0.01), 0.5
+        latitude = np.concatenate(
+            [np.arange(-80, 0, step), fine, np.arange(1, 80, step)]
+        )
+        longitude = np.concatenate(
+            [np.arange(-180, 0, step), fine, np.arange(1, 180, step)]
+        )
+        values = np.random.default_rng(4).normal(
+            size=(1, len(latitude), len(longitude))
+        )
+        self._check(
+            xr.Dataset(
+                {"T": (("time", "lat", "lon"), values)},
+                coords={"time": TIMES[:1], "lat": latitude, "lon": longitude},
+            )
+        )
 
 
 class TestWeightsByObservation(unittest.TestCase):

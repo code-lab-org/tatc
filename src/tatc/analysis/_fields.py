@@ -15,6 +15,8 @@ import numpy as np
 import pandas as pd
 
 from ..utils._grids import (
+    LATITUDE_NAMES,
+    LONGITUDE_NAMES,
     FieldGrid,
     continuous_longitudes,
     longitudes_go_around,
@@ -184,6 +186,24 @@ def get_grid(field: Any, dimensions: Mapping[str, str], time_dim: str) -> FieldG
     return FieldGrid.from_field(
         field, dimensions.get("lat"), dimensions.get("lon"), time_dim
     )
+
+
+def fix_coordinates(field: Any, dimensions: Mapping[str, str], time_dim: str) -> Any:
+    """
+    Fixes the latitudes and longitudes of the grid of a field (or of the grids
+    of a dataset) that vary in time (as of a WRF run) at those of its first
+    time (see `tatc.utils._grids.FieldGrid.from_field`), so that they do not
+    depend on the times selected from it, and are also those of the variables
+    of a dataset without a time.
+    """
+    fixed = {}
+    for key, names in (("lat", LATITUDE_NAMES), ("lon", LONGITUDE_NAMES)):
+        for name in (dimensions[key],) if dimensions.get(key) else names:
+            if name in field.coords:
+                coordinate = field.coords[name]
+                if time_dim in coordinate.dims and coordinate.ndim > 1:
+                    fixed[name] = coordinate.isel({time_dim: 0}, drop=True)
+    return field.assign_coords(fixed) if fixed else field
 
 
 def _check_method(grid: FieldGrid, method: str) -> None:
@@ -467,6 +487,9 @@ def sample_values(
             field, lat_dim, lon_dim, longitude, latitude, method, "sample"
         )
         if method == "linear":
+            if indexed.dtype.kind == "b":
+                # (nor are booleans, such as those of a mask)
+                indexed = indexed.astype(float)
             # (times of different resolutions are not interpolated)
             sample_times = sample_times.astype("datetime64[ns]")
             indexed = indexed.assign_coords(

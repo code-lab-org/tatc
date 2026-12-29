@@ -26,6 +26,7 @@ from ._inputs import to_geographic
 from ._radiometer import sample_radiometer
 from ._fields import (
     field_times,
+    fix_coordinates,
     get_dimension,
     get_grid,
     get_nearest_cells,
@@ -110,9 +111,13 @@ def _select_level(field: Any, vertical: str, level: float) -> Any:
     """
     Selects a level of a field: the values at a value of its vertical
     coordinate, interpolated linearly between the levels around it (`NaN`
-    beyond its levels).
+    beyond its levels), or at a position (from zero) among levels without a
+    coordinate.
     """
     coordinate = field[vertical].to_numpy()
+    if vertical not in field.coords:
+        # (so that the levels selected keep their positions)
+        field = field.assign_coords({vertical: coordinate})
     if np.any(coordinate == level):
         return field.sel({vertical: level})
     below, above = coordinate[coordinate < level], coordinate[coordinate > level]
@@ -165,7 +170,6 @@ def _weigh_field(field: Any, vertical: str, weights: np.ndarray, time_dim: str) 
         levels = field.isel({time_dim: slice(step, step + 1)}).load()
         total = levels.fillna(0).dot(weight, dim=vertical)
         totals.append(total.where(levels.notnull().any(vertical)))
-    # (a field has the coordinates of its first time, if they vary in time)
     result = xr.concat(totals, dim=time_dim, coords="minimal", compat="override")
     return result.assign_attrs(field.attrs).rename(field.name)
 
@@ -366,6 +370,7 @@ def sample_field(
         return result
     dimensions = dict(dimensions or {})
     time_dim = get_dimension(field, ["time"], dimensions.get("time"))
+    field = fix_coordinates(field, dimensions, time_dim)
     vertical = _get_vertical(
         field, get_grid(field, dimensions, time_dim), time_dim, dimensions
     )
@@ -604,6 +609,7 @@ def sample_dataset(  # pylint: disable=too-many-locals
         dataset = dataset.to_dataset(name=dataset.name or "value")
     dimensions = dict(dimensions or {})
     time_dim = dimensions.setdefault("time", "time")
+    dataset = fix_coordinates(dataset, dimensions, time_dim)
     found = _find_variables(dataset, variables, dimensions, time_dim)
     times = pd.to_datetime(get_observation_times(observations, time_column), utc=True)
     observations = to_geographic(observations)

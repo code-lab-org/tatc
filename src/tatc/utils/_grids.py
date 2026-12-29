@@ -567,10 +567,13 @@ class FieldGrid:
             return self._window_cells(longitude, latitude, reach)
         # places with about as many cells at once, as each has as many candidates
         owners, cells = [], []
-        order = np.round(np.log2(np.maximum(reach, 1.0)))
+        counts = self.estimate_cells(longitude, latitude, reach)
+        order = np.ceil(np.log2(np.maximum(counts, 1)))
         for value in np.unique(order):
             rows = np.flatnonzero(order == value)
-            index = self._tree_candidates(longitude[rows], latitude[rows], reach[rows])
+            index = self._tree_candidates(
+                longitude[rows], latitude[rows], reach[rows], int(counts[rows].max())
+            )
             owner, column = np.nonzero(index >= 0)
             owners.append(rows[owner])
             cells.append(index[owner, column])
@@ -579,13 +582,19 @@ class FieldGrid:
         return owner[order], index[order]
 
     def estimate_cells(
-        self, latitude: npt.NDArray[np.float64], reach: npt.NDArray[np.float64]
-    ) -> npt.NDArray[np.float64]:
+        self,
+        longitude: npt.NDArray[np.float64],
+        latitude: npt.NDArray[np.float64],
+        reach: npt.NDArray[np.float64],
+    ) -> npt.NDArray[np.intp]:
         """
-        Estimates the number of cells within a distance of each place (see
-        `cells_within`), or somewhat more.
+        Counts the cells within a distance of each place (see `cells_within`),
+        or, of a regular grid, those of the rows and columns that it reaches
+        (somewhat more), without listing them, whatever the sizes of the
+        cells near it.
 
         Args:
+            longitude (numpy.typing.NDArray): The longitudes (degrees).
             latitude (numpy.typing.NDArray): The latitudes (degrees).
             reach (numpy.typing.NDArray): The distance (meters) from each
                 place.
@@ -593,19 +602,22 @@ class FieldGrid:
         Returns:
             numpy.typing.NDArray: the numbers of cells
         """
-        angle = reach / constants.EARTH_MEAN_RADIUS
         if self.kind != "regular":
-            cell = np.median(2 * self.reach[np.isfinite(self.reach)] ** 2)
-            return np.minimum(np.pi * angle**2 / cell + 1, len(self.valid))
-        angle = np.degrees(angle)
-        rows = 2 * angle / median_step(np.sort(self.latitude)) + 1
+            return self.tree.query_ball_point(
+                unit_vectors(longitude, latitude), _chords(reach), return_length=True
+            )
+        angle = np.degrees(_angles_within(reach))
+        ordered = np.sort(self.latitude)
+        rows = np.searchsorted(ordered, latitude + angle, side="right")
+        rows -= np.searchsorted(ordered, latitude - angle, side="left")
         # (as wide as at the farthest latitude reached)
         farthest = np.minimum(np.abs(latitude) + angle, 89.99)
-        columns = 2 * angle / np.cos(np.radians(farthest))
-        columns = columns / median_step(np.sort(self.longitude)) + 1
-        return np.minimum(rows, len(self.latitude)) * np.minimum(
-            columns, len(self.longitude)
-        )
+        width = np.minimum(angle / np.cos(np.radians(farthest)), 180)
+        turns = _repeat_turns(np.sort(self.longitude))
+        center = self.to_field_longitudes(longitude)
+        columns = np.searchsorted(turns, center + width, side="right")
+        columns -= np.searchsorted(turns, center - width, side="left")
+        return rows * np.minimum(columns, len(self.longitude))
 
     def _window_cells(
         self,
@@ -619,10 +631,7 @@ class FieldGrid:
         within the difference of longitude at which a circle of that distance
         about the place crosses the row.
         """
-        # (a little farther, for rounding and distances in a tangent plane)
-        sine = np.minimum(reach / constants.EARTH_MEAN_RADIUS, np.pi)
-        angle = np.where(sine < 1, np.arcsin(np.minimum(sine, 1)), sine)
-        angle = np.minimum(angle * (1 + 1e-6) + 1e-9, np.pi)
+        angle = _angles_within(reach)
         row_order = np.argsort(self.latitude, kind="stable")
         rows = self.latitude[row_order]
         low = np.searchsorted(rows, latitude - np.degrees(angle), side="left")
@@ -641,8 +650,7 @@ class FieldGrid:
         count = len(self.longitude)
         column_order = np.argsort(self.longitude, kind="stable")
         ordered = self.longitude[column_order]
-        # the columns, a turn to either side, too
-        turns = np.concatenate([ordered - 360, ordered, ordered + 360])
+        turns = _repeat_turns(ordered)
         center = self.to_field_longitudes(longitude)[owner]
         first = np.searchsorted(turns, center - width, side="left")
         last = np.searchsorted(turns, center + width, side="right")
@@ -656,30 +664,42 @@ class FieldGrid:
         longitude: npt.NDArray[np.float64],
         latitude: npt.NDArray[np.float64],
         reach: npt.NDArray[np.float64],
+        count: int,
     ) -> npt.NDArray[np.intp]:
         """
         Finds the cells of a grid that is not regular within a distance of
-        each place (see `cells_within`), as the nearest cells (by a number
-        estimated from the cells' size, doubled while any place has that many
-        within its distance), with `-1` for none.
+        each place (see `cells_within`), of at most a number of cells each (see
+        `estimate_cells`), as the nearest cells, with `-1` for none.
         """
-        vectors = unit_vectors(longitude, latitude)
-        angle = reach / constants.EARTH_MEAN_RADIUS
-        chord = 2 * np.sin(np.minimum(angle, np.pi) / 2)
-        cell = np.median(2 * self.reach[np.isfinite(self.reach)] ** 2)
-        total = len(self.valid)
-        count = int(min(total, np.ceil(1.5 * np.pi * np.max(angle) ** 2 / cell) + 4))
-        while True:
-            distance, index = self.tree.query(
-                vectors, k=count, distance_upper_bound=float(np.max(chord))
-            )
-            distance = np.reshape(distance, (len(vectors), -1))
-            index = np.reshape(index, (len(vectors), -1))
-            if count >= total or not np.any(np.isfinite(distance[:, -1])):
-                break
-            count = min(total, 2 * count)
+        vectors, chord = unit_vectors(longitude, latitude), _chords(reach)
+        # (cells at the upper bound itself are left out)
+        distance, index = self.tree.query(
+            vectors,
+            k=max(count, 1),
+            distance_upper_bound=float(np.max(chord)) * (1 + 1e-9),
+        )
+        distance = np.reshape(distance, (len(vectors), -1))
+        index = np.reshape(index, (len(vectors), -1))
         found = np.isfinite(distance) & (distance <= chord[:, None])
-        return np.where(found, self.valid[np.minimum(index, total - 1)], -1)
+        return np.where(found, self.valid[np.minimum(index, len(self.valid) - 1)], -1)
+
+
+def _angles_within(reach: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Gets the central angles (radians) within distances (meters), a little
+    farther, for rounding and distances in a tangent plane."""
+    sine = np.minimum(reach / constants.EARTH_MEAN_RADIUS, np.pi)
+    angle = np.where(sine < 1, np.arcsin(np.minimum(sine, 1)), sine)
+    return np.minimum(angle * (1 + 1e-6) + 1e-9, np.pi)
+
+
+def _chords(reach: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Gets the chords on the unit sphere of distances (meters) on the Earth."""
+    return 2 * np.sin(np.minimum(reach / constants.EARTH_MEAN_RADIUS, np.pi) / 2)
+
+
+def _repeat_turns(longitude: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Gets sorted longitudes (degrees) with those a turn to either side."""
+    return np.concatenate([longitude - 360, longitude, longitude + 360])
 
 
 def _expand(

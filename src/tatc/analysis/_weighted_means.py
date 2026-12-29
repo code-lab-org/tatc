@@ -199,16 +199,22 @@ class SampleWeights:
                 & (self.area > self.areas[self.nearest])
             )
 
+    def _get_reach(self, rows: np.ndarray) -> np.ndarray:
+        """
+        Gets the distance (meters, on a sphere) within which to find the cells
+        of samples (by position).
+        """
+        # (regions reach a distance on the ellipsoid, up to 1% more on a sphere)
+        return self.reach[rows] * (1.0 if self.method == "footprint" else 1.01)
+
     def _get(self, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Gets the cells near samples (by position): the sample (in order) of
         each, its flat index, and its weight (with its area), of those with
         weight.
         """
-        # (regions reach a distance on the ellipsoid, up to 1% more on a sphere)
-        reach = self.reach[rows] * (1.0 if self.method == "footprint" else 1.01)
         owner, index = self.grid.cells_within(
-            self.longitude[rows], self.latitude[rows], reach
+            self.longitude[rows], self.latitude[rows], self._get_reach(rows)
         )
         cell_longitude, cell_latitude = self.grid.positions(index)
         if self.method == "footprint":
@@ -264,7 +270,9 @@ class SampleWeights:
         weighted = self.is_weighted()[rows]
         size = np.ones(len(rows))
         size[weighted] += self.grid.estimate_cells(
-            self.latitude[rows[weighted]], self.reach[rows[weighted]]
+            self.longitude[rows[weighted]],
+            self.latitude[rows[weighted]],
+            self._get_reach(rows[weighted]),
         )
         for part in _split(size, _CHUNK):
             among = part.start + np.flatnonzero(weighted[part])
@@ -472,9 +480,15 @@ def _get_regions(
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Gets the distance (meters) from the center of each region (see
-    `get_centers`) within which to find its cells (to the farthest corner of
+    `get_centers`) within which to find its cells (to the farthest point of
     the bounds of any of its parts), and its geodesic area (square meters,
     zero for points and lines).
+
+    The farthest point of bounds is on their meridian farthest from that of
+    the center (as distances grow with the difference of longitude at any
+    latitude): at one of their corners, or, more than 90 degrees from the
+    center's meridian, between them, at the latitude nearest that of the
+    farthest point of the meridian.
     """
     # pylint: disable=import-outside-toplevel
     from pyproj import Geod
@@ -483,12 +497,21 @@ def _get_regions(
     parts, owner = shapely.get_parts(geometry, return_index=True)
     bounds = shapely.bounds(parts)
     reach = np.zeros(len(geometry))
-    for corner in ((0, 1), (0, 3), (2, 1), (2, 3)):
+    west, south, east, north = bounds.T
+    # the greatest difference of longitude, of 180 degrees if within the bounds
+    middle = (west + east) / 2 - longitude[owner]
+    middle = np.abs((middle + 180) % 360 - 180)
+    difference = np.radians(np.minimum(middle + (east - west) / 2, 180))
+    center = np.radians(latitude[owner])
+    farthest = np.degrees(
+        np.arctan2(-np.sin(center), -np.cos(center) * np.cos(difference))
+    )
+    for parallel in (south, north, np.clip(farthest, south, north)):
         _, _, distance = geod.inv(
             longitude[owner],
             latitude[owner],
-            bounds[:, corner[0]],
-            bounds[:, corner[1]],
+            longitude[owner] + np.degrees(difference),
+            parallel,
         )
         np.fmax.at(reach, owner, np.asarray(distance, dtype=float))
     area = np.array([abs(geod.geometry_area_perimeter(shape)[0]) for shape in geometry])

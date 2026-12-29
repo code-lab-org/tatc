@@ -173,7 +173,7 @@ class TestFieldGrid(unittest.TestCase):
                 for k in range(40):
                     _, alone = grid.cells_within(places[0][k], places[1][k], reach[k])
                     self.assertEqual(set(index[owner == k]), set(alone))
-                estimate = grid.estimate_cells(places[1], reach)
+                estimate = grid.estimate_cells(*places, reach)
                 if grid.kind == "regular":
                     self.assertTrue(
                         np.all(np.bincount(owner, minlength=40) <= estimate)

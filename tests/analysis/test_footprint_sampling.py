@@ -399,6 +399,45 @@ class TestAreaSampling(unittest.TestCase):
             sampled = sample_field(regions, field, method="area")
             np.testing.assert_allclose(sampled.value, 4.0)
 
+    def test_wide_regions(self):
+        """Regions wider than half the globe have all of their cells, also those
+        farther from their centers than the corners of their bounds."""
+        lon, lat = np.arange(-179.0, 180.0, 2.0), np.arange(-89.0, 90.0, 2.0)
+        regular = _field(lambda hour, lon, lat: np.abs(lon) + lat, lon, lat)
+        cap = box(-180, 60, 180, 90).segmentize(5)
+        for region in (
+            box(-150, -60, 150, 60),
+            box(-180, -30, 180, 30).segmentize(5),
+            box(-170, -20, 100, 50),
+            MultiPolygon([box(-180, -90, 0, 90), box(0, -90, 180, 90)]),
+            MultiPolygon([box(100, -40, 180, 10), box(-180, -40, 60, 10)]),
+            cap,
+        ):
+            west, south, east, north = np.transpose(
+                [part.bounds for part in getattr(region, "geoms", [region])]
+            )
+            inside = ((lon[:, None] > west) & (lon[:, None] < east)).any(axis=1) & (
+                (lat[:, None] > south) & (lat[:, None] < north)
+            ).any(axis=1)[:, None]
+            weight = inside * np.cos(np.radians(lat))[:, None]
+            expected = np.average(np.abs(lon) + lat[:, None], weights=weight)
+            for field in (regular, _unstructured(regular)):
+                with self.subTest(region=region.bounds, dims=field.dims):
+                    if field is not regular:
+                        areas = regular.isel(time=0) * 0 + np.cos(
+                            np.radians(regular.lat)
+                        )
+                        field = field.assign_coords(
+                            cell_area=("cell", 4e10 * areas.values.ravel())
+                        )
+                    observations = gpd.GeoDataFrame(
+                        {"epoch": [START]}, geometry=[region], crs="EPSG:4326"
+                    )
+                    sampled = sample_field(observations, field, method="area")
+                    self.assertAlmostEqual(sampled["value"][0], expected, places=6)
+                    if field is regular:
+                        self.assertAlmostEqual(sampled["value_valid_fraction"][0], 1)
+
     def test_points(self):
         """Points (without area) take the value of their nearest cell."""
         field = _field(lambda h, lon, lat: lon + 0 * lat)
