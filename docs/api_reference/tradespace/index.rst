@@ -28,7 +28,7 @@ before::
     front = summary[summary.pareto]
 
     refinement = refine(study, criteria, results)  # replicates where efficiency is uncertain
-    confirmation = confirm(study, criteria, refinement.results)  # the front, with new replicates
+    confirmation = confirm(study, criteria, refinement.results, refinement.designs)  # with new replicates
 
 1. **Define** a design space (:doc:`define`): design variables, choices and
    repetitions, constraints, and uncertain parameters, which each replicate
