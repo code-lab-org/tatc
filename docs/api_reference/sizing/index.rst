@@ -25,6 +25,9 @@ Spacecraft
 .. autopydantic_model:: tatc.sizing.SizedSpacecraft
    :members: feasible, emission_potential, power_margin
 
+.. autopydantic_model:: tatc.sizing.MassBudget
+   :members: estimate, predicted, dry, wet, to_frame
+
 .. autodata:: tatc.sizing.orbits.LIFETIME_HORIZON
 
 .. autoexception:: tatc.sizing.OrbitError
@@ -39,6 +42,13 @@ Power Systems
 
 .. autopydantic_model:: tatc.sizing.SizedPowerSystem
    :members: mass
+
+.. autopydantic_model:: tatc.sizing.DutyCycles
+
+.. autopydantic_model:: tatc.sizing.PowerBudget
+   :members: peak, daylight, eclipse, to_frame
+
+.. autopydantic_model:: tatc.sizing.LoadItem
 
 .. autofunction:: tatc.sizing.compute_eclipse_fraction
 

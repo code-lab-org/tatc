@@ -534,13 +534,13 @@ class TestElectricPropulsion(unittest.TestCase):
         self.assertAlmostEqual(
             system.get_worst_beta_angle(800e3, (0, 64), 5), 56.5, delta=0.5
         )
-        worst = _get_worst_case(system, orbit, 5, ranges)
+        worst = _get_worst_case(system, orbit, 5, ranges, (1.0, 1.0))
         angles = [system.get_worst_beta_angle(800e3, r, 5) for r in ranges]
         areas = [system.get_area_per_power(800e3, angle, 5) for angle in angles]
-        self.assertAlmostEqual(worst.area_per_power, max(areas))
+        self.assertAlmostEqual(worst.array_area, max(areas))
         self.assertEqual(worst.beta_angle, angles[areas.index(max(areas))])
         self.assertLess(
-            worst.area_per_power,
+            worst.array_area,
             system.get_area_per_power(
                 800e3, system.get_worst_beta_angle(800e3, (0, 64), 5), 5
             ),
