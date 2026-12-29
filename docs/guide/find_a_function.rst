@@ -167,7 +167,7 @@ Mission Design and Trade Studies
      - :py:obj:`~tatc.tradespace.FailureModel`, :py:obj:`~tatc.tradespace.MissionPlan`, :py:obj:`~tatc.tradespace.Stage`
      - :doc:`/examples/tradespace/PlanForFailures`, :doc:`/examples/tradespace/PlanDeployment`
    * - How large a spacecraft, and how much propellant?
-     - :py:obj:`~tatc.sizing.size_spacecraft`, :py:obj:`~tatc.sizing.compute_delta_v_budget`
+     - :py:obj:`~tatc.sizing.size_spacecraft`, :py:obj:`~tatc.sizing.compute_delta_v_budget`, :py:obj:`~tatc.sizing.compute_station_keeping`
      - :doc:`/examples/sizing/SizeSpacecraft`
    * - How much mass and power with margins, and with loads by activity?
      - :py:obj:`~tatc.sizing.SpacecraftSizing`, :py:obj:`~tatc.sizing.MassBudget`, :py:obj:`~tatc.sizing.PowerBudget`

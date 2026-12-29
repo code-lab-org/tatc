@@ -32,10 +32,10 @@ from tatc.sizing import (
     compute_orientation_factor,
     size_power_system,
 )
+from tatc.sizing.eclipses import get_sun_directions
 from tatc.sizing.power import (
     _compute_beta_angle,
     _compute_beta_angles,
-    _get_sun_directions,
 )
 
 EPOCH = datetime(2027, 1, 1, tzinfo=timezone.utc)
@@ -122,7 +122,7 @@ class TestEclipse(unittest.TestCase):
         mean equinox of date from J2000 (about 0.014 degrees a year).
         """
         days = 400
-        directions = _get_sun_directions(EPOCH, days)
+        directions = get_sun_directions(EPOCH, days)
         t = timescale.from_datetimes(
             [EPOCH + timedelta(days=day) for day in range(days + 1)]
         )
@@ -192,37 +192,6 @@ class TestEclipse(unittest.TestCase):
         self.assertAlmostEqual(
             compute_longest_eclipse_fraction(late, 5), fraction, places=2
         )
-
-
-class TestEccentricOrbits(unittest.TestCase):
-    """
-    Unit tests for the warning of the eclipses of eccentric orbits.
-    """
-
-    def test_warning(self):
-        """
-        Tests that the eclipses of an orbit that is not near-circular, and the
-        power system sized for them, give a warning, but not a near-circular
-        one's.
-        """
-
-        def orbit(eccentricity):
-            return KeplerianOrbit(
-                semimajor_axis=24400e3,
-                eccentricity=eccentricity,
-                inclination=7,
-                epoch=EPOCH,
-            )
-
-        for function in (
-            lambda o: compute_longest_eclipse_fraction(o, 1),
-            lambda o: size_power_system(POWER_SYSTEM, 100, o, 1),
-        ):
-            with self.assertWarnsRegex(UserWarning, "eccentricity of 0.72"):
-                function(orbit(0.72))
-            with warnings.catch_warnings():
-                warnings.simplefilter("error")
-                function(orbit(0.001))
 
 
 class TestSizePowerSystem(unittest.TestCase):

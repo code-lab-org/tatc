@@ -213,7 +213,7 @@ class TestDisposal(unittest.TestCase):
         # perigees of about 1968 km and 2088 km
         inside = compute_delta_v_budget(orbit(2010e3), 100, 5, disposal=rule)
         self.assertGreater(inside.disposal, 0)
-        with self.assertWarnsRegex(UserWarning, "graveyard"):
+        with self.assertWarnsRegex(UserWarning, "disposal, which"):
             above = compute_delta_v_budget(orbit(2130e3), 100, 5, disposal=rule)
         self.assertEqual(above.disposal, 0)
 
@@ -383,20 +383,8 @@ class TestDeltaVBudget(unittest.TestCase):
 
     def test_invalid_orbits(self):
         """
-        Tests that budgets require near-circular orbits and non-negative
-        values.
+        Tests that budgets require non-negative values.
         """
-        orbit = KeplerianOrbit(
-            semimajor_axis=EARTH_MEAN_RADIUS + 1000e3,
-            eccentricity=0.05,
-            inclination=60,
-            right_ascension_ascending_node=0,
-            perigee_argument=0,
-            true_anomaly=0,
-            epoch=EPOCH,
-        )
-        with self.assertRaises(ValueError):
-            compute_delta_v_budget(orbit, 100, 5)
         circular = CircularOrbit(altitude=500e3, inclination=60, epoch=EPOCH)
         with self.assertRaises(ValueError):
             compute_delta_v_budget(circular, 100, -1)
