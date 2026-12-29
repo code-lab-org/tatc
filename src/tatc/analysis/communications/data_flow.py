@@ -493,10 +493,11 @@ class DataFlowResult:
         schedule (pandas.DataFrame): The links taken, as runs of consecutive
             cells: `satellite`, `transmitter`, `ground_station`, `relay`,
             `relay_satellite`, `start`, `end`, the `volume` (bits) delivered,
-            the `mean_rate` (bits per second) of the link, and the
+            the `mean_rate` (bits per second) of the link, the
             `transmit_time` in which it sends the volume (less than from its
             start to its end, which are those of cells, if the contact or the
-            data stored starts or ends within a cell, or the link is held).
+            data stored starts or ends within a cell, or the link is held),
+            and the `capacity` (bits), the most that it could send.
         storage (pandas.DataFrame): The storage of each satellite at the end
             of each cell of the grid of time: `satellite`, `time`, `backlog`
             (bits), and the cumulative volumes `generated`, `delivered`, and
@@ -677,7 +678,8 @@ def _get_runs(
     """
     Gets the runs of a schedule of links (see `_simulate`): consecutive
     cells of a contact and transmitter, with their `start`, `end` (at most
-    that of the grid of time), `volume`, `mean_rate`, and `transmit_time`.
+    that of the grid of time), `volume`, `mean_rate`, `transmit_time`, and
+    `capacity`.
     """
     columns = ["satellite", "transmitter", *_ENDPOINT_COLUMNS]
     if schedule.empty:
@@ -689,6 +691,7 @@ def _get_runs(
                 "volume": pd.Series([], dtype=float),
                 "mean_rate": pd.Series([], dtype=float),
                 "transmit_time": pd.Series([], dtype="timedelta64[ns]"),
+                "capacity": pd.Series([], dtype=float),
             }
         )
     frame = schedule.sort_values(
@@ -709,7 +712,7 @@ def _get_runs(
         _first=("cell", "first"),
         _last=("cell", "last"),
         volume=("volume", "sum"),
-        _capacity=("capacity", "sum"),
+        capacity=("capacity", "sum"),
         _seconds=("_seconds", "sum"),
         _sending=("_sending", "sum"),
     )
@@ -724,12 +727,22 @@ def _get_runs(
         ),
         to_utc_timestamp(end).as_unit("ns"),
     )
-    runs["mean_rate"] = runs["_capacity"] / runs["_seconds"]
+    runs["mean_rate"] = runs["capacity"] / runs["_seconds"]
     runs["transmit_time"] = pd.to_timedelta(runs["_sending"], unit="s").dt.as_unit("ns")
     runs = runs.sort_values(["start", "satellite"], kind="stable").reset_index(
         drop=True
     )
-    return runs[[*columns, "start", "end", "volume", "mean_rate", "transmit_time"]]
+    return runs[
+        [
+            *columns,
+            "start",
+            "end",
+            "volume",
+            "mean_rate",
+            "transmit_time",
+            "capacity",
+        ]
+    ]
 
 
 def _get_endpoint_by_cell(

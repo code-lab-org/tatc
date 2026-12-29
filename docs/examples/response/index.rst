@@ -13,7 +13,8 @@ agile satellites to image them:
    responses of places to events at any time.
 #. :doc:`CheckPlanResources`: whether a satellite can store, downlink, and
    power plans of more and more images, by the flow of their data to one
-   antenna and the charge of its battery through each eclipse.
+   antenna and the charge of its battery through each eclipse; and plans
+   within its storage.
 
 .. toctree::
   :hidden:
