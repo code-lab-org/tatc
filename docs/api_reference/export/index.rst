@@ -5,7 +5,7 @@ Export Functions
 Export functions write the observations of an observing system simulation
 experiment (OSSE) to the files of other tools, such as data assimilation
 systems. They require the optional `osse` dependencies
-(``pip install tatc[osse]``).
+(``pip install "tatc[osse]"``).
 
 CF-netCDF Point Files
 ---------------------

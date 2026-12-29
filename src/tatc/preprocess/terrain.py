@@ -13,7 +13,7 @@ readable by `rasterio` (a local GeoTIFF, another public COG dataset, etc.)
 also works, whatever its coordinate reference system or convention of
 longitudes.
 
-Requires the optional `rasterio` dependency: `pip install tatc[preprocess]`.
+Requires the optional `rasterio` dependency: `pip install "tatc[preprocess]"`.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """

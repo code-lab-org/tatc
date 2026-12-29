@@ -1,7 +1,7 @@
 """
 Visualizes the results of TAT-C analyses with matplotlib and cartopy
 (optional dependencies, imported when a plot is drawn: `pip install
-tatc[visualization]`).
+"tatc[visualization]"`).
 
 Maps (see `tatc.visualization.maps`) draw layers in longitude and latitude
 on map axes in a projection (`create_map`): results colored by a value or by

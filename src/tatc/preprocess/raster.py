@@ -3,7 +3,7 @@ Raster preprocessing utilities: read gridded weights (for example,
 population counts or densities) from a GeoTIFF for weighted random point
 generation (`tatc.generation.generate_points_random`).
 
-Requires the optional `rasterio` dependency: `pip install tatc[preprocess]`.
+Requires the optional `rasterio` dependency: `pip install "tatc[preprocess]"`.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -22,7 +22,7 @@ try:
 except ImportError as error:
     raise ImportError(
         "tatc.preprocess.raster requires the optional 'rasterio' "
-        "dependency; install it via `pip install tatc[preprocess]`."
+        'dependency; install it via `pip install "tatc[preprocess]"`.'
     ) from error
 
 from ..utils._polygons import unproject_polygons

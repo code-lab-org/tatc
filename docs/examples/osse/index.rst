@@ -43,7 +43,7 @@ system is first observed, for each local time of the satellite's orbit.
 Each OSSE downloads the part of its nature run that it needs once, to a
 ``data`` directory beside it. The notebooks require::
 
-  pip install tatc[osse]
+  pip install "tatc[osse]"
 
 .. toctree::
   :hidden:

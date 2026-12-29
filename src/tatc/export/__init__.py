@@ -3,7 +3,7 @@ Functions to export the results of TAT-C to the files of other tools: the
 observations of an observing system simulation experiment (OSSE) as
 CF-netCDF point files (`to_cf_netcdf`, requires xarray) and as the IODA files
 of the Joint Effort for Data assimilation Integration (JEDI, `to_ioda`,
-requires netCDF4), both installed with `pip install tatc[osse]` and imported
+requires netCDF4), both installed with `pip install "tatc[osse]"` and imported
 when an export is made.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>

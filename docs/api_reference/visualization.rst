@@ -7,7 +7,7 @@ Visualization
 
 Plots draw the results of analyses with matplotlib and cartopy, which require
 the optional `visualization` dependencies (``pip install
-tatc[visualization]``). The :doc:`../examples/getting_started/VisualizeResults`
+"tatc[visualization]"``). The :doc:`../examples/getting_started/VisualizeResults`
 example shows each plot. Each map layer draws on map axes (from
 ``create_map``, or new ones) and returns them, so that layers combine::
 

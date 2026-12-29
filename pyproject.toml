@@ -12,7 +12,7 @@ authors = [
     {name = "Paul T. Grogan", email = "paul.grogan@asu.edu"}
 ]
 readme = "README.md"
-requires-python = ">=3.10, <3.15"
+requires-python = ">=3.10, <3.16"
 license = "BSD-3-Clause"
 license-files = ["LICENSE"]
 classifiers = [
@@ -92,9 +92,10 @@ docs = [
     "sphinx-rtd-theme"
 ]
 examples = [
-    "tatc[visualization]",
+    "tatc[airborne,preprocess,visualization]",
     "ipykernel",
-    "joblib"
+    "joblib",
+    "xarray"
 ]
 visualization = [
     "matplotlib",
@@ -125,7 +126,7 @@ tradespace = [
     "pymoo"
 ]
 validation = [
-    "tatc[examples,preprocess]",
+    "tatc[examples]",
     "awsgnssroutils",
     "earthaccess",
     "eccodes",

@@ -4,7 +4,7 @@ cells that meet a condition (such as storms, cold cloud tops, or cold pools)
 at each time, as the features whose observations an observing system
 simulation experiment (OSSE) collects (see
 `tatc.analysis.collect_feature_observations`). Requires xarray (`pip
-install tatc[osse]`).
+install "tatc[osse]"`).
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """

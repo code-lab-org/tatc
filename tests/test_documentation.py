@@ -20,6 +20,7 @@ import tatc
 # tests run against an installed package (such as the conda-forge build)
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
+PROJECT = ROOT / "pyproject.toml"
 GUIDE = sorted((ROOT / "docs" / "guide").glob("*.rst"))
 SOURCE = Path(tatc.__file__).parent
 
@@ -124,6 +125,32 @@ class TestDocumentation(unittest.TestCase):
         for name in sorted(names):
             with self.subTest(name=name):
                 self.assertTrue(has_name(name))
+
+    def test_install_commands(self):
+        """
+        The commands that install optional dependencies name ones that exist,
+        in quotes (as the default shell of macOS takes brackets for a pattern).
+        """
+        if not PROJECT.exists():
+            self.skipTest("not in a checkout of the repository")
+        text = PROJECT.read_text(encoding="utf-8")
+        text = text.partition("[project.optional-dependencies]\n")[2]
+        extras = set(re.findall(r"^(\w+) = \[", text.partition("\n[")[0], re.M))
+        pages = [README, *SOURCE.rglob("*.py")]
+        for kind in ("*.rst", "*.ipynb"):
+            pages += (ROOT / "docs").rglob(kind)
+        found = set()
+        for path in pages:
+            if not path.exists() or {"_build", ".ipynb_checkpoints"} & {*path.parts}:
+                continue
+            text = path.read_text(encoding="utf-8").replace('\\"', '"')
+            command = r'install\s+(?:-\S+\s+)*("?)tatc\[([a-z,]+)\]'
+            for quote, name in re.findall(command, text):
+                with self.subTest(path=path.name, name=name):
+                    self.assertEqual(quote, '"')
+                    self.assertLessEqual(set(name.split(",")), extras)
+                    found.add(name)
+        self.assertGreater(len(found), 3)
 
     def test_docstring_examples(self):
         """

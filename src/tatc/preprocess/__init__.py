@@ -1,12 +1,12 @@
 """
 Preprocessing utilities that derive TAT-C model inputs from external
 datasets and tools: raster weights and terrain from geospatial datasets (e.g.
-a digital elevation model), which require `pip install tatc[preprocess]`, and
+a digital elevation model), which require `pip install "tatc[preprocess]"`, and
 the trajectories and instruments of aircraft from flight plans, recordings,
 and sensor models (e.g. those of HyPlan, installed with
-`pip install tatc[airborne]`), the features of the fields of nature runs
+`pip install "tatc[airborne]"`), the features of the fields of nature runs
 (such as storms) and their tracks over time and climatologies of fields over
-time (such as cloud fractions), which require `pip install tatc[osse]`, and
+time (such as cloud fractions), which require `pip install "tatc[osse]"`, and
 satellites from files of element sets, which require no other dependencies.
 Each module is imported when first used, so that it requires only its own
 dependencies.
