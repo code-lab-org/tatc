@@ -15,7 +15,7 @@ constraints of a design space, which are known before.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Literal, get_args
 
 import numpy as np
@@ -65,6 +65,12 @@ class Requirement:
         scale (float | None): The scale of violations, in the units of the
             statistic, or `None` for the magnitude of the value (or 1 if it
             is 0).
+        id (str | None): An identifier of the requirement, such as that of
+            the document that states it, or `None`. It does not change how
+            designs are judged, but a record of the study gives it (see
+            `record_study`).
+        source (str | None): Where the requirement comes from, for a record
+            of the study, or `None`.
 
     Attributes:
         name (str): The name of the statistic (see `Statistic.name`, of a
@@ -77,6 +83,11 @@ class Requirement:
     operator: Operator
     value: float
     scale: float | None = None
+    _: KW_ONLY
+    id: str | None = field(default=None, compare=False, metadata={"fingerprint": False})
+    source: str | None = field(
+        default=None, compare=False, metadata={"fingerprint": False}
+    )
     statistic: Statistic | None = field(
         default=None, init=False, repr=False, metadata={"fingerprint": False}
     )
