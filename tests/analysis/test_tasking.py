@@ -21,7 +21,8 @@ from tatc.analysis import (
     schedule_tasks,
 )
 from tatc.analysis._pointing import _get_direction, _get_slew_angle, _Pointing, _View
-from tatc.analysis.tasking import _fit, _get_order, _Image
+from tatc.analysis._timelines import _fit, _Image
+from tatc.analysis.tasking import _get_order
 from tatc.constants import timescale
 from tatc.schemas import (
     Agility,

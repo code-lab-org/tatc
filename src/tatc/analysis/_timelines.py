@@ -7,7 +7,7 @@ in order, and the times at which another image fits between them.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -39,8 +39,9 @@ the microseconds to which images are timed."""
 @dataclass
 class _Image:
     """
-    An image scheduled on a satellite's timeline: its request, period, and
-    the pointing of its view (at its start and end).
+    An image scheduled on a satellite's timeline: its request, period, the
+    pointing of its view (at its start and end), and its cost, by which to
+    prefer other times for it (see `_fit_least`).
     """
 
     request: Any
@@ -50,6 +51,7 @@ class _Image:
     end: pd.Timestamp
     first: _View
     last: _View
+    cost: float = 0.0
 
 
 def _get_orbit(time: pd.Timestamp, start: pd.Timestamp, period: float) -> int:
@@ -58,6 +60,36 @@ def _get_orbit(time: pd.Timestamp, start: pd.Timestamp, period: float) -> int:
     an orbital period (seconds).
     """
     return int((time - start).total_seconds() // period)
+
+
+def _get_gaps(
+    timeline: list[_Image],
+    opportunity: Any,
+    start: pd.Timestamp,
+    bounds: tuple[pd.Timestamp, pd.Timestamp] | None,
+) -> Iterator[
+    tuple[int, tuple[_Image | None, _Image | None], tuple[pd.Timestamp, pd.Timestamp]]
+]:
+    """
+    Gets the gaps between the images of a timeline (and before the first and
+    after the last) during an opportunity and its request's bounds, in order:
+    the position of each, the images before and after it, and the span of
+    time in it.
+    """
+    opens, closes = opportunity.start, opportunity.end
+    if bounds is not None:
+        opens, closes = max(opens, bounds[0]), min(closes, bounds[1])
+    if opens >= closes:
+        return
+    for position in range(len(timeline) + 1):
+        previous = timeline[position - 1] if position > 0 else None
+        following = timeline[position] if position < len(timeline) else None
+        free = start if previous is None else previous.end
+        if following is not None and following.start <= opens:
+            continue
+        if free >= closes:
+            return
+        yield position, (previous, following), (max(opens, free), closes)
 
 
 def _fit(
@@ -84,25 +116,13 @@ def _fit(
     the position at which to insert it in the timeline and its start, or
     `None` if it does not fit.
     """
-    opens, closes = opportunity.start, opportunity.end
-    if bounds is not None:
-        opens, closes = max(opens, bounds[0]), min(closes, bounds[1])
-    if opens >= closes:
-        return None
-    for position in range(len(timeline) + 1):
-        previous = timeline[position - 1] if position > 0 else None
-        following = timeline[position] if position < len(timeline) else None
-        free = start if previous is None else previous.end
-        if following is not None and following.start <= opens:
-            continue
-        if free >= closes:
-            break
+    for position, neighbors, span in _get_gaps(timeline, opportunity, start, bounds):
         fitted = _fit_between(
-            (previous, following),
+            neighbors,
             pointing,
             agility,
             dwell,
-            (max(opens, free), closes),
+            span,
             start,
             reach,
             limit,
@@ -273,3 +293,115 @@ def _fit_between(
                     earliest += pd.Timedelta(microseconds=1)
                 continue
         return time
+
+
+def _find_least(
+    get_costs: Callable[[npt.NDArray], npt.NDArray], last: int
+) -> tuple[int, float] | None:
+    """
+    Finds the time (whole microseconds, from 0 to a last one) of least cost,
+    and its cost, or `None` if none is finite: the best of those a second
+    apart (and the last), and then of those about it.
+    """
+    times = np.append(np.arange(0, last, _SEARCH_STEPS[0]), last)
+    costs = get_costs(times)
+    if not np.isfinite(costs).any():
+        return None
+    found = int(times[np.argmin(costs)])
+    for before, step in zip(_SEARCH_STEPS, _SEARCH_STEPS[1:]):
+        first = found - min(before, found) // step * step
+        times = np.arange(first, min(found + before, last) + 1, step)
+        costs = get_costs(times)
+        found = int(times[np.argmin(costs)])
+    return found, float(costs.min())
+
+
+def _get_costs(
+    neighbors: tuple[_Image | None, _Image | None],
+    pointing: _Pointing,
+    agility: Agility,
+    dwell: timedelta,
+    times: tuple[pd.Timestamp, pd.Timestamp],
+    reach: float | None,
+    full: tuple[float, npt.NDArray] | None,
+) -> Callable[[npt.NDArray], npt.NDArray]:
+    """
+    Gets the costs of the times of an image between two others: the angle
+    (degrees) of its view from nadir in the middle of the image, or infinite
+    if it does not fit (see `_get_conditions`), is beyond the reach of the
+    body, or is in a full orbit (of an orbital period, in seconds, from the
+    start of the period). They are a function of whole microseconds from an
+    origin, given with the start of the period.
+    """
+    start, origin = times
+    free = start if neighbors[0] is None else neighbors[0].end
+    after, until = _get_conditions(neighbors, pointing, agility, dwell, (free, origin))
+    offset = (origin - pointing.start).total_seconds()
+    elapsed = (origin - start).total_seconds()
+    held = pd.Timedelta(dwell).total_seconds()
+
+    def get_costs(microseconds: npt.NDArray) -> npt.NDArray:
+        seconds = microseconds * 1e-6
+        fits = after(microseconds) & until(microseconds)
+        if reach is not None:
+            for edge in (0.0, held):
+                angles = pointing.get_off_nadir(offset + seconds + edge)
+                fits &= angles <= reach + _ANGLE_TOLERANCE
+        if full is not None:
+            fits &= ~np.isin((elapsed + seconds) // full[0], full[1])
+        # (rounded, so that the earliest of equal ones is the best)
+        angles = pointing.get_off_nadir(offset + seconds + held / 2)
+        return np.where(fits, np.round(angles, 6), np.inf)
+
+    return get_costs
+
+
+def _fit_least(
+    timeline: list[_Image],
+    opportunity: Any,
+    pointing: _Pointing,
+    agility: Agility,
+    dwell: timedelta,
+    start: pd.Timestamp,
+    reach: float | None,
+    *,
+    limit: tuple[float, int] | None = None,
+    bounds: tuple[pd.Timestamp, pd.Timestamp] | None = None,
+) -> tuple[int, pd.Timestamp, float] | None:
+    """
+    Finds the time at which an image of an opportunity fits a satellite's
+    timeline (as `_fit`) and its view is closest to nadir (in the middle of
+    the image). Returns the position at which to insert it in the timeline,
+    its start, and its off-nadir angle (degrees), or `None` if it does not
+    fit.
+    """
+    full = None
+    if limit is not None:
+        orbits = [_get_orbit(image.start, start, limit[0]) for image in timeline]
+        numbers, counts = np.unique(orbits, return_counts=True)
+        full = (limit[0], numbers[counts >= limit[1]])
+    best: tuple[int, pd.Timestamp, float] | None = None
+    least = np.inf
+    for position, neighbors, span in _get_gaps(timeline, opportunity, start, bounds):
+        time = span[0].ceil("us")
+        last = (span[1] - pd.Timedelta(dwell) - time) // pd.Timedelta(microseconds=1)
+        if last < 0:
+            continue
+        found = _find_least(
+            _get_costs(neighbors, pointing, agility, dwell, (start, time), reach, full),
+            last,
+        )
+        if found is not None:
+            time, cost = time + pd.Timedelta(microseconds=found[0]), found[1]
+        else:
+            # it may yet fit for less than a second
+            fitted = _fit_between(
+                neighbors, pointing, agility, dwell, span, start, reach, limit, timeline
+            )
+            if fitted is None:
+                continue
+            time, middle = fitted, fitted + pd.Timedelta(dwell) / 2
+            cost = pointing.view(middle).off_nadir
+        if cost < least:
+            best, least = (position, time, cost), cost
+    return best

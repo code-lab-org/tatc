@@ -21,7 +21,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
 
 import geopandas as gpd
 import numpy as np
@@ -32,6 +31,7 @@ from skyfield.api import wgs84
 from ..schemas.agility import Agility
 from ..schemas.attitude import Attitude, AttitudeSchedule, TargetAttitude
 from ..schemas.instrument import Instrument
+from ..schemas.pointing_limits import PointingLimits
 from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
 from ..schemas.surface.point import Point
@@ -57,7 +57,9 @@ from ._frames import (
 )
 from ._tasking_inputs import _check_opportunities, _get_dwells
 from ._pointing import NADIR_VIEW, _get_slew_angle, _Pointing
-from ._timelines import _ANGLE_TOLERANCE, _fit, _Image
+from ._pointing_limits import get_limits, get_max_off_nadir, limit_opportunities
+from ._scheduler import Scheduler, improve_schedule
+from ._timelines import _ANGLE_TOLERANCE, _Image
 
 _ENVELOPE_FIELDS = (
     "field_of_regard",
@@ -164,6 +166,7 @@ def collect_imaging_opportunities(
     instrument_index: int | None = 0,
     uplinks: pd.DataFrame | None = None,
     command_delay: timedelta = timedelta(0),
+    limits: PointingLimits | Mapping[str, PointingLimits] | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Collects the opportunities to image requested targets: the periods in
@@ -176,12 +179,20 @@ def collect_imaging_opportunities(
     first uplink contact at or after the onset (plus a `command_delay`, see
     `compute_command_times`).
 
+    With `limits` to the pointing of the satellites (such as the roll, pitch,
+    and incidence angles of a side-looking radar, see
+    `tatc.schemas.PointingLimits`), or requests with a `max_off_nadir` angle
+    (such as for a resolution), the opportunities are the parts of these
+    periods within them, of which a pass may have several (such as on either
+    side of the angles beneath a radar) or none.
+
     Args:
         satellites (Satellite | BaseConstellation | list): The satellites (or
             constellations).
         requests (geopandas.GeoDataFrame): The requests: the target of each
             (a point), and optionally its `onset` and `expires` times (`NaT`
-            for none; times without time zones are UTC).
+            for none; times without time zones are UTC) and its
+            `max_off_nadir` angle (degrees; `NaN` for none).
         start (datetime.datetime): The start of the period.
         end (datetime.datetime): The end of the period.
         instrument_index (int | None): The index of the instrument of each
@@ -196,6 +207,9 @@ def collect_imaging_opportunities(
             at the onsets.
         command_delay (datetime.timedelta): The time from a request's onset
             to when its command may be sent.
+        limits (PointingLimits | Mapping[str, PointingLimits] | None): The
+            limits to the pointing of the satellites, or of some (by name), or
+            `None` for the field of regard alone.
 
     Returns:
         geopandas.GeoDataFrame: A row for each opportunity, sorted by start
@@ -208,8 +222,9 @@ def collect_imaging_opportunities(
 
     Raises:
         ValueError: If the times of the period are not timezone-aware, the
-            labels of the requests are not unique, or satellites have the
-            same name.
+            labels of the requests are not unique, satellites have the same
+            name, limits are of unknown satellites, or a maximum off-nadir
+            angle is not positive.
     """
     check_time_window(start, end)
     if not isinstance(requests, gpd.GeoDataFrame):
@@ -219,16 +234,21 @@ def collect_imaging_opportunities(
     if not requests.index.is_unique:
         raise ValueError("the labels of the requests (their index) must be unique")
     first, last = _get_window(requests, start, end)
+    members = _get_members(satellites)
+    bounded = get_limits(limits, {satellite.name for satellite in members})
+    most = get_max_off_nadir(requests)
+    imagers = {}
     targets = to_geographic(requests.geometry)
     hashes = pd.Series(hash_geometries(targets), index=requests.index)
     places = targets[~hashes.duplicated().to_numpy()]
     frames = []
-    for satellite in _get_members(satellites):
+    for satellite in members:
         # a sounder (which views no targets) cannot be pointed at one
         index = _get_imager_index(satellite, instrument_index)
         if index is None or len(places) == 0:
             continue
         instrument = satellite.instruments[index]
+        imagers[satellite.name] = (satellite, instrument)
         envelope = satellite.model_copy(
             update={"instruments": [_get_envelope(instrument)], "attitude": None}
         )
@@ -271,6 +291,9 @@ def collect_imaging_opportunities(
         return build_empty_frame(_OPPORTUNITY_TYPES)
     found = pd.concat(frames, ignore_index=True)
     found["geometry"] = targets.loc[found["request"]].to_numpy()
+    found = limit_opportunities(found, imagers, bounded, most)
+    if len(found) == 0:
+        return build_empty_frame(_OPPORTUNITY_TYPES)
     found = found.sort_values(["start", "satellite"], kind="stable").reset_index(
         drop=True
     )
@@ -335,6 +358,10 @@ def _get_agility(agility: Agility | Mapping[str, Agility], name: str) -> Agility
 ORDERS = ("priority", "profit", "flexibility")
 """tuple[str, ...]: The rules by which to order requests to schedule them
 (see `schedule_tasks`)."""
+
+PREFERENCES = ("earliest", "least_off_nadir")
+"""tuple[str, ...]: The rules by which to prefer the time of an image, of
+those at which it fits (see `schedule_tasks`)."""
 
 
 def _get_values(requests: gpd.GeoDataFrame, column: str) -> npt.NDArray:
@@ -437,6 +464,11 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     pointing_step: timedelta = timedelta(seconds=1),
     uplinks: pd.DataFrame | None = None,
     command_delay: timedelta = timedelta(0),
+    limits: PointingLimits | Mapping[str, PointingLimits] | None = None,
+    prefer: str = "earliest",
+    search_iterations: int = 0,
+    time_limit: float | None = None,
+    seed: int = 0,
 ) -> TaskingPlan:
     """
     Schedules images of requested targets by agile satellites, each of which
@@ -449,13 +481,35 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     period), and leaving time to slew to the next (see
     `tatc.schemas.Agility`). A request without such a time is not scheduled.
     This greedy insertion favors the requests first in order, and does not
-    revisit earlier choices.
+    revisit earlier choices, unless with a search (see below).
 
     The order is by priority (highest first), by profit (highest first), or
     by flexibility (the fewest opportunities first, then the least time of
     opportunity, then the highest priority, as for the most images), each
     then by expiry (earliest first) and onset; or the order of a sequence of
     the labels of all requests (such as for randomized passes).
+
+    With `prefer="least_off_nadir"`, each image is instead at the time at
+    which its view is closest to nadir (in the middle of the image), of those
+    at which it fits, for the finest resolution and the least obliqueness: it
+    may wait for a later pass, until its request expires. A request with a
+    `max_off_nadir` angle is imaged only within it, and satellites with
+    `limits` to their pointing only within those (see
+    `collect_imaging_opportunities`).
+
+    With `search_iterations`, a local search then improves the schedule.
+    Each iteration removes a few images near each other in time on a
+    satellite, and inserts them again, with requests without images there, in
+    another order. It keeps changes that do not lower the total profit of the
+    requests imaged (their `profit`, or else their `priority`, or else 1
+    each), then the number of images, and then the preference for their times
+    (the least total of their off-nadir angles, or of their times from the
+    start). The schedule has at least the profit of that without a search,
+    but is not proven to have the most, and may forgo a request of high
+    priority for several of lower priority: give a `profit` to weigh them
+    otherwise. The search is most useful where slews limit the images, as of
+    many targets near each other. It is repeatable (by its `seed`), unless a
+    `time_limit` stops it.
 
     The angle of a slew is that between the views (from the satellite,
     relative to its nadir and direction of motion) at the end of one image
@@ -489,8 +543,9 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         requests (geopandas.GeoDataFrame): The requests: the target of each
             (a point), and optionally its `onset` and `expires` times (`NaT`
             for none; times without time zones are UTC), `priority` and
-            `profit` (higher first; by default, 1), and `dwell` time (a
-            `timedelta` or seconds; by default, the dwell time).
+            `profit` (higher first; by default, 1), `dwell` time (a
+            `timedelta` or seconds; by default, the dwell time), and
+            `max_off_nadir` angle (degrees; `NaN` for none).
         start (datetime.datetime): The start of the period.
         end (datetime.datetime): The end of the period.
         agility (Agility | Mapping[str, Agility]): The agility of the
@@ -523,6 +578,17 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             to the satellites at their onsets.
         command_delay (datetime.timedelta): The time from a request's onset
             to when its command may be sent.
+        limits (PointingLimits | Mapping[str, PointingLimits] | None): The
+            limits to the pointing of the satellites, or of some (by name), or
+            `None` for the field of regard alone. Neither these nor a
+            `max_off_nadir` apply to given opportunities with angles.
+        prefer (str): The preferred time of each image, of those at which it
+            fits: the `earliest`, or that of the `least_off_nadir` angle.
+        search_iterations (int): The number of iterations of the search that
+            improves the schedule, or 0 for none.
+        time_limit (float | None): The time (seconds) after which the search
+            stops, or `None` for no limit.
+        seed (int): The seed of the search.
 
     Returns:
         TaskingPlan: the plan
@@ -536,7 +602,11 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             not finite or not of as many samples, or come with uplinks, the
             times of the period are not timezone-aware, the
             labels of the requests are not unique, satellites have the same
-            name, or a satellite has no agility.
+            name, a satellite has no agility, limits are of unknown
+            satellites or (as a maximum off-nadir angle) given with
+            opportunities with angles, the preference is not a rule, or the
+            search has a negative number of iterations or time limit, or a
+            time limit without iterations.
 
     Example:
         The images of two cities by an agile satellite, that of the first with
@@ -564,6 +634,18 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         raise ValueError(
             f"the limit of images by orbit must be positive, not {max_images_per_orbit}"
         )
+    if prefer not in PREFERENCES:
+        raise ValueError(f"prefer must be one of {PREFERENCES}, not {prefer!r}")
+    if search_iterations < 0:
+        raise ValueError(
+            f"the iterations of the search must not be negative: {search_iterations}"
+        )
+    if time_limit is not None and search_iterations == 0:
+        raise ValueError(
+            "the time limit is that of the search: give search_iterations as well"
+        )
+    if time_limit is not None and time_limit < 0:
+        raise ValueError(f"the time limit must not be negative: {time_limit}")
     members = _get_members(satellites)
     by_name = {satellite.name: satellite for satellite in members}
     imagers = {
@@ -583,6 +665,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             instrument_index=instrument_index,
             uplinks=uplinks,
             command_delay=command_delay,
+            limits=limits,
         )
     else:
         check_time_window(start, end)
@@ -590,6 +673,22 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             raise ValueError("the labels of the requests (their index) must be unique")
         opportunities = _check_opportunities(
             opportunities, requests, imagers, uplinks, OPPORTUNITY_COLUMNS
+        )
+        bounded, most = get_limits(limits, set(by_name)), get_max_off_nadir(requests)
+        if "roll" in opportunities.columns and (bounded or most is not None):
+            raise ValueError(
+                "pointing limits and max_off_nadir angles do not apply to given "
+                + "opportunities with angles, which are taken as within reach"
+            )
+        opportunities = limit_opportunities(
+            opportunities,
+            {
+                name: (by_name[name], by_name[name].instruments[index])
+                for name, index in imagers.items()
+                if index is not None
+            },
+            bounded,
+            most,
         )
     sampled = {"roll", "pitch"} <= set(opportunities.columns)
     period_start = pd.Timestamp(start).tz_convert("UTC")
@@ -642,52 +741,31 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         period = by_name[name].orbit.get_orbit_period().total_seconds()
         return period, max_images_per_orbit
 
-    by_request = opportunities.groupby("request", sort=False).groups
-    scheduled = []
+    scheduler = Scheduler(
+        records=records,
+        by_request=opportunities.groupby("request", sort=False).groups,
+        pointing_of=pointing_of,
+        agility_of=lambda name: _get_agility(agility, name),
+        reach_of=lambda name: None if sampled else reach_of(name),
+        limit_of=limit_of,
+        dwells=dwells,
+        bounds=dict(zip(requests.index, zip(first, last))),
+        start=period_start,
+        prefer=prefer,
+    )
     for request in _get_order(requests, order, opportunities, (first, last)):
-        # the earliest time at which the request's image fits any satellite's
-        # timeline, of its opportunities (in order of start, none of which
-        # can image it before it starts)
-        best: tuple[Any, int, pd.Timestamp] | None = None
-        best_time: pd.Timestamp | None = None
-        for index in by_request.get(request, []):
-            opportunity = records[index]
-            if best_time is not None and opportunity.start >= best_time:
-                break
-            name = opportunity.satellite
-            fitted = _fit(
-                timelines[name],
-                opportunity,
-                pointing_of(index),
-                _get_agility(agility, name),
-                dwells[request],
-                period_start,
-                None if sampled else reach_of(name),
-                limit=limit_of(name),
-                bounds=(first[request], last[request]),
-            )
-            if fitted is not None and (best_time is None or fitted[1] < best_time):
-                best = (index, *fitted)
-                best_time = fitted[1]
-        if best is None:
-            continue
-        index, position, time = best
-        name = records[index].satellite
-        pointing = pointing_of(index)
-        finish = time + dwells[request]
-        timelines[name].insert(
-            position,
-            _Image(
-                request,
-                name,
-                index,
-                time,
-                finish,
-                pointing.view(time),
-                pointing.view(finish),
-            ),
+        scheduler.insert(timelines, request)
+    if search_iterations > 0:
+        column = "profit" if "profit" in requests.columns else "priority"
+        timelines = improve_schedule(
+            scheduler,
+            timelines,
+            dict(zip(requests.index, _get_values(requests, column))),
+            search_iterations,
+            time_limit=time_limit,
+            seed=seed,
         )
-        scheduled.append(request)
+    scheduled = [image.request for line in timelines.values() for image in line]
     observations = _get_observations(
         timelines, opportunities, pointings, by_name, agility, imagers
     )
