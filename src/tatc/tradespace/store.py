@@ -22,7 +22,9 @@ from time import monotonic
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
+from .._core.warnings import warn as _warn
 from .hashing import canonical
 
 _RESULTS_TABLE = (
@@ -93,29 +95,50 @@ def _decode_array(parts: Any) -> np.ndarray:
     return array.reshape(shape)
 
 
+def _unpickle(text: str) -> Any:
+    """Decodes a pickled value (see `_encode`)."""
+    return pickle.loads(base64.b64decode(text))
+
+
 _DECODERS: dict[str, Callable[[Any], Any]] = {
     "$float": float,
-    "$tuple": lambda items: tuple(_decode(item) for item in items),
-    "$dict": lambda pairs: {_decode(k): _decode(v) for k, v in pairs},
     "$datetime": datetime.fromisoformat,
     "$date": date.fromisoformat,
     "$time": time.fromisoformat,
     "$timedelta": lambda parts: timedelta(*parts),
     "$array": _decode_array,
-    "$pickle": lambda text: pickle.loads(base64.b64decode(text)),
 }
 
 
-def _decode(value: Any) -> Any:
-    """Decodes a value from JSON data (see `_encode`)."""
+def _decode(
+    value: Any,
+    unpickle: Callable[[str], Any] = _unpickle,
+    unpickle_key: Callable[[str], Any] = _unpickle,
+) -> Any:
+    """Decodes a value from JSON data (see `_encode`), and pickled values
+    within it by a function, or by another if within the keys of mappings."""
+    # pylint: disable=too-many-return-statements
     if isinstance(value, list):
-        return [_decode(item) for item in value]
+        return [_decode(item, unpickle, unpickle_key) for item in value]
     if isinstance(value, dict):
         if len(value) == 1:
             tag, data = next(iter(value.items()))
+            if tag == "$pickle":
+                return unpickle(data)
+            if tag == "$tuple":
+                return tuple(_decode(data, unpickle, unpickle_key))
+            if tag == "$dict":
+                return {
+                    _decode(key, unpickle_key, unpickle_key): _decode(
+                        item, unpickle, unpickle_key
+                    )
+                    for key, item in data
+                }
             if tag in _DECODERS:
                 return _DECODERS[tag](data)
-        return {key: _decode(item) for key, item in value.items()}
+        return {
+            key: _decode(item, unpickle, unpickle_key) for key, item in value.items()
+        }
     return value
 
 
@@ -155,6 +178,20 @@ class ResultStore:
     counts the records of the namespace, and `clear` removes them::
 
         study = Study(space, build, evaluate, store=ResultStore("results.sqlite"))
+
+    The parts of a study may be evaluated on several computers, each with a
+    store of its own, such as in the jobs of a cluster (which should not share
+    a file, as databases on network drives may be damaged), and then merged
+    (see `merge`)::
+
+        store = ResultStore("results.sqlite")
+        store.merge("job-1.sqlite", "job-2.sqlite")
+        results = study.run()  # which evaluates only what no job did
+
+    `studies` lists the studies whose evaluations the store has, and `results`
+    gives those of one without its code.
+
+    Open only stores that you trust: reading a pickled value may run code.
 
     Args:
         path (str | os.PathLike): The database file (created if needed).
@@ -385,6 +422,201 @@ class ResultStore:
                     connection.execute(
                         f"DELETE FROM {table} WHERE namespace = ?", [self.namespace]
                     )
+
+    def merge(self, *others: ResultStore | str | os.PathLike) -> int:
+        """
+        Adds the evaluations of other stores of the same namespace, such as
+        those of parts of a study that ran on other computers. An evaluation
+        that this store has already is kept as it is. A study reuses the
+        evaluations of the same definition only (see `Study.fingerprint`),
+        so the computers need the same versions of Python and of TAT-C, and
+        the same code of the study (whose files may differ in their line
+        endings, as those of a checkout by git on Windows do).
+
+        Args:
+            *others (ResultStore | str | os.PathLike): The other stores, or
+                the paths of their files.
+
+        Returns:
+            int: the number of evaluations added
+
+        Raises:
+            FileNotFoundError: if there is no file of a path.
+            ValueError: if a store has another namespace, or is this one.
+        """
+        stores = [self._as_other(other) for other in others]  # checks them all
+        added = 0
+        for other in stores:
+            # pylint: disable-next=protected-access
+            if not other._contexts():
+                _warn(
+                    f"no evaluations of namespace {self.namespace!r} to merge "
+                    + f"from {str(other.path)!r}"
+                )
+            with closing(self._connect()) as connection:
+                connection.execute("ATTACH DATABASE ? AS other", [str(other.path)])
+                with connection:
+                    added += connection.execute(
+                        "INSERT OR IGNORE INTO main.results SELECT * FROM "
+                        + "other.results WHERE namespace = ? ORDER BY rowid",
+                        [self.namespace],
+                    ).rowcount
+                    connection.execute(
+                        "INSERT OR IGNORE INTO main.definitions SELECT * FROM "
+                        + "other.definitions WHERE namespace = ? ORDER BY rowid",
+                        [self.namespace],
+                    )
+        return added
+
+    def _as_other(self, other: ResultStore | str | os.PathLike) -> ResultStore:
+        """
+        Gets another store to merge (see `merge`), of this store's namespace
+        if given by its path.
+        """
+        if not isinstance(other, ResultStore):
+            if not Path(other).is_file():  # (which opening would create)
+                raise FileNotFoundError(f"no store {os.fspath(other)!r}")
+            other = ResultStore(other, namespace=self.namespace)
+        if other.namespace != self.namespace:
+            raise ValueError(
+                f"the store {str(other.path)!r} has namespace {other.namespace!r}, "
+                + f"not {self.namespace!r}, by which its evaluations differ"
+            )
+        if os.path.samefile(self.path, other.path):
+            raise ValueError("a store cannot be merged into itself")
+        return other
+
+    def studies(self) -> pd.DataFrame:
+        """
+        Lists the studies (of the namespace) whose evaluations the store has:
+        a row for each definition of a study, as a study changes (such as its
+        code, or the versions of TAT-C and of Python).
+
+        Returns:
+            pandas.DataFrame: the `fingerprint` of each study (see
+                `Study.fingerprint`), when it first ran with the store
+                (`defined`, missing if not known), the version of `python`,
+                and the numbers of its `designs` and `evaluations` (of
+                replicates and scenarios), in the order they first ran
+        """
+        with closing(self._connect()) as connection:
+            counts = dict(
+                connection.execute(
+                    "SELECT context, COUNT(DISTINCT design) FROM results "
+                    + "WHERE namespace = ? GROUP BY context",
+                    [self.namespace],
+                ).fetchall()
+            )
+            defined = dict(
+                connection.execute(
+                    "SELECT context, defined FROM definitions WHERE namespace = ?",
+                    [self.namespace],
+                ).fetchall()
+            )
+        contexts = self._contexts()
+        return pd.DataFrame(
+            {
+                "fingerprint": list(contexts),
+                "defined": pd.to_datetime(
+                    [defined.get(context) for context in contexts], utc=True
+                ),
+                "python": [
+                    (self._definition(context) or {}).get("python")
+                    for context in contexts
+                ],
+                "designs": [counts.get(context, 0) for context in contexts],
+                "evaluations": list(contexts.values()),
+            }
+        )
+
+    def results(self, fingerprint: str | None = None) -> pd.DataFrame:
+        """
+        Gets the evaluations of a study that the store has, without the code
+        of the study, such as to look at those of an earlier version of it. Of
+        a study at hand, `Study.run` gives them in the order of its designs,
+        with their descriptions and the names of its scenarios.
+
+        Args:
+            fingerprint (str | None): The fingerprint of the study (see
+                `studies`), or `None` for the only study of the store.
+
+        Returns:
+            pandas.DataFrame: the results, as of `Study.run`: a row for each
+                record of an evaluation, by design (in the order they were
+                stored) and replicate. As a store knows scenarios by their
+                values, the `scenario` of an evaluation in one is a hash of
+                them (`""` of one without any). Evaluations with parameters
+                drawn as in other replicates (see the `shift` of `Study.run`)
+                are left out. A value that cannot be read, as its type is
+                defined by code that is not at hand (such as an enumeration
+                of the study), is missing, with a warning. Such a key of a
+                mapping is text (`"<unreadable 1>"`), numbered to tell it from
+                others.
+
+        Raises:
+            KeyError: if the store has no study of the fingerprint.
+            ValueError: if no fingerprint is given and the store has several
+                studies, or none.
+        """
+        contexts = self._contexts()
+        if fingerprint is None:
+            if len(contexts) != 1:
+                raise ValueError(
+                    f"the store has {len(contexts)} studies: give the fingerprint "
+                    + f"of one of {list(contexts)}"
+                    if contexts
+                    else "the store has no studies"
+                )
+            fingerprint = next(iter(contexts))
+        elif fingerprint not in contexts:
+            raise KeyError(f"no study {fingerprint!r}: the store has {list(contexts)}")
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT design, replicate, variant, records FROM results "
+                + "WHERE namespace = ? AND context = ? ORDER BY rowid",
+                [self.namespace, fingerprint],
+            ).fetchall()
+        variants = {row[2]: json.loads(row[2] or "{}") for row in rows}
+        rows = [row for row in rows if "shift" not in variants[row[2]]]
+        order = {
+            design: i for i, design in enumerate(dict.fromkeys(r[0] for r in rows))
+        }
+        scenarios = {row[2]: variants[row[2]].get("scenario", "") for row in rows}
+        rows.sort(key=lambda row: (order[row[0]], scenarios[row[2]], row[1]))
+        errors: list[Exception] = []
+
+        def unpickle(text: str) -> Any:
+            try:
+                return _unpickle(text)
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                errors.append(error)
+                return None
+
+        unreadable: dict[str, str] = {}
+
+        def unpickle_key(text: str) -> Any:
+            count = len(errors)
+            key = unpickle(text)
+            if len(errors) == count:
+                return key
+            return unreadable.setdefault(text, f"<unreadable {len(unreadable) + 1}>")
+
+        records = []
+        for _, _, variant, text in rows:
+            for record in _decode(json.loads(text), unpickle, unpickle_key):
+                items = list(record.items())
+                if any(scenarios.values()):
+                    # after the design and its replicate, as of `Study.run`
+                    items.insert(2, ("scenario", scenarios[variant]))
+                records.append(dict(items))
+        if errors:
+            _warn(
+                f"{len(errors)} values cannot be read without the code that defines "
+                + f"their types, and are missing ({type(errors[0]).__name__}: {errors[0]})"
+            )
+        if not records:
+            return pd.DataFrame(columns=["design", "replicate"])
+        return pd.DataFrame.from_records(records)
 
     def __repr__(self) -> str:
         return (

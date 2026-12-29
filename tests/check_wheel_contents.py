@@ -1,5 +1,6 @@
 """
-Checks that a built wheel contains every packaged resource.
+Checks that a built wheel contains every packaged resource, and the marker of
+its type annotations (`py.typed`).
 
 Unit tests run from an editable install, which finds resources in the source
 tree, so they cannot detect a file left out of the package data in
@@ -21,7 +22,8 @@ RESOURCES = pathlib.Path(__file__).parents[1] / "src" / "tatc" / "resources"
 
 def find_missing_resources(wheel_path: str) -> list[str]:
     """
-    Finds the resource files in the source tree that are not in a wheel.
+    Finds the resource files in the source tree, and the marker of type
+    annotations, that are not in a wheel.
 
     Args:
         wheel_path (str): The path to the wheel.
@@ -36,6 +38,7 @@ def find_missing_resources(wheel_path: str) -> list[str]:
         and "__pycache__" not in path.parts
         and path.suffix not in (".py", ".pyc")
     }
+    expected.add("tatc/py.typed")
     with zipfile.ZipFile(wheel_path) as wheel:
         return sorted(expected.difference(wheel.namelist()))
 

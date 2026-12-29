@@ -162,6 +162,19 @@ share the store). A store is to reuse evaluations on the computers of a study:
 to keep a study for years, or to give it to others, record it (see
 :doc:`record`).
 
+The parts of a large study may run on several computers, each with a store of
+its own. `ResultStore.merge` adds their evaluations to one store, with which
+the study evaluates only what no part did:
+
+.. code-block:: python
+
+    # on each computer (of number `part`, of `parts`)
+    study.run(designs[part::parts])
+
+    # then, with the stores of all parts
+    study.store.merge(*Path("parts").glob("*.sqlite"))
+    results = study.run(designs)
+
 .. toctree::
   :maxdepth: 1
 

@@ -431,6 +431,9 @@ class TestTrajectory(unittest.TestCase):
             "one point": lambda: Trajectory.from_waypoints(
                 [(-110.0, 35.0), (-110.0, 35.0)], start, 100.0, 1000.0
             ),
+            "one point, but for rounding": lambda: Trajectory.from_waypoints(
+                [(-110.0, 35.0), (-110.0 + 2e-13, 35.0)], start, 100.0, 1000.0
+            ),
             "naive start": lambda: Trajectory.from_waypoints(
                 waypoints, start.replace(tzinfo=None), 100.0, 1000.0
             ),
