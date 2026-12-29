@@ -1575,7 +1575,7 @@ class TestArchive(unittest.TestCase):
             ("bool[pyarrow]", True),
             ("timestamp[ns][pyarrow]", time),
             ("duration[ns][pyarrow]", pd.Timedelta("1h1us")),
-            ("string[pyarrow]", "007"),
+            ("string", "007"),  # (its storage is that of pandas by default)
         ):
             with self.subTest(dtype=dtype):
                 frame = pd.DataFrame({"a": pd.array([value, None], dtype=dtype)})
