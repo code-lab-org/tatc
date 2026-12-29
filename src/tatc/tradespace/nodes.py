@@ -101,6 +101,20 @@ class _Domain:
         # within the interval, beyond which rounding may reach
         return float(min(max(value, self.low), self.high))
 
+    def to_unit(self, value: Any) -> float:
+        """
+        Maps a value of the domain to one in [0, 1] that `from_unit` maps to
+        it: the middle of the part of its level, or the point of the interval.
+        """
+        if self.levels is not None:
+            return (self.levels.index(value) + 0.5) / len(self.levels)
+        if self.high == self.low:
+            return 0.5
+        if self.log:
+            low, high = math.log(self.low), math.log(self.high)
+            return (math.log(value) - low) / (high - low)
+        return (value - self.low) / (self.high - self.low)
+
     def suggest(self, trial: Any, name: str) -> Any:
         """
         Suggests a value of the domain with an Optuna trial. Optuna requires

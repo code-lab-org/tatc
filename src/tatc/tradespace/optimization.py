@@ -49,7 +49,7 @@ import numpy as np
 import pandas as pd
 
 from .criteria import Criteria, Objectives, Requirement
-from .space import Design, Infeasible
+from .space import Design, DesignSpace, Infeasible, _designs
 from .study import Study
 from .summary import _summarize
 from .tables import FEASIBLE, check_records, efficient_keys
@@ -260,6 +260,7 @@ def optimize_optuna(
     batch_size: int | None = None,
     constraints: bool = True,
     max_designs: int | None = None,
+    initial: Sequence[Design | str] | pd.DataFrame | None = None,
 ) -> Search:
     """
     Searches a study's design space with Optuna: each trial suggests a design
@@ -306,6 +307,16 @@ def optimize_optuna(
     instead (the search stops once it has evaluated as many, or after
     `n_trials`).
 
+    A search may start from `initial` designs, such as those of a sample, of a
+    screening, or of another search, which are its first trials, and from which
+    the sampler learns as from its own. TPE draws its first 10 trials at random,
+    unless as many designs are given.
+
+    The default size of a batch is the number of workers of the study, so that
+    a search with the same seed evaluates other designs with other numbers of
+    workers (such as on another computer, with a worker per processor): give
+    a `batch_size` for a search that is the same with any.
+
     Args:
         study (Study): The study that evaluates designs.
         criteria (Criteria | Objectives): The criteria, without `by`
@@ -319,10 +330,14 @@ def optimize_optuna(
             `optuna_study`.
         optuna_study (optuna.Study | None): A study to continue, whose
             directions are those of the objectives.
-        batch_size (int | None): The number of trials evaluated together.
+        batch_size (int | None): The number of trials evaluated together, or
+            `None` for the number of workers of the study.
         constraints (bool): `True` to record the violations of constraints,
             `False` to prune infeasible trials.
         max_designs (int | None): The most designs to evaluate, if limited.
+        initial (Sequence[Design | str] | pandas.DataFrame | None): The
+            designs of the first trials (designs, or a data frame of them, such
+            as the rows of a summary), if any.
 
     Returns:
         Search: the results and designs of the search, and the Optuna study
@@ -354,6 +369,9 @@ def optimize_optuna(
                 constant_liar=batch_size > 1, seed=seed
             )
         optuna_study = optuna.create_study(directions=directions, sampler=sampler)
+    if initial is not None:
+        for design in _designs(study.space, initial):
+            optuna_study.enqueue_trial(_get_parameters(study.space, design))
     constrained = constraints and hasattr(optuna.trial.Trial, "set_constraint")
     if requirements and not constrained:
         raise ValueError("requirements need constraints (and Optuna 5 or later)")
@@ -404,6 +422,36 @@ def optimize_optuna(
                     trial, list(np.where(np.isnan(values), evaluations.worst(), values))
                 )
     return evaluations.search(optuna_study)
+
+
+class _Prescribed:
+    """
+    A stand-in for an Optuna trial that suggests a prescribed value, and keeps
+    the values suggested by the names of their parameters.
+    """
+
+    def __init__(self) -> None:
+        self.value: Any = None
+        self.parameters: dict[str, Any] = {}
+
+    def _suggest(self, name: str, *_: Any, **__: Any) -> Any:
+        """Suggests the prescribed value of a parameter."""
+        self.parameters[name] = self.value
+        return self.value
+
+    suggest_categorical = suggest_float = suggest_int = _suggest
+
+
+def _get_parameters(space: DesignSpace, design: Design) -> dict[str, Any]:
+    """
+    Gets the parameters of the Optuna trial that suggests a design (see
+    `DesignSpace._suggest`).
+    """
+    trial = _Prescribed()
+    # pylint: disable-next=protected-access
+    for path, domain, trial.value in space._decisions_of(design):
+        domain.suggest(trial, path)
+    return trial.parameters
 
 
 def _constraint_names(requirements: Sequence[Requirement]) -> list[str]:
@@ -574,6 +622,43 @@ def _eliminate_duplicates(algorithm: Any, duplicates: Any) -> None:
         part.eliminate_duplicates = duplicates
 
 
+def _start_from(algorithm: Any, points: np.ndarray) -> None:
+    """
+    Makes the first population of a pymoo algorithm that of points, then, up
+    to the size of its population, those of its own sampling.
+    """
+    # pylint: disable=import-outside-toplevel
+    from pymoo.core.population import Population
+    from pymoo.core.sampling import Sampling
+
+    initialization = getattr(algorithm, "initialization", None)
+    if not hasattr(initialization, "sampling"):
+        raise ValueError(
+            "a search from initial designs needs an algorithm that samples its "
+            + "first population (as pymoo's genetic algorithms do)"
+        )
+    given = initialization.sampling
+
+    class InitialSampling(Sampling):
+        """
+        A sampling of points, then of those of another sampling.
+        """
+
+        def _do(self, problem, n_samples, *args, random_state=None, **kwargs):
+            if isinstance(given, Population):
+                return np.vstack([points, given.get("X")])
+            if isinstance(given, np.ndarray):
+                return np.vstack([points, np.atleast_2d(given)])
+            left = n_samples - len(points)
+            if left <= 0:
+                return points
+            # pylint: disable-next=not-callable
+            others = given(problem, left, random_state=random_state, **kwargs)
+            return np.vstack([points, others.get("X")])
+
+    initialization.sampling = InitialSampling()
+
+
 def _designs_termination(
     evaluations: Evaluations, max_designs: int, termination: Any
 ) -> Any:
@@ -615,6 +700,8 @@ def optimize_pymoo(
     seed: int | None = 0,
     distinct: bool = True,
     max_designs: int | None = None,
+    population: int | None = None,
+    initial: Sequence[Design | str] | pd.DataFrame | None = None,
     **kwargs: Any,
 ) -> Search:
     """
@@ -640,9 +727,9 @@ def optimize_pymoo(
             (see `Criteria`), or the objectives (metrics whose means they
             are) and their directions (`"min"` or `"max"`).
         algorithm (pymoo.core.algorithm.Algorithm | None): The algorithm, or
-            `None` for NSGA-II with populations of 20 (with the crossover and
-            mutation of sets of `make_pymoo_operators`, if the design space
-            has subsets of options).
+            `None` for NSGA-II (with the crossover and mutation of sets of
+            `make_pymoo_operators`, if the design space has subsets of
+            options).
         termination (Any): The termination criterion of `pymoo.optimize.minimize`.
         seed (int | None): The seed of the algorithm (`None` for one drawn
             anew, as pymoo does).
@@ -651,6 +738,11 @@ def optimize_pymoo(
             of duplicates (of equal points).
         max_designs (int | None): The most designs to evaluate (but those of
             the last generation), if limited.
+        population (int | None): The size of the populations of the default
+            algorithm, or `None` for 20. An algorithm given has its own.
+        initial (Sequence[Design | str] | pandas.DataFrame | None): The
+            designs of the first population (designs, or a data frame of them,
+            such as the rows of a summary), if any.
         **kwargs (Any): Other arguments of `pymoo.optimize.minimize`.
 
     Returns:
@@ -658,8 +750,10 @@ def optimize_pymoo(
 
     Raises:
         ValueError: if the search is distinct but the algorithm does not
-            eliminate duplicates as pymoo's genetic algorithms do, or if
-            `max_designs` is less than 1.
+            eliminate duplicates as pymoo's genetic algorithms do, if
+            `max_designs` or `population` is less than 1, if both an algorithm
+            and a `population` are given, or if the algorithm of a search from
+            `initial` designs does not sample its first population.
     """
     # pylint: disable=import-outside-toplevel
     try:
@@ -671,6 +765,11 @@ def optimize_pymoo(
 
     if max_designs is not None and max_designs < 1:
         raise ValueError("max_designs must be at least 1")
+    if population is not None:
+        if algorithm is not None:
+            raise ValueError("an algorithm has its own population: give either")
+        if population < 1:
+            raise ValueError("population must be at least 1")
     if algorithm is None:
         from pymoo.algorithms.moo.nsga2 import NSGA2
 
@@ -681,12 +780,20 @@ def optimize_pymoo(
         if _subset_paths(study.space, ""):
             crossover, mutation = make_pymoo_operators(study.space)
             operators = {"crossover": crossover, "mutation": mutation}
-        algorithm = NSGA2(pop_size=20, **operators)
+        algorithm = NSGA2(pop_size=population or 20, **operators)
     problem = make_pymoo_problem(study, criteria)
-    if distinct:
+    if distinct or initial is not None:
         # a copy, so that the caller's algorithm keeps its own elimination
+        # and sampling
         algorithm = copy.deepcopy(algorithm)
+    if distinct:
         _eliminate_duplicates(algorithm, problem.duplicates)
+    starts = [] if initial is None else _designs(study.space, initial)
+    if starts:
+        rng = np.random.default_rng(seed)
+        # pylint: disable-next=protected-access
+        points = np.array([study.space._encode(design, rng) for design in starts])
+        _start_from(algorithm, points)
     if max_designs is not None:
         termination = _designs_termination(
             problem.evaluations, max_designs, termination

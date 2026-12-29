@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 
 from .hashing import canonical, digest
-from .nodes import Choice, Fixed, Group, Infeasible, Uncertain, _as_node
+from .nodes import Choice, Fixed, Group, Infeasible, Uncertain, _as_node, _Domain
 from .values import Scope, Values, generic_path, missing_value
 from .walks import (
     _ABSENT,
@@ -812,6 +812,41 @@ class DesignSpace(Group):
         Decodes a design from a point of the unit hypercube (see `_decoder`).
         """
         return self._decoder()(unit)
+
+    def _decisions_of(self, design: Design) -> list[tuple[str, _Domain, Any]]:
+        """
+        Gets the decisions of a design in the order they are made: the path,
+        the domain, and the value of each (1 for the key of each option in a
+        subset and 0 for those of others, see `_decided`), such as to encode
+        the design for an optimizer.
+        """
+        values, decided = design.flat(), []
+
+        def choose(path: str, domain: _Domain) -> Any:
+            value = _decided(values, path, domain)
+            decided.append((path, domain, value))
+            return value
+
+        self._design(_Context(choose=choose))
+        return decided
+
+    def _encode(self, design: Design, rng: np.random.Generator) -> np.ndarray:
+        """
+        Encodes a design as a point of the unit hypercube that decodes to it
+        (see `_decoder`): the decisions that it does not make are drawn at
+        random, as are the keys of the options of subsets, those chosen above
+        those that are not.
+        """
+        paths = self._unit_paths()
+        index = {path: i for i, path in enumerate(paths)}
+        point = rng.random(len(paths))
+        for path, domain, value in self._decisions_of(design):
+            i = index[path]
+            if domain.kind == "subset":
+                point[i] = 0.49 * point[i] + 0.51 * value
+            else:
+                point[i] = domain.to_unit(value)
+        return point
 
     def _suggest(self, trial: Any) -> Design:
         """

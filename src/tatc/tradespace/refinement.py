@@ -17,8 +17,13 @@ from .._core.warnings import warn as _warn
 from .criteria import Criteria, Objectives
 from .space import Design, _designs
 from .study import Study
-from .summary import pareto_probability
-from .tables import efficient_keys
+from .pairing import Pairing, resampled
+from .summary import _summary_groups, _with_feasibility, pareto_probability
+from .tables import draw_resamples, efficient_keys
+
+_RIVAL_RESAMPLES = 100
+"""The most resamples by which to find the rivals of designs (see
+`_get_rivals`), which need not be as many as for probabilities."""
 
 
 @dataclass
@@ -127,6 +132,7 @@ def refine(
     budget: int | None = None,
     n_resamples: int = 500,
     seed: int = 0,
+    paired: bool = False,
 ) -> Refinement:
     """
     Adds replicates to the designs whose Pareto efficiency (by criteria, see
@@ -154,6 +160,19 @@ def refine(
     parameters (with common random numbers, see `Design.realize`). Designs
     that are surely efficient or surely not keep their replicates, which
     saves the evaluations that uniform replication would spend on them.
+
+    With `paired`, designs are compared over the replicates that both have (see
+    `pareto_probability`). With common random numbers, what uncertain
+    parameters add to every design (such as a demand that raises the
+    value of all of them) then cancels, and more replicates of one design do
+    not make it look better or worse than others by the luck of their draws.
+    An uncertain design is refined together with its rivals, the designs that
+    make it inefficient in at least the lower of the `bounds` of the resamples
+    (or, without one, that which most often does), even if they are surely
+    efficient: a comparison of two designs is as precise as the replicates that
+    both have. It suits studies whose designs vary together from replicate to
+    replicate. If they vary apart, it may spend more evaluations than needed,
+    as it does not learn from replicates that only one design has.
 
     Designs that differ by less than any number of replicates could
     separate (such as designs near saturation) stay uncertain: give the
@@ -213,12 +232,26 @@ def refine(
             takes an evaluation in each), if limited.
         n_resamples (int): The number of resamples of each bootstrap.
         seed (int): The seed of the bootstraps.
+        paired (bool): `True` to compare designs over the replicates that
+            both have, and to refine uncertain designs with their rivals, or
+            `False` to compare each over all of its replicates. It requires a
+            study with common random numbers.
 
     Returns:
         Refinement: the results, the final probabilities, the rounds, the
             efficient designs, and the candidates
+
+    Raises:
+        ValueError: if an option is out of its range, or the refinement is
+            `paired` but the study draws random numbers for each design
+            (`common_random_numbers=False`).
     """
     criteria = Criteria.of(criteria)
+    if paired and not study.common_random_numbers:
+        raise ValueError(
+            "a paired refinement compares designs in the same replicates, which "
+            + "needs a study with common random numbers"
+        )
     low, high = bounds
     if not 0 <= low < high <= 1:
         raise ValueError("bounds must satisfy 0 <= low < high <= 1")
@@ -239,7 +272,11 @@ def refine(
 
     def estimate(round_: int) -> pd.DataFrame:
         probability = pareto_probability(
-            combined, criteria, n_resamples=n_resamples, seed=seed + round_
+            combined,
+            criteria,
+            n_resamples=n_resamples,
+            seed=seed + round_,
+            paired=paired,
         )
         few = probability["replicates"] < min_replicates
         probability["uncertain"] = (
@@ -255,6 +292,13 @@ def refine(
         probability = estimate(round_)
         uncertain, indifferent, settling = _settling(probability)
         following = combined.groupby("design")["replicate"].max() + 1
+        rivals = None
+        if paired:
+            draws = {
+                "n_resamples": min(n_resamples, _RIVAL_RESAMPLES),
+                "seed": seed + round_,
+            }
+            rivals = _get_rivals(combined, criteria, settling, low, **draws)
         added_to = _allocate(
             probability,
             settling,
@@ -265,6 +309,7 @@ def refine(
             max_replicates=max_replicates,
             budget=None if budget is None else budget - spent,
             cost=cost,
+            rivals=rivals,
         )
         record = {
             "round": round_,
@@ -330,13 +375,16 @@ def _allocate(
     max_replicates: int | None,
     budget: int | None,
     cost: int = 1,
+    rivals: dict[str, list[str]] | None = None,
 ) -> dict[str, int]:
     """
     Gets the replicates to add to designs whose efficiency more replicates
     would settle (by key), for a round of `refine`: `step` each (up to
     `max_replicates`), the fewest replicates and the least settled first
     (nearest a probability of 0.5), within a budget of evaluations (if any),
-    of which each replicate spends `cost` (one in each scenario).
+    of which each replicate spends `cost` (one in each scenario). With the
+    `rivals` of designs (of a paired refinement), each design and its rivals
+    are given replicates together (see `_allocate_pairs`).
     """
     grouped = probability.groupby("design")
     distance = (probability["pareto_probability"] - 0.5).abs()
@@ -354,6 +402,16 @@ def _allocate(
     left: int | None = budget
     added: dict[str, int] = {}
     allowed = set(refinable)
+    if rivals is not None:
+        return _allocate_pairs(
+            [key for key in candidates.index if key in allowed],
+            rivals,
+            following,
+            allowed,
+            step=step,
+            max_replicates=max_replicates,
+            budget=None if budget is None else budget // cost,
+        )
     for key in candidates.index:
         if key not in allowed:
             continue
@@ -370,6 +428,85 @@ def _allocate(
             if left < cost:
                 break
     return added
+
+
+def _allocate_pairs(
+    keys: list[str],
+    rivals: dict[str, list[str]],
+    following: pd.Series,
+    allowed: set[str],
+    *,
+    step: int,
+    max_replicates: int | None,
+    budget: int | None,
+) -> dict[str, int]:
+    """
+    Gets the replicates to add to designs and their rivals (by key), for a
+    round of a paired `refine`: each design in turn and its rivals are given
+    replicates up to `step` more than the fewest that any of them has (up to
+    `max_replicates`, and to as many as a budget of replicates, if any, gives
+    all of them), so that they have as many in common. A design whose rivals
+    cannot be refined, and have no more replicates than it, gets none, which
+    would not be shared.
+    """
+    added: dict[str, int] = {}
+    left = budget
+    for key in keys:
+        others = rivals.get(key, [])
+        group = [key, *(other for other in others if other in allowed)]
+        has = {k: int(following[k]) + added.get(k, 0) for k in {key, *others}}
+        if others and len(group) == 1 and has[key] >= max(has[k] for k in others):
+            continue
+        goal = min(has[k] for k in group) + step
+        if max_replicates is not None:
+            goal = min(goal, max_replicates)
+        need = {k: goal - has[k] for k in group if has[k] < goal}
+        while left is not None and sum(need.values()) > left:
+            goal -= 1
+            need = {k: goal - has[k] for k in group if has[k] < goal}
+        for k, count in need.items():
+            added[k] = added.get(k, 0) + count
+        if left is not None:
+            left -= sum(need.values())
+            if left == 0:
+                break
+    return added
+
+
+def _get_rivals(
+    results: pd.DataFrame,
+    criteria: Criteria,
+    settling: pd.Series,
+    least: float,
+    *,
+    n_resamples: int,
+    seed: int,
+) -> dict[str, list[str]]:
+    """
+    Gets the rivals of each design whose efficiency more replicates would
+    settle, for a paired `refine`: the designs that are efficient and dominate
+    it in at least the share `least` of the resamples of the bootstrap (see
+    `pareto_probability`), or, without one, that which most often does.
+    """
+    statistics = _with_feasibility(criteria.resolved_statistics)
+    rng = np.random.default_rng(seed)
+    found: dict[str, list[str]] = {}
+    for _, table in _summary_groups(results, statistics, criteria.by, criteria, []):
+        draws = draw_resamples(len(table.replicates), n_resamples, rng)
+        rows = np.flatnonzero(settling.reindex(table.designs, fill_value=False))
+        if len(rows) == 0:
+            continue
+        pairing = Pairing(table, criteria)
+        counts = np.zeros((len(rows), len(table.designs)))
+        for _, _, front, costs in resampled(table, criteria, draws, pairing):
+            counts += pairing.dominators(rows, front, costs)
+        often = counts >= max(least * n_resamples, 1)
+        most = (counts == counts.max(axis=1)[:, None]) & (counts > 0)
+        chosen = np.where(often.any(axis=1)[:, None], often, most)
+        for row, columns in zip(rows, chosen):
+            rivals = found.setdefault(table.designs[row], [])
+            rivals += [k for k in table.designs[columns] if k not in rivals]
+    return found
 
 
 def _count_evaluations(results: pd.DataFrame) -> int:
