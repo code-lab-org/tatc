@@ -23,6 +23,7 @@ To start from a question rather than a name, see :doc:`/guide/find_a_function`.
   data_flow
   response
   tasking
+  energy
   capacity
   broadband
   field_sampling
@@ -38,7 +39,7 @@ To start from a question rather than a name, see :doc:`/guide/find_a_function`.
 
 .. rubric:: Data Delivery and Response
 
-.. api-summary:: latency data_flow response tasking capacity broadband
+.. api-summary:: latency data_flow response tasking energy capacity broadband
 
 .. rubric:: Simulated Observations and Architectures
 

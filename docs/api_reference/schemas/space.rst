@@ -66,6 +66,12 @@ Performance and Resources
 .. autopydantic_model:: tatc.schemas.SpacecraftResources
   :members:
 
+.. autopydantic_model:: tatc.schemas.PowerLoads
+  :members:
+
+.. autopydantic_model:: tatc.schemas.PowerSupply
+  :members:
+
 Attitude
 --------
 

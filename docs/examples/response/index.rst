@@ -11,8 +11,12 @@ agile satellites to image them:
    delivery through KSAT's stations; better schedules by a search, views
    closer to nadir, and the pointing limits of a side-looking radar; and the
    responses of places to events at any time.
+#. :doc:`CheckPlanResources`: whether a satellite can store, downlink, and
+   power plans of more and more images, by the flow of their data to one
+   antenna and the charge of its battery through each eclipse.
 
 .. toctree::
   :hidden:
 
   RespondToEvents.ipynb
+  CheckPlanResources.ipynb

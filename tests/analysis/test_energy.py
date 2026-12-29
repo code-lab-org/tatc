@@ -1,0 +1,313 @@
+import unittest
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pandas as pd
+
+from tatc.analysis import collect_orbit_track, compute_energy_balance
+from tatc.schemas import (
+    CircularOrbit,
+    Instrument,
+    InstrumentResources,
+    PowerLoads,
+    PowerSupply,
+    Satellite,
+)
+from tatc.sizing import PowerSystem, size_power_system
+
+START = datetime(2025, 3, 20, tzinfo=timezone.utc)
+ORBIT = CircularOrbit(altitude=500e3, inclination=0, epoch=START)
+SATELLITE = Satellite(
+    name="a",
+    orbit=ORBIT,
+    instruments=[
+        Instrument(name="camera", resources=InstrumentResources(power=30)),
+        Instrument(name="radar", resources=InstrumentResources(power=100)),
+    ],
+)
+SUPPLY = PowerSupply(array_power=200, battery_capacity=100, depth_of_discharge=0.3)
+LOADS = PowerLoads(idle=40, slewing=20, transmitting=50)
+HOUR = timedelta(hours=1)
+
+
+def _periods(rows, **columns):
+    """Builds a frame of the starts and ends (seconds) of periods."""
+    starts, ends = np.array(rows, dtype=float).reshape(-1, 2).T
+    return pd.DataFrame(
+        {
+            "satellite": "a",
+            "start": pd.Timestamp(START) + pd.to_timedelta(starts, unit="s"),
+            "end": pd.Timestamp(START) + pd.to_timedelta(ends, unit="s"),
+            **columns,
+        }
+    )
+
+
+def _get_activity(result, activity):
+    rows = result.activities
+    return rows[(rows["satellite"] == "a") & (rows["activity"] == activity)].iloc[0]
+
+
+class TestLoads(unittest.TestCase):
+    def test_activities(self):
+        """
+        Tests the time and energy of each activity: observations at once by an
+        instrument count once, those of each instrument add, each link counts,
+        and a slew comes before its observation.
+        """
+        observations = _periods(
+            [(100, 160), (130, 190), (150, 210)],
+            instrument=["camera", "camera", "radar"],
+            slew_time=pd.to_timedelta([25, None, None], unit="s"),
+        )
+        links = _periods([(300, 400), (350, 450)])
+        for step in (7, 30, 600):
+            result = compute_energy_balance(
+                SATELLITE,
+                START,
+                START + HOUR,
+                SUPPLY,
+                LOADS,
+                observations=observations,
+                links=links,
+                step=timedelta(seconds=step),
+            )
+            expected = {
+                "idle": (3600, 40 * 3600),
+                "imaging": (90 + 60, 90 * 30 + 60 * 100),
+                "slewing": (25, 25 * 20),
+                "transmitting": (200, 200 * 50),
+            }
+            for activity, (duration, joules) in expected.items():
+                with self.subTest(step=step, activity=activity):
+                    row = _get_activity(result, activity)
+                    self.assertAlmostEqual(
+                        row["duration"].total_seconds(), duration, places=5
+                    )
+                    self.assertAlmostEqual(row["energy"], joules / 3600, places=6)
+            total = sum(joules for _, joules in expected.values())
+            self.assertAlmostEqual(result.summary["energy"].iloc[0], total / 3600)
+            self.assertAlmostEqual(result.summary["mean_load"].iloc[0], total / 3600)
+
+    def test_outside_window(self):
+        """
+        Tests that only the parts of activities within the window count.
+        """
+        result = compute_energy_balance(
+            SATELLITE,
+            START,
+            START + HOUR,
+            SUPPLY,
+            LOADS,
+            links=_periods([(-100, 50), (3590, 4000), (5000, 6000)]),
+        )
+        duration = _get_activity(result, "transmitting")["duration"]
+        self.assertAlmostEqual(duration.total_seconds(), 60, places=5)
+
+    def test_not_known(self):
+        """
+        Tests that loads, supplies, and satellites that are not known are
+        errors, rather than loads of nothing.
+        """
+        observations = _periods([(0, 10)], instrument="lidar")
+        with self.assertRaisesRegex(ValueError, "power of instrument 'lidar'"):
+            compute_energy_balance(
+                SATELLITE,
+                START,
+                START + HOUR,
+                SUPPLY,
+                LOADS,
+                observations=observations,
+            )
+        with self.assertRaisesRegex(ValueError, "transmitting load"):
+            compute_energy_balance(
+                SATELLITE,
+                START,
+                START + HOUR,
+                SUPPLY,
+                PowerLoads(idle=40),
+                links=_periods([(0, 10)]),
+            )
+        with self.assertRaisesRegex(ValueError, "links of unknown satellites"):
+            compute_energy_balance(
+                SATELLITE,
+                START,
+                START + HOUR,
+                SUPPLY,
+                LOADS,
+                links=_periods([(0, 10)]).assign(satellite="b"),
+            )
+        with self.assertRaisesRegex(ValueError, "no supply"):
+            compute_energy_balance(SATELLITE, START, START + HOUR, {}, LOADS)
+        with self.assertRaisesRegex(ValueError, "after the start"):
+            compute_energy_balance(SATELLITE, START, START, SUPPLY, LOADS)
+
+
+class TestCharge(unittest.TestCase):
+    def test_simulation(self):
+        """
+        Tests the charge against a simulation of each second, with random
+        observations and links.
+        """
+        rng = np.random.default_rng(3)
+        duration = 6 * 3600
+        starts = np.sort(rng.uniform(0, duration, 60))
+        observations = _periods(
+            np.c_[starts, starts + rng.uniform(5, 300, 60)], instrument="radar"
+        )
+        begins = np.sort(rng.uniform(0, duration, 8))
+        links = _periods(np.c_[begins, begins + 500])
+        supply = PowerSupply(
+            array_power=150,
+            battery_capacity=60,
+            depth_of_discharge=0.5,
+            initial_charge=0.9,
+        )
+        result = compute_energy_balance(
+            SATELLITE,
+            START,
+            START + timedelta(seconds=duration),
+            supply,
+            LOADS,
+            observations=observations,
+            links=links,
+            step=timedelta(seconds=5),
+        )
+        middles = np.arange(duration) + 0.5
+        track = collect_orbit_track(
+            SATELLITE,
+            [START + timedelta(seconds=float(s)) for s in middles],
+            sat_sunlit=True,
+        )
+        load = np.full(duration, 40.0)
+        ends = (observations["end"] - pd.Timestamp(START)).dt.total_seconds()
+        imaging = np.zeros(duration, dtype=bool)
+        for begin, finish in zip(starts, ends):
+            imaging |= (middles >= begin) & (middles < finish)
+        load += 100 * imaging
+        for begin in begins:
+            load += 50 * ((middles >= begin) & (middles < begin + 500))
+        charge, unmet, charges = 0.9 * 60, 0.0, []
+        for lit, watts in zip(track["sat_sunlit"].to_numpy(), load):
+            if lit and watts <= 150 * 0.85:
+                charge += (150 - watts / 0.85) * 0.65 / 0.9 / 3600
+            else:
+                charge -= (watts - (150 * 0.85 if lit else 0)) / 0.9 / 3600
+            unmet += max(0, -charge) * 0.9
+            charge = min(max(charge, 0), 60)
+            charges.append(charge / 60)
+        summary = result.summary.iloc[0]
+        self.assertGreater(unmet, 0.1)
+        self.assertAlmostEqual(summary["unmet_energy"], unmet, delta=0.15)
+        np.testing.assert_allclose(
+            result.states["charge"], np.array(charges)[4::5], atol=5e-3
+        )
+        self.assertFalse(summary["sufficient"])
+        first = np.argmax(np.array(charges) < 0.5)
+        self.assertAlmostEqual(
+            (summary["first_below"] - pd.Timestamp(START)).total_seconds(),
+            first,
+            delta=10,
+        )
+
+    def test_sized_power_system(self):
+        """
+        Tests that a power system sized for a load powers it through each
+        eclipse, discharging the battery by its depth in the first, and that it
+        does not power a larger load without end.
+        """
+        assumptions = PowerSystem(
+            efficiency=0.3,
+            specific_power=60,
+            specific_energy=125,
+            depth_of_discharge=0.3,
+            beta_angle=0,
+        )
+        sized = size_power_system(assumptions, 100, ORBIT, life=5)
+        supply = assumptions.get_supply(sized, ORBIT)
+        # the arrays also give the power that sizing requires of their area
+        self.assertAlmostEqual(
+            supply.array_power, sized.array_area * assumptions.irradiance * 0.3
+        )
+
+        def balance(load, orbits):
+            return compute_energy_balance(
+                SATELLITE,
+                START,
+                START + ORBIT.get_orbit_period() * orbits,
+                supply,
+                PowerLoads(idle=load),
+                step=timedelta(seconds=10),
+            ).summary.iloc[0]
+
+        # (its eclipse is 0.5% longer than that of a sphere of the mean radius)
+        self.assertAlmostEqual(balance(100, 1)["min_charge"], 0.7, delta=0.005)
+        self.assertTrue(balance(98, 60)["sufficient"])
+        self.assertFalse(balance(104, 60)["sufficient"])
+
+    def test_sunlit_fraction(self):
+        """
+        Tests that the time sunlit does not depend on the step.
+        """
+        fractions = [
+            compute_energy_balance(
+                SATELLITE,
+                START,
+                START + 5 * HOUR,
+                SUPPLY,
+                LOADS,
+                step=timedelta(seconds=step),
+            )
+            .summary["sunlit_fraction"]
+            .iloc[0]
+            for step in (5, 60, 300)
+        ]
+        self.assertLess(np.ptp(fractions), 1e-4)
+
+    def test_satellites(self):
+        """
+        Tests the balance of satellites with their own supplies and loads.
+        """
+        others = [SATELLITE, Satellite(name="b", orbit=ORBIT)]
+        result = compute_energy_balance(
+            others,
+            START,
+            START + 5 * HOUR,
+            {"a": SUPPLY, "b": SUPPLY},
+            {"a": LOADS, "b": PowerLoads(idle=170)},
+        )
+        self.assertEqual(result.summary["sufficient"].tolist(), [True, False])
+        self.assertEqual(result.summary["satellite"].tolist(), ["a", "b"])
+        self.assertTrue(pd.isna(result.summary["first_below"].iloc[0]))
+
+
+class TestPowerSupply(unittest.TestCase):
+    def test_efficiencies(self):
+        """
+        Tests that a battery cannot give more energy than it takes.
+        """
+        with self.assertRaisesRegex(ValueError, "must not exceed"):
+            PowerSupply(
+                array_power=1,
+                battery_capacity=1,
+                depth_of_discharge=1,
+                eclipse_efficiency=0.95,
+            )
+
+    def test_no_battery(self):
+        """
+        Tests that a power system sized for no load has no supply.
+        """
+        assumptions = PowerSystem(
+            efficiency=0.3,
+            specific_power=60,
+            specific_energy=125,
+            depth_of_discharge=0.3,
+        )
+        sized = size_power_system(assumptions, 0, ORBIT, life=1)
+        with self.assertRaisesRegex(ValueError, "no battery"):
+            assumptions.get_supply(sized, ORBIT)
+
+
+if __name__ == "__main__":
+    unittest.main()

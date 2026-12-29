@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .._core.time import as_aware
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas.orbit import AllOrbits
+from ..schemas.power import PowerSupply
 from ..utils._arrays import broadcast_floats, to_float
 from ..utils.orbital import compute_j2_raan_rate
 from .orbits import OrbitError, get_mean_altitude, warn_if_eccentric
@@ -353,6 +354,46 @@ class PowerSystem(BaseModel):
         steps = max(1, math.ceil((greatest - least) / 0.25))
         angles = np.linspace(least, greatest, steps + 1)
         return float(angles[np.argmax(self.get_area_per_power(altitude, angles, life))])
+
+    def get_supply(
+        self, sized: SizedPowerSystem, orbit: AllOrbits, initial_charge: float = 1.0
+    ) -> PowerSupply:
+        """
+        Gets the arrays and battery sized by these assumptions as the supply
+        of a satellite in operation (see
+        `tatc.analysis.compute_energy_balance`). The power of the arrays is
+        that at the end of life at the beta angle for which they are sized,
+        the least they give relative to what their load needs.
+
+        Args:
+            sized (SizedPowerSystem): The sized power system (see
+                `size_power_system`).
+            orbit (AllOrbits): The orbit for which it is sized.
+            initial_charge (float): The charge of the battery at the start,
+                as a fraction of its capacity.
+
+        Returns:
+            PowerSupply: The supply.
+
+        Raises:
+            ValueError: If the system is sized for no load, and so has no
+                battery, or for an orbit without eclipse.
+        """
+        if sized.battery_capacity <= 0:
+            raise ValueError(
+                "the sized power system has no battery: it is sized for no load or "
+                + "no eclipse"
+            )
+        eclipse = compute_eclipse_fraction(get_mean_altitude(orbit), sized.beta_angle)
+        return PowerSupply(
+            array_power=float(self.get_array_power(sized.load, eclipse)),
+            battery_capacity=sized.battery_capacity,
+            depth_of_discharge=self.depth_of_discharge,
+            daylight_efficiency=self.daylight_efficiency,
+            eclipse_efficiency=self.eclipse_efficiency,
+            discharge_efficiency=self.discharge_efficiency,
+            initial_charge=initial_charge,
+        )
 
 
 class SizedPowerSystem(BaseModel):
