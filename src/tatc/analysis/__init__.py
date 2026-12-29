@@ -44,6 +44,7 @@ from .coverage_metrics import (
     count_observations,
     grid_observations,
     reduce_observations,
+    summarize_coverage,
 )
 from .communications._observation_data import compute_observation_volumes
 from .communications.data_flow import (
@@ -245,6 +246,7 @@ __all__ = [
     "reduce_latencies",
     "summarize_binned_means",
     "summarize_contacts",
+    "summarize_coverage",
     "summarize_lineage_observations",
     "schedule_contacts",
     "collect_contact_gaps",

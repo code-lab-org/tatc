@@ -26,6 +26,9 @@ Observations and Coverage
    * - How often is it observed?
      - :py:obj:`~tatc.analysis.aggregate_observations`, :py:obj:`~tatc.analysis.reduce_observations`, :py:obj:`~tatc.analysis.compute_revisit_statistics`
      - :doc:`/examples/getting_started/CollectObservations`, :doc:`/validation/coverage/ValidateRevisitSentinel2`
+   * - Which design covers its targets best?
+     - :py:obj:`~tatc.analysis.summarize_coverage`
+     - :doc:`/examples/getting_started/ComputeCoverage`
    * - How does coverage vary over a region or the Earth?
      - :py:obj:`~tatc.generation.generate_points_fibonacci_lattice`, :py:obj:`~tatc.generation.generate_cells_uniform_spacing`, :py:obj:`~tatc.analysis.grid_observations`, :py:obj:`~tatc.visualization.plot_statistic_map`
      - :doc:`/examples/getting_started/ComputeCoverage`, :doc:`/examples/getting_started/VisualizeResults`

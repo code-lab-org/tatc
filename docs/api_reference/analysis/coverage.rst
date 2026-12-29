@@ -35,6 +35,10 @@ Grid Observations
 -----------------
 .. autofunction:: tatc.analysis.grid_observations
 
+Summarize Coverage
+------------------
+.. autofunction:: tatc.analysis.summarize_coverage
+
 Count Observations
 ------------------
 .. autofunction:: tatc.analysis.count_observations

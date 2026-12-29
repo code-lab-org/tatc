@@ -1,5 +1,6 @@
 """
-Unit tests for counting observations over time.
+Unit tests for the metrics of coverage: counts of observations over time, and
+their aggregation, reduction, and summary.
 
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -7,9 +8,21 @@ Unit tests for counting observations over time.
 import unittest
 from datetime import datetime, timedelta, timezone
 
+import geopandas as gpd
+import numpy as np
 import pandas as pd
+from shapely.geometry import Point
 
-from tatc.analysis import count_observations
+from tatc.analysis import (
+    aggregate_observations,
+    collect_observations,
+    count_observations,
+    evaluate_architecture,
+    reduce_observations,
+    summarize_coverage,
+)
+from tatc.schemas import Architecture, CircularOrbit, Instrument, Satellite
+from tatc.utils import hash_geometry
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -183,10 +196,7 @@ class TestAggregateKinds(unittest.TestCase):
         Test that contributors are in order of their kind and then start, so
         that the instruments pair with the platform columns in turn.
         """
-        import geopandas as gpd
-        from shapely.geometry import Point
-
-        from tatc.analysis import aggregate_observations, find_coincident_observations
+        from tatc.analysis import find_coincident_observations
 
         rows = [
             ("radar_station", "R", None, 0),
@@ -221,3 +231,240 @@ class TestAggregateKinds(unittest.TestCase):
             self.assertEqual(result["aircraft"].iloc[0], "A, B")
             self.assertEqual(result["radar_station"].iloc[0], "R")
             self.assertEqual(result["instrument"].iloc[0], "wide, camera, lidar")
+
+
+class TestSummarizeCoverage(unittest.TestCase):
+    """
+    Unit tests for `summarize_coverage`.
+    """
+
+    end = START + timedelta(minutes=100)
+    targets = gpd.GeoDataFrame(
+        {"area": [1.0, 1.0, 2.0, 6.0]},
+        geometry=[Point(x, 0) for x in range(4)],
+        crs="EPSG:4326",
+    )
+
+    def _observe(self, *periods):
+        """Observations of targets (by index) from and to minutes."""
+        places = [self.targets.geometry.iloc[k] for k, *_ in periods]
+        return gpd.GeoDataFrame(
+            {
+                "target_hash": [hash_geometry(place) for place in places],
+                "satellite": "S",
+                "instrument": "I",
+                "start": [_minutes(first) for _, first, _ in periods],
+                "end": [_minutes(last) for *_, last in periods],
+            },
+            geometry=places,
+            crs="EPSG:4326",
+        )
+
+    def _summarize(self, observations, **arguments):
+        arguments = {"targets": self.targets} | arguments
+        return summarize_coverage(observations, START, self.end, **arguments)
+
+    def assert_minutes(self, summary, **expected):
+        """Checks times (minutes, or `None` if missing), with `_` for a space."""
+        for name, minutes in expected.items():
+            value = summary[name.replace("_p", " p")]
+            with self.subTest(name=name):
+                if minutes is None:
+                    self.assertIs(value, pd.NaT)
+                else:
+                    self.assertEqual(value, pd.Timedelta(minutes=minutes))
+
+    def test_every_target_counts(self):
+        """Targets without observations, or a revisit, are longer than others."""
+        observations = self._observe(
+            # two samples, of which the first is of two observations
+            *[(0, 10, 12), (0, 11, 14), (0, 34, 36)],
+            # three samples
+            *[(1, 0, 1), (1, 11, 12), (1, 32, 34)],
+            # one sample
+            (2, 50, 52),
+        )
+        summary = self._summarize(observations)
+        self.assertEqual(summary["targets"], 4)
+        self.assertEqual(summary["observed_fraction"], 0.75)
+        self.assertEqual(summary["revisited_fraction"], 0.5)
+        self.assertEqual(summary["samples"], 1.5)
+        # revisits of 15 (10 and 20) and 20 minutes, and two without one
+        self.assert_minutes(summary, revisit=None, revisit_p50=20, revisit_p90=None)
+        # gaps of 64, 66, 50, and 100 minutes
+        self.assert_minutes(summary, max_gap=100, max_gap_p50=64, max_gap_p90=100)
+        self.assert_minutes(
+            summary, coverage_time=None, coverage_time_p50=10, coverage_time_p90=None
+        )
+        # of the targets observed twice, the revisit is that of
+        # `reduce_observations`
+        targets = self.targets.iloc[:2]
+        summary = self._summarize(observations, targets=targets, quantiles=[1])
+        reduced = reduce_observations(aggregate_observations(observations), targets)
+        self.assertEqual(summary["revisit"], reduced["revisit"].mean())
+        self.assertEqual(summary["samples"], reduced["samples"].mean())
+        self.assert_minutes(summary, revisit=17.5, revisit_p100=20, coverage_time=10)
+
+    def test_weights(self):
+        """Weights apply to the fractions, means, and quantiles."""
+        observations = self._observe(
+            (0, 10, 10), (0, 20, 20), (1, 5, 5), (2, 40, 40), (2, 80, 80)
+        )
+        summary = self._summarize(observations, weight="area")
+        self.assertAlmostEqual(summary["observed_fraction"], 0.4)
+        self.assertAlmostEqual(summary["revisited_fraction"], 0.3)
+        self.assertAlmostEqual(summary["samples"], 0.7)
+        # the target never observed is 60% of the weight
+        self.assert_minutes(summary, max_gap_p50=100, coverage_time_p50=None)
+        # targets of zero weight do not count
+        targets = self.targets.assign(area=[1, 0, 1, 0])
+        summary = self._summarize(observations, targets=targets, weight="area")
+        self.assertEqual(summary["targets"], 2)
+        self.assertEqual(summary["observed_fraction"], 1)
+        self.assert_minutes(summary, revisit=25, revisit_p50=10, coverage_time=40)
+
+    def test_random(self):
+        """The coverage is that of a timeline of each second."""
+        generator = np.random.default_rng(3)
+        length, count = 300, 25
+        end = START + timedelta(seconds=length)
+        places = [Point(x, 1) for x in range(count)]
+        target = generator.integers(0, count - 2, 60)
+        first = generator.integers(-40, length + 20, 60)
+        last = first + generator.integers(1, 60, 60)
+        observed = np.zeros((count, length), dtype=bool)
+        for k, a, b in zip(target, first, last):
+            observed[k, max(a, 0) : max(b, 0)] = True
+        samples, gaps, revisits, waits = [], [], [], []
+        for row in observed:
+            # the lengths of the runs of seconds observed and not
+            edges = np.flatnonzero(np.diff(row.astype(int))) + 1
+            runs = np.split(row, edges)
+            between = [len(run) for run in runs[1:-1] if not run[0]]
+            samples.append(sum(run[0] for run in runs))
+            gaps.append(max([len(run) for run in runs if not run[0]], default=0))
+            revisits.append(np.mean(between) if between else np.inf)
+            waits.append(np.argmax(row) if row.any() else np.inf)
+        summary = summarize_coverage(
+            gpd.GeoDataFrame(
+                {
+                    "target_hash": [hash_geometry(places[k]) for k in target],
+                    "start": [START + timedelta(seconds=int(a)) for a in first],
+                    "end": [START + timedelta(seconds=int(b)) for b in last],
+                },
+                geometry=[places[k] for k in target],
+                crs="EPSG:4326",
+            ),
+            START,
+            end,
+            gpd.GeoSeries(places, crs="EPSG:4326"),
+            quantiles=(0, 0.2, 0.5),
+        )
+        self.assertAlmostEqual(summary["samples"], np.mean(samples))
+        self.assertEqual(summary["max_gap"].total_seconds(), max(gaps))
+        for name, values in (
+            ("revisit", revisits),
+            ("max_gap", gaps),
+            ("coverage_time", waits),
+        ):
+            expected = np.quantile(values, [0, 0.2, 0.5], method="inverted_cdf")
+            for q, value in zip((0, 20, 50), expected):
+                with self.subTest(name=name, q=q):
+                    self.assertAlmostEqual(
+                        summary[f"{name} p{q}"].total_seconds(), value, places=5
+                    )
+
+    def test_continuous(self):
+        """A target observed throughout has no gaps and a revisit of zero."""
+        observations = self._observe((0, -10, 60), (0, 60, 200))
+        summary = self._summarize(observations, targets=self.targets.iloc[:1])
+        self.assertEqual(summary["revisited_fraction"], 1)
+        self.assertEqual(summary["samples"], 1)
+        self.assert_minutes(summary, revisit=0, max_gap=0, coverage_time=0)
+
+    def test_outside(self):
+        """Observations outside the period are left out, and others are cut."""
+        observations = self._observe(
+            (0, -9, -5), (0, -5, 0), (0, 90, 130), (1, 100, 101)
+        )
+        summary = self._summarize(observations, targets=self.targets.iloc[:2])
+        self.assertEqual(summary["samples"], 0.5)
+        self.assert_minutes(summary, max_gap_p50=90, max_gap=100)
+
+    def test_none(self):
+        """Without observations, no target is observed."""
+        for observations in (self._observe((0, 1, 2)).iloc[:0], pd.DataFrame()):
+            summary = self._summarize(observations)
+            self.assertEqual(summary["observed_fraction"], 0)
+            self.assert_minutes(summary, revisit=None, max_gap_p50=100, max_gap=100)
+
+    def test_instants(self):
+        """Observations of a time alone last an instant."""
+        observations = self._observe((0, 10, 10), (0, 30, 30))
+        instants = observations.rename(columns={"start": "time"}).drop(columns="end")
+        pd.testing.assert_series_equal(
+            self._summarize(observations), self._summarize(instants)
+        )
+        # also with others that have periods
+        both = pd.concat([instants, self._observe((1, 5, 8))])
+        self.assertEqual(self._summarize(both)["observed_fraction"], 0.5)
+
+    def test_other_targets(self):
+        """Observations of none of the targets give a warning."""
+        others = gpd.GeoSeries([Point(9, 9)], crs="EPSG:4326")
+        with self.assertWarnsRegex(UserWarning, "none of the observations"):
+            summary = self._summarize(self._observe((0, 1, 2)), targets=others)
+        self.assertEqual(summary["observed_fraction"], 0)
+
+    def test_invalid(self):
+        """Invalid arguments are rejected."""
+        observations = self._observe((0, 1, 2))
+        for message, arguments in (
+            ("give all of the targets", {"targets": None}),
+            ("no targets", {"targets": self.targets.iloc[:0]}),
+            ("no column 'people'", {"weight": "people"}),
+            ("quantiles must be from 0 to 1", {"quantiles": [90]}),
+            *(
+                (
+                    "weights",
+                    {"targets": self.targets.assign(area=area), "weight": "area"},
+                )
+                for area in (0, -1, np.nan)
+            ),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(ValueError, message):
+                    self._summarize(observations, **arguments)
+        with self.assertRaisesRegex(ValueError, "must not be empty"):
+            summarize_coverage(observations, START, START, self.targets)
+
+    def test_architecture(self):
+        """The summary can be the metrics of an architecture."""
+        satellites = [
+            Satellite(
+                name=f"S{k}",
+                orbit=CircularOrbit(
+                    mean_altitude=600e3, inclination=10, true_anomaly=180 * k
+                ),
+                instruments=[Instrument(name="I", field_of_regard=100)],
+            )
+            for k in range(2)
+        ]
+        end = START + timedelta(hours=12)
+        evaluation = evaluate_architecture(
+            Architecture(name="A", satellites=satellites),
+            list(self.targets.geometry),
+            START,
+            end,
+            metrics=lambda observations: summarize_coverage(
+                observations, START, end, self.targets
+            ),
+        )
+        expected = summarize_coverage(
+            collect_observations(list(self.targets.geometry), satellites, START, end),
+            START,
+            end,
+            self.targets,
+        )
+        self.assertGreater(expected["samples"], 2)
+        pd.testing.assert_series_equal(pd.Series(evaluation.metrics), expected)
