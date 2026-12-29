@@ -48,7 +48,9 @@ def write_frame(frame: pd.DataFrame) -> tuple[str, dict[str, Any]]:
         )
         cells.append(values)
     text = io.StringIO()
-    writer = csv.writer(text, lineterminator="\n")
+    # (before Python 3.11, only text with a character of the terminator of lines
+    # is quoted, and a return that is not would read as the end of a row)
+    writer = csv.writer(text, lineterminator="\r\n")
     writer.writerow([column["name"] for column in columns])
     writer.writerows(zip(*cells))
     return text.getvalue(), {"index": index, "columns": columns}
@@ -83,7 +85,10 @@ def encode_plain(value: Any) -> Any:
     JSON cannot hold it: never as a pickled object, which a later version may
     not read, and which it is not safe to.
     """
-    encoded = _encode(value)
+    try:
+        encoded = _encode(value)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return repr(value)  # of an object that cannot be pickled, either
     return repr(value) if _is_pickled(encoded) else encoded
 
 

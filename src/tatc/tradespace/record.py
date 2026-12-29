@@ -21,8 +21,9 @@ import math
 import os
 import platform
 import re
+import uuid
 import zipfile
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
@@ -30,6 +31,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
+from .. import __version__
 from ..catalog import (
     InstrumentEntry,
     SystemEntry,
@@ -40,8 +42,8 @@ from ..catalog import (
 )
 from .archives import decode_plain, encode_plain, read_frame, write_frame
 from .criteria import Criteria, Objectives
-from .fingerprint import _fingerprint_of, compare_definitions
-from .inventory import Inventory
+from .fingerprint import _fingerprint_of, _is_own_class, compare_definitions
+from .inventory import Inventory, kind_of
 from .space import STATUS_COLUMNS, Design
 from .statistics import Maximum, Mean, Minimum, Quantile, StandardDeviation
 from .study import Study
@@ -127,8 +129,9 @@ class StudyRecord:  # pylint: disable=too-many-instance-attributes
         requirements (pandas.DataFrame): The requirements of the criteria:
             the `id`, text (`requirement`), `statistic` (by name) and its
             `definition`, `units`, and `source` of each, and how many designs
-            meet it
-            (`designs_meeting`) of those judged (`designs_judged`).
+            meet it (`designs_meeting`, in every group in which they are
+            judged, if the criteria have groups) of those judged
+            (`designs_judged`).
         decisions (pandas.DataFrame): The design variables: the `name`
             (path), `kind`, `values`, `units`, `description`, and `source` of
             each.
@@ -228,6 +231,11 @@ class StudyRecord:  # pylint: disable=too-many-instance-attributes
             lines += [self.notes.strip(), ""]
         for name in ("objectives", "requirements"):
             lines += self._section(name)
+        if len(self.requirements) and self._is_repeated():
+            lines += [
+                "A design meets a requirement if it does in each of its groups.",
+                "",
+            ]
         lines += self._designs()
         for name in ("decisions", "uncertainties", "scenarios"):
             lines += self._section(name)
@@ -269,6 +277,15 @@ class StudyRecord:  # pylint: disable=too-many-instance-attributes
         """Writes a table by its name (or nothing, if it is empty)."""
         return _section(_TABLES[name][0], getattr(self, name))
 
+    def _is_repeated(self) -> bool:
+        """Whether designs are judged in several groups (such as scenarios),
+        each a row of the summary."""
+        return (
+            self.summary is not None
+            and "design" in self.summary.columns
+            and bool(self.summary["design"].duplicated().any())
+        )
+
     def _designs(self) -> list[str]:
         """
         Writes the efficient designs of the summary, by the values of their
@@ -306,10 +323,14 @@ class StudyRecord:  # pylint: disable=too-many-instance-attributes
         for column in front.columns:
             unit = units.get(column, units.get(generic_path(str(column)), ""))
             titles[column] = f"{column} ({unit})" if unit else column
-        text = (
-            f"{len(front)} of the {len(summary)} designs judged are efficient"
-            + (" in their groups" if groups else "")
-            + (" and meet the requirements." if len(self.requirements) else ".")
+        count, total = len(front), len(summary)
+        place = " in their groups" if groups else ""
+        if self._is_repeated():
+            total = summary["design"].nunique()
+            count = summary["design"][summary["pareto"].astype(bool)].nunique()
+            place = " in one or more of their groups"
+        text = f"{count} of the {total} designs judged are efficient{place}" + (
+            " and meet the requirements." if len(self.requirements) else "."
         )
         return [
             "## Efficient designs",
@@ -325,7 +346,8 @@ class StudyRecord:  # pylint: disable=too-many-instance-attributes
         """
         Saves the record to an archive: a ZIP file, of plain text that opens
         without TAT-C or Python, now or in years. It replaces a file of the
-        path. The archive has:
+        path, once it is complete (a file is kept if saving fails). The
+        archive has:
 
         * `record.md`: the record as a document (see `to_markdown`).
         * `record.json`: the tables of the record, its settings, and its
@@ -371,9 +393,16 @@ class StudyRecord:  # pylint: disable=too-many-instance-attributes
                 content["frames"][name] = columns
         files["record.json"] = json.dumps(content, indent=1, ensure_ascii=False)
         files["definition.json"] = json.dumps(self.definition)
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-            for name, text in files.items():
-                archive.writestr(name, text)
+        target = os.path.realpath(path)
+        partial = f"{target}.{uuid.uuid4().hex}.tmp"
+        try:
+            with zipfile.ZipFile(partial, "x", zipfile.ZIP_DEFLATED) as archive:
+                for name, text in files.items():
+                    archive.writestr(name, text)
+            os.replace(partial, target)
+        finally:
+            if os.path.exists(partial):
+                os.remove(partial)
 
     @classmethod
     def load(cls, path: str | os.PathLike) -> StudyRecord:
@@ -474,8 +503,9 @@ def record_study(
     The entries of the instrument and system catalog that the study uses are
     recorded with the validation tier of each configuration that it uses, and
     the source of each value. They are found by the identifiers, names, or
-    aliases in the design space and the functions of the study, if its
-    functions get entries from the catalog (and their configurations
+    aliases in the design space (the options of its variables, and the
+    branches of its choices), the scenarios, and the values and functions of
+    the study, if its functions get entries from the catalog (and their configurations
     likewise, or else the default); name others in `catalog`, such as that of
     an instrument that is built before the study is defined.
 
@@ -505,7 +535,8 @@ def record_study(
         catalog (Iterable[str] | Mapping[str, str | None]): The identifiers
             (or names or aliases) of other entries of the catalog that the
             study uses, or a mapping of each to the configuration that it
-            uses (`None` for the default).
+            uses (`None` for the default). Of an instrument and a system of
+            the same identifier, a configuration names the one that has it.
 
     Returns:
         StudyRecord: the record
@@ -629,16 +660,22 @@ def _take_inventory(study: Study) -> Inventory:
     # pylint: disable=protected-access
     inventory = Inventory()
     inventory.add_space(study.space)
+    inventory.add_texts(study.scenarios)
     settings = {"space", *study._settings()}
     arguments = {
         name: value
-        for name, value in study._arguments().items()
+        for name, value in _get_arguments(study).items()
         if name not in settings and value is not None
     }
+    inventory.leave(study)  # (which its own methods, if functions of it, hold)
     # the parts before the functions, whose globals they often are
     for functions in (False, True):
         for name, value in arguments.items():
-            is_function = callable(value) and not dataclasses.is_dataclass(value)
+            is_function = callable(value) and (
+                not dataclasses.is_dataclass(value)
+                or isinstance(value, type)
+                or _is_own_class(type(value))
+            )
             if is_function == functions:
                 if is_function:
                     inventory.add_function(value, name)
@@ -646,7 +683,22 @@ def _take_inventory(study: Study) -> Inventory:
                     inventory.add(f"study.{name}", value, "study")
                 else:
                     inventory.add(name, value, name)
+    if _is_own_class(type(study)):
+        inventory.add_class(type(study), "study", made=False)
     return inventory
+
+
+def _get_arguments(study: Study) -> dict[str, Any]:
+    """
+    Gets the arguments of a study, by name, or, of a class of study that does
+    not give them (see `Study.replace`), its functions and other public
+    attributes.
+    """
+    # pylint: disable=protected-access
+    try:
+        return study._arguments()
+    except TypeError:
+        return {name: value for name, value in vars(study).items() if name[:1] != "_"}
 
 
 def _get_metrics(
@@ -734,12 +786,20 @@ def _get_criteria(
     """
     if criteria is None:
         return [], []
+    designs = pd.Series(dtype=object)
+    if summary is not None:
+        designs = summary["design"] if "design" in summary else summary.index
+        designs = pd.Series(np.asarray(designs, dtype=object))
 
     def describe(name: str) -> dict[str, Any]:
         statistic = criteria.statistic_of(name)
         metrics = [noted[c] for c in statistic.columns if c in noted]
-        # of a probability or of several metrics, no metric's units
-        single = len(metrics) == 1 and isinstance(statistic, _OF_UNITS)
+        # of a probability, or of a utility of metrics, no metric's units
+        single = (
+            len(metrics) == 1
+            and isinstance(statistic, _OF_UNITS)
+            and isinstance(statistic.column, str)
+        )
         return {
             "definition": (
                 f"mean of {name}" if statistic == Mean(name) else repr(statistic)
@@ -772,8 +832,12 @@ def _get_criteria(
         }
         if summary is not None and requirement.name in summary.columns:
             values = summary[requirement.name].to_numpy(dtype=float)
-            row["designs_meeting"] = int(requirement.met(values).sum())
-            row["designs_judged"] = int((~np.isnan(values)).sum())
+            # (a design has a row for each group in which it is judged)
+            judged = ~np.isnan(values)
+            met = pd.Series(requirement.met(values)[judged])
+            met = met.groupby(designs[judged].to_numpy()).all()
+            row["designs_meeting"] = int(met.sum())
+            row["designs_judged"] = len(met)
         requirements.append(row)
     return objectives, requirements
 
@@ -791,23 +855,16 @@ def _get_catalog(
     values have none).
 
     Raises:
-        KeyError: if the catalog has no entry of a name, or an entry has no
-            configuration of a name.
+        KeyError: if the catalog has no entry of a name, or no entry of the
+            name has a configuration.
     """
+    # pylint: disable=too-many-branches
     texts = {text.casefold() for text in inventory.texts}
     entries: dict[tuple[str, str], InstrumentEntry | SystemEntry] = {}
     chosen: dict[tuple[str, str], str] = {}  # configurations, if given
 
-    def add(entry: InstrumentEntry | SystemEntry, configuration: Any = None) -> None:
-        kind = "instrument" if isinstance(entry, InstrumentEntry) else "system"
-        entries.setdefault((kind, entry.id), entry)
-        if configuration is not None:
-            if configuration not in entry.configurations:
-                raise KeyError(
-                    f"no configuration {configuration!r} of {entry.id!r}: "
-                    + f"{list(entry.configurations)}"
-                )
-            chosen[kind, entry.id] = configuration
+    def add(entry: InstrumentEntry | SystemEntry) -> None:
+        entries.setdefault((kind_of(entry), entry.id), entry)
 
     for entry in inventory.entries.values():
         add(entry)
@@ -818,16 +875,27 @@ def _get_catalog(
                     add(entry)
     given = catalog if isinstance(catalog, Mapping) else dict.fromkeys(catalog)
     for name, configuration in given.items():
-        found = False
+        found = []
         for get in (get_entry, get_system):
             try:
-                entry = get(name)
+                found.append(get(name))
             except KeyError:
                 continue
-            add(entry, configuration)
-            found = True
         if not found:
             raise KeyError(f"the catalog has no instrument or system {name!r}")
+        # (an instrument and a system may have the same name)
+        having = [
+            entry
+            for entry in found
+            if configuration is None or configuration in entry.configurations
+        ]
+        if not having:
+            known = [key for entry in found for key in entry.configurations]
+            raise KeyError(f"no configuration {configuration!r} of {name!r}: {known}")
+        for entry in having:
+            add(entry)
+            if configuration is not None:
+                chosen[kind_of(entry), entry.id] = configuration
     rows = []
     for (kind, _), entry in entries.items():
         used = [key for key in entry.configurations if key.casefold() in texts]
@@ -909,9 +977,10 @@ def _get_settings(
     settings: dict[str, Any] = {
         "study": type(study).__name__,
         "fingerprint": _fingerprint_of(definition),
-        "replicates": study.replicates,
-        "seed": study.seed,
-        "common_random_numbers": study.common_random_numbers,
+        # (which may be numpy's, that JSON does not hold)
+        "replicates": int(study.replicates),
+        "seed": int(study.seed),
+        "common_random_numbers": bool(study.common_random_numbers),
     }
     if criteria is not None and criteria.by:
         settings["judged_by"] = list(criteria.by)
@@ -941,8 +1010,10 @@ def _get_versions() -> dict[str, str]:
     Gets the versions of Python, TAT-C, and the packages that TAT-C requires
     (and those of its options that are installed).
     """
-    versions = {"python": platform.python_version()}
-    for name in ("tatc", *_get_required()):
+    # (of TAT-C by its code, as the metadata of an editable installation are those
+    # of when it was installed)
+    versions = {"python": platform.python_version(), "tatc": __version__}
+    for name in _get_required():
         try:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:

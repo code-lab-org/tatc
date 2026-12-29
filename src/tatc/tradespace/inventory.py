@@ -6,34 +6,40 @@ as tables to read, rather than as a key to compare (see
 An inventory finds the values where the study holds them: in its design
 space, in its other arguments (such as the period of its observations and
 the cost model of its plan), and in what its own functions refer to (the
-globals of its modules, the values they close over, and their defaults). A
-value within others is named by its path, such as
-`plan.sizing.specific_impulse`.
+globals of its modules, the values they close over, and their defaults, but
+those that a partial function replaces). The study's own classes, whose
+objects it holds or makes, are listed with its functions, by the code of
+their methods, and the values that these refer to and the public constants
+of the classes with its values. A value within others is named by its path,
+such as `plan.sizing.specific_impulse`.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import functools
 import inspect
+import itertools
 import re
 import textwrap
 import types
 from collections.abc import Callable, Iterator, Mapping
 from datetime import date, time, timedelta
 from enum import Enum
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import Any, Literal, get_args, get_origin
 
 import numpy as np
 import pandas as pd
 import shapely
 from pydantic import BaseModel
+from pydantic_core import PydanticUndefined
 
 from ..catalog import InstrumentEntry, SystemEntry
-from .fingerprint import _attribute, _has_fingerprint, _wrapped
+from .fingerprint import _attribute, _has_fingerprint, _is_own_class, _wrapped
 from .nodes import (
     Categorical,
     Choice,
@@ -48,7 +54,14 @@ from .nodes import (
     Uncertain,
     Variable,
 )
-from .sources import _global_names, _imported_names, _is_own_module
+from .sources import (
+    _ROOT,
+    _global_names,
+    _imported_names,
+    _is_own_file,
+    _is_own_module,
+    _is_tatc_module,
+)
 from .statistics import Statistic
 
 _MAX_ITEMS = 50
@@ -63,16 +76,26 @@ _MAX_TEXT = 200
 _UNITS = (
     "decimal degrees",
     "degrees",
+    "degrees per second",
+    "degrees per second squared",
+    "degrees/second",
+    "degrees/second^2",
+    "degrees/second^3",
     "meters",
+    "meters per second",
+    "meters/second",
     "square meters",
     "seconds",
     "years",
+    "per year",
+    "per square meter per year",
     "kelvins",
     "watts",
     "watt-hours",
     "hertz",
     "bits",
     "bits per second",
+    "bits per second per hertz",
     "square degrees",
     "km",
     "m",
@@ -81,6 +104,8 @@ _UNITS = (
     "kg/m^2",
     "kg/m^3",
     "kg/W",
+    "W/kg",
+    "W/m^2",
     "W",
     "Wh",
     "dB",
@@ -92,8 +117,20 @@ _UNITS = (
 )
 """The units that the descriptions of parameters give in parentheses."""
 
-_WORDS = ("degrees", "meters", "seconds", "years")
-"""The units that a description may qualify with other words."""
+_WORDS = (
+    "degrees per second",
+    "meters per second",
+    "degrees",
+    "meters",
+    "seconds",
+    "years",
+)
+"""The units that a description may qualify with other words (those that begin
+with others first)."""
+
+_FURTHER = ("per", "of", "squared", "cubed", "times")
+"""The words after units that make them other units (such as the `per` of
+"meters per hour"), rather than qualify them."""
 
 _PARENTHESES = re.compile(r"\(([^()]*)\)")
 _ARGUMENT = re.compile(r"^(\*{0,2}\w+)(?: \(.*?\))?: (.*)$")
@@ -112,8 +149,10 @@ def _units_in(description: str) -> str:
         if units in _UNITS:
             return units
         # (such as the meters of "meters above the mean radius")
-        if (first := units.split(" ", maxsplit=1)[0]) in _WORDS:
-            return first
+        for words in _WORDS:
+            if units.startswith(words + " "):
+                if units[len(words) :].split()[0] not in _FURTHER:
+                    return words
     return ""
 
 
@@ -123,7 +162,8 @@ def _arguments_in(kind: type) -> dict[str, str]:
     Gets the descriptions of the arguments of a class by its docstring
     (those of its section `Args:`), by name.
     """
-    doc = inspect.cleandoc(kind.__doc__ or "")
+    # (which is a descriptor of a class whose objects have their own)
+    doc = inspect.cleandoc(kind.__doc__ if isinstance(kind.__doc__, str) else "")
     _, _, section = doc.partition("\nArgs:\n")
     found: dict[str, str] = {}
     name = ""
@@ -146,7 +186,9 @@ def _arguments_in(kind: type) -> dict[str, str]:
 def _fields_of(value: Any) -> Iterator[tuple[str, Any, str, bool]] | None:
     """
     Gets the fields of a value that has some: the name, value, and
-    description of each, and whether it is the default. They are those of a
+    description of each, and whether it is a default of TAT-C (rather than of
+    a class of the study's own, whose defaults the study gives). They are
+    those of a
     pydantic model (but its constant fields, such as its type), of a
     dataclass (but those that do not change results, such as directories of
     caches), of an object that describes itself (see
@@ -161,7 +203,7 @@ def _fields_of(value: Any) -> Iterator[tuple[str, Any, str, bool]] | None:
                 name,
                 getattr(value, name),
                 field.description or texts.get(name, ""),
-                name not in value.model_fields_set,
+                name not in value.model_fields_set and _is_tatc_field(kind, name),
             )
             for name, field in kind.model_fields.items()
             if not (
@@ -175,7 +217,8 @@ def _fields_of(value: Any) -> Iterator[tuple[str, Any, str, bool]] | None:
                 field.name,
                 getattr(value, field.name),
                 texts.get(field.name, ""),
-                _is_default(field, getattr(value, field.name)),
+                _is_default(field, getattr(value, field.name))
+                and _is_tatc_field(kind, field.name),
             )
             for field in dataclasses.fields(value)
             if field.metadata.get("fingerprint", True)
@@ -197,6 +240,29 @@ def _fields_of(value: Any) -> Iterator[tuple[str, Any, str, bool]] | None:
                 for name, item in attributes.items()
             )
     return None
+
+
+def _model_fields(kind: type) -> Mapping[str, Any]:
+    """Gets the fields of a class of a pydantic model or a dataclass (or none,
+    of others), by name."""
+    if issubclass(kind, BaseModel):
+        return kind.model_fields
+    return getattr(kind, "__dataclass_fields__", {})
+
+
+def _is_tatc_field(kind: type, name: str) -> bool:
+    """
+    Whether the default of a field of a class is TAT-C's: that of a class of
+    TAT-C, or one that a class of the study's own inherits from it.
+    """
+    base = next((c for c in kind.__mro__ if _is_tatc_module(c.__module__)), None)
+    if base is None or base is kind:
+        return base is kind
+    field, inherited = _model_fields(kind)[name], _model_fields(base).get(name)
+    return inherited is not None and (
+        repr(field.default) == repr(inherited.default)
+        and field.default_factory is inherited.default_factory
+    )
 
 
 def _is_default(field: dataclasses.Field, value: Any) -> bool:
@@ -289,9 +355,125 @@ def _source_of(function: types.FunctionType) -> str:
     or `""` if there is none (such as of a function that is not in a file).
     """
     try:
-        return textwrap.dedent(inspect.getsource(function)).rstrip()
+        # (by its code: `inspect` gives that of the function that it wraps, if any)
+        return textwrap.dedent(inspect.getsource(function.__code__)).rstrip()
     except (OSError, TypeError, SyntaxError, IndentationError):
         return ""
+
+
+def _class_source_of(kind: type) -> str:
+    """
+    Gets the source of a class, or `""` if there is none. It is found by the
+    methods of the class, if it has some, as `inspect` finds none of the
+    classes of notebooks.
+    """
+    try:
+        for method in _methods_of(kind):
+            lines, _ = inspect.findsource(method.__code__)
+            line = method.__code__.co_firstlineno
+            found = [
+                node
+                for node in ast.walk(ast.parse("".join(lines)))
+                if isinstance(node, ast.ClassDef)
+                and node.name == kind.__name__
+                and node.lineno <= line <= (node.end_lineno or 0)
+            ]
+            if found:
+                node = max(found, key=lambda node: node.lineno)
+                first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                text = "".join(lines[first - 1 : node.end_lineno])
+                return textwrap.dedent(text).rstrip()
+        return textwrap.dedent(inspect.getsource(kind)).rstrip()
+    except (OSError, TypeError, SyntaxError, IndentationError):
+        return ""
+
+
+def _is_own_code(function: types.FunctionType) -> bool:
+    """
+    Whether the code of a function is of the study's own (see
+    `_is_own_module`), rather than that of a decorator of an installed module,
+    whose wrappers have the names of the modules of what they wrap.
+    """
+    file = function.__code__.co_filename
+    return (
+        _is_own_module(function.__module__)
+        and _is_own_file(file)
+        and not Path(file).resolve().is_relative_to(_ROOT)
+    )
+
+
+_ANNOTATE = ("__annotate__", "__annotate_func__")
+"""The functions of classes that compute annotations (from Python 3.14)."""
+
+
+def _methods_of(kind: type) -> Iterator[types.FunctionType]:
+    """
+    Gets the methods of the study's own that a class defines (and the
+    functions of its properties), but those that are generated, such as the
+    `__init__` of a dataclass.
+    """
+    for name, member in vars(kind).items():
+        if isinstance(member, property):
+            functions = [member.fget, member.fset, member.fdel]
+        elif isinstance(member, functools.cached_property):
+            functions = [member.func]
+        else:
+            if isinstance(member, (staticmethod, classmethod)):
+                member = member.__func__
+            functions = [_wrapped(member) or member]
+        for function in functions:
+            if not isinstance(function, types.FunctionType) or name in _ANNOTATE:
+                continue
+            generated = function.__code__.co_filename == "<string>" and (
+                name.startswith("__") and name != "__call__"
+            )
+            if _is_own_code(function) and not generated:
+                yield function
+
+
+def _constants_of(kind: type) -> Iterator[tuple[str, Any]]:
+    """
+    Gets the public constants that a class defines (or the members of an
+    enumeration), by name: its values, but the defaults of its fields.
+    """
+    if issubclass(kind, Enum):
+        yield from kind.__members__.items()
+        return
+    for name, value in vars(kind).items():
+        if name.startswith("_") or name in _model_fields(kind):
+            continue
+        if name.startswith("model_") and issubclass(kind, BaseModel):
+            continue  # (what pydantic keeps of its models)
+        if hasattr(type(value), "__get__"):  # such as a method, or a field
+            continue
+        if (
+            isinstance(value, (*_PLAIN, Mapping, list, tuple, set, frozenset))
+            or _data(value) is not None
+            or (not isinstance(value, type) and _fields_of(value) is not None)
+        ):
+            yield name, value
+
+
+def _defaults_of(kind: type) -> Iterator[tuple[str, Any]]:
+    """Gets the defaults of the fields of a class (also of a named tuple), by
+    name."""
+    if issubclass(kind, tuple):
+        yield from getattr(kind, "_field_defaults", {}).items()
+    for name, field in _model_fields(kind).items():
+        if not any(
+            field.default is m for m in (dataclasses.MISSING, PydanticUndefined)
+        ):
+            yield name, field.default
+
+
+def _given_by(function: functools.partial) -> frozenset[str]:
+    """Gets the names of the parameters that a partial function gives."""
+    try:
+        signature = inspect.signature(function.func)
+        given = signature.bind_partial(*function.args, **function.keywords)
+        return frozenset({*given.arguments, *function.keywords})
+    except (TypeError, ValueError):  # such as of built-in functions
+        return frozenset(function.keywords)
 
 
 def _number(value: Any) -> str:
@@ -362,8 +544,10 @@ class Inventory:
         assumptions (list[dict]): The other values, which the study fixes.
         functions (list[dict]): The functions, with the source of those of
             the study's own.
-        entries (dict[str, InstrumentEntry | SystemEntry]): The entries of
-            the catalog among the values, by identifier.
+        entries (dict[tuple[str, str], InstrumentEntry | SystemEntry]): The
+            entries of the catalog among the values, by kind (see
+            `kind_of`) and identifier, as an instrument and a system may have
+            the same.
         texts (set[str]): The text among the values and in the code of the
             study's own functions, which may identify entries of the catalog.
         reads_catalog (bool): Whether the study's own functions refer to the
@@ -377,11 +561,13 @@ class Inventory:
         self.uncertainties: list[dict[str, Any]] = []
         self.assumptions: list[dict[str, Any]] = []
         self.functions: list[dict[str, Any]] = []
-        self.entries: dict[str, InstrumentEntry | SystemEntry] = {}
+        self.entries: dict[tuple[str, str], InstrumentEntry | SystemEntry] = {}
         self.texts: set[str] = set()
         self.reads_catalog = False
         self._names: dict[str, Any] = {}  # the globals listed, by name
         self._seen: dict[int, Any] = {}  # what is listed (kept, for its identity)
+        self._classes: set[int] = set()  # those that have a row
+        self._defaults: set[tuple[int, frozenset[str]]] = set()  # those listed
 
     def _first(self, value: Any) -> bool:
         """Whether an object is not listed yet (and notes that it is)."""
@@ -389,6 +575,15 @@ class Inventory:
             return False
         self._seen[id(value)] = value
         return True
+
+    def leave(self, value: Any) -> None:
+        """
+        Leaves out the values within an object, which are listed otherwise.
+
+        Args:
+            value (Any): The object.
+        """
+        self._first(value)
 
     # design spaces
 
@@ -410,6 +605,7 @@ class Inventory:
                 self.add_function(constraint, f"constraint{place}")
         elif isinstance(node, Choice):
             self._add_decision(path, "choice", ", ".join(node.branches))
+            self.add_texts(list(node.branches))
             for branch, value in node.branches.items():
                 self.add_space(value, f"{path}.{branch}")
         elif isinstance(node, Repeat):
@@ -426,15 +622,17 @@ class Inventory:
                     if callable(bound):
                         self.add_function(bound, f"{part} of {path}")
                     elif part == "options" and bound is not None:
-                        self.texts.update(o for o in bound if isinstance(o, str))
+                        self.add_texts(list(bound))
         elif isinstance(node, Uncertain):
             nominal = node.nominal
             if isinstance(nominal, float) and np.isnan(nominal):
                 nominal = None
             distribution = node.label
+            # (the label says all of the distributions of TAT-C)
+            if distribution is None or _is_own_function(node.sampler):
+                self.add_function(node.sampler, f"distribution of {path}")
             if distribution is None:
                 distribution = name_of(node.sampler)
-                self.add_function(node.sampler, f"distribution of {path}")
             self.uncertainties.append(
                 {
                     "name": path,
@@ -457,6 +655,25 @@ class Inventory:
         return _data(value) or _short(repr(value))
 
     # values
+
+    def add_texts(self, value: Any) -> None:
+        """
+        Adds what may identify entries of the catalog in a value that is
+        listed otherwise (such as an option, or a value of a scenario): its
+        text, that of its items and keys, and the entries among them.
+
+        Args:
+            value (Any): The value.
+        """
+        if isinstance(value, str):
+            self.texts.add(value)
+        elif isinstance(value, (InstrumentEntry, SystemEntry)):
+            self.entries[kind_of(value), value.id] = value
+        elif isinstance(value, Mapping):
+            self.add_texts([*value, *value.values()])
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            for item in value:
+                self.add_texts(item)
 
     def add(
         self,
@@ -484,6 +701,7 @@ class Inventory:
         """
         # pylint: disable=too-many-arguments, too-many-positional-arguments
         # pylint: disable=too-many-return-statements, too-many-branches
+        # pylint: disable=too-many-statements
 
         def row(text: Any) -> None:
             self.assumptions.append(
@@ -498,7 +716,13 @@ class Inventory:
             )
 
         if isinstance(value, (types.ModuleType, type)):
+            if _is_own_class(value):
+                self.add_class(value, name)
             return
+        if _is_own_class(type(value)) and not (
+            isinstance(value, Enum) or _is_function(value)
+        ):
+            self.add_class(type(value), f"class of {name}", made=False)
         if value is None:
             if depth or part == "design space":
                 row("none")
@@ -524,7 +748,7 @@ class Inventory:
             row(repr(value))
             return
         if isinstance(value, (InstrumentEntry, SystemEntry)):
-            self.entries[value.id] = value
+            self.add_texts(value)
             row(f"catalog entry {value.id}")
             return
         if isinstance(value, Node):
@@ -538,6 +762,7 @@ class Inventory:
             row(type(value).__qualname__)
             return
         if isinstance(value, Mapping):
+            self.add_texts(list(value))  # (its values are added below)
             items = [(f"{name}[{key!r}]", item) for key, item in value.items()]
         elif isinstance(value, (list, tuple, set, frozenset)):
             if value and all(
@@ -574,7 +799,13 @@ class Inventory:
 
     # functions
 
-    def add_function(self, function: Any, role: str, path: str = "") -> None:
+    def add_function(
+        self,
+        function: Any,
+        role: str,
+        path: str = "",
+        given: frozenset[str] = frozenset(),
+    ) -> None:
         """
         Adds a function that the study is given, or that a function of its
         own refers to, and, if the function is the study's own, its source
@@ -585,23 +816,27 @@ class Inventory:
             role (str): What it is to the study, such as `build`.
             path (str): The name by which the study refers to it, of which
                 the values it holds are part, or `""` for its role.
+            given (frozenset[str]): The names of the parameters that a partial
+                function gives it, whose defaults it does not use.
         """
+        # pylint: disable=too-many-branches
         path = path or role
+        if isinstance(function, type):
+            self.add_class(function, role)
+            return
         if isinstance(function, functools.partial):
             for i, value in enumerate(function.args):
                 self.add(f"{path}({i})", value, "functions")
             for key, value in function.keywords.items():
                 self.add(f"{path}.{key}", value, "functions")
-            self.add_function(function.func, role, path)
+            self.add_function(function.func, role, path, given | _given_by(function))
             return
         wrapped = _wrapped(function)
         if wrapped is not None:
-            self.add_function(wrapped, role, path)
+            self.add_function(wrapped, role, path, given)
             return
         if isinstance(function, types.MethodType):
-            owner = function.__self__
-            if not isinstance(owner, type):
-                self.add(path, owner, "functions")
+            self.add(path, function.__self__, "functions")
             function = function.__func__
         elif not isinstance(function, (types.FunctionType, types.BuiltinFunctionType)):
             if not self._first(function):
@@ -609,28 +844,90 @@ class Inventory:
             fields = _fields_of(function) or ()
             for field, item, text, default in fields:
                 self.add(f"{path}.{field}", item, "functions", text, default)
-            self._add_function(function, role, type(function).__call__)
+            kind = type(function)
+            own = _is_own_class(kind)
+            self._add_row(function, role, _class_source_of(kind) if own else "")
+            if own:
+                self._classes.add(id(kind))
+                self.add_class(kind, role, made=False)
             return
+        while _is_wrapper_of_installed(function):
+            function = function.__wrapped__
+        own = isinstance(function, types.FunctionType) and _is_own_code(function)
+        if own:
+            self._add_defaults(function, given)
         if self._first(function):
-            self._add_function(function, role, function)
+            self._add_row(function, role, _source_of(function) if own else "")
+            if own:
+                self._add_references(function)
 
-    def _add_function(self, function: Any, role: str, code: Any) -> None:
-        """Adds a row of a function, and what its code refers to if it is
-        the study's own."""
-        module = getattr(function, "__module__", None) or ""
-        own = isinstance(code, types.FunctionType) and _is_own_module(code.__module__)
-        doc = inspect.getdoc(function) or ""
+    def add_class(self, kind: type, role: str, made: bool = True) -> None:
+        """
+        Adds a class that the study refers to, or that an object that it
+        holds is of, and, if it is of the study's own, its source, its
+        constants, and the values that its methods refer to.
+
+        Args:
+            kind (type): The class.
+            role (str): What it is to the study, such as `used by evaluate`.
+            made (bool): Whether the study makes objects of the class, whose
+                fields may take their defaults, rather than only holds one
+                (whose class is not listed if it has no methods, as its
+                fields say all of it).
+        """
+        own = _is_own_class(kind)
+        methods = list(_methods_of(kind)) if own else []
+        if (made or methods) and id(kind) not in self._classes:
+            self._classes.add(id(kind))
+            self._add_row(kind, role, _class_source_of(kind) if own else "")
+        if own and made and (id(kind), frozenset()) not in self._defaults:
+            self._defaults.add((id(kind), frozenset()))
+            for name, value in _defaults_of(kind):
+                self._add_reference(f"{name_of(kind)}.{name}", value, kind)
+        if not self._first(kind) or not own:
+            return
+        for name, value in _constants_of(kind):
+            self._add_reference(f"{name_of(kind)}.{name}", value, kind)
+        for method in methods:
+            self._add_defaults(method)
+            self._add_references(method)
+        for base in kind.__bases__:
+            if _is_own_class(base):
+                self.add_class(base, f"base of {name_of(kind)}", made)
+
+    def _add_row(self, function: Any, role: str, code: str) -> None:
+        """Adds a row of a function (or a class) and its source."""
+        if isinstance(function, type):  # (not the description of a base)
+            doc = inspect.cleandoc(function.__doc__ or "")
+            if doc.startswith(f"{function.__name__}("):  # that of a dataclass
+                doc = ""
+        else:
+            doc = inspect.getdoc(function) or ""
         self.functions.append(
             {
                 "name": name_of(function),
                 "role": role,
-                "module": module,
+                "module": getattr(function, "__module__", None) or "",
                 "description": _first_sentence(doc.split("\n\n", 1)[0]),
-                "code": _source_of(code) if own else "",
+                "code": code,
             }
         )
-        if own:
-            self._add_references(code)
+
+    def _add_defaults(
+        self, function: types.FunctionType, given: frozenset[str] = frozenset()
+    ) -> None:
+        """Adds the defaults of a function of the study's own, but those of
+        the parameters `given` to it."""
+        if (id(function), given) in self._defaults:
+            return
+        self._defaults.add((id(function), given))
+        parameters = function.__code__.co_varnames[: function.__code__.co_argcount]
+        values = function.__defaults__ or ()
+        defaults = dict(zip(parameters[len(parameters) - len(values) :], values))
+        defaults.update(function.__kwdefaults__ or {})
+        for name, value in defaults.items():
+            if name not in given:
+                self._add_reference(f"{name_of(function)}.{name}", value, function)
 
     def _add_references(self, function: types.FunctionType) -> None:
         """Adds what the code of a function of the study's own refers to."""
@@ -642,12 +939,6 @@ class Inventory:
                 self._add_reference(name, value.cell_contents, function)
             except ValueError:  # an empty cell
                 continue
-        parameters = function.__code__.co_varnames[: function.__code__.co_argcount]
-        defaults = function.__defaults__ or ()
-        given = dict(zip(parameters[len(parameters) - len(defaults) :], defaults))
-        given.update(function.__kwdefaults__ or {})
-        for name, value in given.items():
-            self._add_reference(f"{name_of(function)}.{name}", value, function)
         self.reads_catalog |= any(
             f"{module}.".startswith("tatc.catalog.")
             or (module == "tatc" and "catalog" in names)
@@ -667,12 +958,12 @@ class Inventory:
                     self._add_reference(f"{name}.{path}", item, function, own)
 
     def _add_reference(
-        self, name: str, value: Any, function: types.FunctionType, own: bool = True
+        self, name: str, value: Any, function: Callable, own: bool = True
     ) -> None:
         """
-        Adds a value that a function refers to by a name: a value (`own`,
-        rather than an attribute of an installed module), or a function of
-        the study's own.
+        Adds a value that a function (or a class) refers to by a name: a value
+        (`own`, rather than an attribute of an installed module), or a
+        function or a class of the study's own.
         """
         module = getattr(value, "__module__", None) or ""
         if isinstance(module, str) and module.startswith("tatc.catalog"):
@@ -681,16 +972,43 @@ class Inventory:
             if _is_own_function(value):
                 self.add_function(value, f"used by {name_of(function)}", name)
             return
+        if isinstance(value, type):
+            if _is_own_class(value):
+                self.add_class(value, f"used by {name_of(function)}")
+            return
         if not own:
             return
-        # (another value of the name is told apart by the function's name)
-        for path in (name, f"{name_of(function)}: {name}"):
+        # (another value of the name is told apart by the function's name, and
+        # those of functions of the same name by a number)
+        path = name
+        for number in itertools.count(1):
             if path not in self._names:
                 self._names[path] = value
                 self.add(path, value, "functions")
                 return
             if self._names[path] is value or _same(self._names[path], value):
                 return
+            path = f"{name_of(function)}: {name}"
+            if number > 1:
+                path += f" ({number})"
+
+
+def kind_of(entry: InstrumentEntry | SystemEntry) -> str:
+    """Gets the kind of an entry of the catalog: `instrument` or `system`."""
+    return "instrument" if isinstance(entry, InstrumentEntry) else "system"
+
+
+def _is_wrapper_of_installed(function: Any) -> bool:
+    """
+    Whether a function is that of a decorator of an installed module that
+    wraps one of the study's own, which is listed in its place.
+    """
+    return (
+        isinstance(function, types.FunctionType)
+        and _is_own_module(function.__module__)
+        and not _is_own_code(function)
+        and isinstance(getattr(function, "__wrapped__", None), types.FunctionType)
+    )
 
 
 def _is_function(value: Any) -> bool:

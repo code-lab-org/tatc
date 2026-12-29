@@ -6,6 +6,7 @@ Unit tests for tatc.tradespace.record and tatc.tradespace.inventory.
 
 # pylint: disable=missing-function-docstring, protected-access
 
+import contextlib
 import csv
 import dataclasses
 import functools
@@ -16,13 +17,17 @@ import unittest
 import warnings
 import zipfile
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 from pathlib import Path
+from typing import NamedTuple
+from unittest import mock
 
 import numpy as np
 import pandas as pd
+from pydantic import BaseModel
 
-from tatc import catalog
-from tatc.schemas import Instrument
+from tatc import __version__, catalog
+from tatc.schemas import Agility, Instrument
 from tatc.sizing import SpacecraftSizing
 from tatc.tradespace import (
     Across,
@@ -35,6 +40,7 @@ from tatc.tradespace import (
     DesignSpace,
     Infeasible,
     Integer,
+    Mean,
     MissionPlan,
     Observations,
     ObservationStudy,
@@ -49,6 +55,7 @@ from tatc.tradespace import (
     Subset,
     Targets,
     Uncertain,
+    Utility,
     build_constellation,
     planes_space,
     record_study,
@@ -91,6 +98,68 @@ class Radio:
 
     power: float
     link: Link = Link(9.0)
+
+
+@dataclasses.dataclass(frozen=True)
+class Scorer:
+    """Scores a design."""
+
+    weight: float
+
+    def __call__(self, n):
+        return {"score": n * self.weight * SCALE}
+
+
+class Base:
+    """A base."""
+
+    START = 4
+
+    @property
+    def start(self):
+        return self.START + scaled(0)
+
+
+class Model(Base):
+    """A model."""
+
+    RATE = 9
+
+    def run(self, n):
+        assert UNUSED
+        return n * self.RATE + self.start
+
+
+class Layout(NamedTuple):
+    """A layout."""
+
+    planes: int
+    spares: int = 7
+
+
+class Band(Enum):
+    """A band."""
+
+    LOW = 1
+    HIGH = 2
+
+
+class Filter(BaseModel):
+    """A filter."""
+
+    width: float = 1.5
+
+    def scaled(self):
+        return self.width * SCALE
+
+
+class OwnSizing(SpacecraftSizing):
+    """A sizing with a default of the study's own."""
+
+    specific_impulse: float = 230
+
+
+SIZING = SpacecraftSizing(payload_mass_fraction=0.3)
 
 
 class Gain:
@@ -245,7 +314,7 @@ class TestInventory(unittest.TestCase):
         )
         self.assertEqual(values["LINK.margin"]["units"], "dB")
         self.assertFalse(values["LINK.rate"]["default"])
-        self.assertTrue(values["LINK.margin"]["default"])
+        self.assertFalse(values["LINK.margin"]["default"])  # (the study's own)
         functions = {row["name"]: row for row in inventory.functions}
         self.assertEqual(set(functions), {"evaluate", "scaled", "Gain"})
         self.assertEqual(functions["scaled"]["role"], "used by evaluate")
@@ -279,6 +348,152 @@ class TestInventory(unittest.TestCase):
             [("offset", 1), ("second: offset", 2)],
         )
 
+    def test_same_names_of_functions_of_the_same_name(self):
+        def below(limit):
+            return lambda d: d.n - limit
+
+        inventory = Inventory()
+        for limit in (5, 6, 7, 8, 7):
+            inventory.add_function(below(limit), "constraint")
+        self.assertEqual(
+            [(row["name"], row["value"]) for row in inventory.assumptions],
+            [
+                ("limit", 5),
+                ("<lambda>: limit", 6),
+                ("<lambda>: limit (2)", 7),
+                ("<lambda>: limit (3)", 8),
+            ],
+        )
+
+    def test_defaults_that_partial_functions_replace(self):
+        def values_of(*functions):
+            inventory = Inventory()
+            for function in functions:
+                inventory.add_function(function, "evaluate")
+            return [
+                row["value"]
+                for row in inventory.assumptions
+                if row["name"] == "evaluate.offset"
+            ]
+
+        self.assertEqual(values_of(functools.partial(evaluate, offset=2)), [2])
+        self.assertEqual(values_of(functools.partial(evaluate, 1, 2)), [])
+        self.assertEqual(values_of(functools.partial(evaluate, 1)), [0.5])
+        # (the function is also called without it)
+        both = functools.partial(evaluate, offset=2), evaluate
+        self.assertEqual(values_of(*both), [2, 0.5])
+
+    def test_decorated_functions(self):
+        def tripled(function):
+            @functools.wraps(function)
+            def wrapper(*args):
+                return function(*args) * 3
+
+            return wrapper
+
+        @tripled
+        def score(n):
+            return n
+
+        @contextlib.contextmanager
+        def opened(n):
+            yield n * SCALE
+
+        inventory = Inventory()
+        inventory.add_function(score, "evaluate")
+        inventory.add_function(opened, "open")
+        codes = {row["role"]: row["code"] for row in inventory.functions}
+        self.assertIn("function(*args) * 3", codes["evaluate"])
+        self.assertIn("def score(n):", codes["used by " + "score"])
+        # (the wrapper of a decorator of an installed module is not the study's)
+        self.assertIn("yield n * SCALE", codes["open"])
+        self.assertEqual([r["name"] for r in inventory.assumptions], ["SCALE"])
+
+    def test_labelled_distributions(self):
+        def grow(rng):
+            return rng.lognormal(0, SCALE)
+
+        inventory = Inventory()
+        inventory.add_space(
+            DesignSpace(
+                growth=Uncertain(grow, 1.0, "lognormal growth"),
+                phase=Uncertain.uniform(0, 360),
+            )
+        )
+        self.assertEqual(
+            [row["distribution"] for row in inventory.uncertainties],
+            ["lognormal growth", "uniform(0, 360)"],
+        )
+        (row,) = inventory.functions
+        self.assertEqual((row["name"], row["role"]), ("grow", "distribution of growth"))
+        self.assertEqual([r["name"] for r in inventory.assumptions], ["SCALE"])
+
+    def test_callable_dataclasses(self):
+        record = record_study(Study(SPACE, build, Scorer(5.0)))
+        functions = {row.role: row for row in record.functions.itertuples()}
+        self.assertEqual(functions["evaluate"].name, "Scorer")
+        self.assertIn("self.weight * SCALE", functions["evaluate"].code)
+        self.assertTrue(functions["evaluate"].code.startswith("@dataclasses"))
+        values = by_name(record.assumptions).value
+        self.assertEqual((values["evaluate.weight"], values["SCALE"]), (5.0, 2.5))
+
+    def test_own_classes(self):
+        def score(n):
+            return Model().run(n)
+
+        inventory = Inventory()
+        inventory.add_function(score, "evaluate")
+        functions = {row["name"]: row for row in inventory.functions}
+        self.assertEqual(set(functions), {"score", "Model", "Base", "scaled"})
+        self.assertEqual(functions["Model"]["role"], "used by score")
+        self.assertEqual(functions["Model"]["description"], "A model")
+        self.assertTrue(functions["Model"]["code"].startswith("class Model(Base):"))
+        self.assertTrue(functions["Model"]["code"].endswith("self.start"))
+        values = {row["name"]: row["value"] for row in inventory.assumptions}
+        self.assertEqual(
+            values, {"Model.RATE": 9, "Base.START": 4, "SCALE": 2.5, "UNUSED": UNUSED}
+        )
+
+    def test_own_classes_of_values(self):
+        def score(n):
+            return Link(n).margin
+
+        inventory = Inventory()
+        inventory.add("model", Model(), "study")
+        inventory.add("link", LINK, "study")
+        roles = {row["name"]: row["role"] for row in inventory.functions}
+        self.assertEqual(roles["Model"], "class of model")
+        self.assertNotIn("Link", roles)  # (which its fields describe)
+        inventory.add_function(score, "evaluate")
+        roles = {row["name"]: row["role"] for row in inventory.functions}
+        self.assertEqual(roles["Link"], "used by score")
+        values = {row["name"]: row["value"] for row in inventory.assumptions}
+        self.assertEqual(values["Link.margin"], 3.0)
+
+    def test_kinds_of_own_classes(self):
+        def score(n):
+            return Layout(n).planes * Band.LOW.value * Filter().width
+
+        inventory = Inventory()
+        inventory.add_function(score, "evaluate")
+        values = {row["name"]: row["value"] for row in inventory.assumptions}
+        self.assertEqual(
+            values,
+            {
+                "Layout.spares": 7,
+                "Band.LOW": 1,
+                "Band.HIGH": 2,
+                "Filter.width": 1.5,
+                "SCALE": 2.5,
+            },
+        )
+
+    def test_classes_as_functions(self):
+        record = record_study(Study(SPACE, Link, len))
+        functions = {row.role: row for row in record.functions.itertuples()}
+        self.assertEqual(functions["build"].name, "Link")
+        self.assertIn("rate: float", functions["build"].code)
+
     def test_long_containers(self):
         inventory = Inventory()
         inventory.add("links", [Link(float(i)) for i in range(60)], "study")
@@ -306,12 +521,17 @@ class TestInventory(unittest.TestCase):
 
     def test_defaults_within_defaults(self):
         inventory = Inventory()
-        inventory.add("given", Radio(1.0, Link(8.0)), "study")
-        inventory.add("default", Radio(1.0), "study")
+        inventory.add("given", SIZING, "study", default=True)
+        inventory.add("sizing", OwnSizing(payload_mass_fraction=0.3), "study")
+        inventory.add("radio", Radio(1.0), "study")
         defaults = {row["name"]: row["default"] for row in inventory.assumptions}
-        self.assertFalse(defaults["given.link.rate"])
-        self.assertFalse(defaults["default.power"])
-        self.assertTrue(defaults["default.link.rate"])
+        self.assertTrue(defaults["given.payload_mass_fraction"])
+        self.assertFalse(defaults["sizing.payload_mass_fraction"])
+        self.assertTrue(defaults["sizing.drag_coefficient"])  # (inherited)
+        self.assertFalse(defaults["sizing.specific_impulse"])  # (its own)
+        # those of the study's own classes are not of TAT-C
+        self.assertFalse(defaults["radio.power"])
+        self.assertFalse(defaults["radio.link.rate"])
 
     def test_units(self):
         self.assertEqual(
@@ -319,6 +539,24 @@ class TestInventory(unittest.TestCase):
         )
         self.assertEqual(_units_in("The mass (kg, at launch)."), "kg")
         self.assertEqual(_units_in("The share (see `a`)."), "")
+        for text, units in (
+            ("meters above the mean radius", "meters"),
+            ("degrees per second", "degrees per second"),
+            ("degrees per second squared", "degrees per second squared"),
+            ("degrees per second about an axis", "degrees per second"),
+            ("meters per second", "meters per second"),
+            ("meters per hour", ""),
+            ("seconds squared", ""),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(_units_in(f"A value ({text})."), units)
+        inventory = Inventory()
+        inventory.add("agility", Agility(max_rate=1, max_acceleration=2), "study")
+        found = {row["name"]: row["units"] for row in inventory.assumptions}
+        self.assertEqual(found["agility.max_rate"], "degrees per second")
+        self.assertEqual(
+            found["agility.max_acceleration"], "degrees per second squared"
+        )
         self.assertEqual(
             _arguments_in(Link)["margin"], "The margin (dB), over two lines."
         )
@@ -443,8 +681,73 @@ class TestRecord(unittest.TestCase):
             record_study(self.study, None, results)
         grouped = Criteria({"score": "max"}, by="scenario")
         text = record_study(study, grouped, results).to_markdown()
-        self.assertIn("efficient in their groups", text)
+        self.assertIn(
+            "2 of the 8 designs judged are efficient in one or more of their groups.",
+            text,
+        )
         self.assertIn("| scenario | design |", text)
+        self.assertNotIn("A design meets a requirement", text)  # (there is none)
+
+    def test_designs_in_groups_count_once(self):
+        def score(n, limit):
+            return {"score": n * limit}
+
+        space = DesignSpace(n=Integer(1, 3), limit=1.0)
+        study = Study(
+            space,
+            lambda d: (d.n, d.limit),
+            lambda values: score(*values),
+            scenarios={"low": {"limit": 1.0}, "high": {"limit": 2.0}},
+        )
+        criteria = Criteria(
+            {"score": "max"}, by="scenario", requirements=[Requirement("score", ">", 1)]
+        )
+        record = record_study(study, criteria, study.run())
+        (row,) = record.requirements.itertuples()
+        # (a design of one satellite does not in the scenario of the low limit)
+        self.assertEqual((row.designs_meeting, row.designs_judged), (2, 3))
+        text = record.to_markdown()
+        self.assertIn("1 of the 3 designs judged are efficient in one or more", text)
+        self.assertIn("A design meets a requirement if it does in each", text)
+
+    def test_utility_has_no_units(self):
+        utility = Utility({"score": lambda value: value}, {"score": 1.0})
+        criteria = Criteria({Mean(utility): "max", Mean("score"): "max"})
+        record = record_study(
+            self.study, criteria, self.results, units={"score": "points"}
+        )
+        units = by_name(record.objectives).units
+        self.assertEqual((units["utility"], units["score"]), ("", "points"))
+
+    def test_version_of_the_code(self):
+        with mock.patch("importlib.metadata.version", return_value="0.1"):
+            versions = record_study(self.study).versions
+        self.assertEqual(versions["tatc"], __version__)
+        self.assertEqual(versions["numpy"], "0.1")
+
+    def test_study_of_own_class(self):
+        class Trade(Study):
+            """A trade."""
+
+            def __init__(self, space, factor):
+                super().__init__(space, build, self.score)
+                self.factor = factor
+
+            def score(self, n):
+                return {"score": n * self.factor * SCALE}
+
+        study = Trade(SPACE, 3)
+        record = record_study(study, {"score": "max"}, study.run())
+        values = by_name(record.assumptions).value
+        self.assertEqual((values["factor"], values["SCALE"]), (3, 2.5))
+        self.assertEqual(
+            dict(zip(record.functions.role, record.functions.name))["evaluate"],
+            "Trade.score",
+        )
+        self.assertIn("Trade", set(record.functions.name))
+        self.assertNotIn("evaluate.replicates", values.index)
+        with self.assertRaisesRegex(TypeError, "to replace"):
+            study.replace(seed=1)
 
     def test_differences(self):
         self.assertEqual(self.record.differences(make_study()), [])
@@ -539,6 +842,59 @@ class TestCatalogRecord(unittest.TestCase):
         self.assertIn("noaa-20 mean_altitude", values)
         self.assertFalse([value for value in values if value.startswith("noaa-21")])
 
+    def test_found_by_names(self):
+        numbers = {"viirs": 2, "gmi": 1}
+        nested = [("atms", 1)]
+
+        def of_choice(d):
+            return catalog.get_entry(d.instrument.choice)
+
+        def of_option(d):
+            return catalog.get_entry(d.instrument)
+
+        def of_keys(_):
+            return [catalog.get_entry(name) for name in numbers]
+
+        def of_items(_):
+            return [catalog.get_entry(name) for name, _ in nested]
+
+        choice = DesignSpace(
+            instrument=Choice(viirs=DesignSpace(), gmi=DesignSpace()),
+        )
+        entries = Categorical([catalog.get_entry("viirs"), catalog.get_entry("gmi")])
+        fixed = DesignSpace(instrument="gmi")
+        scenarios = {"other": {"instrument": "viirs"}}
+        both = {"viirs", "gmi"}
+        for name, study, expected in (
+            ("branches", Study(choice, of_choice, len), both),
+            ("keys", Study(SPACE, of_keys, len), both),
+            ("items", Study(SPACE, of_items, len), {"atms"}),
+            ("scenarios", Study(fixed, of_option, len, scenarios=scenarios), both),
+            ("entries", Study(DesignSpace(instrument=entries), len, len), both),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(set(record_study(study).catalog["id"]), expected)
+
+    def test_instrument_and_system_of_a_name(self):
+        entry, system = catalog.get_entry("tropics"), catalog.get_system("tropics")
+        for kind, found in (("instrument", entry), ("system", system)):
+            for configuration in found.configurations:
+                with self.subTest(configuration=configuration):
+                    given = {"tropics": configuration}
+                    rows = record_study(make_study(), catalog=given).catalog
+                    self.assertEqual(set(rows.kind), {kind})
+                    self.assertEqual(set(rows.configuration), {configuration})
+        rows = record_study(make_study(), catalog=["tropics"]).catalog
+        self.assertEqual(set(rows.kind), {"instrument", "system"})
+        with self.assertRaisesRegex(KeyError, "no configuration 'plan' of 'tropics'"):
+            record_study(make_study(), catalog={"tropics": "plan"})
+
+        def of_both(_):
+            return entry, system
+
+        rows = record_study(Study(SPACE, of_both, len)).catalog
+        self.assertEqual(set(rows.kind), {"instrument", "system"})
+
     def test_given(self):
         study = make_study()
         rows = record_study(study, catalog=["atms"]).catalog
@@ -556,7 +912,7 @@ class TestMarkdown(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.study = make_study()
+        cls.study = Study(SPACE.extend(sizing=SIZING), build, evaluate, replicates=2)
         cls.record = record_study(
             cls.study, CRITERIA, cls.study.run(), title="A trade", units={"score": "p"}
         )
@@ -582,8 +938,10 @@ class TestMarkdown(unittest.TestCase):
 
     def test_options(self):
         text = self.record.to_markdown(defaults=False, functions=False)
-        self.assertNotIn("LINK.margin", text)
-        self.assertIn("1 other value is a default of TAT-C, not listed.", text)
+        self.assertIn("LINK.margin", text)  # (a default of the study's own)
+        self.assertIn("sizing.payload_mass_fraction", text)
+        self.assertNotIn("sizing.drag_coefficient", text)
+        self.assertRegex(text, r"\d+ other values are defaults of TAT-C, not listed\.")
         self.assertNotIn("```", text)
         self.assertEqual(self.record._repr_markdown_(), text)
 
@@ -677,6 +1035,50 @@ class TestArchive(unittest.TestCase):
         text, columns = write_frame(frame)
         read = read_frame(text, columns)
         self.assertEqual(read["a"].tolist(), [repr(Link(1.0)), {"$pickle": 1}])
+
+    def test_objects_that_cannot_be_pickled(self):
+        class Local:
+            """A class that pickle does not find."""
+
+            def __repr__(self):
+                return "Local()"
+
+        study = Study(SPACE, build, lambda n: {"score": n, "object": Local()})
+        record_study(study, {"score": "max"}, study.run()).save(self.path)
+        loaded = StudyRecord.load(self.path)
+        self.assertEqual(set(loaded.results["object"].dropna()), {"Local()"})
+
+    def test_numpy_settings(self):
+        study = make_study().replace(
+            replicates=np.int64(2),
+            seed=np.int64(3),
+            common_random_numbers=np.bool_(True),
+        )
+        record = record_study(study)
+        record.save(self.path)
+        self.assertEqual(StudyRecord.load(self.path).settings, record.settings)
+        self.assertEqual(
+            (record.settings["replicates"], record.settings["seed"]), (2, 3)
+        )
+
+    def test_failed_save_keeps_the_file(self):
+        study = make_study()
+        results = study.run()
+        record_study(study, CRITERIA, results, title="Kept").save(self.path)
+        bad = record_study(study, CRITERIA, results.assign(error="\udc80"))
+        with self.assertRaises(UnicodeEncodeError):
+            bad.save(self.path)
+        self.assertEqual(StudyRecord.load(self.path).title, "Kept")
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+        record_study(study, title="Next").save(self.path)
+        self.assertEqual(StudyRecord.load(self.path).title, "Next")
+
+    def test_returns_in_text(self):
+        # (which `csv` of Python 3.10 quotes only if they are of its terminator)
+        frame = pd.DataFrame({"a": ["x\ry", "x\ny", "x\r\ny", "z"], "b": [0, 1, 2, 3]})
+        text, columns = write_frame(frame)
+        self.assertIn('"x\ry",0\r\n', text)
+        pd.testing.assert_frame_equal(read_frame(text, columns), frame)
 
     def test_refuses_pickles(self):
         study = make_study()
