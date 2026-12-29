@@ -2,10 +2,30 @@
 Export Functions
 ================
 
-Export functions write the observations of an observing system simulation
-experiment (OSSE) to the files of other tools, such as data assimilation
-systems. They require the optional `osse` dependencies
-(``pip install tatc[osse]``).
+Export functions write results for other tools: any results as JSON data, and
+the observations of an observing system simulation experiment (OSSE) to the
+files of data assimilation systems. The files require the optional `osse`
+dependencies (``pip install tatc[osse]``).
+
+JSON Data
+---------
+
+Results as dictionaries of plain values, such as for the response of a service
+or to keep an imaging plan and return to it:
+
+.. code-block:: python
+
+   import json
+   from tatc.export import from_dict, to_dict
+
+   with open("plan.json", "w", encoding="utf8") as file:
+       json.dump(to_dict(plan), file)
+   with open("plan.json", encoding="utf8") as file:
+       plan = from_dict(json.load(file))
+
+.. autofunction:: tatc.export.to_dict
+
+.. autofunction:: tatc.export.from_dict
 
 CF-netCDF Point Files
 ---------------------

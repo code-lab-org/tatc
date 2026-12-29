@@ -440,10 +440,13 @@ def _get_dependencies(modules: Iterable[str]) -> tuple[list[str], list[str]]:
 @functools.lru_cache(maxsize=None)
 def _hash_file(path: Path, modified: int, size: int) -> str:
     del modified, size  # keys of the cache, so that a changed file is hashed again
-    return digest(path.read_bytes(), 16)
+    # with the same line endings on any computer, as git may convert those of
+    # its checkouts (which in a file that is not of text changes nothing else)
+    return digest(path.read_bytes().replace(b"\r\n", b"\n"), 16)
 
 
 def _hash(path: Path) -> str:
-    """Gets a hash of the content of a file (computed again if it changes)."""
+    """Gets a hash of the content of a file, whatever its line endings
+    (computed again if it changes)."""
     status = path.stat()
     return _hash_file(path, status.st_mtime_ns, status.st_size)
