@@ -38,6 +38,7 @@ Fixed:
  - `compute_command_times` returns `NaT` for each command if there are no uplink contacts, and no times if there are no commands, rather than raising a `MergeError` with pandas 3 (#279). `compute_event_responses` failed in the same way if no satellite observed the events. With pandas 2, `compute_event_responses` raised a `TypeError` if no satellite received its command, and the times of commands that are never received are now times, rather than objects.
  - `collect_imaging_opportunities` and `schedule_tasks` find no opportunities for a satellite that receives none of its commands (as with uplinks of other satellites only, or none after the requests' onsets), rather than raising a `TypeError` (#279).
  - `compute_data_flow`, `analyze_data_flow`, and `compute_generation` analyze the time that elapses from `start` to `end` in a time zone whose clocks change between them, rather than an hour more or less.
+ - `compute_data_flow` finds the downlinks of observations of which some name no satellite in a column of the pandas type `string`, rather than raising a `TypeError`.
 
 ## 3.12.0
 

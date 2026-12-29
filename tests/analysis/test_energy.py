@@ -219,6 +219,55 @@ class TestLoads(unittest.TestCase):
                 self.assertAlmostEqual(summary["energy"], 40 * duration / 3600)
                 self.assertFalse(summary["sufficient"])
 
+    def test_numbers(self):
+        """
+        Tests that spans of time that are numbers, whose unit is not known,
+        are errors, and that those that are text or all missing are not.
+        """
+
+        def balance(**options):
+            return compute_energy_balance(
+                SATELLITE, START, START + HOUR, SUPPLY, LOADS, **options
+            )
+
+        images = _periods([(100, 110), (200, 210)], instrument="camera")
+        links = _periods([(100, 200), (300, 400)])
+        for values in ([25.0, np.nan], [25, 30], ["25.0", None], [np.int64(25), None]):
+            with self.subTest(values=values):
+                with self.assertRaisesRegex(ValueError, "slew_time must be spans"):
+                    balance(observations=images.assign(slew_time=values))
+                with self.assertRaisesRegex(ValueError, "transmit_time must be spans"):
+                    balance(links=links.assign(transmit_time=values))
+        for values, seconds in (
+            (["0 days 00:00:25", None], 25),
+            ([timedelta(seconds=25), np.timedelta64(5, "s")], 30),
+            ([np.nan, np.nan], 0),
+        ):
+            with self.subTest(values=values):
+                result = balance(
+                    observations=images.assign(
+                        slew_time=pd.Series(values, dtype=object)
+                    )
+                )
+                duration = _get_activity(result, "slewing")["duration"]
+                self.assertAlmostEqual(duration.total_seconds(), seconds, places=5)
+
+    def test_empty_frames(self):
+        """
+        Tests that frames without rows (nor columns) are of no activities.
+        """
+        for frame in (pd.DataFrame(), _periods([]).iloc[:0]):
+            result = compute_energy_balance(
+                SATELLITE,
+                START,
+                START + HOUR,
+                SUPPLY,
+                LOADS,
+                observations=frame,
+                links=frame,
+            )
+            self.assertAlmostEqual(result.summary["energy"].iloc[0], 40)
+
     def test_outside_window(self):
         """
         Tests that only the parts of activities within the window count.
@@ -416,8 +465,10 @@ class TestCharge(unittest.TestCase):
         self.assertGreater(summary["unmet_energy"], 1)
         self.assertFalse(summary["sufficient"])
         states = result.states
+        # within the first step with energy that is not met
         first = states["time"][states["unmet_energy"] > 0].iloc[0]
-        self.assertEqual(summary["first_below"], first)
+        self.assertLess(summary["first_below"], first)
+        self.assertGreater(summary["first_below"], first - pd.Timedelta(seconds=30))
         self.assertGreater(summary["time_below"], pd.Timedelta(0))
         summary = balance(40).summary.iloc[0]
         self.assertEqual(summary["unmet_energy"], 0)
@@ -455,6 +506,64 @@ class TestCharge(unittest.TestCase):
                         self.assertEqual(
                             result.summary["sufficient"].iloc[0], sufficient
                         )
+
+    def test_full_battery_before_eclipse(self):
+        """
+        Tests that a battery that is full when an eclipse begins discharges by
+        the load through all of it, whatever the step: that the power it
+        cannot store just before does not count.
+        """
+        period = ORBIT.get_orbit_period()
+        for step in (1, 7, 30, 60, 600, 7200):
+            with self.subTest(step=step):
+                summary = compute_energy_balance(
+                    SATELLITE,
+                    START,
+                    START + period,
+                    SUPPLY,
+                    PowerLoads(idle=40),
+                    step=timedelta(seconds=step),
+                ).summary.iloc[0]
+                eclipse = (1 - summary["sunlit_fraction"]) * period.total_seconds()
+                self.assertAlmostEqual(
+                    summary["min_charge"], 1 - 40 * eclipse / 3600 / 0.9 / 100
+                )
+
+    def test_threshold(self):
+        """
+        Tests that whether a supply is sufficient, when it is not, and for how
+        long, do not depend on the step.
+        """
+        period = ORBIT.get_orbit_period()
+
+        def balance(depth, step):
+            return compute_energy_balance(
+                SATELLITE,
+                START,
+                START + period,
+                SUPPLY.model_copy(update={"depth_of_discharge": depth}),
+                PowerLoads(idle=40),
+                step=timedelta(seconds=step),
+            ).summary.iloc[0]
+
+        discharged = 1 - balance(1, 30)["min_charge"]
+        self.assertGreater(discharged, 0.2)
+        for step in (1, 30, 7200):
+            with self.subTest(step=step):
+                self.assertTrue(balance(discharged + 1e-6, step)["sufficient"])
+                self.assertFalse(balance(discharged - 1e-6, step)["sufficient"])
+                # half of the discharge is after half of the eclipse
+                summary = balance(discharged / 2, step)
+                eclipse = (1 - summary["sunlit_fraction"]) * period.total_seconds()
+                below = summary["time_below"].total_seconds()
+                charging = (200 - 40 / 0.85) * 0.65 / 0.9
+                self.assertAlmostEqual(
+                    below, eclipse / 2 * (1 + 40 / 0.9 / charging), places=1
+                )
+                self.assertEqual(
+                    summary["first_below"].round("s"),
+                    balance(discharged / 2, 10)["first_below"].round("s"),
+                )
 
     def test_coarse_step(self):
         """

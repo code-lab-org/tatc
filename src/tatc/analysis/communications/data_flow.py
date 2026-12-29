@@ -33,6 +33,7 @@ from ._downlinks import _find_downlinks
 from ._observation_data import (
     GenerationProfile,
     compute_observation_volumes,
+    get_column,
     get_generation_profile,
     get_period,
     get_volume_period,
@@ -572,7 +573,7 @@ class DataFlowResult:
                 .to_numpy(dtype=float)
                 for times in period
             )
-            names = observations["satellite"].astype(object).to_numpy()
+            names = get_column(observations, "satellite")
             for name, storage in self._storages.items():
                 rows = np.flatnonzero(names == name)
                 if len(rows) and len(storage.generated):
@@ -887,11 +888,7 @@ def _get_profiles(
     Gets the profile of the data that each satellite (by name) generates by
     its observations, or `None` if the volume of one is not known.
     """
-    names = (
-        observations["satellite"].astype(object).to_numpy()
-        if "satellite" in observations.columns
-        else np.full(len(observations), None, dtype=object)
-    )
+    names = get_column(observations, "satellite")
     return {
         satellite.name: get_generation_profile(
             satellite, observations[names == satellite.name], to_utc_timestamp(start)

@@ -119,7 +119,7 @@ def check_instrument_names(satellite: Satellite, names: Iterable[object]) -> Non
     """
     carried = [instrument.name for instrument in satellite.instruments]
     for name in dict.fromkeys(names):
-        if carried.count(name) > 1:
+        if not pd.isna(name) and carried.count(name) > 1:
             raise ValueError(
                 f"satellite {satellite.name!r} has more than one instrument named "
                 f"{name!r}, so the one that observes is not known: give them "

@@ -503,6 +503,47 @@ class TestObservationFlow(unittest.TestCase):
         self.assertFalse(pd.isna(downlinked[0]))
         self.assertEqual(downlinked[0], downlinked[1])
 
+    def test_missing_names(self):
+        """
+        Tests that observations that name no satellite or instrument, in
+        columns of any type, do not change the data flow of others.
+        """
+        satellite = _satellite()
+        observations = _observations(
+            [(0, 10), (20, 30), (40, 50)], instrument=["i0", "i0", None]
+        )
+        observations["satellite"] = ["a", None, "a"]
+        end = START + timedelta(days=1)
+        contacts = collect_downlinks([STATION], satellite, START, end)
+        for dtype in (object, "string"):
+            frame = observations.astype({"satellite": dtype, "instrument": dtype})
+            with self.subTest(dtype=dtype):
+                np.testing.assert_allclose(
+                    compute_observation_volumes(frame, [satellite]),
+                    [2e7, np.nan, 7e7],
+                )
+                _, seconds, _ = _analyze(frame, [(50, 59)], satellite)
+                # (sent in the same step: 20 and 70 Mbit)
+                np.testing.assert_allclose(seconds, [500 + 20 / 9, np.nan, 510])
+                frame = gpd.GeoDataFrame(
+                    frame.assign(epoch=frame["start"]),
+                    geometry=shapely.points([0] * 3, [0] * 3),
+                    crs="EPSG:4326",
+                )
+                for generation in ("observations", "spacecraft"):
+                    latencies, _ = compute_data_flow(
+                        frame,
+                        contacts,
+                        [satellite],
+                        [STATION],
+                        start=START,
+                        end=end,
+                        model=DataFlow(generation=generation),
+                    )
+                    self.assertEqual(
+                        latencies["downlinked"].notna().tolist(), [True, False, True]
+                    )
+
     def test_no_duration(self):
         """
         Tests that observations of no duration without a volume generate no

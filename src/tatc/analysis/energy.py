@@ -29,13 +29,13 @@ from ._inputs import check_instrument_names, check_satellites
 
 _Option = TypeVar("_Option", PowerLoads, PowerSupply)
 
-_BISECTIONS = 12
-"""The bisections by which to find each entry to and exit from eclipse within
-a cell (to 1/4096 of it)."""
+_SUNLIGHT_STEP = 60.0
+"""The step (seconds) at which to sample whether a satellite is sunlit, much
+shorter than an eclipse."""
 
-_LONGEST_CELL = 60.0
-"""The longest cell (seconds) over which to balance energy, into which longer
-steps are divided: much shorter than an eclipse."""
+_BISECTIONS = 16
+"""The bisections by which to find each entry to and exit from eclipse
+between samples (to a millisecond)."""
 
 
 @dataclass(frozen=True)
@@ -58,7 +58,7 @@ class EnergyBalance:
             `sunlit_fraction`, the least charge of its battery and its final
             charge (`min_charge` and `final_charge`),
             the time its battery is discharged below its allowed depth, or is
-            empty and does not power its loads (`time_below`) and when it
+            empty and does not power its loads (`time_below`), and when it
             first is (`first_below`, missing if never), the `unmet_energy`
             (watt-hours) that its loads need once the battery is empty, and
             whether its supply is `sufficient` (never either).
@@ -109,7 +109,7 @@ def _select(frame: pd.DataFrame | None, name: str) -> pd.DataFrame:
     Selects the observations or links of a satellite, without those that have
     no start or end (missing).
     """
-    if frame is None:
+    if frame is None or len(frame) == 0:
         return pd.DataFrame()
     rows = frame[frame["satellite"] == name]
     if len(rows) == 0:
@@ -124,6 +124,25 @@ def _get_seconds(times: pd.Series, origin: pd.Timestamp) -> npt.NDArray:
         .dt.total_seconds()
         .to_numpy(dtype=float)
     )
+
+
+def _get_spans(frame: pd.DataFrame, column: str) -> npt.NDArray:
+    """
+    Gets a column of spans of time in seconds (`NaN` where missing), raising a
+    `ValueError` for numbers, whose unit is not known.
+    """
+    given = frame[column].dropna()
+    if (
+        given.dtype.kind != "m"
+        and pd.to_numeric(given.astype(str), errors="coerce").notna().any()
+    ):
+        raise ValueError(
+            f"the {column} must be spans of time, not numbers: give "
+            f"pandas.to_timedelta({column}, unit='s') for seconds"
+        )
+    if len(given) == 0:
+        return np.full(len(frame), np.nan)
+    return pd.to_timedelta(frame[column]).dt.total_seconds().to_numpy(dtype=float)
 
 
 def _get_durations(
@@ -165,31 +184,45 @@ def _get_union_durations(
     return _get_durations(starts[first], ends[np.r_[first[1:], True]], edges)
 
 
-def _get_sunlit_fractions(
-    satellite: Satellite, start: datetime, edges: npt.NDArray
-) -> npt.NDArray:
+def _find_sunlight(
+    satellite: Satellite, start: datetime, duration: float
+) -> tuple[bool, npt.NDArray]:
     """
-    Gets the fraction of each cell between edges (seconds from the start) in
-    which a satellite is sunlit, by its state at each edge and a search for
-    the time it changes between them.
+    Finds whether a satellite is sunlit at the start and the times (seconds
+    from the start) at which it enters or exits eclipse in a duration.
     """
 
     def is_sunlit(seconds: npt.NDArray) -> npt.NDArray:
         track = satellite.get_track(to_time_from_offsets(start, seconds))
         return np.asarray(track.is_sunlit(de421), dtype=bool)
 
-    lit = is_sunlit(edges)
-    fractions = lit[:-1].astype(float)
-    cells = np.flatnonzero(lit[1:] != lit[:-1])
-    if len(cells):
-        low, high = edges[cells], edges[cells + 1]
+    samples = np.append(np.arange(0, duration, _SUNLIGHT_STEP), duration)
+    lit = is_sunlit(samples)
+    changes = np.flatnonzero(lit[1:] != lit[:-1])
+    low, high = samples[changes], samples[changes + 1]
+    if len(changes):
         for _ in range(_BISECTIONS):
             middle = (low + high) / 2
-            same = is_sunlit(middle) == lit[cells]
+            same = is_sunlit(middle) == lit[changes]
             low, high = np.where(same, middle, low), np.where(same, high, middle)
-        share = ((low + high) / 2 - edges[cells]) / np.diff(edges)[cells]
-        fractions[cells] = np.where(lit[cells], share, 1 - share)
-    return fractions
+    return bool(lit[0]), (low + high) / 2
+
+
+def _get_changes(
+    observations: pd.DataFrame, links: pd.DataFrame, origin: pd.Timestamp
+) -> npt.NDArray:
+    """
+    Gets the times (seconds) at which the load of a satellite changes: the
+    starts and ends of its slews, observations, and links.
+    """
+    times = [np.empty(0)]
+    for frame in (observations, links):
+        if len(frame):
+            times += [_get_seconds(frame[c], origin) for c in ("start", "end")]
+    if len(observations) and "slew_time" in observations.columns:
+        slews = _get_spans(observations, "slew_time")
+        times.append(times[1] - np.nan_to_num(slews))
+    return np.concatenate(times)
 
 
 def _get_imaging(
@@ -243,11 +276,9 @@ def _get_slewing(
     """
     if len(observations) == 0 or "slew_time" not in observations.columns:
         return np.zeros(len(edges) - 1)
-    slews = pd.to_timedelta(observations["slew_time"]).dt.total_seconds()
+    slews = np.nan_to_num(_get_spans(observations, "slew_time"))
     starts = _get_seconds(observations["start"], origin)
-    return _get_union_durations(
-        starts - slews.fillna(0).to_numpy(dtype=float), starts, edges
-    )
+    return _get_union_durations(starts - slews, starts, edges)
 
 
 def _get_sending(
@@ -263,11 +294,9 @@ def _get_sending(
     starts, ends = (_get_seconds(links[c], origin) for c in ("start", "end"))
     shares = np.ones(len(links))
     if "transmit_time" in links.columns:
-        times = pd.to_timedelta(links["transmit_time"]).dt.total_seconds()
-        given = times.notna().to_numpy() & (ends > starts)
-        shares[given] = np.clip(
-            times.to_numpy(dtype=float)[given] / (ends - starts)[given], 0, 1
-        )
+        times = _get_spans(links, "transmit_time")
+        given = ~np.isnan(times) & (ends > starts)
+        shares[given] = np.clip(times[given] / (ends - starts)[given], 0, 1)
     return _get_durations(starts, ends, edges, shares)
 
 
@@ -276,11 +305,13 @@ def _simulate_charge(
     load: npt.NDArray,
     sunlit: npt.NDArray,
     lengths: npt.NDArray,
-) -> tuple[npt.NDArray, npt.NDArray]:
+) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
     """
-    Simulates the charge of a battery (watt-hours) at the end of each cell,
-    and the energy (watt-hours) in each that its loads need and do not get,
-    with a mean load (watts) and the fraction sunlit of each cell.
+    Simulates the charge of a battery (watt-hours) at each edge of cells, and
+    in each cell, the change of charge (watt-hours) if the battery could
+    neither fill nor empty and the energy (watt-hours) that its loads need and
+    do not get. The load (watts) and whether it is sunlit are constant over
+    each cell, so the charge is linear until the battery is full or empty.
     """
     hours = lengths / 3600
     direct = supply.array_power * supply.daylight_efficiency
@@ -288,18 +319,40 @@ def _simulate_charge(
     surplus = np.maximum(supply.array_power - load / supply.daylight_efficiency, 0)
     charging = surplus * supply.eclipse_efficiency / supply.discharge_efficiency
     # and the battery powers the load that the arrays do not
-    drawn = np.maximum(load - direct, 0) * sunlit + load * (1 - sunlit)
+    drawn = np.where(sunlit, np.maximum(load - direct, 0), load)
     changes = (charging * sunlit - drawn / supply.discharge_efficiency) * hours
-    charges, unmet = np.empty(len(load)), np.zeros(len(load))
-    charge = supply.initial_charge * supply.battery_capacity
+    charges, unmet = np.empty(len(load) + 1), np.zeros(len(load))
+    charges[0] = charge = supply.initial_charge * supply.battery_capacity
     for i, change in enumerate(changes.tolist()):
         charge += change
         if charge < 0:
             unmet[i] = -charge * supply.discharge_efficiency
             charge = 0.0
         charge = min(charge, supply.battery_capacity)
-        charges[i] = charge
-    return charges, unmet
+        charges[i + 1] = charge
+    return charges, changes, unmet
+
+
+def _find_below(
+    supply: PowerSupply, charges: npt.NDArray, changes: npt.NDArray
+) -> tuple[npt.NDArray, npt.NDArray]:
+    """
+    Finds the shares of each cell at which the charge of a battery (see
+    `_simulate_charge`) falls below its allowed depth, or it empties with
+    loads to power, and at which it rises above it again (both 0 for a cell
+    in which it does not).
+    """
+    least = (1 - supply.depth_of_discharge) * supply.battery_capacity
+    begins, ends = charges[:-1], charges[:-1] + changes
+    # (beyond rounding)
+    limit = least - 1e-9 * supply.battery_capacity
+    crossing = np.divide(
+        least - begins, changes, out=np.zeros(len(changes)), where=changes != 0
+    )
+    crossing = np.clip(crossing, 0, 1)
+    first = np.where((begins >= limit) & (ends < limit), crossing, 0.0)
+    last = np.where(ends < limit, 1.0, np.where(begins < limit, crossing, 0.0))
+    return first, last
 
 
 def compute_energy_balance(
@@ -332,9 +385,9 @@ def compute_energy_balance(
     While sunlit, the arrays power the load, at the efficiency of that path,
     and charge the battery with the rest of their power. The battery powers
     the load in eclipse, and the part of it beyond the power of the arrays
-    in sunlight. The charge at the end of each `step` (in parts of at most a
-    minute, so that a longer one does not miss an eclipse) follows from the
-    mean load over it and the time in it that the satellite is sunlit. The power
+    in sunlight. The charge is followed from each change of the load or of
+    the sunlight to the next, so the `summary` does not depend on the `step` of
+    the `states` (but for the peak of the mean load over a step). The power
     of the arrays in sunlight is constant: the turns of a satellite to its
     targets, which turn its arrays from the sun, do not change it.
 
@@ -353,11 +406,12 @@ def compute_energy_balance(
         observations (pandas.DataFrame | None): The observations, such as
             those of `schedule_tasks` (`TaskingPlan.observations`), each with
             its `satellite`, `start`, and `end`, and optionally its
-            `instrument` and `slew_time`, or `None` for none. Those of no
+            `instrument` and `slew_time` (a timedelta), or `None` for none.
+            Those of no
             satellite (missing, as of other platforms) are left out.
         links (pandas.DataFrame | None): The links or contacts, each with its
             `satellite`, `start`, and `end`, and optionally its
-            `transmit_time`, or `None` for none.
+            `transmit_time` (a timedelta), or `None` for none.
         step (datetime.timedelta): The step of time of the states.
 
     Returns:
@@ -368,8 +422,9 @@ def compute_energy_balance(
             zone, the step is not positive, satellites have the same name, a
             supply, load, observation, or link is of an unknown satellite, a
             satellite has no supply or loads, the load of an instrument that
-            observes or of a link is not known, or observations name one of
-            several instruments of the same name.
+            observes or of a link is not known, observations name one of
+            several instruments of the same name, or a `slew_time` or
+            `transmit_time` is a number.
     """
     check_aware("start", start)
     check_aware("end", end)
@@ -396,17 +451,7 @@ def compute_energy_balance(
     # (cells by whole microseconds, as rounding could add one of no length)
     n_cells = -((start - end) // step)
     bounds = np.append(step.total_seconds() * np.arange(n_cells), duration)
-    parts_per_step = max(1, int(np.ceil(step.total_seconds() / _LONGEST_CELL)))
-    shares = np.arange(parts_per_step) / parts_per_step
-    edges = np.append(
-        (bounds[:-1, None] + np.diff(bounds)[:, None] * shares).ravel(), duration
-    )
-    lengths = np.diff(edges)
-
-    def total(values: npt.NDArray) -> npt.NDArray:
-        """Totals the values of cells over each step."""
-        return values.reshape(-1, parts_per_step).sum(axis=1)
-
+    steps = np.diff(bounds)
     states, activities, summary = [], [], []
     for satellite in members:
         source = _get_option(supply, satellite, "supply")
@@ -417,6 +462,13 @@ def compute_energy_balance(
                 f"the transmitting load of satellite {satellite.name!r}, which "
                 "has links, is not known: give it"
             )
+        # cells over which the load and sunlight are constant, in each step
+        is_lit, turns = _find_sunlight(satellite, start, duration)
+        changes = np.concatenate([turns, _get_changes(observed, linked, origin)])
+        changes = changes[(changes > 0) & (changes < duration)]
+        edges = np.unique(np.concatenate([bounds, changes]))
+        lengths = np.diff(edges)
+        first_cells = np.searchsorted(edges, bounds[:-1])
         imaging = _get_imaging(satellite, observed, load.imaging, origin, edges)
         slewing = _get_slewing(observed, origin, edges)
         sending = _get_sending(linked, origin, edges)
@@ -427,30 +479,24 @@ def compute_energy_balance(
             "transmitting": (sending, sending * (load.transmitting or 0.0)),
         }
         energies = np.sum([energy for _, energy in parts.values()], axis=0)
-        # (parts of a step of microseconds may have no length)
-        power = np.divide(
-            energies, lengths, out=np.zeros(len(lengths)), where=lengths > 0
+        sunlit = (np.searchsorted(turns, edges[:-1], side="right") % 2 == 0) == is_lit
+        charges, drifts, unmet = _simulate_charge(
+            source, energies / lengths, sunlit, lengths
         )
-        sunlit = _get_sunlit_fractions(satellite, start, edges)
-        charges, unmet = _simulate_charge(source, power, sunlit, lengths)
         charge = charges / source.battery_capacity
-        # (beyond rounding), or empty with loads to power, as at any depth
-        below = (charge < 1 - source.depth_of_discharge - 1e-9) | (
-            unmet > 1e-9 * source.battery_capacity
-        )
-        times = origin + pd.to_timedelta(edges[1:], unit="s")
-        mean_load = total(energies) / np.diff(bounds)
-        # the cell at the end of each step
-        last = slice(parts_per_step - 1, None, parts_per_step)
+        falls, rises = _find_below(source, charges, drifts)
+        below = np.flatnonzero(rises > falls)
+        times = origin + pd.to_timedelta(bounds[1:], unit="s")
+        mean_load = np.add.reduceat(energies, first_cells) / steps
         states.append(
             pd.DataFrame(
                 {
                     "satellite": pd.Series([satellite.name] * n_cells, dtype=object),
-                    "time": pd.DatetimeIndex(times[last]).as_unit("ns"),
+                    "time": pd.DatetimeIndex(times).as_unit("ns"),
                     "load": mean_load,
-                    "sunlit": total(sunlit * lengths) / np.diff(bounds),
-                    "charge": charge[last],
-                    "unmet_energy": np.cumsum(unmet)[last],
+                    "sunlit": np.add.reduceat(sunlit * lengths, first_cells) / steps,
+                    "charge": charge[np.searchsorted(edges, bounds[1:])],
+                    "unmet_energy": np.cumsum(np.add.reduceat(unmet, first_cells)),
                 }
             )
         )
@@ -470,12 +516,23 @@ def compute_energy_balance(
                 "peak_load": float(mean_load.max()),
                 "energy": float(energies.sum()) / 3600,
                 "sunlit_fraction": float(np.average(sunlit, weights=lengths)),
-                "min_charge": min(float(charge.min()), source.initial_charge),
+                "min_charge": float(charge.min()),
                 "final_charge": float(charge[-1]),
-                "time_below": pd.Timedelta(seconds=float(lengths[below].sum())),
-                "first_below": times[np.argmax(below)] if below.any() else pd.NaT,
+                "time_below": pd.Timedelta(
+                    seconds=float(np.sum((rises - falls) * lengths))
+                ),
+                "first_below": (
+                    origin
+                    + pd.Timedelta(
+                        seconds=float(
+                            edges[below[0]] + falls[below[0]] * lengths[below[0]]
+                        )
+                    ).round("ms")
+                    if len(below)
+                    else pd.NaT
+                ),
                 "unmet_energy": float(unmet.sum()),
-                "sufficient": not bool(below.any()),
+                "sufficient": len(below) == 0,
             }
         )
     totals = pd.DataFrame(summary)

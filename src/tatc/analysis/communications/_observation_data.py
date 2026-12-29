@@ -59,11 +59,15 @@ def _get_rates(
     return rates, sources
 
 
-def _get_column(observations: pd.DataFrame, column: str) -> npt.NDArray:
-    """Gets a column of observations as objects (missing without it)."""
+def get_column(observations: pd.DataFrame, column: str) -> npt.NDArray:
+    """
+    Gets a column of observations as objects, `None` where missing (which, as
+    `pandas.NA`, does not compare with others) or without it.
+    """
     if column not in observations.columns:
         return np.full(len(observations), None, dtype=object)
-    return observations[column].astype(object).to_numpy()
+    values = observations[column]
+    return np.where(values.isna(), None, values.astype(object))
 
 
 def _get_given_volumes(observations: pd.DataFrame) -> npt.NDArray:
@@ -155,8 +159,8 @@ def compute_observation_volumes(
             same name.
     """
     volumes = _get_given_volumes(observations)
-    names = _get_column(observations, "satellite")
-    instruments = _get_column(observations, "instrument")
+    names = get_column(observations, "satellite")
+    instruments = get_column(observations, "instrument")
     if len(observations) == 0:
         return volumes
     starts, ends = get_period(observations)
@@ -275,7 +279,7 @@ def get_generation_profile(
     periods = [(first, last, volumes[given] / (last - first))]
     # and those of the rates of their sources
     observations, starts, ends = observations[~given], starts[~given], ends[~given]
-    rates, sources = _get_rates(satellite, _get_column(observations, "instrument"))
+    rates, sources = _get_rates(satellite, get_column(observations, "instrument"))
     if np.any(np.isnan(rates) | ~_has_period(observations)):
         return None
     lasting = ends > starts
