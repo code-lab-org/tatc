@@ -12,6 +12,7 @@ import math
 import time as clock
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -20,8 +21,9 @@ import pandas as pd
 
 from ..schemas.agility import Agility
 from ._pointing import _Pointing, compute_off_nadir
+from ._tasking_energy import EnergyLimit, EnergyState
 from ._tasking_storage import StorageLimit, _State
-from ._timelines import _ANGLE_TOLERANCE, _fit, _fit_least, _Image
+from ._timelines import _ANGLE_TOLERANCE, _fit, _fit_least, _Image, get_slew_times
 
 _Place = tuple[int, int, pd.Timestamp, float]
 """A place for an image: its opportunity, its position on the timeline of the
@@ -81,6 +83,8 @@ class Scheduler:
             `tatc.analysis.tasking.PREFERENCES`).
         storages (Mapping[str, StorageLimit]): The limits of the storage of
             satellites (by name), if any.
+        batteries (Mapping[str, EnergyLimit]): The limits of the batteries of
+            satellites (by name), if any.
     """
 
     records: Mapping[int, Any]
@@ -95,8 +99,12 @@ class Scheduler:
     volume_of: Callable[[Any, str], float]
     prefer: str = "earliest"
     storages: Mapping[str, StorageLimit] = field(default_factory=dict)
+    batteries: Mapping[str, EnergyLimit] = field(default_factory=dict)
     _least: dict[int, float] = field(default_factory=dict)
     _states: dict[str, tuple[list[_Image], int, _State]] = field(default_factory=dict)
+    _charges: dict[str, tuple[list[_Image], int, EnergyState]] = field(
+        default_factory=dict
+    )
 
     def _get_room(
         self, timeline: list[_Image], request: Any, name: str
@@ -120,9 +128,69 @@ class Scheduler:
             self.dwells[request].total_seconds(),
         )
 
-    def _fit(self, fit: Callable, timelines: Timelines, request: Any, index: int):
-        """Fits the image of a request in an opportunity to its timeline."""
+    def _get_charge(self, timeline: list[_Image], name: str) -> EnergyState:
+        """
+        Gets the state of the battery of a satellite with its timeline, kept as
+        by `_get_room`.
+        """
+        kept = self._charges.get(name)
+        if kept is None or kept[0] is not timeline or kept[1] != len(timeline):
+            slews = get_slew_times(timeline, self.agility_of(name))
+            state = self.batteries[name].get_state(timeline, slews)
+            kept = (timeline, len(timeline), state)
+            self._charges[name] = kept
+        return kept[2]
+
+    def is_powered(self, timelines: Timelines) -> bool:
+        """
+        Gets whether the batteries power timelines. As images are removed,
+        those left may need more energy in an eclipse, for longer slews.
+        """
+        return all(
+            battery.is_within(self._get_charge(timelines[name], name))
+            for name, battery in self.batteries.items()
+        )
+
+    def can_share(self, name: str) -> bool:
+        """Gets whether images of a satellite share its storage or battery."""
+        return name in self.storages or name in self.batteries
+
+    def get_sharing(
+        self, timeline: list[_Image], name: str, span: tuple[int, int], share: float
+    ) -> tuple[list[_Image], npt.NDArray]:
+        """
+        Gets the images of a timeline that share the storage or the battery of
+        a satellite with one during a span (nanoseconds), and what each takes
+        of it: its volume, or the time of its slew and dwell. A share (from 0
+        to 1) chooses which, of a satellite with limits of both.
+        """
+        if name not in self.batteries or (name in self.storages and share < 0.5):
+            images = self.storages[name].get_busy_images(timeline, span)
+            return images, np.array([image.volume for image in images]) + 1.0
+        state = self._get_charge(timeline, name)
+        images = self.batteries[name].get_busy_images(state, timeline, span)
+        return images, np.array(
+            [i.slew[1] + (i.end - i.start).total_seconds() for i in images]
+        )
+
+    def _fit(
+        self,
+        fit: Callable,
+        timelines: Timelines,
+        request: Any,
+        index: int,
+        is_limited: bool = True,
+    ):
+        """
+        Fits the image of a request in an opportunity to its timeline, with or
+        without the limit of the battery.
+        """
         name = self.records[index].satellite
+        power = None
+        if is_limited and name in self.batteries:
+            power = partial(
+                self.batteries[name].can_power, self._get_charge(timelines[name], name)
+            )
         return fit(
             timelines[name],
             self.records[index],
@@ -134,9 +202,12 @@ class Scheduler:
             limit=self.limit_of(name),
             bounds=self.bounds[request],
             room=self._get_room(timelines[name], request, name),
+            power=power,
         )
 
-    def _find_earliest(self, timelines: Timelines, request: Any) -> _Place | None:
+    def _find_earliest(
+        self, timelines: Timelines, request: Any, is_limited: bool = True
+    ) -> _Place | None:
         """
         Finds the earliest time at which the image of a request fits a
         timeline, of its opportunities in order of start (none of which can
@@ -147,7 +218,7 @@ class Scheduler:
         for index in self.by_request.get(request, []):
             if earliest is not None and self.records[index].start >= earliest:
                 break
-            fitted = self._fit(_fit, timelines, request, index)
+            fitted = self._fit(_fit, timelines, request, index, is_limited)
             if fitted is not None and (earliest is None or fitted[1] < earliest):
                 earliest = fitted[1]
                 cost = (earliest - self.start).total_seconds()
@@ -176,7 +247,7 @@ class Scheduler:
         return self._least[index]
 
     def _find_least_off_nadir(
-        self, timelines: Timelines, request: Any
+        self, timelines: Timelines, request: Any, is_limited: bool = True
     ) -> _Place | None:
         """
         Finds the time closest to nadir at which the image of a request fits
@@ -187,7 +258,7 @@ class Scheduler:
         for index in sorted(self.by_request.get(request, []), key=self._get_least):
             if self._get_least(index) >= least[0]:
                 break
-            fitted = self._fit(_fit_least, timelines, request, index)
+            fitted = self._fit(_fit_least, timelines, request, index, is_limited)
             if fitted is not None and (
                 fitted[2] < least[0] or (fitted[2] == least[0] and fitted[1] < least[1])
             ):
@@ -199,17 +270,18 @@ class Scheduler:
         Gets whether the image of a request fits a timeline without others.
         If not, it fits none, as a slew by way of another view is no quicker
         (unless a table of slew times has long slews that take longer than
-        the short ones that make them up).
+        the short ones that make them up). This is without the limit of the
+        battery, which may power a slew from another view but not from nadir.
         """
         empty: Timelines = {
             self.records[index].satellite: []
             for index in self.by_request.get(request, [])
         }
-        if self._find_earliest(empty, request) is not None:
+        if self._find_earliest(empty, request, False) is not None:
             return True
         return (
             self.prefer == "least_off_nadir"
-            and self._find_least_off_nadir(empty, request) is not None
+            and self._find_least_off_nadir(empty, request, False) is not None
         )
 
     def insert(
@@ -333,19 +405,22 @@ class _Search:
         near = sorted(near[:count], key=lambda i: i.start)
         return [self.numbers[image.request] for image in near]
 
-    def _choose_stored(self, name: str, line: list[_Image], span: tuple[int, int]):
+    def _choose_sharing(self, name: str, line: list[_Image], span: tuple[int, int]):
         """
-        Chooses images of a timeline to remove, to make room to store others
-        during a span (nanoseconds): those that share the storage with one
-        then, more often of low profit for their volume. Returns them, and
-        the span that they and the given one take.
+        Chooses images of a timeline to remove, to store or power others during
+        a span (nanoseconds): those that share the storage or the battery with
+        one then, more often of low profit for what they take. Returns them,
+        and the span that they and the given one take.
         """
-        among = self.scheduler.storages[name].get_busy_images(line, span)
+        # (a random number only for a satellite with limits of both)
+        both = name in self.scheduler.storages and name in self.scheduler.batteries
+        among, taken = self.scheduler.get_sharing(
+            line, name, span, self.rng.random() if both else 0.0
+        )
         if not among:
             return [], span
         numbers = np.array([self.numbers[image.request] for image in among])
-        volumes = np.array([image.volume for image in among]) + 1.0
-        share = volumes / self.weights[numbers]
+        share = taken / self.weights[numbers]
         count = min(int(self.rng.integers(1, _MOST_REMOVED + 1)), len(among))
         chosen = np.sort(
             self.rng.choice(len(among), count, replace=False, p=share / share.sum())
@@ -434,8 +509,8 @@ class _Search:
         imaged = self._is_imaged(timelines)
         chosen, record = self._choose(imaged)
         name, span = record.satellite, (record.start.value, record.end.value)
-        if name in self.scheduler.storages and self.rng.random() < 0.5:
-            removed, span = self._choose_stored(name, timelines[name], span)
+        if self.scheduler.can_share(name) and self.rng.random() < 0.5:
+            removed, span = self._choose_sharing(name, timelines[name], span)
         else:
             removed = self._choose_removed(timelines[name], span)
         if imaged[chosen] and chosen not in removed:
@@ -444,7 +519,7 @@ class _Search:
         trial = {name: list(timeline) for name, timeline in timelines.items()}
         _remove(trial, {self.labels[k] for k in removed})
         self._insert(trial, self._order(removed, others, chosen, (name, span)))
-        return trial
+        return trial if self.scheduler.is_powered(trial) else timelines
 
 
 def _remove(timelines: Timelines, requests: set) -> None:

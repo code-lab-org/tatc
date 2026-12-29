@@ -18,7 +18,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from ..schemas.agility import Agility
-from ._pointing import NADIR_VIEW, _Pointing, _View
+from ._pointing import NADIR_VIEW, _get_slew_angle, _Pointing, _View
 
 _ANGLE_TOLERANCE = 0.01
 """The tolerance (degrees) of the off-nadir angle of an image beyond the
@@ -41,14 +41,22 @@ _Room = tuple[npt.NDArray, npt.NDArray]
 """The first and last times (seconds from the start of the period) at which
 an image may start in each gap of a timeline, for its data to be stored."""
 
+_Power = Callable[
+    [npt.NDArray, float, npt.NDArray, "tuple[float, float, npt.NDArray] | None"],
+    npt.NDArray,
+]
+"""Gets whether there is energy for an image at times (see
+`EnergyLimit.can_power`)."""
+
 
 @dataclass
 class _Image:
     """
     An image scheduled on a satellite's timeline: its request, period, the
     pointing of its view (at its start and end), its cost, by which to
-    prefer other times for it (see `_fit_least`), and the volume of its data
-    (bits, `NaN` if not known).
+    prefer other times for it (see `_fit_least`), the volume of its data
+    (bits, `NaN` if not known), and the last previous image from which the
+    time (seconds) of the slew to it was found (see `get_slew_times`).
     """
 
     request: Any
@@ -60,6 +68,25 @@ class _Image:
     last: _View
     cost: float = 0.0
     volume: float = np.nan
+    slew: tuple[_Image | None, float] | None = None
+
+
+def get_slew_times(timeline: list[_Image], agility: Agility) -> list[float]:
+    """
+    Gets the time (seconds) of the slew to each image of a timeline, from the
+    one before (or from nadir). Images keep theirs, as timelines share most
+    of their images with others.
+    """
+    times = []
+    previous = None
+    for image in timeline:
+        if image.slew is None or image.slew[0] is not previous:
+            view = NADIR_VIEW if previous is None else previous.last
+            angle = _get_slew_angle(agility, view, image.first)
+            image.slew = (previous, float(agility.get_slew_time(angle)))
+        times.append(image.slew[1])
+        previous = image
+    return times
 
 
 def _count_microseconds(time: timedelta) -> int:
@@ -159,6 +186,7 @@ def _fit(
     limit: tuple[float, int] | None = None,
     bounds: tuple[pd.Timestamp, pd.Timestamp] | None = None,
     room: _Room | None = None,
+    power: _Power | None = None,
 ) -> tuple[int, pd.Timestamp] | None:
     """
     Finds the earliest time at which an image of an opportunity fits a
@@ -169,7 +197,8 @@ def _fit(
     regard, unless None), leaving time to slew to the next image, and, with
     a limit (an orbital period in seconds and a number of images), in an
     orbit with fewer images than the limit (the earliest such orbit), and,
-    with the room for its data, while there is room to store it. Returns the
+    with the room for its data, while there is room to store it, and with the
+    power for it, while its battery has the energy. Returns the
     position at which to insert it in the timeline and its start, or `None`
     if it does not fit.
     """
@@ -186,6 +215,7 @@ def _fit(
             reach,
             limit,
             timeline,
+            power,
         )
         if fitted is not None:
             return position, fitted
@@ -254,6 +284,7 @@ def _get_conditions(
     dwell: timedelta,
     times: tuple[pd.Timestamp, pd.Timestamp],
     reach: float | None = None,
+    energy: tuple[_Power, pd.Timestamp] | None = None,
 ) -> tuple[Callable[[npt.NDArray], npt.NDArray], Callable[[npt.NDArray], npt.NDArray]]:
     """
     Gets the conditions of the times at which an image fits between two images
@@ -274,6 +305,9 @@ def _get_conditions(
             the satellite is free, and the origin.
         reach (float | None): The reach of the body (degrees from nadir), or
             `None` for no limit.
+        energy (tuple[_Power, pandas.Timestamp] | None): Whether the battery
+            has energy for an image at times (with the first condition), from
+            the start of the period, or `None` for no limit.
 
     Returns:
         tuple[Callable[[numpy.typing.NDArray], numpy.typing.NDArray], ...]:
@@ -294,9 +328,27 @@ def _get_conditions(
     def after(microseconds: npt.NDArray) -> npt.NDArray:
         seconds = microseconds * 1e-6
         slews = pointing.get_slew_angles(agility, view, offset + seconds)
-        return (
-            waited + seconds + _TIME_TOLERANCE >= agility.get_slew_time(slews)
-        ) & is_within(seconds)
+        slew_times = agility.get_slew_time(slews)
+        fits = (waited + seconds + _TIME_TOLERANCE >= slew_times) & is_within(seconds)
+        if energy is not None and fits.any():
+            fits[fits] = has_energy(seconds[fits], slew_times[fits])
+        return fits
+
+    def has_energy(seconds: npt.NDArray, slew_times: npt.NDArray) -> npt.NDArray:
+        power, start = energy
+        after_image = None
+        if following is not None:
+            former = agility.get_slew_time(
+                _get_slew_angle(agility, view, following.first)
+            )
+            latter = agility.get_slew_time(
+                pointing.get_slew_angles(
+                    agility, following.first, offset + held + seconds
+                )
+            )
+            after_image = ((following.start - start).total_seconds(), former, latter)
+        elapsed = (origin - start).total_seconds()
+        return power(elapsed + seconds, held, slew_times, after_image)
 
     def until(microseconds: npt.NDArray) -> npt.NDArray:
         seconds = microseconds * 1e-6
@@ -322,6 +374,7 @@ def _fit_between(
     reach: float | None,
     limit: tuple[float, int] | None,
     timeline: list[_Image],
+    power: _Power | None = None,
 ) -> pd.Timestamp | None:
     """
     Finds the earliest time at which an image fits between two images of a
@@ -335,7 +388,15 @@ def _fit_between(
     while True:
         time = earliest.ceil("us")
         room = _find_first(
-            _get_conditions(neighbors, pointing, agility, dwell, (free, time), reach),
+            _get_conditions(
+                neighbors,
+                pointing,
+                agility,
+                dwell,
+                (free, time),
+                reach,
+                None if power is None else (power, start),
+            ),
             (closes - pd.Timedelta(dwell) - time) // pd.Timedelta(microseconds=1),
         )
         if room is None:
@@ -388,6 +449,7 @@ def _get_costs(
     times: tuple[pd.Timestamp, pd.Timestamp],
     reach: float | None,
     full: tuple[float, npt.NDArray] | None,
+    power: _Power | None = None,
 ) -> Callable[[npt.NDArray], npt.NDArray]:
     """
     Gets the costs of the times of an image between two others: the angle
@@ -400,7 +462,13 @@ def _get_costs(
     start, origin = times
     free = start if neighbors[0] is None else neighbors[0].end
     after, until = _get_conditions(
-        neighbors, pointing, agility, dwell, (free, origin), reach
+        neighbors,
+        pointing,
+        agility,
+        dwell,
+        (free, origin),
+        reach,
+        None if power is None else (power, start),
     )
     offset = (origin - pointing.start).total_seconds()
     elapsed = _count_microseconds(origin - start)
@@ -431,6 +499,7 @@ def _fit_least(
     limit: tuple[float, int] | None = None,
     bounds: tuple[pd.Timestamp, pd.Timestamp] | None = None,
     room: _Room | None = None,
+    power: _Power | None = None,
 ) -> tuple[int, pd.Timestamp, float] | None:
     """
     Finds the time at which an image of an opportunity fits a satellite's
@@ -454,7 +523,9 @@ def _fit_least(
         if last < 0:
             continue
         found = _find_least(
-            _get_costs(neighbors, pointing, agility, dwell, (start, time), reach, full),
+            _get_costs(
+                neighbors, pointing, agility, dwell, (start, time), reach, full, power
+            ),
             last,
         )
         if found is not None:
@@ -462,7 +533,16 @@ def _fit_least(
         else:
             # it may yet fit for less than a second
             fitted = _fit_between(
-                neighbors, pointing, agility, dwell, span, start, reach, limit, timeline
+                neighbors,
+                pointing,
+                agility,
+                dwell,
+                span,
+                start,
+                reach,
+                limit,
+                timeline,
+                power,
             )
             if fitted is None:
                 continue

@@ -32,6 +32,7 @@ from ..schemas.agility import Agility
 from ..schemas.attitude import Attitude, AttitudeSchedule, TargetAttitude
 from ..schemas.instrument import Instrument
 from ..schemas.pointing_limits import PointingLimits
+from ..schemas.power import PowerLoads, PowerSupply
 from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
 from ..schemas.surface.point import Point
@@ -59,6 +60,7 @@ from ._tasking_inputs import _check_opportunities, _get_dwells
 from ._pointing import NADIR_VIEW, _get_slew_angle, _Pointing
 from ._pointing_limits import get_limits, get_max_off_nadir, limit_opportunities
 from ._scheduler import Scheduler, improve_schedule
+from ._tasking_energy import get_energy_limits
 from ._tasking_storage import get_storage_limits, get_volume_function
 from ._timelines import _ANGLE_TOLERANCE, _Image
 
@@ -469,6 +471,8 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     command_delay: timedelta = timedelta(0),
     limits: PointingLimits | Mapping[str, PointingLimits | None] | None = None,
     downlinks: pd.DataFrame | None = None,
+    supply: PowerSupply | Mapping[str, PowerSupply] | None = None,
+    loads: PowerLoads | Mapping[str, PowerLoads] | None = None,
     prefer: str = "earliest",
     search_iterations: int = 0,
     time_limit: float | None = None,
@@ -519,10 +523,10 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     relative to its nadir and direction of motion) at the end of one image
     and the start of the next, as the agility measures it: the turn of the
     body relative to the orbit's frame, which itself turns with the orbit.
-    Each request is imaged once. The momentum and power of the satellites do
-    not limit their images, except for a limit to the images of each
-    satellite in each orbit (counted from the start of the period by its
-    orbital period), as of budgets of energy by orbit.
+    Each request is imaged once. The momentum of the satellites does not
+    limit their images, except for a limit to the images of each satellite
+    in each orbit (counted from the start of the period by its orbital
+    period).
 
     With `downlinks`, the images of each satellite with a `storage` (of its
     resources) also fit in it: an image is only at a time from which the
@@ -557,6 +561,16 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     does not hold an antenna while it has no data to send, and may find it
     taken by another once it does. With `streaming=False`, the data of images
     during a contact stays in the storage until the end of the contact.
+
+    With a `supply` and `loads`, the battery of each satellite also powers its
+    images: an image is only at a time at which the battery has the energy
+    for it, and for the slews to and from it, without its charge falling
+    below that allowed then or in any later eclipse, with the images
+    scheduled after it (see `compute_energy_balance`, whose balance of the
+    plan is then sufficient). A satellite transmits throughout its downlinks,
+    if given, whether or not it has data for them, so that a plan has the
+    energy to send its images. Contacts at once of a transmitter count once
+    (and each, in `compute_energy_balance`).
 
     Opportunities may be given, rather than collected from the satellites'
     tracks (such as those of other tools, for comparisons), taken as they
@@ -629,6 +643,11 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             (the bits that it can send, by default at the highest rate of the
             satellite's transmitters), or `None` for no limit of storage.
             Satellites without a storage have no limit.
+        supply (PowerSupply | Mapping[str, PowerSupply] | None): The solar
+            arrays and battery of the satellites, or of each (by name), or
+            `None` for no limit of energy. Give it with the loads.
+        loads (PowerLoads | Mapping[str, PowerLoads] | None): The loads of the
+            satellites, or of each (by name). Give them with the supply.
         prefer (str): The preferred time of each image, of those at which it
             fits: the `earliest`, or that of the `least_off_nadir` angle.
         search_iterations (int): The number of iterations of the search that
@@ -654,9 +673,12 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             opportunities with angles, the preference is not a rule, or the
             search has a negative number of iterations or time limit, or a
             time limit without iterations, or, with downlinks, no satellite
-            has a storage, the volume of an image or downlink is not known,
-            or downlinks lack columns or are of unknown satellites. Volumes
-            must then be finite and not negative.
+            has a storage (nor a supply), the volume of an image or downlink
+            is not known, or downlinks lack columns or are of unknown
+            satellites. Volumes must then be finite and not negative. A supply
+            and loads must be given together, for each satellite that images
+            and no unknown ones, with the loads of its instrument and
+            downlinks, and must power each without images.
 
     Example:
         The images of two cities by an agile satellite, that of the first with
@@ -791,12 +813,35 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         period = by_name[name].orbit.get_orbit_period().total_seconds()
         return period, max_images_per_orbit
 
+    if (supply is None) != (loads is None):
+        raise ValueError("give both the supply and the loads of the satellites")
     storages = (
         {}
         if downlinks is None
         else get_storage_limits(
             [by_name[name] for name, index in imagers.items() if index is not None],
             by_name.keys(),
+            downlinks,
+            (start, end),
+        )
+    )
+    if downlinks is not None and not storages and supply is None:
+        raise ValueError(
+            "downlinks empty the storage of satellites, but none has a storage: "
+            + "give the storage of their resources"
+        )
+    batteries = (
+        {}
+        if supply is None or loads is None
+        else get_energy_limits(
+            {
+                name: (by_name[name], index)
+                for name, index in imagers.items()
+                if index is not None
+            },
+            set(by_name),
+            supply,
+            loads,
             downlinks,
             (start, end),
         )
@@ -830,6 +875,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         volume_of=volume_of,
         prefer=prefer,
         storages=storages,
+        batteries=batteries,
     )
     for request in _get_order(requests, order, opportunities, (first, last)):
         scheduler.insert(timelines, request)
