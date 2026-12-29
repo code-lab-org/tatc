@@ -18,7 +18,7 @@ satellite over time (a `tatc.schemas.AttitudeSchedule`).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -36,7 +36,8 @@ from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
 from ..schemas.surface.point import Point
 from .._core.geometry import hash_geometries
-from ._inputs import get_instrument_indices, to_geographic
+from ._inputs import check_distinct_names, get_instrument_indices, to_geographic
+from ._platforms import SATELLITE
 from .._core.time import (
     check_time_window,
     to_time,
@@ -99,7 +100,8 @@ observations (see `TaskingPlan.observations`)."""
 
 def _get_members(satellites) -> list[Satellite]:
     """
-    Gets the satellites of satellites and constellations (their members).
+    Gets the satellites of satellites and constellations (their members),
+    which must have distinct names, as plans name them.
     """
     if isinstance(satellites, (Satellite, BaseConstellation)):
         satellites = [satellites]
@@ -109,6 +111,7 @@ def _get_members(satellites) -> list[Satellite]:
             members.extend(satellite.generate_members())
         else:
             members.append(satellite)
+    check_distinct_names(members, SATELLITE, SATELLITE.argument)
     return members
 
 
@@ -203,8 +206,9 @@ def collect_imaging_opportunities(
         - `start` and `end`: when the opportunity starts and ends (UTC)
 
     Raises:
-        ValueError: If the times of the period are not timezone-aware, or
-            the labels of the requests are not unique.
+        ValueError: If the times of the period are not timezone-aware, the
+            labels of the requests are not unique, or satellites have the
+            same name.
     """
     check_time_window(start, end)
     if not isinstance(requests, gpd.GeoDataFrame):
@@ -278,8 +282,13 @@ _ANGLE_TOLERANCE = 0.01
 """The tolerance (degrees) of the off-nadir angle of an image beyond the
 field of regard, for the interpolation of its pointing."""
 
-_ITERATIONS = 20
-"""The most iterations of the time of an image after a slew."""
+_SEARCH_STEPS = (1_000_000, 1_000, 1)
+"""The steps (microseconds) of the search for the time of an image, each
+between the times of the last (see `_find_first`): the first is well below
+the time over which the slews to a target change by much."""
+
+_SEARCH_TIMES = 256
+"""The number of times at the first step to search at once."""
 
 
 @dataclass
@@ -502,6 +511,80 @@ def _fit(
     return None
 
 
+def _find_first(holds: Callable[[npt.NDArray], npt.NDArray], last: int) -> int | None:
+    """
+    Finds the first time (whole microseconds, from 0 to a last one) at which
+    a condition holds, or `None` if it holds at none: the first of those a
+    second apart, and then the first since the one before it. (A condition
+    that holds for less than a second may be missed.)
+    """
+    if last < 0:
+        return None
+    coarse = _SEARCH_STEPS[0]
+    found = None
+    for first in range(0, last + 1, _SEARCH_TIMES * coarse):
+        times = np.arange(first, min(first + _SEARCH_TIMES * coarse, last + 1), coarse)
+        held = holds(times)
+        if held.any():
+            found = int(times[np.argmax(held)])
+            break
+    if found is None:
+        if not holds(np.array([last]))[0]:
+            return None
+        found = last
+    for before, step in zip(_SEARCH_STEPS, _SEARCH_STEPS[1:]):
+        times = np.arange(found, max(found - before, -1), -step)[::-1]
+        found = int(times[np.argmax(holds(times))])
+    return found
+
+
+def _get_room(
+    neighbors: tuple[_Image | None, _Image | None],
+    pointing: _Pointing,
+    agility: Agility,
+    dwell: timedelta,
+    times: tuple[pd.Timestamp, pd.Timestamp],
+) -> Callable[[npt.NDArray], npt.NDArray]:
+    """
+    Gets the condition of the times at which an image fits between two images
+    of a timeline (or the start of the period, or none after it): that there
+    is time to slew to its view from the previous image (or from nadir), from
+    the time at which the satellite is free, and from its view to the next
+    image. It is a function of whole microseconds from an origin.
+
+    Args:
+        neighbors (tuple[_Image | None, _Image | None]): The images.
+        pointing (_Pointing): The pointing at the image's target.
+        agility (Agility): The agility of the satellite.
+        dwell (datetime.timedelta): The dwell time of the image.
+        times (tuple[pandas.Timestamp, pandas.Timestamp]): The time at which
+            the satellite is free, and the origin.
+
+    Returns:
+        Callable[[numpy.typing.NDArray], numpy.typing.NDArray]: the condition
+    """
+    previous, following = neighbors
+    free, origin = times
+    before = NADIR_VIEW if previous is None else previous.last
+    waited = (origin - free).total_seconds()
+    offset = (origin - pointing.start).total_seconds()
+    held = pd.Timedelta(dwell).total_seconds()
+
+    def holds(microseconds: npt.NDArray) -> npt.NDArray:
+        seconds = microseconds * 1e-6
+        slews = pointing.get_slew_angles(agility, before, offset + seconds)
+        fits = waited + seconds >= agility.get_slew_time(slews)
+        if following is None or not np.any(fits):
+            return fits
+        left = (following.start - origin).total_seconds() - held - seconds
+        slews = pointing.get_slew_angles(
+            agility, following.first, offset + held + seconds
+        )
+        return fits & (left >= agility.get_slew_time(slews))
+
+    return holds
+
+
 def _fit_between(
     neighbors: tuple[_Image | None, _Image | None],
     pointing: _Pointing,
@@ -519,37 +602,24 @@ def _fit_between(
     of time (see `_fit`), or `None` if it does not fit there. When an orbit
     holds as many images as a limit, tries again from the start of the next.
     """
-    previous, following = neighbors
+    previous, _ = neighbors
     free = start if previous is None else previous.end
-    origin = NADIR_VIEW if previous is None else previous.last
     earliest, closes = span
     while True:
         time = earliest.ceil("us")
-        for _ in range(_ITERATIONS):
-            slew = agility.get_slew_time(
-                _get_slew_angle(agility, origin, pointing.view(time))
-            )
-            later = max(earliest, free + pd.Timedelta(seconds=slew)).ceil("us")
-            if later <= time:
-                break
-            time = later
-        else:
-            # the slew to the target did not settle: no time leaves room for it
+        room = _find_first(
+            _get_room(neighbors, pointing, agility, dwell, (free, time)),
+            (closes - pd.Timedelta(dwell) - time) // pd.Timedelta(microseconds=1),
+        )
+        if room is None:
             return None
+        time += pd.Timedelta(microseconds=room)
         finish = time + pd.Timedelta(dwell)
-        if finish > closes:
-            return None
         if reach is not None and any(
             pointing.view(t).off_nadir > reach + _ANGLE_TOLERANCE
             for t in (time, finish)
         ):
             return None
-        if following is not None:
-            onward = agility.get_slew_time(
-                _get_slew_angle(agility, pointing.view(finish), following.first)
-            )
-            if finish + pd.Timedelta(seconds=onward) > following.start:
-                return None
         if limit is not None:
             period, most = limit
             orbit = _get_orbit(time, start, period)
@@ -684,8 +754,8 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             other than both roll and pitch (and optionally yaw) or that are
             not finite or not of as many samples, or come with uplinks, the
             times of the period are not timezone-aware, the
-            labels of the requests are not unique, or a satellite has no
-            agility.
+            labels of the requests are not unique, satellites have the same
+            name, or a satellite has no agility.
 
     Example:
         The images of two cities by an agile satellite, that of the first with
