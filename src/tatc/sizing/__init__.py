@@ -1,6 +1,6 @@
 """
 Sizing of spacecraft for pre-Phase A studies: the velocity budgets of their
-orbits (raising, holding against drag, and disposal), the propellant of those
+orbits (raising, holding against drag, station-keeping, and disposal), the propellant of those
 budgets, the mass and power of spacecraft sized from their payloads, the
 power of electric thrusters, solar arrays and batteries, and the risk of
 collision with orbital debris.
@@ -14,6 +14,8 @@ from .budget import (
     compute_budget_propellant_mass,
     compute_delta_v_budget,
     compute_disposal_delta_v,
+    compute_graveyard_raise,
+    compute_injection_delta_v,
     compute_propellant_mass,
     compute_transfer_delta_v,
 )
@@ -44,6 +46,12 @@ from .spacecraft import (
     SpacecraftSizing,
     size_spacecraft,
 )
+from .station_keeping import (
+    GEOSYNCHRONOUS_ALTITUDE,
+    StationKeeping,
+    StationKeepingBudget,
+    compute_station_keeping,
+)
 
 __all__ = [
     "DeltaVBudget",
@@ -51,6 +59,8 @@ __all__ = [
     "compute_budget_propellant_mass",
     "compute_delta_v_budget",
     "compute_disposal_delta_v",
+    "compute_graveyard_raise",
+    "compute_injection_delta_v",
     "compute_propellant_mass",
     "compute_transfer_delta_v",
     "FRAGMENT_LENGTH",
@@ -76,4 +86,8 @@ __all__ = [
     "SizedSpacecraft",
     "SpacecraftSizing",
     "size_spacecraft",
+    "GEOSYNCHRONOUS_ALTITUDE",
+    "StationKeeping",
+    "StationKeepingBudget",
+    "compute_station_keeping",
 ]

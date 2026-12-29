@@ -26,14 +26,17 @@ from ..schemas.orbit import AllOrbits
 from ..schemas.power import PowerLoads, PowerSupply
 from ..utils._arrays import broadcast_floats, to_float
 from ..utils.orbital import compute_j2_raan_rate
-from .orbits import OrbitError, get_mean_altitude, warn_if_eccentric
+from .eclipses import (
+    EccentricEclipses,
+    compute_beta_eclipses,
+    compute_life_eclipses,
+    get_sun_directions,
+)
+from .orbits import MAX_ECCENTRICITY, OrbitError, get_mean_altitude
 
 SOLAR_IRRADIANCE = 1361.0
 """float: The mean total solar irradiance (W/m^2) at 1 au (Kopp and Lean,
 "A new, lower value of total solar irradiance", 2011)."""
-
-_J2000_JULIAN_DATE = 2451545.0
-"""The Julian date of the epoch J2000."""
 
 
 ArrayOrientation = Literal["horizontal", "rolling"]
@@ -479,11 +482,25 @@ class PowerSystem(BaseModel):
             float | numpy.typing.NDArray: The area (square meters per watt).
         """
         fraction = compute_eclipse_fraction(altitude, beta_angle)
+        return self._get_area_per_power(
+            fraction, self.get_orientation_factor(beta_angle, fraction), life
+        )
+
+    def _get_area_per_power(
+        self,
+        fraction: float | npt.ArrayLike,
+        orientation_factor: float | npt.ArrayLike,
+        life: float,
+    ) -> float | npt.NDArray:
+        """
+        Gets the area of the arrays per watt of load at the end of a life, for
+        the fraction of the orbit in eclipse and their mean factor in daylight.
+        """
         end_of_life = (1 - self.degradation) ** life
         collected = (
             self.irradiance
             * self.efficiency
-            * np.asarray(self.get_orientation_factor(beta_angle, fraction))
+            * np.asarray(orientation_factor)
             * end_of_life
         )
         with np.errstate(divide="ignore"):
@@ -523,6 +540,7 @@ class PowerSystem(BaseModel):
         *,
         beta_angle: float | None = None,
         start: datetime | None = None,
+        hold_perigee: bool = False,
     ) -> PowerSupply:
         """
         Gets the arrays and battery sized by these assumptions as the supply
@@ -540,16 +558,27 @@ class PowerSystem(BaseModel):
             initial_charge (float): The charge of the battery at the start,
                 as a fraction of its capacity.
             beta_angle (float | None): The beta angle (degrees) of the period
-                to analyze, or `None` for that of the orbit at its start.
+                to analyze, or `None` for that of the orbit at its start (as it
+                must be for an orbit that is not near-circular, whose eclipses
+                do not depend on it alone).
             start (datetime.datetime | None): The start of the period to
                 analyze, by default the epoch of the orbit.
+            hold_perigee (bool): Whether station-keeping holds the argument of
+                perigee of an orbit that is not near-circular from its epoch to
+                the start (see `StationKeeping.perigee`). The energy balance
+                propagates the orbit, whose perigee drifts: give it the orbit
+                as it is at the start.
 
         Returns:
             PowerSupply: The supply.
 
         Raises:
             ValueError: If the system is sized for no load, and so has no
-                battery, or for an orbit without eclipse.
+                battery, or for an orbit without eclipse; or if a beta angle
+                is given for an orbit that is not near-circular, or the system
+                was not sized for such an orbit (without an
+                `array_orientation_factor`) and its arrays' orientation to the
+                sun varies.
         """
         if sized.battery_capacity <= 0:
             raise ValueError(
@@ -557,9 +586,29 @@ class PowerSystem(BaseModel):
                 + "no eclipse"
             )
         altitude = get_mean_altitude(orbit)
-        eclipse = compute_eclipse_fraction(altitude, sized.beta_angle)
+        eccentric = orbit.get_eccentricity() > MAX_ECCENTRICITY
+        if eccentric and beta_angle is not None:
+            raise ValueError(
+                "the eclipses of an orbit that is not near-circular do not depend "
+                + "on the beta angle alone: give the start of the period instead"
+            )
+        eclipse = sized.array_eclipse_fraction
+        if eclipse is None:
+            eclipse = compute_eclipse_fraction(altitude, sized.beta_angle)
         power = float(self.get_array_power(sized.load, eclipse, sized.eclipse_load))
-        if isinstance(self.orientation_factor, str):
+        if isinstance(self.orientation_factor, str) and eccentric:
+            if sized.array_orientation_factor is None:
+                raise ValueError(
+                    "the sized power system has no factor of the orientation of its "
+                    + "arrays (array_orientation_factor), as it is not sized for an "
+                    + "orbit that is not near-circular: size it again for the orbit"
+                )
+            epoch = orbit.get_epoch() if start is None else as_aware(start, "start")
+            eclipses = compute_life_eclipses(orbit, 0.0, epoch, hold_perigee)
+            power *= (
+                float(_get_factors(self, eclipses)[0]) / sized.array_orientation_factor
+            )
+        elif isinstance(self.orientation_factor, str):
             if beta_angle is None:
                 beta_angle = _compute_beta_angle(orbit, start)
             # the same area gives power by its factor at each beta angle
@@ -611,6 +660,22 @@ class SizedPowerSystem(BaseModel):
         le=90,
         description="The beta angle (degrees) at which the arrays are sized: "
         + "where they need the largest area per watt.",
+    )
+    array_eclipse_fraction: float | None = Field(
+        None,
+        ge=0,
+        lt=1,
+        description="The fraction of the orbit in eclipse for which the arrays "
+        + "are sized, for an orbit that is not near-circular, or `None` for that "
+        + "at the beta angle.",
+    )
+    array_orientation_factor: float | None = Field(
+        None,
+        ge=0,
+        le=1,
+        description="The mean factor of the arrays' power in daylight for which "
+        + "they are sized, for an orbit that is not near-circular, or `None` for "
+        + "that at the beta angle.",
     )
     array_area: float = Field(
         ..., ge=0, description="The area (square meters) of the arrays."
@@ -669,33 +734,6 @@ def compute_eclipse_fraction(
     return np.where(ratio < 1, np.arccos(np.clip(ratio, -1, 1)) / np.pi, 0.0)
 
 
-def _get_sun_directions(start: datetime, days: int) -> npt.NDArray:
-    """
-    Gets the unit vectors from the Earth to the sun (in the mean equator and
-    equinox of date) each day from a start, by the low-precision solar
-    coordinates of Vallado ("Fundamentals of Astrodynamics and
-    Applications", 4th ed., 2013, algorithm 29), within 0.01 degrees from
-    1950 to 2050 and without the range of an ephemeris.
-    """
-    julian_date = (
-        start.timestamp() / 86400.0 + 2440587.5 + np.arange(days + 1, dtype=float)
-    )
-    centuries = (julian_date - _J2000_JULIAN_DATE) / 36525.0
-    mean_longitude = np.radians(280.460 + 36000.771 * centuries)
-    anomaly = np.radians(357.5291092 + 35999.05034 * centuries)
-    longitude = mean_longitude + np.radians(
-        1.914666471 * np.sin(anomaly) + 0.019994643 * np.sin(2 * anomaly)
-    )
-    obliquity = np.radians(23.439291 - 0.0130042 * centuries)
-    return np.array(
-        [
-            np.cos(longitude),
-            np.cos(obliquity) * np.sin(longitude),
-            np.sin(obliquity) * np.sin(longitude),
-        ]
-    )
-
-
 def _compute_beta_angles(
     semimajor_axis: float,
     eccentricity: float,
@@ -723,7 +761,7 @@ def _compute_beta_angles(
             np.full_like(nodes, math.cos(i)),
         ]
     )
-    sun = _get_sun_directions(start, days)
+    sun = get_sun_directions(start, days)
     return np.degrees(np.arcsin(np.clip(np.sum(normal * sun, axis=0), -1, 1)))
 
 
@@ -802,25 +840,39 @@ def compute_beta_angle_range(
 
 
 def compute_longest_eclipse_fraction(
-    orbit: AllOrbits, duration: float, start: datetime | None = None
+    orbit: AllOrbits,
+    duration: float,
+    start: datetime | None = None,
+    *,
+    hold_perigee: bool = False,
 ) -> float:
     """
-    Computes the largest fraction of a near-circular orbit in eclipse (see
-    `compute_eclipse_fraction`) over a duration, at least a year: the
-    eclipse at its least beta angle (see `compute_beta_angle_range`). Warns
-    of an orbit that is not near-circular (see
-    `tatc.sizing.MAX_ECCENTRICITY`), whose eclipses may be much longer.
+    Computes the largest fraction of an orbit in eclipse over a duration, at
+    least a year. That of a near-circular orbit is the eclipse at its least beta
+    angle (see `compute_eclipse_fraction` and `compute_beta_angle_range`). That
+    of an orbit that is not (see `tatc.sizing.MAX_ECCENTRICITY`) depends on where
+    its perigee is relative to the Earth's shadow, as a satellite is slowest at
+    its apogee: it is the longest of its eclipses, by time, of a revolution each
+    day, as the sun moves and the orbit's node and perigee drift by the Earth's
+    oblateness (J2), unless its perigee is held. The Moon and the Sun also move the
+    perigees of high orbits, by a few degrees each year, which is not included.
 
     Args:
         orbit (AllOrbits): The orbit.
         duration (float): The duration (years).
         start (datetime.datetime | None): The start, by default the epoch
             of the orbit.
+        hold_perigee (bool): Whether station-keeping holds the argument of
+            perigee of an orbit that is not near-circular (see
+            `StationKeeping.perigee`).
 
     Returns:
         float: The fraction of the orbit in eclipse.
     """
-    warn_if_eccentric(orbit)
+    if orbit.get_eccentricity() > MAX_ECCENTRICITY:
+        start = orbit.get_epoch() if start is None else as_aware(start, "start")
+        eclipses = compute_life_eclipses(orbit, max(1.0, duration), start, hold_perigee)
+        return float(np.max(eclipses.fraction))
     least, _ = compute_beta_angle_range(orbit, duration, start)
     return float(compute_eclipse_fraction(get_mean_altitude(orbit), least))
 
@@ -850,6 +902,47 @@ class _WorstCase:
     """The mean load (watts) in daylight, with that of the arrays' drag."""
     eclipse_load: float
     """The mean load (watts) in eclipse, with that of the arrays' drag."""
+    array_eclipse_fraction: float | None = None
+    """The fraction of the orbit in eclipse where the arrays need the largest
+    area, of an orbit that is not near-circular."""
+    array_orientation_factor: float | None = None
+    """The mean factor of the arrays' power there, of such an orbit."""
+
+
+def _get_eclipses(
+    power_system: PowerSystem,
+    orbits: Iterable[AllOrbits],
+    life: float,
+    start: datetime | None,
+    hold_perigee: bool,
+) -> list[EccentricEclipses]:
+    """
+    Gets the eclipses for which to size a power system, over a life (or at the
+    beta angles that it gives), of each orbit that is not near-circular, whose
+    argument of perigee is held or drifts.
+    """
+    eclipses = []
+    for orbit in orbits:
+        if orbit.get_eccentricity() <= MAX_ECCENTRICITY:
+            continue
+        if power_system.beta_angle is not None:
+            angles = power_system.get_beta_angles(orbit, life, start)
+            eclipses.append(compute_beta_eclipses(orbit, angles))
+        else:
+            time = orbit.get_epoch() if start is None else as_aware(start, "start")
+            eclipses.append(
+                compute_life_eclipses(orbit, max(1.0, life), time, hold_perigee)
+            )
+    return eclipses
+
+
+def _get_factors(power_system: PowerSystem, eclipses: EccentricEclipses) -> npt.NDArray:
+    """Gets the mean factors of the arrays' power in daylight, by revolution."""
+    if power_system.orientation_factor == "horizontal":
+        return eclipses.horizontal
+    if power_system.orientation_factor == "rolling":
+        return eclipses.rolling
+    return np.full_like(eclipses.fraction, power_system.orientation_factor)
 
 
 def _get_worst_case(
@@ -859,12 +952,13 @@ def _get_worst_case(
     ranges: Iterable[tuple[float, float]],
     loads: tuple[float, float],
     power_per_area: float = 0.0,
+    eclipses: Iterable[EccentricEclipses] = (),
 ) -> _WorstCase:
     """
     Gets the worst cases for which to size a power system, over ranges of
     the magnitudes of the beta angle (one, or those of the members of a
-    constellation), raising an `OrbitError` if its arrays collect no power,
-    and warning of an orbit that is not near-circular.
+    constellation), or over the eclipses of orbits that are not near-circular,
+    raising an `OrbitError` if its arrays collect no power.
 
     The loads are the means in daylight and in eclipse, to both of which adds
     the power of the thrusters that hold the drag of the arrays (per area). For
@@ -875,18 +969,32 @@ def _get_worst_case(
     # pylint: disable=too-many-positional-arguments
     if min(loads) < 0:
         raise ValueError("the load must not be negative")
-    warn_if_eccentric(orbit)
     altitude = get_mean_altitude(orbit)
     ranges = sorted(set(ranges))
-    angles = np.concatenate([_get_beta_grid(beta_angles) for beta_angles in ranges])
-    per_power = np.asarray(power_system.get_area_per_power(altitude, angles, life))
+    eclipses = tuple(eclipses)
+    factors = None
+    if eclipses:
+        angles = np.abs(np.concatenate([each.beta for each in eclipses]))
+        fractions = np.concatenate([each.fraction for each in eclipses])
+        factors = np.concatenate(
+            [_get_factors(power_system, each) for each in eclipses]
+        )
+        # pylint: disable-next=protected-access
+        per_power = np.asarray(
+            power_system._get_area_per_power(fractions, factors, life)
+        )
+        longest = float(np.max(fractions))
+    else:
+        angles = np.concatenate([_get_beta_grid(each) for each in ranges])
+        per_power = np.asarray(power_system.get_area_per_power(altitude, angles, life))
+        fractions = np.asarray(compute_eclipse_fraction(altitude, angles))
+        longest = float(compute_eclipse_fraction(altitude, ranges[0][0]))
     if not np.all(np.isfinite(per_power)):
         worst = int(np.argmax(per_power))
         raise OrbitError(
             f"the solar arrays collect no power at a beta angle of "
             f"{angles[worst]:.4g} degrees"
         )
-    fractions = np.asarray(compute_eclipse_fraction(altitude, angles))
     # of the area for a load at all times, the part for that in daylight
     in_daylight = per_power * np.asarray(
         power_system.get_array_power(1.0, fractions, 0.0)
@@ -911,11 +1019,13 @@ def _get_worst_case(
         daylight += power_per_area * area
         eclipse += power_per_area * area
     return _WorstCase(
-        eclipse_fraction=float(compute_eclipse_fraction(altitude, ranges[0][0])),
+        eclipse_fraction=longest,
         beta_angle=float(angles[worst]),
         array_area=area,
         load=daylight,
         eclipse_load=eclipse,
+        array_eclipse_fraction=None if factors is None else float(fractions[worst]),
+        array_orientation_factor=None if factors is None else float(factors[worst]),
     )
 
 
@@ -926,6 +1036,8 @@ def size_power_system(
     life: float,
     start: datetime | None = None,
     eclipse_load: float | None = None,
+    *,
+    hold_perigee: bool = False,
 ) -> SizedPowerSystem:
     """
     Sizes an electrical power system for a load in daylight and eclipse in
@@ -944,6 +1056,12 @@ def size_power_system(
     load (the greater of those in daylight and in eclipse, whereas
     `size_spacecraft` takes the peak of its loads by activity).
 
+    The eclipses of an orbit that is not near-circular (see
+    `tatc.sizing.MAX_ECCENTRICITY`) depend on where the sun is relative to its
+    perigee, too: they are those of a revolution each day of the life (see
+    `compute_longest_eclipse_fraction`), or, at beta angles that the power
+    system gives, with the sun in every direction relative to its perigee.
+
     Args:
         power_system (PowerSystem): The assumptions of the power system.
         load (float): The mean load (watts), in daylight and eclipse.
@@ -953,6 +1071,9 @@ def size_power_system(
             the epoch of the orbit.
         eclipse_load (float | None): The mean load (watts) in eclipse, if it
             differs from that in daylight, or `None`.
+        hold_perigee (bool): Whether station-keeping holds the argument of
+            perigee of an orbit that is not near-circular (see
+            `StationKeeping.perigee`).
 
     Returns:
         SizedPowerSystem: The sized power system.
@@ -964,7 +1085,10 @@ def size_power_system(
     """
     beta_angles = power_system.get_beta_angles(orbit, life, start)
     loads = (load, load if eclipse_load is None else eclipse_load)
-    worst = _get_worst_case(power_system, orbit, life, [beta_angles], loads)
+    eclipses = _get_eclipses(power_system, [orbit], life, start, hold_perigee)
+    worst = _get_worst_case(
+        power_system, orbit, life, [beta_angles], loads, eclipses=eclipses
+    )
     peak = max(worst.load, worst.eclipse_load)
     return _build_power_system(power_system, orbit, worst, peak)
 
@@ -991,6 +1115,8 @@ def _build_power_system(
         eclipse_load=worst.eclipse_load,
         eclipse_fraction=worst.eclipse_fraction,
         beta_angle=worst.beta_angle,
+        array_eclipse_fraction=worst.array_eclipse_fraction,
+        array_orientation_factor=worst.array_orientation_factor,
         array_area=worst.array_area,
         array_mass=rated / power_system.specific_power,
         battery_capacity=capacity,
