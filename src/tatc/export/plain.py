@@ -90,7 +90,7 @@ def to_dict(
         ValueError: if a table has several columns of a name, names that are
             not text, an index of several levels, a time zone without a name
             of the IANA database or a fixed offset from UTC (such as those of
-            `dateutil`), or geometries with measures, or with coordinates that
+            `dateutil` before version 3), or geometries with measures, or with coordinates that
             are missing or infinite (other than elevations that are all
             missing).
     """
@@ -434,7 +434,7 @@ def _write_zone(name: str, zone: tzinfo) -> str:
     Raises:
         ValueError: if it has neither.
     """
-    # (of `zoneinfo` and of `pytz`)
+    # (of `zoneinfo` and `dateutil`, and of `pytz`)
     key = getattr(zone, "key", None) or getattr(zone, "zone", None)
     if key is not None:
         return key

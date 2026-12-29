@@ -6,14 +6,14 @@ Unit tests for tatc.export.plain: results as JSON data.
 
 import json
 import unittest
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
 import shapely
-from dateutil.tz import gettz, tzoffset, tzutc
+from dateutil.tz import tzoffset, tzutc
 from shapely.geometry import GeometryCollection, LineString, MultiPolygon, Point, box
 
 from tatc.analysis import (
@@ -30,6 +30,7 @@ from tatc.analysis import (
     schedule_tasks,
 )
 from tatc.export import from_dict, to_dict
+from tatc.export.plain import _write_zone
 from tatc.schemas import (
     Agility,
     CircularOrbit,
@@ -241,10 +242,15 @@ class TestTables(unittest.TestCase):
                 labeled = pd.DataFrame({"n": [1]}, index=pd.DatetimeIndex(after[:1]))
                 self.assertEqual(send(labeled).index[0], after[0])
 
-        # (one of `dateutil` has only the path of its file)
-        time = pd.Series([pd.Timestamp(START)]).dt.tz_convert(gettz("America/New_York"))
+        class Unnamed(tzinfo):
+            """A zone without a name whose offset varies, as those of dateutil
+            before version 3."""
+
+            def utcoffset(self, dt):
+                return None if dt is None else timedelta(hours=dt.month > 6)
+
         with self.assertRaisesRegex(ValueError, "'a'.*time zone.*tz_convert"):
-            to_dict(pd.DataFrame({"a": time}))
+            _write_zone("a", Unnamed())
 
     def test_offsets_with_seconds(self):
         """Local times before time zones, whose offsets have seconds."""
