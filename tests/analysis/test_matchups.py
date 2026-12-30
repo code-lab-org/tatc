@@ -189,6 +189,42 @@ class TestPairObservations(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "first must be of points"):
             pair_observations(first, second, MINUTE, max_distance=1e3)
 
+    def test_missing_target_hash(self):
+        """
+        An observation whose `target_hash` is missing pairs by that of its
+        geometry, rather than with every other that has none.
+        """
+        first = _observe([0, 0, 0], [10, 20, 30], target_hash=["a", None, np.nan])
+        second = _observe([1, 1, 1], [70, 20, 40], target_hash=[None, None, "a"])
+        pairs = pair_observations(first, second, MINUTE)
+        self.assertEqual(pairs.target_hash.tolist(), ["a", hash_geometry(Point(20, 0))])
+        self.assertEqual(pairs.geometry.x.tolist(), [10, 20])
+        # as those without the column do, whichever has it
+        pairs = pair_observations(first, _observe([1], 30), MINUTE)
+        self.assertEqual(pairs.geometry.x.tolist(), [30])
+        # with a given hash that is a number
+        numbers = _observe([0, 0], [10, 20], target_hash=[1, np.nan])
+        pairs = pair_observations(numbers, numbers, MINUTE)
+        self.assertEqual(pairs.target_hash.tolist(), [1, hash_geometry(Point(20, 0))])
+        # the observations are unchanged
+        self.assertEqual(first.target_hash.isna().tolist(), [False, True, True])
+
+    def test_no_place(self):
+        """
+        Observations without a place have no pairs, unless by a given
+        `target_hash`.
+        """
+        for place in (Point(), None):
+            gdf = _observe([0, 0]).set_geometry([place, Point(0, 0)], crs="EPSG:4326")
+            for one in (gdf, gdf.assign(target_hash=None)):
+                with self.subTest(place=place, given="target_hash" in one):
+                    pairs = pair_observations(one, one, MINUTE)
+                    self.assertEqual(pairs.geometry.tolist(), [Point(0, 0)])
+            given = gdf.assign(target_hash=["a", "b"])
+            self.assertEqual(len(pair_observations(given, given, MINUTE)), 2)
+        gdf = _observe([0, 0]).set_geometry([Point(), Point(0, 0)], crs="EPSG:4326")
+        self.assertEqual(len(pair_observations(gdf, gdf, MINUTE, max_distance=1)), 1)
+
     def test_other_geometry(self):
         """
         Observations with several geometries pair by their active one, and
@@ -268,6 +304,29 @@ class TestPairObservations(unittest.TestCase):
         pairs = pair_observations(*args, max_angle_difference=10, nearest="time")
         self.assertEqual(pairs.name_2.tolist(), ["w", "z"])
 
+    def test_nearest_valid(self):
+        """
+        With `nearest`, a valid observation (`valid_obs`) is preferred to one
+        nearer that is not, which is kept if there is no other.
+        """
+        first = _observe([0, 60], name=["a", "b"])
+        second = _observe([0, 2, 3, 60], [0, 0.01, 0.02, 0])
+        second["name"] = ["w", "x", "y", "z"]
+        for valid in (
+            [False, True, True, False],
+            pd.array([None, True, True, False], dtype="boolean"),
+        ):
+            second["valid_obs"] = valid
+            for nearest in ("time", "distance"):
+                with self.subTest(valid=valid, nearest=nearest):
+                    pairs = pair_observations(
+                        first, second, 5 * MINUTE, max_distance=5e3, nearest=nearest
+                    )
+                    self.assertEqual(pairs.name_2.tolist(), ["x", "z"])
+        # every pair, valid or not, without it
+        pairs = pair_observations(first, second, 5 * MINUTE, max_distance=5e3)
+        self.assertEqual(pairs.name_2.tolist(), ["w", "x", "y", "z"])
+
     def test_targets(self):
         """
         The columns of the targets are given for each pair.
@@ -296,6 +355,31 @@ class TestPairObservations(unittest.TestCase):
             )
         with self.assertRaisesRegex(TypeError, "targets must be a GeoDataFrame"):
             pair_observations(first, second, MINUTE, targets=stations.geometry)
+
+    def test_targets_given_hash(self):
+        """
+        Targets are those of a pair by their own `target_hash`, or else by
+        that of their geometry.
+        """
+        first = _observe([0, 0], [0, 1], target_hash=["a", "b"])
+        targets = first.drop(columns="epoch").assign(station=["x", "y"])
+        pairs = pair_observations(first, first, MINUTE, targets=targets)
+        self.assertEqual(pairs.station.tolist(), ["x", "y"])
+        # of several at one place, that of the hash
+        targets["geometry"] = gpd.points_from_xy([0, 0], [0, 0], crs="EPSG:4326")
+        pairs = pair_observations(first, first, MINUTE, targets=targets)
+        self.assertEqual(pairs.station.tolist(), ["x", "y"])
+        # observations identified by their geometry
+        first = first.drop(columns="target_hash")
+        targets["geometry"] = first.geometry
+        for hashes in (["a", "b"], [None, "b"]):
+            targets["target_hash"] = hashes
+            pairs = pair_observations(first, first, MINUTE, targets=targets)
+            self.assertEqual(pairs.station.tolist(), ["x", "y"])
+        # several targets of one hash
+        first["target_hash"], targets["target_hash"] = "a", "a"
+        with self.assertRaisesRegex(ValueError, "same target_hash"):
+            pair_observations(first, first, MINUTE, targets=targets)
 
     def test_times(self):
         """

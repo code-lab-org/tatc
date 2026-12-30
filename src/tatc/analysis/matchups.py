@@ -35,8 +35,8 @@ def _prepare(
 ) -> tuple[gpd.GeoDataFrame, np.ndarray]:
     """
     Prepares one of the two sets of observations: with a `target_hash` (of
-    its geometry, unless given) and a unique index, in longitude/latitude
-    coordinates.
+    its geometry, for each not given) and a unique index, in
+    longitude/latitude coordinates.
 
     Args:
         observations (geopandas.GeoDataFrame): The observations.
@@ -45,7 +45,8 @@ def _prepare(
 
     Returns:
         tuple[geopandas.GeoDataFrame, numpy.ndarray]: the observations, and
-            the time of each (nanoseconds since 1970, UTC, or that of `NaT`)
+            the time of each (nanoseconds since 1970, UTC, or that of `NaT`,
+            also for one with neither a `target_hash` nor a place)
     """
     if not isinstance(observations, gpd.GeoDataFrame):
         raise TypeError(
@@ -63,9 +64,18 @@ def _prepare(
             "geometry of others to a point of each, such as the `position` of an "
             "occultation)"
         )
+    nanoseconds = pd.DatetimeIndex(times).as_unit("ns").asi8
     if "target_hash" not in gdf.columns:
-        gdf["target_hash"] = hash_geometries(gdf.geometry)
-    return gdf, pd.DatetimeIndex(times).as_unit("ns").asi8
+        gdf["target_hash"] = None
+    missing = gdf["target_hash"].isna().to_numpy()
+    if missing.any():
+        # (those without a place would otherwise be of one target)
+        placed = ~(gdf.geometry.isna() | gdf.geometry.is_empty).to_numpy()
+        hashes = gdf["target_hash"].to_numpy(dtype=object, copy=True)
+        hashes[missing & placed] = hash_geometries(gdf.geometry[missing & placed])
+        gdf["target_hash"] = hashes
+        nanoseconds = np.where(missing & ~placed, pd.NaT.value, nanoseconds)
+    return gdf, nanoseconds
 
 
 def _pair_targets(
@@ -229,7 +239,9 @@ def _keep_nearest(
 def _get_attributes(targets: gpd.GeoDataFrame, hashes: np.ndarray) -> pd.DataFrame:
     """
     Gets the columns of targets (besides their geometry) for the target of
-    each pair, missing for one that is not among them.
+    each pair, missing for one that is not among them. A target is that of
+    its own `target_hash`, if it has one that a pair does, or else that of
+    the hash of its geometry.
 
     Args:
         targets (geopandas.GeoDataFrame): The targets.
@@ -243,11 +255,16 @@ def _get_attributes(targets: gpd.GeoDataFrame, hashes: np.ndarray) -> pd.DataFra
             f"targets must be a GeoDataFrame, not a {type(targets).__name__}"
         )
     known = pd.DataFrame(get_targets(targets, targets)).drop(columns="geometry")
+    if "target_hash" in targets.columns:
+        given = targets["target_hash"].to_numpy(dtype=object)
+        known["target_hash"] = np.where(
+            pd.Series(given).isin(hashes), given, known["target_hash"]
+        )
     repeated = known["target_hash"].duplicated(keep=False)
     if (repeated & known["target_hash"].isin(hashes)).any():
         raise ValueError(
-            "several targets are at the same place, so which of them a pair "
-            "observes is not known: give one for each place"
+            "several targets are at the same place (or have the same target_hash), "
+            "so which of them a pair observes is not known: give one for each"
         )
     known = known[~repeated].set_index("target_hash")
     return known.reindex(hashes).reset_index(drop=True)
@@ -324,21 +341,25 @@ def pair_observations(
     points pair if within that distance on the ellipsoid, whatever their
     elevations, as of a satellite's points with the places of other
     measurements. Either may be of any source: a data frame with a geometry
-    and a time (and, for its `target_hash`, that given or else the hash of
-    its geometry).
+    and a time (and, for its `target_hash`, that given or, if missing, the
+    hash of its geometry).
 
     The time of an observation is its `epoch`, `time`, or `closest_time`, or
     else the midpoint of its `start` and `end` (in UTC, if without a time
     zone). For a scanning instrument, the epoch is when its scan crosses the
     point, while its period may last minutes. An observation without a time
-    has no pairs.
+    has no pairs, nor does one without a place (a missing or empty geometry),
+    unless by a given `target_hash`.
 
     Every observation of `first` pairs with every one of `second` within the
     limits, so several pairs may share an observation, such as those of an
     overpass with the hourly measurements of a station. With `nearest`, each
     observation of `first` keeps one pair, while one of `second` may still
-    be in several. Platforms are not compared: the observations of two
-    instruments of one satellite pair as those of two satellites do.
+    be in several. Observations pair whether or not they are valid (their
+    `valid_obs`, if given, as of a ground track), but the pair kept is with a
+    valid one of `second`, if any is within the limits. Platforms are not
+    compared: the observations of two instruments of one satellite pair as
+    those of two satellites do.
 
     Args:
         first (geopandas.GeoDataFrame): The first observations.
@@ -354,11 +375,13 @@ def pair_observations(
             have), or `None` for any.
         nearest (str | None): `"time"` or `"distance"`, to keep only the pair
             of each observation of `first` that is nearest in time or in
-            distance (and, of several as near, in the other), or `None` for
+            distance (and, of several as near, in the other), of those with
+            a valid observation of `second` if there are any, or `None` for
             every pair.
         targets (geopandas.GeoDataFrame | None): The targets of `first`, whose
             other columns (such as a station's name) are given for each pair,
-            or `None`.
+            or `None`. They are matched by their `target_hash`, if they have
+            that of the pair, or else by the hash of their geometry.
 
     Returns:
         geopandas.GeoDataFrame: A row for each pair, sorted by the times of
@@ -419,7 +442,7 @@ def pair_observations(
             if nearby
             else np.zeros((len(gdf), 2))
         )
-        # those without a time (or an empty point) have no pairs
+        # those without a time (or a place, see `_prepare`) have no pairs
         kept = (time != pd.NaT.value) & np.isfinite(xy).all(axis=1)
         frames.append(gdf[kept].reset_index(drop=True))
         times.append(time[kept])
@@ -450,11 +473,12 @@ def pair_observations(
         kept = np.flatnonzero(columns["angle_difference"] <= max_angle_difference)
     if nearest is not None:
         keys = [np.abs(columns["time_difference"])[kept], distance[kept]]
-        kept = kept[
-            _keep_nearest(
-                row_1[kept], row_2[kept], keys if nearest == "time" else keys[::-1]
-            )
-        ]
+        if nearest == "distance":
+            keys = keys[::-1]
+        if "valid_obs" in frames[1].columns:
+            valid = frames[1]["valid_obs"].eq(True).to_numpy(dtype=bool, na_value=False)
+            keys = [~valid[row_2[kept]], *keys]
+        kept = kept[_keep_nearest(row_1[kept], row_2[kept], keys)]
     # in order of time (and of the rows, at the same times)
     kept = kept[
         np.lexsort(
