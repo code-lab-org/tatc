@@ -4,10 +4,10 @@ Preprocessing Functions
 
 Preprocessing functions derive TAT-C model inputs from external datasets and
 tools. The terrain and raster functions require the optional `preprocess`
-dependencies (``pip install tatc[preprocess]``); the airborne functions read
+dependencies (``pip install "tatc[preprocess]"``); the airborne functions read
 the outputs of HyPlan, installed with the optional `airborne` dependencies
-(``pip install tatc[airborne]``); the feature functions require the optional
-`osse` dependencies (``pip install tatc[osse]``), as do climatologies; the
+(``pip install "tatc[airborne]"``); the feature functions require the optional
+`osse` dependencies (``pip install "tatc[osse]"``), as do climatologies; the
 satellite functions
 require no other dependencies.
 

@@ -335,9 +335,10 @@ class Trajectory(BaseModel):
             raise ValueError("waypoints must have finite coordinates")
         altitudes = np.broadcast_to(np.asarray(altitude, dtype=float), len(points))
         # omit repeated waypoints (also those written differently, as on the
-        # antimeridian or at a pole), which do not move the aircraft
+        # antimeridian or at a pole), which do not move the aircraft (their
+        # distance is not exactly zero on every platform)
         length = WGS84_GEOD.inv(*points[:-1].T, *points[1:].T)[2]
-        distinct = np.r_[True, length != 0]
+        distinct = np.r_[True, length > 1e-6]
         points, altitudes = points[distinct], altitudes[distinct]
         if len(points) < 2:
             raise ValueError("waypoints must include at least two distinct points")

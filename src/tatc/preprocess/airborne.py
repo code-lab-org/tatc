@@ -3,7 +3,7 @@ Preprocessing utilities that derive the inputs of airborne analyses (the
 states of a `tatc.schemas.Trajectory` and the `tatc.schemas.PointedInstrument`
 of a sensor) from flight plans, flight recordings, and sensor models, such as
 those of HyPlan (https://github.com/ryanpavlick/hyplan, installed with
-`pip install tatc[airborne]`). These utilities read HyPlan's outputs (data
+`pip install "tatc[airborne]"`). These utilities read HyPlan's outputs (data
 frames, aircraft, and sensor objects) without importing it: HyPlan catalogs
 aircraft (their performance) and sensors, so TAT-C adapts them rather than
 cataloging its own (see `aircraft_from_hyplan` and

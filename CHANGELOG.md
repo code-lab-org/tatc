@@ -3,6 +3,8 @@
 ## Unreleased
 
 Added:
+ - Support for Python 3.15. Of the optional dependencies, only `osse` and `validation` do not install on it yet, until h5py has a prebuilt version for it.
+ - The installation page gives the steps for Windows, macOS, Linux, and conda, for a class, and for common problems. The unit tests also run on Windows and macOS, and the getting started notebooks run on both as the page installs them (on macOS after each merge).
  - Functions `to_dict` and `from_dict` of `tatc.export`: tables of results (such as observations), plans of `schedule_tasks`, data flows, and energy balances as plain values for `json.dumps`, and back. Times are in ISO 8601, durations in seconds, and geometries in GeoJSON.
  - `ResultStore.merge`: adds the evaluations of other stores, such as those of parts of a study that ran on several computers. `ResultStore.studies` lists the studies that a store has, and `ResultStore.results` gives the evaluations of one without its code.
  - TAT-C ships its type annotations (`py.typed`), so that type checkers use them in the code that calls it.
@@ -37,6 +39,7 @@ Added:
  - `ConicalInstrument.is_swept`: the footprints of a ground track (`collect_ground_track`, `compute_ground_track`, `collect_airborne_ground_track`, and `collect_footprints`) are the ground that the scanned arc sweeps over each time step (`ConicalInstrument.compute_swept_footprints`), as `collect_observations` observes points, rather than its footprint at each instant, which leaves gaps between times further apart than the along-track field of view spans (#270). The swath does not depend on the time step or the along-track field of view, however the body is turned, and leaves out the rays that miss the Earth. Instruments are not swept by default, so existing results are unchanged.
 
 Changed:
+ - The optional dependencies `examples` include `preprocess`, `airborne`, and xarray, which some of the example notebooks need. They install what every example needs but those of `osse` and `tradespace`.
  - `sample_field` weights footprints and regions faster near the poles on regular grids (more than 10 times poleward of 85 degrees, of footprints of ATMS on grids of 0.25 and 0.0625 degrees), as it finds the cells within reach in each row of latitude, rather than whole rows. Values are the same to rounding; a sample of which exactly the least share (`min_valid_fraction`) is on cells with values always has a value.
  - `sample_field` at a `level` or by `weights` reads only the time steps around the observations, and the levels that it needs, rather than the whole field.
  - An `equator_crossing_time` given as a number is rejected. It was read as seconds of the day, so that 10.5 was 00:00:10.5: give a time or its text, such as `"10:30"`.
@@ -51,6 +54,8 @@ Changed:
  - `Point` (and `GroundStation`, `RadarStation`, and `SurfacePlatform`) accepts longitudes up to 360 degrees east or west, rather than 180, and keeps them as given, so that points generated for a mask across the antimeridian can be made into `Point` objects whose observations match them (#273).
 
 Fixed:
+ - `Trajectory.from_waypoints` omits repeated waypoints on Apple silicon too, where the distance between them can be a tiny number rather than zero: it raises its `ValueError` for waypoints that are all at one point.
+ - `utils.mean_anomaly_to_true_anomaly` is exact at periapsis, rather than below zero by an error of rounding on some platforms.
  - Fingerprints of studies are the same for source files that differ only in their line endings, such as checkouts of git on Windows and on Linux. Those of checkouts with Windows line endings change once, so that their stored evaluations are not reused.
  - The fingerprint of a study (or of a cache of satellites) describes a submodule that its functions import from a package themselves (`from package import module`) whether or not it is loaded, by its source file and without loading it. It left out one that was not, so that a store could reuse results from before the submodule changed, and did not reuse those of the same session. It still leaves out the submodules of packages without an `__init__.py`, and the modules that such a submodule imports in turn: identify these by a namespace. The fingerprints of all studies change, so that stored results are evaluated again once.
  - `size_spacecraft` finds a spacecraft that has its sized resources feasible. Rounding could find that its launch mass did not hold its propellant (a violation of about 1e-14). With a `ballistic_coefficient`, the sized resources have the `drag_area` that gives its drag, so that hardware that adds to the dry mass does not add drag to a spacecraft sized again.

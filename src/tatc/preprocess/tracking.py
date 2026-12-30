@@ -8,7 +8,7 @@ links of its parent and child (a feature continues, splits, merges, or both;
 values (such as their areas), and to flag features that may continue beyond
 the record in time or space (`add_censoring`). Linked features form lineages
 (see `tatc.preprocess.assign_lineages` and `tatc.preprocess.FeatureGraph`).
-Requires xarray and scipy (`pip install tatc[osse]`).
+Requires xarray and scipy (`pip install "tatc[osse]"`).
 
 The rules are those of the Graph Feature Tracking framework (GFT) of
 Esmaeili and Grogan, which tracks storm clusters of a nature run as a

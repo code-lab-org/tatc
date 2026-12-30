@@ -5,7 +5,7 @@ values below thresholds, by month of the year and, optionally, by local solar
 time of day, as `tatc.analysis.sample_climatology` samples them at the times
 and places of observations.
 
-Requires xarray: `pip install tatc[osse]`.
+Requires xarray: `pip install "tatc[osse]"`.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """

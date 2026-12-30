@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
 
     steps:
     - name: Checkout code
@@ -34,7 +34,7 @@ jobs:
 
     - name: Install project in editable mode
       run: |
-        pip install -e ".[preprocess,tradespace,airborne,visualization]" pytest pytest-xdist spiceypy xarray netcdf4 h5py networkx pyarrow
+        pip install -e ".[preprocess,tradespace,airborne,visualization]" pytest pytest-xdist spiceypy xarray netcdf4 "h5py; python_version < '3.15'" networkx pyarrow
 
     # The maps' coastlines download on first use; downloaded by parallel
     # tests at once, one could read another's partial file.
@@ -44,6 +44,71 @@ jobs:
 
     - name: Run unit tests
       run: python -m pytest -n auto
+
+  # The oldest and the latest Python on the other platforms: on macOS only once
+  # merged, as its runners are often scarce, and pull requests waited for them.
+  platforms:
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'push' && '["windows-latest", "macos-latest"]' || '["windows-latest"]') }}
+        python-version: ['3.10', '3.15']
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v7
+      with:
+        python-version: ${{ matrix.python-version }}
+        cache: 'pip'
+        cache-dependency-path: pyproject.toml
+
+    # (h5py has no wheels for Python 3.15 yet)
+    - name: Install project in editable mode
+      shell: bash
+      run: |
+        pip install --prefer-binary -e ".[preprocess,tradespace,airborne,visualization]" pytest pytest-xdist spiceypy xarray netcdf4 "h5py; python_version < '3.15'" networkx pyarrow
+
+    - name: Download the coastlines of maps
+      run: |
+        python -c "from cartopy.io.shapereader import natural_earth; natural_earth(resolution='110m', category='physical', name='coastline')"
+
+    - name: Run unit tests
+      run: python -m pytest -n auto
+
+  # Installs TAT-C as the installation page tells students to, with the Python
+  # that it recommends, and runs their first notebooks (on macOS once merged).
+  getting-started:
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "windows-latest", "macos-latest", "macos-15-intel"]' || '["ubuntu-latest", "windows-latest"]') }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Set up Python 3.13
+      uses: actions/setup-python@v7
+      with:
+        python-version: '3.13'
+        cache: 'pip'
+        cache-dependency-path: pyproject.toml
+
+    - name: Install project with the dependencies of its examples
+      shell: bash
+      run: python -m pip install --prefer-binary ".[examples]" jupyterlab
+
+    - name: Run the getting started notebooks
+      shell: bash
+      working-directory: docs/examples/getting_started
+      run: jupyter execute --timeout=600 *.ipynb
 
   minimum-versions:
     runs-on: ubuntu-latest

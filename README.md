@@ -31,10 +31,16 @@ Repository: [https://github.com/code-lab-org/tatc](https://github.com/code-lab-o
 
 ## Installation
 
-TAT-C requires Python 3.10&ndash;3.14. Install the latest release from PyPI:
+TAT-C requires Python 3.10&ndash;3.15. Install the latest release from PyPI:
 ```shell
 pip install tatc
 ```
+or, with maps and what the example notebooks need:
+```shell
+pip install "tatc[examples]" jupyterlab
+```
+
+The [installation page](https://code-lab-org.github.io/tatc/installation.html) gives the steps for Windows, macOS, and conda, and for a class.
 
 ## Quickstart
 
@@ -98,13 +104,13 @@ pip install -e .
 Note: the following optional dependencies are available with bracket notation: 
  * `pip install -e ".[dev]"`: for development (unit testing, coverage, and linting)
  * `pip install -e ".[docs]"`: for generating documentation
- * `pip install -e ".[examples]"`: for running optional examples (includes `visualization`)
+ * `pip install -e ".[examples]"`: for running optional examples (includes `visualization`, `preprocess`, and `airborne`)
  * `pip install -e ".[visualization]"`: for plotting analysis results with `tatc.visualization` (matplotlib and cartopy)
  * `pip install -e ".[osse]"`: for running optional observing system simulation experiment (OSSE) examples, and for `tatc.export`, `preprocess.find_features`, and sampling fields on curvilinear and unstructured grids
  * `pip install -e ".[preprocess]"`: for preprocessing functions (e.g., terrain masks)
  * `pip install -e ".[airborne]"`: for planning flights and modeling sensors with [HyPlan](https://github.com/ryanpavlick/hyplan), whose outputs the airborne preprocessing functions read (these functions do not require HyPlan)
  * `pip install -e ".[tradespace]"`: for parallel trade studies and searches with optimizers (joblib, Optuna, and pymoo)
- * `pip install -e ".[validation]"`: for running validation notebooks (includes `examples` and `preprocess`)
+ * `pip install -e ".[validation]"`: for running validation notebooks (includes `examples`)
 
 Multiple optional dependencies can be installed with a comma-separated list (e.g., `pip install -e ".[dev,examples]"`)
 
