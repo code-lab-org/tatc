@@ -3,6 +3,9 @@
 ## Unreleased
 
 Added:
+ - Function `find_repeat_ground_tracks`: the orbits in a range of altitudes that repeat their ground tracks within a number of days, sun-synchronous or of given inclinations, with the spacing of their tracks, the narrowest swath that covers the Earth, and the days between passes on tracks next to each other.
+ - Fragment `repeat_track_space` of trade studies, and its layout `RepeatTrackLayout`: satellites on a repeat ground track, chosen from those found, with their planes and the satellites in each, spaced as evenly over the repeat cycle as their planes allow.
+ - Example notebook `ChooseRepeatGroundTrack`.
  - Function `refract_occultations`: the refracted signals of radio occultations, as the height and place of the tangent point of the ray received at each time, its impact parameter, and its bending angle, through a reference atmosphere, a profile of refractivity, or a field such as of a nature run. The tangent points of `collect_occultations` are those of the straight lines between satellites, as before.
  - Function `compute_refractivity`: the refractivity of the air from its pressure, temperature, and specific humidity.
  - Support for Python 3.15. Of the optional dependencies, only `osse` and `validation` do not install on it yet, until h5py has a prebuilt version for it.

@@ -181,6 +181,9 @@ Mission Design and Trade Studies
    * - How long does an orbit last?
      - :py:obj:`~tatc.utils.compute_orbit_lifetime`, :py:obj:`~tatc.utils.SolarCycle`
      - :doc:`/examples/sizing/PlanForSolarActivity`, :doc:`/validation/orbits/ValidateLifetimeDecay`
+   * - Which altitudes repeat their ground track, and with how many satellites?
+     - :py:obj:`~tatc.analysis.find_repeat_ground_tracks`, :py:obj:`~tatc.schemas.RepeatGroundTrackOrbit`, :py:obj:`~tatc.tradespace.repeat_track_space`
+     - :doc:`/examples/coverage/ChooseRepeatGroundTrack`, :doc:`/validation/orbits/ValidateOrbitGeneration`
    * - What is the smallest constellation that covers a region?
      - :py:obj:`~tatc.analysis.design_constellation_pattern`
      - :doc:`/validation/trade_studies/ValidateConstellationPatternsAPC`

@@ -36,6 +36,9 @@ Constellations
 
 .. autoclass:: tatc.tradespace.missions.constellations.MOGLayout
 
+.. autoclass:: tatc.tradespace.missions.constellations.RepeatTrackLayout
+   :members: delays
+
 .. autoclass:: tatc.tradespace.missions.constellations.Layouts
 
 .. autofunction:: tatc.tradespace.missions.constellations.plane_sizes
