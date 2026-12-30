@@ -28,7 +28,7 @@ import pandas as pd
 from ...analysis._platforms import get_platform_kind
 from ...schemas import AllPlatforms, Satellite
 from ..fingerprint import Definition
-from ..fingerprint._definition import find_stale, warn_others
+from ..fingerprint._definition import find_stale, is_former, warn_others
 from ..hashing import canonical, digest
 from ..memory import Forgetful
 from ..store import _decode, _encode
@@ -166,6 +166,7 @@ class SatelliteCache(Forgetful):
         self._unreadable: set[str] = set()
         self._folder: Path | None = None
         self._definition: dict | None = None
+        self._context = context
         if self.directory is not None:
             definition = Definition({"function": function})
             if not namespace:
@@ -173,15 +174,19 @@ class SatelliteCache(Forgetful):
             self.fingerprint = definition.fingerprint
             space = digest(namespace, 16)
             self._folder = self.directory / space / self.fingerprint
-            self._folder.mkdir(parents=True, exist_ok=True)
-            _write(self._folder.parent / "namespace.txt", namespace.encode())
-            if context is not None:
-                data = json.dumps(_encode(context)).encode()
-                _write(self._folder.parent / "context.json", data)
-            text = canonical(definition.data)
-            _write(self._folder / "definition.json", text.encode())
             self._definition = definition.data
+            self._make_folder()
             self._warn_other_definitions()
+
+    def _make_folder(self) -> None:
+        """Makes the folder of the results, with what identifies them."""
+        self._folder.mkdir(parents=True, exist_ok=True)
+        _write(self._folder.parent / "namespace.txt", self.namespace.encode())
+        if self._context is not None:
+            data = json.dumps(_encode(self._context)).encode()
+            _write(self._folder.parent / "context.json", data)
+        text = canonical(self._definition)
+        _write(self._folder / "definition.json", text.encode())
 
     @staticmethod
     def _contexts(directory: str | os.PathLike) -> dict[str, Any]:
@@ -255,6 +260,8 @@ class SatelliteCache(Forgetful):
             except FileExistsError:
                 return False
 
+        remedy = "prune removes them: Observations.prune for the observations of "
+        remedy += "a study"
         warn_others(
             self._definition,
             self._others(),
@@ -262,9 +269,8 @@ class SatelliteCache(Forgetful):
             keeper=f"the cache in {self.directory}",
             results=f"results of namespace {self.namespace!r}",
             by="its function",
-            prune="prune removes them: Observations.prune for the observations of a "
-            + "study",
-            clear=f"delete its folder {self._folder.parent.name} to remove them",
+            prune=remedy,
+            clear=remedy,
             once=first,
         )
 
@@ -273,7 +279,9 @@ class SatelliteCache(Forgetful):
         Removes the results on disk of the namespace by the function with
         other code (the same values but for code, of which the cache warns,
         see `SatelliteCache`), and not those of other functions (such as of
-        other targets) that share the namespace.
+        other targets) that share the namespace. It also removes those of an
+        earlier version of TAT-C whose definitions have another format, which no
+        cache reuses.
 
         Returns:
             int: the number of results removed
@@ -281,7 +289,10 @@ class SatelliteCache(Forgetful):
         if self._folder is None:
             return 0
         # (including the folders of definitions without results)
-        stale = find_stale(self._definition, self._others(), _count_results)
+        others = self._others()
+        stale = find_stale(self._definition, others, _count_results)
+        former = (folder for folder, other in others.items() if is_former(other))
+        stale.update({folder: _count_results(folder) for folder in former})
         for folder in stale:
             shutil.rmtree(folder, ignore_errors=True)
         return sum(stale.values())
@@ -323,6 +334,8 @@ class SatelliteCache(Forgetful):
             # another worker stored the (same) result
             return
         self._unreadable.discard(key)
+        if not self._folder.is_dir():  # (removed since)
+            self._make_folder()
         _write(path, pickle.dumps(result), replace=True)
 
     def _get(self, satellite: Satellite) -> Any:

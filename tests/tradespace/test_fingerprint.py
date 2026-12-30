@@ -9,7 +9,9 @@ import ast
 import functools
 import importlib
 import importlib.util
+import json
 import os
+import pickle
 import subprocess
 import sys
 import tempfile
@@ -127,7 +129,9 @@ class Uses:
     made = frozenset(make_nested(i % 4, i) for i in range(8))
 space = DesignSpace(a=Integer(1, 4), names={"x", "y", "z"}, noise=Uncertain.uniform(0, 1))
 study = Study(space, lambda d: d, lambda d: {"v": d.a in {"p", "q"}, "x": Model().x, "y": Uses.holder})
-print(study.fingerprint)
+import json
+from tests.tradespace.test_fingerprint_edits import get_prints
+print(json.dumps({"study": study.fingerprint, **get_prints()}))
 """
 
 
@@ -269,15 +273,17 @@ class TestFingerprint(unittest.TestCase):
                 stderr=subprocess.PIPE,
                 text=True,
                 env={**os.environ, "PYTHONHASHSEED": seed},
+                cwd=Path(__file__).parents[2],
             )
             for seed in ("1", "2", "3")
         ]
-        prints = set()
+        prints = []
         for session in sessions:
             output, errors = session.communicate()
             self.assertEqual(session.returncode, 0, errors)
-            prints.add(output.strip())
-        self.assertEqual(len(prints), 1)
+            prints.append(json.loads(output))
+        self.assertEqual(prints[0], prints[1])
+        self.assertEqual(prints[0], prints[2])
 
 
 class TestValues(unittest.TestCase):
@@ -370,6 +376,44 @@ class TestValues(unittest.TestCase):
         )
         (change,) = compare_definitions(before, after)
         self.assertRegex(change, r"\.y: 19 -> 50$")
+
+    def test_copies(self):
+        """Values are described alike whether they refer to one object or to
+        equal copies of it, such as those sent to a parallel worker."""
+        source = (
+            "class A:\n    def __init__(self, k, other=None):\n"
+            "        self.k, self.other = k, other\n"
+            "def make(k):\n    a = A(k)\n    a.other = [A({k}, a), {(k,): a}]\n"
+            "    return a\ndef g(k):\n    return lambda d: k\n"
+            "P = pathlib.Path('a')\nM = SHARED\ndef f(n):\n    return M, P\n"
+        )
+        path = "pathlib.Path('{}')"
+        for shared, copies, edited in (
+            (
+                f"(lambda p: [p, p])({path.format('b')})",
+                f"[{path.format('b')}, {path.format('b')}]",
+                f"[{path.format('b')}, {path.format('c')}]",
+            ),
+            ("[P]", f"[{path.format('a')}]", f"[{path.format('b')}]"),
+            ("(lambda a: [a, a])(make(1))", "[make(1), make(1)]", "[make(1), make(2)]"),
+            ("(lambda a: [a, a])(g(1))", "[g(1), g(1)]", "[g(1), g(2)]"),
+            (
+                "(lambda a: {1: a, 2: a})(A({3}))",
+                "{1: A({3}), 2: A({3})}",
+                "{1: A({3}), 2: A({4})}",
+            ),
+        ):
+            with self.subTest(shared=shared):
+                one, same, other = (
+                    get_definition(f=define(source.replace("SHARED", text)))
+                    for text in (shared, copies, edited)
+                )
+                self.assertEqual(one, same)
+                self.assertNotEqual(one, other)
+        space = DesignSpace(a=Integer(1, 2), path=Path("a"), same=Path("a"))
+        self.assertEqual(
+            get_definition(space), get_definition(pickle.loads(pickle.dumps(space)))
+        )
 
     def test_unseen(self):
         """What cannot be described, or is too large or nested too deep, is
@@ -480,6 +524,20 @@ class TestFunctionsAndClasses(unittest.TestCase):
         # (within an object of an installed class too)
         inner = functools.partial(pd.isna, functools.partial(max, key=define))
         self.assertTrue(Definition({"inner": inner}).data["code"])
+
+    def test_installed_functions(self):
+        """Functions that those of TAT-C or installed modules make are described
+        by their defaults, also of keywords."""
+
+        def make(k, j):
+            def function(d, i=j, *, s=k):
+                return d, i, s
+
+            function.__module__ = "tatc.analysis"
+            return function
+
+        prints = {get_fingerprint(make(*v)) for v in ((1, 1), (1, 2), (2, 1), (1, 1))}
+        self.assertEqual(len(prints), 3)
 
     def test_own_module_attributes(self):
         """Functions and values of a module of the study's own that a function

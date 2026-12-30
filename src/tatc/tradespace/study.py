@@ -508,19 +508,39 @@ class Study:
         TAT-C that these, and studies, depend on."""
         return self._define().data
 
+    def _values(self) -> dict[str, Any]:
+        """Gets what the definition of the study describes, by name."""
+        return {
+            "study": Study,
+            "seed": self.seed,
+            "common_random_numbers": self.common_random_numbers,
+            "space": self.space,
+            "build": self.build,
+            "evaluate": self.evaluate,
+        }
+
     def _define(self) -> Definition:
         """Gets the definition of the study (see `definition`), and what of its
         values it does not see."""
-        return Definition(
-            {
-                "study": Study,
-                "seed": self.seed,
-                "common_random_numbers": self.common_random_numbers,
-                "space": self.space,
-                "build": self.build,
-                "evaluate": self.evaluate,
-            }
-        )
+        return Definition(self._values())
+
+    def __fingerprint__(self) -> dict:
+        """
+        Gets what identifies the study in the definition of another, whose
+        functions run it (see `tatc.tradespace.fingerprint`): what its results
+        depend on, not how it runs (such as its workers and its store).
+
+        Returns:
+            dict: the values of its definition, and its replicates, scenarios,
+                descriptions of designs, and treatment of errors
+        """
+        return {
+            **self._values(),
+            "replicates": self.replicates,
+            "scenarios": self.scenarios,
+            "describe": self.describe,
+            "errors": self.errors,
+        }
 
     @property
     def fingerprint(self) -> str:
@@ -658,7 +678,7 @@ class Study:
         results.extend(self._execute(tasks, context, shift, cases, progress))
         if definition is not None and tasks and not self._ran:
             self._ran = True  # (once, as searches run studies many times)
-            warn_changed(definition, self._define())
+            warn_changed(definition, self._values())
         results.sort(key=lambda outcome: outcome[:3])
         records = [
             _in_scenario(record, cases[case].name)

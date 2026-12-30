@@ -6,6 +6,7 @@ Unit tests for caches of analyses by satellite.
 
 import importlib.util
 import pickle
+import shutil
 import tempfile
 import unittest
 import warnings
@@ -172,7 +173,22 @@ class TestSatelliteCache(unittest.TestCase):
             with warnings.catch_warnings():
                 warnings.simplefilter("error")
                 cache = SatelliteCache(_name, directory=directory, namespace="x")
-            self.assertEqual(cache.prune(), 0)
+            cache(_satellite("a"))
+            # (as the warning says, which leaves the cache as it is)
+            self.assertEqual(cache.prune(), 1)
+            self.assertFalse(former.exists())
+            again = SatelliteCache(_name, directory=directory, namespace="x")
+            again(_satellite("a"))
+            self.assertEqual((again.hits, again.misses), (1, 0))
+
+    def test_removed_folder(self):
+        """A cache makes its folder again if it is removed."""
+        with tempfile.TemporaryDirectory() as directory:
+            cache = SatelliteCache(_name, directory=directory, namespace="x", context=1)
+            files = sorted(Path(directory).rglob("*.*"))
+            shutil.rmtree(cache.folder.parent)
+            self.assertEqual(cache(_satellite("a")), ["a"])
+            self.assertTrue(set(files) < set(Path(directory).rglob("*.*")))
 
     def test_fingerprint(self):
         """A cache is described by its function and namespace, not by its

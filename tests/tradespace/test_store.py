@@ -36,7 +36,11 @@ from tatc.tradespace import (
     Study,
     Uncertain,
 )
-from tatc.tradespace.fingerprint import compare_definitions, get_fingerprint
+from tatc.tradespace.fingerprint import (
+    _modules,
+    compare_definitions,
+    get_fingerprint,
+)
 from tatc.tradespace.store import _Buffer
 
 from .common import Calls
@@ -321,6 +325,21 @@ class TestResultStore(unittest.TestCase):
         self.assertIsNone(store._definition(study.fingerprint))
         store.clear()
         self.assertIsNone(store._definition(reseeded.fingerprint))
+
+    def test_source_removed_by_a_run(self):
+        """A run gives its results although the source of TAT-C is no longer
+        there as it ends (such as after a change of branches)."""
+        study = self._study(ResultStore(self.path, namespace="study"))
+        study.fingerprint  # pylint: disable=pointless-statement
+        original = _modules.hash_file
+
+        def hash_file(path):
+            if self.calls:
+                raise FileNotFoundError(path)
+            return original(path)
+
+        with mock.patch("tatc.tradespace.fingerprint._definition.hash_file", hash_file):
+            self.assertEqual(len(study.run()), 12)
 
     def test_former_definitions(self):
         """Evaluations of an earlier version of TAT-C, whose definitions have

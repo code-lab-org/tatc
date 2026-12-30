@@ -19,7 +19,7 @@ import sys
 import types
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pydantic import BaseModel, TypeAdapter
 from pydantic.dataclasses import is_pydantic_dataclass, rebuild_dataclass
@@ -57,6 +57,26 @@ _PARAMETERS = (
 _NOTES = ("__doc__", "__firstlineno__")
 """The names to which the code of a class assigns what does not change results:
 its docstring, and the number of its line (from Python 3.13)."""
+
+_FIELD_SETTINGS = (
+    "default",
+    "default_factory",
+    "metadata",
+    "init",
+    "repr",
+    "hash",
+    "compare",
+    "kw_only",
+)
+"""The settings of the fields of dataclasses (see `dataclasses.Field`)."""
+
+_ACCESSORS = (
+    types.MemberDescriptorType,
+    types.GetSetDescriptorType,
+    type(NamedTuple("_Named", [("field", int)]).field),
+)
+"""The types of the members by which Python gives access to slots, to attributes,
+and to the fields of named tuples."""
 
 _PYDANTIC_MEMBERS = ("model_computed_fields", "model_config", "model_fields")
 """What pydantic keeps among the members of models, which their schema has."""
@@ -172,7 +192,7 @@ def describe_function(
     `Describer.code`).
     """
     code = function.__code__
-    describer.code[path] = hash_code(code)
+    describer.add_code(path, hash_code(code))
     closure = get_closure(function)
     _complete_all(describer, closure)
     referenced = {
@@ -220,10 +240,14 @@ def describe_installed_function(
     if closure := get_closure(function):
         described["closure"] = describer.describe_items(closure, f"{path}.closure")
     if "<" in function.__qualname__:  # (`<locals>` or `<lambda>`)
-        describer.code[path] = hash_code(function.__code__)
+        describer.add_code(path, hash_code(function.__code__))
         if function.__defaults__:
             described["defaults"] = describer.describe(
                 list(function.__defaults__), f"{path}.defaults"
+            )
+        if function.__kwdefaults__:
+            described["keyword defaults"] = describer.describe(
+                function.__kwdefaults__, f"{path}.keyword defaults"
             )
     return described
 
@@ -311,7 +335,7 @@ def _describe_source(
     loaded: by its name, and, if it is of the study's own, its source."""
     describer.note(name)
     if file and not is_tatc_module(name) and is_own_file(file):
-        describer.code[path] = hash_file(Path(file))
+        describer.add_code(path, hash_file(Path(file)))
     return {"module": name}
 
 
@@ -355,7 +379,7 @@ def describe_class(describer: Describer, cls: type, path: str) -> dict:
                 describer.describe_items(
                     {
                         name: setting
-                        for name in ("default", "default_factory", "metadata")
+                        for name in _FIELD_SETTINGS
                         if (setting := getattr(field, name)) is not dataclasses.MISSING
                     },
                     f"{path}.fields.{field.name}",
@@ -363,6 +387,9 @@ def describe_class(describer: Describer, cls: type, path: str) -> dict:
             ]
             for field in dataclasses.fields(cls)
         ]
+        described["settings"] = describer.describe(
+            getattr(cls, "__dataclass_params__", None), f"{path}.settings"
+        )
     if private := vars(cls).get("__private_attributes__"):
         described["private"] = describer.describe(private, f"{path}.private")
     if parameters := getattr(cls, "__pydantic_generic_metadata__", {}).get(
@@ -423,16 +450,11 @@ def _get_members(cls: type) -> Iterator[tuple[str, Any]]:
             or type(member).__name__ == "_abc_data"
             or (issubclass(cls, BaseModel) and name in _PYDANTIC_MEMBERS)
             or issubclass(cls, enum.Enum)  # (whose values are described)
-            # descriptors, such as of slots, and the fields of dataclasses, whose
-            # defaults their description has
-            or (hasattr(type(member), "__get__") and not _is_own_object(member))
+            or isinstance(member, _ACCESSORS)
+            # (the fields of dataclasses, whose defaults their description has)
             or name in vars(cls).get("__dataclass_fields__", ())
         ):
             yield name, member
-
-
-def _is_own_object(value: Any) -> bool:
-    return is_own_class(type(value))
 
 
 # schemas of pydantic
@@ -533,7 +555,7 @@ def _describe_schema(
         described = {}
         for key, part in schema.items():
             inner = f"{path}.{key}"
-            if key in ("metadata", "serialization"):
+            if key == "metadata":
                 continue
             if key in ("ref", "schema_ref"):
                 described[key] = names.setdefault(part, len(names))

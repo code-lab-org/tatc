@@ -34,8 +34,10 @@ What a definition does not see must be identified by a namespace (see
 - the code and versions of installed modules other than TAT-C, but an upgrade of
   pydantic may change the description of a study's own pydantic classes; and
 - objects that cannot be copied (such as connections and locks), and objects of
-  installed classes that lead to more than 10,000 others, of which a store or a
-  cache without a namespace warns.
+  installed classes that lead to more than 10,000 others, the content of xarray
+  data larger than 1 GiB, and the variables of the environment, of which a store
+  or a cache without a namespace warns. The state of the generators of `random`
+  and `numpy.random` that a session shares is left out without a warning.
 
 All of the state of an object is described, so that results are not reused after
 it is edited. If a study changes it as it runs (such as an object that counts its

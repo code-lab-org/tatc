@@ -12,6 +12,8 @@ import dataclasses
 import enum
 import functools
 import hashlib
+import os
+import random
 import sys
 import types
 import warnings
@@ -56,6 +58,23 @@ _COMPUTED = ("_hash", "_knots")
 their fields (see `tatc.utils.atmosphere.SolarActivityHistory`)."""
 
 
+_MAX_BYTES = 2**30
+"""The largest xarray data described by its content, which may be read from a
+file or a server to do so."""
+
+_SHARED = {
+    id(getattr(random, "_inst")): "random",
+    id(getattr(np.random.mtrand, "_rand")): "numpy.random",
+    id(os.environ): "os.environ",
+}
+"""The names of objects that a session has one of, whose state is not of the
+study: the generators of `random` and `numpy.random` (which the distributions of
+SciPy refer to), and the variables of the environment."""
+
+_DISPATCHER = functools.singledispatch(len).__code__
+"""The code of the functions that `functools.singledispatch` makes."""
+
+
 class _TooLarge(Exception):
     """An object of an installed class leads to more than `_MAX_OBJECTS`."""
 
@@ -67,6 +86,8 @@ class Describer:
 
     Functions, classes, and objects are described once, where they are first
     met, and then by the path to that place, however they refer to one another.
+    So are others of the same content (such as copies made by pickling), so that
+    a definition does not depend on which references are to the same object.
 
     Args:
         outer (Describer | None): The describer of a value that holds those of
@@ -88,6 +109,14 @@ class Describer:
         self._kept: list[Any] = []  # (so that their identities remain theirs)
         # what is being described, by identity: the values around this one
         self._open: set[int] = set() if outer is None else set(outer._open)
+        # the hash of the content of what is described once, by its path (and by
+        # the identity of its description), and the first path of each content
+        self._contents: dict[str, str] = {}
+        self._described: dict[int, str] = {}
+        self._firsts: dict[str, str] = {}
+        # the path of each that is being described, the outermost first, and the
+        # paths of its code
+        self._around: list[tuple[str, list[str]]] = []
         # the number of values left to describe within an installed object, if any
         self._left: list[int] | None = None if outer is None else outer._left
 
@@ -95,6 +124,12 @@ class Describer:
         """Notes a module that a value refers to (if it is of TAT-C)."""
         if is_tatc_module(module):
             self.modules[module] = None
+
+    def add_code(self, path: str, code: str) -> None:
+        """Adds a hash of code to which what is being described refers."""
+        self.code[path] = code
+        if self._around:
+            self._around[-1][1].append(path)
 
     def has_described(self, value: Any) -> bool:
         """Whether a function, class, or object is described already."""
@@ -146,9 +181,55 @@ class Describer:
             self._kept.append(value)
         self._open.add(key)
         try:
+            if once:
+                return self._describe_once(rule, value, path)
             return rule(self, value, path)
         finally:
             self._open.discard(key)
+
+    def _describe_once(self, rule: Callable, value: Any, path: str) -> dict:
+        """Describes a value by a rule, or by the path of one of the same content
+        (its description and code) that was described before."""
+        self._around.append((path, []))
+        try:
+            described = rule(self, value, path)
+            code = self._around[-1][1]
+            content = self._hash([described, [self.code[place] for place in code]])
+        finally:
+            self._around.pop()
+        first = self._firsts.setdefault(content, path)
+        if first != path:
+            for place in code:
+                del self.code[place]
+            self._paths[id(value)] = first
+            return {"same as": first}
+        self._contents[path] = self._described[id(described)] = content
+        self._kept.append(described)
+        return described
+
+    def _hash(self, described: Any) -> str:
+        """Gets a hash of a description, whatever the paths in it."""
+        return digest(canonical(self._without_paths(described)))
+
+    def _without_paths(self, described: Any) -> Any:
+        """
+        Gets a description with the hashes of the content of what is described
+        once in its place, wherever it is described, or, for one that is still
+        being described, the number of those between.
+        """
+        if isinstance(described, list):
+            return [self._without_paths(part) for part in described]
+        if not isinstance(described, dict):
+            return described
+        if id(described) in self._described:
+            return {"content": self._described[id(described)]}
+        if list(described) == ["same as"]:
+            place = described["same as"]
+            around = [path for path, _ in reversed(self._around)]
+            if place in self._contents:
+                return {"content": self._contents[place]}
+            return {"around": around.index(place) if place in around else place}
+        return {key: self._without_paths(part) for key, part in described.items()}
 
     def describe_installed(
         self, rule: Callable[[Any, str], Any], value: Any, path: str
@@ -159,7 +240,14 @@ class Describer:
         """
         if self._left is not None:  # (within another)
             return rule(value, path)
-        found = (self.code, self.modules, self.unseen, self._paths)
+        found = (
+            self.code,
+            self.modules,
+            self.unseen,
+            self._paths,
+            self._contents,
+            self._firsts,
+        )
         counts = [len(part) for part in found]
         self._left = [_MAX_OBJECTS]
         try:
@@ -186,9 +274,9 @@ class Describer:
         differs in every process.
         """
         inner = Describer(self)
-        described = inner.describe(value, path)
+        described = inner.describe(value, "")
         self.modules.update(inner.modules)
-        self.unseen.update(inner.unseen)
+        self.unseen.update({f"{path}{name}": None for name in inner.unseen})
         self.completed |= inner.completed
         return digest(canonical([described, inner.code]))
 
@@ -228,7 +316,7 @@ class Describer:
         return {
             "class": name_of(type(value)),
             "length": len(value),
-            "data": digest(canonical(described)),
+            "data": self._hash(described),
         }
 
     def _sequence(self, value: Sequence, path: str) -> Any:
@@ -264,7 +352,7 @@ class Describer:
     def _array(self, value: np.ndarray, path: str) -> dict:
         if value.dtype.hasobject:
             items = value.ravel().tolist()
-            data = digest(canonical(self._sequence(items, path)))
+            data = self._hash(self._sequence(items, path))
         else:
             data = digest(np.ascontiguousarray(value).tobytes())
         return {"array": str(value.dtype), "shape": list(value.shape), "data": data}
@@ -314,8 +402,38 @@ class Describer:
             )
         if column.dtype == object and pd.api.types.infer_dtype(column) not in _HASHED:
             path = f"{path}[{column.name!r}]"
-            return digest(canonical(self._sequence(column.tolist(), path))).encode()
+            return self._hash(self._sequence(column.tolist(), path)).encode()
         return pd.util.hash_pandas_object(column, index=False).to_numpy().tobytes()
+
+    def _xarray(self, value: Any, path: str) -> dict:
+        """
+        Describes an xarray dataset, array, or variable by its attributes and the
+        content of its variables, but not whether they are loaded, which reading
+        them changes. Those of large data are noted as not seen.
+        """
+        parts = {"": value.variable} if hasattr(value, "variable") else {}
+        if not parts:
+            parts = dict(getattr(value, "variables", {"": value}))
+        parts.update(getattr(value, "coords", {}))
+        described = {
+            "class": name_of(type(value)),
+            "name": self.describe(getattr(value, "name", None), f"{path}.name"),
+            "attributes": self.describe(dict(value.attrs), f"{path}.attributes"),
+            "coordinates": sorted(map(str, getattr(value, "coords", ()))),
+        }
+        seen = value.nbytes <= _MAX_BYTES
+        if not seen:
+            self._leave_out(value, path)
+        variables = {}
+        for name, part in parts.items():
+            inner = f"{path}.{name}" if name else path
+            variables[str(name)] = {
+                "dimensions": [str(dimension) for dimension in part.dims],
+                "shape": list(part.shape),
+                "attributes": self.describe(dict(part.attrs), f"{inner}.attributes"),
+                "data": self.describe(part.values if seen else None, f"{inner}.data"),
+            }
+        return {**described, "variables": variables}
 
     def _member(self, value: enum.Enum, path: str) -> dict:
         return {
@@ -377,8 +495,11 @@ class Describer:
         Describes an object by its class and its state: what it gives to
         be copied (see `object.__reduce_ex__`), as when it is pickled, but its
         cached properties. An object that cannot be is described by its type.
+        One of the study's own classes is described by all of its attributes,
+        also those that it does not give.
         """
         cls = type(value)
+        own = _get_attributes(value) if is_own_class(cls) else {}
         reduce = copyreg.dispatch_table.get(cls)
         try:
             with warnings.catch_warnings():
@@ -386,10 +507,15 @@ class Describer:
                 parts = value.__reduce_ex__(2) if reduce is None else reduce(value)
         except Exception:  # pylint: disable=broad-exception-caught
             self.note(cls.__module__)
-            return self._leave_out(value, path)
+            described = self._leave_out(value, path)
+            if own:
+                described.update(self._class_of(value, path))
+                described.update(self.describe_attributes(value, own, path))
+            return described
         described = self._class_of(value, path)
         if isinstance(parts, str):  # the name of a global, such as `numpy.sin`
-            return {**described, "name": parts}
+            attributes = self.describe_attributes(value, own, path)
+            return {**described, "name": parts, **attributes}
         maker, arguments, state, items, pairs = (*parts, None, None, None)[:5]
         if maker is getattr(copyreg, "__newobj__"):
             arguments = arguments[1:]  # (but the class)
@@ -407,9 +533,10 @@ class Describer:
         ):
             state = {**(state[0] or {}), **state[1]}  # (with those of slots)
         if isinstance(state, dict) and all(map(_is_exactly(str), state)):
-            described.update(self.describe_attributes(value, state, path))
+            own = {**state, **own}
         elif state is not None:
             described["its state"] = self.describe(state, f"{path}.its state")
+        described.update(self.describe_attributes(value, own, path))
         if items is not None:
             described["its items"] = self._sequence(list(items), path)
         if pairs is not None:
@@ -417,6 +544,10 @@ class Describer:
         return described
 
     def _function(self, value: types.FunctionType, path: str) -> dict:
+        if value.__code__ is _DISPATCHER:
+            # by its functions, but not those that it found for types before
+            registry = self._mapping(getattr(value, "registry"), f"{path}.registry")
+            return {"function": value.__qualname__, "registry": registry}
         module = value.__module__
         if not is_tatc_module(module) and (
             is_own_module(module)
@@ -430,12 +561,13 @@ class Describer:
         return self.describe_installed(describe, value, path)
 
     def _built_in(self, value: types.BuiltinFunctionType, path: str) -> dict:
-        """Describes a built-in function by its name, and notes the state of
-        the object that it is a method of, if any."""
+        """Describes a built-in function by its name, and the object that it is a
+        method of, if any."""
         holder = value.__self__
-        if not isinstance(holder, (types.ModuleType, type, type(None))):
-            self.unseen[f"{path} (a method of {name_of(type(holder))})"] = None
-        return {"name": name_of(value)}
+        if isinstance(holder, (types.ModuleType, type, type(None))):
+            return {"name": name_of(value)}
+        described = self.describe(holder, f"{path}.object")
+        return {"name": value.__qualname__, "object": described}
 
     def _method(self, value: types.MethodType, path: str) -> dict:
         return {
@@ -456,6 +588,12 @@ class Describer:
             aliased = None
         parameters = [str(parameter) for parameter in value.__type_params__]
         return {"alias": value.__name__, "type": aliased, "parameters": parameters}
+
+    def _shared(self, value: Any, path: str) -> dict:
+        name = _SHARED[id(value)]
+        if value is os.environ:
+            self.unseen[f"{path} ({name})"] = None
+        return {"name": name}
 
     def _named(self, value: Any, _: str) -> dict:
         self.note(value.__module__)
@@ -484,6 +622,22 @@ _HASHED = (
 by their values, rather than by text that may differ in every process."""
 
 
+def _get_attributes(value: Any) -> dict[str, Any]:
+    """Gets the attributes that an object has, also those of slots."""
+    slots = getattr(copyreg, "_slotnames")(type(value))
+    found = {name: getattr(value, name) for name in slots if hasattr(value, name)}
+    return {**found, **getattr(value, "__dict__", {})}
+
+
+def _is_xarray(value: Any) -> bool:
+    """Whether a value is of xarray (which TAT-C does not require)."""
+    xarray = sys.modules.get("xarray")
+    kinds = ("Dataset", "DataArray", "Variable")
+    return xarray is not None and isinstance(
+        value, tuple(getattr(xarray, kind) for kind in kinds if hasattr(xarray, kind))
+    )
+
+
 def _is_exactly(*kinds: type) -> Callable[[Any], bool]:
     """Gets a test of whether a value is of a type, but not of one based on it
     (which may have attributes and methods)."""
@@ -496,6 +650,7 @@ _RULES: tuple[
     # (before others, as an object that describes itself may be any of them)
     (has_fingerprint, Describer._fingerprinted, False),
     ((enum.Enum,), Describer._member, None),
+    (lambda value: id(value) in _SHARED, Describer._shared, None),
     # values by their content: floats by their representation, which is exact
     (_is_exactly(*_PLAIN), lambda _, value, __: value, None),
     (_is_exactly(float), lambda _, value, __: repr(value), None),
@@ -510,6 +665,7 @@ _RULES: tuple[
     (_is_exactly(complex), lambda _, value, __: {"complex": repr(value)}, None),
     ((pd.DataFrame, pd.Series), Describer._frame, False),
     ((np.ndarray,), Describer._array, False),
+    (_is_xarray, Describer._xarray, False),
     (
         (shapely.Geometry,),
         lambda _, value, __: {"geometry": value.geom_type, "data": digest(value.wkb)},
@@ -532,7 +688,10 @@ _RULES: tuple[
     ),
     (lambda value: type(value).__name__ == "TypeAliasType", Describer._alias, True),
     (
-        lambda value: get_wrapped(value) is not None and not is_own_class(type(value)),
+        # (but those that keep arguments, which their state has)
+        lambda value: get_wrapped(value) is not None
+        and not isinstance(value, (functools.partial, np.vectorize))
+        and not is_own_class(type(value)),
         Describer._wrapper,
         True,
     ),

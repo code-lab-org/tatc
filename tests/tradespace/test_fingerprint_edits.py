@@ -5,6 +5,7 @@ sources, each with a part that is edited. To cover another case, add a row.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import importlib.util
 import unittest
 
 import pydantic
@@ -24,13 +25,15 @@ from typing import (
 )
 from typing import TypeVar as PlainTypeVar
 from pydantic import (
-    AfterValidator, AnyUrl, BaseModel, ConfigDict, Discriminator, Field, PrivateAttr,
-    RootModel, Tag, TypeAdapter, field_validator, model_validator
+    AfterValidator, AnyUrl, BaseModel, ConfigDict, Discriminator, Field,
+    PlainSerializer, PrivateAttr, RootModel, Tag, TypeAdapter, field_validator,
+    model_validator
 )
 from typing_extensions import TypeAliasType, TypedDict, TypeVar
 from tatc.schemas import CircularOrbit, Instrument, Satellite
 from tatc.sizing import SpacecraftSizing
-from tatc.tradespace import DesignSpace, Integer, Uncertain
+from tatc.tradespace import DesignSpace, Integer, Study, Uncertain
+from tatc.tradespace.missions.mission import PhaseCache
 """
 
 _USE = "def f(n):\n    return A(x=n).x\n"
@@ -114,6 +117,24 @@ EDITS = {
     ),
     "partial": ("f = functools.partial(max, 3)\n", "3", "4"),
     "partial keyword": ("f = functools.partial(max, key=abs)\n", "abs", "len"),
+    "partial that wraps a function": (
+        "def h(k, d):\n    return d * k\n"
+        "f = functools.update_wrapper(functools.partial(h, 3), h)\n",
+        "(h, 3)",
+        "(h, 4)",
+    ),
+    "function of single dispatch": (
+        "@functools.singledispatch\ndef f(d):\n    return 1\n"
+        "@f.register\ndef g(d: int):\n    return 2\n",
+        "return 2",
+        "return 3",
+    ),
+    "type of single dispatch": (
+        "@functools.singledispatch\ndef f(d):\n    return 1\n"
+        "@f.register\ndef g(d: int):\n    return 2\n",
+        "d: int",
+        "d: str",
+    ),
     "helper": (
         "def h(x):\n    return x + 1\ndef f(d):\n    return h(d)\n",
         "+",
@@ -213,6 +234,31 @@ EDITS = {
     ),
     "method": (_OWN + "M = A(1)\n" + _SELF, "d * self.k", "d + self.k"),
     "bound method": (_OWN + "f = A(1).__call__\n", "A(1)", "A(2)"),
+    "attribute left out of copies": (
+        "class A:\n    def __init__(self, k):\n        self.k = k\n"
+        "    def __getstate__(self):\n        return {}\nM = A(1)\n" + _SELF,
+        "A(1)",
+        "A(2)",
+    ),
+    "attribute of an object that cannot be copied": (
+        "class A:\n    def __init__(self, k):\n        self.k = k\n"
+        "    def __reduce__(self):\n        raise TypeError\nM = A(1)\n" + _SELF,
+        "A(1)",
+        "A(2)",
+    ),
+    "method of a list": ("f = [1, 2].index\n", "2", "3"),
+    "partial method": (
+        "class A:\n    def g(self, k):\n        return k\n"
+        "    h = functools.partialmethod(g, 1)\ndef f(n):\n    return A().h()\n",
+        "(g, 1)",
+        "(g, 2)",
+    ),
+    "method of single dispatch": (
+        "class A:\n    @functools.singledispatchmethod\n    def g(self, k):\n"
+        "        return 1\ndef f(n):\n    return A().g(n)\n",
+        "return 1",
+        "return 2",
+    ),
     "slots": (
         "class A:\n    __slots__ = ('k',)\nM = A()\nM.k = 1\n" + _SELF,
         "= 1",
@@ -362,6 +408,17 @@ EDITS = {
         "[1]",
         "[2]",
     ),
+    "comparison of a field": (
+        "@dataclasses.dataclass\nclass A:\n"
+        "    x: float = dataclasses.field(compare=True)\n" + _USE,
+        "True",
+        "False",
+    ),
+    "order of a dataclass": (
+        "@dataclasses.dataclass(order=True)\nclass A:\n    x: float\n" + _USE,
+        "True",
+        "False",
+    ),
     "metadata of a dataclass": (
         "@dataclasses.dataclass\nclass A:\n"
         "    x: float = dataclasses.field(metadata={'k': 1})\n" + _USE,
@@ -434,6 +491,12 @@ EDITS = {
         + _USE,
         "v + 1",
         "v + 2",
+    ),
+    "serializer": (
+        "class A(BaseModel):\n"
+        "    x: Annotated[float, PlainSerializer(lambda v: v * 2)]\n" + _USE,
+        "* 2",
+        "* 3",
     ),
     "mode of a validator": (_VALIDATOR + _USE, "'after'", "'before'"),
     "field of a validator": (_VALIDATOR + _USE, "'x', mode", "'y', mode"),
@@ -696,6 +759,60 @@ ALIKE = {
 """The edits that do not change fingerprints, as `EDITS`."""
 
 
+STEADY = {
+    "SciPy distribution": (
+        "from scipy.stats import norm\ndef f(n):\n    return norm.rvs()\n"
+    ),
+    "function of random": "from random import gauss\ndef f(n):\n    return gauss(0, 1)\n",
+    "built-in function of random": (
+        "from random import random\ndef f(n):\n    return random()\n"
+    ),
+    "function of numpy.random": (
+        "from numpy.random import normal\ndef f(n):\n    return normal()\n"
+    ),
+    "environment": ("from os import environ\ndef f(n):\n    return environ.get('A')\n"),
+    "logger": (
+        "import logging\nM = logging.getLogger('a')\n"
+        "def f(n):\n    M.debug('called')\n"
+    ),
+    "single dispatch": (
+        "@functools.singledispatch\ndef h(d):\n    return 1\n"
+        "def f(n):\n    return h(n)\n"
+    ),
+    "memory of a function": (
+        "@functools.lru_cache\ndef h(d):\n    return 1\ndef f(n):\n    return h(n)\n"
+    ),
+    "compiled function": (
+        "import numba\n@numba.njit\ndef h(d):\n    return d + 1\n"
+        "def f(n):\n    return h(n)\n"
+    ),
+    "study": (
+        "M = Study(DesignSpace(a=Integer(1, 2)), lambda d: d, lambda d: {'v': d.a})\n"
+        "def f(n):\n    M._ran = True  # (as it does if it has a store)\n"
+    ),
+    "cache of phases": (
+        "M = PhaseCache(len)\ndef f(n):\n    M.hits += 1\n    M._memory[n] = 1\n"
+    ),
+}
+"""Sources of functions `f` whose calls do not change their fingerprints, nor do
+other sessions."""
+
+if importlib.util.find_spec("xarray") is not None:
+    _DATA = "M = xarray.Dataset({'a': ('x', [1.0, 2.0])}, attrs={'k': 1})\n"
+    STEADY["dataset"] = f"import xarray\n{_DATA}def f(n):\n    return M.a.sum()\n"
+    for _name, _old, _new in (
+        ("values", "2.0", "3.0"),
+        ("names", "'a'", "'b'"),
+        ("dimensions", "'x'", "'y'"),
+        ("attributes", "'k': 1", "'k': 2"),
+    ):
+        EDITS[f"{_name} of a dataset"] = (STEADY["dataset"], _old, _new)
+    EDITS["array of a dataset"] = (
+        STEADY["dataset"] + "M = M.a\n",
+        "2.0",
+        "3.0",
+    )
+
 if pydantic.VERSION.startswith("2.6."):
     # (which validates it as any other)
     del EDITS["closed typed dictionary"]
@@ -708,6 +825,15 @@ def define(source, shift=0):
     code = compile(_HEADER + "\n" * shift + source, "notebook", "exec")
     exec(code, namespace)  # pylint: disable=exec-used
     return namespace["f"]
+
+
+def get_prints():
+    """Gets the fingerprints of the functions of all of the sources, by name."""
+    sources = {name: source for name, (source, _, _) in EDITS.items()}
+    return {
+        name: get_fingerprint(define(source))
+        for name, source in {**sources, **STEADY}.items()
+    }
 
 
 class TestEdits(unittest.TestCase):
@@ -726,6 +852,16 @@ class TestEdits(unittest.TestCase):
                     self.assertEqual(before, get_fingerprint(define(source, shift)))
                 edited = define(source.replace(old, new))
                 self.assertNotEqual(before, get_fingerprint(edited))
+
+    def test_steady(self):
+        """Calls of a function do not change its fingerprint by what they change
+        of objects whose state is not of the study."""
+        for name, source in STEADY.items():
+            with self.subTest(name=name):
+                function = define(source)
+                before = get_fingerprint(function)
+                function(1)
+                self.assertEqual(before, get_fingerprint(function))
 
     def test_alike(self):
         """Edits that cannot change results do not change fingerprints."""

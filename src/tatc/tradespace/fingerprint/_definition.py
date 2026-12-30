@@ -98,10 +98,21 @@ def warn_unseen(unseen: tuple[str, ...], keeper: str, results: str) -> None:
         )
 
 
-def warn_changed(before: Definition, after: Definition) -> None:
-    """Warns of what a study changed as it ran, if anything, by which a store
-    does not find the evaluations of the run again in the same session."""
-    changes = compare_definitions(before.data, after.data)
+def warn_changed(before: Definition, values: Mapping[str, Any]) -> None:
+    """
+    Warns of what a study changed of its values as it ran, if anything, by which
+    a store does not find the evaluations of the run again in the same session.
+    It neither reads the source of TAT-C again nor raises errors, as the results
+    of the run are not returned yet.
+    """
+    try:
+        describer, described = describe_all(values)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return
+    changes = compare_definitions(
+        {name: before.data[name] for name in ("values", "code")},
+        {"values": described, "code": describer.code},
+    )
     if changes:
         _warn(
             "the study changed values that its functions refer to as it ran: "
