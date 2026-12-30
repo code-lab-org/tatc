@@ -47,7 +47,9 @@ values they close over, and their defaults), or are within other values:
     described as the globals it refers to are, and a module of the study's
     own that it imports whole (`import helpers`) by its source;
   - the classes of the study's own modules, by the code of their methods
-    (and their constants), and their objects, by their classes and their
+    (and their constants, and the types, defaults, and constraints of the
+    fields of pydantic models, but no other annotations, which do not change
+    results), and their objects, by their classes and their
     attributes, but those that are mutable containers (lists, dictionaries,
     and sets), which are often state (such as counters and records of
     calls) rather than definitions.
@@ -96,17 +98,19 @@ import importlib
 import importlib.util
 import json
 import logging
+import re
 import sys
 import types
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import numpy as np
 import pandas as pd
 import shapely
 from pydantic import BaseModel
+from pydantic_core import PydanticUndefined
 
 from .._core.warnings import warn as _warn
 from .hashing import canonical, digest
@@ -131,6 +135,14 @@ _MAX_DEPTH = 24
 _MAX_ITEMS = 1000
 """The most items of a container described one by one, rather than by a hash
 of their descriptions."""
+
+_ANNOTATE = ("__annotate__", "__annotate_func__")
+"""The functions of classes that compute annotations (from Python 3.14). They
+close over all that their class defines, such as the number of its line, and
+what pydantic keeps of it, which differs in every process."""
+
+_LINE = "__firstlineno__"
+"""The name that a class gives the number of its line (from Python 3.13)."""
 
 
 def _type(value: Any) -> dict:
@@ -243,6 +255,20 @@ def _frame(value: pd.DataFrame | pd.Series) -> dict:
         "shape": list(value.shape),
         "data": hasher.hexdigest(),
     }
+
+
+def _text(value: Any) -> str:
+    """Gets the representation of a value (such as a type), but the addresses
+    of objects, which differ in every process."""
+    return re.sub(r" at 0x[0-9a-fA-F]+", "", repr(value))
+
+
+def _parts(annotation: Any) -> Iterator[Any]:
+    """Gets an annotation and those within it, such as the type and the
+    validators of the items of a list."""
+    yield annotation
+    for argument in get_args(annotation):
+        yield from _parts(argument)
 
 
 def _has_contents(cell: Any) -> bool:
@@ -453,6 +479,8 @@ class _Describer:
         rather than from the constants of the code, so that the constants of
         code are its literals in every version.
         """
+        if _LINE in code.co_names:
+            return self.class_body(code, depth, seen)
         constants = list(code.co_consts)
         if doc is not None and constants and constants[0] == doc:
             constants = constants[1:]
@@ -465,6 +493,37 @@ class _Describer:
             "code": code.co_code.hex(),
             "constants": [self.describe(c, depth + 1, seen) for c in constants],
             "names": list(code.co_names),
+        }
+
+    def class_body(self, code: types.CodeType, depth: int, seen: set) -> dict:
+        """
+        Describes the compiled code of a class that a function defines (as
+        `code` does others), but the number of its line, which it stores
+        (from Python 3.13). As the bytes of its instructions depend on that
+        number, it is described by their names and arguments.
+        """
+        steps: list[str] = []
+        constants: list[Any] = []
+        instructions = [
+            instruction
+            for instruction in dis.get_instructions(code)
+            if instruction.opname != "EXTENDED_ARG"
+        ]
+        for instruction, following in zip(instructions, [*instructions[1:], None]):
+            if _LINE in (instruction.argval, following and following.argval):
+                continue  # (the number, and the instruction that stores it)
+            if (
+                instruction.opcode in dis.hasconst
+                or instruction.opname == "LOAD_SMALL_INT"
+            ):
+                steps.append("constant")
+                constants.append(instruction.argval)
+            else:
+                steps.append(f"{instruction.opname} {instruction.argval}")
+        return {
+            "code": digest(canonical(steps)),
+            "constants": [self.describe(c, depth + 1, seen) for c in constants],
+            "names": [name for name in code.co_names if name != _LINE],
         }
 
     def function(self, function: types.FunctionType, depth: int, seen: set) -> dict:
@@ -621,13 +680,16 @@ class _Describer:
         Describes a class of the study's own (see `_is_own_module`): its name,
         bases (other than `object`), and members: its functions (methods,
         static and class methods, and the functions of properties) by their
-        code, and its constants.
+        code, and its constants, and the fields of a pydantic model (see
+        `field`), which its class does not keep among its members.
         """
         if id(cls) in seen:
             return {"class": cls.__qualname__, "recursive": True}
         seen = seen | {id(cls)}
         members: dict[str, Any] = {}
         for name, member in sorted(vars(cls).items()):
+            if name in _ANNOTATE:
+                continue
             if isinstance(member, (staticmethod, classmethod)):
                 member = member.__func__
             if isinstance(member, property):
@@ -637,9 +699,18 @@ class _Describer:
                     if isinstance(accessor, types.FunctionType)
                 }
             elif isinstance(member, types.FunctionType):
-                members[name] = self.function(member, depth + 1, seen)
+                # (that of the hash of a frozen model is pydantic's, by its fields)
+                generated = str(member.__module__).partition(".")[0] == "pydantic"
+                members[name] = (
+                    {"name": _name(member)}
+                    if generated
+                    else self.function(member, depth + 1, seen)
+                )
             elif not name.startswith("__") and _is_constant(member):
                 members[name] = self.describe(member, depth + 1, seen)
+        fields: dict[str, Any] = {}
+        if issubclass(cls, BaseModel):
+            fields = {**cls.model_fields, **cls.__private_attributes__}
         return {
             "class": cls.__qualname__,
             "bases": [
@@ -648,7 +719,43 @@ class _Describer:
                 if base is not object
             ],
             "members": members,
+            **(
+                {
+                    "fields": {
+                        name: self.field(field, cls.__module__, depth, seen)
+                        for name, field in fields.items()
+                    }
+                }
+                if fields
+                else {}
+            ),
         }
+
+    def field(self, field: Any, module: str, depth: int, seen: set) -> dict:
+        """
+        Describes a field (or a private attribute) of a pydantic model of a
+        module by what changes the values that it takes: its type and
+        constraints, the validators and classes of the study's own that these
+        refer to, and its default, or the function of it.
+        """
+        annotation = getattr(field, "annotation", None)
+        constraints = getattr(field, "metadata", ())
+        described: dict[str, Any] = {
+            "type": _text(annotation),
+            "constraints": [_text(item) for item in constraints],
+            "uses": [
+                self.reference(getattr(part, "func", part), module, (), depth, seen)
+                for part in (*_parts(annotation), *constraints)
+                if _is_own_class(part) or callable(getattr(part, "func", None))
+            ],
+        }
+        if field.default is not PydanticUndefined:
+            described["default"] = self.describe(field.default, depth + 1, seen)
+        if field.default_factory is not None:
+            described["factory"] = self.reference(
+                field.default_factory, module, (), depth, seen
+            )
+        return described
 
     def instance(self, value: Any, depth: int, seen: set) -> dict:
         """

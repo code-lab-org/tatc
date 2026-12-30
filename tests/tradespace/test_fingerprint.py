@@ -166,9 +166,13 @@ def _space(high=4, fixed=1.0, spread=1.0):
 
 
 _SCRIPT = """
+from pydantic import BaseModel
 from tatc.tradespace import DesignSpace, Integer, Study, Uncertain
+class Model(BaseModel):
+    x: float = 1.0
+    parent: "Model | None" = None
 space = DesignSpace(a=Integer(1, 4), names={"x", "y", "z"}, noise=Uncertain.uniform(0, 1))
-study = Study(space, lambda d: d, lambda d: {"v": d.a in {"p", "q"}})
+study = Study(space, lambda d: d, lambda d: {"v": d.a in {"p", "q"}, "x": Model().x})
 print(study.fingerprint)
 """
 
@@ -745,6 +749,93 @@ class TestOwnClasses(unittest.TestCase):
         # the code of the methods of the class
         edited = classes("{'v': d.a + self.k}")
         self.assertNotEqual(get_fingerprint(f=score(1)), get_fingerprint(f=edited(1)))
+
+    @staticmethod
+    def _define(source, shift=0):
+        """Gets a function `f` of the study's own by the source of its module,
+        after some empty lines."""
+        namespace = {"__name__": "__main__"}
+        source = (
+            "import dataclasses\n"
+            "from typing import Annotated, NamedTuple\n"
+            "from pydantic import AfterValidator, BaseModel, Field, PrivateAttr\n"
+            "from tatc.sizing import SpacecraftSizing\n" + "\n" * shift + source
+        )
+        exec(source, namespace)  # pylint: disable=exec-used
+        return namespace["f"]
+
+    def test_lines(self):
+        """Neither the lines of classes nor what Python and pydantic keep of
+        them change fingerprints, but their values do."""
+        use = "def f(n):\n    return A().x\n"
+        for source in (
+            "class A:\n    x: float = 1.0\n" + use,
+            "class A(NamedTuple):\n    x: float = 1.0\n" + use,
+            "@dataclasses.dataclass\nclass A:\n    x: float = 1.0\n" + use,
+            "class A(BaseModel):\n    x: float = 1.0\n" + use,
+            "class A(SpacecraftSizing):\n    x: float = 1.0\n" + use,
+            "def f(n):\n    class A:\n        x: float = 1.0\n    return A().x\n",
+        ):
+            with self.subTest(source=source):
+                before = get_fingerprint(self._define(source))
+                # (lines beyond 255 have other instructions)
+                for shift in (0, 1, 300):
+                    moved = self._define(source, shift)
+                    self.assertEqual(before, get_fingerprint(moved))
+                edited = self._define(source.replace("1.0", "2.0"))
+                self.assertNotEqual(before, get_fingerprint(edited))
+
+    def test_fields_of_models(self):
+        """What changes the values that the fields of the study's own pydantic
+        models take changes fingerprints."""
+        check = "def check(v):\n    return v + 1\n"
+        use = "def f(n):\n    return A(x=n).x\n"
+        for source, old, new in (
+            ("class A(BaseModel):\n    x: float\n", "float", "int"),
+            ("class A(BaseModel):\n    x: float = Field(1, gt=0)\n", "gt=0", "gt=1"),
+            (
+                "class A(BaseModel):\n    x: tuple = Field(default_factory=lambda: (1,))\n",
+                "(1,)",
+                "(2,)",
+            ),
+            (
+                "class A(BaseModel):\n    x: float\n    _y: int = PrivateAttr(1)\n",
+                "PrivateAttr(1)",
+                "PrivateAttr(2)",
+            ),
+            (
+                check
+                + "class A(BaseModel):\n    x: Annotated[float, AfterValidator(check)]\n",
+                "v + 1",
+                "v + 2",
+            ),
+            (
+                check + "class A(BaseModel):\n"
+                "    x: list[Annotated[float, AfterValidator(check)]]\n",
+                "v + 1",
+                "v + 2",
+            ),
+            (
+                "class B(BaseModel):\n    y: float = 1\n"
+                "class A(BaseModel):\n    x: list[B]\n",
+                "y: float = 1",
+                "y: float = 2",
+            ),
+        ):
+            with self.subTest(source=source):
+                before = get_fingerprint(self._define(source + use))
+                self.assertEqual(before, get_fingerprint(self._define(source + use)))
+                edited = self._define(source.replace(old, new) + use)
+                self.assertNotEqual(before, get_fingerprint(edited))
+
+    def test_models_are_seen(self):
+        """The fields of models do not warn of a state that is not described."""
+        # pylint: disable=protected-access
+        function = self._define(
+            "class A(SpacecraftSizing):\n    x: float = Field(1.0, gt=0)\n"
+            "def f(n):\n    return A().x\n"
+        )
+        self.assertEqual(fingerprint._define(f=function)[1], [])
 
 
 class _Described:
