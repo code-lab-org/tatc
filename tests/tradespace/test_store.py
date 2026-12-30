@@ -6,6 +6,7 @@ Unit tests for persistent stores of results.
 
 # pylint: disable=protected-access
 
+import functools
 import importlib.util
 import json
 import logging
@@ -505,6 +506,18 @@ class _Model:
         self.parameters = parameters
 
 
+class _Cached:
+    """A model of the study's own that is given what it would compute."""
+
+    def __init__(self, parameter):
+        self.parameters = (parameter,)
+
+    @functools.cached_property
+    def parameters(self):
+        """The parameters."""
+        return (0.0,)
+
+
 class _Fingerprinted(_Model):
     """A model that describes itself."""
 
@@ -552,6 +565,48 @@ class TestUnseenState(unittest.TestCase):
                 # a namespace identifies it
                 self.assertEqual(self._messages(value, "a", results), [])
 
+    def _scenarios(self, namespace="", **values):
+        """Runs a study with a store twice, with a scenario of each value,
+        returning the results of the last run and the warnings."""
+        with tempfile.TemporaryDirectory() as directory:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                for _ in range(2):
+                    study = Study(
+                        DesignSpace(a=Integer(1, 1), m=0),
+                        lambda d: d,
+                        _evaluate_parameters,
+                        store=ResultStore(Path(directory) / "a", namespace=namespace),
+                        scenarios={
+                            name: {"m": value} for name, value in values.items()
+                        },
+                    )
+                    results = study.run()
+        unseen = [str(w.message) for w in caught if "does not see" in str(w.message)]
+        return dict(zip(results["scenario"], results["value"])), unseen
+
+    def test_unseen_of_scenarios(self):
+        """Scenarios that a store cannot tell apart raise an error, and the
+        state of the values of others is warned of."""
+        for first, second in (
+            (_Model([1.0]), _Model([2.0])),
+            (_Model([]), _Model([2.0])),
+            (_Cached(1.0), _Cached(2.0)),
+        ):
+            for namespace in ("", "a"):
+                with self.assertRaisesRegex(ValueError, "'low' and 'high' apart"):
+                    self._scenarios(namespace, low=first, high=second)
+        same = _Model([1.0])
+        values, unseen = self._scenarios(low=same, high=same)
+        self.assertEqual(values, {"low": 1.0, "high": 1.0})
+        self.assertRegex(unseen[0], r"_Model.parameters \(a list\)")
+        self.assertEqual(self._scenarios("a", low=same)[1], [])
+        # what a description sees, also of equal values
+        for last in (1.0, 2.0):
+            values, unseen = self._scenarios(low=_Model((1.0,)), high=_Model((last,)))
+            self.assertEqual(values, {"low": 1.0, "high": last})
+            self.assertEqual(unseen, [])
+
     def test_seen(self):
         """Values that a fingerprint describes, or without a state that may
         change results, are not warned of."""
@@ -582,6 +637,10 @@ class TestUnseenState(unittest.TestCase):
         for first, second in ((slice(0, 2), slice(0, 3)), (range(2), range(3))):
             self.assertNotEqual(get_fingerprint(first), get_fingerprint(second))
             self.assertEqual(self._messages(first), [])
+
+
+def _evaluate_parameters(d):
+    return {"value": sum(d.m.parameters)}
 
 
 def _evaluate_part(d):

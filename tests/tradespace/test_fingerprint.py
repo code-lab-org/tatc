@@ -8,6 +8,8 @@ import ast
 import functools
 import importlib
 import importlib.util
+import itertools
+import textwrap
 import os
 import tempfile
 import subprocess
@@ -1371,6 +1373,43 @@ class TestOwnClasses(unittest.TestCase):
                         self.assertEqual(before, get_fingerprint(module.f))
                     prints.append(before)
             self.assertEqual(len(set(prints)), 2)
+
+    def test_local_classes_defined_later(self):
+        """So is that of a model that a function defines before such a class,
+        by which its own functions complete it."""
+        kinds = ("class A(BaseModel):", "@pydantic.dataclasses.dataclass\nclass A:")
+        uses = (
+            # the function itself, and the method of a class described after A
+            "def g(n):\n    REBUILD\n    return A(b={}), B\n",
+            "class C:\n    def h(self):\n        REBUILD\n        return A(b={}), B\n"
+            "def g(n):\n    A\n    return C().h()\n",
+        )
+        for kind, use in itertools.product(kinds, uses):
+            rebuild = (
+                "A.model_rebuild()"
+                if "BaseModel" in kind
+                else "pydantic.dataclasses.rebuild_dataclass(A)"
+            )
+            body = (
+                f"{kind}\n    b: 'B | None' = None\n"
+                "class B(BaseModel):\n    y: float = 1\n"
+                + use.replace("REBUILD", rebuild)
+                + "return g\n"
+            )
+            source = f"def make():\n{textwrap.indent(body, '    ')}f = make()\n"
+            with self.subTest(source=source):
+                function = self._define(source)
+                before = get_definition(function)
+                function(0)
+                self.assertEqual(before, get_definition(function))
+                (field,) = (
+                    described["fields"]["b"]
+                    for described in before["classes"].values()
+                    if "b" in described.get("fields", {})
+                )
+                if "BaseModel)" in kind:
+                    # (pydantic 2.6 does not keep that such a dataclass is complete)
+                    self.assertIn("arguments", field["annotation"])
 
     def test_values_of_classes(self):
         """The constants of classes change fingerprints, also those that are

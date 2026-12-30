@@ -447,25 +447,47 @@ def _settings(value: Any) -> dict[str, Any]:
     return found
 
 
+def _is_incomplete(value: Any) -> bool:
+    """Whether a value is a pydantic model or dataclass that refers to classes
+    that were not defined when it was, and has not been completed since."""
+    return _is_own_class(value) and not getattr(value, "__pydantic_complete__", True)
+
+
+def _complete(cls: type, names: dict[str, Any] | None = None) -> bool:
+    """
+    Completes a pydantic model or dataclass that is not complete, as pydantic
+    does when it is first used: by the names of its own module and, if given,
+    those that a function which uses it closes over. Returns whether it is.
+    """
+    rebuild = (
+        cls.model_rebuild
+        if issubclass(cls, BaseModel)
+        else functools.partial(rebuild_dataclass, cls)
+    )
+    if names is not None:
+        # (some versions of pydantic take these instead of those of the module)
+        module = sys.modules.get(cls.__module__)
+        names = {**(vars(module) if module else {}), **names}
+    try:
+        # (not by the names of this function)
+        rebuild(raise_errors=False, _parent_namespace_depth=0, _types_namespace=names)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass  # as the study finds when it uses the class
+    return not _is_incomplete(cls)
+
+
 def _get_fields(cls: type) -> dict[str, Any]:
     """
     Gets the fields (and private attributes) of a pydantic model or dataclass,
     or none for other classes. One that refers to classes defined after it is
-    completed first, as pydantic does when it is first used, so that its fields
-    are the same before and after.
+    completed first (see `_complete`), so that its fields are the same before
+    and after it is first used.
     """
     model = issubclass(cls, BaseModel)
     if not model and not is_pydantic_dataclass(cls):
         return {}
-    if not getattr(cls, "__pydantic_complete__", True):
-        rebuild = (
-            cls.model_rebuild if model else functools.partial(rebuild_dataclass, cls)
-        )
-        try:
-            # (by the names of its own module, not those of this function)
-            rebuild(raise_errors=False, _parent_namespace_depth=0)
-        except Exception:  # pylint: disable=broad-exception-caught
-            pass  # as the study finds when it uses the class
+    if _is_incomplete(cls):
+        _complete(cls)
     if model:
         return {**cls.model_fields, **cls.__private_attributes__}
     return dict(getattr(cls, "__pydantic_fields__"))
@@ -660,6 +682,9 @@ class _Describer:
         self.unseen: dict[str, None] = {}
         """What of the described values has a state that their descriptions
         leave out (see `warn_unseen`), each once, in order."""
+        self.completed = False
+        """Whether a class was completed after it was found, and may have been
+        described before it was (see `complete`)."""
         self.named: list[Any] = []
         """The classes of the study's own (and aliases of types) that the
         described values refer to, each once, in order."""
@@ -1060,12 +1085,16 @@ class _Describer:
         if id(function) in seen:
             return {"function": function.__qualname__, "recursive": True}
         seen = seen | {id(function)}
-        closure = {
-            name: self.describe(cell.cell_contents, depth + 1, seen)
+        cells = {
+            name: cell.cell_contents
             for name, cell in zip(
                 function.__code__.co_freevars, function.__closure__ or ()
             )
             if _has_contents(cell)
+        }
+        self.complete(cells)
+        closure = {
+            name: self.describe(value, depth + 1, seen) for name, value in cells.items()
         }
         referenced = {
             name: self.reference(
@@ -1084,6 +1113,18 @@ class _Describer:
             "globals": referenced,
             **({"imports": imports} if imports else {}),
         }
+
+    def complete(self, names: dict[str, Any]) -> None:
+        """
+        Completes the pydantic classes among the values that a function closes
+        over by the names of the others (see `_complete`), as pydantic does once
+        the function uses them: such as those that another function defines,
+        which refer to classes that it defines after them.
+        """
+        for value in names.values():
+            if _is_incomplete(value) and _complete(value, names):
+                # (which may have been described before this function)
+                self.completed = self.completed or id(value) in self.known
 
     def imported(self, function: types.FunctionType, depth: int, seen: set) -> dict:
         """
@@ -1597,8 +1638,17 @@ def describe(value: Any) -> Any:
         Any: the description, as plain data (with those of the classes of the
             study's own that it refers to, if any)
     """
-    _, described, classes = _describe_all({"value": value})
-    return {**described, "classes": classes} if classes else described["value"]
+    return _describe_seen(value)[0]
+
+
+def _describe_seen(value: Any) -> tuple[Any, list[str]]:
+    """Describes a value (see `describe`), and gets what of it the description
+    does not see (see `warn_unseen`)."""
+    describer, described, classes = _describe_all({"value": value})
+    return (
+        {**described, "classes": classes} if classes else described["value"],
+        list(describer.unseen),
+    )
 
 
 def _describe_all(values: Mapping[str, Any]) -> tuple[_Describer, dict, dict]:
@@ -1609,7 +1659,8 @@ def _describe_all(values: Mapping[str, Any]) -> tuple[_Describer, dict, dict]:
     Classes of the same name (such as those that a function makes) are told
     apart by their descriptions, which may in turn refer to others of the same
     name. The values are therefore described again with the names that tell
-    them apart (see `_tell_apart`), until these tell no more of them apart.
+    them apart (see `_tell_apart`), until these tell no more of them apart, and
+    if classes were completed as they were described.
     """
     names: dict[int, str] = {}
     kept = []  # (so that the identities of classes remain their own)
@@ -1619,6 +1670,8 @@ def _describe_all(values: Mapping[str, Any]) -> tuple[_Describer, dict, dict]:
         described = {name: describer.describe(value) for name, value in values.items()}
         classes = describer.describe_named()
         labels = [describer.name(value) for value in describer.named]
+        if describer.completed:
+            continue
         found = _tell_apart(describer.named, classes)
         if len(set(found.values())) <= len(set(labels)):
             return describer, described, dict(zip(labels, classes))

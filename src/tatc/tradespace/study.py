@@ -20,12 +20,12 @@ from .._core.warnings import warn as _warn
 from .executors import _count_processors, _get_executor
 from .fingerprint import (
     _define,
+    _describe_seen,
     _find_stale,
     _fingerprint_of,
     warn_stale,
     warn_unseen,
 )
-from .fingerprint import describe as describe_value
 from .hashing import canonical, digest
 from .nodes import Infeasible
 from .references import _given_design
@@ -123,7 +123,9 @@ class Study:
     evaluations of each are stored by its values (as a variant of the
     replicates, see `ResultStore`), so that a scenario added later is
     evaluated alone, and one without values shares the evaluations of the
-    study without scenarios.
+    study without scenarios. A study with a store raises a `ValueError` for
+    scenarios that may differ only in what it does not see of their values
+    (such as a list that is an attribute of an object).
 
     A study may `describe` its designs with a function of a design (not of
     a replicate) that labels it for tables and plots, as the value
@@ -362,8 +364,9 @@ class Study:
         if not self.scenarios:
             return [_Case(None, {}, _variant_of(shift))]
         return [
-            _Case(name, values, _variant_of(shift, _describe_overrides(values)))
+            _Case(name, values, _variant_of(shift, described), tuple(unseen))
             for name, values in self.scenarios.items()
+            for described, unseen in [_describe_overrides(values)]
         ]
 
     def replace(self, **changes: Any) -> Study:
@@ -688,14 +691,17 @@ class Study:
         evaluations in the store (its fingerprint, `""` without a store), the
         outcomes of the stored tasks, and the tasks left to evaluate. Warns of
         evaluations of the study with other code if none is stored, and, if
-        the store has no namespace, of the state of the study's values that
-        its fingerprint does not see (see `warn_unseen`).
+        the store has no namespace, of the state of the study's values (and of
+        those of its scenarios) that their descriptions do not see (see
+        `warn_unseen`). Scenarios that differ only in such state raise an error.
         """
         if self.store is None:
             return "", [], tasks
+        _check_variants(cases)
         definition, unseen = self._define()
         if not self.store.namespace:
-            warn_unseen(unseen, "the store", "evaluations")
+            unseen = [*unseen, *(name for case in cases for name in case.unseen)]
+            warn_unseen(list(dict.fromkeys(unseen)), "the store", "evaluations")
         context = _fingerprint_of(definition)
         stored = {}
         for k, case in enumerate(cases):
@@ -811,12 +817,14 @@ def _in_scenario(record: dict, name: str | None) -> dict:
 class _Case(NamedTuple):
     """
     A scenario of a run (or none, without scenarios): its name, its values,
-    and the variant of its evaluations in a store (see `_variant_of`).
+    the variant of its evaluations in a store (see `_variant_of`), and what of
+    its values this does not see (see `warn_unseen`).
     """
 
     name: str | None
     values: Mapping[str, Any]
     variant: str
+    unseen: tuple[str, ...] = ()
 
 
 def _check_scenarios(
@@ -841,14 +849,39 @@ def _check_scenarios(
     return checked
 
 
-def _describe_overrides(values: Mapping[str, Any]) -> str:
+def _check_variants(cases: Sequence[_Case]) -> None:
+    """
+    Checks that a store keeps apart the evaluations of scenarios, unless they
+    have the same values: not of those that differ only in what descriptions do
+    not see (see `warn_unseen`), which would be given one another's.
+    """
+    found: dict[str, _Case] = {}
+    for case in cases:
+        other = found.setdefault(case.variant, case)
+        unseen = dict.fromkeys([*other.unseen, *case.unseen])
+        if unseen and any(
+            value is not other.values[path] for path, value in case.values.items()
+        ):
+            raise ValueError(
+                f"the store cannot tell the scenarios {other.name!r} and "
+                + f"{case.name!r} apart: their values may differ only in "
+                + f"{', '.join(unseen)}, which their descriptions do not see. Give "
+                + "an attribute as a tuple or an array, or the class as a dataclass "
+                + "or with a method __fingerprint__ (which returns what identifies "
+                + "its objects)"
+            )
+
+
+def _describe_overrides(values: Mapping[str, Any]) -> tuple[str, list[str]]:
     """
     Gets a description of the overrides of a scenario (`""` without values),
-    which identifies them (by their content, see `get_definition`).
+    which identifies them (by their content, see `get_definition`), and what of
+    them it does not see (see `warn_unseen`).
     """
     if not values:
-        return ""
-    return canonical(describe_value(dict(values)))
+        return "", []
+    described, unseen = _describe_seen(dict(values))
+    return canonical(described), unseen
 
 
 def _variant_of(shift: Mapping[str, int], scenario: str = "") -> str:
