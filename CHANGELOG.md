@@ -3,6 +3,8 @@
 ## Unreleased
 
 Added:
+ - Function `refract_occultations`: the refracted signals of radio occultations, as the height and place of the tangent point of the ray received at each time, its impact parameter, and its bending angle, through a reference atmosphere, a profile of refractivity, or a field such as of a nature run. The tangent points of `collect_occultations` are those of the straight lines between satellites, as before.
+ - Function `compute_refractivity`: the refractivity of the air from its pressure, temperature, and specific humidity.
  - Support for Python 3.15. Of the optional dependencies, only `osse` and `validation` do not install on it yet, until h5py has a prebuilt version for it.
  - The installation page gives the steps for Windows, macOS, Linux, and conda, for a class, and for common problems. The unit tests also run on Windows and macOS, and the getting started notebooks run on both as the page installs them (on macOS after each merge).
  - Functions `to_dict` and `from_dict` of `tatc.export`: tables of results (such as observations), plans of `schedule_tasks`, data flows, and energy balances as plain values for `json.dumps`, and back. Times are in ISO 8601, durations in seconds, and geometries in GeoJSON.

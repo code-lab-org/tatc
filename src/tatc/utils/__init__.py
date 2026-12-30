@@ -144,6 +144,7 @@ from .radar import (
     compute_radar_slant_range,
     compute_terrain_elevation_angle,
 )
+from .refraction import compute_refractivity
 from .surface import compute_cell_areas, compute_number_samples
 from .time import to_datetime64_ns
 
@@ -157,6 +158,7 @@ __all__ = [
     "compute_free_space_path_loss",
     "compute_link_rate",
     "compute_mode_rate",
+    "compute_refractivity",
     "compute_shannon_rate",
     "compute_sky_noise_temperature",
     "get_band",

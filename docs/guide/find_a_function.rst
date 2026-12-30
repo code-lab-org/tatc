@@ -70,6 +70,9 @@ Aircraft, Ground Instruments, and Views through the Atmosphere
    * - Where are radio occultations?
      - :py:obj:`~tatc.schemas.OccultationReceiver`, :py:obj:`~tatc.analysis.collect_occultations`
      - :doc:`/examples/limb_and_space/CollectRO`, :doc:`/validation/limb_and_space/ValidateROCOSMIC2`
+   * - What heights do the bent signals of occultations sample?
+     - :py:obj:`~tatc.analysis.refract_occultations`, :py:obj:`~tatc.utils.compute_refractivity`
+     - :doc:`/examples/limb_and_space/CollectRO`, :doc:`/validation/limb_and_space/ValidateROCOSMIC2`
    * - Where does a limb sounder look?
      - :py:obj:`~tatc.schemas.LimbSounder`, :py:obj:`~tatc.analysis.collect_limb_soundings`
      - :doc:`/examples/limb_and_space/CollectLimb`, :doc:`/validation/limb_and_space/ValidateLimbMLS`
