@@ -18,14 +18,14 @@ from pydantic import ValidationError
 
 from .._core.warnings import warn as _warn
 from .executors import _count_processors, _get_executor
-from .fingerprint import (
-    _define,
-    _describe_seen,
-    _find_stale,
-    _fingerprint_of,
-    warn_stale,
+from .fingerprint import Definition
+from .fingerprint._definition import (
+    find_stale,
+    warn_changed,
+    warn_others,
     warn_unseen,
 )
+from .fingerprint._values import describe_all
 from .hashing import canonical, digest
 from .nodes import Infeasible
 from .references import _given_design
@@ -233,6 +233,7 @@ class Study:
         self.errors = errors
         self.scenarios = _check_scenarios(space, scenarios)
         self.describe = describe
+        self._ran = False  # whether a run was checked (see `warn_changed`)
 
     def __getstate__(self) -> dict:
         # an executor is not sent to workers (which add evaluations to the store)
@@ -505,45 +506,38 @@ class Study:
         code, the values they close over, and the globals they refer to, see
         `tatc.tradespace.fingerprint`), and the source of the modules of
         TAT-C that these, and studies, depend on."""
-        return self._define()[0]
+        return self._define().data
 
-    def _define(self) -> tuple[dict, list[str]]:
-        """
-        Gets the definition of the study (see `definition`), and what of its
-        values the definition does not see (see `warn_unseen`).
-        """
-        return _define(
-            study=Study,
-            seed=self.seed,
-            common_random_numbers=self.common_random_numbers,
-            space=self.space,
-            build=self.build,
-            evaluate=self.evaluate,
+    def _define(self) -> Definition:
+        """Gets the definition of the study (see `definition`), and what of its
+        values it does not see."""
+        return Definition(
+            {
+                "study": Study,
+                "seed": self.seed,
+                "common_random_numbers": self.common_random_numbers,
+                "space": self.space,
+                "build": self.build,
+                "evaluate": self.evaluate,
+            }
         )
 
     @property
     def fingerprint(self) -> str:
         """str: A key of the definition of the study (see `definition`), which
         changes if it does: if its seed or use of common random numbers
-        changes, or its design space, or the code of its functions, the
-        values they close over or take as defaults, or the globals they
-        refer to (plain values and their containers, dataclasses, models,
-        data, designs, caches of satellites, and the functions, classes, and
-        objects of the study's own modules, which are described by content
-        or code, see `tatc.tradespace.fingerprint`),
-        or the source of the modules of TAT-C they depend on, or the version
-        of Python. It does not change with the study's scenarios (whose
+        changes, or its design space, or its functions (their code, and the
+        values, functions, classes, and objects that they refer to), or the
+        source of the modules of TAT-C they depend on, or the version of
+        Python. It does not change with the study's scenarios (whose
         evaluations a store keeps apart, see `ResultStore`), nor its other
         settings (such as its number of replicates or workers). It keys the
-        records of a store (see `ResultStore`); what it cannot describe
-        (data that the functions read, such as from files, the code of
-        installed modules other than TAT-C's, and the state of objects
-        described by type: those of installed classes, and those of TAT-C's
-        classes that are neither dataclasses, models, nor nodes, nor
-        describe themselves, as designs and caches of satellites do, see
-        `tatc.tradespace.fingerprint`) must be identified by the store's
-        namespace."""
-        return _fingerprint_of(self.definition)
+        records of a store (see `ResultStore`). What it does not see must be
+        identified by the store's namespace: data that the functions read,
+        such as from files, the code of installed modules other than TAT-C's,
+        and objects that cannot be copied, such as connections (see
+        `tatc.tradespace.fingerprint`)."""
+        return self._define().fingerprint
 
     def prune(self) -> int:
         """
@@ -558,9 +552,9 @@ class Study:
         """
         if self.store is None:
             return 0
-        definition = self.definition
-        context = _fingerprint_of(definition)
-        stale = _stale_contexts(self.store, context, definition)
+        # (including definitions that are kept without evaluations)
+        definition = self._define()
+        stale = find_stale(definition.data, *_get_others(self.store, definition))
         return self.store._remove(stale)  # pylint: disable=protected-access
 
     @property
@@ -649,7 +643,7 @@ class Study:
             for case in range(len(cases))
             for i, design in enumerate(unique)
         ]
-        context, results, tasks = self._stored(tasks, cases)
+        definition, results, tasks = self._stored(tasks, cases)
         if tasks:
             first = tasks[0]
             try:
@@ -660,7 +654,11 @@ class Study:
                 if self.errors == "raise":
                     raise
                 # such as of its realization, which its evaluation records
+        context = "" if definition is None else definition.fingerprint
         results.extend(self._execute(tasks, context, shift, cases, progress))
+        if definition is not None and tasks and not self._ran:
+            self._ran = True  # (once, as searches run studies many times)
+            warn_changed(definition, self._define())
         results.sort(key=lambda outcome: outcome[:3])
         records = [
             _in_scenario(record, cases[case].name)
@@ -684,25 +682,25 @@ class Study:
 
     def _stored(
         self, tasks: list[_Task], cases: Sequence[_Case]
-    ) -> tuple[str, list[_Outcome], list[_Task]]:
+    ) -> tuple[Definition | None, list[_Outcome], list[_Task]]:
         """
         Takes the evaluations of tasks stored before (by an interrupted or
-        earlier run), if the study has a store: the context of its
-        evaluations in the store (its fingerprint, `""` without a store), the
-        outcomes of the stored tasks, and the tasks left to evaluate. Warns of
-        evaluations of the study with other code if none is stored, and, if
-        the store has no namespace, of the state of the study's values (and of
-        those of its scenarios) that their descriptions do not see (see
-        `warn_unseen`). Scenarios that differ only in such state raise an error.
+        earlier run), if the study has a store: the definition of the study,
+        whose fingerprint is the context of its evaluations in the store
+        (`None` without a store), the outcomes of the stored tasks, and the
+        tasks left to evaluate. Warns of evaluations of the study with other
+        code if none is stored, and, if the store has no namespace, of the
+        values of the study (and of its scenarios) that their descriptions do
+        not see. Scenarios that differ only in such values raise an error.
         """
         if self.store is None:
-            return "", [], tasks
+            return None, [], tasks
         _check_variants(cases)
-        definition, unseen = self._define()
+        definition = self._define()
         if not self.store.namespace:
-            unseen = [*unseen, *(name for case in cases for name in case.unseen)]
-            warn_unseen(list(dict.fromkeys(unseen)), "the store", "evaluations")
-        context = _fingerprint_of(definition)
+            unseen = [*definition.unseen, *(n for case in cases for n in case.unseen)]
+            warn_unseen(tuple(dict.fromkeys(unseen)), "the store", "evaluations")
+        context = definition.fingerprint
         stored = {}
         for k, case in enumerate(cases):
             found = self.store._get(  # pylint: disable=protected-access
@@ -710,15 +708,26 @@ class Study:
             )
             stored.update({(key, r, k): records for (key, r), records in found.items()})
         if tasks and not stored:
-            _warn_other_definitions(self.store, context, definition)
-        self.store._define(context, definition)  # pylint: disable=protected-access
+            # (studies of other values share a namespace without a warning, as
+            # their fingerprints keep their evaluations apart)
+            warn_others(
+                definition.data,
+                *_get_others(self.store, definition),
+                keeper="the store",
+                results=f"evaluations of namespace {self.store.namespace!r}",
+                by="this study",
+                prune="see Study.fingerprint; Study.prune removes them",
+                clear="ResultStore.clear removes all of the namespace",
+            )
+        # pylint: disable-next=protected-access
+        self.store._define(context, definition.data)
         outcomes = [
             _Outcome(i, case, replicate, stored[design.key, replicate, case])
             for i, design, replicate, case in tasks
             if (design.key, replicate, case) in stored
         ]
         left = [t for t in tasks if (t[1].key, t[2], t[3]) not in stored]
-        return context, outcomes, left
+        return definition, outcomes, left
 
     def _execute(
         self,
@@ -866,8 +875,7 @@ def _check_variants(cases: Sequence[_Case]) -> None:
                 f"the store cannot tell the scenarios {other.name!r} and "
                 + f"{case.name!r} apart: their values may differ only in "
                 + f"{', '.join(unseen)}, which their descriptions do not see. Give "
-                + "an attribute as a tuple or an array, or the class as a dataclass "
-                + "or with a method __fingerprint__ (which returns what identifies "
+                + "the class a method __fingerprint__ (which returns what identifies "
                 + "its objects)"
             )
 
@@ -876,12 +884,14 @@ def _describe_overrides(values: Mapping[str, Any]) -> tuple[str, list[str]]:
     """
     Gets a description of the overrides of a scenario (`""` without values),
     which identifies them (by their content, see `get_definition`), and what of
-    them it does not see (see `warn_unseen`).
+    them it does not see.
     """
     if not values:
         return "", []
-    described, unseen = _describe_seen(dict(values))
-    return canonical(described), unseen
+    describer, described = describe_all(values)
+    # (the code of functions among them, if any)
+    text = canonical([described, describer.code] if describer.code else described)
+    return text, list(describer.unseen)
 
 
 def _variant_of(shift: Mapping[str, int], scenario: str = "") -> str:
@@ -899,40 +909,22 @@ def _variant_of(shift: Mapping[str, int], scenario: str = "") -> str:
     return canonical(parts) if parts else ""
 
 
-def _stale_contexts(
-    store: ResultStore, context: str, definition: dict
-) -> dict[str, int]:
+def _get_others(
+    store: ResultStore, definition: Definition
+) -> tuple[dict[str, dict | None], Callable[[str], int]]:
     """
-    Gets the contexts of a store's namespace (and their numbers of
-    evaluations) of the same study with other code (its functions', TAT-C's,
-    or Python's, see `_find_stale`), the latest first, including those whose
-    definitions are kept without evaluations.
+    Gets the definitions of the other contexts of a store's namespace, the
+    latest first (also those without evaluations), and a function of a context
+    that gives its number of evaluations.
     """
-    contexts = store._contexts()  # pylint: disable=protected-access
+    # pylint: disable=protected-access
+    contexts = store._contexts()
     others = {
-        other: store._definition(other)  # pylint: disable=protected-access
+        other: store._definition(other)
         for other in reversed(contexts)
-        if other != context
+        if other != definition.fingerprint
     }
-    return _find_stale(definition, others, contexts.__getitem__)
-
-
-def _warn_other_definitions(store: ResultStore, context: str, definition: dict) -> None:
-    """
-    Warns if a store has evaluations of its namespace by the same study with
-    other code (see `_stale_contexts`), which a study does not reuse, with
-    the differences from the latest (see `warn_stale`). Studies of other
-    values (such as other settings) share a namespace without a warning, as
-    their fingerprints keep their evaluations apart.
-    """
-    warn_stale(
-        _stale_contexts(store, context, definition),
-        definition,
-        store._definition,  # pylint: disable=protected-access
-        lambda count: f"the store has {count} evaluations of namespace "
-        + f"{store.namespace!r} by this study",
-        "see Study.fingerprint; Study.prune removes them",
-    )
+    return others, contexts.__getitem__
 
 
 def _unstored(records: list[dict]) -> bool:

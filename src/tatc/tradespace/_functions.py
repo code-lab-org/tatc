@@ -21,9 +21,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from .fingerprint import _has_contents, _wrapped
 from .nodes import Node
-from .sources import _ROOT, _is_own_file, _is_own_module
+from .sources import ANNOTATE, ROOT, get_wrapped, is_own_file, is_own_module
 from .statistics import Statistic
 
 
@@ -44,7 +43,7 @@ def is_function(value: Any) -> bool:
         return True
     if isinstance(value, type) or not callable(value):
         return False
-    return _wrapped(value) is not None or (
+    return get_wrapped(value) is not None or (
         not isinstance(value, (BaseModel, Node, Statistic))
         and not dataclasses.is_dataclass(value)
         and isinstance(getattr(type(value), "__call__", None), types.FunctionType)
@@ -53,34 +52,34 @@ def is_function(value: Any) -> bool:
 
 def is_own_function(function: Any) -> bool:
     """
-    Whether a function is of the study's own (see `_is_own_module`), or gives
+    Whether a function is of the study's own (see `is_own_module`), or gives
     arguments of the study's own to another (a partial function).
     """
-    function = _wrapped(function) or function
+    function = get_wrapped(function) or function
     if isinstance(function, functools.partial):
         return True
     if isinstance(function, types.MethodType) and not isinstance(
         function.__self__, type
     ):
-        return _is_own_module(type(function.__self__).__module__)
+        return is_own_module(type(function.__self__).__module__)
     if isinstance(
         function, (types.FunctionType, types.MethodType, types.BuiltinFunctionType)
     ):
-        return _is_own_module(function.__module__)
-    return _is_own_module(type(function).__module__)
+        return is_own_module(function.__module__)
+    return is_own_module(type(function).__module__)
 
 
 def is_own_code(function: types.FunctionType) -> bool:
     """
     Whether the code of a function is of the study's own (see
-    `_is_own_module`), rather than that of a decorator of an installed module,
+    `is_own_module`), rather than that of a decorator of an installed module,
     whose wrappers have the names of the modules of what they wrap.
     """
     file = function.__code__.co_filename
     return (
-        _is_own_module(function.__module__)
-        and _is_own_file(file)
-        and not Path(file).resolve().is_relative_to(_ROOT)
+        is_own_module(function.__module__)
+        and is_own_file(file)
+        and not Path(file).resolve().is_relative_to(ROOT)
     )
 
 
@@ -91,7 +90,7 @@ def is_wrapper_of_installed(function: Any) -> bool:
     """
     return (
         isinstance(function, types.FunctionType)
-        and _is_own_module(function.__module__)
+        and is_own_module(function.__module__)
         and not is_own_code(function)
         and isinstance(getattr(function, "__wrapped__", None), types.FunctionType)
     )
@@ -167,10 +166,6 @@ def _cell_source_of(kind: type) -> str:
     return ""
 
 
-_ANNOTATE = ("__annotate__", "__annotate_func__")
-"""The functions of classes that compute annotations (from Python 3.14)."""
-
-
 def methods_of(kind: type) -> Iterator[types.FunctionType]:
     """
     Gets the methods of the study's own that a class defines (and the
@@ -185,9 +180,9 @@ def methods_of(kind: type) -> Iterator[types.FunctionType]:
         else:
             if isinstance(member, (staticmethod, classmethod)):
                 member = member.__func__
-            functions = [_wrapped(member) or member]
+            functions = [get_wrapped(member) or member]
         for function in functions:
-            if not isinstance(function, types.FunctionType) or name in _ANNOTATE:
+            if not isinstance(function, types.FunctionType) or name in ANNOTATE:
                 continue
             generated = function.__code__.co_filename == "<string>" and (
                 name.startswith("__") and name != "__call__"
@@ -204,14 +199,6 @@ def given_by(function: functools.partial) -> frozenset[str]:
         return frozenset({*given.arguments, *function.keywords})
     except (TypeError, ValueError):  # such as of built-in functions
         return frozenset(function.keywords)
-
-
-def closed_over(function: Any) -> dict[str, Any]:
-    """Gets the values that a function closes over, by name."""
-    if not isinstance(function, types.FunctionType):
-        return {}
-    cells = zip(function.__code__.co_freevars, function.__closure__ or ())
-    return {name: cell.cell_contents for name, cell in cells if _has_contents(cell)}
 
 
 def strings_in(code: types.CodeType) -> set[str]:
