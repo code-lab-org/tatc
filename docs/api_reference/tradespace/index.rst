@@ -155,7 +155,9 @@ run again takes its evaluations from the store, and variants of a study
 (other settings, design spaces, or scenarios) share a store without mixing
 their evaluations. A namespace of the store identifies only what
 fingerprints cannot see (such as data that the functions read from files). A
-study warns if the store has evaluations of the same study with other code
+study whose functions change an object as it runs, such as a cache of their
+own, is warned that the store does not reuse its evaluations in the session. A
+study also warns if the store has evaluations of the same study with other code
 (of its functions, of TAT-C, or of Python), which it does not reuse
 (`Study.prune` removes them, and not the evaluations of other studies that
 share the store). A store is to reuse evaluations on the computers of a study:

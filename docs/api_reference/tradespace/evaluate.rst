@@ -77,3 +77,6 @@ Fingerprints
 .. autofunction:: tatc.tradespace.fingerprint.compare_definitions
 
 .. autofunction:: tatc.tradespace.fingerprint.describe
+
+.. autoclass:: tatc.tradespace.fingerprint.Definition
+   :members: fingerprint, warn_unseen
