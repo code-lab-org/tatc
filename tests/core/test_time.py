@@ -237,8 +237,12 @@ class TestTime(unittest.TestCase):
         self.assertEqual(indexed.center, track.center)
         self.assertEqual(indexed.target, track.target)
         self.assertEqual(indexed.message, [None, None])
-        np.testing.assert_array_equal(
-            indexed.frame_xyz(itrs).m, track.frame_xyz(itrs).m[:, index]
+        # (within errors of rounding, which vary by platform)
+        np.testing.assert_allclose(
+            indexed.frame_xyz(itrs).m,
+            track.frame_xyz(itrs).m[:, index],
+            rtol=0,
+            atol=1e-6,
         )
         track.message = ["a", "b", None, "d"]
         self.assertEqual(index_orbit_track(track, index).message, ["d", "b"])
@@ -249,8 +253,8 @@ class TestTime(unittest.TestCase):
         track.message = [None] * 4
         single = index_orbit_track(track, 2)
         self.assertIsNone(single.message)
-        np.testing.assert_array_equal(
-            single.frame_xyz(itrs).m, track.frame_xyz(itrs).m[:, 2]
+        np.testing.assert_allclose(
+            single.frame_xyz(itrs).m, track.frame_xyz(itrs).m[:, 2], rtol=0, atol=1e-6
         )
 
 

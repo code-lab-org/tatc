@@ -17,18 +17,17 @@ The following provide examples of TAT-C use in a Jupyter notebook environment, g
   sizing/index
   tradespace/index
 
-Note that running the above examples in a local Python environment requires additional dependencies which can be installed via::
+The examples require additional packages, which pip installs with TAT-C::
 
-  pip install tatc[examples]
+  pip install "tatc[examples]"
 
-using the pip package manager. The airborne examples require::
+The observing system simulation experiments also require::
 
-  pip install tatc[airborne]
-  
-the observing system simulation experiments require::
-
-  pip install tatc[osse]
+  pip install "tatc[osse]"
 
 and the trade space tutorial requires::
 
-  pip install tatc[tradespace]
+  pip install "tatc[examples,tradespace]"
+
+To run the notebooks on your computer, see :doc:`/installation`: it gives the steps
+for each platform, and where to download the notebooks.

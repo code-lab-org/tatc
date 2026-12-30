@@ -5,7 +5,7 @@ Export Functions
 Export functions write results for other tools: any results as JSON data, and
 the observations of an observing system simulation experiment (OSSE) to the
 files of data assimilation systems. The files require the optional `osse`
-dependencies (``pip install tatc[osse]``).
+dependencies (``pip install "tatc[osse]"``).
 
 JSON Data
 ---------

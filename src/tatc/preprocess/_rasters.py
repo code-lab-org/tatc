@@ -16,7 +16,7 @@ try:
 except ImportError as error:
     raise ImportError(
         "tatc.preprocess requires the optional 'rasterio' dependency to read "
-        "rasters; install it via `pip install tatc[preprocess]`."
+        'rasters; install it via `pip install "tatc[preprocess]"`.'
     ) from error
 
 _LISTING_OPTION = "GDAL_DISABLE_READDIR_ON_OPEN"

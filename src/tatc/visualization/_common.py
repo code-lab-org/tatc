@@ -53,7 +53,7 @@ WATER = "#d3dfe8"
 MISSING = "#c9c8c3"
 """The color of targets without a value (such as a revisit, if unobserved)."""
 
-_INSTALL = "plots require matplotlib and cartopy (pip install tatc[visualization])"
+_INSTALL = 'plots require matplotlib and cartopy (pip install "tatc[visualization]")'
 
 _UNIT_NAMES = {
     timedelta(days=1): "day",

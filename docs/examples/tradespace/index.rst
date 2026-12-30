@@ -31,7 +31,7 @@ and the parts of later notebooks that the notebooks after them use, from
 store, from which a notebook takes the evaluations of the notebooks before it
 where their studies are the same. The notebooks require::
 
-  pip install tatc[tradespace]
+  pip install "tatc[examples,tradespace]"
 
 .. toctree::
   :hidden:

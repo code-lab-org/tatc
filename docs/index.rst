@@ -11,8 +11,10 @@ how soon the data arrive; and search for better designs.
 
    pip install tatc
 
-:doc:`Installation <installation>` lists the optional dependencies, such as those
-for maps.
+:doc:`Installation <installation>` gives the steps for each platform and for a class,
+and the optional dependencies, such as those for maps and notebooks.
+
+.. _quickstart:
 
 Quickstart
 ----------
