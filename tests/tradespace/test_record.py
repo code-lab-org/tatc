@@ -66,14 +66,13 @@ from tatc.tradespace import (
     record_study,
     summarize,
 )
+from tatc.tradespace._fields import arguments_in
+from tatc.tradespace._functions import class_source_of
+from tatc.tradespace._markdown import _escape
+from tatc.tradespace._texts import units_in
 from tatc.tradespace.archives import read_frame, write_frame
-from tatc.tradespace.inventory import (
-    Inventory,
-    _arguments_in,
-    _class_source_of,
-    _units_in,
-)
-from tatc.tradespace.record import _escape, _parents_of
+from tatc.tradespace.inventory import Inventory
+from tatc.tradespace.record import _parents_of
 
 START = datetime(2026, 7, 1, tzinfo=timezone.utc)
 SCALE = 2.5
@@ -778,11 +777,11 @@ class TestInventory(unittest.TestCase):
         kind = names["Rate"]
         with mock.patch.dict(sys.modules, {"__main__": notebook}):
             self.assertEqual(
-                _class_source_of(kind),
+                class_source_of(kind),
                 "@dataclasses.dataclass\nclass Rate:\n    low: int = 2",
             )
             notebook.Rate = None  # (the cells may define another)
-            self.assertEqual(_class_source_of(kind), "")
+            self.assertEqual(class_source_of(kind), "")
 
     def test_classes_as_functions(self):
         record = record_study(Study(SPACE, Link, len))
@@ -831,10 +830,10 @@ class TestInventory(unittest.TestCase):
 
     def test_units(self):
         self.assertEqual(
-            _units_in("The width (see `a`), of the beam (degrees)."), "degrees"
+            units_in("The width (see `a`), of the beam (degrees)."), "degrees"
         )
-        self.assertEqual(_units_in("The mass (kg, at launch)."), "kg")
-        self.assertEqual(_units_in("The share (see `a`)."), "")
+        self.assertEqual(units_in("The mass (kg, at launch)."), "kg")
+        self.assertEqual(units_in("The share (see `a`)."), "")
         for text, units in (
             ("meters above the mean radius", "meters"),
             ("degrees per second", "degrees per second"),
@@ -845,7 +844,7 @@ class TestInventory(unittest.TestCase):
             ("seconds squared", ""),
         ):
             with self.subTest(text=text):
-                self.assertEqual(_units_in(f"A value ({text})."), units)
+                self.assertEqual(units_in(f"A value ({text})."), units)
         inventory = Inventory()
         inventory.add("agility", Agility(max_rate=1, max_acceleration=2), "study")
         found = {row["name"]: row["units"] for row in inventory.assumptions}
@@ -854,7 +853,7 @@ class TestInventory(unittest.TestCase):
             found["agility.max_acceleration"], "degrees per second squared"
         )
         self.assertEqual(
-            _arguments_in(Link)["margin"], "The margin (dB), over two lines."
+            arguments_in(Link)["margin"], "The margin (dB), over two lines."
         )
 
 

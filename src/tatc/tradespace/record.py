@@ -17,34 +17,26 @@ from __future__ import annotations
 import dataclasses
 import importlib.metadata
 import json
-import math
 import os
 import platform
 import re
 import uuid
 import zipfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from pydantic import BaseModel
 
 from .. import __version__
-from ..catalog import (
-    InstrumentEntry,
-    SystemEntry,
-    get_entry,
-    get_entry_ids,
-    get_spacecraft,
-    get_system,
-    get_system_ids,
-)
+from ._catalog_entries import get_catalog_rows
+from ._markdown import write_document
+from ._texts import number_text, text_of
 from .archives import decode_plain, encode_plain, read_frame, write_frame
 from .criteria import Criteria, Objectives
 from .fingerprint import _fingerprint_of, _is_own_class, compare_definitions
-from .inventory import Inventory, kind_of, number_text
+from .inventory import Inventory
 from .space import STATUS_COLUMNS, Design
 from .statistics import Maximum, Mean, Minimum, Quantile, StandardDeviation
 from .study import Study
@@ -57,65 +49,82 @@ _FORMAT = 1
 _NOTES = ("units", "source", "description")
 """What a study notes of its values and metrics, by name."""
 
-_TABLES: dict[str, tuple[str, tuple[str, ...]]] = {
+_COLUMNS: dict[str, tuple[str, ...]] = {
     "objectives": (
-        "Objectives",
-        ("name", "direction", "definition", "tolerance", "units", "source"),
+        "name",
+        "direction",
+        "definition",
+        "tolerance",
+        "units",
+        "source",
     ),
     "requirements": (
-        "Requirements",
-        (
-            "id",
-            "requirement",
-            "statistic",
-            "definition",
-            "units",
-            "source",
-            "designs_meeting",
-            "designs_judged",
-        ),
+        "id",
+        "requirement",
+        "statistic",
+        "definition",
+        "units",
+        "source",
+        "designs_meeting",
+        "designs_judged",
     ),
     "decisions": (
-        "Decisions",
-        ("name", "kind", "values", "units", "description", "source"),
+        "name",
+        "kind",
+        "values",
+        "units",
+        "description",
+        "source",
     ),
     "uncertainties": (
-        "Uncertain parameters",
-        ("name", "distribution", "nominal", "units", "description", "source"),
+        "name",
+        "distribution",
+        "nominal",
+        "units",
+        "description",
+        "source",
     ),
-    "scenarios": ("Scenarios", ("scenario", "name", "value", "units")),
+    "scenarios": (
+        "scenario",
+        "name",
+        "value",
+        "units",
+    ),
     "assumptions": (
-        "Assumptions",
-        ("name", "value", "units", "description", "source", "part", "default"),
+        "name",
+        "value",
+        "units",
+        "description",
+        "source",
+        "part",
+        "default",
     ),
     "catalog": (
-        "Catalog entries",
-        (
-            "id",
-            "name",
-            "kind",
-            "configuration",
-            "basis",
-            "tier",
-            "value",
-            "origin",
-            "source",
-        ),
+        "id",
+        "name",
+        "kind",
+        "configuration",
+        "basis",
+        "tier",
+        "value",
+        "origin",
+        "source",
     ),
-    "metrics": ("Metrics", ("name", "units", "description", "source")),
+    "metrics": (
+        "name",
+        "units",
+        "description",
+        "source",
+    ),
     "functions": (
-        "Functions",
-        ("name", "role", "module", "description", "code"),
+        "name",
+        "role",
+        "module",
+        "description",
+        "code",
     ),
 }
-"""The tables of a record: their titles and columns, by name, in the order in
-which they are read."""
-
-_CELLS = {
-    "designs_meeting": "designs that meet it",
-    "designs_judged": "designs judged",
-}
-"""The titles of columns that differ from their names."""
+"""The columns of the tables of a record, by name."""
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -239,132 +248,10 @@ class StudyRecord:  # pylint: disable=too-many-instance-attributes
         Returns:
             str: the document
         """
-        lines = [f"# {self.title or 'Trade study'}", ""]
-        if self.notes:
-            lines += [self.notes.strip(), ""]
-        for name in ("objectives", "requirements"):
-            lines += self._section(name)
-        if len(self.requirements) and self._is_repeated():
-            lines += [
-                "A design meets a requirement if it does in each of its groups.",
-                "",
-            ]
-        lines += self._designs()
-        for name in ("decisions", "uncertainties", "scenarios"):
-            lines += self._section(name)
-        if defaults or not self.assumptions["default"].any():
-            lines += self._section("assumptions")
-        else:
-            default = self.assumptions["default"].astype(bool)
-            given = self.assumptions[~default].drop(columns="default")
-            lines += _section("Assumptions", given)
-            count = int(default.sum())
-            others = "value is a default" if count == 1 else "values are defaults"
-            lines += [f"{count} other {others} of TAT-C, not listed.", ""]
-        for name in ("catalog", "metrics"):
-            lines += self._section(name)
-        settings = pd.DataFrame(
-            {"setting": list(self.settings), "value": list(self.settings.values())}
-        )
-        settings["setting"] = settings["setting"].str.replace("_", " ")
-        lines += _section("Settings", settings)
-        versions = pd.DataFrame(
-            {"package": list(self.versions), "version": list(self.versions.values())}
-        )
-        lines += _section("Versions", versions)
-        lines += _section("Functions", self.functions.drop(columns="code"))
-        if functions:
-            for code in self.functions["code"].drop_duplicates():
-                if code:
-                    # (a fence longer than any within the code)
-                    runs = [len(run) for run in re.findall("`+", code)]
-                    fence = "`" * max([3, *(run + 1 for run in runs)])
-                    lines += [f"{fence}python", code, fence, ""]
-        lines += [f"Recorded {self.created:%Y-%m-%d %H:%M} UTC.", ""]
-        return "\n".join(lines)
+        return write_document(self, defaults=defaults, functions=functions)
 
     def _repr_markdown_(self) -> str:
         return self.to_markdown(defaults=False, functions=False)
-
-    def _section(self, name: str) -> list[str]:
-        """Writes a table by its name (or nothing, if it is empty)."""
-        return _section(_TABLES[name][0], getattr(self, name))
-
-    def _is_repeated(self) -> bool:
-        """Whether designs are judged in several groups (such as scenarios),
-        each a row of the summary."""
-        return (
-            self.summary is not None
-            and "design" in self.summary.columns
-            and bool(self.summary["design"].duplicated().any())
-        )
-
-    def _designs(self) -> list[str]:
-        """
-        Writes the efficient designs of the summary, by the values of their
-        decisions and the statistics of the criteria.
-        """
-        summary = self.summary
-        if summary is None or "pareto" not in summary.columns:
-            return []
-        front = summary[summary["pareto"].astype(bool)]
-        groups = [c for c in self.settings.get("judged_by", ()) if c in front.columns]
-        names = [
-            *groups,
-            "design",
-            "description",
-            *self.decisions["name"],
-            *self.objectives["name"],
-            *(self.requirements["statistic"] if len(self.requirements) else ()),
-        ]
-        shown = [
-            column
-            for column in front.columns
-            if generic_path(str(column)) in names or column in names
-        ]
-        # (in the order of names; the items of repetitions in their order)
-        shown.sort(key=lambda c: names.index(c if c in names else generic_path(str(c))))
-        front = front[shown].dropna(axis="columns", how="all")
-        units = dict(zip(self.decisions["name"], self.decisions["units"]))
-        for table, key in (
-            (self.requirements, "statistic"),
-            (self.objectives, "name"),
-        ):
-            if len(table):
-                units.update(
-                    (name, unit)
-                    for name, unit in zip(table[key], table["units"])
-                    if unit
-                )
-        titles = {}
-        for column in front.columns:
-            unit = units.get(column, units.get(generic_path(str(column)), ""))
-            titles[column] = f"{column} ({unit})" if unit else column
-        count, total = len(front), len(summary)
-        place = " in their groups" if groups else ""
-        if self._is_repeated():
-            total = summary["design"].nunique()
-            count = summary["design"][summary["pareto"].astype(bool)].nunique()
-            place = " in one or more of their groups"
-        text = f"{count} of the {total} designs judged are efficient{place}" + (
-            " and meet the requirements." if len(self.requirements) else "."
-        )
-        if len(front) == 0:
-            return ["## Efficient designs", "", text, ""]
-        return [
-            "## Efficient designs",
-            "",
-            text,
-            "",
-            # (statistics to six digits, as the summary has them in full)
-            *_table(
-                front.rename(columns=titles),
-                [
-                    12 if generic_path(str(c)) in set(self.decisions["name"]) else 6
-                    for c in front.columns
-                ],
-            ),
-        ]
 
     # files
 
@@ -407,7 +294,7 @@ class StudyRecord:  # pylint: disable=too-many-instance-attributes
                         .itertuples(index=False, name=None)
                     ],
                 }
-                for name in _TABLES
+                for name in _COLUMNS
             },
             "frames": {},
         }
@@ -622,14 +509,14 @@ def record_study(
         {
             "scenario": scenario,
             "name": name,
-            "value": inventory._text(value),  # pylint: disable=protected-access
+            "value": text_of(value),
             "units": noted.get(name, {}).get("units", ""),
         }
         for scenario, values in (study.scenarios or {}).items()
         # (one that gives no value is the study as its design space has it)
         for name, value in (values or {"": "no overrides"}).items()
     ]
-    frames["catalog"] = _get_catalog(inventory, catalog)
+    frames["catalog"] = get_catalog_rows(inventory, catalog)
     frames["functions"] = inventory.functions
     frames["objectives"], frames["requirements"] = _get_criteria(
         criteria, summary, noted
@@ -650,7 +537,7 @@ def record_study(
                 [[row.get(column, "") for column in columns] for row in frames[name]],
                 columns,
             )
-            for name, (_, columns) in _TABLES.items()
+            for name, columns in _COLUMNS.items()
         },
     )
 
@@ -920,231 +807,6 @@ _OF_UNITS = (Mean, Quantile, Minimum, Maximum, StandardDeviation)
 """The statistics that have the units of their metric."""
 
 
-def _get_catalog(
-    inventory: Inventory, catalog: Iterable[str] | Mapping[str, str | None]
-) -> list[dict[str, Any]]:
-    """
-    Gets a row for each value of the entries of the catalog that a study uses
-    (see `record_study`), with its source (or a row for a configuration whose
-    values have none).
-
-    Raises:
-        KeyError: if the catalog has no entry of a name, or no entry of the
-            name has a configuration.
-    """
-    texts = {text.casefold() for text in inventory.texts}
-    entries = _infer_entries(inventory, texts)
-    chosen: dict[tuple[str, str], list[str]] = {}  # configurations, if given
-    given = catalog if isinstance(catalog, Mapping) else dict.fromkeys(catalog)
-    for text, configuration in given.items():
-        name, _, reference = text.partition(":")
-        if reference and configuration not in (None, reference):
-            raise ValueError(f"two configurations of {text!r}: {configuration!r}")
-        configuration = configuration or reference or None
-        found = []
-        for get in (get_entry, get_system):
-            try:
-                found.append(get(name))
-            except KeyError:
-                continue
-        if not found:
-            raise KeyError(f"the catalog has no instrument or system {name!r}")
-        # (an instrument and a system may have the same name)
-        having = [
-            (entry, key)
-            for entry in found
-            if (key := _select(entry, configuration)) is not None
-        ]
-        if not having:
-            known = [key for entry in found for key in entry.configurations]
-            raise KeyError(f"no configuration {configuration!r} of {name!r}: {known}")
-        for entry, key in having:
-            entries.setdefault((kind_of(entry), entry.id), entry)
-            keys = chosen.setdefault((kind_of(entry), entry.id), [])
-            if key not in keys:
-                keys.append(key)
-    rows = []
-    for (kind, _), entry in entries.items():
-        if (kind, entry.id) in chosen:
-            used, basis = chosen[kind, entry.id], "given"
-        else:
-            used, basis = _infer_configurations(entry, texts), "inferred"
-        members = _spacecraft_in(entry, texts) or getattr(entry, "spacecraft", ())
-        validations = entry.validation.configurations
-        for key in used:
-            common = {
-                "id": entry.id,
-                "name": entry.name,
-                "kind": kind,
-                "configuration": key,
-                "basis": basis,
-                "tier": validations[key].tier.value,
-            }
-            sources = dict.fromkeys(
-                [
-                    *_provenance_in(entry.configurations[key], members),
-                    *(
-                        (f"{member.id} {name}", origin, source)
-                        for member in members
-                        for name, origin, source in _provenance_in(member)
-                    ),
-                ]
-            )
-            rows += [
-                {**common, "value": value, "origin": origin, "source": source}
-                for value, origin, source in sources
-            ] or [common]
-    return rows
-
-
-def _infer_entries(
-    inventory: Inventory, texts: set[str]
-) -> dict[tuple[str, str], InstrumentEntry | SystemEntry]:
-    """
-    Gets the entries of the catalog that a study holds, and those named among
-    its texts, by kind and identifier, if its functions look up entries of the
-    kind. A system may be built with instruments (its payload), so those named
-    are of a study that looks up systems too, but by names that are not also
-    of a system.
-    """
-    entries = dict(inventory.entries)
-    kinds = inventory.catalog_kinds
-    found = {}
-    if "system" in kinds:
-        systems = map(get_system, get_system_ids())
-        found = {
-            ("system", entry.id): entry
-            for entry in systems
-            if _is_named(entry, texts) or _spacecraft_in(entry, texts)
-        }
-        if "instrument" not in kinds:
-            texts = texts - {
-                name
-                for entry in found.values()
-                for item in (entry, *getattr(entry, "spacecraft", ()))
-                for name in _names_of(item)
-            }
-    if kinds:
-        words = texts | {text.partition(":")[0] for text in texts}
-        for entry in map(get_entry, get_entry_ids()):
-            if _is_named(entry, words):
-                entries.setdefault(("instrument", entry.id), entry)
-    for key, system in found.items():
-        entries.setdefault(key, system)
-    return entries
-
-
-def _infer_configurations(
-    entry: InstrumentEntry | SystemEntry, texts: set[str]
-) -> list[str]:
-    """
-    Gets the configurations of an entry that a study may use: those of its
-    references among the texts (such as `atms:swath_noaa_20`), and, unless it
-    has only references, the default and those named among the texts, by
-    their identifiers or those of their variants (such as `swath`), for any
-    platform, and for the platforms among the texts.
-    """
-    names = _names_of(entry)
-    carriers: list[str | None] = [None]  # (platforms)
-    if isinstance(entry, InstrumentEntry):
-        carriers += [
-            carrier
-            for carrier in dict.fromkeys(
-                name for c in entry.configurations.values() for name in c.platforms
-            )
-            if not texts.isdisjoint(_platform_names(carrier))
-        ]
-    references = [text.partition(":") for text in sorted(texts)]
-    referred = [part for name, _, part in references if part and name in names]
-    words: list[str | None] = [*referred]
-    if not referred or names & texts:
-        words = [None, *sorted(texts), *referred]
-    found = [_select(entry, word, carrier) for word in words for carrier in carriers]
-    return [key for key in dict.fromkeys(found) if key is not None] or [
-        entry.default_configuration
-    ]
-
-
-def _select(
-    entry: InstrumentEntry | SystemEntry,
-    configuration: str | None,
-    carrier: str | None = None,
-) -> str | None:
-    """
-    Gets the identifier of a configuration of an entry of the catalog by its
-    name (ignoring case, or of a variant of an instrument, for a platform if
-    given), of its default by `None`, or `None` if it has none of the name.
-    """
-    keys = {key.casefold(): key for key in entry.configurations}
-    if configuration is not None:
-        configuration = keys.get(configuration.casefold(), configuration)
-    if isinstance(entry, InstrumentEntry):
-        try:
-            return entry.select_configuration(configuration, platform=carrier)
-        except ValueError:
-            return None
-    if configuration is None:
-        return entry.default_configuration
-    return configuration if configuration in entry.configurations else None
-
-
-def _platform_names(carrier: str) -> set[str]:
-    """Gets the names of a platform of an instrument, without case."""
-    try:
-        return _names_of(get_spacecraft(carrier)) | {carrier.casefold()}
-    except KeyError:  # one that is not a spacecraft of the catalog
-        return {carrier.casefold()}
-
-
-def _names_of(entry: Any) -> set[str]:
-    """Gets the names of an entry or a spacecraft of the catalog (its
-    identifier, its name, and its aliases), without case."""
-    names = (entry.id, entry.name, *getattr(entry, "aliases", ()))
-    return {name.casefold() for name in names}
-
-
-def _is_named(entry: Any, texts: set[str]) -> bool:
-    """Whether an entry or a spacecraft of the catalog is named (by its
-    identifier, its name, or an alias, ignoring case) among texts."""
-    return not texts.isdisjoint(_names_of(entry))
-
-
-def _spacecraft_in(entry: InstrumentEntry | SystemEntry, texts: set[str]) -> list[Any]:
-    """Gets the spacecraft of a system that are named among texts."""
-    members = getattr(entry, "spacecraft", ())
-    return [member for member in members if _is_named(member, texts)]
-
-
-def _provenance_in(
-    value: Any, members: Sequence[Any] = ()
-) -> Iterator[tuple[str, str, str]]:
-    """
-    Gets the name, origin, and source of each value within a part of an entry
-    of the catalog that has a provenance, which that of a system may give for
-    each spacecraft (only those of the `members` used).
-    """
-    if isinstance(value, Mapping):
-        items: Iterable[Any] = value.values()
-    elif isinstance(value, (list, tuple)):
-        items = value
-    elif isinstance(value, BaseModel):
-        for name, origin in (getattr(value, "provenance", None) or {}).items():
-            if not isinstance(origin, Mapping):
-                yield name, origin.kind, origin.source
-            elif any(name == member.id for member in members):
-                for part, source in origin.items():
-                    yield f"{name} {part}", source.kind, source.source
-        items = [
-            getattr(value, name)
-            for name in type(value).model_fields
-            if name != "provenance"
-        ]
-    else:
-        return
-    for item in items:
-        yield from _provenance_in(item, members)
-
-
 def _get_settings(
     study: Study,
     definition: dict,
@@ -1221,68 +883,3 @@ _EXTRAS = ("tradespace",)
 def _missing(value: Any) -> Any:
     """Gets `None` for a missing value of a table."""
     return None if value is None or value is pd.NaT or value is pd.NA else value
-
-
-# tables as text
-
-
-def _section(title: str, frame: pd.DataFrame) -> list[str]:
-    """
-    Writes a table under a title, without the columns that are empty (or
-    nothing, if the table is).
-    """
-    if len(frame) == 0:
-        return []
-    empty = [
-        column
-        for column in frame.columns
-        if column == "statistic"  # (which the text of a requirement names)
-        or all(value is None or value == "" for value in frame[column].tolist())
-    ]
-    frame = frame.drop(columns=empty)
-    titles = {c: _CELLS.get(c, str(c).replace("_", " ")) for c in frame.columns}
-    return [f"## {title}", "", *_table(frame.rename(columns=titles))]
-
-
-def _table(frame: pd.DataFrame, digits: Sequence[int] | None = None) -> list[str]:
-    """Writes a table in Markdown, with the numbers of each column to some
-    digits, or else in full."""
-    digits = digits or [0] * frame.shape[1]
-    rows = [[_cell(column) for column in frame.columns], ["---"] * frame.shape[1]] + [
-        [_cell(value, count) for value, count in zip(row, digits)]
-        for row in frame.astype(object).itertuples(index=False, name=None)
-    ]
-    return ["| " + " | ".join(row) + " |" for row in rows] + [""]
-
-
-def _cell(value: Any, digits: int = 0) -> str:
-    """Writes a value in a cell of a table in Markdown (a number to some
-    digits, or in full if 0)."""
-    # pylint: disable=too-many-return-statements
-    if value is None or value is pd.NaT or value is pd.NA:
-        return ""
-    if isinstance(value, (bool, np.bool_)):
-        return "yes" if value else "no"
-    if isinstance(value, (float, np.floating)):
-        if math.isnan(value):
-            return ""
-        if float(value).is_integer() and abs(value) < 1e15:
-            return str(int(value))
-        return f"{value:.{digits}g}" if digits else repr(float(value))
-    if isinstance(value, Mapping):
-        return ", ".join(f"{_cell(k)}: {_cell(item)}" for k, item in value.items())
-    if isinstance(value, (list, tuple)):
-        return ", ".join(map(_cell, value))
-    return _escape(" ".join(str(value).split()))
-
-
-def _escape(text: str) -> str:
-    """
-    Escapes what Markdown would format of text in a table, but code between
-    backquotes, which it shows as it is (except for the bars of tables).
-    """
-    parts = text.split("`")
-    if len(parts) % 2 == 0:  # a backquote without another
-        parts = [text.replace("`", r"\`")]
-    parts[::2] = [re.sub(r"([*<$]|(?<!\w)_)", r"\\\1", part) for part in parts[::2]]
-    return "`".join(parts).replace("|", r"\|")
