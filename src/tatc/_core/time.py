@@ -186,6 +186,24 @@ def to_utc_timestamp(time: datetime | str | np.datetime64) -> pd.Timestamp:
     return stamp.tz_localize("UTC") if stamp.tz is None else stamp.tz_convert("UTC")
 
 
+def get_seconds(
+    times: pd.Series | pd.Index, origin: datetime | pd.Timestamp
+) -> npt.NDArray:
+    """
+    Gets times as seconds after an origin, `NaN` for those that are missing
+    (times without a time zone are in UTC, but the origin must have one).
+
+    Args:
+        times (pandas.Series | pandas.Index): The times.
+        origin (datetime.datetime | pandas.Timestamp): The origin.
+
+    Returns:
+        numpy.typing.NDArray: the seconds
+    """
+    elapsed = pd.DatetimeIndex(pd.to_datetime(times, utc=True)) - pd.Timestamp(origin)
+    return elapsed.total_seconds().to_numpy(dtype=float)
+
+
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 """The epoch of numpy `datetime64` values."""
 

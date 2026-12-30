@@ -38,7 +38,12 @@ from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
 from ..schemas.surface.point import Point
 from .._core.geometry import hash_geometries
-from ._inputs import check_distinct_names, get_instrument_indices, to_geographic
+from ._inputs import (
+    check_distinct_names,
+    get_instrument_indices,
+    get_satellite_option,
+    to_geographic,
+)
 from ._platforms import SATELLITE
 from .._core.time import (
     check_aware,
@@ -361,18 +366,6 @@ class TaskingPlan:
             satellite.model_copy(update={"attitude": self.attitudes[satellite.name]})
             for satellite in self.members
         ]
-
-
-def _get_agility(agility: Agility | Mapping[str, Agility], name: str) -> Agility:
-    """
-    Gets the agility of a satellite (by name), of one agility or a mapping of
-    satellites to agilities.
-    """
-    if isinstance(agility, Agility):
-        return agility
-    if name not in agility:
-        raise ValueError(f"no agility of satellite {name!r}")
-    return agility[name]
 
 
 ORDERS = ("priority", "profit", "flexibility")
@@ -778,7 +771,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     for name, index in imagers.items():
         if index is not None:
             # every satellite that images has an agility
-            _get_agility(agility, name)
+            get_satellite_option(agility, name, "agility")
     imaging = {
         name: (by_name[name], index)
         for name, index in imagers.items()
@@ -950,7 +943,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         records=records,
         by_request=opportunities.groupby("request", sort=False).groups,
         pointing_of=pointing_of,
-        agility_of=lambda name: _get_agility(agility, name),
+        agility_of=lambda name: get_satellite_option(agility, name, "agility"),
         reach_of=lambda name: None if sampled else reach_of(name),
         limit_of=limit_of,
         dwells=dwells,
@@ -1018,7 +1011,7 @@ def _get_observations(
     for name, timeline in timelines.items():
         satellite = by_name[name]
         origin = NADIR_VIEW
-        measure = _get_agility(agility, name) if timeline else None
+        measure = get_satellite_option(agility, name, "agility") if timeline else None
         slews = get_slew_times(timeline, measure) if timeline else []
         for image, slew in zip(timeline, slews):
             opportunity = records[image.opportunity]

@@ -20,8 +20,10 @@ from skyfield.api import wgs84
 from ...schemas import GroundStation, Relay, Satellite
 from ...schemas.communication import Receiver, Transmitter
 from ...utils.link_budget import compute_link_rate
+from ..._core.arrays import expand_counts
 from ..._core.time import (
     check_aware,
+    get_seconds,
     index_orbit_track,
     to_time_from_offsets,
     to_utc_timestamp,
@@ -147,18 +149,11 @@ def _get_cells(
     offset (seconds) from the start of the middle of the overlap (`offset`).
     """
     step_s = step.total_seconds()
-    reference = to_utc_timestamp(start)
-    first = (
-        (pd.to_datetime(contacts["start"], utc=True) - reference).dt.total_seconds()
-    ).to_numpy(dtype=float)
-    last = (
-        (pd.to_datetime(contacts["end"], utc=True) - reference).dt.total_seconds()
-    ).to_numpy(dtype=float)
+    first, last = (get_seconds(contacts[c], start) for c in ("start", "end"))
     k0 = np.floor(first / step_s).astype(np.int64)
     k1 = np.maximum(np.ceil(last / step_s).astype(np.int64), k0)
     counts = k1 - k0
-    contact = np.repeat(np.arange(len(contacts)), counts)
-    within = np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
+    contact, within = expand_counts(counts)
     cell = np.repeat(k0, counts) + within
     low = np.maximum(np.repeat(first, counts), cell * step_s)
     high = np.minimum(np.repeat(last, counts), (cell + 1) * step_s)

@@ -20,6 +20,7 @@ from tatc._core.time import (
     check_times,
     get_elapsed_time,
     get_local_solar_hours,
+    get_seconds,
     index_orbit_track,
     shift_time,
     to_time,
@@ -150,6 +151,35 @@ class TestTime(unittest.TestCase):
                 window.overlap(NAIVE - timedelta(days=1), NAIVE + timedelta(days=1)),
                 (AWARE, AWARE + timedelta(days=1)),
             )
+
+    def test_get_seconds(self):
+        """
+        Tests that times are seconds after an origin in any time zone, missing
+        ones `NaN`, of a series (whatever its index) or an index.
+        """
+        origin = AWARE.astimezone(ZoneInfo("America/New_York"))
+        times = pd.Series(
+            [AWARE + timedelta(seconds=1.5), pd.NaT, AWARE - timedelta(hours=1)],
+            index=[7, 7, 3],
+        )
+        np.testing.assert_array_equal(get_seconds(times, origin), [1.5, np.nan, -3600])
+        known = pd.DatetimeIndex(times.dropna())
+        np.testing.assert_array_equal(get_seconds(known, origin), [1.5, -3600])
+
+    def test_get_seconds_of_none(self):
+        """Tests that columns without times, of any type, have no seconds."""
+        for empty in (pd.Series(dtype=object), pd.Series([], dtype="datetime64[ns]")):
+            seconds = get_seconds(empty, AWARE)
+            self.assertEqual((seconds.dtype, len(seconds)), (np.dtype(float), 0))
+        missing = get_seconds(pd.Series([None, None], dtype=object), AWARE)
+        self.assertTrue(np.isnan(missing).all())
+
+    def test_get_seconds_takes_naive_times_but_no_naive_origin(self):
+        """Tests that times without a time zone are in UTC, unlike an origin."""
+        times = pd.Series([NAIVE + timedelta(seconds=2)])
+        self.assertEqual(get_seconds(times, AWARE).tolist(), [2.0])
+        with self.assertRaises(TypeError):
+            get_seconds(times, NAIVE)
 
     def test_to_time_matches_skyfield(self):
         """

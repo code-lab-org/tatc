@@ -27,6 +27,7 @@ from skyfield.timelib import Time
 from skyfield.toposlib import GeographicPosition
 
 from .. import config
+from .._core.arrays import expand_counts
 from .._core.deprecation import deprecate
 from ..constants import de421
 from ..schemas import (
@@ -598,8 +599,7 @@ def _compute_step_footprints(
     # the start to the end of its span, for all steps at once
     half = np.asarray(half_spans, dtype=float)[index]
     counts = np.ceil(2 * half / max_substep).astype(int) + 1
-    step = np.repeat(np.arange(len(index)), counts)
-    position = np.arange(np.sum(counts)) - np.repeat(np.cumsum(counts) - counts, counts)
+    step, position = expand_counts(counts)
     offset = half[step] * (2 * position / (counts[step] - 1) - 1)
     # the sub-times, as offsets from the earliest time (without building a
     # datetime for each)

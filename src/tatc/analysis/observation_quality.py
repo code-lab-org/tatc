@@ -21,6 +21,7 @@ import pandas as pd
 
 from ..schemas import AllInstruments, AllPlatforms
 from .._core.results import get_observation_times
+from .._core.time import get_seconds
 from ._frames import get_instruments, get_platform_lookup, get_platforms
 from ._inputs import get_chances
 from .sample_sizes import _get_sized_instrument, _name_receivers, compute_sample_sizes
@@ -315,7 +316,7 @@ def simulate_clear_sky(
         latent = noise
     else:
         times = get_observation_times(observations, time_column)
-        seconds = np.asarray((times - times.min()).dt.total_seconds(), dtype=float)
+        seconds = get_seconds(times, times.min())
         codes = pd.factorize(observations["target_hash"].to_numpy())[0]
         order = np.lexsort((seconds, codes))
         # the correlation with the previous observation of the same target

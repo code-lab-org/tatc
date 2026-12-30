@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from .._core.geometry import hash_geometries
-from .._core.time import check_time_window
+from .._core.time import check_time_window, get_seconds
 from .._core.results import get_observation_times
 from .communications.commanding import compute_command_times
 from ._inputs import get_chances, get_quantile_names, to_geographic
@@ -407,7 +407,7 @@ def _get_onset_density(
     rates = np.asarray(density, dtype=float)
     if not np.all(np.isfinite(rates)) or np.any(rates < 0):
         raise ValueError("the density of onsets must be finite and non-negative")
-    breaks = np.asarray((index - start).total_seconds(), dtype=float)
+    breaks = get_seconds(index, start)
     if len(breaks) == 0 or breaks[0] > 0:
         # no onsets before the first time
         breaks = np.concatenate([[0.0], breaks])
@@ -780,14 +780,14 @@ def compute_response_statistics(
         starts, times = _get_intervals(observations, time_column)
         times = times.where(starts.notna())
         # (onsets after its start, at once: see _split_immediate)
-        answers = np.asarray((starts - start).dt.total_seconds(), dtype=float)
+        answers = get_seconds(starts, start)
     else:
         times = get_observation_times(observations, time_column)
-        answers = np.asarray((times - start).dt.total_seconds(), dtype=float)
-    seconds = np.asarray((times - start).dt.total_seconds(), dtype=float)
+        answers = get_seconds(times, start)
+    seconds = get_seconds(times, start)
     if delivered:
         downlinked = _get_times(observations["downlinked"])
-        answers = np.asarray((downlinked - start).dt.total_seconds(), dtype=float)
+        answers = get_seconds(downlinked, start)
         answers = np.where(np.isnan(answers), np.inf, answers)
         if as_intervals:
             # data sent during an observation does not deliver later onsets
@@ -1010,7 +1010,7 @@ def select_captures(
     start, end, length = _get_period(start, end)
     breaks, rates = _get_onset_density(onset_density, start, end)
     times = get_observation_times(observations, time_column)
-    seconds = np.asarray((times - start).dt.total_seconds(), dtype=float)
+    seconds = get_seconds(times, start)
     candidates = np.flatnonzero((seconds >= 0) & (seconds <= length))
     codes, keys = pd.factorize(observations["target_hash"].to_numpy()[candidates])
     # each target's distinct times, in order (the first observation of each)
@@ -1226,7 +1226,7 @@ def estimate_onset_density(
             f"the uniform fraction must be from 0 to 1, not {uniform_fraction}"
         )
     repeat = None if period is None else period.total_seconds()
-    positions = np.asarray((times - start).total_seconds(), dtype=float)
+    positions = get_seconds(times, start)
     if repeat is not None:
         positions = np.mod(positions, repeat)
     positions, values = positions[values > 0], values[values > 0]

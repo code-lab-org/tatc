@@ -18,8 +18,9 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from .._core.time import to_utc_timestamp
+from .._core.time import get_seconds, to_utc_timestamp
 from ..schemas import Satellite
+from ._inputs import check_satellite_names
 from .communications._observation_data import _get_rates, get_column
 from .communications.link_sampling import _get_terminals
 from ._timelines import _Image
@@ -229,12 +230,7 @@ def combine_downlinks(
         return np.zeros(1), np.zeros(0)
     origin = to_utc_timestamp(period[0])
     duration = (to_utc_timestamp(period[1]) - origin).total_seconds()
-    starts, ends = (
-        (pd.to_datetime(downlinks[column], utc=True) - origin)
-        .dt.total_seconds()
-        .to_numpy(dtype=float)
-        for column in ("start", "end")
-    )
+    starts, ends = (get_seconds(downlinks[c], origin) for c in ("start", "end"))
     # (a missing time is of no downlink)
     rows = (ends > starts) & (ends > 0) & (starts < duration)
     downlinks, starts, ends = downlinks[rows], starts[rows], ends[rows]
@@ -318,9 +314,7 @@ def select_downlinks(
     if missing:
         raise ValueError(f"downlinks without columns {sorted(missing)}")
     owners = get_column(downlinks, "satellite")
-    unknown = sorted({str(n) for n in owners if n is not None and n not in names})
-    if unknown:
-        raise ValueError(f"downlinks of unknown satellites: {unknown[:5]}")
+    check_satellite_names((n for n in owners if n is not None), names, "downlinks")
     return {
         name: downlinks[owners == name]
         for name in dict.fromkeys(owners)

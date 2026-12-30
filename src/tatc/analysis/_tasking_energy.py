@@ -19,11 +19,12 @@ import pandas as pd
 
 from .._core.time import to_utc_timestamp
 from ..schemas import PowerLoads, PowerSupply, Satellite
+from ._inputs import get_satellite_option
 from ._tasking_storage import combine_downlinks, select_downlinks
 from ._timelines import _Image
 from .communications._observation_data import get_column
 from .communications.link_sampling import _get_terminals
-from .energy import _check_names, _find_sunlight, _get_option
+from .energy import _check_names, _find_sunlight
 
 _TOLERANCE = 1e-9
 """The tolerance of the energy discharged beyond that allowed, as a share of
@@ -222,21 +223,6 @@ class EnergyLimit:
         ]
 
 
-def _get_battery_power(
-    supply: PowerSupply, load: npt.NDArray, sunlit: npt.NDArray
-) -> npt.NDArray:
-    """
-    Gets the power (watts) drawn from a battery by loads, negative as it
-    charges, while sunlit or not (see `compute_energy_balance`).
-    """
-    direct = supply.array_power * supply.daylight_efficiency
-    surplus = np.maximum(supply.array_power - load / supply.daylight_efficiency, 0)
-    drawn = np.where(sunlit, np.maximum(load - direct, 0), load)
-    return (
-        drawn - np.where(sunlit, surplus * supply.eclipse_efficiency, 0)
-    ) / supply.discharge_efficiency
-
-
 def _name_transmitters(satellite: Satellite, downlinks: pd.DataFrame) -> pd.DataFrame:
     """
     Names the transmitters of the downlinks of a satellite that name none: one
@@ -308,7 +294,7 @@ def _get_energy_limit(
     base = loads.idle + sending * (loads.transmitting or 0.0)
 
     def accumulate(load: npt.NDArray) -> npt.NDArray:
-        power = _get_battery_power(supply, load, sunlit)
+        power = supply.get_battery_power(load, sunlit)
         return np.r_[0.0, np.cumsum(power * np.diff(times))]
 
     capacity = supply.battery_capacity * 3600
@@ -375,8 +361,8 @@ def get_energy_limits(
             satellite,
             index,
             (
-                _get_option(supply, satellite, "supply"),
-                _get_option(loads, satellite, "loads"),
+                get_satellite_option(supply, name, "supply"),
+                get_satellite_option(loads, name, "loads"),
             ),
             selected.get(name),
             period,

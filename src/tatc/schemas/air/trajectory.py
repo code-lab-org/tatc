@@ -28,7 +28,11 @@ from skyfield.timelib import Time
 
 from ..._core.cache import get_cached
 from ..._core.geometry import WGS84_GEOD
-from ..._core.ellipsoid import geodetic_to_rectangular, rectangular_to_geodetic
+from ..._core.ellipsoid import (
+    geodetic_to_rectangular,
+    get_local_axes,
+    rectangular_to_geodetic,
+)
 from ...utils._rays import earth_fixed_to_geocentric
 from ..._core.time import get_elapsed_time, shift_time, to_time, to_utc
 from ._paths import (
@@ -50,29 +54,6 @@ Finite = Annotated[float, Field(allow_inf_nan=False)]
 Latitude = Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)]
 Longitude = Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)]
 Speed = Annotated[float, Field(ge=0, allow_inf_nan=False)]
-
-
-def _get_local_axes(
-    longitude: npt.NDArray, latitude: npt.NDArray
-) -> tuple[npt.NDArray, npt.NDArray]:
-    """
-    Gets the Earth-fixed unit vectors toward the local (geodetic) east and
-    north.
-
-    Args:
-        longitude (numpy.typing.NDArray): The longitudes (degrees).
-        latitude (numpy.typing.NDArray): The geodetic latitudes (degrees).
-
-    Returns:
-        tuple[numpy.typing.NDArray, numpy.typing.NDArray]: the east and north
-            unit vectors (shape (3, N))
-    """
-    lon, lat = np.radians(longitude), np.radians(latitude)
-    east = np.array([-np.sin(lon), np.cos(lon), np.zeros_like(lon)])
-    north = np.array(
-        [-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)]
-    )
-    return east, north
 
 
 def _interpolate_hermite(
@@ -455,7 +436,7 @@ class Trajectory(BaseModel):
         longitude = np.asarray(self.longitude, dtype=float)
         latitude = np.asarray(self.latitude, dtype=float)
         position = geodetic_to_rectangular(longitude, latitude, self.altitude)
-        east, north = _get_local_axes(longitude, latitude)
+        east, north, _ = get_local_axes(longitude, latitude)
         parts = self._get_parts()
         track = None if self.track is None else np.radians(self.track)
         speed = (

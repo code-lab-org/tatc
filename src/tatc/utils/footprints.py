@@ -23,6 +23,7 @@ from skyfield.timelib import Time
 from skyfield.toposlib import GeographicPosition
 
 from .. import config, constants
+from .._core.arrays import expand_counts
 from .._core.ellipsoid import (
     geodetic_to_rectangular,
     get_axes,
@@ -331,10 +332,8 @@ def _clip_view(
             np.degrees(np.arccos(np.clip(np.sum(unit * following, axis=0), -1, 1)))
         ).astype(int),
     )
-    index = np.repeat(np.arange(unit.shape[1]), count)
-    fraction = (np.arange(len(index)) - np.repeat(np.cumsum(count) - count, count)) / (
-        count[index]
-    )
+    index, offset = expand_counts(count)
+    fraction = offset / count[index]
     direction = unit[:, index] * (1 - fraction) + following[:, index] * fraction
     if max_range is not None:
         pole, level_axes = _get_projection_axes(direction, pole, along, cross)

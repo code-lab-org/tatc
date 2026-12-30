@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
+from .._core.arrays import expand_counts
 from ..utils._grids import (
     LATITUDE_NAMES,
     LONGITUDE_NAMES,
@@ -273,8 +274,7 @@ def _get_polygons(
     # the corners of each strip: along the top edge, then back along the bottom
     length = end - start + 2
     total = 2 * length
-    run = np.repeat(np.arange(len(row)), total)
-    position = np.arange(len(run)) - np.repeat(np.cumsum(total) - total, total)
+    run, position = expand_counts(total)
     top = position < length[run]
     column = start[run] + np.where(top, position, total[run] - 1 - position)
     strips = shapely.polygons(

@@ -17,6 +17,7 @@ from shapely import geometry as geo
 from skyfield.api import wgs84
 from skyfield.framelib import itrs
 
+from .._core.arrays import expand_counts
 from .._core.deprecation import deprecate
 from ..constants import EARTH_MU, EARTH_POLAR_RADIUS
 from ..schemas import (
@@ -329,8 +330,7 @@ def _refine_window_periods(
     counts = np.maximum(
         1, np.ceil((window_upper - window_lower) / part_duration).astype(int)
     )
-    window = np.repeat(np.arange(len(counts)), counts)
-    offset = np.arange(len(window)) - np.repeat(np.cumsum(counts) - counts, counts)
+    window, offset = expand_counts(counts)
     width = (window_upper - window_lower)[window] / counts[window]
     # each part ends exactly where the next begins, so that their periods merge
     part_lower = window_lower[window] + offset * width

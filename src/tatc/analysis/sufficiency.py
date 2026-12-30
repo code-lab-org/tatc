@@ -27,8 +27,9 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
+from .._core.arrays import expand_counts
 from .._core.results import get_observation_times
-from .._core.time import get_elapsed_time, get_local_solar_hours
+from .._core.time import get_elapsed_time, get_local_solar_hours, get_seconds
 from ._inputs import get_quantile_names
 from ._targets import get_naive_utc, get_targets, group_overlapping
 from ._fields import (
@@ -38,14 +39,6 @@ from ._fields import (
     sample_values,
     select_places,
 )
-
-
-def _get_seconds(times: pd.Series | pd.Index, origin: datetime) -> np.ndarray:
-    """
-    Gets times as seconds after an origin.
-    """
-    times = pd.DatetimeIndex(pd.to_datetime(times, utc=True))
-    return np.asarray((times - pd.Timestamp(origin)).total_seconds(), dtype=float)
 
 
 def _get_samples(
@@ -185,8 +178,7 @@ def _sample_periods(samples: pd.DataFrame, interval: timedelta) -> pd.DataFrame:
     first = np.where(known, np.minimum(-((epoch - start) // step), 0), 0)
     last = np.where(known, np.maximum((end - epoch) // step, 0), 0)
     counts = (last - first + 1).astype(int)
-    index = np.repeat(np.arange(len(samples)), counts)
-    offset = np.arange(np.sum(counts)) - np.repeat(np.cumsum(counts) - counts, counts)
+    index, offset = expand_counts(counts)
     multiple = first[index] + offset
     expanded = samples.iloc[index].reset_index(drop=True)
     expanded["time"] = time[index] + pd.to_timedelta(multiple * step, unit="ns")
@@ -411,7 +403,7 @@ def estimate_sampling_error(
         sample_interval=sample_interval,
         period=(start, end),
     )
-    seconds = _get_seconds(samples["time"], start)
+    seconds = get_seconds(samples["time"], start)
     codes, keys = pd.factorize(samples["target_hash"].to_numpy())
     # the decorrelation time of each observed target
     if isinstance(decorrelation_time, (Mapping, pd.Series)):
@@ -528,7 +520,7 @@ def compute_revisit_statistics(
         sample_interval=sample_interval,
         period=(start, end),
     )
-    seconds = _get_seconds(samples["time"], start)
+    seconds = get_seconds(samples["time"], start)
     codes, keys = pd.factorize(samples["target_hash"].to_numpy())
     groups = len(keys)
     # the samples of each target in order of time, and the gaps between them
