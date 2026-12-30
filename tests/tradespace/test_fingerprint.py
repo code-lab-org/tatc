@@ -7,10 +7,12 @@ Unit tests for fingerprints of the definitions of trade studies.
 import ast
 import functools
 import importlib
+import importlib.util
 import os
 import tempfile
 import subprocess
 import sys
+import time
 import unittest
 import warnings
 from types import SimpleNamespace
@@ -166,9 +168,33 @@ def _space(high=4, fixed=1.0, spread=1.0):
 
 
 _SCRIPT = """
+import dataclasses
+from typing import Annotated
+from pydantic import BaseModel
 from tatc.tradespace import DesignSpace, Integer, Study, Uncertain
+@dataclasses.dataclass(frozen=True)
+class OneOf:
+    options: frozenset
+class Model(BaseModel):
+    x: float = 1.0
+    parent: "Model | None" = None
+    kind: Annotated[str, OneOf(frozenset({"a", "b", "c", "d"}))] = "a"
+    kinds: list[Annotated[str, OneOf(frozenset({"a", "b", "c", "d"}))]] = []
+class Holder(BaseModel):
+    options: set[str] = set()
+def make(k, j):
+    class Inner:
+        value = k
+    class Made:
+        inner = Inner
+        other = j % 2
+    return Made
+class Uses:
+    holder = Holder(options={"a", "b", "c", "d"})
+    models = frozenset({Model, Holder, OneOf})
+    made = frozenset(make(i % 4, i) for i in range(8))
 space = DesignSpace(a=Integer(1, 4), names={"x", "y", "z"}, noise=Uncertain.uniform(0, 1))
-study = Study(space, lambda d: d, lambda d: {"v": d.a in {"p", "q"}})
+study = Study(space, lambda d: d, lambda d: {"v": d.a in {"p", "q"}, "x": Model().x, "y": Uses.holder})
 print(study.fingerprint)
 """
 
@@ -712,6 +738,10 @@ class TestDescriptions(unittest.TestCase):
                 sys.modules.pop("tatc_own_attributes", None)
 
 
+_USE = "def f(n):\n    return A(x=n).x\n"
+"""The source of a function that uses a class `A` of the study's own."""
+
+
 class TestOwnClasses(unittest.TestCase):
     """
     Unit tests for the descriptions of the classes and objects of a study's
@@ -745,6 +775,580 @@ class TestOwnClasses(unittest.TestCase):
         # the code of the methods of the class
         edited = classes("{'v': d.a + self.k}")
         self.assertNotEqual(get_fingerprint(f=score(1)), get_fingerprint(f=edited(1)))
+
+    @staticmethod
+    def _define(source, shift=0):
+        """Gets a function `f` of the study's own by the source of its module,
+        after some empty lines."""
+        namespace = {"__name__": "__main__"}
+        source = (
+            "import dataclasses\n"
+            "from typing import Annotated, Any, ClassVar, NamedTuple, Optional, Union\n"
+            "import pydantic\n"
+            "from pydantic import AfterValidator, BaseModel, ConfigDict, Discriminator\n"
+            "from pydantic import Field, PrivateAttr, Tag, field_validator\n"
+            "from pydantic import AnyUrl, TypeAdapter, model_validator\n"
+            "from typing import Dict, Generic, TypeVar as PlainTypeVar\n"
+            "import decimal, pathlib, re, uuid\n"
+            "from typing_extensions import TypeAliasType, TypedDict, TypeVar\n"
+            "from tatc.schemas import Instrument\n"
+            "from tatc.sizing import SpacecraftSizing\n" + "\n" * shift + source
+        )
+        exec(source, namespace)  # pylint: disable=exec-used
+        return namespace["f"]
+
+    def test_lines(self):
+        """Neither the lines of classes nor what Python and pydantic keep of
+        them change fingerprints, but their values do."""
+        use = "def f(n):\n    return A().x\n"
+        for source in (
+            "class A:\n    x: float = 1.0\n" + use,
+            "class A(NamedTuple):\n    x: float = 1.0\n" + use,
+            "@dataclasses.dataclass\nclass A:\n    x: float = 1.0\n" + use,
+            "class A(BaseModel):\n    x: float = 1.0\n" + use,
+            "class A(SpacecraftSizing):\n    x: float = 1.0\n" + use,
+            "def f(n):\n    class A:\n        x: float = 1.0\n    return A().x\n",
+        ):
+            with self.subTest(source=source):
+                before = get_fingerprint(self._define(source))
+                # (lines beyond 255 have other instructions)
+                for shift in (0, 1, 300):
+                    moved = self._define(source, shift)
+                    self.assertEqual(before, get_fingerprint(moved))
+                edited = self._define(source.replace("1.0", "2.0"))
+                self.assertNotEqual(before, get_fingerprint(edited))
+
+    def test_fields_of_models(self):
+        """What changes the values that the fields of the study's own pydantic
+        models take changes fingerprints."""
+        check = "def check(v):\n    return v + 1\n"
+        use = "def f(n):\n    return A(x=n).x\n"
+        for source, old, new in (
+            ("class A(BaseModel):\n    x: float\n", "float", "int"),
+            ("class A(BaseModel):\n    x: float = Field(1, gt=0)\n", "gt=0", "gt=1"),
+            (
+                "class A(BaseModel):\n    x: tuple = Field(default_factory=lambda: (1,))\n",
+                "(1,)",
+                "(2,)",
+            ),
+            (
+                "class A(BaseModel):\n    x: float\n    _y: int = PrivateAttr(1)\n",
+                "PrivateAttr(1)",
+                "PrivateAttr(2)",
+            ),
+            (
+                check
+                + "class A(BaseModel):\n    x: Annotated[float, AfterValidator(check)]\n",
+                "v + 1",
+                "v + 2",
+            ),
+            (
+                check + "class A(BaseModel):\n"
+                "    x: list[Annotated[float, AfterValidator(check)]]\n",
+                "v + 1",
+                "v + 2",
+            ),
+            (
+                "class B(BaseModel):\n    y: float = 1\n"
+                "class A(BaseModel):\n    x: list[B]\n",
+                "y: float = 1",
+                "y: float = 2",
+            ),
+        ):
+            with self.subTest(source=source):
+                before = get_fingerprint(self._define(source + use))
+                self.assertEqual(before, get_fingerprint(self._define(source + use)))
+                edited = self._define(source.replace(old, new) + use)
+                self.assertNotEqual(before, get_fingerprint(edited))
+
+    def _check_edits(self, *cases):
+        """Checks that sources give the same fingerprints when they are defined
+        again on other lines, and others when they are edited (each case is a
+        source of a class `A`, a part of it, and what replaces it)."""
+        for source, old, new in cases:
+            with self.subTest(source=source, new=new):
+                self.assertIn(old, source)
+                before = get_fingerprint(self._define(source + _USE))
+                moved = self._define(source + _USE, 3)
+                self.assertEqual(before, get_fingerprint(moved))
+                edited = self._define(source.replace(old, new) + _USE)
+                self.assertNotEqual(before, get_fingerprint(edited))
+
+    def test_validators_of_models(self):
+        """The modes, fields, and order of the validators of models change
+        fingerprints, as does the function that runs after a model is made."""
+        validator = (
+            "class A(BaseModel):\n    x: float\n    y: float = 1\n"
+            "    @field_validator('x', mode='after')\n    @classmethod\n"
+            "    def g(cls, v):\n        return v\n"
+        )
+        first = "    @model_validator(mode='after')\n    def g(self):\n        return self\n"
+        second = first.replace("def g", "def h")
+        model = "class A(BaseModel):\n    x: float\n"
+        self._check_edits(
+            (validator, "'after'", "'before'"),
+            (validator, "'x', mode", "'y', mode"),
+            (validator, "return v", "return v + 1"),
+            (model + first + second, first + second, second + first),
+            (
+                model + "    _y: int = PrivateAttr(1)\n"
+                "    def model_post_init(self, context):\n        self.x + 1\n",
+                "self.x + 1",
+                "self.x + 2",
+            ),
+        )
+
+    def test_settings_of_models(self):
+        """The configuration of models and the settings of their fields change
+        fingerprints, but not their documentation."""
+        config = (
+            "class A(BaseModel):\n    model_config = ConfigDict(extra='allow')\n"
+            "    x: float\n"
+        )
+        field = (
+            "class A(BaseModel):\n    x: float = Field('1', validate_default=True)\n"
+        )
+        alias = "class A(BaseModel):\n    x: float = Field(1, alias='p')\n"
+        pattern = f"class A(BaseModel):\n    x: str = Field(pattern='{'a' * 300}b')\n"
+        self._check_edits(
+            (config, "allow", "forbid"),
+            (field, "=True", "=False"),
+            (alias, "'p'", "'q'"),
+            (alias, "alias", "validation_alias"),
+            (pattern, "ab'", "ac'"),
+        )
+        use = "def f(n):\n    return A(p=n).x\n"
+        documented = alias.replace("alias", "title='X', description='Y', alias")
+        self.assertEqual(
+            get_fingerprint(self._define(alias + use)),
+            get_fingerprint(self._define(documented + use)),
+        )
+
+    def test_types_of_fields(self):
+        """The annotations of the classes that are the types of the fields of
+        models change fingerprints, as do type aliases, discriminators, and
+        constraints of the study's own."""
+        use = "class A(BaseModel):\n    x: B\n"
+        named = "y: float"
+        check = "def check(v):\n    return v + 1\n"
+        checked = "y: Annotated[float, AfterValidator(check)]"
+        offset = (
+            "class Offset:\n    def __init__(self, k):\n        self.k = k\n"
+            "    def __get_pydantic_core_schema__(self, source, handler):\n"
+            "        return handler(source)\n    def g(self, v):\n        return v + 1\n"
+            "class A(BaseModel):\n    x: Annotated[float, Offset(1)]\n"
+        )
+        union = (
+            "def kind(v):\n    return 'i' if v > 1 else 'f'\n"
+            "class A(BaseModel):\n    x: Annotated[Union[Annotated[int, Tag('i')], "
+            "Annotated[float, Tag('f')]], Discriminator(kind)]\n"
+        )
+        alias = (
+            "P = TypeAliasType('P', Annotated[float, Field(gt=0)])\n"
+            "class A(BaseModel):\n    x: P\n"
+        )
+        cases = []
+        for kind in (
+            "@dataclasses.dataclass\nclass B:\n    ",
+            "@pydantic.dataclasses.dataclass\nclass B:\n    ",
+            "class B(TypedDict):\n    ",
+            "class B(NamedTuple):\n    ",
+        ):
+            cases.append((kind + named + "\n" + use, "y: float", "y: int"))
+            cases.append((check + kind + checked + "\n" + use, "v + 1", "v + 2"))
+        # an attribute of the name of that of a validator
+        named_func = (
+            "@dataclasses.dataclass\nclass B:\n    y: float = 1\n"
+            "    def func(self):\n        return 1\n"
+            "class A(BaseModel):\n    x: Optional[B] = None\n"
+        )
+        self._check_edits(
+            *cases,
+            (
+                "class B(TypedDict, total=True):\n    y: float\n" + use,
+                "total=True",
+                "total=False",
+            ),
+            (named_func, "= 1\n", "= 2\n"),
+            (offset, "Offset(1)", "Offset(2)"),
+            (offset, "v + 1", "v - 1"),
+            (union, "v > 1", "v > 2"),
+            (alias, "gt=0", "gt=1"),
+            (alias.replace("x: P", "x: list[P]"), "gt=0", "gt=1"),
+        )
+
+    def test_pydantic_dataclasses(self):
+        """The fields of the study's own pydantic dataclasses change
+        fingerprints, as those of its models do."""
+        kind = "@pydantic.dataclasses.dataclass\nclass A:\n    "
+        check = "def check(v):\n    return v + 1\n"
+        self._check_edits(
+            (kind + "x: float = Field(1, gt=0)\n", "gt=0", "gt=1"),
+            (kind + "x: float = Field(1, gt=0)\n", "float", "int"),
+            (kind + "x: float = Field(1, gt=0)\n", "(1,", "(2,"),
+            (kind + "x: tuple = Field(default_factory=lambda: (1,))\n", "1,", "2,"),
+            (
+                check + kind + "x: Annotated[float, AfterValidator(check)]\n",
+                "v + 1",
+                "v + 2",
+            ),
+            (
+                kind.replace("dataclass\n", "dataclass(config={'strict': True})\n")
+                + "x: float\n",
+                "True",
+                "False",
+            ),
+        )
+
+    def test_classes_defined_later(self):
+        """The fingerprint of a model that refers to a class defined after it is
+        the same before and after its first use."""
+        name = "tatc_own_later"
+        for kind in ("class A(BaseModel):", "@dataclass\nclass A:"):
+            source = (
+                "from __future__ import annotations\n"
+                "from typing import Optional\n"
+                "from pydantic import BaseModel\n"
+                "from pydantic.dataclasses import dataclass\n"
+                + kind
+                + "\n    b: Optional[B] = None\n"
+                "class B(BaseModel):\n    y: float = 1\n"
+                "def f(n):\n    return A(b={}).b.y\n"
+            )
+            prints = []
+            # (pydantic finds the classes in the module, by its name)
+            for edited in (source, source.replace("y: float = 1", "y: float = 2")):
+                with (
+                    self.subTest(kind=kind),
+                    tempfile.TemporaryDirectory() as directory,
+                ):
+                    path = Path(directory, f"{name}.py")
+                    path.write_text(edited, encoding="utf-8")
+                    spec = importlib.util.spec_from_file_location(name, path)
+                    module = importlib.util.module_from_spec(spec)
+                    with mock.patch.dict(sys.modules, {name: module}):
+                        spec.loader.exec_module(module)
+                        before = get_fingerprint(module.f)
+                        module.f(1)
+                        self.assertEqual(before, get_fingerprint(module.f))
+                    prints.append(before)
+            self.assertEqual(len(set(prints)), 2)
+
+    def test_values_of_classes(self):
+        """The constants of classes change fingerprints, also those that are
+        objects, and their mutable containers are noted as unseen."""
+        # pylint: disable=protected-access
+        use = "    x: Any = None\n    def __init__(self, x):\n        self.x = x\n"
+        self._check_edits(
+            (
+                "import numpy as np\nclass A:\n    w: Any = np.ones(2)\n" + use,
+                "(2",
+                "(3",
+            ),
+            (
+                "class B:\n    def g(self):\n        return 1\nclass A:\n    b = B()\n"
+                + use,
+                "return 1",
+                "return 2",
+            ),
+        )
+        for source, unseen in (
+            ("class A:\n    rates: dict = {'a': 1}\n", ["A.rates (a dict)"]),
+            ("class A:\n    rates: dict = {}\n", []),
+            (
+                "class A(BaseModel):\n    rates: ClassVar[dict] = {'a': 1}\n",
+                ["A.rates (a dict)"],
+            ),
+            ("class A(NamedTuple):\n    x: float = 1\n", []),
+            ("import abc\nclass A(abc.ABC):\n    __slots__ = ('x',)\n", []),
+            ("import enum\nclass A(enum.Enum):\n    X = 1\n", []),
+            ("@dataclasses.dataclass\nclass A:\n    x: float = Field(1, gt=0)\n", []),
+        ):
+            with self.subTest(source=source):
+                function = self._define(source + "def f(n):\n    return A\n")
+                self.assertEqual(fingerprint._define(f=function)[1], unseen)
+
+    def test_classes_are_described_once(self):
+        """Classes that refer to one another by many paths are described once
+        each, and those of the same name apart."""
+        count = 12
+        source = "".join(
+            f"class N{i}(BaseModel):\n    kind: str = '{i}'\n    k: int = 7{i}\n"
+            "    child: 'Optional[Node]' = None\n"
+            for i in range(count)
+        )
+        names = ", ".join(f"N{i}" for i in range(count))
+        source += (
+            f"Node = Union[{names}]\n"
+            f"for kind in ({names}):\n"
+            "    kind.model_rebuild(_types_namespace=globals())\n"
+            "def f(n):\n    return N0\n"
+        )
+        function = self._define(source)
+        start = time.perf_counter()
+        definition = get_definition(f=function)
+        self.assertLess(time.perf_counter() - start, 10)
+        self.assertEqual(set(definition["classes"]), {f"N{i}" for i in range(count)})
+        edited = get_definition(f=self._define(source.replace("= 711", "= 0")))
+        self.assertEqual(
+            compare_definitions(definition, edited),
+            ["class.N11.fields.k.default: 711 -> 0"],
+        )
+        same = (
+            "def make(k):\n    class B:\n        value = k\n    return B\n"
+            "class A:\n    one = make(1)\n    other = make(2)\n"
+            "    x: Any = None\n    def __init__(self, x):\n        self.x = x\n"
+        )
+        self._check_edits((same, "make(1)", "make(3)"), (same, "make(2)", "make(3)"))
+
+    def test_order_of_classes(self):
+        """The order of the fields of classes, and of the validators of those
+        that are not pydantic's, change fingerprints."""
+        fields = "    y: float = 1\n", "    x: float = 1\n"
+        validators = [
+            f"    @field_validator('y')\n    @classmethod\n    def {name}(cls, v):\n"
+            f"        return {value}\n"
+            for name, value in (("g", "v + 1"), ("h", "v * 2"))
+        ]
+        self._check_edits(
+            *(
+                (kind + "".join(fields), "".join(fields), "".join(fields[::-1]))
+                for kind in (
+                    "class A(BaseModel):\n",
+                    "@pydantic.dataclasses.dataclass(repr=False, eq=False)\nclass A:\n",
+                )
+            ),
+            (
+                "@dataclasses.dataclass\nclass B:\n    y: float\n"
+                + "".join(validators)
+                + "class A(BaseModel):\n    x: B\n",
+                "".join(validators),
+                "".join(validators[::-1]),
+            ),
+        )
+
+    def test_annotations_of_classes(self):
+        """The annotations of classes that pydantic may validate change
+        fingerprints, also of those that are not the types of fields, as do the
+        defaults of type variables and the keys of typed dictionaries."""
+        for kind in (
+            "class B(TypedDict):\n",
+            "class B(NamedTuple):\n",
+            "@dataclasses.dataclass\nclass B:\n",
+        ):
+            source = (
+                kind + "    y: Annotated[float, Field(gt=0)]\n"
+                "def A(x):\n    return TypeAdapter(B).validate_python({'y': x})\n"
+            )
+            self._check_edits((source, "gt=0", "gt=1"), (source, "float", "int"))
+        variable = (
+            "T = TypeVar('T', default=float)\n"
+            "class A(BaseModel, Generic[T]):\n    x: T\n"
+        )
+        closed = (
+            "class B(TypedDict, closed=True):\n    y: float\n"
+            "class A(BaseModel):\n    x: B\n"
+        )
+        self._check_edits(
+            (variable, "=float", "=int"),
+            *(
+                (
+                    variable.replace("float", default),
+                    f"= TypeVar('T', default={default})",
+                    "= PlainTypeVar('T')",
+                )
+                for default in ("float", "None")
+            ),
+            (closed, "=True", "=False"),
+            (closed.replace("closed=True", "extra_items=int"), "=int", "=str"),
+        )
+
+    def test_names_of_members(self):
+        """Constants of the names that pydantic and Python keep of their classes
+        change fingerprints, if they are of other classes."""
+        for name in ("model_config", "model_fields", "_field_defaults", "_abc_impl"):
+            source = (
+                f"class A:\n    {name} = (1, 2)\n"
+                f"    def __init__(self, x):\n        self.x = self.{name}\n"
+            )
+            self._check_edits((source, "(1, 2)", "(3, 2)"))
+
+    def test_named_tuples_of_constraints(self):
+        """The code of a constraint that is a named tuple of the study's own
+        changes fingerprints."""
+        source = (
+            # (Python 3.10 keeps annotations by the equality of their parts)
+            "class C(NamedTuple):\n    a: int\n    __eq__ = object.__eq__\n"
+            "    __hash__ = object.__hash__\n"
+            "    def __get_pydantic_core_schema__(self, source, handler):\n"
+            "        return handler(source)\n    def g(self, v):\n        return v + 1\n"
+            "class A(BaseModel):\n    x: Annotated[float, C(1)]\n"
+        )
+        self._check_edits((source, "v + 1", "v + 2"), (source, "C(1)", "C(2)"))
+
+    def test_objects_of_fields_are_unseen(self):
+        """The state of objects of installed classes within fields is noted as
+        unseen."""
+        # pylint: disable=protected-access
+        function = self._define(
+            "import numpy as np\n"
+            "class A(BaseModel):\n"
+            "    x: Any = Field(default_factory=np.vectorize(lambda: 1))\n" + _USE
+        )
+        self.assertEqual(fingerprint._define(f=function)[1], ["numpy.vectorize"])
+
+    def test_objects_of_classes(self):
+        """Objects that are attributes of classes give the same fingerprints
+        after they compute cached properties, which are noted as unseen, and if
+        they are models that were made without some of their fields."""
+        # pylint: disable=protected-access
+        cached = (
+            "import functools\nclass B:\n    @functools.cached_property\n"
+            "    def t(self):\n        return (1,)\n"
+            "class A:\n    b = B()\ndef f(n):\n    return A.b.t\n"
+        )
+        function = self._define(cached)
+        before = get_fingerprint(function)
+        function(1)
+        after, unseen = fingerprint._define(function)
+        self.assertEqual(before, fingerprint._fingerprint_of(after))
+        # (which may also have been given another value)
+        self.assertEqual(unseen, ["B.t (a cached property)"])
+        self.assertNotEqual(
+            before, get_fingerprint(self._define(cached.replace("(1,)", "(2,)")))
+        )
+        partial_model = (
+            "class B(BaseModel):\n    o: Any\n    k: float\n    j: float\n"
+            "class A:\n    b = B.model_construct(o=object(), j=1)\n"
+            "    def __init__(self, x):\n        self.x = self.b.j\n"
+        )
+        self._check_edits((partial_model, "j=1", "j=2"))
+
+    def test_classes_of_the_same_name(self):
+        """Classes of the same name are told apart by what they refer to, in
+        whatever order they are met."""
+        source = (
+            "def make(k):\n    class C:\n        value = k\n"
+            "    class B:\n        c = C\n    return B\n"
+            "class A:\n    one, other = make(1), make(2)\n"
+            "    def __init__(self, x):\n        self.x = x\n"
+        )
+        definition = get_definition(f=self._define(source + _USE))
+        self.assertEqual(
+            set(definition["classes"]),
+            {"A", *(f"make.<locals>.{n}" for n in ("B", "B (2)", "C", "C (2)"))},
+        )
+        swapped = source.replace("make(1), make(2)", "make(2), make(1)")
+        self.assertEqual(
+            definition["classes"].keys(),
+            get_definition(f=self._define(swapped + _USE))["classes"].keys(),
+        )
+        self._check_edits(
+            (source, "make(1), make(2)", "make(2), make(1)"),
+            (source, "make(2)", "make(3)"),
+        )
+        # (the same class made twice is one)
+        same = get_definition(
+            f=self._define(source.replace("make(2)", "make(1)") + _USE)
+        )
+        self.assertEqual(len(same["classes"]), 3)
+
+    def test_type_variables(self):
+        """The type variables of the fields of generic classes, and their order,
+        change fingerprints, as do those of type aliases."""
+        variables = "T = PlainTypeVar('T')\nV = PlainTypeVar('V')\n"
+        generic = "class B(BaseModel, Generic[T, V]):\n    a: T\n    b: V\n"
+        use = "def A(x):\n    return B[int, float](a=x, b=x)\n"
+        alias = (
+            "P = TypeAliasType('P', dict[T, V], type_params=(T, V))\n"
+            "class A(BaseModel):\n    x: P[int, str]\n"
+        )
+        self._check_edits(
+            (variables + generic + use, "a: T\n    b: V", "a: V\n    b: T"),
+            (variables + generic + use, "[T, V]", "[V, T]"),
+            (variables + alias, "=(T, V)", "=(V, T)"),
+        )
+
+    def test_types_with_arguments(self):
+        """Types with arguments that functions refer to change fingerprints, also
+        those of the study's own classes."""
+        own = "class Series(list):\n    k = 1\nB = Series[float]\n"
+        use = "def A(x):\n    return TypeAdapter(B)\n"
+        self._check_edits(
+            (own + use, "[float]", "[int]"),
+            (own + use, "k = 1", "k = 2"),
+            ("B = list[Annotated[float, Field(gt=0)]]\n" + use, "gt=0", "gt=1"),
+            ("B = TypeAliasType('B', list[float])\n" + use, "float", "int"),
+        )
+
+    def test_extra_fields_and_metadata(self):
+        """The type of the fields that a model does not declare, and the metadata
+        of the fields of dataclasses, change fingerprints."""
+        self._check_edits(
+            (
+                "class A(BaseModel):\n    model_config = ConfigDict(extra='allow')\n"
+                "    __pydantic_extra__: Dict[str, int]\n",
+                "int",
+                "float",
+            ),
+            (
+                "@dataclasses.dataclass\nclass B:\n    y: float = dataclasses.field("
+                "default=1, metadata={'alias': 'p'})\n"
+                "class A(BaseModel):\n    x: B\n",
+                "'p'",
+                "'q'",
+            ),
+        )
+
+    def test_values_by_text(self):
+        """Paths, decimals, URLs, and other values that their text gives change
+        fingerprints, and are not noted as unseen."""
+        # pylint: disable=protected-access
+        for value, other in (
+            ("decimal.Decimal('1')", "decimal.Decimal('2')"),
+            ("pathlib.Path('a')", "pathlib.Path('b')"),
+            ("AnyUrl('http://a.b')", "AnyUrl('http://a.c')"),
+            ("uuid.UUID(int=1)", "uuid.UUID(int=2)"),
+            (f"re.compile('{'a' * 300}b')", f"re.compile('{'a' * 300}c')"),
+        ):
+            field = f"class A(BaseModel):\n    x: Any = {value}\n"
+            constant = (
+                f"class A:\n    y = {value}\n"
+                "    def __init__(self, x):\n        self.x = self.y\n"
+            )
+            self._check_edits((field, value, other), (constant, value, other))
+            function = self._define(field + _USE)
+            self.assertEqual(fingerprint._define(f=function)[1], [])
+
+    def test_modules_of_fields(self):
+        """The modules of TAT-C that define the types of fields are noted."""
+        function = self._define(
+            "class A(BaseModel):\n    i: Optional[Instrument] = None\n"
+            "def f(n):\n    return A().i\n"
+        )
+        modules = get_definition(f=function)["modules"]
+        self.assertIn("tatc.schemas.instrument.simple", modules)
+
+    def test_models_without_json(self):
+        """A default that is a model of which there is no JSON is described by
+        its fields."""
+        source = (
+            "class B(BaseModel):\n    o: Any = 1\n    k: float = 1\n"
+            "class A(BaseModel):\n    x: float = 1\n    b: B = B(o=object(), k=3)\n"
+        )
+        self._check_edits(
+            (source, "k=3", "k=4"),
+            (source.replace("object()", "lambda v: v + 1"), "v + 1", "v + 2"),
+        )
+
+    def test_models_are_seen(self):
+        """The fields of models do not warn of a state that is not described."""
+        # pylint: disable=protected-access
+        function = self._define(
+            "class A(SpacecraftSizing):\n    x: float = Field(1.0, gt=0)\n"
+            "def f(n):\n    return A().x\n"
+        )
+        self.assertEqual(fingerprint._define(f=function)[1], [])
 
 
 class _Described:

@@ -545,7 +545,6 @@ class TestUnseenState(unittest.TestCase):
             ([_Model({1.0})], r"_Model.parameters \(a set\)"),
             (np.random.default_rng(0), "Generator"),
             (SimpleNamespace(a=1), "SimpleNamespace"),
-            (re.compile("a"), "re.Pattern"),
         ):
             for results in (ResultStore, SatelliteCache):
                 (message,) = self._messages(value, results=results)
@@ -567,6 +566,7 @@ class TestUnseenState(unittest.TestCase):
             threading.Lock(),
             logging.getLogger("a"),
             list[int],
+            re.compile("a"),
         ):
             self.assertEqual(self._messages(value), [])
 
