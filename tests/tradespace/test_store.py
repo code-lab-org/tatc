@@ -36,8 +36,14 @@ from tatc.tradespace import (
     Study,
     Uncertain,
 )
-from tatc.tradespace.fingerprint import compare_definitions, get_fingerprint
+from tatc.tradespace.fingerprint import (
+    _modules,
+    compare_definitions,
+    get_fingerprint,
+)
 from tatc.tradespace.store import _Buffer
+
+from .common import Calls
 
 HAS_JOBLIB = importlib.util.find_spec("joblib") is not None
 
@@ -61,19 +67,19 @@ class TestResultStore(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.path = Path(self.directory.name) / "results.sqlite"
         self.space = DesignSpace(a=Integer(1, 4), noise=Uncertain.uniform(0, 1))
-        self.calls = []
-        # the state of the study's evaluations, which their fingerprint does not
-        # see (an object of an installed class is described by its type)
-        self.state = SimpleNamespace(fail_at=None)
+        self.calls = Calls()
+        self.calls.fail_at = None
 
     def tearDown(self):
         self.directory.cleanup()
 
     def _study(self, store, **kwargs):
+        calls = self.calls  # (not the test, whose state changes)
+
         def evaluate(d):
-            if self.state.fail_at is not None and len(self.calls) == self.state.fail_at:
+            if calls.fail_at is not None and len(calls) == calls.fail_at:
                 raise _Interrupt()
-            self.calls.append((d.a, d.noise))
+            calls.append((d.a, d.noise))
             return {"value": d.a + d.noise}
 
         return Study(
@@ -107,11 +113,11 @@ class TestResultStore(unittest.TestCase):
     def test_resume(self):
         """An interrupted study resumes, evaluating only what is not stored."""
         store = ResultStore(self.path, namespace="study")
-        self.state.fail_at = 5
+        self.calls.fail_at = 5
         with self.assertRaises(_Interrupt):
             self._study(store).run()
         self.assertEqual(len(store), 5)
-        self.state.fail_at = None
+        self.calls.fail_at = None
         resumed = self._study(store).run()
         self.assertEqual(len(self.calls), 12)  # 5 before, 7 after
         complete = self._study(None).run()
@@ -173,12 +179,13 @@ class TestResultStore(unittest.TestCase):
         self.assertEqual(len(self.calls), 12)
         # another value that the evaluation closes over
         self.calls.clear()
+        calls = self.calls
 
         def study(offset):
             return Study(
                 self.space,
                 lambda d: d,
-                lambda d, offset=offset: self.calls.append(1) or {"value": offset},
+                lambda d, offset=offset: calls.append(1) or {"value": offset},
                 store=ResultStore(self.path, namespace="closure"),
             )
 
@@ -318,6 +325,34 @@ class TestResultStore(unittest.TestCase):
         self.assertIsNone(store._definition(study.fingerprint))
         store.clear()
         self.assertIsNone(store._definition(reseeded.fingerprint))
+
+    def test_source_removed_by_a_run(self):
+        """A run gives its results although the source of TAT-C is no longer
+        there as it ends (such as after a change of branches)."""
+        study = self._study(ResultStore(self.path, namespace="study"))
+        study.fingerprint  # pylint: disable=pointless-statement
+        original = _modules.hash_file
+
+        def hash_file(path):
+            if self.calls:
+                raise FileNotFoundError(path)
+            return original(path)
+
+        with mock.patch("tatc.tradespace.fingerprint._definition.hash_file", hash_file):
+            self.assertEqual(len(study.run()), 12)
+
+    def test_former_definitions(self):
+        """Evaluations of an earlier version of TAT-C, whose definitions have
+        another format, are not reused, with a warning."""
+        store = ResultStore(self.path, namespace="study")
+        store._define("former", {"python": "cpython 3.14", "values": {}, "modules": {}})
+        store._put([("d1", 0, [{"value": 1}])], context="former")
+        with self.assertWarnsRegex(UserWarning, "has 1 .* of an earlier version"):
+            self._study(store).run()
+        self.assertEqual(self._study(store).prune(), 0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self._study(store).run()  # (whose evaluations are stored)
 
     def test_parallel_interruption(self):
         """Workers store each evaluation as it completes, before an error."""
@@ -551,13 +586,11 @@ class TestUnseenState(unittest.TestCase):
         return [str(w.message) for w in caught if "does not see" in str(w.message)]
 
     def test_unseen(self):
-        """The state of objects that a fingerprint leaves out is warned of."""
+        """What a fingerprint cannot describe is warned of."""
         for value, name in (
-            (_Model([1.0]), r"_Model.parameters \(a list\)"),
-            (_Model({"a": 1.0}), r"_Model.parameters \(a dict\)"),
-            ([_Model({1.0})], r"_Model.parameters \(a set\)"),
-            (np.random.default_rng(0), "Generator"),
-            (SimpleNamespace(a=1), "SimpleNamespace"),
+            (_Model(threading.Lock()), r"value.parameters \(_thread.lock\)"),
+            ([(i for i in ())], r"value\[0\] \(builtins.generator\)"),
+            (_Cached(1.0), r"value.parameters \(a cached property\)"),
         ):
             for results in (ResultStore, SatelliteCache):
                 (message,) = self._messages(value, results=results)
@@ -586,44 +619,103 @@ class TestUnseenState(unittest.TestCase):
         return dict(zip(results["scenario"], results["value"])), unseen
 
     def test_unseen_of_scenarios(self):
-        """Scenarios that a store cannot tell apart raise an error, and the
-        state of the values of others is warned of."""
-        for first, second in (
-            (_Model([1.0]), _Model([2.0])),
-            (_Model([]), _Model([2.0])),
-            (_Cached(1.0), _Cached(2.0)),
-        ):
-            for namespace in ("", "a"):
-                with self.assertRaisesRegex(ValueError, "'low' and 'high' apart"):
-                    self._scenarios(namespace, low=first, high=second)
-        same = _Model([1.0])
+        """Scenarios that a store cannot tell apart raise an error, and what is
+        not seen of the values of others is warned of."""
+        for namespace in ("", "a"):
+            with self.assertRaisesRegex(ValueError, "'low' and 'high' apart"):
+                self._scenarios(namespace, low=_Cached(1.0), high=_Cached(2.0))
+        same = _Cached(1.0)
         values, unseen = self._scenarios(low=same, high=same)
         self.assertEqual(values, {"low": 1.0, "high": 1.0})
-        self.assertRegex(unseen[0], r"_Model.parameters \(a list\)")
+        self.assertRegex(unseen[0], r"m.parameters \(a cached property\)")
         self.assertEqual(self._scenarios("a", low=same)[1], [])
         # what a description sees, also of equal values
         for last in (1.0, 2.0):
-            values, unseen = self._scenarios(low=_Model((1.0,)), high=_Model((last,)))
-            self.assertEqual(values, {"low": 1.0, "high": last})
-            self.assertEqual(unseen, [])
+            for kind in (tuple, list):
+                values, unseen = self._scenarios(
+                    low=_Model(kind([1.0])), high=_Model(kind([last]))
+                )
+                self.assertEqual(values, {"low": 1.0, "high": last})
+                self.assertEqual(unseen, [])
 
     def test_seen(self):
-        """Values that a fingerprint describes, or without a state that may
-        change results, are not warned of."""
+        """Values that a fingerprint describes are not warned of."""
         for value in (
-            _Model((1.0,)),
-            _Model(np.ones(2)),
-            _Model([]),  # as a record of calls
-            _Fingerprinted([1.0]),
-            {"a": [1.0]},
+            _Model({"a": {1.0}}),
+            _Fingerprinted([threading.Lock]),
             pd.DataFrame({"a": [1.0]}),
+            np.random.default_rng(0),
+            SimpleNamespace(a=1),
             np.sqrt,
-            threading.Lock(),
             logging.getLogger("a"),
             list[int],
             re.compile("a"),
         ):
             self.assertEqual(self._messages(value), [])
+
+    def test_changed_by_a_run(self):
+        """A run that changes the state of a value that its functions refer to is
+        warned of once, by its path."""
+
+        def run(cache, keep):
+            def evaluate(d):
+                if keep:
+                    cache.parameters[d.a] = d.a
+                return {"value": d.a}
+
+            with tempfile.TemporaryDirectory() as directory:
+                store = ResultStore(Path(directory) / "a", namespace="a")
+                study = Study(
+                    DesignSpace(a=Integer(1, 2)), lambda d: d, evaluate, store=store
+                )
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    study.run()
+                    study.run()
+            return [str(w.message) for w in caught]
+
+        (message,) = run(_Model({}), True)
+        self.assertIn("evaluate.closure.cache.parameters", message)
+        self.assertIn("__fingerprint__", message)
+        self.assertEqual(run(_Model({}), False), [])
+        # (a cache that describes itself alike)
+        described = type("_D", (_Model,), {"__fingerprint__": lambda self: "cache"})
+        self.assertEqual(run(described({}), True), [])
+
+    def test_same_study_after_a_change(self):
+        """A study whose run changes the state of its functions is the same study
+        after it: it reuses the evaluations, prunes those of other code, and is
+        recorded with the definition by which the store keeps them."""
+        kept, calls = {}, Calls()
+
+        def evaluate(d):
+            kept[d.a] = d.a
+            calls.append(d.a)
+            return {"value": d.a}
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = ResultStore(Path(directory) / "a", namespace="a")
+            study = Study(DesignSpace(a=Integer(1, 3)), len, evaluate, store=store)
+            study = study.replace(build=lambda d: d)
+            before = study.fingerprint
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                study.run(study.space.enumerate()[:1])
+                self.assertEqual(study.fingerprint, before)
+                # (which changes them again)
+                study.run()
+                study.replace(replicates=1).run()
+            self.assertEqual(calls, [1, 2, 3])
+            self.assertEqual(study.fingerprint, before)
+            self.assertEqual(study.replace(seed=5).definition["values"]["seed"], 5)
+            stale = {**study.definition, "code": {"evaluate": "other"}}
+            # pylint: disable=protected-access
+            store._put([("design", 0, [{"value": 1}])], "other")
+            store._define("other", stale)
+            self.assertEqual(study.prune(), 1)
+            # (another change is not of its run)
+            kept[7] = 7
+            self.assertNotEqual(study.fingerprint, before)
 
     def test_constants_of_code(self):
         """Functions that differ in a slice or a complex number, which are

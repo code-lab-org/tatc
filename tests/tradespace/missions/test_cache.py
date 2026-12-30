@@ -6,6 +6,7 @@ Unit tests for caches of analyses by satellite.
 
 import importlib.util
 import pickle
+import shutil
 import tempfile
 import unittest
 import warnings
@@ -23,6 +24,8 @@ from tatc.tradespace import (
 )
 from tatc.tradespace.missions.cache import get_satellite_key
 from tatc.tradespace.fingerprint import get_fingerprint
+
+from ..common import Calls
 
 HAS_JOBLIB = importlib.util.find_spec("joblib") is not None
 
@@ -73,10 +76,10 @@ class TestSatelliteCache(unittest.TestCase):
     """
 
     def setUp(self):
-        self.calls = []
+        self.calls = calls = Calls()
 
         def analysis(satellite):
-            self.calls.append(satellite.name)
+            calls.append(satellite.name)
             return pd.DataFrame(
                 {"satellite": [satellite.name] * 2, "value": [1.0, 2.0]}
             )
@@ -155,6 +158,37 @@ class TestSatelliteCache(unittest.TestCase):
             self.assertEqual(cache.prune(), 1)
             self.assertEqual(len([p for p in namespaces[0].iterdir() if p.is_dir()]), 1)
             self.assertEqual(SatelliteCache(_name).prune(), 0)  # in memory
+
+    def test_former_definitions(self):
+        """Results of an earlier version of TAT-C, whose definitions have another
+        format, are not reused, with a warning, once."""
+        with tempfile.TemporaryDirectory() as directory:
+            cache = SatelliteCache(_name, directory=directory, namespace="x")
+            former = cache.folder.parent / "former"
+            former.mkdir()
+            (former / "definition.json").write_text('{"values": {}}')
+            (former / "a.pkl").write_bytes(b"")
+            with self.assertWarnsRegex(UserWarning, "has 1 .* of an earlier version"):
+                SatelliteCache(_name, directory=directory, namespace="x")
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                cache = SatelliteCache(_name, directory=directory, namespace="x")
+            cache(_satellite("a"))
+            # (as the warning says, which leaves the cache as it is)
+            self.assertEqual(cache.prune(), 1)
+            self.assertFalse(former.exists())
+            again = SatelliteCache(_name, directory=directory, namespace="x")
+            again(_satellite("a"))
+            self.assertEqual((again.hits, again.misses), (1, 0))
+
+    def test_removed_folder(self):
+        """A cache makes its folder again if it is removed."""
+        with tempfile.TemporaryDirectory() as directory:
+            cache = SatelliteCache(_name, directory=directory, namespace="x", context=1)
+            files = sorted(Path(directory).rglob("*.*"))
+            shutil.rmtree(cache.folder.parent)
+            self.assertEqual(cache(_satellite("a")), ["a"])
+            self.assertTrue(set(files) < set(Path(directory).rglob("*.*")))
 
     def test_fingerprint(self):
         """A cache is described by its function and namespace, not by its

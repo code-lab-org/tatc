@@ -22,6 +22,8 @@ from tatc.tradespace import (
     attribute_variance,
 )
 
+from .common import Calls
+
 SPACE = DesignSpace(
     x=Integer(1, 2),
     u1=Uncertain.normal(0, 1),
@@ -280,10 +282,10 @@ class TestAttributeVariance(unittest.TestCase):
 
     def test_store(self):
         """The evaluations are stored, and taken from the store again."""
-        self.calls = []
+        calls = Calls()
 
         def evaluate(d):
-            self.calls.append(d.replicate)
+            calls.append(d.replicate)
             return _evaluate(d)
 
         with tempfile.TemporaryDirectory() as directory:
@@ -292,10 +294,10 @@ class TestAttributeVariance(unittest.TestCase):
             )
             study = Study(SPACE, lambda d: d, evaluate, replicates=3, store=store)
             first = attribute_variance(study, ["y"], self.designs, sample_size=3)
-            self.assertEqual(len(self.calls), 2 * (2 * 3 + 3 * 3))
-            self.calls.clear()
+            self.assertEqual(len(calls), 2 * (2 * 3 + 3 * 3))
+            calls.clear()
             again = attribute_variance(study, ["y"], self.designs, sample_size=3)
-            self.assertEqual(self.calls, [])
+            self.assertEqual(calls, [])
             pd.testing.assert_frame_equal(first.shares, again.shares)
 
 

@@ -40,7 +40,6 @@ from ._fields import (
 )
 from ._functions import (
     class_source_of,
-    closed_over,
     given_by,
     is_function,
     is_own_code,
@@ -63,7 +62,6 @@ from ._texts import (
     text_of,
     units_in,
 )
-from .fingerprint import _attribute, _is_own_class, _wrapped
 from .nodes import (
     Choice,
     Derived,
@@ -75,12 +73,16 @@ from .nodes import (
     Variable,
 )
 from .sources import (
-    _LOCAL_LOADS,
-    _global_names,
-    _is_own_module,
-    _is_tatc_module,
-    _loaded_names,
-    _local_imports,
+    LOCAL_LOADS,
+    get_attribute,
+    get_closure,
+    get_global_names,
+    get_loaded_names,
+    get_local_imports,
+    get_wrapped,
+    is_own_class,
+    is_own_module,
+    is_tatc_module,
 )
 
 _MAX_ITEMS = 50
@@ -266,7 +268,7 @@ class Inventory:
         # (the label says all of the distributions of TAT-C, but the options of
         # `Uncertain.choice`, which its sampler closes over)
         if not is_own_function(node.sampler):
-            self._add_options(path, closed_over(node.sampler).get("options", ()))
+            self._add_options(path, get_closure(node.sampler).get("options", ()))
         if distribution is None or is_own_function(node.sampler):
             self.add_function(node.sampler, f"distribution of {path}")
         if distribution is None:
@@ -376,10 +378,10 @@ class Inventory:
         function, a container, or an object with fields."""
         # pylint: disable=too-many-branches
         if isinstance(value, (types.ModuleType, type)):
-            if _is_own_class(value):
+            if is_own_class(value):
                 self.add_class(value, place.name)
             return
-        if _is_own_class(type(value)) and not (
+        if is_own_class(type(value)) and not (
             isinstance(value, Enum) or is_function(value)
         ):
             self.add_class(type(value), f"class of {place.name}", made=False)
@@ -456,7 +458,7 @@ class Inventory:
     def _note_lookup(self, function: Any) -> None:
         """Notes the kinds of the entries of the catalog that a function of
         TAT-C looks up, if any."""
-        if isinstance(function, types.FunctionType) and _is_tatc_module(
+        if isinstance(function, types.FunctionType) and is_tatc_module(
             function.__module__
         ):
             self.catalog_kinds.update(_LOOKUPS.get(function.__name__, ()))
@@ -493,7 +495,7 @@ class Inventory:
                 self.add(f"{path}.{key}", value, "functions")
             self.add_function(function.func, role, path, given | given_by(function))
             return
-        wrapped = _wrapped(function)
+        wrapped = get_wrapped(function)
         if wrapped is not None:
             self.add_function(wrapped, role, path, given)
             return
@@ -521,7 +523,7 @@ class Inventory:
         for field, item, text, default in fields:
             self.add(f"{path}.{field}", item, "functions", text, default)
         kind = type(function)
-        own = _is_own_class(kind)
+        own = is_own_class(kind)
         self._add_row(function, role, class_source_of(kind) if own else "")
         if own:
             self._classes.add(id(kind))
@@ -541,7 +543,7 @@ class Inventory:
                 (whose class is not listed if it has no methods, as its
                 fields say all of it).
         """
-        own = _is_own_class(kind)
+        own = is_own_class(kind)
         methods = list(methods_of(kind)) if own else []
         if (made or methods) and id(kind) not in self._classes:
             self._classes.add(id(kind))
@@ -556,7 +558,7 @@ class Inventory:
             self._add_defaults(method)
             self._add_references(method)
         for base in kind.__bases__:
-            if _is_own_class(base):
+            if is_own_class(base):
                 self.add_class(base, f"base of {name_of(kind)}", made)
 
     def _add_class_defaults(self, kind: type) -> None:
@@ -609,15 +611,15 @@ class Inventory:
     def _add_references(self, function: types.FunctionType) -> None:
         """Adds what the code of a function of the study's own refers to."""
         self.texts.update(strings_in(function.__code__))
-        for name, value in closed_over(function).items():
+        for name, value in get_closure(function).items():
             self._add_reference(name, value, function)
         referenced = [
             (name, function.__globals__[name], chains)
-            for name, chains in _global_names(function.__code__).items()
+            for name, chains in get_global_names(function.__code__).items()
             if name in function.__globals__  # (rather than built in, or not defined)
         ]
-        if imported := _local_imports(function):
-            loaded = _loaded_names(function.__code__, _LOCAL_LOADS)
+        if imported := get_local_imports(function):
+            loaded = get_loaded_names(function.__code__, LOCAL_LOADS)
             referenced += [
                 (name, value, loaded.get(name, set())) for name, value in imported
             ]
@@ -626,9 +628,9 @@ class Inventory:
                 self._add_reference(name, value, function)
                 continue
             for chain in sorted(chains):
-                path, item = _attribute(value, chain)
+                path, item = get_attribute(value, chain)
                 if path:
-                    own = _is_own_module(value.__name__)
+                    own = is_own_module(value.__name__)
                     self._add_reference(f"{name}.{path}", item, function, own)
 
     def _add_reference(
@@ -653,7 +655,7 @@ class Inventory:
                 self.add_function(value, f"used by {name_of(function)}", name)
             return
         if isinstance(value, type):
-            if _is_own_class(value):
+            if is_own_class(value):
                 self.add_class(value, f"used by {name_of(function)}")
             return
         if not own:

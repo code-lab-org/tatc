@@ -35,8 +35,9 @@ from ._markdown import write_document
 from ._texts import number_text, text_of
 from .archives import decode_plain, encode_plain, read_frame, write_frame
 from .criteria import Criteria, Objectives
-from .fingerprint import _fingerprint_of, _is_own_class, compare_definitions
+from .fingerprint import compare_definitions, get_fingerprint_of
 from .inventory import Inventory
+from .sources import is_own_class
 from .space import STATUS_COLUMNS, Design
 from .statistics import Maximum, Mean, Minimum, Quantile, StandardDeviation
 from .study import Study
@@ -622,7 +623,7 @@ def _take_inventory(study: Study, metrics: Iterable[str] = ()) -> Inventory:
             is_function = callable(value) and (
                 not dataclasses.is_dataclass(value)
                 or isinstance(value, type)
-                or _is_own_class(type(value))
+                or is_own_class(type(value))
             )
             if is_function == functions:
                 if is_function:
@@ -631,7 +632,7 @@ def _take_inventory(study: Study, metrics: Iterable[str] = ()) -> Inventory:
                     inventory.add(f"study.{name}", value, "study")
                 else:
                     inventory.add(name, value, name)
-    if _is_own_class(type(study)):
+    if is_own_class(type(study)):
         inventory.add_class(type(study), "study", made=False)
     return inventory
 
@@ -816,7 +817,7 @@ def _get_settings(
     """Gets the settings of a study, and the numbers of its results."""
     settings: dict[str, Any] = {
         "study": type(study).__name__,
-        "fingerprint": _fingerprint_of(definition),
+        "fingerprint": get_fingerprint_of(definition),
         # (which may be numpy's, that JSON does not hold)
         "replicates": int(study.replicates),
         "seed": int(study.seed),

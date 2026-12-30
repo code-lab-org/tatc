@@ -666,6 +666,17 @@ class PhaseCache(Forgetful):
         """int: The phases evaluated."""
         self._memory: dict = {}
 
+    def __fingerprint__(self) -> dict:
+        """
+        Gets what identifies the cache in a definition (see
+        `tatc.tradespace.fingerprint`), such as of a study whose functions refer
+        to it: its metric, not the results it holds nor their counts.
+
+        Returns:
+            dict: the metric
+        """
+        return {"metric": self.metric}
+
     def _metrics_of(
         self,
         keys: Mapping[str, str],

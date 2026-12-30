@@ -19,8 +19,7 @@ from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
 from ._texts import PLAIN, data_text
-from .fingerprint import _has_fingerprint
-from .sources import _is_own_module, _is_tatc_module
+from .sources import has_fingerprint, is_own_module, is_tatc_module
 
 _ARGUMENT = re.compile(r"^(\*{0,2}\w+)(?: \(.*?\))?: (.*)$")
 
@@ -91,12 +90,12 @@ def fields_of(value: Any) -> Iterator[tuple[str, Any, str, bool]] | None:
             for field in dataclasses.fields(value)
             if field.metadata.get("fingerprint", True) or field.metadata.get("record")
         )
-    if _has_fingerprint(value):
+    if has_fingerprint(value):
         described = value.__fingerprint__()
         if isinstance(described, Mapping):
             return ((str(name), item, "", False) for name, item in described.items())
         return None
-    if _is_own_module(kind.__module__):
+    if is_own_module(kind.__module__):
         attributes = _attributes_of(value)
         if attributes:
             return (
@@ -133,7 +132,7 @@ def is_tatc_field(kind: type, name: str) -> bool:
     Whether the default of a field of a class is TAT-C's: that of a class of
     TAT-C, or one that a class of the study's own inherits from it.
     """
-    base = next((c for c in kind.__mro__ if _is_tatc_module(c.__module__)), None)
+    base = next((c for c in kind.__mro__ if is_tatc_module(c.__module__)), None)
     if base is None or base is kind:
         return base is kind
     field, inherited = get_model_fields(kind)[name], get_model_fields(base).get(name)
