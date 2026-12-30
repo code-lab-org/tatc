@@ -14,7 +14,9 @@ values they close over, and their defaults), or are within other values:
     durations, slices, and ranges) and their containers (lists, tuples, sets, and
     dictionaries, also as globals, such as a dictionary of instruments),
     long ones by a hash of their items;
-  - pydantic models (such as satellites and instruments);
+  - pydantic models (such as satellites and instruments), by their data;
+  - the members of enumerations, by their names and values (as plain values,
+    those of installed enumerations that are strings or numbers);
   - arrays and data frames (by a hash of their data, with geometries by
     their well-known binary and coordinate reference system), and
     geometries;
@@ -47,12 +49,14 @@ values they close over, and their defaults), or are within other values:
     described as the globals it refers to are, and a module of the study's
     own that it imports whole (`import helpers`) by its source;
   - the classes of the study's own modules, by the code of their methods
-    (and their constants, and the types, defaults, and constraints of the
-    fields of pydantic models, but no other annotations, which do not change
-    results), and their objects, by their classes and their
-    attributes, but those that are mutable containers (lists, dictionaries,
-    and sets), which are often state (such as counters and records of
-    calls) rather than definitions.
+    (and their constants, the members of enumerations, and the types,
+    defaults, and constraints of the fields of pydantic models, but no other
+    annotations, which do not change results), and their objects, also those
+    within the models of others (such as an instrument of the study's own of
+    a satellite), by their classes and their attributes, but those that are
+    mutable containers (lists, dictionaries, and sets), which are often
+    state (such as counters and records of calls) rather than definitions,
+    unless they are fields of a model.
 
 - By name: the functions of installed modules (as globals of functions),
   classes and built-in functions (but the study's own classes), and modules
@@ -92,6 +96,7 @@ from __future__ import annotations
 import copyreg
 import dataclasses
 import dis
+import enum
 import functools
 import hashlib
 import importlib
@@ -175,6 +180,17 @@ def _is_own_class(value: Any) -> bool:
 def _is_own_object(value: Any) -> bool:
     """Whether a value is an object of a class of the study's own."""
     return _is_own_module(type(value).__module__)
+
+
+def _is_member(value: Any) -> bool:
+    """
+    Whether a value is a member of an enumeration, but those of installed
+    enumerations that are also plain values (such as strings), which are
+    described as such.
+    """
+    return isinstance(value, enum.Enum) and (
+        _is_own_object(value) or not isinstance(value, _PLAIN)
+    )
 
 
 def _has_state(value: Any) -> bool:
@@ -302,12 +318,13 @@ _PLAIN = (type(None), bool, int, float, str, bytes, date, time, timedelta, np.ge
 
 def _is_constant(value: Any, depth: int = 0) -> bool:
     """
-    Whether a value is a constant: a number, string, date or time, or a
-    (small) tuple or frozen set of them. Mutable containers (lists,
-    dictionaries, and sets) are not constants: as attributes of classes,
-    they are often state (such as registries) rather than definitions.
+    Whether a value is a constant: a number, string, date or time, member of
+    an enumeration, or a (small) tuple or frozen set of them. Mutable
+    containers (lists, dictionaries, and sets) are not constants: as
+    attributes of classes, they are often state (such as registries) rather
+    than definitions.
     """
-    if isinstance(value, _PLAIN):
+    if isinstance(value, (*_PLAIN, enum.Enum)):
         return True
     if depth > 3:
         return False
@@ -452,6 +469,71 @@ class _Describer:
             )
             described = sorted(pairs, key=canonical)
         return self.items(value, described)
+
+    def member(self, value: enum.Enum, depth: int, seen: set) -> dict:
+        """
+        Describes a member of an enumeration by its name and value, and its
+        class, if of the study's own.
+        """
+        self.note(type(value).__module__)
+        described = {
+            **_type(value),
+            "name": value.name,
+            "value": self.describe(value.value, depth + 1, seen),
+        }
+        if _is_own_object(value):
+            described["class"] = self.klass(type(value), depth + 1, seen)
+        return described
+
+    def model(self, value: BaseModel, depth: int, seen: set) -> dict:
+        """
+        Describes a pydantic model by its data, and the objects of the study's
+        own classes within it (see `own_objects`), if any. One of the study's
+        own classes is described by its class and its fields, as its data may
+        leave some out, and cannot always be given (such as of functions).
+        """
+        self.note(type(value).__module__)
+        if not _is_own_object(value):
+            described = {**_type(value), **value.model_dump(mode="json")}
+            own = self.own_objects(value, depth, seen)
+            # (a key that is not the name of a field)
+            return {**described, "own objects": own} if own else described
+        if id(value) in seen:
+            return {**_type(value), "recursive": True}
+        seen = seen | {id(value)}
+        fields = {
+            **{name: getattr(value, name) for name in type(value).model_fields},
+            **(value.model_extra or {}),
+        }
+        private = self.without_state(value, value.__pydantic_private__ or {})
+        return {
+            **_type(value),
+            "class": self.klass(type(value), depth + 1, seen),
+            "attributes": self.describe({**fields, **private}, depth + 1, seen),
+        }
+
+    def own_objects(self, value: Any, depth: int, seen: set) -> list:
+        """
+        Describes the objects of the study's own classes within the fields of
+        a model (and their containers). The data of the model has neither
+        their methods nor the fields that they add to those of the class that
+        the model declares.
+        """
+        if _is_own_object(value):
+            return [self.describe(value, depth + 1, seen)]
+        items: Iterable[Any] = ()
+        if isinstance(value, BaseModel):
+            items = [getattr(value, name) for name in type(value).model_fields]
+        elif isinstance(value, dict):
+            items = [*value, *value.values()]
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            items = value
+        found = [own for item in items for own in self.own_objects(item, depth, seen)]
+        return (
+            sorted(found, key=canonical)
+            if isinstance(items, (set, frozenset))
+            else found
+        )
 
     def node(self, value: Node, depth: int, seen: set) -> dict:
         """Describes a node of a design space by its attributes."""
@@ -680,15 +762,18 @@ class _Describer:
         Describes a class of the study's own (see `_is_own_module`): its name,
         bases (other than `object`), and members: its functions (methods,
         static and class methods, and the functions of properties) by their
-        code, and its constants, and the fields of a pydantic model (see
-        `field`), which its class does not keep among its members.
+        code, and its constants, the values of an enumeration, in order, and
+        the fields of a pydantic model (see `field`), which its class does not
+        keep among its members.
         """
         if id(cls) in seen:
             return {"class": cls.__qualname__, "recursive": True}
         seen = seen | {id(cls)}
         members: dict[str, Any] = {}
+        # (some versions of Python keep these among the members of the class)
+        values = cls.__members__ if issubclass(cls, enum.Enum) else {}
         for name, member in sorted(vars(cls).items()):
-            if name in _ANNOTATE:
+            if name in _ANNOTATE or name in values:
                 continue
             if isinstance(member, (staticmethod, classmethod)):
                 member = member.__func__
@@ -711,7 +796,7 @@ class _Describer:
         fields: dict[str, Any] = {}
         if issubclass(cls, BaseModel):
             fields = {**cls.model_fields, **cls.__private_attributes__}
-        return {
+        described = {
             "class": cls.__qualname__,
             "bases": [
                 self.describe(base, depth + 1, seen)
@@ -719,17 +804,19 @@ class _Describer:
                 if base is not object
             ],
             "members": members,
-            **(
-                {
-                    "fields": {
-                        name: self.field(field, cls.__module__, depth, seen)
-                        for name, field in fields.items()
-                    }
-                }
-                if fields
-                else {}
-            ),
         }
+        if values:
+            described["values"] = {
+                name: self.describe(member.value, depth + 1, seen)
+                for name, member in values.items()
+            }
+            described["order"] = list(values)
+        if fields:
+            described["fields"] = {
+                name: self.field(field, cls.__module__, depth, seen)
+                for name, field in fields.items()
+            }
+        return described
 
     def field(self, field: Any, module: str, depth: int, seen: set) -> dict:
         """
@@ -773,28 +860,32 @@ class _Describer:
             slots = getattr(type(value), "__slots__", ())
             slots = [slots] if isinstance(slots, str) else list(slots)
             attributes = {n: getattr(value, n) for n in slots if hasattr(value, n)}
-        state = {
-            name: attribute
-            for name, attribute in attributes.items()
-            if isinstance(attribute, (list, dict, set, bytearray))
-        }
-        for name, attribute in state.items():
-            if attribute:  # (empty ones are likely to be records of calls)
-                kind = f"a {type(attribute).__name__}"
-                self.unseen[f"{type(value).__qualname__}.{name} ({kind})"] = None
-        attributes = {
-            name: attribute
-            for name, attribute in attributes.items()
-            if name not in state
-        }
+        attributes = self.without_state(value, attributes)
         return {
             **_type(value),
             "class": self.klass(type(value), depth + 1, seen),
             "attributes": self.describe(attributes, depth + 1, seen),
         }
 
+    def without_state(self, value: Any, attributes: dict) -> dict:
+        """
+        Gets the attributes of an object but those that are mutable
+        containers, which are noted as unseen, unless they are empty (as
+        those are likely to be records of calls).
+        """
+        kept = {}
+        for name, attribute in attributes.items():
+            if not isinstance(attribute, (list, dict, set, bytearray)):
+                kept[name] = attribute
+            elif attribute:
+                kind = f"a {type(attribute).__name__}"
+                self.unseen[f"{type(value).__qualname__}.{name} ({kind})"] = None
+        return kept
+
 
 _RULES: tuple[tuple[tuple[type, ...] | Callable[[Any], bool], Callable], ...] = (
+    # (before plain values, as the members of some enumerations are also those)
+    (_is_member, _Describer.member),
     # by content: plain values as themselves (floats by their representation,
     # exactly, and numpy scalars as Python's), bytes by their hash, dates and
     # times by their ISO format, and durations by their seconds
@@ -818,15 +909,10 @@ _RULES: tuple[tuple[tuple[type, ...] | Callable[[Any], bool], Callable], ...] = 
     ),
     (_has_fingerprint, _Describer.fingerprinted),
     (_is_dataclass, _Describer.dataclass),
-    # pydantic models by their data, arrays and data frames by hashes of their
-    # data (see `_Describer.array` and `_frame`), and geometries by a hash of
-    # their well-known binary
-    (
-        (BaseModel,),
-        lambda describer, value, *_: describer.noted(
-            type(value).__module__, {**_type(value), **value.model_dump(mode="json")}
-        ),
-    ),
+    # pydantic models by their data (see `_Describer.model`), arrays and data
+    # frames by hashes of their data (see `_Describer.array` and `_frame`), and
+    # geometries by a hash of their well-known binary
+    ((BaseModel,), _Describer.model),
     ((np.ndarray,), _Describer.array),
     ((pd.DataFrame, pd.Series), lambda _, value, *__: _frame(value)),
     (

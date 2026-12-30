@@ -757,8 +757,11 @@ class TestOwnClasses(unittest.TestCase):
         namespace = {"__name__": "__main__"}
         source = (
             "import dataclasses\n"
+            "import enum\n"
             "from typing import Annotated, NamedTuple\n"
             "from pydantic import AfterValidator, BaseModel, Field, PrivateAttr\n"
+            "from uuid import SafeUUID\n"
+            "from tatc.schemas import CircularOrbit, Instrument, Satellite\n"
             "from tatc.sizing import SpacecraftSizing\n" + "\n" * shift + source
         )
         exec(source, namespace)  # pylint: disable=exec-used
@@ -828,6 +831,99 @@ class TestOwnClasses(unittest.TestCase):
                 edited = self._define(source.replace(old, new) + use)
                 self.assertNotEqual(before, get_fingerprint(edited))
 
+    def _check_edits(self, *cases):
+        """Checks that sources give the same fingerprints when they are
+        defined again, on other lines, and others when they are edited (each
+        case is a source, a part of it, and what replaces it)."""
+        for source, old, new in cases:
+            with self.subTest(source=source):
+                self.assertIn(old, source)
+                before = get_fingerprint(self._define(source))
+                self.assertEqual(before, get_fingerprint(self._define(source, 3)))
+                edited = self._define(source.replace(old, new))
+                self.assertNotEqual(before, get_fingerprint(edited))
+
+    def test_enumerations(self):
+        """The values of enumerations of the study's own, their order, and
+        their methods change fingerprints, as do members in use."""
+        kind = "class A(enum.Enum):\n    X = 1\n    Y = 2\n"
+        method = "    def g(self):\n        return self.value * 3\n"
+        self._check_edits(
+            (kind + "def f(n):\n    return A.X.value\n", "X = 1", "X = 4"),
+            (
+                kind + "def f(n):\n    return list(A)[0]\n",
+                "X = 1\n    Y = 2",
+                "Y = 2\n    X = 1",
+            ),
+            (kind + method + "def f(n):\n    return A.X.g()\n", "* 3", "* 4"),
+            (kind + "M = A.X\ndef f(n):\n    return M\n", "M = A.X", "M = A.Y"),
+            (kind + "M = A.X\ndef f(n):\n    return M.value\n", "X = 1", "X = 4"),
+            # one that is also a number, and one of a class
+            (
+                kind.replace("Enum", "IntEnum")
+                + method
+                + "M = A.X\ndef f(n):\n    return M.g()\n",
+                "* 3",
+                "* 4",
+            ),
+            (
+                kind + "class B:\n    m = A.X\ndef f(n):\n    return B.m\n",
+                "m = A.X",
+                "m = A.Y",
+            ),
+            # one of an installed module
+            (
+                "M = SafeUUID.safe\ndef f(n):\n    return M\n",
+                "SafeUUID.safe",
+                "SafeUUID.unsafe",
+            ),
+        )
+
+    def test_objects_of_models(self):
+        """The classes of objects of the study's own pydantic models change
+        fingerprints, as does all of their data."""
+        model = (
+            "class A(BaseModel):\n    x: object = 1.0\n    _y: int = PrivateAttr(1)\n"
+            "    def g(self):\n        return self.x * 2\n"
+        )
+        use = "def f(n):\n    return M.g()\n"
+        satellite = (
+            "class I(Instrument):\n    k: float = 1.0\n"
+            "    def g(self):\n        return self.k * 2\n"
+            "M = Satellite(name='a', orbit=CircularOrbit(altitude=5e5),"
+            " instruments=[I(name='i', k=3)])\n"
+            "def f(n):\n    return M.instruments[0].g()\n"
+        )
+        self._check_edits(
+            (model + "M = A()\n" + use, "* 2", "* 3"),
+            (model + "M = [A()]\ndef f(n):\n    return M[0].g()\n", "* 2", "* 3"),
+            (model + "M = A(x=3)\n" + use, "x=3", "x=4"),
+            (model + "M = A()\nM._y = 3\n" + use, "_y = 3", "_y = 4"),
+            # a function, of which there is no JSON
+            (
+                model + "M = A(x=lambda v: v + 1)\ndef f(n):\n    return M.x(n)\n",
+                "v + 1",
+                "v + 2",
+            ),
+            # an object that its own method refers to
+            (model.replace("self.x", "M.x") + "M = A()\n" + use, "* 2", "* 3"),
+            # within a model of TAT-C, which declares neither its field nor method
+            (satellite, "* 2", "* 3"),
+            (satellite, "k=3", "k=4"),
+        )
+
+    def test_models_without_own_classes(self):
+        """Models without objects of the study's own classes are described by
+        their data only."""
+        described = get_definition(f=PAYLOAD)["values"]["f"]
+        self.assertEqual(
+            described,
+            {
+                "type": "tatc.schemas.instrument.simple.Instrument",
+                **PAYLOAD.model_dump(mode="json"),
+            },
+        )
+
     def test_models_are_seen(self):
         """The fields of models do not warn of a state that is not described."""
         # pylint: disable=protected-access
@@ -836,6 +932,14 @@ class TestOwnClasses(unittest.TestCase):
             "def f(n):\n    return A().x\n"
         )
         self.assertEqual(fingerprint._define(f=function)[1], [])
+        # the lists that are fields of a model are described, not state
+        function = self._define(
+            "class A(BaseModel):\n    x: list = [1]\n    _y: list = PrivateAttr([])\n"
+            "M = A()\ndef f(n):\n    return M.x\n"
+        )
+        self.assertEqual(fingerprint._define(f=function)[1], [])
+        function.__globals__["M"]._y.append(1)
+        self.assertEqual(fingerprint._define(f=function)[1], ["A._y (a list)"])
 
 
 class _Described:
