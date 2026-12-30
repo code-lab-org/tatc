@@ -6,7 +6,8 @@ Object schema for circular orbits maintained on a repeat ground track.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Literal
 
 import numpy as np
@@ -38,6 +39,81 @@ class AscendingNode(BaseModel):
     )
 
 
+@lru_cache(maxsize=65536)
+def compute_repeat_ground_track(
+    revolutions: int, days: int, inclination: float | None = None
+) -> GeneralPerturbationsElements:
+    """
+    Computes the circular element whose ground track repeats after a number of
+    revolutions in a number of nodal days: its mean motion and, if
+    sun-synchronous, its inclination, for which its nodal day is a mean solar
+    day. By the secular rates of SGP4, they do not depend on its epoch or
+    node, which are arbitrary. It is cached.
+
+    Args:
+        revolutions (int): The number of orbits (between ascending nodes) in
+            the repeat cycle.
+        days (int): The number of nodal days (for a sun-synchronous orbit,
+            mean solar days) in the repeat cycle.
+        inclination (float | None): The inclination (degrees), or `None` for
+            that of a sun-synchronous orbit.
+
+    Returns:
+        GeneralPerturbationsElements: the element
+
+    Raises:
+        ValueError: If no sun-synchronous orbit has the repeat.
+    """
+    period = days * constants.EARTH_SOLAR_DAY_S / revolutions
+    mean_motion = 360 / period
+    sun_synchronous = inclination is None
+    if inclination is None:
+        # classical J2 estimate of the sun-synchronous inclination
+        ratio = utils.orbital.mean_motion_to_semimajor_axis(mean_motion) / 12352000
+        if ratio >= 1:
+            raise ValueError(
+                f"no sun-synchronous orbit completes {revolutions} revolutions in "
+                f"{days} days, as the orbit is too high (give an inclination)"
+            )
+        inclination = float(np.degrees(np.arccos(-np.power(ratio, 7 / 2))))
+    element = GeneralPerturbationsElements(
+        epoch=datetime(2000, 1, 1, tzinfo=timezone.utc),
+        mean_motion=mean_motion,
+        eccentricity=0,
+        inclination=inclination,
+        ra_of_asc_node=0,
+        arg_of_pericenter=0,
+        mean_anomaly=0,
+    )
+    for _ in range(20):
+        nodal_period, nodal_day = element.get_nodal_period_and_day()
+        day = constants.EARTH_SOLAR_DAY_S if sun_synchronous else nodal_day
+        target = days * day / revolutions
+        update = {}
+        if abs(nodal_period - target) >= 1e-7:
+            # the nodal period varies (nearly) inversely with mean motion
+            update["mean_motion"] = element.mean_motion * nodal_period / target
+        if sun_synchronous and abs(nodal_day - constants.EARTH_SOLAR_DAY_S) >= 1e-7:
+            # the node precession rate is (nearly) proportional to the cosine
+            # of inclination
+            ratio = (
+                constants.EARTH_ROTATION_RATE - 2 * np.pi / constants.EARTH_SOLAR_DAY_S
+            ) / (constants.EARTH_ROTATION_RATE - 2 * np.pi / nodal_day)
+            update["inclination"] = float(
+                np.degrees(
+                    np.arccos(
+                        np.clip(np.cos(np.radians(element.inclination)) * ratio, -1, 1)
+                    )
+                )
+            )
+        if not update:
+            return element
+        element = element.model_copy(update=update)
+    raise ValueError(
+        f"no orbit found that completes {revolutions} revolutions in {days} days"
+    )
+
+
 class RepeatGroundTrackOrbit(_GeneralPerturbationsGetters, BaseModel):
     """
     Circular orbit maintained on a repeat ground track, as an operator
@@ -46,7 +122,8 @@ class RepeatGroundTrackOrbit(_GeneralPerturbationsGetters, BaseModel):
     `revolutions` orbits (between ascending nodes) in `days` nodal days (for
     a sun-synchronous orbit, mean solar days), after which it returns over
     the same ground track, pinned by one of its ascending nodes
-    (`ascending_node`).
+    (`ascending_node`). `tatc.analysis.find_repeat_ground_tracks` lists the
+    repeats in a range of altitudes.
 
     Unlike a two-line element set, which describes a satellite near its
     epoch and diverges from it as the satellite is maneuvered, this orbit
@@ -220,59 +297,16 @@ class RepeatGroundTrackOrbit(_GeneralPerturbationsGetters, BaseModel):
             GeneralPerturbationsElements: the element
         """
         node_time = self.ascending_node.time
-        period = self.days * constants.EARTH_SOLAR_DAY_S / self.revolutions
-        mean_motion = 360 / period
-        semimajor_axis = utils.orbital.mean_motion_to_semimajor_axis(mean_motion)
-        if self.inclination is None:
-            # classical J2 estimate of the sun-synchronous inclination
-            inclination = float(
-                np.degrees(np.arccos(-np.power(semimajor_axis / 12352000, 7 / 2)))
-            )
-        else:
-            inclination = self.inclination
-        epoch_time = to_time(node_time)
-        element = GeneralPerturbationsElements(
-            epoch=node_time,
-            mean_motion=mean_motion,
-            eccentricity=0,
-            inclination=inclination,
-            ra_of_asc_node=wrap_degrees(
-                epoch_time.gmst * 15 + self.ascending_node.longitude
-            ),
-            arg_of_pericenter=0,
-            mean_anomaly=0,
+        return compute_repeat_ground_track(
+            self.revolutions, self.days, self.inclination
+        ).model_copy(
+            update={
+                "epoch": node_time,
+                "ra_of_asc_node": wrap_degrees(
+                    to_time(node_time).gmst * 15 + self.ascending_node.longitude
+                ),
+            }
         )
-        for _ in range(20):
-            nodal_period, nodal_day = element.get_nodal_period_and_day()
-            day = constants.EARTH_SOLAR_DAY_S if self.inclination is None else nodal_day
-            target = self.days * day / self.revolutions
-            update = {}
-            if abs(nodal_period - target) >= 1e-7:
-                # the nodal period varies (nearly) inversely with mean motion
-                update["mean_motion"] = element.mean_motion * nodal_period / target
-            if (
-                self.inclination is None
-                and abs(nodal_day - constants.EARTH_SOLAR_DAY_S) >= 1e-7
-            ):
-                # the node precession rate is (nearly) proportional to the
-                # cosine of inclination
-                ratio = (
-                    constants.EARTH_ROTATION_RATE
-                    - 2 * np.pi / constants.EARTH_SOLAR_DAY_S
-                ) / (constants.EARTH_ROTATION_RATE - 2 * np.pi / nodal_day)
-                update["inclination"] = float(
-                    np.degrees(
-                        np.arccos(
-                            np.clip(
-                                np.cos(np.radians(element.inclination)) * ratio, -1, 1
-                            )
-                        )
-                    )
-                )
-            if not update:
-                break
-            element = element.model_copy(update=update)
-        return element
 
     def get_epoch(self) -> datetime:
         """

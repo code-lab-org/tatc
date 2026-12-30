@@ -584,11 +584,11 @@ def collect_ro_observations(
     The tangent point (the geometric basis for every reported position and
     elevation) is the point on the straight receiver-transmitter line with
     minimum WGS 84 geodetic altitude, the convention used to geolocate
-    operationally processed RO profiles. Atmospheric refraction is not
-    modeled, so tangent point elevations are those of the straight line,
-    well below those of the refracted signal in the lower atmosphere (hence
-    the negative default `sample_elevation`). See `_tangent_point_geometry`
-    for details.
+    operationally processed RO profiles. Tangent point
+    elevations are those of the straight line, well below those of the
+    refracted signal in the lower atmosphere (hence the negative default
+    `sample_elevation`), which `refract_occultations` traces. See
+    `_tangent_point_geometry` for details.
 
     Each observation is setting (`is_rising` false), with its tangent point
     descending, or rising, with it ascending: a grazing occultation, whose

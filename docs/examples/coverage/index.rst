@@ -19,6 +19,9 @@ sample:
    varying field sufficiently, from the error of its estimates, its revisits,
    and the times of day it sees, and test the estimates with a synthetic
    nature run.
+#. :doc:`ChooseRepeatGroundTrack`: find the altitudes that repeat their
+   ground tracks and whose tracks a swath covers, and trade the track with the
+   number of satellites on it.
 
 The AssessSamplingSufficiency example also requires xarray
 (``pip install xarray``) for its nature run.
@@ -30,3 +33,4 @@ The AssessSamplingSufficiency example also requires xarray
   FindCoincidentObservations.ipynb
   CombineObservingPlatforms.ipynb
   AssessSamplingSufficiency.ipynb
+  ChooseRepeatGroundTrack.ipynb
