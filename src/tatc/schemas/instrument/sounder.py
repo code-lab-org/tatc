@@ -343,9 +343,10 @@ class OccultationReceiver(_Sounder):
     """
     Radio occultation receiver, which tracks the signals of navigation satellites
     (the transmitters of an analysis) setting and rising behind the Earth's limb
-    (see `tatc.analysis.collect_occultations`). Refraction is not modeled: the
-    tangent point is that of the straight line between the satellites. Only a
-    satellite carries it.
+    (see `tatc.analysis.collect_occultations`). The tangent
+    point is that of the straight line between the satellites, without
+    refraction (see `tatc.analysis.refract_occultations` for that of the
+    refracted signal). Only a satellite carries it.
     """
 
     _analysis: ClassVar[str] = "collect_occultations"

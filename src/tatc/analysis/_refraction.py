@@ -1,0 +1,266 @@
+"""
+Refraction of the signals of radio occultations by an atmosphere whose
+refractivity varies with height only, near each: the bending angles of rays
+(by the Abel integral), and the ray between two satellites.
+
+@author: Paul T. Grogan <paul.grogan@asu.edu>
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import numpy.typing as npt
+
+_LEVELS = np.concatenate(
+    [
+        np.arange(0, 20e3, 200),
+        np.arange(20e3, 40e3, 250),
+        np.arange(40e3, 60e3, 500),
+        np.arange(60e3, 121e3, 2000),
+    ]
+)
+"""numpy.ndarray: The heights (meters) of the levels of an atmosphere above its
+lowest."""
+
+_TOP_SCALE_HEIGHT = 7e3
+"""The scale height (meters) of the refractivity above the highest level given."""
+
+_BLOCK = 100
+"""The number of atmospheres whose bending angles are integrated at once."""
+
+_RAY_BLOCK = 20000
+"""The number of rays found at once."""
+
+
+@dataclass(frozen=True)
+class Atmospheres:
+    """
+    The refraction by the atmosphere of each occultation (a row each), by
+    level from the lowest.
+
+    Attributes:
+        heights (numpy.typing.NDArray): The height (meters) of each level.
+        impact_heights (numpy.typing.NDArray): The impact parameter (meters)
+            of the ray whose tangent point is at each level, less the radius
+            of curvature. Levels at which no ray has its tangent point (within
+            or just below a duct, which traps signals) have that of the lowest
+            above them.
+        bending_angles (numpy.typing.NDArray): The bending angle (radians) of
+            that ray.
+    """
+
+    heights: npt.NDArray
+    impact_heights: npt.NDArray
+    bending_angles: npt.NDArray
+
+
+def _interpolate_refractivity(
+    heights: npt.NDArray, refractivity: npt.NDArray
+) -> tuple[npt.NDArray, npt.NDArray]:
+    """
+    Interpolates a profile of refractivity to the levels of an atmosphere, as
+    exponential in height between those given, and above them.
+    """
+    known = np.isfinite(heights) & np.isfinite(refractivity) & (refractivity > 0)
+    if not known.any():
+        return np.full(len(_LEVELS), np.nan), np.full(len(_LEVELS), np.nan)
+    order = np.argsort(heights[known], kind="stable")
+    given, logs = heights[known][order], np.log(refractivity[known][order])
+    levels = given[0] + _LEVELS
+    values = np.interp(levels, given, logs)
+    values -= np.maximum(levels - given[-1], 0) / _TOP_SCALE_HEIGHT
+    return levels, np.exp(values)
+
+
+def _integrate_bending_angles(impact: npt.NDArray, logs: npt.NDArray) -> npt.NDArray:
+    """
+    Integrates the bending angle (radians) of the ray whose impact parameter is
+    that of each level (`impact`, shape (atmospheres, levels), which does not
+    decrease), by the logarithm of the refractive index at each (`logs`), whose
+    gradient by the impact parameter is constant between levels.
+    """
+    ratios = np.maximum(impact[:, None, :] / impact[:, :, None], 1)
+    angles = np.arccosh(ratios)
+    steps, changes = np.diff(impact, axis=1), np.diff(logs, axis=1)
+    # between levels of the same impact parameter (of a duct), the ray crosses
+    # all of the change at one angle
+    level = steps < 1e-3
+    with np.errstate(divide="ignore", invalid="ignore"):
+        gradients = np.where(level, 0, changes / steps)
+        at_once = np.where(
+            level[:, None, :] & (ratios[:, :, :-1] > 1),
+            changes[:, None, :]
+            / (impact[:, :, None] * np.sqrt(ratios[:, :, :-1] ** 2 - 1)),
+            0,
+        )
+    # (only the levels above that of the ray contribute, as the angles are zero
+    # below it)
+    total = np.einsum("aij,aj->ai", np.diff(angles, axis=2), gradients)
+    return -2 * impact * (total + at_once.sum(axis=2))
+
+
+def get_atmospheres(
+    heights: npt.NDArray, refractivity: npt.NDArray, radii: npt.NDArray
+) -> Atmospheres:
+    """
+    Gets the refraction by profiles of refractivity.
+
+    Args:
+        heights (numpy.typing.NDArray): The heights (meters) of the levels of
+            each profile (shape (profiles, levels), in any order).
+        refractivity (numpy.typing.NDArray): The refractivity (N-units) at
+            each. Those that are not known (`NaN`, as below the ground) or
+            not positive are left out.
+        radii (numpy.typing.NDArray): The radius of curvature (meters) of the
+            Earth for each.
+
+    Returns:
+        Atmospheres: The refraction (`NaN` for a profile without levels).
+    """
+    levels, values = (
+        np.stack(rows)
+        for rows in zip(
+            *(_interpolate_refractivity(h, n) for h, n in zip(heights, refractivity))
+        )
+    )
+    logs = np.log1p(1e-6 * values)
+    impact = (radii[:, None] + levels) * (1 + 1e-6 * values)
+    # a signal from above cannot reach a level whose impact parameter is more
+    # than that of one above it
+    impact = np.minimum.accumulate(impact[:, ::-1], axis=1)[:, ::-1]
+    bending = np.concatenate(
+        [
+            _integrate_bending_angles(impact[i : i + _BLOCK], logs[i : i + _BLOCK])
+            for i in range(0, len(impact), _BLOCK)
+        ]
+    )
+    return Atmospheres(levels, impact - radii[:, None], bending)
+
+
+@dataclass(frozen=True)
+class Rays:
+    """
+    The rays between pairs of satellites, relative to the center of curvature
+    of the Earth at each. Those that the Earth blocks are `NaN`.
+
+    Attributes:
+        impact_parameters (numpy.typing.NDArray): The impact parameters (meters).
+        bending_angles (numpy.typing.NDArray): The bending angles (radians).
+        heights (numpy.typing.NDArray): The heights (meters) of the tangent
+            points.
+        angles (numpy.typing.NDArray): The angles (radians) from the direction
+            of the receiver to the tangent points, toward the transmitters.
+    """
+
+    impact_parameters: npt.NDArray
+    bending_angles: npt.NDArray
+    heights: npt.NDArray
+    angles: npt.NDArray
+
+
+def find_rays(
+    atmospheres: Atmospheres,
+    owners: npt.NDArray,
+    radii: npt.NDArray,
+    receivers: npt.NDArray,
+    transmitters: npt.NDArray,
+    angles: npt.NDArray,
+) -> Rays:
+    """
+    Finds the ray between each pair of satellites: that whose bending angle
+    makes up for the angle between them beyond that of the straight lines of
+    its impact parameter. Of several (as below a sharp change of refractivity),
+    it is the highest.
+
+    Args:
+        atmospheres (Atmospheres): The atmospheres.
+        owners (numpy.typing.NDArray): The atmosphere (its row) of each pair.
+        radii (numpy.typing.NDArray): The radius of curvature (meters) of the
+            Earth at each pair.
+        receivers (numpy.typing.NDArray): The distance (meters) of the receiver
+            of each from the center of curvature.
+        transmitters (numpy.typing.NDArray): That of the transmitter.
+        angles (numpy.typing.NDArray): The angle (radians) between them, from
+            the center.
+
+    Returns:
+        Rays: The rays.
+    """
+    found = np.full((4, len(owners)), np.nan)
+    for start in range(0, len(owners), _RAY_BLOCK):
+        rows = slice(start, start + _RAY_BLOCK)
+        found[:, rows] = _find_rays(
+            atmospheres,
+            owners[rows],
+            radii[rows],
+            np.stack([receivers[rows], transmitters[rows]]),
+            angles[rows],
+        )
+    return Rays(*found)
+
+
+def _get_line_angles(impact: npt.NDArray, distances: npt.NDArray) -> npt.NDArray:
+    """
+    Gets the angle (radians) from the closest point of a line, with an impact
+    parameter, to a point on it at a distance (from the center).
+    """
+    return np.arccos(np.minimum(impact / distances, 1))
+
+
+def _find_rays(
+    atmospheres: Atmospheres,
+    owners: npt.NDArray,
+    radii: npt.NDArray,
+    distances: npt.NDArray,
+    angles: npt.NDArray,
+) -> npt.NDArray:
+    """
+    Finds rays (see `find_rays`): the impact parameter, bending angle, height,
+    and angle from the receiver of each.
+    """
+    impact = radii[:, None] + atmospheres.impact_heights[owners]
+    bending = atmospheres.bending_angles[owners]
+    # the angle by which the satellites are beyond the ends of the ray at each
+    # level, which is positive if the ray between them is lower
+    beyond = angles[:, None] - bending
+    for distance in distances:
+        beyond -= _get_line_angles(impact, distance[:, None])
+    # the highest level that is not above the ray
+    reached = beyond <= 0
+    lower = reached.shape[1] - 1 - np.argmax(reached[:, ::-1], axis=1)
+    rows = np.arange(len(owners))
+    upper = np.minimum(lower + 1, reached.shape[1] - 1)
+    low, high = beyond[rows, lower], beyond[rows, upper]
+    share = np.where(high > low, -low / np.where(high > low, high - low, 1), 0)
+
+    def between(values: npt.NDArray) -> npt.NDArray:
+        return values[rows, lower] + share * (values[rows, upper] - values[rows, lower])
+
+    impact_parameter, angle = between(impact), between(bending)
+    height = between(atmospheres.heights[owners])
+    # above every level (where nothing bends it), the ray is the straight line
+    straight = reached[:, -1]
+    line = (
+        distances[0]
+        * distances[1]
+        * np.sin(angles)
+        / np.sqrt(
+            distances[0] ** 2
+            + distances[1] ** 2
+            - 2 * distances[0] * distances[1] * np.cos(angles)
+        )
+    )
+    impact_parameter = np.where(straight, line, impact_parameter)
+    height = np.where(straight, line - radii, height)
+    result = np.stack(
+        [
+            impact_parameter,
+            angle,
+            height,
+            _get_line_angles(impact_parameter, distances[0]) + angle / 2,
+        ]
+    )
+    result[:, ~reached.any(axis=1)] = np.nan
+    return result
