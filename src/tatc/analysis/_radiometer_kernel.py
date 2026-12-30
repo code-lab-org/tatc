@@ -26,7 +26,7 @@ def _weigh_cell(  # pylint: disable=too-many-positional-arguments,too-many-argum
 ) -> tuple[float, float, bool]:
     """
     Weighs a cell (`k`) as a satellite (`i`) sees it (see
-    `_radiometer_band_sums`): its weight (zero if not seen), its value at
+    `compute_radiometer_band_sums`): its weight (zero if not seen), its value at
     the sample's time (the time steps weighted by their shares), and whether
     it has a value at every time step with a share.
     """
@@ -54,7 +54,7 @@ def _weigh_cell(  # pylint: disable=too-many-positional-arguments,too-many-argum
 
 
 @njit(cache=True, parallel=True)
-def _radiometer_band_sums(  # pylint: disable=too-many-positional-arguments,too-many-arguments
+def compute_radiometer_band_sums(  # pylint: disable=too-many-positional-arguments,too-many-arguments
     satellite: npt.NDArray[np.float64],
     up: npt.NDArray[np.float64],
     first: npt.NDArray[np.int64],
@@ -128,7 +128,7 @@ def _radiometer_band_sums(  # pylint: disable=too-many-positional-arguments,too-
 
 
 @njit(cache=True, parallel=True)
-def _radiometer_row_sums(  # pylint: disable=too-many-positional-arguments,too-many-arguments,too-many-locals,too-many-nested-blocks
+def compute_radiometer_row_sums(  # pylint: disable=too-many-positional-arguments,too-many-arguments,too-many-locals,too-many-nested-blocks
     satellite: npt.NDArray[np.float64],
     up: npt.NDArray[np.float64],
     position: npt.NDArray[np.float64],
@@ -146,7 +146,7 @@ def _radiometer_row_sums(  # pylint: disable=too-many-positional-arguments,too-m
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.float64]]:
     """
     Sums the cells of a regular grid seen by radiometers, as
-    `_radiometer_band_sums`, over the cells of each row of latitude (from
+    `compute_radiometer_band_sums`, over the cells of each row of latitude (from
     `rows[0, i]` to `rows[1, i]` for each satellite) within the longitudes of
     the cap of its reach (a central angle, degrees) about its position
     (longitude and latitude, degrees, shape (N, 2)). The cells are in order

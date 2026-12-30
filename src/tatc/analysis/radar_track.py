@@ -12,7 +12,7 @@ import geopandas as gpd
 import pandas as pd
 
 from ..schemas import RadarStation
-from ._tracks import Mask, _clip_track, _collect_tracks, _FootprintRequest
+from ._tracks import FootprintRequest, Mask, clip_track, collect_tracks
 from ._frames import (
     dissolve_frame,
     get_empty_radar_track,
@@ -66,17 +66,17 @@ def collect_radar_track(
             `times`, also `time` (first), sorted by time and then in the
             order of the stations.
     """
-    return _collect_tracks(
+    return collect_tracks(
         stations,
         RADAR_STATION,
-        _FootprintRequest.create(times, None, elevation, mask),
+        FootprintRequest.create(times, None, elevation, mask),
         _collect_radar_station,
         get_empty_radar_track,
     )
 
 
 def _collect_radar_station(
-    station: RadarStation, _: None, request: _FootprintRequest
+    station: RadarStation, _: None, request: FootprintRequest
 ) -> gpd.GeoDataFrame:
     """
     Collect a radar station's footprint (see `collect_radar_track`): one row,
@@ -85,7 +85,7 @@ def _collect_radar_station(
     Args:
         station (RadarStation): The radar station.
         _ (None): The index of the instrument (a radar station has none).
-        request (_FootprintRequest): The request, with an elevation.
+        request (FootprintRequest): The request, with an elevation.
 
     Returns:
         geopandas.GeoDataFrame: the footprint(s)
@@ -111,7 +111,7 @@ def _collect_radar_station(
         geometry=[footprint] * len(times),
         crs="EPSG:4326",
     )
-    return _clip_track(track, request.mask)
+    return clip_track(track, request.mask)
 
 
 def compute_radar_track(

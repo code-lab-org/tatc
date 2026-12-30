@@ -15,28 +15,28 @@ import shapely
 from .._core.deprecation import deprecate
 from ..schemas import SurfacePlatform
 from ._tracks import (
+    FootprintRequest,
     Mask,
-    _assemble,
-    _clip_to_region,
-    _collect_tracks,
-    _FootprintRequest,
+    assemble_results,
+    clip_to_region,
+    collect_tracks,
 )
 from ._frames import dissolve_frame
 from ._platforms import SURFACE_PLATFORM
 
 
 def _get_target_elevation(
-    platform: SurfacePlatform, request: _FootprintRequest
+    platform: SurfacePlatform, request: FootprintRequest
 ) -> float:
     """
     Gets the elevation at which to project a platform's footprints (see
-    `_FootprintRequest.get_elevation`: by default, the platform's ground
+    `FootprintRequest.get_elevation`: by default, the platform's ground
     elevation), which must differ from the elevation of its instruments
     (below them, looking down, or above them, looking up).
 
     Args:
         platform (SurfacePlatform): The platform.
-        request (_FootprintRequest): The request.
+        request (FootprintRequest): The request.
 
     Returns:
         float: the target elevation (meters) above the WGS 84 ellipsoid
@@ -131,10 +131,10 @@ def collect_surface_track(
             by time, otherwise those of each platform and instrument,
             concatenated and sorted by time.
     """
-    return _collect_tracks(
+    return collect_tracks(
         platforms,
         SURFACE_PLATFORM,
-        _FootprintRequest.create(
+        FootprintRequest.create(
             times, instrument_index, elevation, mask, platform_altaz, solar_altaz
         ),
         _collect_surface_platform,
@@ -142,7 +142,7 @@ def collect_surface_track(
 
 
 def _collect_surface_platform(
-    platform: SurfacePlatform, instrument_index: int, request: _FootprintRequest
+    platform: SurfacePlatform, instrument_index: int, request: FootprintRequest
 ) -> gpd.GeoDataFrame | None:
     """
     Collect a surface platform instrument's footprints (see
@@ -152,7 +152,7 @@ def _collect_surface_platform(
     Args:
         platform (SurfacePlatform): The platform.
         instrument_index (int): The index of the instrument.
-        request (_FootprintRequest): The request.
+        request (FootprintRequest): The request.
 
     Returns:
         geopandas.GeoDataFrame | None: the footprints or pixels
@@ -192,9 +192,9 @@ def _collect_surface_platform(
             max_range=platform.max_range,
         )[0]
         if region is not None:
-            footprint = _clip_to_region(footprint, region, target)
+            footprint = clip_to_region(footprint, region, target)
         geometries = [footprint] * (1 if times is None else len(times))
-    return _assemble(
+    return assemble_results(
         platform,
         instrument,
         timestamps,

@@ -87,7 +87,7 @@ class _Platform(Protocol):
         ...
 
 
-def _get_platform_altaz(platform_altaz: bool, sat_altaz: bool | None) -> bool:
+def get_platform_altaz(platform_altaz: bool, sat_altaz: bool | None) -> bool:
     """
     Gets whether to include a platform's angles, given the deprecated
     `sat_altaz` argument of the satellite analyses.
@@ -152,7 +152,7 @@ def _get_empty_track(
     return build_empty_frame(columns)
 
 
-def _get_mask_geometry(mask: Mask) -> Polygon | MultiPolygon:
+def get_mask_geometry(mask: Mask) -> Polygon | MultiPolygon:
     """
     Gets a mask as a single geometry, split along the anti-meridian and
     poles (see `tatc.utils._polygons.split_drawn_polygon`) so that it
@@ -172,7 +172,7 @@ def _get_mask_geometry(mask: Mask) -> Polygon | MultiPolygon:
 
 
 PIXEL_FOOTPRINT = "footprint"
-"""The column of the footprints of pixels (see `_FootprintRequest.pixel_footprints`)."""
+"""The column of the footprints of pixels (see `FootprintRequest.pixel_footprints`)."""
 
 VIEW_TIME = "view_time"
 """The column of the time of the view to which each pixel belongs (the
@@ -181,10 +181,10 @@ requested time), from which the pixels of groups sampled at their own times
 
 
 @dataclass(frozen=True)
-class _FootprintRequest:
+class FootprintRequest:
     """
     The arguments of a collection of footprints (or pixels), shared by the
-    platforms of every kind (see `_collect_tracks`).
+    platforms of every kind (see `collect_tracks`).
 
     Attributes:
         times (list[datetime.datetime] | None): The times, or `None` for the
@@ -197,11 +197,11 @@ class _FootprintRequest:
             default of each kind (see `get_elevation`).
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | None):
             The mask, split along the anti-meridian and poles (see
-            `_get_mask_geometry`), if any.
+            `get_mask_geometry`), if any.
         platform_altaz (bool): `True` to include the platforms' angles.
         solar_altaz (bool): `True` to include the solar and glint angles.
         time_step (datetime.timedelta | None): The time step that each time
-            represents (see `_get_step_half_spans`).
+            represents (see `get_step_half_spans`).
         pixels (bool): `True` to collect pixel centers rather than footprints.
         pixel_footprints (PixelShape | None): The shape of the instantaneous
             field of view of each pixel, to include its footprint (see
@@ -230,10 +230,10 @@ class _FootprintRequest:
         time_step: timedelta | None = None,
         pixels: bool = False,
         pixel_footprints: PixelShape | None = None,
-    ) -> _FootprintRequest:
+    ) -> FootprintRequest:
         """
         Creates a request, checking its times (see `check_times`) and
-        splitting its mask (see `_get_mask_geometry`).
+        splitting its mask (see `get_mask_geometry`).
 
         Args:
             times (list[datetime.datetime] | None): The times.
@@ -250,7 +250,7 @@ class _FootprintRequest:
                 `None`: requires `pixels`.
 
         Returns:
-            _FootprintRequest: the request
+            FootprintRequest: the request
         """
         check_times(times)
         if pixel_footprints is not None:
@@ -265,7 +265,7 @@ class _FootprintRequest:
             times,
             instrument_index,
             elevation,
-            None if mask is None else _get_mask_geometry(mask),
+            None if mask is None else get_mask_geometry(mask),
             platform_altaz,
             solar_altaz,
             time_step,
@@ -314,12 +314,12 @@ class _FootprintRequest:
     def half_spans(self) -> npt.NDArray:
         """
         The half span (seconds) of the step of each time (see
-        `_get_step_half_spans`).
+        `get_step_half_spans`).
         """
-        return _get_step_half_spans(self.times, self.time_step)  # type: ignore
+        return get_step_half_spans(self.times, self.time_step)  # type: ignore
 
 
-_Collector = Callable[[Any, Any, _FootprintRequest], Any]
+_Collector = Callable[[Any, Any, FootprintRequest], Any]
 """
 Collects the track (or pixels) of a platform's instrument (by index, or
 `None` for a platform without instruments), returning a
@@ -327,10 +327,10 @@ Collects the track (or pixels) of a platform's instrument (by index, or
 """
 
 
-def _collect_tracks(
+def collect_tracks(
     platforms: object,
     kind: PlatformKind,
-    request: _FootprintRequest,
+    request: FootprintRequest,
     collect: _Collector,
     empty: Callable[[bool], gpd.GeoDataFrame] | None = None,
 ) -> gpd.GeoDataFrame:
@@ -347,7 +347,7 @@ def _collect_tracks(
     Args:
         platforms (object): The platform(s).
         kind (PlatformKind): The kind of platform.
-        request (_FootprintRequest): The request, of which no times give an
+        request (FootprintRequest): The request, of which no times give an
             empty track.
         collect (_Collector): Collects the track of a platform's instrument.
         empty (Callable[[bool], geopandas.GeoDataFrame] | None): Gets an
@@ -424,7 +424,7 @@ def _get_half_spans(times: list[datetime]) -> npt.NDArray:
     return result
 
 
-def _get_step_half_spans(
+def get_step_half_spans(
     times: list[datetime], time_step: timedelta | None
 ) -> npt.NDArray:
     """
@@ -536,7 +536,7 @@ def _get_observing_runs(
     ]
 
 
-def _compute_step_footprints(
+def compute_step_footprints(
     platform: _Platform,
     instrument: AllInstruments,
     times: list[datetime],
@@ -661,7 +661,7 @@ def _assemble_track(
     track: Geocentric,
     geometries: list[Polygon | MultiPolygon],
     elevation: float,
-    request: _FootprintRequest,
+    request: FootprintRequest,
     represent: list[datetime | None] | None = None,
     ground_elevation: float = 0,
 ) -> gpd.GeoDataFrame:
@@ -671,7 +671,7 @@ def _assemble_track(
     time, with the validity of each observation (see
     `Instrument.is_valid_observation`, at the footprint center), invalid for
     an empty footprint, and the angles requested (see `_add_altaz_columns`),
-    clipped to a mask and sorted by time (see `_clip_track`).
+    clipped to a mask and sorted by time (see `clip_track`).
 
     Args:
         platform (Satellite | Aircraft | SurfacePlatform): The platform, which
@@ -688,11 +688,11 @@ def _assemble_track(
         geometries (list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon]):
             The footprint at each time.
         elevation (float): The elevation (meters) of the footprints.
-        request (_FootprintRequest): The request, of the mask (if any) and
+        request (FootprintRequest): The request, of the mask (if any) and
             the angles to include.
         represent (list[datetime.datetime | None] | None): For each footprint,
             the time at which to evaluate its validity if not its own (see
-            `_compute_step_footprints`).
+            `compute_step_footprints`).
         ground_elevation (float): The elevation (meters) of the ground, which
             blocks rays toward an elevation above the instrument.
 
@@ -739,10 +739,10 @@ def _assemble_track(
     _add_altaz_columns(
         frame, track, target, request.platform_altaz, request.solar_altaz
     )
-    return _clip_track(frame, request.mask)
+    return clip_track(frame, request.mask)
 
 
-def _clip_to_region(
+def clip_to_region(
     footprint: Polygon | MultiPolygon, region: Polygon | MultiPolygon, elevation: float
 ) -> Polygon | MultiPolygon:
     """
@@ -776,7 +776,7 @@ def _assemble_pixels(
     times: list[datetime] | pd.DatetimeIndex | None,
     track: Geocentric,
     elevation: float,
-    request: _FootprintRequest,
+    request: FootprintRequest,
     ground_elevation: float = 0,
     region: Polygon | MultiPolygon | None = None,
     max_range: float | None = None,
@@ -787,7 +787,7 @@ def _assemble_pixels(
     center (see `PointedInstrument.compute_footprint_pixel_array`), with the
     validity of each observation (see `Instrument.is_valid_observation`, at
     the pixel) and the angles requested (see `_add_altaz_columns`), seen
-    from the pixel, clipped to a mask and sorted by time (see `_clip_track`).
+    from the pixel, clipped to a mask and sorted by time (see `clip_track`).
     The pixels of groups sampled at their own times (see
     `PointedInstrument.pixel_group_interval`) are projected from the
     platform's track at those times, which they take; column `view_time`
@@ -804,7 +804,7 @@ def _assemble_pixels(
         track (skyfield.positionlib.Geocentric): The platform's track at the
             times (at one time if `None`).
         elevation (float): The elevation (meters) of the pixels.
-        request (_FootprintRequest): The request, of the mask (if any) and
+        request (FootprintRequest): The request, of the mask (if any) and
             the angles to include.
         ground_elevation (float): The elevation (meters) of the ground, which
             blocks rays toward an elevation above the instrument.
@@ -819,7 +819,7 @@ def _assemble_pixels(
     Returns:
         geopandas.GeoDataFrame | None: the pixels, or `None` if there are none
     """
-    _check_pixel_instrument(instrument)
+    check_pixel_instrument(instrument)
     kind = get_platform_kind(platform)
     offsets = instrument.get_pixel_group_time_offsets()  # type: ignore
     time_list = None if times is None else list(times)
@@ -877,7 +877,7 @@ def _assemble_pixels(
             kept = footprints[inside]
             # (the footprints of a fixed platform repeat at each time)
             clipped = {
-                id(f): _clip_to_region(f, region, elevation)
+                id(f): clip_to_region(f, region, elevation)
                 for f in {id(f): f for f in kept}.values()
             }
             footprints = np.empty(len(kept), dtype=object)
@@ -928,16 +928,16 @@ def _assemble_pixels(
     _add_altaz_columns(frame, rows, target, request.platform_altaz, request.solar_altaz)
     if footprints is not None:
         frame[PIXEL_FOOTPRINT] = gpd.GeoSeries(footprints, crs="EPSG:4326")
-    return _clip_track(frame, request.mask)
+    return clip_track(frame, request.mask)
 
 
-def _assemble(
+def assemble_results(
     platform: _Platform,
     instrument: Instrument,
     times: list[datetime] | pd.DatetimeIndex | None,
     track: Geocentric,
     elevation: float,
-    request: _FootprintRequest,
+    request: FootprintRequest,
     geometries: list[Polygon | MultiPolygon] | None = None,
     represent: list[datetime | None] | None = None,
     ground_elevation: float = 0,
@@ -959,12 +959,12 @@ def _assemble(
             times.
         elevation (float): The elevation (meters) of the footprints or
             pixels.
-        request (_FootprintRequest): The request.
+        request (FootprintRequest): The request.
         geometries (list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon] | None):
             The footprint at each time (unused for pixels).
         represent (list[datetime.datetime | None] | None): For each
             footprint, the time at which to evaluate its validity if not its
-            own (see `_compute_step_footprints`).
+            own (see `compute_step_footprints`).
         ground_elevation (float): The elevation (meters) of the ground, which
             blocks rays toward an elevation above the instrument.
         region (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | None):
@@ -1003,7 +1003,7 @@ def _assemble(
     )
 
 
-def _check_pixel_instrument(instrument: Instrument) -> None:
+def check_pixel_instrument(instrument: Instrument) -> None:
     """
     Checks that an instrument has pixels: a rectangular `PointedInstrument`,
     whose `cross_track_pixels` x `along_track_pixels` grid defines its pixel
@@ -1018,7 +1018,7 @@ def _check_pixel_instrument(instrument: Instrument) -> None:
         )
 
 
-def _get_viewing_geometry(
+def get_viewing_geometry(
     track: Geocentric, target: GeographicPosition
 ) -> dict[str, npt.NDArray]:
     """
@@ -1072,7 +1072,7 @@ def _add_altaz_columns(
     """
     angles = {}
     if platform_altaz:
-        geometry = _get_viewing_geometry(orbit_track, target)
+        geometry = get_viewing_geometry(orbit_track, target)
         angles["platform_alt"] = geometry["platform_alt"]
         angles["platform_az"] = geometry["platform_az"]
     if solar_altaz:
@@ -1091,7 +1091,7 @@ def _add_altaz_columns(
         track[name] = np.where(empty, np.nan, np.atleast_1d(values))
 
 
-def _clip_track(
+def clip_track(
     track: gpd.GeoDataFrame, mask: Polygon | MultiPolygon | None
 ) -> gpd.GeoDataFrame:
     """
@@ -1102,7 +1102,7 @@ def _clip_track(
     Args:
         track (geopandas.GeoDataFrame): The ground track.
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon | None):
-            The mask (see `_get_mask_geometry`).
+            The mask (see `get_mask_geometry`).
 
     Returns:
         geopandas.GeoDataFrame: the clipped and sorted ground track

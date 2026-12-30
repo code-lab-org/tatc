@@ -25,14 +25,14 @@ from ._common import (
     COLORS,
     GRAY,
     INK,
-    _first_color,
-    _group_colors,
-    _is_duration,
-    _label,
-    _positions,
-    _pyplot,
-    _unit_name,
-    _values,
+    get_first_color,
+    get_group_colors,
+    get_numbers,
+    get_positions,
+    get_unit_name,
+    get_value_label,
+    import_pyplot,
+    is_duration,
 )
 from ._layers import ResultLayer
 from .maps import _get_center, create_map, get_projection
@@ -188,7 +188,7 @@ def plot_statistic_map(
         matplotlib.figure.Figure: the figure, with the axes of the map, of
             the shares of the bins, and of the colorbar
     """
-    plt = _pyplot()
+    plt = import_pyplot()
     # pylint: disable-next=import-outside-toplevel
     from matplotlib.colors import BoundaryNorm
 
@@ -199,7 +199,7 @@ def plot_statistic_map(
         raise ValueError(
             f"unknown statistic {statistic!r} (mean, harmonic mean, or median)"
         )
-    values = _values(results[column], unit)
+    values = get_numbers(results[column], unit)
     weight = (
         np.ones(len(results))
         if weights is None
@@ -214,7 +214,7 @@ def plot_statistic_map(
     edges = _bins(values[has_value], bins)
     colormap = plt.get_cmap(cmap)
     norm = BoundaryNorm(edges, colormap.N)
-    label = _label(label, column, results[column], unit)
+    label = get_value_label(label, column, results[column], unit)
     layer = ResultLayer(
         results, column, unit=unit, cmap=colormap, norm=norm, style=kwargs
     )
@@ -275,7 +275,9 @@ def plot_statistic_map(
         )
         if np.isfinite(summary):
             name = (label or column).split(" (")[0]
-            unit_text = f" {_unit_name(unit)}" if _is_duration(results[column]) else ""
+            unit_text = (
+                f" {get_unit_name(unit)}" if is_duration(results[column]) else ""
+            )
             parts.append(
                 f"{statistic.capitalize()} {_in_sentence(name)}: {summary:.3g}{unit_text}"
             )
@@ -302,8 +304,8 @@ def _colors_of_sets(
 ) -> dict:
     """Gets the colors of sets, by name: the first color of one unnamed set."""
     if names == [_UNNAMED]:
-        return {_UNNAMED: _first_color(colors)}
-    return _group_colors(names, colors)
+        return {_UNNAMED: get_first_color(colors)}
+    return get_group_colors(names, colors)
 
 
 def _legend_label(name: Any) -> str | None:
@@ -347,14 +349,14 @@ def plot_cdf(
         matplotlib.axes.Axes: the axes
     """
     series = _series(values)
-    durations = {_is_duration(value) for value in series.values() if len(value)}
+    durations = {is_duration(value) for value in series.values() if len(value)}
     if len(durations) > 1:
         raise ValueError("the sets of values are durations and other numbers")
     group_colors = _colors_of_sets(list(series), colors)
     if ax is None:
-        _, ax = _pyplot().subplots(figsize=(7, 3.5), layout="constrained")
+        _, ax = import_pyplot().subplots(figsize=(7, 3.5), layout="constrained")
     for name, value in series.items():
-        numbers = np.sort(_values(value, unit))
+        numbers = np.sort(get_numbers(value, unit))
         numbers = numbers[np.isfinite(numbers)]
         if len(numbers) == 0:
             continue
@@ -383,7 +385,7 @@ def plot_cdf(
     first = next(iter(series.values()), pd.Series(dtype=float))
     name = first.name if isinstance(first.name, str) else None
     ax.set(ylim=(0, 1.02), ylabel="Share of values")
-    ax.set_xlabel(_label(label, name, first, unit) or "")
+    ax.set_xlabel(get_value_label(label, name, first, unit) or "")
     ax.grid(True, axis="y", color="#e6e6e3", lw=0.8)
     ax.set_axisbelow(True)
     for side in ("top", "right"):
@@ -399,7 +401,7 @@ def _local_hours(observations: pd.DataFrame, time_column: str | None) -> np.ndar
     universal time plus the longitude (15 degrees per hour).
     """
     times = get_observation_times(observations, time_column)
-    longitudes, _ = _positions(observations)
+    longitudes, _ = get_positions(observations)
     return get_local_solar_hours(times, longitudes)
 
 
@@ -441,7 +443,7 @@ def plot_local_times(
     if bins < 1:
         raise ValueError(f"bins must be positive, not {bins}")
     if ax is None:
-        _, ax = _pyplot().subplots(
+        _, ax = import_pyplot().subplots(
             figsize=(4.5, 4.5), subplot_kw={"projection": "polar"}, layout="constrained"
         )
     if not isinstance(observations, Mapping):

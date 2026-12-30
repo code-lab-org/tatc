@@ -15,9 +15,9 @@ from pydantic import BeforeValidator, Field
 
 from ..._core.cache import get_cached
 from ._precession import (
-    _crossing_right_ascension,
-    _shift_crossing_time,
-    _solve_precession_inclination,
+    get_crossing_right_ascension,
+    shift_crossing_time,
+    solve_precession_inclination,
 )
 from .base_circular import CircularOrbitBase
 
@@ -82,7 +82,7 @@ class LocalTimeOrbitBase(CircularOrbitBase):  # pylint: disable=abstract-method
             self,
             "precession_inclination",
             (semimajor_axis, rate),
-            lambda: _solve_precession_inclination(self.epoch, semimajor_axis, rate),
+            lambda: solve_precession_inclination(self.epoch, semimajor_axis, rate),
         )
 
     def get_right_ascension_ascending_node(self) -> float:
@@ -100,7 +100,7 @@ class LocalTimeOrbitBase(CircularOrbitBase):  # pylint: disable=abstract-method
         Returns:
             float: the right ascension of ascending node
         """
-        return _crossing_right_ascension(
+        return get_crossing_right_ascension(
             self.epoch, self.equator_crossing_time, self.equator_crossing_ascending
         )
 
@@ -110,7 +110,7 @@ class LocalTimeOrbitBase(CircularOrbitBase):  # pylint: disable=abstract-method
         ascension of ascending node: by an hour for every 15 degrees.
         """
         return {
-            "equator_crossing_time": _shift_crossing_time(
+            "equator_crossing_time": shift_crossing_time(
                 self.equator_crossing_time, delta_raan
             )
         }

@@ -15,12 +15,12 @@ import pandas as pd
 
 from ..schemas import Aircraft
 from ._tracks import (
+    FootprintRequest,
     Mask,
-    _assemble,
-    _collect_tracks,
-    _compute_step_footprints,
-    _FootprintRequest,
-    _get_step_half_spans,
+    assemble_results,
+    collect_tracks,
+    compute_step_footprints,
+    get_step_half_spans,
 )
 from ._frames import dissolve_frame
 from ._platforms import AIRCRAFT
@@ -103,10 +103,10 @@ def collect_airborne_ground_track(
             sorted by time; otherwise, those of each aircraft and
             instrument, concatenated and sorted by time.
     """
-    return _collect_tracks(
+    return collect_tracks(
         aircraft,
         AIRCRAFT,
-        _FootprintRequest.create(
+        FootprintRequest.create(
             times,
             instrument_index,
             elevation,
@@ -120,7 +120,7 @@ def collect_airborne_ground_track(
 
 
 def _collect_aircraft(
-    aircraft: Aircraft, instrument_index: int, request: _FootprintRequest
+    aircraft: Aircraft, instrument_index: int, request: FootprintRequest
 ) -> gpd.GeoDataFrame | None:
     """
     Collect an aircraft instrument's footprints (see
@@ -130,7 +130,7 @@ def _collect_aircraft(
     Args:
         aircraft (Aircraft): The aircraft.
         instrument_index (int): The index of the instrument.
-        request (_FootprintRequest): The request.
+        request (FootprintRequest): The request.
 
     Returns:
         geopandas.GeoDataFrame | None: the footprints or pixels
@@ -155,16 +155,16 @@ def _collect_aircraft(
     geometries, represent = (
         (None, None)
         if request.pixels
-        else _compute_step_footprints(
+        else compute_step_footprints(
             aircraft,
             instrument,
             times,
-            _get_step_half_spans(times, request.time_step),
+            get_step_half_spans(times, request.time_step),
             elevation,
             track,
         )
     )
-    return _assemble(
+    return assemble_results(
         aircraft,
         instrument,
         pd.to_datetime(times, utc=True),

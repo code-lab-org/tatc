@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from tatc.constants import EARTH_MEAN_RADIUS, TROPICAL_YEAR_S
 from tatc.schemas import PrecessingOrbit, SunSynchronousOrbit
-from tatc.schemas.orbit._precession import _SUN_RATE
+from tatc.schemas.orbit._precession import SUN_RATE
 from tatc.schemas.orbit.base_local_time import LocalTimeOrbitBase
 from tatc.schemas.orbit.gp_elements import _init_satrec
 
@@ -131,7 +131,7 @@ class TestPrecessingOrbit(unittest.TestCase):
         )
         self.assertIsInstance(sso, LocalTimeOrbitBase)
         self.assertIsInstance(_orbit(YEAR / 2), LocalTimeOrbitBase)
-        self.assertEqual(sso.get_rate(), _SUN_RATE)
+        self.assertEqual(sso.get_rate(), SUN_RATE)
         derived = sso.get_derived_orbit(0, 15)
         self.assertIsInstance(derived, SunSynchronousOrbit)
         self.assertEqual(derived.equator_crossing_time, time(11, 30))

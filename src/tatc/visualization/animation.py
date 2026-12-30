@@ -30,7 +30,7 @@ import numpy as np
 import pandas as pd
 
 from .._core.time import as_aware
-from ._common import COLORS, _pyplot, _times
+from ._common import COLORS, get_periods, import_pyplot
 from ._layers import ResultLayer
 from .maps import create_map
 
@@ -88,7 +88,7 @@ def animate_map(
     Returns:
         matplotlib.animation.FuncAnimation: the animation
     """
-    plt = _pyplot()
+    plt = import_pyplot()
     # pylint: disable-next=import-outside-toplevel
     from matplotlib.animation import FuncAnimation
 
@@ -282,7 +282,7 @@ def animate_results(
         colors=colors,
         style=kwargs,
     )
-    starts, ends = _times(results, period)
+    starts, ends = get_periods(results, period)
     ax = create_map(**dict(map_options or {})) if ax is None else ax
     layer.project(ax.projection)
     layer.add_key(

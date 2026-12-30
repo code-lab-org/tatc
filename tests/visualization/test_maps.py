@@ -44,8 +44,8 @@ if plt is not None:
         plot_stations,
         plot_track,
     )
-    from tatc.visualization._common import _positions
-    from tatc.visualization._layers import _project_geometries, _project_polygons
+    from tatc.visualization._common import get_positions
+    from tatc.visualization._layers import project_geometries, _project_polygons
     from tatc.visualization.maps import _read_hydrography, _split_track
 
 START = datetime(2022, 7, 14, 12, tzinfo=timezone.utc)
@@ -363,7 +363,7 @@ class TestProjection(unittest.TestCase):
 
     def test_points_beyond_horizon(self):
         ortho = get_projection("orthographic", (0, 0))
-        projected = _project_geometries(
+        projected = project_geometries(
             [shapely.Point(10, 10), shapely.Point(180, 0), None], ortho
         )
         self.assertFalse(projected[0].is_empty)
@@ -373,18 +373,18 @@ class TestProjection(unittest.TestCase):
     def test_polygon_cut_at_edge(self):
         # the edge of a map centered on 110 W is at 70 E
         robinson = get_projection("robinson", (-110, 0))
-        (projected,) = _project_geometries([shapely.box(60, -10, 80, 10)], robinson)
+        (projected,) = project_geometries([shapely.box(60, -10, 80, 10)], robinson)
         self.assertEqual(len(shapely.get_parts(projected)), 2)
 
     def test_polygon_without_area(self):
         robinson = get_projection("robinson")
         flat = shapely.Polygon([(0, 0), (10, 0), (20, 0)])
-        (projected,) = _project_geometries([flat], robinson)
+        (projected,) = project_geometries([flat], robinson)
         self.assertTrue(projected.is_empty)
 
     def test_longitudes_and_latitudes_as_given(self):
         geometries = [shapely.Point(1, 2, 3)]
-        (projected,) = _project_geometries(geometries, ccrs.PlateCarree())
+        (projected,) = project_geometries(geometries, ccrs.PlateCarree())
         self.assertEqual(projected, shapely.Point(1, 2))
 
 
@@ -658,7 +658,7 @@ class TestEdgeCases(unittest.TestCase):
         bowtie = shapely.Polygon(
             [(0, 0), (2, 2), (2, 0), (0, 2), (0, 0), (0, 3), (0, 0)]
         )
-        (projected,) = _project_geometries([bowtie], get_projection("robinson"))
+        (projected,) = project_geometries([bowtie], get_projection("robinson"))
         self.assertFalse(projected.is_empty)
         self.assertEqual(len(shapely.get_parts(projected)), 2)
         ax = plot_map(gpd.GeoSeries([bowtie]), ax=_map(projection="robinson"))
@@ -674,7 +674,7 @@ class TestEdgeCases(unittest.TestCase):
         )
         both = pd.concat([soundings, points], ignore_index=True)
         self.assertTrue(pd.isna(both["position"].iloc[1]))
-        longitudes, latitudes = _positions(both)
+        longitudes, latitudes = get_positions(both)
         np.testing.assert_allclose(longitudes, [10, -20])
         np.testing.assert_allclose(latitudes, [10, 5])
         ax = plot_density(both, cell_size=10, ax=_map())
@@ -766,7 +766,7 @@ class TestProjectedResults(unittest.TestCase):
             crs="EPSG:4326",
         )
         mercator = points.to_crs("EPSG:3857")
-        longitudes, latitudes = _positions(mercator)
+        longitudes, latitudes = get_positions(mercator)
         np.testing.assert_allclose(longitudes, [10, 12, 14])
         np.testing.assert_allclose(latitudes, [5, 6, 7])
         ax = plot_track(mercator, by=None, ax=_map())
@@ -1064,7 +1064,7 @@ class TestGeometriesOnMaps(unittest.TestCase):
             shapely.Point(200, 5),
             shapely.box(0, 0, 10, 10),
         ]
-        projected = _project_geometries(drawn, source)
+        projected = project_geometries(drawn, source)
         self.assertTrue(
             projected[0].equals(
                 shapely.MultiPolygon(
@@ -1080,7 +1080,7 @@ class TestGeometriesOnMaps(unittest.TestCase):
 
     def test_collection_beyond_180(self):
         line = shapely.LineString([(181, 0), (185, 5)])
-        projected = _project_geometries(
+        projected = project_geometries(
             [shapely.GeometryCollection([shapely.box(170, 0, 175, 5), line])],
             ccrs.PlateCarree(),
         )[0]
@@ -1099,7 +1099,7 @@ class TestGeometriesOnMaps(unittest.TestCase):
             shown = shapely.Point(
                 *projection.transform_point(0, 0, ccrs.PlateCarree())[:2]
             )
-            projected = _project_geometries([polygon], projection)[0]
+            projected = project_geometries([polygon], projection)[0]
             self.assertGreater(projected.area, 0)
             self.assertFalse(projected.contains(shown))
 

@@ -24,7 +24,7 @@ from ..schemas import (
 )
 from ..utils._polygons import get_centers
 from ..utils.projection import compute_view_angles
-from ._tracks import _get_viewing_geometry
+from ._tracks import get_viewing_geometry
 from ._frames import (
     check_platform_lookup,
     get_instruments,
@@ -233,7 +233,7 @@ def compute_sample_sizes(
         index = position[index]
         track = platform.get_track(list(pd.DatetimeIndex(times[index], tz="UTC")))
         target = wgs84.latlon(latitude[index], longitude[index], elevation[index])
-        result.iloc[index, columns["platform_range"]] = _get_viewing_geometry(
+        result.iloc[index, columns["platform_range"]] = get_viewing_geometry(
             track, target
         )["platform_range"]
         sized = _get_sized_instrument(platform, name, instrument)

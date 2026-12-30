@@ -38,7 +38,7 @@ from ..._core.results import get_observation_ends, get_observation_times
 from .._frames import get_empty_latency_frame
 from .._inputs import check_distinct_names
 from .._platforms import SATELLITE
-from ._downlinks import _find_downlinks
+from ._downlinks import find_downlinks
 from ._observation_data import (
     GenerationProfile,
     compute_observation_volumes,
@@ -1260,7 +1260,7 @@ def find_data_flow_downlinks(
         for column in ["relay", "relay_satellite"]:
             if column not in contacts.columns:
                 contacts[column] = None
-        alone = _find_downlinks(observations[timed], contacts, "end")
+        alone = find_downlinks(observations[timed], contacts, "end")
         for column in ["ground_station", "relay", "downlinked"]:
             # (an array of the same type, as pandas 2 makes the times objects
             # if none of those of an array of objects is downlinked)

@@ -24,7 +24,7 @@ from ..schemas import AllPlatforms, PixelShape, Point
 from ..utils.geometry import project_polygon_to_elevation
 from ..utils._polygons import split_drawn_polygon
 from .._core.geometry import get_point_coordinates, hash_geometries
-from ._tracks import Mask, _collect_tracks, _FootprintRequest, _get_viewing_geometry
+from ._tracks import FootprintRequest, Mask, collect_tracks, get_viewing_geometry
 from .airborne_track import _collect_aircraft
 from ._frames import (
     PLATFORM_ANGLES,
@@ -63,7 +63,7 @@ _COLLECTORS = {
 }
 """
 The collector of the footprints of a platform of each kind (see
-`tatc.analysis._tracks._collect_tracks`), with the empty result of its kind
+`tatc.analysis._tracks.collect_tracks`), with the empty result of its kind
 if not the default.
 """
 
@@ -187,7 +187,7 @@ def collect_footprints(
             f"elevation is required to collect the footprints of {missing.label}s: "
             f"give elevation, or one for the {missing.column} column"
         )
-    request = _FootprintRequest.create(
+    request = FootprintRequest.create(
         times,
         instrument_index,
         None,
@@ -199,7 +199,7 @@ def collect_footprints(
         pixel_footprints=pixel_footprints,
     )
     frames = [
-        _collect_tracks(
+        collect_tracks(
             members,
             kind,
             replace(request, elevation=elevations[kind]),
@@ -589,7 +589,7 @@ def _add_point_angles(
     for key in pd.unique(keys[points]):
         index = np.flatnonzero(points & (keys == key))
         geometries = targets.geometries[observed[index]]
-        geometry = _get_viewing_geometry(
+        geometry = get_viewing_geometry(
             lookup[key].get_track(list(epoch[index].to_pydatetime())),
             wgs84.latlon(
                 shapely.get_y(geometries),

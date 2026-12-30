@@ -23,7 +23,7 @@ DEPRECATED = {
         "naive datetimes (as UTC) in sizing, active windows, latency summaries "
         "and animations"
     ),
-    ("tatc.analysis._tracks", "_get_platform_altaz"): "sat_altaz",
+    ("tatc.analysis._tracks", "get_platform_altaz"): "sat_altaz",
     ("tatc.analysis.point_sampling", "collect_multi_observations"): (
         "collect_multi_observations"
     ),

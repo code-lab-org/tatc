@@ -64,7 +64,7 @@ _UNIT_NAMES = {
 """The names of common units of durations."""
 
 
-def _pyplot() -> Any:
+def import_pyplot() -> Any:
     """Imports matplotlib's pyplot, which plots need."""
     try:
         # pylint: disable-next=import-outside-toplevel
@@ -74,7 +74,7 @@ def _pyplot() -> Any:
     return plt
 
 
-def _crs() -> Any:
+def import_cartopy_crs() -> Any:
     """Imports cartopy's coordinate reference systems, which maps need."""
     try:
         # pylint: disable-next=import-outside-toplevel
@@ -84,7 +84,7 @@ def _crs() -> Any:
     return ccrs
 
 
-def _unit_name(unit: timedelta) -> str:
+def get_unit_name(unit: timedelta) -> str:
     """Gets the name of a unit of durations (such as `hr`)."""
     if unit in _UNIT_NAMES:
         return _UNIT_NAMES[unit]
@@ -100,18 +100,18 @@ def _as_series(values: Any) -> pd.Series:
     return series.infer_objects() if series.dtype == object else series
 
 
-def _is_duration(values: Any) -> bool:
+def is_duration(values: Any) -> bool:
     """`True` if values are durations."""
     return pd.api.types.is_timedelta64_dtype(_as_series(values))
 
 
-def _values(values: Any, unit: timedelta) -> np.ndarray:
+def get_numbers(values: Any, unit: timedelta) -> np.ndarray:
     """
     Gets numbers of values: durations in a unit (missing as `NaN`), or other
     numbers as they are.
     """
     series = _as_series(values)
-    if _is_duration(series):
+    if is_duration(series):
         return (series / pd.Timedelta(unit)).to_numpy(dtype=float)
     if pd.api.types.is_datetime64_any_dtype(series):
         raise ValueError("times cannot be plotted as values (subtract a time first)")
@@ -125,7 +125,7 @@ def _values(values: Any, unit: timedelta) -> np.ndarray:
         ) from error
 
 
-def _label(
+def get_value_label(
     label: str | None, column: str | None, values: Any, unit: timedelta
 ) -> str | None:
     """
@@ -138,8 +138,8 @@ def _label(
         return None
     text = str(column).replace("_", " ")
     text = text[:1].upper() + text[1:]
-    if _is_duration(values):
-        return f"{text} ({_unit_name(unit)})"
+    if is_duration(values):
+        return f"{text} ({get_unit_name(unit)})"
     return text
 
 
@@ -173,7 +173,7 @@ _ALIASES = {
 """The full names of the short (and plural) names of matplotlib's styles."""
 
 
-def _style(style: Mapping[str, Any]) -> dict[str, Any]:
+def get_full_styles(style: Mapping[str, Any]) -> dict[str, Any]:
     """
     Gets styles by their full names (such as `linewidth` for `lw`), so that
     defaults and checks of styles find them.
@@ -187,7 +187,7 @@ def _style(style: Mapping[str, Any]) -> dict[str, Any]:
     return styles
 
 
-def _first_color(colors: str | Sequence[str] | Mapping[Any, str]) -> str:
+def get_first_color(colors: str | Sequence[str] | Mapping[Any, str]) -> str:
     """Gets the first of colors (one, in order, or by group)."""
     if isinstance(colors, str):
         return colors
@@ -198,7 +198,7 @@ def _first_color(colors: str | Sequence[str] | Mapping[Any, str]) -> str:
     return colors[0]
 
 
-def _group_colors(
+def get_group_colors(
     groups: Sequence, colors: str | Sequence[str] | Mapping[Any, str]
 ) -> dict[Any, str]:
     """Gets the color of each group: given by group, in order, or one of all."""
@@ -214,7 +214,7 @@ def _group_colors(
     return {group: colors[k % len(colors)] for k, group in enumerate(groups)}
 
 
-def _add_legend(ax: Any, handles: Sequence[Any], loc: str) -> Any:
+def add_legend(ax: Any, handles: Sequence[Any], loc: str) -> Any:
     """
     Adds entries to the legend of axes (a new one, or that of earlier
     layers, whose entries are kept), without repeating a label, on a light
@@ -265,7 +265,7 @@ times of observations, see `tatc._core.results.TIME_COLUMNS`).
 """
 
 
-def _times(
+def get_periods(
     frame: pd.DataFrame, period: tuple[str, str] | None = None
 ) -> tuple[pd.Series, pd.Series]:
     """
@@ -307,7 +307,7 @@ def _times(
     return starts, ends
 
 
-def _geographic(frame: Any) -> Any:
+def to_geographic(frame: Any) -> Any:
     """
     Gets results (a data frame or series of geometries) in longitude and
     latitude: as given, or converted from a projected coordinate system.
@@ -321,7 +321,7 @@ def _geographic(frame: Any) -> Any:
     return frame
 
 
-def _positions(frame: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+def get_positions(frame: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     """
     Gets the longitudes and latitudes (degrees) of results: of their
     `position` (as of the soundings of limb sounders and occultations, whose
@@ -332,7 +332,7 @@ def _positions(frame: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     """
     if "position" not in frame.columns and not isinstance(frame, gpd.GeoDataFrame):
         raise ValueError("the results have no positions (a GeoDataFrame, or position)")
-    frame = _geographic(frame)
+    frame = to_geographic(frame)
     longitudes = np.full(len(frame), np.nan)
     latitudes = np.full(len(frame), np.nan)
     if "position" in frame.columns:

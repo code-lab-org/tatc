@@ -34,11 +34,11 @@ from ..._core.results import get_observation_ends, get_observation_times
 from .._targets import grid_means, reduce_by_target
 from ..point_sampling import _compute_access_periods
 from ..space_sampling import collect_space_observations
-from ._downlinks import _check_durations, _downlink_data
+from ._downlinks import check_durations, downlink_data
 from ._during_contact import (  # pylint: disable=unused-import
     DuringContact,  # (kept importable from here)
     DuringContactOptions,
-    _check_during_contact,
+    check_during_contact,
 )
 
 
@@ -387,7 +387,7 @@ def compute_latencies(
             latencies = compute_latencies(observations, downlinks)
             print(latencies[["observed", "downlinked", "latency"]])
     """
-    _check_during_contact(during_contact)
+    check_during_contact(during_contact)
     if pd.Timedelta(processing) < pd.Timedelta(0):
         raise ValueError(f"the processing time must not be negative, not {processing}")
     if "revisit" in observations.columns:
@@ -402,7 +402,7 @@ def compute_latencies(
         # (by default, those of satellites' observations of points)
         angles="platform_alt" in observations.columns or len(observations.columns) == 0,
     )
-    _check_durations(
+    check_durations(
         onboard_processing=onboard_processing,
         crosslink_time=crosslink_time,
         buffer_time=buffer_time,
@@ -430,7 +430,7 @@ def compute_latencies(
             epoch=ready["epoch"] + onboard_processing,
             end=ready["end"] + onboard_processing,
         )
-    found = _downlink_data(
+    found = downlink_data(
         ready,
         downlinks,
         during_contact,

@@ -33,10 +33,10 @@ from .._core.results import get_observation_times
 from .communications.commanding import compute_command_times
 from ._inputs import get_chances, get_quantile_names, to_geographic
 from ._targets import get_targets
-from .communications._downlinks import _check_durations, _downlink_data
+from .communications._downlinks import check_durations, downlink_data
 from .communications._during_contact import (
     DuringContactOptions,
-    _check_during_contact,
+    check_during_contact,
 )
 
 RESPONSE_COLUMNS = (
@@ -192,8 +192,8 @@ def compute_event_responses(
     """
     if "onset" not in events.columns:
         raise ValueError("events require an onset column")
-    _check_during_contact(during_contact)
-    _check_durations(crosslink_time=crosslink_time, buffer_time=buffer_time)
+    check_during_contact(during_contact)
+    check_durations(crosslink_time=crosslink_time, buffer_time=buffer_time)
     if crosslinks is not None and downlinks is None:
         raise ValueError("crosslinks route data to downlinks: give the downlinks")
     onset = _get_times(events["onset"])
@@ -276,7 +276,7 @@ def compute_event_responses(
             }
         )
         matched = matched.assign(
-            downlinked=_downlink_data(
+            downlinked=downlink_data(
                 taken,
                 downlinks,
                 during_contact,

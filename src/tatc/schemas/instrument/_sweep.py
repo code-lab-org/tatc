@@ -39,7 +39,7 @@ _MAX_PIECE = 270
 _MAX_TIMES = 4096
 
 
-def _unite_polygons(polygons: npt.NDArray) -> Polygon | MultiPolygon:
+def unite_polygons(polygons: npt.NDArray) -> Polygon | MultiPolygon:
     """
     Gets the (valid) union of polygons, keeping only its polygons (empty if none).
     """
@@ -52,7 +52,7 @@ def _unite_polygons(polygons: npt.NDArray) -> Polygon | MultiPolygon:
     return repair_polygon(union)
 
 
-class _ArcSweep:
+class ArcSweep:
     """
     The sweep of a scanned arc over the ground at the times of an orbit track.
 
@@ -312,7 +312,7 @@ def _pair_pieces(
     first: list[tuple[int, npt.NDArray]], last: list[tuple[int, npt.NDArray]]
 ) -> list[tuple[npt.NDArray, npt.NDArray]]:
     """
-    Pairs the pieces of an arc (see `_ArcSweep._get_pieces`) at two times: in
+    Pairs the pieces of an arc (see `ArcSweep._get_pieces`) at two times: in
     order, if their directions are the same, or, if a piece appears, disappears,
     or divides between the times, by the azimuths that they have in common.
 

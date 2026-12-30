@@ -29,7 +29,7 @@ from ...utils.projection import (
 )
 from ...utils.footprints import compute_projected_ray_position
 from ...utils._rays import compute_projected_rays, shift_along_track
-from ._sweep import _ArcSweep, _unite_polygons
+from ._sweep import ArcSweep, unite_polygons
 from .simple import Instrument
 
 # the longest part (seconds) of a span over which the area swept by the arc is
@@ -400,7 +400,7 @@ class ConicalInstrument(Instrument):
             raise ValueError("the counts must sum to the number of times")
         if number_points is None:
             number_points = config.get_rc().footprint_points_elliptical
-        sweep = _ArcSweep(
+        sweep = ArcSweep(
             orbit_track,
             counts,
             self.view_frame,
@@ -413,7 +413,7 @@ class ConicalInstrument(Instrument):
         )
         order = np.argsort(owners, kind="stable")
         return [
-            project_polygon_to_elevation(_unite_polygons(pieces), elevation)
+            project_polygon_to_elevation(unite_polygons(pieces), elevation)
             for pieces in np.split(
                 polygons[order],
                 np.searchsorted(owners[order], np.arange(1, len(counts))),

@@ -21,7 +21,7 @@ import pandas as pd
 from .._core.time import get_seconds, to_utc_timestamp
 from ..schemas import Satellite
 from ._inputs import check_satellite_names
-from .communications._observation_data import _get_rates, get_column
+from .communications._observation_data import get_column, get_observation_rates
 from .communications.link_sampling import _get_terminals
 from ._imagers import Imager
 from ._timelines import Image, Room
@@ -397,7 +397,7 @@ def _get_image_rate(imager: Imager, strict: bool) -> float:
     """
     try:
         instruments = np.array([imager.instrument.name], dtype=object)
-        rate = float(_get_rates(imager.satellite, instruments)[0][0])
+        rate = float(get_observation_rates(imager.satellite, instruments)[0][0])
     except ValueError:  # (of one of several instruments of the same name)
         if strict:
             raise
