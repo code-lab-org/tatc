@@ -21,8 +21,8 @@ from tatc.analysis import (
     compute_tasking_metrics,
     schedule_tasks,
 )
-from tatc.analysis._pointing import _get_direction, _get_slew_angle, _Pointing, _View
-from tatc.analysis._timelines import _fit, _Image
+from tatc.analysis._pointing import _get_direction, get_slew_angle, Pointing, View
+from tatc.analysis._timelines import Candidate, Image, OrbitLimit
 from tatc.analysis.tasking import _get_order
 from tatc.constants import timescale
 from tatc.schemas import (
@@ -80,7 +80,7 @@ class TestOpportunities(unittest.TestCase):
         self.assertGreater(len(opportunities), 0)
         self.assertTrue(opportunities["start"].is_monotonic_increasing)
         for row in opportunities.itertuples():
-            pointing = _Pointing(
+            pointing = Pointing(
                 SATELLITE,
                 IMAGER,
                 row.geometry,
@@ -523,10 +523,10 @@ class TestScheduleTasks(unittest.TestCase):
         """
         start = pd.Timestamp(START)
         seconds = np.arange(151)
-        pointing = _Pointing.from_samples(
+        pointing = Pointing.from_samples(
             start, timedelta(seconds=1), 0 * seconds, 1 + rate * seconds
         )
-        return _fit(
+        return Candidate(
             [],
             SimpleNamespace(start=start, end=start + timedelta(seconds=150)),
             pointing,
@@ -534,7 +534,7 @@ class TestScheduleTasks(unittest.TestCase):
             timedelta(seconds=1),
             start,
             180,
-        )
+        ).find_earliest()
 
     def test_receding_targets(self):
         """
@@ -561,24 +561,24 @@ class TestScheduleTasks(unittest.TestCase):
             return start + pd.Timedelta(microseconds=round(value * 1e6))
 
         def image(begin, end):
-            nadir = _View(np.array([0.0, 0.0, 1.0]), np.zeros(3))
-            return _Image(0, "agile", 0, second(begin), second(end), nadir, nadir)
+            nadir = View(np.array([0.0, 0.0, 1.0]), np.zeros(3))
+            return Image(0, "agile", 0, second(begin), second(end), nadir, nadir)
 
         # from nadir at 10 s: 10 s to slew, 1 s to image, and 10 s to slew back
         for spare in (0, 0.001, 0.25, 0.5, 0.9, -0.001):
             for opens in (0, 10.3, 12.71, 19.999, 20):
                 with self.subTest(spare=spare, opens=opens):
-                    fitted = _fit(
+                    fitted = Candidate(
                         [image(5, 10), image(31 + spare, 36 + spare)],
                         SimpleNamespace(start=second(opens), end=second(40)),
-                        _Pointing.from_samples(
+                        Pointing.from_samples(
                             second(opens), timedelta(seconds=1), [10] * 60, [0] * 60
                         ),
                         Agility(max_rate=1),
                         timedelta(seconds=1),
                         start,
                         None,
-                    )
+                    ).find_earliest()
                     if spare < 0:
                         self.assertIsNone(fitted)
                     else:
@@ -612,7 +612,7 @@ class TestScheduleTasks(unittest.TestCase):
             if 0 not in images.index or 1 not in opportunities.index:
                 continue
             pointings = [
-                _Pointing(SATELLITE, IMAGER, o.geometry, o.start, o.end, step)
+                Pointing(SATELLITE, IMAGER, o.geometry, o.start, o.end, step)
                 for o in (opportunities.loc[0], opportunities.loc[1])
             ]
             first, window = images.loc[0], opportunities.loc[1]
@@ -622,8 +622,8 @@ class TestScheduleTasks(unittest.TestCase):
                     views = pointings[0].view(first.end), pointings[1].view(time)
                     left = time - first.end
                 elif time + dwell <= first.start:
-                    nadir = _View(np.array([0.0, 0.0, 1.0]), np.zeros(3))
-                    slew = _get_slew_angle(agility, nadir, pointings[1].view(time))
+                    nadir = View(np.array([0.0, 0.0, 1.0]), np.zeros(3))
+                    slew = get_slew_angle(agility, nadir, pointings[1].view(time))
                     if (time - START).total_seconds() < agility.get_slew_time(slew):
                         return False
                     views = (
@@ -633,7 +633,7 @@ class TestScheduleTasks(unittest.TestCase):
                     left = first.start - time - dwell
                 else:
                     return False
-                slew = agility.get_slew_time(_get_slew_angle(agility, *views))
+                slew = agility.get_slew_time(get_slew_angle(agility, *views))
                 return left.total_seconds() >= slew
 
             times = pd.date_range(window.start, window.end - dwell, freq="100ms")
@@ -964,17 +964,17 @@ class TestSchedulingOptions(unittest.TestCase):
         start = pd.Timestamp(START)
         period = 600.0
         zeros = np.zeros(1201)
-        pointing = _Pointing.from_samples(start, timedelta(seconds=1), zeros, zeros)
+        pointing = Pointing.from_samples(start, timedelta(seconds=1), zeros, zeros)
         view = pointing.view(start)
         timeline = [
-            _Image(0, "agile", 0, start, start + pd.Timedelta(seconds=5), view, view)
+            Image(0, "agile", 0, start, start + pd.Timedelta(seconds=5), view, view)
         ]
         agility = Agility(max_rate=5, slew_angle="axes")
         opportunity = SimpleNamespace(
             start=start + pd.Timedelta(seconds=500),
             end=start + pd.Timedelta(seconds=700),
         )
-        fitted = _fit(
+        fitted = Candidate(
             timeline,
             opportunity,
             pointing,
@@ -982,14 +982,14 @@ class TestSchedulingOptions(unittest.TestCase):
             timedelta(seconds=10),
             start,
             None,
-            limit=(period, 1),
-        )
+            orbit_limit=OrbitLimit(period, 1, start),
+        ).find_earliest()
         self.assertEqual(fitted, (1, start + pd.Timedelta(seconds=period)))
         short = SimpleNamespace(
             start=opportunity.start, end=start + pd.Timedelta(seconds=605)
         )
         self.assertIsNone(
-            _fit(
+            Candidate(
                 timeline,
                 short,
                 pointing,
@@ -997,8 +997,8 @@ class TestSchedulingOptions(unittest.TestCase):
                 timedelta(seconds=10),
                 start,
                 None,
-                limit=(period, 1),
-            )
+                orbit_limit=OrbitLimit(period, 1, start),
+            ).find_earliest()
         )
         # a period that is not of whole seconds, to the microsecond (as those
         # of orbits are): the image is at the very start of the next orbit
@@ -1007,7 +1007,7 @@ class TestSchedulingOptions(unittest.TestCase):
             start=start + pd.Timedelta(seconds=odd - 100),
             end=start + pd.Timedelta(seconds=odd + 100),
         )
-        position, time = _fit(
+        position, time = Candidate(
             timeline,
             crossing,
             pointing,
@@ -1015,12 +1015,12 @@ class TestSchedulingOptions(unittest.TestCase):
             timedelta(seconds=10),
             start,
             None,
-            limit=(odd, 1),
-        )
+            orbit_limit=OrbitLimit(odd, 1, start),
+        ).find_earliest()
         self.assertEqual(position, 1)
         self.assertEqual(time - start, pd.Timedelta(seconds=odd))
         # bounds of the request narrow the opportunity
-        bounded = _fit(
+        bounded = Candidate(
             [],
             opportunity,
             pointing,
@@ -1029,7 +1029,7 @@ class TestSchedulingOptions(unittest.TestCase):
             start,
             None,
             bounds=(start + pd.Timedelta(seconds=650), start + pd.Timedelta(hours=1)),
-        )
+        ).find_earliest()
         self.assertEqual(bounded, (0, start + pd.Timedelta(seconds=650)))
 
     def test_given_bounds(self):
@@ -1112,7 +1112,7 @@ class TestSchedulingOptions(unittest.TestCase):
         start = pd.Timestamp(START)
         # a target that passes from 40 degrees ahead to 40 degrees behind
         pitch = np.arange(40.0, -41, -1)
-        pointing = _Pointing.from_samples(
+        pointing = Pointing.from_samples(
             start, timedelta(seconds=1), np.zeros(len(pitch)), pitch
         )
         opportunity = SimpleNamespace(
@@ -1121,7 +1121,7 @@ class TestSchedulingOptions(unittest.TestCase):
         )
         # within 30 degrees (and a tolerance of 0.01) from 9.99 to 70.01 s
         for dwell, expected in ((10, 9.99), (60, 9.99), (60.1, None)):
-            fitted = _fit(
+            fitted = Candidate(
                 [],
                 opportunity,
                 pointing,
@@ -1129,7 +1129,7 @@ class TestSchedulingOptions(unittest.TestCase):
                 timedelta(seconds=dwell),
                 start,
                 30.0,
-            )
+            ).find_earliest()
             if expected is None:
                 self.assertIsNone(fitted)
             else:
@@ -1189,12 +1189,12 @@ class TestSchedulingOptions(unittest.TestCase):
         Tests the angles of slews: between directions, or the sum of the
         changes of the angles.
         """
-        before = _View(_get_direction(10, 0), np.array([10.0, 0.0, 5.0]))
-        after = _View(_get_direction(-10, 20), np.array([-10.0, 20.0, -5.0]))
+        before = View(_get_direction(10, 0), np.array([10.0, 0.0, 5.0]))
+        after = View(_get_direction(-10, 20), np.array([-10.0, 20.0, -5.0]))
         self.assertAlmostEqual(
-            _get_slew_angle(Agility(max_rate=1, slew_angle="axes"), before, after), 50
+            get_slew_angle(Agility(max_rate=1, slew_angle="axes"), before, after), 50
         )
-        eigen = _get_slew_angle(Agility(max_rate=1), before, after)
+        eigen = get_slew_angle(Agility(max_rate=1), before, after)
         self.assertLess(eigen, 50)
         self.assertGreater(eigen, 20)
 

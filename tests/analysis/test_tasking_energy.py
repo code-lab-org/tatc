@@ -14,6 +14,7 @@ from tatc.analysis import (
     compute_energy_balance,
     schedule_tasks,
 )
+from tatc.analysis._imagers import Imager
 from tatc.analysis._tasking_energy import (
     EnergyLimit,
     EnergyState,
@@ -134,8 +135,9 @@ class TestEnergyState(unittest.TestCase):
         plan = _schedule(
             satellite, _requests(), supply=SUPPLY, loads=LOADS, downlinks=contacts
         )
+        imager = Imager(satellite, satellite.instruments[0], AGILITY)
         limit = get_energy_limits(
-            {"a": (satellite, 0)}, {"a"}, SUPPLY, LOADS, contacts, (START, END)
+            {"a": imager}, {"a"}, SUPPLY, LOADS, contacts, (START, END)
         )["a"]
         images = list(plan.observations[["start", "end"]].itertuples(index=False))
         slews = plan.observations["slew_time"].dt.total_seconds()

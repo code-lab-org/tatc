@@ -21,8 +21,8 @@ from tatc.analysis import (
     schedule_tasks,
     select_committed_images,
 )
-from tatc.analysis._pointing import NADIR_VIEW, _get_slew_angle, _Pointing
-from tatc.analysis._tasking_committed import CommittedImages, check_resources
+from tatc.analysis._pointing import NADIR_VIEW, get_slew_angle, Pointing
+from tatc.analysis._tasking_committed import check_resources
 from tatc.analysis._tasking_energy import EnergyLimit
 from tatc.export import from_dict, to_dict
 from tatc.schemas import (
@@ -123,7 +123,7 @@ class TestReplanning(unittest.TestCase):
             images = images[images["satellite"] == satellite.name]
             view, free = NADIR_VIEW, pd.Timestamp(START)
             for image in images.itertuples():
-                pointing = _Pointing(
+                pointing = Pointing(
                     satellite,
                     satellite.instruments[0],
                     image.geometry,
@@ -131,7 +131,7 @@ class TestReplanning(unittest.TestCase):
                     image.end,
                     timedelta(seconds=0.5),
                 )
-                angle = _get_slew_angle(agility, view, pointing.view(image.start))
+                angle = get_slew_angle(agility, view, pointing.view(image.start))
                 slew = float(agility.get_slew_time(angle))
                 self.assertAlmostEqual(image.slew_angle, angle, delta=1e-3)
                 self.assertAlmostEqual(
@@ -467,22 +467,21 @@ class TestReplanning(unittest.TestCase):
         the rounding of their slews, and no less.
         """
         limit = EnergyLimit(100.0, *[np.zeros(1)] * 4, pd.Timestamp(START))
-        committed = CommittedImages(timelines={"a": []})
         for taken, allowed in ((99.0, 100.0), (100.00001, 100.00001), (100.1, None)):
-            scheduler = SimpleNamespace(
-                storages={},
-                batteries={"a": limit},
-                get_charge=lambda timeline, name, taken=taken: SimpleNamespace(
+            imager = SimpleNamespace(
+                storage=None,
+                battery=limit,
+                get_charge=lambda timeline, taken=taken: SimpleNamespace(
                     discharged=np.array([0.0, taken])
                 ),
             )
             with self.subTest(taken=taken):
                 if allowed is None:
                     with self.assertRaisesRegex(ValueError, "does not power"):
-                        check_resources(committed, scheduler)
+                        check_resources({"a": []}, {"a": imager})
                 else:
-                    check_resources(committed, scheduler)
-                    self.assertEqual(scheduler.batteries["a"].allowed, allowed)
+                    check_resources({"a": []}, {"a": imager})
+                    self.assertEqual(imager.battery.allowed, allowed)
 
     def test_storage(self):
         """

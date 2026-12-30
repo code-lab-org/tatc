@@ -23,7 +23,8 @@ from ..schemas import Satellite
 from ._inputs import check_satellite_names
 from .communications._observation_data import _get_rates, get_column
 from .communications.link_sampling import _get_terminals
-from ._timelines import _Image
+from ._imagers import Imager
+from ._timelines import Image, Room
 
 _TOLERANCE = 1e-12
 """The tolerance of the volume stored beyond the capacity of a storage, as a
@@ -71,7 +72,7 @@ class _Drain:
 
 
 @dataclass(frozen=True)
-class _State:
+class StorageState:
     """
     The state of a storage with the images of a timeline: at the start of the
     period, and then for each image (volumes in bits).
@@ -113,7 +114,7 @@ class StorageLimit:
     drain: _Drain
     start: pd.Timestamp
 
-    def get_state(self, timeline: Sequence[_Image]) -> _State:
+    def get_state(self, timeline: Sequence[Image]) -> StorageState:
         """Gets the state of the storage with the images of a timeline."""
         starts, ends = (
             np.array([0.0, *((t - self.start).total_seconds() for t in times)])
@@ -127,19 +128,17 @@ class StorageLimit:
         idle = np.maximum.accumulate(self.drain.get_volume(ends) - (total - volumes))
         before = np.maximum(0, total - volumes - sendable + np.r_[0.0, idle[:-1]])
         excess = np.r_[(total - sendable)[1:], -np.inf]
-        return _State(
+        return StorageState(
             ends, total, idle, before, np.maximum.accumulate(excess[::-1])[::-1]
         )
 
-    def is_within(self, timeline: Sequence[_Image]) -> bool:
+    def is_within(self, timeline: Sequence[Image]) -> bool:
         """Gets whether the storage has room for the images of a timeline."""
         stored = self.get_state(timeline).before[1:]
         volumes = np.array([image.volume for image in timeline])
         return bool(np.all(stored + volumes <= self.capacity * (1 + _TOLERANCE)))
 
-    def get_spans(
-        self, state: _State, volume: float, dwell: float
-    ) -> tuple[npt.NDArray, npt.NDArray]:
+    def get_spans(self, state: StorageState, volume: float, dwell: float) -> Room:
         """
         Gets the first and last times (seconds from the start of the period)
         at which an image with a volume (bits) and dwell time (seconds) may
@@ -167,8 +166,8 @@ class StorageLimit:
         return first, last
 
     def get_busy_images(
-        self, timeline: Sequence[_Image], span: tuple[int, int]
-    ) -> list[_Image]:
+        self, timeline: Sequence[Image], span: tuple[int, int]
+    ) -> list[Image]:
         """
         Gets the images of a timeline that share the storage with one during a
         span (nanoseconds): those since it was last empty before the span, to
@@ -390,21 +389,22 @@ def _get_request_volumes(requests: pd.DataFrame, strict: bool) -> dict[Any, floa
     return dict(zip(given.index, volumes.tolist()))
 
 
-def _get_image_rate(satellite: Satellite, instrument: str, strict: bool) -> float:
+def _get_image_rate(imager: Imager, strict: bool) -> float:
     """
-    Gets the rate (bits per second) at which a satellite generates data as an
-    instrument (by name) images. One that is not known raises a `ValueError`
+    Gets the rate (bits per second) at which a satellite generates data as it
+    images. One that is not known raises a `ValueError`
     if strict, or else is `NaN`.
     """
     try:
-        rate = float(_get_rates(satellite, np.array([instrument], dtype=object))[0][0])
+        instruments = np.array([imager.instrument.name], dtype=object)
+        rate = float(_get_rates(imager.satellite, instruments)[0][0])
     except ValueError:  # (of one of several instruments of the same name)
         if strict:
             raise
         return np.nan
     if strict and np.isnan(rate):
         raise ValueError(
-            f"the volume of images by satellite {satellite.name!r} is not known: give "
+            f"the volume of images by satellite {imager.name!r} is not known: give "
             + "the data_rate of its instrument's resources, or the volume "
             + "of each request and committed image"
         )
@@ -414,8 +414,8 @@ def _get_image_rate(satellite: Satellite, instrument: str, strict: bool) -> floa
 def get_volume_function(
     requests: pd.DataFrame,
     dwells: Mapping[Any, pd.Timedelta],
-    imagers: Mapping[str, tuple[Satellite, str]],
-    limited: Collection[str] | None,
+    imagers: Mapping[str, Imager],
+    is_limited: bool,
 ) -> Callable[..., float]:
     """
     Gets a function of the volume (bits) of the image of a request by a
@@ -428,11 +428,10 @@ def get_volume_function(
     Args:
         requests (pandas.DataFrame): The requests.
         dwells (Mapping[Any, pandas.Timedelta]): The dwell time of each.
-        imagers (Mapping[str, tuple[Satellite, str]]): Each satellite that
-            images, and the name of its instrument that does.
-        limited (Collection[str] | None): The names of the satellites with a
-            limit of storage, of which volumes must be known, or `None` if
-            volumes limit no images, and those that are not possible are `NaN`.
+        imagers (Mapping[str, Imager]): The satellites that image, by name.
+        is_limited (bool): Whether volumes limit images, so that those given
+            must be possible, and those of satellites with a limit of storage
+            known, rather than `NaN`.
 
     Returns:
         Callable[..., float]: The function, of a request, the name of a
@@ -442,19 +441,20 @@ def get_volume_function(
         ValueError: If volumes limit images, and one given is not possible, or
             that of an image by a satellite with a limit is not known.
     """
-    given = _get_request_volumes(requests, limited is not None)
+    given = _get_request_volumes(requests, is_limited)
     rates: dict[str, float] = {}
     if len(given) < len(requests):
         rates = {
-            name: _get_image_rate(satellite, instrument, name in (limited or ()))
-            for name, (satellite, instrument) in imagers.items()
+            name: _get_image_rate(imager, imager.storage is not None)
+            for name, imager in imagers.items()
         }
 
     def get_volume(request: Any, name: str, duration: timedelta | None = None) -> float:
         if request in given:
             return given[request]
         if name not in rates:  # (of a request not among those with volumes)
-            rates[name] = _get_image_rate(*imagers[name], name in (limited or ()))
+            is_strict = imagers[name].storage is not None
+            rates[name] = _get_image_rate(imagers[name], is_strict)
         time = dwells[request] if duration is None else duration
         return rates[name] * time.total_seconds()
 

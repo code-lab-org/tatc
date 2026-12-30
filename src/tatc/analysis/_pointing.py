@@ -55,7 +55,7 @@ def _get_angle(first: npt.NDArray, second: npt.NDArray) -> float:
 
 
 @dataclass(frozen=True)
-class _View:
+class View:
     """
     The pointing of a view at a time: the direction of its center in the
     nadir frame, and the roll, pitch, and yaw angles (degrees) of the body.
@@ -70,11 +70,11 @@ class _View:
         return _get_angle(NADIR, self.direction)
 
 
-NADIR_VIEW = _View(NADIR, np.zeros(3))
+NADIR_VIEW = View(NADIR, np.zeros(3))
 """The view at nadir, without roll, pitch, or yaw."""
 
 
-def _get_slew_angle(agility: Agility, before: _View, after: _View) -> float:
+def get_slew_angle(agility: Agility, before: View, after: View) -> float:
     """
     Gets the angle (degrees) of a slew between views, as the agility measures
     it: between their directions (`eigenaxis`), or the sum of the changes of
@@ -85,7 +85,7 @@ def _get_slew_angle(agility: Agility, before: _View, after: _View) -> float:
     return _get_angle(before.direction, after.direction)
 
 
-class _Pointing:
+class Pointing:
     """
     The pointing of a satellite's instrument at a target over a period:
     the roll, pitch, and yaw angles of the body that point its view at the
@@ -121,7 +121,7 @@ class _Pointing:
         roll: npt.ArrayLike,
         pitch: npt.ArrayLike,
         yaw: npt.ArrayLike | None = None,
-    ) -> _Pointing:
+    ) -> Pointing:
         """
         Gets the pointing of given angles (degrees), sampled at a step from
         the start of a period.
@@ -159,14 +159,14 @@ class _Pointing:
             float(np.interp(second, self.seconds, self.pitch)),
         )
 
-    def view(self, time: pd.Timestamp) -> _View:
+    def view(self, time: pd.Timestamp) -> View:
         """
         Gets the view at a time.
         """
         roll, pitch = self.at(time)
         second = (time - self.start).total_seconds()
         yaw = float(np.interp(second, self.seconds, self.yaw))
-        return _View(_get_direction(roll, pitch), np.array([roll, pitch, yaw]))
+        return View(_get_direction(roll, pitch), np.array([roll, pitch, yaw]))
 
     def get_off_nadir(self, seconds: npt.ArrayLike) -> npt.NDArray:
         """
@@ -193,12 +193,12 @@ class _Pointing:
         )
 
     def get_slew_angles(
-        self, agility: Agility, other: _View, seconds: npt.NDArray
+        self, agility: Agility, other: View, seconds: npt.NDArray
     ) -> npt.NDArray:
         """
         Gets the angles (degrees) of slews between a view and those of the
         target at times (seconds from the start of the period), as the
-        agility measures them (see `_get_slew_angle`).
+        agility measures them (see `get_slew_angle`).
         """
         roll = np.interp(seconds, self.seconds, self.roll)
         pitch = np.interp(seconds, self.seconds, self.pitch)
