@@ -12,25 +12,30 @@ import dataclasses
 import math
 from collections.abc import Iterable
 from datetime import datetime
-from functools import lru_cache
 from typing import Annotated, Literal
 
 import numpy as np
 import numpy.typing as npt
-import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .._core.time import as_aware, get_elapsed_time
-from ..constants import EARTH_MEAN_RADIUS
+from .._core.time import as_aware
 from ..schemas.orbit import AllOrbits
-from ..schemas.power import PowerLoads, PowerSupply
-from ..utils._arrays import broadcast_floats, to_float
-from ..utils.orbital import compute_j2_raan_rate
-from .eclipses import (
+from ..schemas.power import PowerSupply
+from ..utils._arrays import to_float
+from .eclipses import (  # pylint: disable=unused-import
     EccentricEclipses,
+    compute_beta_angle,
+    compute_beta_angle_range,
     compute_beta_eclipses,
+    compute_eclipse_fraction,
     compute_life_eclipses,
-    get_sun_directions,
+    compute_longest_eclipse_fraction,  # (kept importable from here)
+)
+from .loads import (  # pylint: disable=unused-import
+    Duty,  # (these are kept importable from here)
+    DutyCycles,
+    LoadItem,
+    PowerBudget,
 )
 from .orbits import MAX_ECCENTRICITY, OrbitError, get_mean_altitude
 
@@ -44,156 +49,6 @@ ArrayOrientation = Literal["horizontal", "rolling"]
 `"horizontal"`, fixed in the local horizontal plane (and lit on either
 side), or `"rolling"`, rolled about the flow to face the sun (see
 `compute_orientation_factor`)."""
-
-
-Duty = Annotated[float, Field(ge=0, le=1)]
-"""A fraction of time."""
-
-
-class DutyCycles(BaseModel):
-    """
-    The fractions of time that a spacecraft spends on each activity whose load
-    adds to its idle load (see `tatc.schemas.PowerLoads`), by which to size its
-    power system for the mean loads in daylight and in eclipse. Each is a
-    fraction of all of the time, or those of the daylight and of the eclipse of
-    an orbit: `(0.5, 0)` for an imager that observes for half of the daylight. As
-    the system must power every orbit, they are those of the orbits that need the
-    most, rather than means over many orbits.
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    imaging: Duty | tuple[Duty, Duty] | None = Field(
-        None,
-        description="The fraction of time that its instruments observe, all at "
-        + "once.",
-        examples=[(0.5, 0)],
-    )
-    slewing: Duty | tuple[Duty, Duty] | None = Field(
-        None, description="The fraction of time that it slews."
-    )
-    transmitting: Duty | tuple[Duty, Duty] | None = Field(
-        None,
-        description="The fraction of time that it transmits, over one link at a "
-        + "time.",
-        examples=[0.1],
-    )
-
-
-class LoadItem(BaseModel):
-    """
-    An electrical load of a spacecraft in its `PowerBudget`.
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    name: str = Field(..., description="Its name, such as of an activity.")
-    load: float = Field(..., ge=0, description="The load (watts) while it is on.")
-    daylight_duty: float = Field(
-        1.0, ge=0, le=1, description="The fraction of the daylight that it is on."
-    )
-    eclipse_duty: float = Field(
-        1.0, ge=0, le=1, description="The fraction of the eclipse that it is on."
-    )
-
-
-class PowerBudget(BaseModel):
-    """
-    The electrical loads of a spacecraft and their margin (see
-    `size_spacecraft`).
-    """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    items: tuple[LoadItem, ...] = Field(..., description="The loads.")
-    margin: float = Field(
-        0.0, ge=0, description="The margin of the loads, as a fraction of them."
-    )
-
-    @property
-    def peak(self) -> float:
-        """float: The load (watts) with every load on at once, and margin."""
-        return sum(item.load for item in self.items) * (1 + self.margin)
-
-    @property
-    def daylight(self) -> float:
-        """float: The mean load (watts) in daylight, with margin."""
-        return sum(item.load * item.daylight_duty for item in self.items) * (
-            1 + self.margin
-        )
-
-    @property
-    def eclipse(self) -> float:
-        """float: The mean load (watts) in eclipse, with margin."""
-        return sum(item.load * item.eclipse_duty for item in self.items) * (
-            1 + self.margin
-        )
-
-    def to_frame(self) -> pd.DataFrame:
-        """
-        Tabulates the budget: each load (watts) while it is on (`peak`) and its
-        means in `daylight` and in `eclipse`, the `margin`, and the `total`.
-
-        Returns:
-            pandas.DataFrame: The table, by `item`.
-        """
-        rows = {
-            item.name: (
-                item.load,
-                item.load * item.daylight_duty,
-                item.load * item.eclipse_duty,
-            )
-            for item in self.items
-        }
-        total = (self.peak, self.daylight, self.eclipse)
-        rows["margin"] = tuple(
-            value * self.margin / (1 + self.margin) for value in total
-        )
-        rows["total"] = total
-        return pd.DataFrame.from_dict(
-            rows, orient="index", columns=["peak", "daylight", "eclipse"]
-        ).rename_axis("item")
-
-
-def _get_load_items(
-    loads: PowerLoads,
-    duty: DutyCycles,
-    payload_power: float | None,
-    n_instruments: int,
-) -> tuple[LoadItem, ...]:
-    """
-    Gets the loads of the activities of a spacecraft and their duty cycles,
-    raising a `ValueError` for an activity with only one of them. All of its
-    instruments observe at once.
-    """
-    items = [LoadItem(name="idle", load=loads.idle)]
-    imaging = payload_power
-    if loads.imaging is not None:
-        imaging = loads.imaging * max(1, n_instruments)
-    for name, load in (
-        ("imaging", imaging),
-        ("slewing", loads.slewing),
-        ("transmitting", loads.transmitting),
-    ):
-        cycle = getattr(duty, name)
-        if cycle is None:
-            if load:
-                raise ValueError(
-                    f"the load of {name} ({load:g} W) needs its duty cycle: give "
-                    + "it (in the sizing's `duty`), which may be 0"
-                )
-            continue
-        if load is None:
-            raise ValueError(
-                f"the duty cycle of {name} needs its load: give it (in the "
-                + "sizing's `loads`"
-                + (" or the instruments' resources)" if name == "imaging" else ")")
-            )
-        daylight, eclipse = cycle if isinstance(cycle, tuple) else (cycle, cycle)
-        items.append(
-            LoadItem(name=name, load=load, daylight_duty=daylight, eclipse_duty=eclipse)
-        )
-    return tuple(items)
 
 
 def compute_orientation_factor(
@@ -610,7 +465,7 @@ class PowerSystem(BaseModel):
             )
         elif isinstance(self.orientation_factor, str):
             if beta_angle is None:
-                beta_angle = _compute_beta_angle(orbit, start)
+                beta_angle = compute_beta_angle(orbit, start)
             # the same area gives power by its factor at each beta angle
             power *= float(
                 self.get_orientation_factor(
@@ -698,185 +553,6 @@ class SizedPowerSystem(BaseModel):
         return self.array_mass + self.battery_mass + self.distribution_mass
 
 
-@broadcast_floats
-def compute_eclipse_fraction(
-    altitude: float | npt.ArrayLike, beta_angle: float | npt.ArrayLike
-) -> float | npt.NDArray:
-    """
-    Computes the fraction of a circular orbit in the Earth's shadow (a
-    cylinder), at a beta angle: the angle of the sun to the orbit's plane
-    (Wertz and Larson, "Space Mission Analysis and Design", 3rd ed., 1999,
-    eq. 5-6, or Vallado, "Fundamentals of Astrodynamics and Applications",
-    4th ed., 2013, section 5.3).
-
-    Args:
-        altitude (float | numpy.typing.ArrayLike): The altitude (meters)
-            above the mean radius.
-        beta_angle (float | numpy.typing.ArrayLike): The beta angle
-            (degrees).
-
-    Returns:
-        float | numpy.typing.NDArray: The fraction of the orbit in eclipse.
-
-    Raises:
-        ValueError: If an altitude is negative or a beta angle is not from
-            -90 to 90 degrees.
-    """
-    if np.any(altitude < 0):
-        raise ValueError("the altitude must not be negative")
-    if np.any(np.abs(beta_angle) > 90):
-        raise ValueError("the beta angle must be from -90 to 90 degrees")
-    radius = EARTH_MEAN_RADIUS + altitude
-    beta = np.radians(beta_angle)
-    # the cosine of half the orbit's arc in shadow
-    with np.errstate(divide="ignore", invalid="ignore"):
-        ratio = np.sqrt(radius**2 - EARTH_MEAN_RADIUS**2) / (radius * np.cos(beta))
-    return np.where(ratio < 1, np.arccos(np.clip(ratio, -1, 1)) / np.pi, 0.0)
-
-
-def _compute_beta_angles(
-    semimajor_axis: float,
-    eccentricity: float,
-    inclination: float,
-    node: float,
-    epoch: datetime,
-    start: datetime,
-    duration: float,
-) -> npt.NDArray:
-    """
-    Computes the beta angles (degrees) of an orbit each day of a duration
-    (years).
-    """
-    # pylint: disable=too-many-positional-arguments
-    days = max(1, math.ceil(duration * 365.25))
-    offsets = np.arange(days + 1) * 86400.0
-    rate = compute_j2_raan_rate(semimajor_axis, inclination, eccentricity)
-    elapsed = get_elapsed_time(epoch, start).total_seconds()
-    nodes = np.radians(node + rate * (offsets + elapsed))
-    i = math.radians(inclination)
-    normal = np.array(
-        [
-            math.sin(i) * np.sin(nodes),
-            -math.sin(i) * np.cos(nodes),
-            np.full_like(nodes, math.cos(i)),
-        ]
-    )
-    sun = get_sun_directions(start, days)
-    return np.degrees(np.arcsin(np.clip(np.sum(normal * sun, axis=0), -1, 1)))
-
-
-def _compute_beta_angle(orbit: AllOrbits, time: datetime | None) -> float:
-    """
-    Computes the beta angle (degrees) of an orbit at a time, by default its
-    epoch.
-    """
-    epoch = orbit.get_epoch()
-    angles = _compute_beta_angles(
-        float(orbit.get_semimajor_axis()),
-        float(orbit.get_eccentricity()),
-        float(orbit.get_inclination()),
-        float(orbit.get_right_ascension_ascending_node()),
-        epoch,
-        epoch if time is None else as_aware(time, "start"),
-        0.0,
-    )
-    return float(angles[0])
-
-
-@lru_cache(maxsize=4096)
-def _compute_beta_angle_range(
-    semimajor_axis: float,
-    eccentricity: float,
-    inclination: float,
-    node: float,
-    epoch: datetime,
-    start: datetime,
-    duration: float,
-) -> tuple[float, float]:
-    """
-    Computes the least and greatest magnitudes of the beta angles (degrees)
-    of an orbit over a duration (years), cached for the many spacecraft that
-    share orbits.
-    """
-    # pylint: disable=too-many-positional-arguments
-    angles = _compute_beta_angles(
-        semimajor_axis, eccentricity, inclination, node, epoch, start, duration
-    )
-    magnitudes = np.abs(angles)
-    # angles of both signs pass 0 between days
-    crosses = np.min(angles) < 0 < np.max(angles)
-    return 0.0 if crosses else float(np.min(magnitudes)), float(np.max(magnitudes))
-
-
-def compute_beta_angle_range(
-    orbit: AllOrbits, duration: float, start: datetime | None = None
-) -> tuple[float, float]:
-    """
-    Computes the least and greatest magnitudes of the beta angle of a
-    near-circular orbit over a duration, at least a year (sampled each day,
-    the least 0 if the angle changes sign), as the sun moves and the orbit's
-    node drifts by the Earth's oblateness (J2).
-
-    Args:
-        orbit (AllOrbits): The orbit.
-        duration (float): The duration (years).
-        start (datetime.datetime | None): The start, by default the epoch
-            of the orbit.
-
-    Returns:
-        tuple[float, float]: The least and greatest magnitudes (degrees).
-    """
-    epoch = orbit.get_epoch()
-    start = epoch if start is None else as_aware(start, "start")
-    return _compute_beta_angle_range(
-        float(orbit.get_semimajor_axis()),
-        float(orbit.get_eccentricity()),
-        float(orbit.get_inclination()),
-        float(orbit.get_right_ascension_ascending_node()),
-        epoch,
-        start,
-        max(1.0, float(duration)),
-    )
-
-
-def compute_longest_eclipse_fraction(
-    orbit: AllOrbits,
-    duration: float,
-    start: datetime | None = None,
-    *,
-    hold_perigee: bool = False,
-) -> float:
-    """
-    Computes the largest fraction of an orbit in eclipse over a duration, at
-    least a year. That of a near-circular orbit is the eclipse at its least beta
-    angle (see `compute_eclipse_fraction` and `compute_beta_angle_range`). That
-    of an orbit that is not (see `tatc.sizing.MAX_ECCENTRICITY`) depends on where
-    its perigee is relative to the Earth's shadow, as a satellite is slowest at
-    its apogee: it is the longest of its eclipses, by time, of a revolution each
-    day, as the sun moves and the orbit's node and perigee drift by the Earth's
-    oblateness (J2), unless its perigee is held. The Moon and the Sun also move the
-    perigees of high orbits, by a few degrees each year, which is not included.
-
-    Args:
-        orbit (AllOrbits): The orbit.
-        duration (float): The duration (years).
-        start (datetime.datetime | None): The start, by default the epoch
-            of the orbit.
-        hold_perigee (bool): Whether station-keeping holds the argument of
-            perigee of an orbit that is not near-circular (see
-            `StationKeeping.perigee`).
-
-    Returns:
-        float: The fraction of the orbit in eclipse.
-    """
-    if orbit.get_eccentricity() > MAX_ECCENTRICITY:
-        start = orbit.get_epoch() if start is None else as_aware(start, "start")
-        eclipses = compute_life_eclipses(orbit, max(1.0, duration), start, hold_perigee)
-        return float(np.max(eclipses.fraction))
-    least, _ = compute_beta_angle_range(orbit, duration, start)
-    return float(compute_eclipse_fraction(get_mean_altitude(orbit), least))
-
-
 def _get_beta_grid(beta_angles: tuple[float, float]) -> npt.NDArray:
     """Gets the beta angles to search between the least and greatest, in steps
     of a quarter of a degree at most."""
@@ -886,7 +562,7 @@ def _get_beta_grid(beta_angles: tuple[float, float]) -> npt.NDArray:
 
 
 @dataclasses.dataclass(frozen=True)
-class _WorstCase:
+class WorstCase:
     """
     The worst cases, over the beta angles of a life, for which to size a
     power system.
@@ -909,7 +585,7 @@ class _WorstCase:
     """The mean factor of the arrays' power there, of such an orbit."""
 
 
-def _get_eclipses(
+def get_sizing_eclipses(
     power_system: PowerSystem,
     orbits: Iterable[AllOrbits],
     life: float,
@@ -945,7 +621,7 @@ def _get_factors(power_system: PowerSystem, eclipses: EccentricEclipses) -> npt.
     return np.full_like(eclipses.fraction, power_system.orientation_factor)
 
 
-def _get_worst_case(
+def get_worst_case(
     power_system: PowerSystem,
     orbit: AllOrbits,
     life: float,
@@ -953,7 +629,7 @@ def _get_worst_case(
     loads: tuple[float, float],
     power_per_area: float = 0.0,
     eclipses: Iterable[EccentricEclipses] = (),
-) -> _WorstCase:
+) -> WorstCase:
     """
     Gets the worst cases for which to size a power system, over ranges of
     the magnitudes of the beta angle (one, or those of the members of a
@@ -1018,7 +694,7 @@ def _get_worst_case(
     else:
         daylight += power_per_area * area
         eclipse += power_per_area * area
-    return _WorstCase(
+    return WorstCase(
         eclipse_fraction=longest,
         beta_angle=float(angles[worst]),
         array_area=area,
@@ -1085,16 +761,16 @@ def size_power_system(
     """
     beta_angles = power_system.get_beta_angles(orbit, life, start)
     loads = (load, load if eclipse_load is None else eclipse_load)
-    eclipses = _get_eclipses(power_system, [orbit], life, start, hold_perigee)
-    worst = _get_worst_case(
+    eclipses = get_sizing_eclipses(power_system, [orbit], life, start, hold_perigee)
+    worst = get_worst_case(
         power_system, orbit, life, [beta_angles], loads, eclipses=eclipses
     )
     peak = max(worst.load, worst.eclipse_load)
-    return _build_power_system(power_system, orbit, worst, peak)
+    return build_power_system(power_system, orbit, worst, peak)
 
 
-def _build_power_system(
-    power_system: PowerSystem, orbit: AllOrbits, worst: _WorstCase, peak: float
+def build_power_system(
+    power_system: PowerSystem, orbit: AllOrbits, worst: WorstCase, peak: float
 ) -> SizedPowerSystem:
     """
     Sizes an electrical power system (see `size_power_system`) for the worst

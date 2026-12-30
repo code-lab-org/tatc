@@ -25,18 +25,18 @@ from .collision import (
     compute_collision_probability,
     compute_fragment_count,
 )
+from .eclipses import (
+    compute_beta_angle_range,
+    compute_eclipse_fraction,
+    compute_longest_eclipse_fraction,
+)
+from .loads import DutyCycles, LoadItem, PowerBudget
 from .orbits import LIFETIME_HORIZON, MAX_ECCENTRICITY, OrbitError
 from .power import (
     SOLAR_IRRADIANCE,
     ArrayOrientation,
-    DutyCycles,
-    LoadItem,
-    PowerBudget,
     PowerSystem,
     SizedPowerSystem,
-    compute_beta_angle_range,
-    compute_eclipse_fraction,
-    compute_longest_eclipse_fraction,
     compute_orientation_factor,
     size_power_system,
 )

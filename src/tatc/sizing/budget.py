@@ -197,11 +197,11 @@ def compute_budget_propellant_mass(
         raise ValueError("the specific impulse must be positive")
     if dry_mass == 0:
         return 0.0
-    maneuvers, drag, growth = _split_budget(budget, specific_impulse)
+    maneuvers, drag, growth = split_budget(budget, specific_impulse)
     return dry_mass * (maneuvers + drag * growth)
 
 
-def _split_budget(
+def split_budget(
     budget: DeltaVBudget, specific_impulse: float
 ) -> tuple[float, float, float]:
     """

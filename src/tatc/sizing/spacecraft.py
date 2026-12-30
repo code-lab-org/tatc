@@ -35,15 +35,16 @@ from ..utils.decay import DEFAULT_DRAG_COEFFICIENT, compute_drag_acceleration
 from .budget import (
     DeltaVBudget,
     DisposalRule,
-    _split_budget,
     compute_delta_v_budget,
     get_graveyard_altitude,
+    split_budget,
 )
 from .collision import (
     DebrisFlux,
     compute_collision_probability,
     compute_fragment_count,
 )
+from .loads import DutyCycles, LoadItem, PowerBudget, get_load_items
 from .orbits import (
     LIFETIME_HORIZON,
     MAX_ECCENTRICITY,
@@ -52,15 +53,11 @@ from .orbits import (
     get_mean_altitude,
 )
 from .power import (
-    DutyCycles,
-    LoadItem,
-    PowerBudget,
     PowerSystem,
     SizedPowerSystem,
-    _build_power_system,
-    _get_eclipses,
-    _get_load_items,
-    _get_worst_case,
+    build_power_system,
+    get_sizing_eclipses,
+    get_worst_case,
 )
 from .station_keeping import StationKeeping, compute_station_keeping
 
@@ -800,7 +797,7 @@ def _get_values(
     if sizing.loads is not None:
         # (a copy of a sizing may update one without the other)
         duty = DutyCycles() if sizing.duty is None else sizing.duty
-        loads = _get_load_items(sizing.loads, duty, payload.power, n_instruments)
+        loads = get_load_items(sizing.loads, duty, payload.power, n_instruments)
     power = _first(given.power, sizing.power)
     bus_power = None
     if (
@@ -996,14 +993,14 @@ def _size_power(
             sizing.power_system.get_beta_angles(member, values.life, start)
             for member in members
         ]
-        worst = _get_worst_case(
+        worst = get_worst_case(
             sizing.power_system,
             orbit,
             values.life,
             ranges,
             (budget.daylight, budget.eclipse),
             growth * sizing.power_system.drag_coefficient * (1 + margin),
-            _get_eclipses(
+            get_sizing_eclipses(
                 sizing.power_system,
                 members,
                 values.life,
@@ -1018,7 +1015,7 @@ def _size_power(
     propulsion = None if per_drag is None else per_drag * drag
     budget = _add_propulsion(items, propulsion if adds else 0.0, margin)
     if sizing.power_system is not None:
-        system = _build_power_system(sizing.power_system, orbit, worst, budget.peak)
+        system = build_power_system(sizing.power_system, orbit, worst, budget.peak)
     # what the power must cover: the loads by activity, or else the payload's
     use = budget.peak
     if values.loads is None:
@@ -1115,7 +1112,7 @@ def _size_mass(
     system, the thrusters, and tanks of a fraction of the propellant, and
     the growth allowance and margin multiply it all.
     For a budget, the propellant is linear in the dry mass (see
-    `_split_budget`: the drag's impulse is the same at any dry mass, and the
+    `split_budget`: the drag's impulse is the same at any dry mass, and the
     rest scales with it), so the dry mass with its tanks is exact; the budget
     changes with the dry mass only by its disposal (by the ballistic
     coefficient), over which it iterates.
@@ -1161,7 +1158,7 @@ def _size_mass(
         )
         if held is not None:
             budget = _replace_station_keeping(budget, held, sizing.margin)
-        maneuvers, drag_rate, growth = _split_budget(budget, specific_impulse)
+        maneuvers, drag_rate, growth = split_budget(budget, specific_impulse)
         if not math.isfinite(maneuvers):
             raise OrbitError(
                 f"the velocity budget ({budget.total:.4g} m/s) needs more "

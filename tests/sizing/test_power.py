@@ -21,6 +21,7 @@ from tatc.schemas import (
     Satellite,
     SunSynchronousOrbit,
 )
+from tatc import sizing
 from tatc.constants import de421, timescale
 from tatc.sizing import (
     SOLAR_IRRADIANCE,
@@ -32,16 +33,40 @@ from tatc.sizing import (
     compute_orientation_factor,
     size_power_system,
 )
-from tatc.sizing.eclipses import get_sun_directions
-from tatc.sizing.power import (
-    _compute_beta_angle,
+from tatc.sizing import power
+from tatc.sizing.eclipses import (
     _compute_beta_angles,
+    _Elements,
+    compute_beta_angle,
+    get_sun_directions,
 )
 
 EPOCH = datetime(2027, 1, 1, tzinfo=timezone.utc)
 POWER_SYSTEM = PowerSystem(
     efficiency=0.3, specific_power=60, specific_energy=125, depth_of_discharge=1
 )
+
+
+class TestFormerPaths(unittest.TestCase):
+    """
+    Tests the names that moved to other modules.
+    """
+
+    def test_importable_from_power(self):
+        """
+        Tests that the names once of the module of power systems, by which
+        results were pickled, are still found there.
+        """
+        for name in (
+            "DutyCycles",
+            "LoadItem",
+            "PowerBudget",
+            "compute_beta_angle_range",
+            "compute_eclipse_fraction",
+            "compute_longest_eclipse_fraction",
+        ):
+            with self.subTest(name=name):
+                self.assertIs(getattr(power, name), getattr(sizing, name))
 
 
 class TestEclipse(unittest.TestCase):
@@ -82,8 +107,8 @@ class TestEclipse(unittest.TestCase):
         )
         time = datetime(2025, 3, 10, tzinfo=zone)
         self.assertAlmostEqual(
-            _compute_beta_angle(orbit, time),
-            _compute_beta_angle(orbit, time.astimezone(timezone.utc)),
+            compute_beta_angle(orbit, time),
+            compute_beta_angle(orbit, time.astimezone(timezone.utc)),
             places=9,
         )
 
@@ -104,15 +129,7 @@ class TestEclipse(unittest.TestCase):
             [EPOCH + timedelta(days=day) for day in days],
             solar_beta=True,
         )
-        beta = _compute_beta_angles(
-            float(orbit.get_semimajor_axis()),
-            0.0,
-            51.6,
-            40.0,
-            EPOCH,
-            EPOCH,
-            0.5,
-        )
+        beta = _compute_beta_angles(_Elements.of(orbit), EPOCH, 0.5)
         np.testing.assert_allclose(beta[days], track.solar_beta, atol=1)
 
     def test_sun_directions(self):
