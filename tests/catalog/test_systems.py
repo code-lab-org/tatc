@@ -213,10 +213,10 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "gcom_w": (
-        "partial",
+        "validated",
         {
-            "plane": ("partial", 35, ["test_sets"]),
-            "ground_track": ("partial", 35, ["test_sets"]),
+            "plane": ("validated", 35, []),
+            "ground_track": ("validated", 35, []),
         },
         [],
     ),
@@ -367,9 +367,9 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "metop_sg": (
-        "partial",
+        "validated",
         {
-            "plane": ("partial", 36, ["test_sets", "test_span_days"]),
+            "plane": ("validated", 36, []),
         },
         [],
     ),
@@ -695,9 +695,9 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "smap": (
-        "partial",
+        "validated",
         {
-            "plane": ("partial", 36, ["test_sets"]),
+            "plane": ("validated", 36, []),
         },
         [],
     ),
@@ -718,9 +718,9 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "swot": (
-        "partial",
+        "validated",
         {
-            "plane": ("partial", 35, ["test_sets"]),
+            "plane": ("validated", 35, []),
         },
         [],
     ),

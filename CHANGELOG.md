@@ -1,5 +1,10 @@
 # TAT-C Change Log
 
+## Unreleased
+
+Changed:
+ - The orbits of the catalog's GCOM-W, Metop-SG, SMAP, and SWOT systems (`gcom_w`, `metop_sg`, `smap`, and `swot`) are tested on more element sets held out from their fits, through December 2026. All four are now validated, where they were partial for too few sets.
+
 ## 3.13.0
 
 Added planning of agile satellites within their resources (storage, energy, and pointing limits, a search that improves schedules, and replanning around committed images); records of trade studies to read and keep, and stores of results that merge; sizing of spacecraft in geosynchronous and highly elliptical orbits, with margins and loads by activity; repeat ground tracks to find and trade; matchups of observations, refracted radio occultations, swept footprints of conical instruments, summaries of coverage, and datasets sampled over footprints; and support for Python 3.15. Fixed errors, among them images that `schedule_tasks` left out, elapsed times across changes of clocks, fields interpolated at times of another resolution, and stored results reused after edits to the code of a study. Some results change: schedules of images, and the eclipses, arrays, and batteries of orbits that are not near-circular. Studies with a store evaluate their designs once more, and some inputs that gave wrong results raise errors.
