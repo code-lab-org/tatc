@@ -22,13 +22,20 @@ _LEVELS = np.concatenate(
     ]
 )
 """numpy.ndarray: The heights (meters) of the levels of an atmosphere above its
-lowest."""
+lowest (beside the edges of its ducts)."""
+
+_DUCT_LEVELS = np.arange(0, 20e3, 20)
+"""numpy.ndarray: The heights (meters) above the lowest level at which to look
+for ducts, beside those given."""
+
+_DUCT_GAP = 50.0
+"""The least distance (meters) between ducts: those closer are taken as one."""
 
 _TOP_SCALE_HEIGHT = 7e3
 """The scale height (meters) of the refractivity above the highest level given."""
 
-_BLOCK = 100
-"""The number of atmospheres whose bending angles are integrated at once."""
+_BLOCK = 12_000_000
+"""The number of pairs of levels (of all atmospheres) integrated at once."""
 
 _RAY_BLOCK = 20000
 """The number of rays found at once."""
@@ -56,22 +63,57 @@ class Atmospheres:
     bending_angles: npt.NDArray
 
 
+def _find_ducts(levels: npt.NDArray, impact: npt.NDArray) -> npt.NDArray:
+    """
+    Finds the layers in which no ray from above has its tangent point (a duct,
+    and just below it), whose impact parameters (`impact`, at increasing
+    `levels`) are more than that of a level above: the heights of the bottom
+    and top of each (shape (ducts, 2)).
+    """
+    least = np.minimum.accumulate(impact[::-1])[::-1]
+    edges = np.flatnonzero(np.diff(np.r_[False, impact > least, False]))
+    # (the highest level is never within a duct)
+    first, top = edges[::2], edges[1::2]
+    if len(top) == 0:
+        return np.empty((0, 2))
+    below = np.maximum(first - 1, 0)
+    rise = np.where(first > 0, impact[first] - impact[below], 1)
+    share = np.where(first > 0, (least[first] - impact[below]) / rise, 0)
+    bottoms = levels[below] + share * (levels[first] - levels[below])
+    tops = levels[top]
+    apart = bottoms[1:] - tops[:-1] > _DUCT_GAP
+    return np.column_stack([bottoms[np.r_[True, apart]], tops[np.r_[apart, True]]])
+
+
 def _interpolate_refractivity(
-    heights: npt.NDArray, refractivity: npt.NDArray
-) -> tuple[npt.NDArray, npt.NDArray]:
+    heights: npt.NDArray, refractivity: npt.NDArray, radius: float
+) -> tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
     """
     Interpolates a profile of refractivity to the levels of an atmosphere, as
-    exponential in height between those given, and above them.
+    exponential in height between those given, and above them. The levels
+    include the edges of its ducts, however thin. Gives the levels, the
+    refractivity at each, and whether it is within a duct (below its top).
     """
     known = np.isfinite(heights) & np.isfinite(refractivity) & (refractivity > 0)
     if not known.any():
-        return np.full(len(_LEVELS), np.nan), np.full(len(_LEVELS), np.nan)
+        unknown = np.full(len(_LEVELS), np.nan)
+        return unknown, unknown, np.zeros(len(_LEVELS), dtype=bool)
     order = np.argsort(heights[known], kind="stable")
     given, logs = heights[known][order], np.log(refractivity[known][order])
+
+    def interpolate(levels: npt.NDArray) -> npt.NDArray:
+        above = np.maximum(levels - given[-1], 0)
+        return np.exp(np.interp(levels, given, logs) - above / _TOP_SCALE_HEIGHT)
+
     levels = given[0] + _LEVELS
-    values = np.interp(levels, given, logs)
-    values -= np.maximum(levels - given[-1], 0) / _TOP_SCALE_HEIGHT
-    return levels, np.exp(values)
+    fine = np.unique(np.concatenate([given, levels, given[0] + _DUCT_LEVELS]))
+    ducts = _find_ducts(fine, (radius + fine) * (1 + 1e-6 * interpolate(fine)))
+    levels = np.unique(np.concatenate([levels, ducts.ravel()]))
+    trapped = np.zeros(len(levels), dtype=bool)
+    if len(ducts):
+        duct = np.searchsorted(ducts[:, 0], levels, side="right") - 1
+        trapped = (duct >= 0) & (levels < ducts[duct, 1])
+    return levels, interpolate(levels), trapped
 
 
 def _integrate_bending_angles(impact: npt.NDArray, logs: npt.NDArray) -> npt.NDArray:
@@ -119,21 +161,27 @@ def get_atmospheres(
     Returns:
         Atmospheres: The refraction (`NaN` for a profile without levels).
     """
-    levels, values = (
-        np.stack(rows)
-        for rows in zip(
-            *(_interpolate_refractivity(h, n) for h, n in zip(heights, refractivity))
-        )
+    profiles = [
+        _interpolate_refractivity(*profile)
+        for profile in zip(heights, refractivity, radii)
+    ]
+    # (the highest level repeats, to as many as of the atmosphere with the most)
+    count = max(len(profile[0]) for profile in profiles)
+    levels, values, trapped = (
+        np.stack([np.pad(row, (0, count - len(row)), mode="edge") for row in rows])
+        for rows in zip(*profiles)
     )
     logs = np.log1p(1e-6 * values)
     impact = (radii[:, None] + levels) * (1 + 1e-6 * values)
     # a signal from above cannot reach a level whose impact parameter is more
     # than that of one above it
+    impact = np.where(trapped, np.inf, impact)
     impact = np.minimum.accumulate(impact[:, ::-1], axis=1)[:, ::-1]
+    block = max(_BLOCK // count**2, 1)
     bending = np.concatenate(
         [
-            _integrate_bending_angles(impact[i : i + _BLOCK], logs[i : i + _BLOCK])
-            for i in range(0, len(impact), _BLOCK)
+            _integrate_bending_angles(impact[i : i + block], logs[i : i + block])
+            for i in range(0, len(impact), block)
         ]
     )
     return Atmospheres(levels, impact - radii[:, None], bending)

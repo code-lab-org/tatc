@@ -268,6 +268,57 @@ class TestRays(unittest.TestCase):
         self.assertFalse(np.any((found > 1020) & (found < 1180)))
         self.assertTrue(np.all(np.diff(found) < 0))
 
+    def test_thin_ducts(self):
+        """
+        Tests that no ray has its tangent point within ducts that are thinner
+        than the levels of an atmosphere, or at the surface, and that they do
+        not change the rays of other atmospheres.
+        """
+        heights = np.arange(0, 60e3, 10.0)
+        smooth = 1e6 * (_index(heights) - 1)
+        profiles = [smooth]
+        for ducts in (
+            [(1030, 100, 20)],
+            [(0, 60, 15)],
+            [(730, 40, 10), (2210, 90, 25)],
+        ):
+            values = smooth.copy()
+            for bottom, depth, fall in ducts:
+                values -= fall * np.clip((heights - bottom) / depth, 0, 1)
+            profiles.append(np.where(heights < 20e3, values, smooth))
+        profiles = np.array(profiles)
+        atmospheres = get_atmospheres(
+            np.broadcast_to(heights, profiles.shape),
+            profiles,
+            np.full(len(profiles), RADIUS),
+        )
+        alone = get_atmospheres(heights[None], smooth[None], np.array([RADIUS]))
+        np.testing.assert_allclose(
+            atmospheres.bending_angles[0, : alone.heights.shape[1]],
+            alone.bending_angles[0],
+            rtol=1e-12,
+        )
+        angles = np.linspace(1.68, 1.8, 40001)
+        for row, values in enumerate(profiles):
+            rays = find_rays(
+                atmospheres,
+                np.full(len(angles), row),
+                np.full(len(angles), RADIUS),
+                np.full(len(angles), RADIUS + 550e3),
+                np.full(len(angles), RADIUS + 20200e3),
+                angles,
+            )
+            found = rays.heights[np.isfinite(rays.heights)]
+            found = found[found < 15e3]
+            self.assertGreater(len(found), 1000)
+            impact = (RADIUS + heights) * (1 + 1e-6 * values)
+            least = np.minimum.accumulate(impact[::-1])[::-1]
+            trapped = impact > least + 0.01
+            self.assertEqual(trapped.any(), row > 0)
+            # (between two levels that are trapped)
+            level = np.floor(found / 10).astype(int)
+            self.assertFalse(np.any(trapped[level] & trapped[level + 1]), row)
+
 
 class TestRefractOccultations(unittest.TestCase):
     @classmethod
@@ -487,6 +538,67 @@ class TestRefractOccultations(unittest.TestCase):
         expected = surface * np.exp(-samples["height"] / 7e3)
         np.testing.assert_allclose(samples["n"], expected, rtol=0.01)
 
+    @unittest.skipUnless(HAS_XARRAY, "requires xarray")
+    def test_field_time_step(self):
+        """
+        Tests that the profile of each occultation, from a field that varies
+        between the cells of its grid, does not depend on the time step.
+        """
+        import xarray as xr  # pylint: disable=import-outside-toplevel
+
+        heights = np.arange(0, 70e3, 500.0)
+        surface = np.random.default_rng(0).uniform(250, 350, (180, 360))
+        field = xr.DataArray(
+            np.exp(-heights / 7e3)[:, None, None] * surface,
+            dims=("level", "lat", "lon"),
+            coords={
+                "level": ("level", heights, {"units": "m"}),
+                "lat": np.arange(-89.5, 90),
+                "lon": np.arange(-179.5, 180),
+            },
+        ).expand_dims(time=[pd.Timestamp(START).tz_localize(None)])
+        field = xr.concat(
+            [field, field.assign_coords(time=field["time"] + np.timedelta64(1, "D"))],
+            dim="time",
+        )
+
+        def get_surface(seconds):
+            """The refractivity at the surface that the rays of each show."""
+            rays = self._refract(field, time_step=timedelta(seconds=seconds))
+            rays = rays[rays["height"] < 20e3]
+            radius = rays["radius_of_curvature"] + rays["height"]
+            values = 1e6 * (rays["impact_parameter"] / radius - 1)
+            values *= np.exp(rays["height"] / 7e3)
+            return values.groupby(rays["occultation"]).median()
+
+        expected = get_surface(1)
+        self.assertGreater(expected.std(), 10)
+        for seconds in (0.7, 10, 30):
+            found = get_surface(seconds)
+            self.assertGreater(len(found), 20)
+            np.testing.assert_allclose(found, expected[found.index], rtol=2e-3)
+
+    @unittest.skipUnless(HAS_XARRAY, "requires xarray")
+    def test_field_elsewhere(self):
+        """
+        Tests that occultations beyond the times of a field have no rays, with
+        a warning, whether its heights are a coordinate or a field as well.
+        """
+        import xarray as xr  # pylint: disable=import-outside-toplevel
+
+        field = self._field()
+        heights = xr.ones_like(field) * field["level"]
+        heights.attrs["units"] = "m"
+        given = self._refract(field, heights)
+        self.assertEqual(len(given), len(self._refract(field)))
+        self.assertGreater(len(given), 0)
+        later = {"time": field["time"] + np.timedelta64(30, "D")}
+        for others in (None, heights.assign_coords(later)):
+            with self.assertWarnsRegex(UserWarning, "no ray"):
+                found = self._refract(field.assign_coords(later), others)
+            self.assertEqual(len(found), 0)
+            self.assertEqual(list(found.columns), list(self.rays.columns))
+
     def test_lost_occultations(self):
         """
         Tests that an occultation without a ray is left out, with a warning if
@@ -531,12 +643,16 @@ class TestRefractOccultations(unittest.TestCase):
         field = self._field()
         with self.assertRaisesRegex(ValueError, "vertical"):
             self._refract(field[:, 0].drop_vars("level"))
+        with self.assertRaisesRegex(ValueError, "no coordinate"):
+            self._refract(field.drop_vars("level"))
+        expected = self._refract(field)
         field["level"] = field["level"].assign_attrs(units="hPa")
-        with (
-            self.assertWarns(UserWarning),
-            self.assertRaisesRegex(ValueError, "heights"),
-        ):
+        with self.assertRaisesRegex(ValueError, "'level'.*'hPa'.*`heights`"):
             self._refract(field)
+        del field["level"].attrs["units"]
+        with self.assertWarnsRegex(UserWarning, "no units"):
+            found = self._refract(field)
+        np.testing.assert_array_equal(found["height"], expected["height"])
 
 
 def _sorted(x, y):

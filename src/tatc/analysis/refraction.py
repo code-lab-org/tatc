@@ -35,12 +35,16 @@ from ._fields import get_dimension, get_grid
 from ._frames import BOOL, FLOAT, OBJECT, STRING, TIME, build_empty_frame
 from ._inputs import check_satellites
 from ._refraction import Atmospheres, Rays, find_rays, get_atmospheres
-from .field_sampling import sample_profiles
+from .field_sampling import _describe_units, _get_meters, sample_profiles
 
 _PROFILE_HEIGHT = 5e3
 """The height (meters) of the ray (through the reference atmosphere) at which the
 profile of each occultation is sampled from a field: where most of the bending by
 water vapor is."""
+
+_PROFILE_STEP = timedelta(seconds=1)
+"""The time between the rays of which that is the nearest: not that between the
+rays given, so that they do not change the profile."""
 
 _MAX_MISMATCH = 1e3
 """The greatest difference (meters) between the straight lines of occultations and
@@ -184,6 +188,33 @@ def _sample_times(
     )
 
 
+def _get_lines(
+    occultations: gpd.GeoDataFrame,
+    receivers: dict[str, Satellite],
+    transmitters: dict[str, Satellite],
+    time_step: timedelta,
+) -> tuple[npt.NDArray, pd.Series, _Lines]:
+    """
+    Gets the straight lines of occultations at most a time step apart: the row
+    of the occultation of each, its time, and the lines.
+    """
+    owners, times = _sample_times(occultations, time_step)
+    reference = times.min()
+    t = to_time_from_offsets(
+        reference.to_pydatetime(), (times - reference).dt.total_seconds().to_numpy()
+    )
+    lines = _Lines(
+        *(
+            _get_positions(occultations[role].to_numpy()[owners], satellites, t)
+            for role, satellites in (
+                ("receiver", receivers),
+                ("transmitter", transmitters),
+            )
+        )
+    )
+    return owners, times, lines
+
+
 def _check_lines(
     occultations: gpd.GeoDataFrame, owners: npt.NDArray, lines: _Lines
 ) -> None:
@@ -207,13 +238,27 @@ def _check_lines(
 def _get_heights(field: Any, dimensions: Mapping[str, str]) -> Any:
     """
     Gets the vertical coordinate of a field, as the heights of its levels.
+    Raises a `ValueError` if it has none, and warns if it has no units.
     """
     time_dim = get_dimension(field, ["time"], dimensions.get("time"))
     grid = get_grid(field, dimensions, time_dim)
     vertical = [dim for dim in field.dims if dim != time_dim and dim not in grid.dims]
     if len(vertical) != 1:
         raise ValueError("the refractivity needs a vertical dimension")
-    return field[vertical[0]]
+    if vertical[0] not in field.coords:
+        raise ValueError(
+            f"the vertical dimension {vertical[0]!r} of the refractivity has no "
+            "coordinate: give the heights of its levels (meters) as `heights`, such "
+            "as the geopotential height"
+        )
+    levels = field[vertical[0]]
+    if not levels.attrs.get("units") and _get_meters(levels) is not None:
+        warn(
+            f"the vertical coordinate {vertical[0]!r} of the refractivity has no "
+            "units, and is taken as heights in meters: give its attribute `units`, "
+            "or the heights of its levels as `heights`"
+        )
+    return levels
 
 
 def _sample_refractivity(
@@ -229,6 +274,12 @@ def _sample_refractivity(
     """
     if heights is None:
         heights = _get_heights(refractivity, dimensions)
+    if _get_meters(heights) is None:
+        raise ValueError(
+            f"{_describe_units(heights)} does not give the heights of the levels of "
+            "the refractivity: give them (meters) as `heights`, such as the "
+            "geopotential height"
+        )
     samples = sample_profiles(
         points,
         refractivity,
@@ -239,13 +290,10 @@ def _sample_refractivity(
         at="levels",
     )
     shape = (len(points), -1)
-    found = samples["height"].to_numpy(dtype=float).reshape(shape)
-    if np.isnan(found).all():
-        raise ValueError(
-            "the heights of the levels of the refractivity are not known: give "
-            "them (meters) as `heights`, such as the geopotential height"
-        )
-    return found, samples["refractivity"].to_numpy(dtype=float).reshape(shape)
+    return tuple(
+        samples[name].to_numpy(dtype=float).reshape(shape)
+        for name in ("height", "refractivity")
+    )
 
 
 def _get_places(
@@ -307,7 +355,8 @@ def refract_occultations(
     The refractivity is that of a reference atmosphere, exponential in height
     (Recommendation ITU-R P.453, 315 N-units at sea level with a scale height
     of 7.35 km), of a profile, or of a field, whose profile is sampled at the
-    time and place of the ray of each occultation nearest 5 km. In each
+    time and place at which the ray of each occultation through the reference
+    atmosphere is nearest 5 km (to a second, whatever the `time_step`). In each
     occultation it varies with height only, above the ellipsoid as the curve of
     the Earth in the azimuth of the ray: rays bend in a plane, by the Abel
     integral. The delay and bending by the ionosphere are not modeled. Between
@@ -317,7 +366,9 @@ def refract_occultations(
     reference atmosphere): rays that would pass below it are left out, as is an
     occultation without others. Where several rays reach the receiver at once
     (as below a sharp top of a moist layer), only the highest is given, and
-    none has its tangent point within a layer that traps signals (a duct).
+    none has its tangent point within a layer that traps signals (a duct),
+    however thin. Other layers are resolved to 200 m in the lowest 20 km, and
+    more coarsely above.
 
     Args:
         occultations (geopandas.GeoDataFrame): The occultations.
@@ -333,7 +384,8 @@ def refract_occultations(
             `None` (default) for the reference atmosphere.
         heights (Any): The heights (meters) of the levels of a field, as of
             `sample_profiles` (such as the geopotential height), or `None` for
-            its vertical coordinate.
+            its vertical coordinate (in meters unless its `units` say
+            kilometers, with a warning if it has none).
         time_step (datetime.timedelta): The longest time between rays. The
             tangent points of rays descend or rise about 2 km in a second high
             in the atmosphere, and more slowly low in it.
@@ -364,7 +416,9 @@ def refract_occultations(
 
     Raises:
         ValueError: If a satellite of the occultations is missing or has another
-            orbit, or the refractivity has no levels or no heights.
+            orbit, or the refractivity has no vertical dimension, or no
+            heights of its levels (as of a dimension without a coordinate, or
+            levels of pressure).
 
     Example:
         The rays of an occultation through the reference atmosphere::
@@ -412,19 +466,8 @@ def refract_occultations(
                 **dict.fromkeys(_RAY_COLUMNS, FLOAT),
             }
         )
-    owners, times = _sample_times(occultations, time_step)
-    reference = times.min()
-    t = to_time_from_offsets(
-        reference.to_pydatetime(), (times - reference).dt.total_seconds().to_numpy()
-    )
-    lines = _Lines(
-        *(
-            _get_positions(occultations[role].to_numpy()[owners], satellites, t)
-            for role, satellites in (
-                ("receiver", receiver_of),
-                ("transmitter", transmitter_of),
-            )
-        )
+    owners, times, lines = _get_lines(
+        occultations, receiver_of, transmitter_of, time_step
     )
     _check_lines(occultations, owners, lines)
     radii = lines.radii[np.searchsorted(owners, np.arange(len(occultations)))]
@@ -436,18 +479,23 @@ def refract_occultations(
         levels = refractivity.index.to_numpy(dtype=float)[None]
         values = refractivity.to_numpy(dtype=float)[None]
     shape = (len(occultations), levels.shape[1])
-    rays = lines.find_rays(
-        get_atmospheres(
-            np.broadcast_to(levels, shape), np.broadcast_to(values, shape), radii
-        ),
-        owners,
+    atmospheres = get_atmospheres(
+        np.broadcast_to(levels, shape), np.broadcast_to(values, shape), radii
     )
     if refractivity is not None and not isinstance(refractivity, pd.Series):
-        places = _get_places(owners, times, lines, rays)
-        levels, values = _sample_refractivity(
-            refractivity, heights, places, method, dict(dimensions or {})
+        samples = owners, times, lines
+        if time_step != _PROFILE_STEP:
+            samples = _get_lines(
+                occultations, receiver_of, transmitter_of, _PROFILE_STEP
+            )
+        places = _get_places(*samples, samples[2].find_rays(atmospheres, samples[0]))
+        atmospheres = get_atmospheres(
+            *_sample_refractivity(
+                refractivity, heights, places, method, dict(dimensions or {})
+            ),
+            radii,
         )
-        rays = lines.find_rays(get_atmospheres(levels, values, radii), owners)
+    rays = lines.find_rays(atmospheres, owners)
     longitude, latitude, azimuth = lines.locate(rays)
     result = (
         occultations[names]
