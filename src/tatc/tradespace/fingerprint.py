@@ -120,6 +120,7 @@ import logging
 import re
 import sys
 import types
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -804,29 +805,51 @@ class _Describer:
         """
         Describes a set by its sorted items (or their hash, if many). As the
         order of a set differs between processes, each item is described apart
-        from the models that are being described, whose places are numbered in
-        the order in which they are found (see `model`).
+        (see `apart`).
+        """
+        described = [self.apart(v, depth + 1, seen) for v in value]
+        return self.items(value, sorted(described, key=canonical))
+
+    def apart(self, value: Any, depth: int, seen: set) -> Any:
+        """
+        Describes a value apart from the models that are being described, whose
+        places are numbered in the order in which they are found (see `model`),
+        so that its description is the same in whichever order it is found.
         """
         models, self.models = self.models, None
         places, self.places = self.places, {}
-        described = [self.describe(v, depth + 1, seen) for v in value]
+        described = self.describe(value, depth, seen)
         self.models, self.places = models, places
-        return self.items(value, sorted(described, key=canonical))
+        return described
 
     def mapping(self, value: dict, depth: int, seen: set) -> Any:
         """
         Describes a dictionary by its items (sorted pairs, if its keys are
-        not strings), or their hash, if many.
+        not strings), or their hash, if many. The items are described in the
+        order of their keys, not their own, by which the models that they refer
+        to would be numbered (see `model`), but those of keys of the same
+        description, which have no such order, apart (see `apart`).
         """
         if all(isinstance(key, str) for key in value):
             described: Any = {
-                key: self.describe(v, depth + 1, seen) for key, v in value.items()
+                key: self.describe(item, depth + 1, seen)
+                for key, item in sorted(value.items(), key=lambda pair: pair[0])
             }
         else:
-            pairs = (
-                [self.describe(k, depth + 1, seen), self.describe(v, depth + 1, seen)]
-                for k, v in value.items()
-            )
+            keys = [self.apart(key, depth + 1, seen) for key in value]
+            texts = [canonical(key) for key in keys]
+            same = Counter(texts)
+            pairs = [
+                [
+                    key,
+                    (self.describe if same[text] == 1 else self.apart)(
+                        item, depth + 1, seen
+                    ),
+                ]
+                for text, key, item in sorted(
+                    zip(texts, keys, value.values()), key=lambda pair: pair[0]
+                )
+            ]
             described = sorted(pairs, key=canonical)
         return self.items(value, described)
 
@@ -854,8 +877,9 @@ class _Describer:
         described by its class and its fields, as its data may leave some out.
         The models that it refers to by its fields, and those that these refer
         to in turn, are described with it, each once, by their places in the
-        order in which they are found, so that neither how deep they are nested
-        nor the number of paths to them matters.
+        order in which they are found, each as deep as this one, so that neither
+        how deep they are nested nor the number of paths to them matters (but
+        within sets, whose items are described apart, see `apart`).
         """
         self.note(type(value).__module__)
         if not _is_own_object(value) and not _has_sets(value):
@@ -880,14 +904,16 @@ class _Describer:
             return {**_type(value), "model": self.places[id(value)]}
         self.models, self.places = [value], {id(value): 0}
         # (more are added as these are described)
-        described, *others = [self.model_of(model, seen) for model in self.models]
+        described, *others = [
+            self.model_of(model, depth, seen) for model in self.models
+        ]
         self.models, self.places = None, {}
         return {
             **described,
             **({"models": self.items(others, others)} if others else {}),
         }
 
-    def model_of(self, value: BaseModel, seen: set) -> dict:
+    def model_of(self, value: BaseModel, depth: int, seen: set) -> dict:
         """Describes a pydantic model by its fields, and, if it is of the
         study's own, its class and private attributes."""
         self.note(type(value).__module__)
@@ -896,7 +922,7 @@ class _Describer:
         if _is_own_object(value):
             described["class"] = self.klass(type(value))
             fields.update(self.private(value))
-        attributes = self.describe(fields, 0, seen | {id(value)})
+        attributes = self.describe(fields, depth + 1, seen | {id(value)})
         return {**described, "attributes": attributes}
 
     def private(self, value: BaseModel) -> dict[str, Any]:
@@ -937,7 +963,11 @@ class _Describer:
         if isinstance(value, BaseModel):
             items = list(_get_values(value).values())
         elif isinstance(value, dict):
-            items = [*value, *value.values()]
+            # (in an order that is not that of its items, as `mapping` does)
+            pairs = sorted(
+                value.items(), key=lambda pair: canonical(self.apart(pair[0], 0, seen))
+            )
+            items = [item for pair in pairs for item in pair]
         elif isinstance(value, (list, tuple, set, frozenset)):
             items = value
         found = [own for item in items for own in self.own_objects(item, depth, seen)]

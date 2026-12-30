@@ -42,6 +42,7 @@ from tatc.tradespace import (
     Uncertain,
 )
 from tatc.tradespace.fingerprint import (
+    _define,
     compare_definitions,
     describe,
     get_definition,
@@ -174,6 +175,7 @@ import os
 fillers = [type("Filler", (), {}) for _ in range(37 * int(os.environ["PYTHONHASHSEED"]))]
 from typing import Annotated
 from pydantic import BaseModel
+from tatc.schemas import CircularOrbit, Instrument, Satellite
 from tatc.tradespace import DesignSpace, Integer, Study, Uncertain
 @dataclasses.dataclass(frozen=True)
 class OneOf:
@@ -189,6 +191,10 @@ class Linked(BaseModel):
     k: int = 0
     links: set = set()
     __hash__ = object.__hash__
+class Named(BaseModel):
+    x: dict = {}
+class Own(Instrument):
+    x: dict = {}
 def make(k):
     class Same:
         value = k
@@ -212,6 +218,15 @@ class Uses:
     same = frozenset(make(k) for k in range(5))
     others = frozenset(make_users())
     linked = Linked(links={Linked(k=k, links={Linked(k=k + 10)}) for k in range(5)})
+    named = Named(x={k: Linked(k=ord(k)) for k in {"p", "q", "r", "s"}})
+    keyed = Named(x={(k,): Linked(k=ord(k)) for k in {"p", "q", "r", "s"}})
+    within = Satellite(
+        name="a",
+        orbit=CircularOrbit(altitude=5e5),
+        instruments=[
+            Own(name="i", x={k: Linked(k=ord(k)) for k in {"p", "q", "r", "s"}})
+        ],
+    )
     made = frozenset(make_nested(i % 4, i) for i in range(8))
 space = DesignSpace(a=Integer(1, 4), names={"x", "y", "z"}, noise=Uncertain.uniform(0, 1))
 study = Study(space, lambda d: d, lambda d: {"v": d.a in {"p", "q"}, "x": Model().x, "y": Uses.holder})
@@ -1079,6 +1094,60 @@ class TestOwnClasses(unittest.TestCase):
             ],
             [*range(1, 19), 50],
         )
+
+    def test_order_of_dictionaries(self):
+        """The order of dictionaries of models does not change fingerprints, nor
+        that of attributes, but which model has which key does."""
+        models = "class P(BaseModel):\n    y: int = 0\n"
+        model = models + "class A(BaseModel):\n    x: dict\n"
+        plain = models + "class A:\n    def __init__(self, x):\n"
+        plain += "        self.__dict__.update(x)\n"
+        use = "def f(n):\n    return M\n"
+        for source, first, second in (
+            (model, "'p'", "'q'"),
+            (model, "1", "2"),
+            (model, "('p', 1)", "('p', 2)"),
+            (plain, "'p'", "'q'"),
+        ):
+            with self.subTest(source=source, first=first):
+                prints = [
+                    get_fingerprint(
+                        self._define(f"{source}M = A(x={{{items}}})\n{use}")
+                    )
+                    for items in (
+                        f"{first}: P(y=1), {second}: P(y=2)",
+                        f"{second}: P(y=2), {first}: P(y=1)",
+                        f"{first}: P(y=2), {second}: P(y=1)",
+                    )
+                ]
+                self.assertEqual(prints[0], prints[1])
+                self.assertNotEqual(prints[0], prints[2])
+        # keys of the same description
+        prints = {
+            get_fingerprint(
+                self._define(
+                    "class P(BaseModel):\n    y: int = 0\n"
+                    "    __hash__ = object.__hash__\n"
+                    "class A(BaseModel):\n    x: dict\n"
+                    f"M = A(x={{P(): P(y={y}), P(): P(y={3 - y})}})\n{use}"
+                )
+            )
+            for y in (1, 2)
+        }
+        self.assertEqual(len(prints), 1)
+
+    def test_models_nested_in_sets(self):
+        """Models nested in sets, however deep, are described to a depth, and
+        those within others are noted as unseen."""
+        source = (
+            "class A(BaseModel):\n    y: int = 0\n    links: set = set()\n"
+            "    __hash__ = object.__hash__\nM = A(y=5)\n"
+            "for _ in range(DEEP):\n    M = A(links={M})\n"
+            "def f(n):\n    return M\n"
+        )
+        self._check_edits((source.replace("DEEP", "3"), "y=5", "y=6"))
+        _, unseen = _define(f=self._define(source.replace("DEEP", "400")))
+        self.assertEqual(len(unseen), 1)
 
     def test_attributes_of_members(self):
         """The attributes of the members of enumerations change fingerprints."""
