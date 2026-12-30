@@ -274,10 +274,11 @@ Coverage Analyses
      - Landsat 8 and 9 scenes
      - Solar elevation and azimuth within 0.025 and 0.06 deg, epochs within 0.7 s; a 5 deg minimum solar elevation
        predicts 94 to 95% of acquisitions, 92 to 93% of predictions acquired (:doc:`coverage/ValidateSolarLandsat`)
-   * - Coincidences (`find_coincident_observations`, `find_coincident_ground_track`)
+   * - Coincidences (`find_coincident_observations`, `find_coincident_ground_track`, `pair_observations`)
      - GMI and AMSR2 within 15 minutes
      - With `instantaneous=True`, 97.9% of true coincidences found and 99.95% of those found true, within 2.4 s (95th
-       percentile); 98.4% of coincident points within coincident footprints (:doc:`coverage/ValidateCoincidenceGMIAMSR2`)
+       percentile); 98.4% of coincident points within coincident footprints; angles between directions of view within
+       0.6 deg (95th percentile) (:doc:`coverage/ValidateCoincidenceGMIAMSR2`)
    * - Sampling error (`estimate_sampling_error`)
      - IMERG half-hourly precipitation, Maritime Continent, July 2025; four constellation designs
      - With the statistics of June, errors of July's monthly means at 1,600 points as predicted (RMS standardized

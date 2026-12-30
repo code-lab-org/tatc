@@ -3,6 +3,7 @@
 ## Unreleased
 
 Added:
+ - Function `pair_observations`: the pairs of two sets of observations (matchups) of the same targets, or of points within a distance of each other, at nearly the same time, such as of a satellite and a reference satellite, or of radiosondes. Each pair has the times, platforms, angles, and other columns of both, their time difference and distance, and the angle between their directions of view, and optionally the columns of its target (such as the name of a station) or only the nearest pair of each observation.
  - Support for Python 3.15. Of the optional dependencies, only `osse` and `validation` do not install on it yet, until h5py has a prebuilt version for it.
  - The installation page gives the steps for Windows, macOS, Linux, and conda, for a class, and for common problems. The unit tests also run on Windows and macOS, and the getting started notebooks run on both as the page installs them (on macOS after each merge).
  - Functions `to_dict` and `from_dict` of `tatc.export`: tables of results (such as observations), plans of `schedule_tasks`, data flows, and energy balances as plain values for `json.dumps`, and back. Times are in ISO 8601, durations in seconds, and geometries in GeoJSON.

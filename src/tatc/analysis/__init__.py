@@ -97,6 +97,7 @@ from .limb_sampling import (
     collect_limb_observations,
     collect_limb_soundings,
 )
+from .matchups import pair_observations
 from .observation_quality import (
     compute_observation_quality,
     estimate_correlation_time,
@@ -248,6 +249,7 @@ __all__ = [
     "find_coincident_observations",
     "grid_latencies",
     "grid_observations",
+    "pair_observations",
     "reduce_latencies",
     "summarize_binned_means",
     "summarize_contacts",

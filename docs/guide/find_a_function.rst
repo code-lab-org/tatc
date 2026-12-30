@@ -41,6 +41,9 @@ Observations and Coverage
    * - When do two satellites see the same place at nearly the same time?
      - :py:obj:`~tatc.analysis.find_coincident_observations`, :py:obj:`~tatc.analysis.find_coincident_ground_track`
      - :doc:`/examples/coverage/FindCoincidentObservations`, :doc:`/validation/coverage/ValidateCoincidenceGMIAMSR2`
+   * - How do observations compare with those of a reference, or with other measurements, nearby in time and space?
+     - :py:obj:`~tatc.analysis.pair_observations`
+     - :doc:`/examples/coverage/FindCoincidentObservations`, :doc:`/validation/coverage/ValidateCoincidenceGMIAMSR2`
    * - When are storms, or other moving features, observed?
      - :py:obj:`~tatc.preprocess.find_features`, :py:obj:`~tatc.analysis.collect_feature_observations`, :py:obj:`~tatc.analysis.summarize_lineage_observations`
      - :doc:`/examples/osse/RunOSSEHurricane`, :doc:`/examples/osse/TrackStormLineages`
