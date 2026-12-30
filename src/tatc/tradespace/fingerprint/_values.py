@@ -107,7 +107,10 @@ class Description(NamedTuple):
 
     def is_same(self, other: Description) -> bool:
         """Whether another description is of the same values and code."""
-        return canonical(self[:2]) == canonical(other[:2])
+        # (as text, as 1 and 1.0 are equal)
+        return canonical([self.values, self.code]) == canonical(
+            [other.values, other.code]
+        )
 
 
 class _Opened(NamedTuple):
@@ -273,6 +276,7 @@ class Describer:
 
     def _mark_cyclic(self) -> None:
         """Marks what is being described as dependent on what it is within."""
+        # pylint: disable=protected-access
         describer: Describer | None = self
         while describer is not None:
             for opened in describer._around:

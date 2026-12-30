@@ -33,16 +33,20 @@ What a definition does not see must be identified by a namespace (see
 - data that functions read, such as from files;
 - the code and versions of installed modules other than TAT-C, but an upgrade of
   pydantic may change the description of a study's own pydantic classes; and
-- objects that cannot be copied (such as connections and locks), and objects of
-  installed classes that lead to more than 10,000 others, the content of xarray
-  data larger than 1 GiB, and the variables of the environment, of which a store
-  or a cache without a namespace warns. The state of the generators of `random`
-  and `numpy.random` that a session shares is left out without a warning.
+- objects that cannot be copied (such as connections and locks), or that raise an
+  error as they are described, and objects of installed classes that lead to more
+  than 10,000 others, the content of xarray data larger than 1 GiB, and the
+  variables of the environment: these are described by their type (or name), and a
+  store or a cache without a namespace warns of them. The state of the generators
+  of `random` and `numpy.random` that a session shares is left out without a
+  warning.
 
 All of the state of an object is described, so that results are not reused after
 it is edited. If a study changes it as it runs (such as an object that counts its
-calls), its evaluations are not reused in the same session, of which it warns.
-Such an object may say what identifies it by a method `__fingerprint__()`, whose
+calls), later runs of the study reuse its evaluations, unless something else
+changes, but another study with the same functions does not until the session
+restarts, of which it warns. Parallel workers use the definitions of the session
+that runs the study, rather than making their own from their copies. Such an object may say what identifies it by a method `__fingerprint__()`, whose
 value is described in its place, as designs and caches of satellites do, and a
 field of a dataclass may be left out by `metadata={"fingerprint": False}`. Cached
 properties are left out, as they follow from the state of an object (those of
