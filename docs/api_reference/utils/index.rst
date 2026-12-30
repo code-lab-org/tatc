@@ -188,11 +188,13 @@ Points and polygons in longitude and latitude.
 Atmosphere and Solar Activity
 -----------------------------
 
-The pressure of the lower atmosphere, and the density of the thermosphere with the activity of the Sun.
+The pressure and refractivity of the lower atmosphere, and the density of the thermosphere with the activity of the Sun.
 
 .. autofunction:: tatc.utils.altitude_to_pressure
 
 .. autofunction:: tatc.utils.pressure_to_altitude
+
+.. autofunction:: tatc.utils.compute_refractivity
 
 .. autofunction:: tatc.utils.compute_atmospheric_density
 

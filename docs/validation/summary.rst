@@ -69,6 +69,11 @@ Orbits and Propagation
      - Ascending node within 0.02 minutes of local time; Walker slots within 1 to 3 deg; trains within 29 to 45 km;
        Molniya apogee drift under 0.07 deg per day; Tundra apogee latitudes within 0.03 deg; geosynchronous longitudes
        held within 0.004 deg over 30 days (:doc:`orbits/ValidateOrbitGeneration`)
+   * - Repeat ground tracks (`find_repeat_ground_tracks`)
+     - 22 satellites on 12 published cycles of 8 to 91 days, among them Landsat, Sentinel-2, Sentinel-6, SWOT, and
+       ICESat-2
+     - 19 fly within 75 m of the mean semimajor axis given for their cycles; the other three, by their own element
+       sets, are not on them (:doc:`orbits/ValidateOrbitGeneration`)
    * - Streets of coverage (`SOCConstellation`)
      - Iridium
      - Classical theory reproduces Iridium's 6 planes of 11 satellites; the polar pattern, designed for the footprint over
@@ -274,10 +279,11 @@ Coverage Analyses
      - Landsat 8 and 9 scenes
      - Solar elevation and azimuth within 0.025 and 0.06 deg, epochs within 0.7 s; a 5 deg minimum solar elevation
        predicts 94 to 95% of acquisitions, 92 to 93% of predictions acquired (:doc:`coverage/ValidateSolarLandsat`)
-   * - Coincidences (`find_coincident_observations`, `find_coincident_ground_track`)
+   * - Coincidences (`find_coincident_observations`, `find_coincident_ground_track`, `pair_observations`)
      - GMI and AMSR2 within 15 minutes
      - With `instantaneous=True`, 97.9% of true coincidences found and 99.95% of those found true, within 2.4 s (95th
-       percentile); 98.4% of coincident points within coincident footprints (:doc:`coverage/ValidateCoincidenceGMIAMSR2`)
+       percentile); 98.4% of coincident points within coincident footprints; angles between directions of view within
+       0.6 deg (95th percentile) (:doc:`coverage/ValidateCoincidenceGMIAMSR2`)
    * - Sampling error (`estimate_sampling_error`)
      - IMERG half-hourly precipitation, Maritime Continent, July 2025; four constellation designs
      - With the statistics of June, errors of July's monthly means at 1,600 points as predicted (RMS standardized
@@ -310,8 +316,13 @@ Limb, Occultation, Reflectometry, and Satellite-to-Satellite Analyses
    * - Radio occultation (`collect_ro_observations`)
      - COSMIC-2 and PlanetiQ, GPS, GLONASS, and Galileo
      - All 5,699 and 3,838 recorded occultations predicted with the correct direction; times within 0.23 to 0.30 s
-       (95th percentile); tangent points 0.30 to 0.39 km (median) from truth (:doc:`limb_and_space/ValidateROCOSMIC2`,
+       (95th percentile); tangent points 0.30 to 0.38 km (median) from truth (:doc:`limb_and_space/ValidateROCOSMIC2`,
        :doc:`limb_and_space/ValidateROPlanetiQ`)
+   * - Refracted signals (`refract_occultations`)
+     - 200 COSMIC-2 occultations of GPS
+     - Through the refractivity retrieved for each: median bending angle within 0.01% at 8 and 12 km; rate of excess
+       phase within 1% of that recorded for half of the occultations from 3 to 12 km; tangent points 0.4 to 0.6 km
+       (median) from UCAR's from 12 to 30 km (:doc:`limb_and_space/ValidateROCOSMIC2`)
    * - Earth occlusion (`collect_space_observations`)
      - COSMIC-2 occultations; GRACE-FO precise orbits
      - Window edges within 0.23 to 0.30 s (95th percentile) of recorded occultations and within 2 ms of
@@ -926,7 +937,10 @@ numerical error in TAT-C:
 Not Modeled
 ===========
 
-* Refraction: occultations and limb views use straight lines of sight.
+* Refraction in the collection of occultations and in limb views, which use
+  straight lines of sight. `refract_occultations` traces the refracted signals
+  of occultations, through an atmosphere that varies only with height in each,
+  and without the ionosphere.
 * Terrain and surface type in reflectometry: specular points are on the
   ellipsoid raised by one elevation (hundreds of meters to kilometers from
   CYGNSS's over land), and a receiver ranks reflections by range-corrected

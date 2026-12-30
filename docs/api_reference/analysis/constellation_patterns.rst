@@ -6,6 +6,10 @@ Constellation Patterns
 
 .. api-summary::
 
+Repeat Ground Tracks
+--------------------
+.. autofunction:: tatc.analysis.find_repeat_ground_tracks
+
 Access Profiles and Coverage Timelines
 --------------------------------------
 .. autofunction:: tatc.analysis.compute_access_profiles

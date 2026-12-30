@@ -41,6 +41,9 @@ Observations and Coverage
    * - When do two satellites see the same place at nearly the same time?
      - :py:obj:`~tatc.analysis.find_coincident_observations`, :py:obj:`~tatc.analysis.find_coincident_ground_track`
      - :doc:`/examples/coverage/FindCoincidentObservations`, :doc:`/validation/coverage/ValidateCoincidenceGMIAMSR2`
+   * - How do observations compare with those of a reference, or with other measurements, nearby in time and space?
+     - :py:obj:`~tatc.analysis.pair_observations`
+     - :doc:`/examples/coverage/FindCoincidentObservations`, :doc:`/validation/coverage/ValidateCoincidenceGMIAMSR2`
    * - When are storms, or other moving features, observed?
      - :py:obj:`~tatc.preprocess.find_features`, :py:obj:`~tatc.analysis.collect_feature_observations`, :py:obj:`~tatc.analysis.summarize_lineage_observations`
      - :doc:`/examples/osse/RunOSSEHurricane`, :doc:`/examples/osse/TrackStormLineages`
@@ -69,6 +72,9 @@ Aircraft, Ground Instruments, and Views through the Atmosphere
      - :doc:`/examples/ground_systems/CollectRadarTrack`, :doc:`/examples/ground_systems/CollectSurfaceTrack`
    * - Where are radio occultations?
      - :py:obj:`~tatc.schemas.OccultationReceiver`, :py:obj:`~tatc.analysis.collect_occultations`
+     - :doc:`/examples/limb_and_space/CollectRO`, :doc:`/validation/limb_and_space/ValidateROCOSMIC2`
+   * - What heights do the bent signals of occultations sample?
+     - :py:obj:`~tatc.analysis.refract_occultations`, :py:obj:`~tatc.utils.compute_refractivity`
      - :doc:`/examples/limb_and_space/CollectRO`, :doc:`/validation/limb_and_space/ValidateROCOSMIC2`
    * - Where does a limb sounder look?
      - :py:obj:`~tatc.schemas.LimbSounder`, :py:obj:`~tatc.analysis.collect_limb_soundings`
@@ -181,6 +187,9 @@ Mission Design and Trade Studies
    * - How long does an orbit last?
      - :py:obj:`~tatc.utils.compute_orbit_lifetime`, :py:obj:`~tatc.utils.SolarCycle`
      - :doc:`/examples/sizing/PlanForSolarActivity`, :doc:`/validation/orbits/ValidateLifetimeDecay`
+   * - Which altitudes repeat their ground track, and with how many satellites?
+     - :py:obj:`~tatc.analysis.find_repeat_ground_tracks`, :py:obj:`~tatc.schemas.RepeatGroundTrackOrbit`, :py:obj:`~tatc.tradespace.repeat_track_space`
+     - :doc:`/examples/coverage/ChooseRepeatGroundTrack`, :doc:`/validation/orbits/ValidateOrbitGeneration`
    * - What is the smallest constellation that covers a region?
      - :py:obj:`~tatc.analysis.design_constellation_pattern`
      - :doc:`/validation/trade_studies/ValidateConstellationPatternsAPC`

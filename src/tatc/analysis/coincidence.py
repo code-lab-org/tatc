@@ -24,26 +24,14 @@ from ._frames import (
     get_platform_kinds,
     get_platforms,
 )
+from ._inputs import check_max_time_difference
 from ._platforms import PLATFORM_COLUMNS, PLATFORM_KINDS
-from ._targets import get_naive_utc, get_target_keys, group_overlapping
-
-
-def _check_max_time_difference(max_time_difference: timedelta) -> pd.Timedelta:
-    """
-    Checks the maximum time difference of coincident observations.
-
-    Args:
-        max_time_difference (datetime.timedelta): The maximum time difference.
-
-    Returns:
-        pandas.Timedelta: the maximum time difference
-    """
-    value = pd.Timedelta(max_time_difference)
-    if value < pd.Timedelta(0):
-        raise ValueError(
-            f"max_time_difference must be non-negative, not {max_time_difference}"
-        )
-    return value
+from ._targets import (
+    count_before,
+    get_naive_utc,
+    get_target_keys,
+    group_overlapping,
+)
 
 
 def _find_coincident_periods(
@@ -105,31 +93,6 @@ def _find_coincident_periods(
     )
 
 
-def _count_before(
-    keys: tuple[np.ndarray, np.ndarray],
-    queries: tuple[np.ndarray, np.ndarray],
-    side: str,
-) -> np.ndarray:
-    """
-    Counts the keys (each a target code and a time, in order) before each
-    query (likewise, in any order), as `numpy.searchsorted` does for a single
-    array: those less than it (`side="left"`), or also those equal to it
-    (`"right"`).
-    """
-    count, total = len(keys[0]), len(keys[0]) + len(queries[0])
-    is_query = np.arange(total) >= count
-    order = np.lexsort(
-        (
-            is_query if side == "right" else ~is_query,
-            np.concatenate([keys[1], queries[1]]),
-            np.concatenate([keys[0], queries[0]]),
-        )
-    )
-    before = np.empty(total, dtype=np.int64)
-    before[order] = np.cumsum(~is_query[order])
-    return before[count:]
-
-
 def find_coincident_observations(
     observations: gpd.GeoDataFrame,
     min_platforms: int = 2,
@@ -170,6 +133,9 @@ def find_coincident_observations(
     coincident observation then spans the epochs of the observations that
     contribute to it, from the first to the last (for two observations,
     `end` less `start` is their time difference).
+
+    See `pair_observations` for each pair of observations of two platforms,
+    with the time and angles of both.
 
     The result has the columns of `aggregate_observations` inputs, so
     `aggregate_observations` and `reduce_observations` compute the access
@@ -215,7 +181,7 @@ def find_coincident_observations(
     """
     if min_platforms < 2:
         raise ValueError(f"min_platforms must be at least 2, not {min_platforms}")
-    half_difference = _check_max_time_difference(max_time_difference) / 2
+    half_difference = check_max_time_difference(max_time_difference) / 2
     platform_columns = get_platform_columns(observations)
     if observations.empty:
         return get_empty_observation_frame(platform_columns)
@@ -241,8 +207,8 @@ def find_coincident_observations(
     # each observation overlapping a period contributes to it, in order of
     # its start time: the periods of a target are in order and do not overlap,
     # so those that an observation overlaps are consecutive
-    first = _count_before((period_target, period_end), (target, start), "left")
-    last = _count_before((period_target, period_start), (target, end), "right")
+    first = count_before((period_target, period_end), (target, start), "left")
+    last = count_before((period_target, period_start), (target, end), "right")
     counts = np.maximum(last - first, 0)
     row = np.repeat(np.arange(len(gdf)), counts)
     period = (
@@ -602,7 +568,7 @@ def find_coincident_ground_track(
         - `valid_obs`: whether both are valid observations
         - `geometry`: the overlap of the two footprints
     """
-    max_time_difference = _check_max_time_difference(max_time_difference)
+    max_time_difference = check_max_time_difference(max_time_difference)
     between = _check_between(between)
     track = ground_track
     if "time" not in track.columns:

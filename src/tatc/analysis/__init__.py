@@ -97,6 +97,7 @@ from .limb_sampling import (
     collect_limb_observations,
     collect_limb_soundings,
 )
+from .matchups import pair_observations
 from .observation_quality import (
     compute_observation_quality,
     estimate_correlation_time,
@@ -116,6 +117,7 @@ from .region_sampling import (
     compute_region_access_periods,
 )
 from .reflectometry import collect_reflections
+from .refraction import refract_occultations
 from .ro_sampling import collect_occultations, collect_ro_observations
 from .sample_sizes import compute_sample_sizes
 from .sounding_targets import collect_sounding_observations
@@ -123,6 +125,7 @@ from .space_sampling import collect_space_observations
 from .communications.commanding import compute_command_times
 from .communications.contact_scheduling import schedule_contacts
 from .replanning import select_committed_images
+from .repeat_ground_tracks import find_repeat_ground_tracks
 from .response import (
     compute_event_responses,
     compute_response_statistics,
@@ -163,6 +166,7 @@ __all__ = [
     "correlate_rain",
     "count_satellites_in_view",
     "get_grid_links",
+    "refract_occultations",
     "sample_exceedances",
     "select_covering_sites",
     "SatelliteCapacity",
@@ -248,8 +252,10 @@ __all__ = [
     "evaluate_architecture",
     "find_coincident_ground_track",
     "find_coincident_observations",
+    "find_repeat_ground_tracks",
     "grid_latencies",
     "grid_observations",
+    "pair_observations",
     "reduce_latencies",
     "summarize_binned_means",
     "summarize_contacts",

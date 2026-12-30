@@ -6,17 +6,22 @@ Unit tests for building blocks of constellations.
 
 import unittest
 from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
 import tatc.tradespace
 
+from tatc.analysis import collect_orbit_track, find_repeat_ground_tracks
+
 from tatc.catalog import build_payload
 from tatc.schemas import (
     AttitudeSchedule,
     CircularOrbit,
+    CommonGroundTrackConstellation,
     Instrument,
     MOGConstellation,
+    RepeatGroundTrackOrbit,
     Satellite,
     SOCConstellation,
 )
@@ -35,6 +40,7 @@ from tatc.tradespace import (
     count_satellites,
     mog_space,
     planes_space,
+    repeat_track_space,
     soc_space,
     sso_planes_space,
     walker_space,
@@ -692,6 +698,256 @@ class TestMutualOrbitingGroup(unittest.TestCase):
             layout=mog_space(parallel_axis=100e3, transverse_axis=50e3, altitude=500e3)
         )
         self.assertEqual(space.size(), 5 * 5)
+
+
+def _get_track(orbit, times):
+    """The longitudes and latitudes (degrees) of an orbit at times."""
+    track = collect_orbit_track(Satellite(name="s", orbit=orbit), times).geometry
+    return np.array([track.x, track.y]).T
+
+
+class TestRepeatTracks(unittest.TestCase):
+    """
+    Unit tests for satellites on a repeat ground track.
+    """
+
+    def _get_layout(self, *args, **options):
+        (design,) = DesignSpace(layout=repeat_track_space(*args, **options)).enumerate()
+        return design.layout
+
+    def test_enumeration(self):
+        """The tracks are those found, with their altitudes and inclinations."""
+        tracks = find_repeat_ground_tracks((700e3, 800e3), 5)
+        space = DesignSpace(layout=repeat_track_space(tracks, crossing=10.5))
+        designs = [d.layout for d in space.enumerate()]
+        # (up to 4 satellites in a plane, and no more than the days)
+        self.assertEqual(len(designs), sum(min(4, days) for days in tracks.days))
+        for row in tracks.itertuples():
+            for layout in designs:
+                if (layout.revolutions, layout.days) == (row.revolutions, row.days):
+                    self.assertEqual(layout.track, f"{row.revolutions}/{row.days}")
+                    self.assertAlmostEqual(layout.altitude, row.altitude, places=6)
+                    self.assertAlmostEqual(
+                        layout.inclination, row.inclination, places=9
+                    )
+        self.assertEqual(count_satellites(designs[-1]), 4)
+        self.assertEqual(count_planes(designs[-1]), 1)
+
+    def test_common_track(self):
+        """
+        The satellites follow the ground track of the first, each by its delay,
+        whole days within a plane, and the first is where its phase and node, or
+        crossing time, place it.
+        """
+        times = [EPOCH + timedelta(minutes=97 * k) for k in range(12)]
+        for tracks, options, delays in (
+            (
+                [(143, 10)],
+                {"crossing": 22.5, "per_plane": 2, "phase_fraction": 0.3},
+                [[0, 5]],
+            ),
+            (
+                (233, 16),
+                {"crossing": 10.5, "planes": 2, "per_plane": 3, "ascending": False},
+                [[0, 5, 11], [2.5, 8.5, 13.5]],
+            ),
+            (
+                "127/10",
+                {
+                    "inclination": 66.0,
+                    "planes": 3,
+                    "per_plane": 1,
+                    "phase_fraction": 0.2,
+                    "node_fraction": 0.5,
+                },
+                [[0], [10 / 3], [20 / 3]],
+            ),
+            ([(15, 1)], {"inclination": 50, "planes": 2, "per_plane": 1}, [[0], [0.5]]),
+        ):
+            with self.subTest(tracks=tracks):
+                layout = self._get_layout(tracks, **options)
+                found = layout_of(layout)
+                for plane, expected in zip(found.delays(), delays):
+                    np.testing.assert_allclose(plane, expected)
+                orbits = found.orbits(EPOCH)
+                first = orbits[0][0]
+                day = (
+                    first.to_gp_orbit().get_repeat_cycle().total_seconds() / layout.days
+                )
+                members = CommonGroundTrackConstellation(
+                    name="c",
+                    orbit=first,
+                    delays=[
+                        timedelta(seconds=day * delay)
+                        for plane in found.delays()
+                        for delay in plane
+                    ],
+                ).generate_members()
+                orbits = [orbit for plane in orbits for orbit in plane]
+                self.assertEqual(len(orbits), len(members))
+                for orbit, member in zip(orbits, members):
+                    self.assertIsInstance(orbit, RepeatGroundTrackOrbit)
+                    # (the last ascending node before the epoch)
+                    self.assertLessEqual(orbit.get_epoch(), EPOCH)
+                    self.assertLess(EPOCH - orbit.get_epoch(), timedelta(hours=2))
+                    difference = _get_track(orbit, times) - _get_track(
+                        member.orbit, times
+                    )
+                    difference = (difference + 180) % 360 - 180
+                    np.testing.assert_allclose(difference, 0, atol=2e-3)
+                if "crossing" in options:
+                    crossing = options["crossing"]
+                    crossing += 0 if options.get("ascending", True) else 12
+                    self.assertAlmostEqual(
+                        first.get_local_time_ascending_node(), crossing % 24, places=3
+                    )
+                circular = CircularOrbit(
+                    altitude=layout.altitude,
+                    inclination=layout.inclination,
+                    true_anomaly=360 * options.get("phase_fraction", 0),
+                    right_ascension_ascending_node=(
+                        first.to_gp_orbit().elements[0].ra_of_asc_node
+                        if "crossing" in options
+                        else 360 * options.get("node_fraction", 0) / options["planes"]
+                    ),
+                    epoch=EPOCH,
+                )
+                difference = _get_track(first, [EPOCH]) - _get_track(circular, [EPOCH])
+                np.testing.assert_allclose(difference, 0, atol=0.3)
+
+    def test_planes(self):
+        """The planes are evenly spaced in node, and names are by plane."""
+        layout = self._get_layout(
+            [(29, 2)], inclination=60, planes=3, per_plane=2, node_fraction=0.25
+        )
+        self.assertEqual(plane_sizes(layout), [2, 2, 2])
+        self.assertAlmostEqual(layout.node, 30)
+        satellites = build_constellation(layout, IMAGER, epoch=EPOCH, name="r")
+        self.assertEqual(satellites[2].name, "r 2-1")
+        nodes = [s.orbit.to_gp_orbit().elements[0].ra_of_asc_node for s in satellites]
+        # (the nodes of the last passes, up to an orbit before the epoch)
+        offsets = (np.array(nodes) - np.repeat([30, 150, 270], 2) + 180) % 360 - 180
+        np.testing.assert_allclose(offsets, 0, atol=0.6)
+
+    def test_describe(self):
+        """The description names the track, orbit, and satellites."""
+        for options, expected in (
+            ({"crossing": 10.5}, "Repeat 143/10 SSO 10:30 at 796.1 km: 1 x 2"),
+            (
+                {"crossing": 10.5, "ascending": False},
+                "Repeat 143/10 SSO 10:30 descending at 796.1 km: 1 x 2",
+            ),
+            ({"inclination": 60}, "Repeat 143/10 60 deg at 742.0 km: 1 x 2"),
+        ):
+            layout = self._get_layout([(143, 10)], per_plane=2, **options)
+            self.assertEqual(layout_of(layout).describe(), expected)
+        space = DesignSpace(
+            layout=repeat_track_space(
+                [(143, 10)], crossing=Uncertain.uniform(9, 11), per_plane=2
+            )
+        )
+        (design,) = space.enumerate()
+        self.assertEqual(
+            layout_of(design.layout).describe(), "Repeat 143/10 SSO at 796.1 km: 1 x 2"
+        )
+        with self.assertRaisesRegex(ValueError, "realized"):
+            build_constellation(design.layout, IMAGER, epoch=EPOCH)
+        realized = design.realize(0)
+        self.assertEqual(
+            len(build_constellation(realized.layout, IMAGER, epoch=EPOCH)), 2
+        )
+
+    def test_enclosing_crossing(self):
+        """The altitude is of the layout's inclination, whatever encloses it."""
+        layout = repeat_track_space([(127, 10)], inclination=66.0, per_plane=1)
+        for children in (
+            {"crossing": 10.5, "layout": layout},
+            {"layout": layout, "crossing": 10.5},
+        ):
+            with self.subTest(order=list(children)):
+                (design,) = DesignSpace(**children).enumerate()
+                ((orbit,),) = layout_of(design.layout).orbits(EPOCH)
+                self.assertAlmostEqual(
+                    design.layout.altitude, orbit.get_mean_altitude(), places=6
+                )
+
+    def test_uncertain_inclination(self):
+        """The altitude is that of an uncertain inclination, once realized."""
+        space = DesignSpace(
+            layout=repeat_track_space(
+                [(143, 10)], inclination=Uncertain.uniform(50, 60), per_plane=2
+            )
+        )
+        (design,) = space.enumerate()
+        self.assertTrue(np.isnan(design.layout.altitude))
+        with self.assertRaisesRegex(ValueError, "realized"):
+            build_constellation(design.layout, IMAGER, epoch=EPOCH)
+        layouts = [design.realize(k).layout for k in range(2)]
+        self.assertNotEqual(layouts[0].inclination, layouts[1].inclination)
+        for layout in layouts:
+            for orbit in layout_of(layout).orbits(EPOCH)[0]:
+                self.assertAlmostEqual(orbit.inclination, layout.inclination)
+                self.assertAlmostEqual(
+                    layout.altitude, orbit.get_mean_altitude(), places=6
+                )
+
+    def test_clock_change(self):
+        """Satellites are in the same places for an epoch in any time zone."""
+        layout = self._get_layout(
+            [(143, 10)], crossing=10.5, per_plane=1, phase_fraction=0.5
+        )
+        # (clocks change between the last ascending node and the epoch)
+        epoch = datetime(2026, 3, 8, 3, 30, tzinfo=ZoneInfo("America/New_York"))
+        ((orbit,),) = layout_of(layout).orbits(epoch)
+        ((expected,),) = layout_of(layout).orbits(epoch.astimezone(timezone.utc))
+        self.assertEqual(
+            orbit.get_epoch().astimezone(timezone.utc), expected.get_epoch()
+        )
+        self.assertAlmostEqual(orbit.get_local_time_ascending_node(), 10.5, places=3)
+
+    def test_track_of_table(self):
+        """A track may be a pair of the values of the table of those found."""
+        tracks = find_repeat_ground_tracks((700e3, 800e3), 3)
+        layout = self._get_layout(
+            (tracks.revolutions[0], tracks.days[0]), crossing=10.5, per_plane=1
+        )
+        self.assertEqual(layout.track, f"{tracks.revolutions[0]}/{tracks.days[0]}")
+
+    def test_constraints(self):
+        """A plane has no more satellites than the days of the cycle."""
+        space = DesignSpace(
+            layout=repeat_track_space(
+                [(15, 1), (29, 2), (44, 3)],
+                crossing=10.5,
+                per_plane=Integer(1, 3),
+                constraints=lambda d: d.per_plane != 2,
+            )
+        )
+        found = {(d.layout.track, d.layout.per_plane) for d in space.enumerate()}
+        self.assertEqual(found, {("15/1", 1), ("29/2", 1), ("44/3", 1), ("44/3", 3)})
+
+    def test_invalid(self):
+        """Tracks and orbits that do not fit together are errors."""
+        inclined = find_repeat_ground_tracks((700e3, 800e3), 3, 60)
+        for tracks, options, message in (
+            ([(28, 2)], {}, "common factor"),
+            ([15], {}, "revolutions and days"),
+            (["15"], {}, "revolutions and days"),
+            ([(0, 1)], {}, "positive"),
+            ([], {}, "at least one"),
+            (inclined, {}, "inclination of the layout"),
+            (inclined, {"inclination": 61}, "inclination of the layout"),
+            ([(15, 1)], {"inclination": 60, "crossing": 10}, "either"),
+            ([(15, 1)], {"node_fraction": 0.5}, "crossing time"),
+        ):
+            with self.subTest(message=message, tracks=str(tracks)[:20]):
+                with self.assertRaisesRegex(ValueError, message):
+                    repeat_track_space(tracks, **options)
+        self.assertIsInstance(repeat_track_space(inclined, inclination=60), DesignSpace)
+        # (an inclination that is designed has other altitudes than those found)
+        self.assertIsInstance(
+            repeat_track_space(inclined, inclination=Categorical([50, 60])), DesignSpace
+        )
 
 
 class TestMixedLayouts(unittest.TestCase):

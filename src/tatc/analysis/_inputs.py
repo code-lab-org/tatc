@@ -9,6 +9,7 @@ uses, and the chances of success of observations.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from datetime import timedelta
 from typing import TypeVar
 
 import geopandas as gpd
@@ -311,6 +312,24 @@ def to_geographic(geometries: _Geometries) -> _Geometries:
     if geometries.crs is None or geometries.crs.equals("EPSG:4326"):
         return geometries
     return geometries.to_crs("EPSG:4326")
+
+
+def check_max_time_difference(max_time_difference: timedelta) -> pd.Timedelta:
+    """
+    Checks the maximum time difference of coincident observations.
+
+    Args:
+        max_time_difference (datetime.timedelta): The maximum time difference.
+
+    Returns:
+        pandas.Timedelta: the maximum time difference
+    """
+    value = pd.Timedelta(max_time_difference)
+    if value < pd.Timedelta(0):
+        raise ValueError(
+            f"max_time_difference must be non-negative, not {max_time_difference}"
+        )
+    return value
 
 
 def check_instrument_index(
