@@ -938,6 +938,130 @@ class TestOwnClasses(unittest.TestCase):
             (satellite, "k=3", "k=4"),
         )
 
+    def test_models_without_all_fields(self):
+        """Models that were made without some of their fields are described by
+        those that they have."""
+        self._check_edits(
+            (
+                "M = Satellite.model_construct(name='a')\ndef f(n):\n    return M\n",
+                "'a'",
+                "'b'",
+            ),
+            (
+                "class A(BaseModel):\n    x: int\n    y: int\n"
+                "M = A.model_construct(x=1)\ndef f(n):\n    return M.x\n",
+                "x=1",
+                "x=2",
+            ),
+        )
+
+    def test_computed_attributes(self):
+        """What objects keep once it is computed does not change fingerprints,
+        and is noted as unseen if the study's own class declares it as a
+        private attribute."""
+        # pylint: disable=protected-access
+        cached = "    @functools.cached_property\n    def g(self):\n        return 2\n"
+        use = "M = A()\ndef f(n):\n    return M.g\n"
+        for source, unseen in (
+            (
+                "class A(BaseModel):\n    _y: Any = PrivateAttr(None)\n"
+                "    @property\n    def g(self):\n        self._y = (1,)\n" + use,
+                ["A._y (set after it was None)"],
+            ),
+            (
+                "from tatc.utils.atmosphere import SolarActivityHistory\n"
+                "class A(SolarActivityHistory):\n    pass\n"
+                "M = A.model_construct()\n"
+                "def f(n):\n    M._hash = (1,)\n",
+                [],
+            ),
+            ("import functools\nclass A:\n" + cached + use, []),
+            (
+                "import functools\nclass A(enum.Enum):\n    X = 1\n"
+                + cached
+                + "def f(n):\n    return A.X.g\n",
+                [],
+            ),
+        ):
+            with self.subTest(source=source):
+                function = self._define(source)
+                before, noted = fingerprint._define(f=function)
+                self.assertEqual(noted, [])
+                function(1)
+                after, noted = fingerprint._define(f=function)
+                self.assertEqual(before, after)
+                self.assertEqual(noted, unseen)
+        # the attitude that an instrument is given is not computed
+        function = self._define(
+            "class A(Instrument):\n    pass\n"
+            "M = A(name='a')\ndef f(n):\n    return M\n"
+        )
+        before = get_fingerprint(function)
+        function.__globals__["M"]._attitude = (1,)
+        self.assertNotEqual(before, get_fingerprint(function))
+
+    def test_nested_models(self):
+        """Models are described however deep they are nested, but for those too
+        deep for Python, which are noted as unseen."""
+        # pylint: disable=protected-access
+        source = (
+            "class A(BaseModel):\n    x: list = []\n    y: int = 1\n"
+            "M = A(y=5)\nfor _ in range(40):\n    M = A(x=[M])\n"
+            "def f(n):\n    return M\n"
+        )
+        self._check_edits((source, "y=5", "y=6"))
+        self.assertEqual(fingerprint._define(f=self._define(source))[1], [])
+        deeper = self._define(source.replace("40", "200"))
+        self.assertEqual(fingerprint._define(f=deeper)[1], ["__main__.A"])
+
+    def test_attributes_of_members(self):
+        """The attributes of the members of enumerations change fingerprints."""
+        kind = (
+            "class A(enum.Enum):\n    X = (1, 2.5)\n"
+            "    def __new__(cls, value, k):\n        member = object.__new__(cls)\n"
+            "        member._value_ = value\n        member.k = k\n"
+            "        return member\n"
+        )
+        self._check_edits(
+            (kind + "M = A.X\ndef f(n):\n    return M.k\n", "2.5", "9.5"),
+            (kind + "def f(n):\n    return A.X.k\n", "2.5", "9.5"),
+        )
+
+    def test_members_that_describe_themselves(self):
+        """Members of enumerations with a method `__fingerprint__` are described
+        by it, also those that are strings."""
+        for base in ("enum.Enum", "str, enum.Enum"):
+            with self.subTest(base=base):
+                function = self._define(
+                    f"class A({base}):\n    X = '1'\n"
+                    "    def __fingerprint__(self):\n        return next(VERSIONS)\n"
+                    "VERSIONS = iter('ab')\nM = A.X\ndef f(n):\n    return M\n"
+                )
+                described = [get_definition(f=function)["values"]["f"] for _ in "ab"]
+                self.assertEqual(
+                    [d["globals"]["M"]["fingerprint"] for d in described], ["a", "b"]
+                )
+
+    def test_classes_are_described_once(self):
+        """The class of many objects is described once, not for each."""
+        # pylint: disable=protected-access
+        for source in (
+            "class A(enum.IntEnum):\n    X = 1\n    Y = 2\nM = list(A) * 50\n",
+            "class A(BaseModel):\n    x: Any = 1\nM = [A(x=A(x=i)) for i in range(50)]\n",
+            "class A:\n    x = 1\nM = [A() for _ in range(50)]\n",
+        ):
+            with self.subTest(source=source):
+                function = self._define(source + "def f(n):\n    return M[n]\n")
+                with mock.patch.object(
+                    fingerprint._Describer,
+                    "class_of",
+                    autospec=True,
+                    side_effect=fingerprint._Describer.class_of,
+                ) as described:
+                    get_fingerprint(function)
+                # (at each depth that has objects of it)
+                self.assertLessEqual(described.call_count, 2)
+
     def test_models_without_own_classes(self):
         """Models without objects of the study's own classes are described by
         their data only."""
