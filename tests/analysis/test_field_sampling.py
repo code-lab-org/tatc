@@ -125,6 +125,32 @@ class TestGrids(unittest.TestCase):
             self.assertAlmostEqual(sampled.temperature[2], 24 + 350 - 10.2)
             self.assertTrue(np.isnan(sampled.temperature[3]))
 
+    def test_requires_time(self):
+        """A field without a dimension of time is an error by every method."""
+        observations = _observations([(-102.0, 35.0)], [3]).assign(
+            sample_along=2e5, sample_cross=2e5, sample_azimuth=0.0
+        )
+        regions = observations.set_geometry([box(-103, 34, -101, 36)], crs="EPSG:4326")
+        satellites = observations.set_geometry(
+            [Point(-102.0, 35.0, 7e5)], crs="EPSG:4326"
+        )
+        # (without its time, or with that selected as a coordinate)
+        for drop in (True, False):
+            field = self.field.isel(time=0, drop=drop)
+            for method, samples in (
+                ("nearest", observations),
+                ("linear", observations),
+                ("footprint", observations),
+                ("area", regions),
+                ("radiometer", satellites),
+            ):
+                for dimensions in (None, {"time": "time"}):
+                    with self.subTest(drop=drop, method=method, dimensions=dimensions):
+                        with self.assertRaisesRegex(ValueError, "no dimension named"):
+                            sample_field(
+                                samples, field, method=method, dimensions=dimensions
+                            )
+
     def test_corners_inside(self):
         """Places at the corners of cells inside a grid of oblong cells have values."""
         lon = self.field.lon.values[1:-1] + 0.25
