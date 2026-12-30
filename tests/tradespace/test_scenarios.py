@@ -33,6 +33,8 @@ from tatc.tradespace import (
 )
 from tatc.tradespace.optimization import Evaluations
 
+from .common import Calls
+
 HAS_PYMOO = importlib.util.find_spec("pymoo") is not None
 
 SPACE = DesignSpace(x=Integer(1, 3), level=Fixed(1.0), noise=Uncertain.uniform(0, 1))
@@ -51,14 +53,16 @@ class TestStudyScenarios(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.path = Path(self.directory.name) / "results.sqlite"
-        self.calls = []
+        self.calls = Calls()
 
     def tearDown(self):
         self.directory.cleanup()
 
     def _study(self, scenarios=None, **options):
+        calls = self.calls  # (not the test, whose state changes)
+
         def evaluate(d):
-            self.calls.append((d.x, d.replicate))
+            calls.append((d.x, d.replicate))
             return _evaluate(d)
 
         return Study(

@@ -8,7 +8,6 @@ import importlib.util
 import math
 import tempfile
 import unittest
-from types import SimpleNamespace
 import warnings
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -29,6 +28,8 @@ from tatc.tradespace import (
     Uncertain,
     summarize,
 )
+
+from .common import Calls
 
 HAS_JOBLIB = importlib.util.find_spec("joblib") is not None
 
@@ -228,11 +229,11 @@ class TestErrors(unittest.TestCase):
     def setUp(self):
         self.space = DesignSpace(a=Integer(1, 4))
         # the state of the evaluations, which their fingerprint does not see
-        # (an object of an installed class is described by its type)
-        self.state = SimpleNamespace(fail=True)
+        self.calls = Calls()
+        self.calls.fail = True
 
     def _evaluate(self, d):
-        if self.state.fail and d.a == 3:
+        if self.calls.fail and d.a == 3:
             raise RuntimeError("diverged")
         return {"value": d.a}
 
@@ -257,7 +258,7 @@ class TestErrors(unittest.TestCase):
             self.assertFalse([c for c in results.columns if c.startswith("_")])
             self.assertEqual(len(store), 3)
             # a later run evaluates the failed evaluation again
-            self.state.fail = False
+            self.calls.fail = False
             again = study.run()
             self.assertTrue(again.feasible.all())
             self.assertEqual(len(store), 4)

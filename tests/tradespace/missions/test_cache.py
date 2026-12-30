@@ -24,6 +24,8 @@ from tatc.tradespace import (
 from tatc.tradespace.missions.cache import get_satellite_key
 from tatc.tradespace.fingerprint import get_fingerprint
 
+from ..common import Calls
+
 HAS_JOBLIB = importlib.util.find_spec("joblib") is not None
 
 EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -73,10 +75,10 @@ class TestSatelliteCache(unittest.TestCase):
     """
 
     def setUp(self):
-        self.calls = []
+        self.calls = calls = Calls()
 
         def analysis(satellite):
-            self.calls.append(satellite.name)
+            calls.append(satellite.name)
             return pd.DataFrame(
                 {"satellite": [satellite.name] * 2, "value": [1.0, 2.0]}
             )
@@ -155,6 +157,22 @@ class TestSatelliteCache(unittest.TestCase):
             self.assertEqual(cache.prune(), 1)
             self.assertEqual(len([p for p in namespaces[0].iterdir() if p.is_dir()]), 1)
             self.assertEqual(SatelliteCache(_name).prune(), 0)  # in memory
+
+    def test_former_definitions(self):
+        """Results of an earlier version of TAT-C, whose definitions have another
+        format, are not reused, with a warning, once."""
+        with tempfile.TemporaryDirectory() as directory:
+            cache = SatelliteCache(_name, directory=directory, namespace="x")
+            former = cache.folder.parent / "former"
+            former.mkdir()
+            (former / "definition.json").write_text('{"values": {}}')
+            (former / "a.pkl").write_bytes(b"")
+            with self.assertWarnsRegex(UserWarning, "has 1 .* of an earlier version"):
+                SatelliteCache(_name, directory=directory, namespace="x")
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                cache = SatelliteCache(_name, directory=directory, namespace="x")
+            self.assertEqual(cache.prune(), 0)
 
     def test_fingerprint(self):
         """A cache is described by its function and namespace, not by its
