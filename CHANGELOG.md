@@ -3,6 +3,7 @@
 ## Unreleased
 
 Added:
+ - Options `committed` and `replan_time` of `schedule_tasks`: a plan made again as conditions change keeps the images of an earlier one to which its satellites are committed, and schedules others around them from the time to replan (or from the next uplink contact of each satellite). Committed images count toward storage, energy, and the images of each orbit. Those marked `failed`, such as for clouds, are taken again. Function `select_committed_images` selects the images of a plan to which its satellites are committed at a time.
  - Support for Python 3.15. Of the optional dependencies, only `osse` and `validation` do not install on it yet, until h5py has a prebuilt version for it.
  - The installation page gives the steps for Windows, macOS, Linux, and conda, for a class, and for common problems. The unit tests also run on Windows and macOS, and the getting started notebooks run on both as the page installs them (on macOS after each merge).
  - Functions `to_dict` and `from_dict` of `tatc.export`: tables of results (such as observations), plans of `schedule_tasks`, data flows, and energy balances as plain values for `json.dumps`, and back. Times are in ISO 8601, durations in seconds, and geometries in GeoJSON.

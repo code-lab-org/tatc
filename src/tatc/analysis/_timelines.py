@@ -55,8 +55,9 @@ class _Image:
     An image scheduled on a satellite's timeline: its request, period, the
     pointing of its view (at its start and end), its cost, by which to
     prefer other times for it (see `_fit_least`), the volume of its data
-    (bits, `NaN` if not known), and the last previous image from which the
-    time (seconds) of the slew to it was found (see `get_slew_times`).
+    (bits, `NaN` if not known), the last previous image from which the time
+    (seconds) of the slew to it was found (see `get_slew_times`), and whether
+    it is fixed, as of an earlier plan, so that a search does not remove it.
     """
 
     request: Any
@@ -69,6 +70,7 @@ class _Image:
     cost: float = 0.0
     volume: float = np.nan
     slew: tuple[_Image | None, float] | None = None
+    fixed: bool = False
 
 
 def get_slew_times(timeline: list[_Image], agility: Agility) -> list[float]:
@@ -87,6 +89,18 @@ def get_slew_times(timeline: list[_Image], agility: Agility) -> list[float]:
         times.append(image.slew[1])
         previous = image
     return times
+
+
+def _get_free_time(
+    previous: _Image | None, start: pd.Timestamp, released: pd.Timestamp | None
+) -> pd.Timestamp:
+    """
+    Gets the time from which a satellite may slew to an image: from the end of
+    the previous one (or from the start of the period), and not before it is
+    released from an earlier plan, if given.
+    """
+    free = start if previous is None else previous.end
+    return free if released is None else max(free, released)
 
 
 def _count_microseconds(time: timedelta) -> int:
@@ -187,6 +201,7 @@ def _fit(
     bounds: tuple[pd.Timestamp, pd.Timestamp] | None = None,
     room: _Room | None = None,
     power: _Power | None = None,
+    released: pd.Timestamp | None = None,
 ) -> tuple[int, pd.Timestamp] | None:
     """
     Finds the earliest time at which an image of an opportunity fits a
@@ -198,7 +213,8 @@ def _fit(
     a limit (an orbital period in seconds and a number of images), in an
     orbit with fewer images than the limit (the earliest such orbit), and,
     with the room for its data, while there is room to store it, and with the
-    power for it, while its battery has the energy. Returns the
+    power for it, while its battery has the energy. The slew to it is not
+    before the satellite is released from an earlier plan, if given. Returns the
     position at which to insert it in the timeline and its start, or `None`
     if it does not fit.
     """
@@ -216,6 +232,7 @@ def _fit(
             limit,
             timeline,
             power,
+            released,
         )
         if fitted is not None:
             return position, fitted
@@ -375,6 +392,7 @@ def _fit_between(
     limit: tuple[float, int] | None,
     timeline: list[_Image],
     power: _Power | None = None,
+    released: pd.Timestamp | None = None,
 ) -> pd.Timestamp | None:
     """
     Finds the earliest time at which an image fits between two images of a
@@ -382,8 +400,7 @@ def _fit_between(
     of time (see `_fit`), or `None` if it does not fit there. When an orbit
     holds as many images as a limit, tries again from the start of the next.
     """
-    previous, _ = neighbors
-    free = start if previous is None else previous.end
+    free = _get_free_time(neighbors[0], start, released)
     earliest, closes = span
     while True:
         time = earliest.ceil("us")
@@ -450,6 +467,7 @@ def _get_costs(
     reach: float | None,
     full: tuple[float, npt.NDArray] | None,
     power: _Power | None = None,
+    released: pd.Timestamp | None = None,
 ) -> Callable[[npt.NDArray], npt.NDArray]:
     """
     Gets the costs of the times of an image between two others: the angle
@@ -460,7 +478,7 @@ def _get_costs(
     origin, given with the start of the period.
     """
     start, origin = times
-    free = start if neighbors[0] is None else neighbors[0].end
+    free = _get_free_time(neighbors[0], start, released)
     after, until = _get_conditions(
         neighbors,
         pointing,
@@ -500,6 +518,7 @@ def _fit_least(
     bounds: tuple[pd.Timestamp, pd.Timestamp] | None = None,
     room: _Room | None = None,
     power: _Power | None = None,
+    released: pd.Timestamp | None = None,
 ) -> tuple[int, pd.Timestamp, float] | None:
     """
     Finds the time at which an image of an opportunity fits a satellite's
@@ -524,7 +543,15 @@ def _fit_least(
             continue
         found = _find_least(
             _get_costs(
-                neighbors, pointing, agility, dwell, (start, time), reach, full, power
+                neighbors,
+                pointing,
+                agility,
+                dwell,
+                (start, time),
+                reach,
+                full,
+                power,
+                released,
             ),
             last,
         )
@@ -543,6 +570,7 @@ def _fit_least(
                 limit,
                 timeline,
                 power,
+                released,
             )
             if fitted is None:
                 continue

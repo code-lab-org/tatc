@@ -130,6 +130,12 @@ class StorageLimit:
             ends, total, idle, before, np.maximum.accumulate(excess[::-1])[::-1]
         )
 
+    def is_within(self, timeline: Sequence[_Image]) -> bool:
+        """Gets whether the storage has room for the images of a timeline."""
+        stored = self.get_state(timeline).before[1:]
+        volumes = np.array([image.volume for image in timeline])
+        return bool(np.all(stored + volumes <= self.capacity * (1 + _TOLERANCE)))
+
     def get_spans(
         self, state: _State, volume: float, dwell: float
     ) -> tuple[npt.NDArray, npt.NDArray]:

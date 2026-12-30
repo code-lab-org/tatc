@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
@@ -40,12 +41,15 @@ from .._core.geometry import hash_geometries
 from ._inputs import check_distinct_names, get_instrument_indices, to_geographic
 from ._platforms import SATELLITE
 from .._core.time import (
+    check_aware,
     check_time_window,
     to_time,
+    to_utc_timestamp,
 )
 from .communications.commanding import compute_command_times
 from .point_sampling import collect_observations
 from ._frames import (
+    BOOL,
     DURATION,
     FLOAT,
     OBJECT,
@@ -56,13 +60,22 @@ from ._frames import (
     build_empty_frame,
     get_empty_observation_frame,
 )
+from ._tasking_committed import (
+    CommittedImages,
+    build_committed,
+    check_committed,
+    check_resources,
+    get_failed,
+    get_releases,
+    keep_slews,
+)
 from ._tasking_inputs import _check_opportunities, _get_dwells
 from ._pointing import NADIR_VIEW, _get_slew_angle, _Pointing
 from ._pointing_limits import get_limits, get_max_off_nadir, limit_opportunities
 from ._scheduler import Scheduler, improve_schedule
 from ._tasking_energy import get_energy_limits
 from ._tasking_storage import get_storage_limits, get_volume_function
-from ._timelines import _ANGLE_TOLERANCE, _Image
+from ._timelines import _ANGLE_TOLERANCE, _Image, get_slew_times
 
 _ENVELOPE_FIELDS = (
     "field_of_regard",
@@ -323,9 +336,11 @@ class TaskingPlan:
     (degrees) and time of the slew to it from the previous image (or from
     nadir), `slew_angle` and `slew_time`, in order of start. With downlinks,
     or requests with a `volume`, each has the `volume` of its data (bits,
-    `NaN` if not known), as `compute_data_flow` reads it."""
+    `NaN` if not known), as `compute_data_flow` reads it. With committed images
+    with a column `failed`, each has whether it did."""
     unscheduled: gpd.GeoDataFrame
-    """geopandas.GeoDataFrame: The requests without images."""
+    """geopandas.GeoDataFrame: The requests without images (or with only
+    committed ones that failed)."""
     attitudes: dict[str, AttitudeSchedule]
     """dict[str, AttitudeSchedule]: The attitude of each satellite over time
     (by name): pointing at the target of each image during it (see
@@ -473,6 +488,8 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     downlinks: pd.DataFrame | None = None,
     supply: PowerSupply | Mapping[str, PowerSupply] | None = None,
     loads: PowerLoads | Mapping[str, PowerLoads] | None = None,
+    committed: TaskingPlan | gpd.GeoDataFrame | None = None,
+    replan_time: datetime | None = None,
     prefer: str = "earliest",
     search_iterations: int = 0,
     time_limit: float | None = None,
@@ -575,6 +592,20 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     its transmitters for the link, as a data flow may: give the `links` of a
     data flow for only those that it takes.
 
+    With `committed` images, the plan keeps those of an earlier one, as
+    conditions change (such as new requests, or clouds): their times are fixed,
+    and others fit around them, as do their slews, data, energy, and numbers
+    by orbit. Give the start of the earlier plan, so that the state of each
+    satellite follows from all of its images since. A request that they image
+    is not imaged again, unless they have a column `failed`, `True` for the
+    images that did not succeed (such as cloudy ones): these stay in the plan,
+    but their requests are scheduled again. New images, and the slews to them,
+    start no earlier than the `replan_time` or, with uplinks, than when each
+    satellite then receives a command. The images to commit are those that
+    satellites take before then, whatever the new plan (see
+    `select_committed_images`); the others of the earlier plan are released, and
+    their requests are scheduled with the new ones.
+
     Opportunities may be given, rather than collected from the satellites'
     tracks (such as those of other tools, for comparisons), taken as they
     are: the opportunities of the requests, on satellites among those given,
@@ -651,6 +682,14 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             `None` for no limit of energy. Give it with the loads.
         loads (PowerLoads | Mapping[str, PowerLoads] | None): The loads of the
             satellites, or of each (by name). Give them with the supply.
+        committed (TaskingPlan | geopandas.GeoDataFrame | None): The images of
+            an earlier plan to keep (or all of a plan), each with its `request`
+            (which need not be among the requests), `geometry`, `satellite`,
+            `start`, and `end`, and optionally whether it `failed` and its
+            `volume`, or `None` for none.
+        replan_time (datetime.datetime | None): The time from which images
+            besides the committed ones may start, or `None` for the start of
+            the period.
         prefer (str): The preferred time of each image, of those at which it
             fits: the `earliest`, or that of the `least_off_nadir` angle.
         search_iterations (int): The number of iterations of the search that
@@ -681,7 +720,10 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             satellites. Volumes must then be finite and not negative. A supply
             and loads must be given together, for each satellite that images
             and no unknown ones, with the loads of its instrument and
-            downlinks, and must power each without images.
+            downlinks, and must power each without images. Committed images
+            must be by satellites (and the instruments) that image, in the
+            period, and not overlap, and fit the storage and energy of each,
+            and the time to replan must be timezone-aware and in the period.
 
     Example:
         The images of two cities by an agile satellite, that of the first with
@@ -731,11 +773,35 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         if index is not None:
             # every satellite that images has an agility
             _get_agility(agility, name)
+    imaging = {
+        name: (by_name[name], index)
+        for name, index in imagers.items()
+        if index is not None
+    }
+    begin = start
+    if replan_time is not None:
+        check_time_window(start, end)
+        check_aware("replan_time", replan_time)
+        if not start <= replan_time <= end:
+            raise ValueError("the replan_time must be in the period")
+        begin = replan_time
+    kept = None
+    if committed is not None:
+        check_time_window(start, end)
+        kept = check_committed(
+            committed.observations if isinstance(committed, TaskingPlan) else committed,
+            imaging,
+            (to_utc_timestamp(start), to_utc_timestamp(end)),
+        )
+    # the requests to image: all but those of committed images that succeed
+    is_open = ~requests.index.isin(
+        [] if kept is None else kept["request"][~get_failed(kept)]
+    )
     if opportunities is None:
         opportunities = collect_imaging_opportunities(
             members,
-            requests,
-            start,
+            requests.loc[is_open],
+            begin,
             end,
             instrument_index=instrument_index,
             uplinks=uplinks,
@@ -758,9 +824,8 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         opportunities = limit_opportunities(
             opportunities,
             {
-                name: (by_name[name], by_name[name].instruments[index])
-                for name, index in imagers.items()
-                if index is not None
+                name: (satellite, satellite.instruments[index])
+                for name, (satellite, index) in imaging.items()
             },
             bounded,
             most,
@@ -769,8 +834,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
     period_start = pd.Timestamp(start).tz_convert("UTC")
     # the times from and by which each request may be imaged, which bound
     # given opportunities as they bound collected ones
-    first, last = _get_window(requests, start, end)
-    timelines: dict[str, list[_Image]] = {name: [] for name in by_name}
+    first, last = _get_window(requests, begin, end)
     pointings: dict[int, _Pointing] = {}
     # each opportunity's fields (by label), read as attributes of a record
     # rather than of a pandas row, which is far slower in the loops below
@@ -822,7 +886,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         {}
         if downlinks is None
         else get_storage_limits(
-            [by_name[name] for name, index in imagers.items() if index is not None],
+            [satellite for satellite, _ in imaging.values()],
             by_name.keys(),
             downlinks,
             (start, end),
@@ -837,11 +901,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         {}
         if supply is None or loads is None
         else get_energy_limits(
-            {
-                name: (by_name[name], index)
-                for name, index in imagers.items()
-                if index is not None
-            },
+            imaging,
             set(by_name),
             supply,
             loads,
@@ -850,21 +910,46 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         )
     )
     # images have volumes in the plan if they limit it, or if requests give them
-    has_volumes = downlinks is not None or "volume" in requests.columns
+    has_volumes = (
+        downlinks is not None
+        or "volume" in requests.columns
+        or (kept is not None and "volume" in kept.columns)
+    )
     volume_of = (
         get_volume_function(
             requests,
             dwells,
             {
-                name: (by_name[name], by_name[name].instruments[index].name)
-                for name, index in imagers.items()
-                if index is not None
+                name: (satellite, satellite.instruments[index].name)
+                for name, (satellite, index) in imaging.items()
             },
             None if downlinks is None else storages.keys(),
         )
         if has_volumes
         else lambda request, name: np.nan
     )
+
+    def volume_of_committed(request, name: str) -> float:
+        # that of a request, unless it is no longer among them
+        if request in dwells:
+            return volume_of(request, name)
+        if name in storages:
+            raise ValueError(
+                f"give the volume of the committed image of request {request!r}"
+            )
+        return np.nan
+
+    fixed = CommittedImages()
+    if kept is not None:
+        fixed = build_committed(
+            kept,
+            imaging,
+            pointing_step,
+            volume_of_committed,
+            (opportunities, pointing_of) if sampled else None,
+        )
+        records.update(fixed.records)
+        pointings.update(fixed.pointings)
     scheduler = Scheduler(
         records=records,
         by_request=opportunities.groupby("request", sort=False).groups,
@@ -879,64 +964,76 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         prefer=prefer,
         storages=storages,
         batteries=batteries,
+        committed=fixed.timelines,
+        released_of=get_releases(
+            list(by_name), replan_time, uplinks, command_delay
+        ).get,
     )
+    if kept is not None:
+        keep_slews(kept, fixed, scheduler)
+        check_resources(fixed, scheduler)
+    timelines = {name: list(fixed.timelines.get(name, [])) for name in by_name}
+    awaited = set(requests.index[is_open])
     for request in _get_order(requests, order, opportunities, (first, last)):
-        scheduler.insert(timelines, request)
+        if request in awaited:
+            scheduler.insert(timelines, request)
     if search_iterations > 0:
         column = "profit" if "profit" in requests.columns else "priority"
         timelines = improve_schedule(
             scheduler,
             timelines,
-            dict(zip(requests.index, _get_values(requests, column))),
+            dict(zip(requests.index[is_open], _get_values(requests, column)[is_open])),
             search_iterations,
             time_limit=time_limit,
             seed=seed,
         )
-    scheduled = [image.request for line in timelines.values() for image in line]
+    imaged = {i.request for line in timelines.values() for i in line if not i.fixed}
     observations = _get_observations(
-        timelines, opportunities, pointings, by_name, agility, imagers
+        timelines, records, pointings, by_name, agility, imagers, fixed.failed
     )
     if not has_volumes:
         observations = observations.drop(columns="volume")
     attitudes = {
         name: _get_attitude_schedule(
-            timelines[name], opportunities, period_start, reach_of(name)
+            timelines[name], records, period_start, reach_of(name)
         )
         for name in by_name
     }
-    unscheduled = requests.loc[~requests.index.isin(scheduled)]
+    unscheduled = requests.loc[is_open & ~requests.index.isin(imaged)]
     return TaskingPlan(observations, unscheduled, attitudes, members)
 
 
 def _get_observations(
     timelines: dict[str, list[_Image]],
-    opportunities: gpd.GeoDataFrame,
+    records: Mapping[int, Any],
     pointings: dict[int, _Pointing],
     by_name: dict[str, Satellite],
     agility: Agility | Mapping[str, Agility],
     imagers: dict[str, int | None],
+    failed: Mapping[int, bool] | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Gets the images of the timelines of satellites as observations (see
-    `TaskingPlan.observations`).
+    `TaskingPlan.observations`), with whether each `failed`, if known of any.
     """
     rows = []
     for name, timeline in timelines.items():
         satellite = by_name[name]
         origin = NADIR_VIEW
         measure = _get_agility(agility, name) if timeline else None
-        for image in timeline:
-            opportunity = opportunities.loc[image.opportunity]
+        slews = get_slew_times(timeline, measure) if timeline else []
+        for image, slew in zip(timeline, slews):
+            opportunity = records[image.opportunity]
             epoch = (image.start + (image.end - image.start) / 2).floor("us")
             view = pointings[image.opportunity].view(epoch)
             angle = _get_slew_angle(measure, origin, image.first)
-            target = opportunity["geometry"]
+            target = opportunity.geometry
             track = satellite.get_track(to_time(epoch.to_pydatetime()))
             topos = wgs84.latlon(target.y, target.x, target.z if target.has_z else 0)
             altitude, azimuth, _ = (track - topos.at(track.t)).altaz()
             rows.append(
                 {
-                    "target_hash": opportunity["target_hash"],
+                    "target_hash": opportunity.target_hash,
                     "geometry": target,
                     "satellite": name,
                     "instrument": satellite.instruments[imagers[name]].name,
@@ -950,12 +1047,16 @@ def _get_observations(
                     "pitch": float(view.angles[1]),
                     "off_nadir": view.off_nadir,
                     "slew_angle": angle,
-                    "slew_time": pd.Timedelta(seconds=measure.get_slew_time(angle)),
+                    "slew_time": pd.Timedelta(seconds=slew),
                     "volume": image.volume,
+                    "failed": (failed or {}).get(image.opportunity, False),
                 }
             )
             origin = image.last
-    empty = get_empty_observation_frame(extra={**_IMAGE_TYPES, "volume": FLOAT})
+    extra = {**_IMAGE_TYPES, "volume": FLOAT}
+    if failed is not None:
+        extra["failed"] = BOOL
+    empty = get_empty_observation_frame(extra=extra)
     if not rows:
         return empty
     frame = pd.DataFrame(rows, columns=list(empty.columns)).sort_values(
@@ -968,7 +1069,7 @@ def _get_observations(
 
 def _get_attitude_schedule(
     timeline: list[_Image],
-    opportunities: gpd.GeoDataFrame,
+    records: Mapping[int, Any],
     start: pd.Timestamp,
     reach: float,
 ) -> AttitudeSchedule:
@@ -979,7 +1080,7 @@ def _get_attitude_schedule(
     """
     starts, attitudes, observing = [start.to_pydatetime()], [Attitude()], [False]
     for image in timeline:
-        target = opportunities.loc[image.opportunity, "geometry"]
+        target = records[image.opportunity].geometry
         point = Point(
             latitude=target.y,
             longitude=target.x,
@@ -1021,11 +1122,14 @@ def compute_tasking_metrics(
     number of images by satellite, counting those without images (1 if even;
     `NaN` without images); and the `timeliness`, the mean time of the images
     of requests from the start of the period, as a share of the period, with
-    1 for each request without an image (lower is earlier).
+    1 for each request without an image (lower is earlier). An image that
+    `failed` (of a plan with committed images, see `schedule_tasks`) is one of
+    the images, but does not image its request.
 
     Args:
         plan (TaskingPlan | geopandas.GeoDataFrame): The schedule, or its
-            images (with the `request`, `satellite`, and `start` of each,
+            images (with the `request`, `satellite`, and `start` of each, and
+            optionally whether it `failed`,
             such as of a schedule from another tool; times without time
             zones are UTC).
         requests (geopandas.GeoDataFrame): The requests it schedules,
@@ -1073,14 +1177,16 @@ def compute_tasking_metrics(
     profits = pd.Series(_get_values(requests, "profit"), index=requests.index)
     counts = images.groupby("satellite").size().reindex(satellites, fill_value=0)
     horizon = (pd.Timestamp(end) - pd.Timestamp(start)).total_seconds()
-    starts = pd.to_datetime(images["start"], utc=True)
+    succeeded = ~get_failed(images)
+    count = int(succeeded.sum())
+    starts = pd.to_datetime(images["start"], utc=True)[succeeded]
     delays = (starts - pd.Timestamp(start)).dt.total_seconds() / horizon
-    missed = len(requests) - len(images)
+    missed = len(requests) - count
     return pd.Series(
         {
             "images": len(images),
-            "profit": float(profits.loc[imaged].sum()),
-            "completion": len(images) / len(requests) if len(requests) else np.nan,
+            "profit": float(profits.loc[imaged[succeeded]].sum()),
+            "completion": count / len(requests) if len(requests) else np.nan,
             "balance": (
                 1 - counts.std(ddof=0) / counts.mean() if len(images) else np.nan
             ),
