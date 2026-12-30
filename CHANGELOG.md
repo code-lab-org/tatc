@@ -4,7 +4,7 @@
 
 Added:
  - Support for Python 3.15. Of the optional dependencies, only `osse` and `validation` do not install on it yet, until h5py has a prebuilt version for it.
- - The installation page gives the steps for Windows, macOS, Linux, and conda, for a class, and for common problems. The unit tests also run on Windows and macOS, and the getting started notebooks run on both as the page installs them.
+ - The installation page gives the steps for Windows, macOS, Linux, and conda, for a class, and for common problems. The unit tests also run on Windows and macOS, and the getting started notebooks run on both as the page installs them (on macOS after each merge).
  - Functions `to_dict` and `from_dict` of `tatc.export`: tables of results (such as observations), plans of `schedule_tasks`, data flows, and energy balances as plain values for `json.dumps`, and back. Times are in ISO 8601, durations in seconds, and geometries in GeoJSON.
  - `ResultStore.merge`: adds the evaluations of other stores, such as those of parts of a study that ran on several computers. `ResultStore.studies` lists the studies that a store has, and `ResultStore.results` gives the evaluations of one without its code.
  - TAT-C ships its type annotations (`py.typed`), so that type checkers use them in the code that calls it.

@@ -45,14 +45,15 @@ jobs:
     - name: Run unit tests
       run: python -m pytest -n auto
 
-  # The oldest and the latest Python on the other platforms.
+  # The oldest and the latest Python on the other platforms: on macOS only once
+  # merged, as its runners are often scarce, and pull requests waited for them.
   platforms:
     runs-on: ${{ matrix.os }}
 
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'push' && '["windows-latest", "macos-latest"]' || '["windows-latest"]') }}
         python-version: ['3.10', '3.15']
 
     steps:
@@ -80,14 +81,14 @@ jobs:
       run: python -m pytest -n auto
 
   # Installs TAT-C as the installation page tells students to, with the Python
-  # that it recommends, and runs their first notebooks.
+  # that it recommends, and runs their first notebooks (on macOS once merged).
   getting-started:
     runs-on: ${{ matrix.os }}
 
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "windows-latest", "macos-latest", "macos-15-intel"]' || '["ubuntu-latest", "windows-latest"]') }}
 
     steps:
     - name: Checkout code
