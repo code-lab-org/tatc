@@ -116,6 +116,7 @@ from .region_sampling import (
     compute_region_access_periods,
 )
 from .reflectometry import collect_reflections
+from .refraction import refract_occultations
 from .ro_sampling import collect_occultations, collect_ro_observations
 from .sample_sizes import compute_sample_sizes
 from .sounding_targets import collect_sounding_observations
@@ -163,6 +164,7 @@ __all__ = [
     "correlate_rain",
     "count_satellites_in_view",
     "get_grid_links",
+    "refract_occultations",
     "sample_exceedances",
     "select_covering_sites",
     "SatelliteCapacity",
