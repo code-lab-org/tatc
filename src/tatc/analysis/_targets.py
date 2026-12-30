@@ -63,6 +63,31 @@ def group_overlapping(
     return order, group
 
 
+def count_before(
+    keys: tuple[np.ndarray, np.ndarray],
+    queries: tuple[np.ndarray, np.ndarray],
+    side: str,
+) -> np.ndarray:
+    """
+    Counts the keys (each a target code and a time, in order) before each
+    query (likewise, in any order), as `numpy.searchsorted` does for a single
+    array: those less than it (`side="left"`), or also those equal to it
+    (`"right"`).
+    """
+    count, total = len(keys[0]), len(keys[0]) + len(queries[0])
+    is_query = np.arange(total) >= count
+    order = np.lexsort(
+        (
+            is_query if side == "right" else ~is_query,
+            np.concatenate([keys[1], queries[1]]),
+            np.concatenate([keys[0], queries[0]]),
+        )
+    )
+    before = np.empty(total, dtype=np.int64)
+    before[order] = np.cumsum(~is_query[order])
+    return before[count:]
+
+
 def get_naive_utc(times: pd.Series) -> np.ndarray:
     """
     Gets times (timezone-aware) as naive UTC `numpy.datetime64` values.

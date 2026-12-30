@@ -9,7 +9,8 @@ sample:
    by a population grid, and find when an imaging satellite observes them.
 #. :doc:`FindCoincidentObservations`: find when two or more satellites
    observe the same place at nearly the same time, as points and as ground
-   tracks.
+   tracks, and pair their observations with each other and with those of
+   radiosondes.
 #. :doc:`CombineObservingPlatforms`: plan an aircraft underflight of a
    satellite's overpass, and find where and when the satellite, the
    aircraft, and a ground-based weather radar observe the same places and a

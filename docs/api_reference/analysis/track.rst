@@ -65,6 +65,12 @@ column of its kind: ``satellite``, ``aircraft``, ``surface_platform``, or
     -
     -
     - ``find_coincident_observations``
+  * - Pairs of observations
+    -
+    -
+    -
+    -
+    - ``pair_observations``
 
 ``collect_observations`` and ``collect_region_observations`` search a
 satellite's orbit for the periods when it observes points and regions;

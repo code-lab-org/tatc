@@ -3,6 +3,7 @@
 ## Unreleased
 
 Added:
+ - Function `pair_observations`: the pairs of two sets of observations (matchups) of the same targets, or of points within a distance of each other, at nearly the same time, such as of a satellite and a reference satellite, or of radiosondes. Each pair has the times, platforms, angles, and other columns of both, their time difference and distance, and the angle between their directions of view, and optionally the columns of its target (such as the name of a station) or only the nearest pair of each observation (with a valid one, if any).
  - Function `find_repeat_ground_tracks`: the orbits in a range of altitudes that repeat their ground tracks within a number of days, sun-synchronous or of given inclinations, with the spacing of their tracks, the narrowest swath that covers the Earth, and the days between passes on tracks next to each other.
  - Fragment `repeat_track_space` of trade studies, and its layout `RepeatTrackLayout`: satellites on a repeat ground track, chosen from those found, with their planes and the satellites in each, spaced as evenly over the repeat cycle as their planes allow.
  - Example notebook `ChooseRepeatGroundTrack`.
