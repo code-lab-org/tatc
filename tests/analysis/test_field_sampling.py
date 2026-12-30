@@ -356,7 +356,7 @@ class TestGrids(unittest.TestCase):
             expected = sample_field(areas, field, method="area")
             self.assertFalse(expected.temperature.isna().any())
             for chunk in (1, 500):
-                with mock.patch("tatc.analysis._weighted_means._CHUNK", chunk):
+                with mock.patch("tatc.analysis._sample_weights._CHUNK", chunk):
                     sampled = sample_field(areas, field, method="area")
                 np.testing.assert_allclose(sampled.temperature, expected.temperature)
 

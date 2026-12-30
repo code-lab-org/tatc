@@ -11,7 +11,12 @@ import pandas as pd
 import pytest
 import shapely
 
-from tatc.analysis import _weighted_means, sample_dataset, sample_field
+from tatc.analysis import (
+    _sample_weights,
+    _weighted_means,
+    sample_dataset,
+    sample_field,
+)
 from tatc.utils._grids import FieldGrid
 
 xr = pytest.importorskip("xarray")
@@ -200,7 +205,7 @@ class TestSampleDataset(unittest.TestCase):
         self.assertGreater(len(some), 1)
         steps, samples = [], []
         read = _weighted_means.FieldSlices.read
-        get = _weighted_means.SampleWeights.get_matrices
+        get = _sample_weights.SampleWeights.get_matrices
 
         def read_step(slices, step, *args):
             steps.append(step)
@@ -213,16 +218,20 @@ class TestSampleDataset(unittest.TestCase):
         with (
             mock.patch.object(_weighted_means.FieldSlices, "read", read_step),
             mock.patch.object(
-                _weighted_means.SampleWeights, "get_matrices", get_matrices
+                _sample_weights.SampleWeights, "get_matrices", get_matrices
             ),
         ):
             sample_dataset(some, self.dataset[["T", "QV", "PS"]])
         self.assertEqual(set(steps), {1})
         self.assertEqual(sorted(samples), list(range(len(some))))
         expected = sample_dataset(self.observations, self.dataset)
-        for name in ("_BLOCK", "_CHUNK", "_CELLS"):
+        for module, name in (
+            (_weighted_means, "_BLOCK"),
+            (_sample_weights, "_CHUNK"),
+            (_sample_weights, "_CELLS"),
+        ):
             for size in (1, 5_000):
-                with mock.patch.object(_weighted_means, name, size):
+                with mock.patch.object(module, name, size):
                     result = sample_dataset(self.observations, self.dataset)
                 xr.testing.assert_allclose(result, expected)
 
@@ -390,7 +399,7 @@ class TestRefinedMesh(unittest.TestCase):
 
         expected = sample_dataset(observations, dataset)
         with (
-            mock.patch.object(_weighted_means, "_CHUNK", 10_000),
+            mock.patch.object(_sample_weights, "_CHUNK", 10_000),
             mock.patch.object(FieldGrid, "cells_within", find_cells),
         ):
             result = sample_dataset(observations, dataset)
