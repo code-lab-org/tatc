@@ -59,8 +59,8 @@ values they close over, and their defaults), or are within other values:
     their classes and their attributes, but those that are mutable containers
     (lists, dictionaries, and sets), which are often state (such as counters
     and records of calls) rather than definitions, unless they are fields of
-    a model, and what they keep once computed (cached properties, and the
-    private attributes of models that are `None` until they are set). Each
+    a model, and what they often keep once computed (cached properties, and
+    the private attributes of models, but for their defaults). Each
     class is described once, apart from the values, which refer to it by its
     name (see `_Describer.klass`).
 
@@ -80,8 +80,9 @@ values they close over, and their defaults), or are within other values:
 A store or a cache on disk without a namespace gives a warning of the state
 that a definition leaves out of the objects that it describes (see
 `warn_unseen`): the mutable containers of the study's own classes and their
-objects (unless empty), the private attributes of its models that were `None`
-until they were set, and the state of objects described by type.
+objects (unless empty), the private attributes of its models that no longer
+have their defaults, cached properties that have a value, and the state of
+objects described by type.
 
 TAT-C is described by the source of the modules that the values depend on:
 the modules that define the functions, classes, and objects of TAT-C they
@@ -149,10 +150,6 @@ from .sources import (
 _MAX_DEPTH = 24
 """The deepest nesting described, beyond which values are described by type."""
 
-_MAX_MODELS = 50
-"""The deepest nesting of pydantic models that is described by their fields,
-each of which may nest other values as deep as `_MAX_DEPTH`."""
-
 _MAX_ITEMS = 1000
 """The most items of a container described one by one, rather than by a hash
 of their descriptions."""
@@ -178,8 +175,8 @@ _GENERATORS = ("enum", "pydantic")
 make, which are described by name."""
 
 _GIVEN = ("_attitude",)
-"""The private attributes of TAT-C's models that are `None` until they are given
-(see `Instrument.bind_attitude`), rather than until they are computed."""
+"""The private attributes of TAT-C's models that they are given (see
+`Instrument.bind_attitude`), rather than compute."""
 
 _ANNOTATORS = (
     "annotated_types",
@@ -421,10 +418,11 @@ def _get_values(value: BaseModel) -> dict[str, Any]:
     }
 
 
-def _has_sets(value: Any, within: frozenset = frozenset()) -> bool:
+def _has_sets(value: Any, visited: set[int] | None = None) -> bool:
     """
     Whether a value is or holds a set, whose items the data of a pydantic model
-    gives in an order that differs in every process.
+    gives in an order that differs in every process (but in the values already
+    `visited`, by identity).
     """
     if isinstance(value, (set, frozenset)):
         return True
@@ -441,10 +439,25 @@ def _has_sets(value: Any, within: frozenset = frozenset()) -> bool:
         items = [getattr(value, f.name, None) for f in dataclasses.fields(value)]
     else:
         return False
-    if id(value) in within:
+    visited = set() if visited is None else visited
+    if id(value) in visited:
         return False
-    within = within | {id(value)}
-    return any(_has_sets(item, within) for item in items)
+    visited.add(id(value))
+    return any(_has_sets(item, visited) for item in items)
+
+
+def _is_default(value: Any, private: ModelPrivateAttr) -> bool:
+    """Whether the value of a private attribute of a pydantic model is its
+    default, as far as that is known without calling the study's functions."""
+    default = private.default
+    return value is default or (
+        type(value) is type(default) and _is_constant(default) and value == default
+    )
+
+
+def _name_of(value: Any) -> str:
+    """Gets the name of a class, or of an alias of a type."""
+    return getattr(value, "__qualname__", None) or value.__name__
 
 
 def _is_decorated(member: Any) -> bool:
@@ -557,9 +570,13 @@ class _Describer:
         described values refer to, each once, in order."""
         self.names: dict[int, str] = {}
         """The names by which descriptions refer to these, by identity."""
-        self.nested = 0
-        """The number of pydantic models that are being described by their
-        fields, each within the one before."""
+        self.models: list[BaseModel] | None = None
+        """The pydantic models that are being described together (see
+        `model`), each once, in order, if any."""
+        self.places: dict[int, int] = {}
+        """The places of these in their order, by identity."""
+        self.ranks = True
+        """Whether the items of sets are put in an order (see `collection`)."""
 
     def note(self, module: Any) -> None:
         """Notes a module that a value refers to (if it is of the package)."""
@@ -586,11 +603,8 @@ class _Describer:
         `describe_named`): by its name, with a number if others have the same.
         """
         if id(value) not in self.names:
-            name = getattr(value, "__qualname__", None) or value.__name__
-            same = sum(
-                name == (getattr(other, "__qualname__", None) or other.__name__)
-                for other in self.named
-            )
+            name = _name_of(value)
+            same = sum(name == _name_of(other) for other in self.named)
             self.names[id(value)] = f"{name} ({same + 1})" if same else name
             self.named.append(value)
         return self.names[id(value)]
@@ -694,11 +708,37 @@ class _Describer:
         return self.describe(item, depth, seen)
 
     def collection(self, value: set | frozenset, depth: int, seen: set) -> Any:
-        """Describes a set by its sorted items (or their hash, if many)."""
-        described = sorted(
-            (self.describe(v, depth + 1, seen) for v in value), key=canonical
-        )
-        return self.items(value, described)
+        """
+        Describes a set by its sorted items (or their hash, if many). As the
+        order of a set differs between processes, it does not number what its
+        items refer to: each is described apart from the models that are being
+        described, and those that refer to several classes of the same name are
+        put in the order of their own definitions first.
+        """
+        models, self.models = self.models, None
+        places, self.places = self.places, {}
+        count = len(self.named)
+        described = [self.describe(v, depth + 1, seen) for v in value]
+        added = self.named[count:]
+        names = [_name_of(v) for v in self.named]
+        if self.ranks and any(names.count(_name_of(v)) > 1 for v in added):
+            del self.named[count:]
+            for v in added:
+                del self.names[id(v)]
+            ranked = sorted(value, key=lambda v: self.rank(v, depth + 1, seen))
+            described = [self.describe(v, depth + 1, seen) for v in ranked]
+        else:
+            self.named[count:] = sorted(added, key=self.name)
+        self.models, self.places = models, places
+        return self.items(value, sorted(described, key=canonical))
+
+    @staticmethod
+    def rank(value: Any, depth: int, seen: set) -> str:
+        """Gets the text of the definition of an item of a set, by itself."""
+        describer = _Describer()
+        describer.ranks = False
+        described = describer.describe(value, depth, seen)
+        return canonical([described, describer.describe_named()])
 
     def mapping(self, value: dict, depth: int, seen: set) -> Any:
         """
@@ -739,8 +779,10 @@ class _Describer:
         there is no JSON of its data (such as of a function), or not the same
         in every process (see `_has_sets`). One of the study's own classes is
         described by its class and its fields, as its data may leave some out.
-        The fields of each may nest other values as deep as those of any (see
-        `_MAX_MODELS`), as in the data of a model.
+        The models that it refers to by its fields, and those that these refer
+        to in turn, are described with it, each once, by their places in the
+        order in which they are found, so that neither how deep they are nested
+        nor the number of paths to them matters.
         """
         self.note(type(value).__module__)
         if not _is_own_object(value) and not _has_sets(value):
@@ -758,42 +800,56 @@ class _Describer:
                 }
         if id(value) in seen:
             return {**_type(value), "recursive": True}
-        if self.nested >= _MAX_MODELS:
-            self.unseen[_type(value)["type"]] = None
-            return _type(value)
-        seen = seen | {id(value)}
+        if self.models is not None:
+            if id(value) not in self.places:
+                self.places[id(value)] = len(self.models)
+                self.models.append(value)
+            return {**_type(value), "model": self.places[id(value)]}
+        self.models, self.places = [value], {id(value): 0}
+        # (more are added as these are described)
+        described, *others = [self.model_of(model, seen) for model in self.models]
+        self.models, self.places = None, {}
+        return {
+            **described,
+            **({"models": self.items(others, others)} if others else {}),
+        }
+
+    def model_of(self, value: BaseModel, seen: set) -> dict:
+        """Describes a pydantic model by its fields, and, if it is of the
+        study's own, its class and private attributes."""
+        self.note(type(value).__module__)
         described = _type(value)
         fields = {**_get_values(value), **(value.model_extra or {})}
         if _is_own_object(value):
             described["class"] = self.klass(type(value))
             fields.update(self.private(value))
-        self.nested += 1
-        try:
-            return {**described, "attributes": self.describe(fields, 0, seen)}
-        finally:
-            self.nested -= 1
+        attributes = self.describe(fields, 0, seen | {id(value)})
+        return {**described, "attributes": attributes}
 
     def private(self, value: BaseModel) -> dict[str, Any]:
         """
         Gets the private attributes of a model of the study's own that its
-        description includes: not its state (see `without_state`), nor those
-        that are `None` until they are set, as they often keep what a method
-        computes when it is first called. Those that the study declares are
-        noted as unseen once they are set.
+        description includes: those that it is given (see `_GIVEN`). Others
+        are often its state, such as what a method computes when it is first
+        called, or counts, and are noted as unseen if they do not have their
+        defaults (which describe its class), but those that TAT-C declares.
         """
         kept = {}
         cls = type(value)
         for name, attribute in (value.__pydantic_private__ or {}).items():
-            declared = cls.__private_attributes__.get(name)
-            if name in _GIVEN or declared is None or declared.default is not None:
+            if name in _GIVEN:
                 kept[name] = attribute
-            elif attribute is not None and not any(
+            elif isinstance(attribute, _MUTABLE):
+                self.without_state(value, {name: attribute})
+            elif not _is_default(
+                attribute, cls.__private_attributes__[name]
+            ) and not any(
                 name in getattr(base, "__private_attributes__", ())
                 for base in cls.__mro__
-                if not _is_own_class(base)
+                if _is_tatc_module(base.__module__)
             ):
-                self.unseen[f"{cls.__qualname__}.{name} (set after it was None)"] = None
-        return self.without_state(value, kept)
+                self.unseen[f"{cls.__qualname__}.{name} (a private attribute)"] = None
+        return kept
 
     def own_objects(self, value: Any, depth: int, seen: set) -> list:
         """
@@ -1293,17 +1349,18 @@ class _Describer:
 
     def without_state(self, value: Any, attributes: dict) -> dict:
         """
-        Gets the attributes of an object but its cached properties, which its
-        class computes when they are first used, and those that are mutable
-        containers, which are noted as unseen, unless they are empty (as
-        those are likely to be records of calls).
+        Gets the attributes of an object but the values of its cached
+        properties, which its class computes when they are first used, and
+        those that are mutable containers. Both are noted as unseen, but not
+        empty containers (as those are likely to be records of calls).
         """
         kept = {}
         for name, attribute in attributes.items():
             declared = inspect.getattr_static(type(value), name, None)
             if isinstance(declared, functools.cached_property):
-                continue
-            if not isinstance(attribute, _MUTABLE):
+                kind = "a cached property"
+                self.unseen[f"{type(value).__qualname__}.{name} ({kind})"] = None
+            elif not isinstance(attribute, _MUTABLE):
                 kept[name] = attribute
             elif attribute:
                 kind = f"a {type(attribute).__name__}"
@@ -1436,8 +1493,9 @@ def _define(*values: Any, **named: Any) -> tuple[dict, list[str]]:
     """
     Gets the definition of values (see `get_definition`), and what of them it
     does not see (see `warn_unseen`): the attributes of objects of the study's
-    own classes that are lists, dictionaries, or sets (but empty ones), by
-    name, and other objects that are described only by their type, by type.
+    own classes that are lists, dictionaries, or sets (but empty ones),
+    cached properties, or private, by name, and other objects that are
+    described only by their type, by type.
     """
     describer = _Describer()
     described = {str(i): describer.describe(value) for i, value in enumerate(values)}
@@ -1473,7 +1531,8 @@ def warn_unseen(unseen: Sequence[str], keeper: str, results: str) -> None:
     _warn(
         f"the functions refer to values that their fingerprint does not see: "
         + f"{listed}. If these change, {keeper} gives the {results} of their "
-        + "former values. Give an attribute as a tuple or an array, the class "
+        + "former values. Give an attribute as a tuple or an array, a private "
+        + "attribute of a model as a field, the class "
         + "as a dataclass or with a method __fingerprint__ (which returns what "
         + f"identifies its objects), or {keeper} a namespace that changes with them"
     )

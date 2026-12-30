@@ -169,6 +169,9 @@ def _space(high=4, fixed=1.0, spread=1.0):
 
 _SCRIPT = """
 import dataclasses
+import os
+# (other addresses in each session, which order the sets of classes)
+fillers = [type("Filler", (), {}) for _ in range(37 * int(os.environ["PYTHONHASHSEED"]))]
 from typing import Annotated
 from pydantic import BaseModel
 from tatc.tradespace import DesignSpace, Integer, Study, Uncertain
@@ -182,9 +185,26 @@ class Model(BaseModel):
     kinds: list[Annotated[str, OneOf(frozenset({"a", "b", "c", "d"}))]] = []
 class Holder(BaseModel):
     options: set[str] = set()
+class Linked(BaseModel):
+    k: int = 0
+    links: set = set()
+    __hash__ = object.__hash__
+def make(k):
+    class Same:
+        value = k
+    return Same
+def make_users():
+    class First:
+        value = make(6)
+    class Second:
+        value = make(7)
+    return First, Second
 class Uses:
     holder = Holder(options={"a", "b", "c", "d"})
     models = frozenset({Model, Holder, OneOf})
+    same = frozenset(make(k) for k in range(5))
+    others = frozenset(make_users())
+    linked = Linked(links={Linked(k=k, links={Linked(k=k + 10)}) for k in range(5)})
 space = DesignSpace(a=Integer(1, 4), names={"x", "y", "z"}, noise=Uncertain.uniform(0, 1))
 study = Study(space, lambda d: d, lambda d: {"v": d.a in {"p", "q"}, "x": Model().x, "y": Uses.holder})
 print(study.fingerprint)
@@ -623,7 +643,7 @@ class TestFingerprint(unittest.TestCase):
                 text=True,
                 env={**os.environ, "PYTHONHASHSEED": seed},
             )
-            for seed in ("1", "2")
+            for seed in ("1", "2", "3")
         ]
         prints = set()
         for session in sessions:
@@ -931,7 +951,6 @@ class TestOwnClasses(unittest.TestCase):
             (model + "M = A()\n" + use, "* 2", "* 3"),
             (model + "M = [A()]\ndef f(n):\n    return M[0].g()\n", "* 2", "* 3"),
             (model + "M = A(x=3)\n" + use, "x=3", "x=4"),
-            (model + "M = A()\nM._y = 3\n" + use, "_y = 3", "_y = 4"),
             # a function, of which there is no JSON
             (
                 model + "M = A(x=lambda v: v + 1)\ndef f(n):\n    return M.x(n)\n",
@@ -973,7 +992,19 @@ class TestOwnClasses(unittest.TestCase):
             (
                 "class A(BaseModel):\n    _y: Any = PrivateAttr(None)\n"
                 "    @property\n    def g(self):\n        self._y = (1,)\n" + use,
-                ["A._y (set after it was None)"],
+                ["A._y (a private attribute)"],
+            ),
+            *(
+                (
+                    f"class A(BaseModel):\n    _y: {declared}\n"
+                    f"    @property\n    def g(self):\n        self._y {step}\n" + use,
+                    ["A._y (a private attribute)"],
+                )
+                for declared, step in (
+                    ("bool = False", "= True"),
+                    ("int = 0", "+= 1"),
+                    ("tuple", "= (1,)"),
+                )
             ),
             (
                 "from tatc.utils.atmosphere import SolarActivityHistory\n"
@@ -982,12 +1013,15 @@ class TestOwnClasses(unittest.TestCase):
                 "def f(n):\n    M._hash = (1,)\n",
                 [],
             ),
-            ("import functools\nclass A:\n" + cached + use, []),
+            (
+                "import functools\nclass A:\n" + cached + use,
+                ["A.g (a cached property)"],
+            ),
             (
                 "import functools\nclass A(enum.Enum):\n    X = 1\n"
                 + cached
                 + "def f(n):\n    return A.X.g\n",
-                [],
+                ["A.g (a cached property)"],
             ),
         ):
             with self.subTest(source=source):
@@ -1008,18 +1042,34 @@ class TestOwnClasses(unittest.TestCase):
         self.assertNotEqual(before, get_fingerprint(function))
 
     def test_nested_models(self):
-        """Models are described however deep they are nested, but for those too
-        deep for Python, which are noted as unseen."""
+        """Models are described however deep they are nested."""
         # pylint: disable=protected-access
         source = (
             "class A(BaseModel):\n    x: list = []\n    y: int = 1\n"
-            "M = A(y=5)\nfor _ in range(40):\n    M = A(x=[M])\n"
+            "M = A(y=5)\nfor _ in range(400):\n    M = A(x=[M])\n"
             "def f(n):\n    return M\n"
         )
         self._check_edits((source, "y=5", "y=6"))
         self.assertEqual(fingerprint._define(f=self._define(source))[1], [])
-        deeper = self._define(source.replace("40", "200"))
-        self.assertEqual(fingerprint._define(f=deeper)[1], ["__main__.A"])
+
+    def test_linked_models(self):
+        """Models that refer to one another are described once each, whatever
+        the number of paths to them."""
+        source = (
+            "class A(BaseModel):\n    x: list = []\n    y: int = 1\n"
+            "M = [A(y=i) for i in range(20)]\nfor a in M:\n    a.x = M\n"
+            "M[19].y = 50\ndef f(n):\n    return M[0].x[n].y\n"
+        )
+        self._check_edits((source, "y = 50", "y = 60"))
+        function = self._define(source + "M = M[0]\n")
+        definition = get_definition(f=function)
+        self.assertEqual(
+            [
+                model["attributes"]["y"]
+                for model in definition["values"]["f"]["globals"]["M"]["models"]
+            ],
+            [*range(1, 19), 50],
+        )
 
     def test_attributes_of_members(self):
         """The attributes of the members of enumerations change fingerprints."""
