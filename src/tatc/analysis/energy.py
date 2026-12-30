@@ -11,25 +11,29 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TypeVar
 
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from .._core.arrays import merge_periods
 from .._core.results import get_span_seconds
 from .._core.time import (
     check_aware,
     check_time_window,
+    get_seconds,
     to_time_from_offsets,
     to_utc,
     to_utc_timestamp,
 )
 from ..constants import de421
 from ..schemas import PowerLoads, PowerSupply, Satellite
-from ._inputs import check_instrument_names, check_satellites
-
-_Option = TypeVar("_Option", PowerLoads, PowerSupply)
+from ._inputs import (
+    check_instrument_names,
+    check_satellite_names,
+    check_satellites,
+    get_satellite_option,
+)
 
 _SUNLIGHT_STEP = 60.0
 """The step (seconds) at which to sample whether a satellite is sunlit, much
@@ -71,20 +75,6 @@ class EnergyBalance:
     summary: pd.DataFrame
 
 
-def _get_option(
-    options: _Option | Mapping[str, _Option], satellite: Satellite, label: str
-) -> _Option:
-    """
-    Gets the option of a satellite, of one for all satellites or a mapping of
-    satellites (by name).
-    """
-    if not isinstance(options, Mapping):
-        return options
-    if satellite.name not in options:
-        raise ValueError(f"no {label} of satellite {satellite.name!r}")
-    return options[satellite.name]
-
-
 def _check_names(
     names: set[str], options: object, frames: Mapping[str, pd.DataFrame | None]
 ) -> None:
@@ -101,9 +91,7 @@ def _check_names(
     if isinstance(options, Mapping):
         given["a supply or loads"] = set(options)
     for label, found in given.items():
-        if found - names:
-            unknown = sorted(str(name) for name in found - names)[:5]
-            raise ValueError(f"{label} of unknown satellites: {unknown}")
+        check_satellite_names(found, names, label)
 
 
 def _select(frame: pd.DataFrame | None, name: str) -> pd.DataFrame:
@@ -117,15 +105,6 @@ def _select(frame: pd.DataFrame | None, name: str) -> pd.DataFrame:
     if len(rows) == 0:
         return rows
     return rows[rows["start"].notna() & rows["end"].notna()]
-
-
-def _get_seconds(times: pd.Series, origin: pd.Timestamp) -> npt.NDArray:
-    """Gets times as seconds from an origin."""
-    return (
-        (pd.to_datetime(times, utc=True) - origin)
-        .dt.total_seconds()
-        .to_numpy(dtype=float)
-    )
 
 
 def _get_durations(
@@ -159,12 +138,7 @@ def _get_union_durations(
     Gets the time (seconds) in each cell between edges that at least one
     period takes.
     """
-    if len(starts) == 0:
-        return np.zeros(len(edges) - 1)
-    order = np.argsort(starts, kind="stable")
-    starts, ends = starts[order], np.maximum.accumulate(ends[order])
-    first = np.r_[True, starts[1:] > ends[:-1]]
-    return _get_durations(starts[first], ends[np.r_[first[1:], True]], edges)
+    return _get_durations(*merge_periods(starts, ends), edges)
 
 
 def _find_sunlight(
@@ -201,7 +175,7 @@ def _get_changes(
     times = [np.empty(0)]
     for frame in (observations, links):
         if len(frame):
-            times += [_get_seconds(frame[c], origin) for c in ("start", "end")]
+            times += [get_seconds(frame[c], origin) for c in ("start", "end")]
     if len(observations) and "slew_time" in observations.columns:
         slews = get_span_seconds(observations, "slew_time").to_numpy()
         times.append(times[1] - np.nan_to_num(slews))
@@ -223,7 +197,7 @@ def _get_imaging(
     time, energy = np.zeros(len(edges) - 1), np.zeros(len(edges) - 1)
     if len(observations) == 0:
         return time, energy
-    starts, ends = (_get_seconds(observations[c], origin) for c in ("start", "end"))
+    starts, ends = (get_seconds(observations[c], origin) for c in ("start", "end"))
     powers = {
         instrument.name: instrument.resources.power
         for instrument in reversed(satellite.instruments)
@@ -260,7 +234,7 @@ def _get_slewing(
     if len(observations) == 0 or "slew_time" not in observations.columns:
         return np.zeros(len(edges) - 1)
     slews = np.nan_to_num(get_span_seconds(observations, "slew_time").to_numpy())
-    starts = _get_seconds(observations["start"], origin)
+    starts = get_seconds(observations["start"], origin)
     return _get_union_durations(starts - slews, starts, edges)
 
 
@@ -274,7 +248,7 @@ def _get_sending(
     """
     if len(links) == 0:
         return np.zeros(len(edges) - 1)
-    starts, ends = (_get_seconds(links[c], origin) for c in ("start", "end"))
+    starts, ends = (get_seconds(links[c], origin) for c in ("start", "end"))
     shares = np.ones(len(links))
     if "transmit_time" in links.columns:
         times = get_span_seconds(links, "transmit_time").to_numpy()
@@ -296,14 +270,7 @@ def _simulate_charge(
     do not get. The load (watts) and whether it is sunlit are constant over
     each cell, so the charge is linear until the battery is full or empty.
     """
-    hours = lengths / 3600
-    direct = supply.array_power * supply.daylight_efficiency
-    # the arrays charge the battery with the power that the load does not take
-    surplus = np.maximum(supply.array_power - load / supply.daylight_efficiency, 0)
-    charging = surplus * supply.eclipse_efficiency / supply.discharge_efficiency
-    # and the battery powers the load that the arrays do not
-    drawn = np.where(sunlit, np.maximum(load - direct, 0), load)
-    changes = (charging * sunlit - drawn / supply.discharge_efficiency) * hours
+    changes = -supply.get_battery_power(load, sunlit) * lengths / 3600
     charges, unmet = np.empty(len(load) + 1), np.zeros(len(load))
     charges[0] = charge = supply.initial_charge * supply.battery_capacity
     for i, change in enumerate(changes.tolist()):
@@ -437,8 +404,8 @@ def compute_energy_balance(
     steps = np.diff(bounds)
     states, activities, summary = [], [], []
     for satellite in members:
-        source = _get_option(supply, satellite, "supply")
-        load = _get_option(loads, satellite, "loads")
+        source = get_satellite_option(supply, satellite.name, "supply")
+        load = get_satellite_option(loads, satellite.name, "loads")
         observed, linked = (_select(frame, satellite.name) for frame in frames.values())
         if len(linked) and load.transmitting is None:
             raise ValueError(

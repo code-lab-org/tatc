@@ -13,6 +13,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
+from .._core.arrays import expand_counts
 from .._core.ellipsoid import geodetic_to_rectangular, get_local_axes
 from .._core.geometry import WGS84_GEOD, hash_geometries
 from .._core.results import get_observation_times
@@ -105,9 +106,7 @@ def _pair_targets(
     ordered = (code_2[order], times[1][order])
     start = count_before(ordered, (code_1, times[0] - limit), "left")
     stop = count_before(ordered, (code_1, times[0] + limit), "right")
-    counts = stop - start
-    first = np.repeat(np.arange(len(code_1)), counts)
-    offset = np.arange(len(first)) - np.repeat(np.cumsum(counts) - counts, counts)
+    first, offset = expand_counts(stop - start)
     return first, order[start[first] + offset]
 
 

@@ -17,13 +17,15 @@ import pandas as pd
 import shapely
 from skyfield.timelib import Time
 
+from .._core.arrays import expand_counts
 from .._core.ellipsoid import (
     compute_tangent_point,
     geodetic_to_rectangular,
+    get_local_axes,
     itrs_rotation,
     rectangular_to_geodetic,
 )
-from .._core.time import index_time, to_time_from_offsets
+from .._core.time import get_seconds, index_time, to_time_from_offsets
 from .._core.warnings import warn
 from ..schemas import Satellite
 from ..schemas.air._paths import get_radius_of_curvature
@@ -68,7 +70,7 @@ class _Lines:
             compute_tangent_point(receivers, transmitters - receivers)
         )
         self.places = longitude, latitude
-        up = self._get_axes(longitude, latitude)[2]
+        up = get_local_axes(longitude, latitude)[2]
         self.radii = get_radius_of_curvature(
             latitude, self._get_azimuths(longitude, latitude, transmitters - receivers)
         )
@@ -88,23 +90,11 @@ class _Lines:
         self.across = across / np.linalg.norm(across, axis=0)
 
     @staticmethod
-    def _get_axes(longitude: npt.NDArray, latitude: npt.NDArray) -> npt.NDArray:
-        """Gets the directions east, north, and up at points (shape (3, 3, points))."""
-        lon, lat = np.radians(longitude), np.radians(latitude)
-        return np.array(
-            [
-                [-np.sin(lon), np.cos(lon), np.zeros(len(lon))],
-                [-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)],
-                [np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)],
-            ]
-        )
-
-    @classmethod
     def _get_azimuths(
-        cls, longitude: npt.NDArray, latitude: npt.NDArray, direction: npt.NDArray
+        longitude: npt.NDArray, latitude: npt.NDArray, direction: npt.NDArray
     ) -> npt.NDArray:
         """Gets the azimuths (degrees) of directions at points."""
-        east, north, _ = cls._get_axes(longitude, latitude)
+        east, north, _ = get_local_axes(longitude, latitude)
         return np.mod(
             np.degrees(
                 np.arctan2(
@@ -180,8 +170,7 @@ def _sample_times(
     durations = (ends - starts).dt.total_seconds().to_numpy()
     counts = np.ceil(durations / time_step.total_seconds() - 1e-9).astype(int) + 1
     counts = np.maximum(counts, 1)
-    owners = np.repeat(np.arange(len(counts)), counts)
-    steps = np.arange(len(owners)) - np.repeat(np.cumsum(counts) - counts, counts)
+    owners, steps = expand_counts(counts)
     seconds = steps * (durations / np.maximum(counts - 1, 1))[owners]
     return owners, starts.iloc[owners].reset_index(drop=True) + pd.to_timedelta(
         np.round(seconds * 1e6), unit="us"
@@ -200,9 +189,7 @@ def _get_lines(
     """
     owners, times = _sample_times(occultations, time_step)
     reference = times.min()
-    t = to_time_from_offsets(
-        reference.to_pydatetime(), (times - reference).dt.total_seconds().to_numpy()
-    )
+    t = to_time_from_offsets(reference.to_pydatetime(), get_seconds(times, reference))
     lines = _Lines(
         *(
             _get_positions(occultations[role].to_numpy()[owners], satellites, t)

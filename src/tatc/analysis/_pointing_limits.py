@@ -21,6 +21,7 @@ from ..schemas.pointing_limits import PointingLimits
 from ..schemas.space import Satellite
 from ..utils.projection import compute_view_angles
 from .._core.time import to_time
+from ._inputs import check_satellite_names
 from ._pointing import compute_off_nadir
 
 _STEP = 1.0
@@ -55,11 +56,7 @@ def get_limits(
         return {}
     if isinstance(limits, PointingLimits):
         limits = {name: limits for name in names}
-    unknown = set(limits) - set(names)
-    if unknown:
-        raise ValueError(
-            f"pointing limits of unknown satellites: {sorted(unknown)[:5]}"
-        )
+    check_satellite_names(limits, names, "pointing limits")
     return {
         name: limit
         for name, limit in limits.items()

@@ -1,14 +1,14 @@
 """
 Checks of the inputs of analyses: the platforms (and their kinds), the
-satellites (warning of low perigees), the instruments that an analysis
-uses, and the chances of success of observations.
+satellites (warning of low perigees) and the options of each, the instruments
+that an analysis uses, and the chances of success of observations.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import timedelta
 from typing import TypeVar
 
@@ -30,6 +30,7 @@ from ..schemas.space.base_constellation import BaseConstellation
 from ._platforms import PLATFORM_KINDS, SATELLITE, PlatformKind, get_platform_kind
 
 _Geometries = TypeVar("_Geometries", gpd.GeoDataFrame, gpd.GeoSeries)
+_Option = TypeVar("_Option")
 
 _MIN_PERIGEE_ALTITUDE = 100e3
 """
@@ -225,6 +226,47 @@ def check_satellites(
         list[Satellite]: the checked satellites, as a list.
     """
     return check_platforms(satellites, SATELLITE, name, allow_single)
+
+
+def get_satellite_option(
+    options: _Option | Mapping[str, _Option], name: str, label: str
+) -> _Option:
+    """
+    Gets the option of a satellite (such as its agility), of one for all
+    satellites or a mapping of satellites (by name), raising a `ValueError` if
+    the mapping has none.
+
+    Args:
+        options (_Option | Mapping[str, _Option]): The option or options.
+        name (str): The name of the satellite.
+        label (str): What the option is, for the error message.
+
+    Returns:
+        _Option: the option
+    """
+    if not isinstance(options, Mapping):
+        return options
+    if name not in options:
+        raise ValueError(f"no {label} of satellite {name!r}")
+    return options[name]
+
+
+def check_satellite_names(
+    given: Iterable[object], names: Collection[str], label: str
+) -> None:
+    """
+    Checks that the satellites that options or results name are among those of
+    an analysis, raising a `ValueError` otherwise, so that none is silently
+    left out.
+
+    Args:
+        given (Iterable[object]): The names given.
+        names (Collection[str]): The names of the satellites.
+        label (str): What names them, for the error message.
+    """
+    unknown = sorted({str(name) for name in given if name not in names})
+    if unknown:
+        raise ValueError(f"{label} of unknown satellites: {unknown[:5]}")
 
 
 def warn_low_perigees(satellites: list[Satellite]) -> None:

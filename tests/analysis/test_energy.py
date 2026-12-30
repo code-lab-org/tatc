@@ -32,6 +32,30 @@ LOADS = PowerLoads(idle=40, slewing=20, transmitting=50)
 HOUR = timedelta(hours=1)
 
 
+class TestBatteryPower(unittest.TestCase):
+    """
+    Unit tests for the power drawn from a battery.
+    """
+
+    def test_eclipse_and_daylight(self):
+        """
+        Tests a load in eclipse, one beyond the arrays while sunlit, one that
+        they just power, and one that leaves power to charge the battery.
+        """
+        supply = PowerSupply(
+            array_power=100,
+            battery_capacity=50,
+            depth_of_discharge=0.5,
+            daylight_efficiency=0.8,
+            eclipse_efficiency=0.6,
+            discharge_efficiency=0.9,
+        )
+        power = supply.get_battery_power([90, 90, 80, 40], [False, True, True, True])
+        np.testing.assert_allclose(
+            power, [90 / 0.9, 10 / 0.9, 0, -(100 - 40 / 0.8) * 0.6 / 0.9], atol=1e-12
+        )
+
+
 def _periods(rows, **columns):
     """Builds a frame of the starts and ends (seconds) of periods."""
     starts, ends = np.array(rows, dtype=float).reshape(-1, 2).T

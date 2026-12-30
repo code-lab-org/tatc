@@ -15,6 +15,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
@@ -27,6 +28,7 @@ from ...schemas import GroundStation, Relay, Satellite
 from ...schemas.communication import DataFlow
 from ..._core.time import (
     check_aware,
+    get_seconds,
     to_time_from_offsets,
     to_utc,
     to_utc_timestamp,
@@ -576,21 +578,14 @@ class DataFlowResult:
             # the edges of the cells of the grid of time
             edges = np.r_[
                 0.0,
-                (self.storage["time"].drop_duplicates() - to_utc_timestamp(self.start))
-                .dt.total_seconds()
-                .to_numpy(dtype=float),
+                get_seconds(self.storage["time"].drop_duplicates(), self.start),
             ]
             if any(s.profile is not None for s in self._storages.values()):
                 # as they generate their data
                 period = get_period(observations)
             else:
                 period = (pd.to_datetime(observations["end"], utc=True),) * 2
-            starts, ends = (
-                (times - to_utc_timestamp(self.start))
-                .dt.total_seconds()
-                .to_numpy(dtype=float)
-                for times in period
-            )
+            starts, ends = (get_seconds(times, self.start) for times in period)
             names = get_column(observations, "satellite")
             for name, storage in self._storages.items():
                 rows = np.flatnonzero(names == name)
@@ -1134,7 +1129,7 @@ def analyze_data_flow(
         samples = samples.assign(
             fraction=samples["fraction"] - excess.clip(0, samples["fraction"]),
             # the start of the contact within the cell (seconds)
-            begins=(times - to_utc_timestamp(start)).dt.total_seconds()
+            begins=get_seconds(times, start)
             - samples["fraction"] * step.total_seconds() / 2,
         )
         samples = samples[samples["fraction"] > 0]

@@ -15,7 +15,9 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from ..._core.arrays import merge_periods
 from ..._core.results import get_observation_ends
+from ..._core.time import get_seconds
 from ...schemas import Satellite
 from .._inputs import check_instrument_names
 from .link_sampling import get_generation_rate
@@ -185,24 +187,13 @@ class GenerationProfile:
         return np.interp(seconds, self.seconds, self.volumes)
 
 
-def _merge(starts: npt.NDArray, ends: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray]:
-    """
-    Merges periods that overlap or meet, and gets the starts and ends of the
-    merged periods, in order.
-    """
-    order = np.argsort(starts, kind="stable")
-    starts, ends = starts[order], np.maximum.accumulate(ends[order])
-    first = np.r_[True, starts[1:] > ends[:-1]]
-    return starts[first], ends[np.r_[first[1:], True]]
-
-
 def _remove(
     starts: npt.NDArray,
     ends: npt.NDArray,
     others: tuple[npt.NDArray, npt.NDArray],
 ) -> tuple[npt.NDArray, npt.NDArray]:
     """
-    Removes other periods from periods, both merged (see `_merge`), and gets
+    Removes other periods from periods, both merged (see `merge_periods`), and gets
     the starts and ends of what is left, in parts.
     """
     edges = np.unique(np.concatenate([starts, ends, *others]))
@@ -257,10 +248,7 @@ def get_generation_profile(
         observations = observations[get_period(observations)[1].notna().to_numpy()]
     if len(observations) == 0:
         return GenerationProfile(np.empty(0), np.empty(0))
-    starts, ends = (
-        (times - origin).dt.total_seconds().to_numpy(dtype=float)
-        for times in get_period(observations)
-    )
+    starts, ends = (get_seconds(times, origin) for times in get_period(observations))
     volumes = _get_given_volumes(observations)
     given = ~np.isnan(volumes)
     first, last = get_volume_period(starts[given], ends[given])
@@ -274,7 +262,7 @@ def get_generation_profile(
     merged = {}
     for source in dict.fromkeys(sources[lasting]):
         rows = lasting & (sources == source)
-        merged[source] = (*_merge(starts[rows], ends[rows]), rates[rows][0])
+        merged[source] = (*merge_periods(starts[rows], ends[rows]), rates[rows][0])
     for source, (first, last, rate) in merged.items():
         if source != "" and "" in merged:
             # the total of the instruments includes the rate of each

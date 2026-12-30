@@ -7,6 +7,8 @@ of their activities, and the solar arrays and batteries that supply them.
 
 from __future__ import annotations
 
+import numpy as np
+import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -118,3 +120,29 @@ class PowerSupply(BaseModel):
                 + "discharge_efficiency (from the battery)"
             )
         return self
+
+    def get_battery_power(
+        self, load: npt.ArrayLike, sunlit: npt.ArrayLike
+    ) -> npt.NDArray:
+        """
+        Gets the power drawn from the battery by loads: in eclipse, all of the
+        load, and while sunlit, that which the arrays do not power, or
+        (negative) the power that charges the battery, which the load leaves of
+        the arrays'. A full battery takes no charge, and an empty one gives no
+        power, which this does not consider.
+
+        Args:
+            load (numpy.typing.ArrayLike): The loads (watts).
+            sunlit (numpy.typing.ArrayLike): Whether the spacecraft is sunlit
+                at each.
+
+        Returns:
+            numpy.typing.NDArray: The power (watts) by which the charge of the
+            battery falls, or if negative, rises.
+        """
+        load = np.asarray(load, dtype=float)
+        direct = self.array_power * self.daylight_efficiency
+        drawn = np.where(sunlit, np.maximum(load - direct, 0), load)
+        surplus = np.maximum(self.array_power - load / self.daylight_efficiency, 0)
+        charging = np.where(sunlit, surplus * self.eclipse_efficiency, 0)
+        return (drawn - charging) / self.discharge_efficiency

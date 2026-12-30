@@ -22,7 +22,7 @@ from ._frames import (
     get_platform_kinds,
 )
 from .._core.results import get_observation_times
-from .._core.time import check_time_window, get_elapsed_time
+from .._core.time import check_time_window, get_elapsed_time, get_seconds
 from .._core.warnings import warn
 from ._inputs import get_quantile_names
 from ._platforms import PLATFORM_COLUMNS
@@ -282,9 +282,7 @@ def _get_periods(
         instants = get_observation_times(observations).dt.as_unit("ns")
         known = times[0].notna() & times[1].notna()
         times = [time.where(known, instants) for time in times]
-    first, last = (
-        (time - pd.Timestamp(start)).dt.total_seconds().to_numpy() for time in times
-    )
+    first, last = (get_seconds(time, start) for time in times)
     length = get_elapsed_time(start, end).total_seconds()
     # an instant at the end is within the period, as is one at the start
     at_end = np.logical_and(*(time == pd.Timestamp(end) for time in times)).to_numpy()

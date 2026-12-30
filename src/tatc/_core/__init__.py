@@ -1,9 +1,10 @@
 """
 Internals of TAT-C that its subpackages share: Skyfield times and the Earth's
 orientation, the WGS 84 ellipsoid, computations run together, the reference
-frames of views, geometry hashes, the times of results, and warnings. Not
-public API: names here may change without deprecation, and the public
-functions of TAT-C (such as those of `tatc.utils`) are documented elsewhere.
+frames of views, geometry hashes, the times of results, arrays of the parts of
+items, and warnings. Not public API: names here may change without
+deprecation, and the public functions of TAT-C (such as those of `tatc.utils`)
+are documented elsewhere.
 
 The modules of a package whose name starts with an underscore (such as this
 one, or `tatc.analysis._platforms`) are internal to TAT-C, and their names

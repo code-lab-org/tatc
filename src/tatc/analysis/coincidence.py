@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
+from .._core.arrays import expand_counts
 from ._frames import (
     aggregate_names,
     get_empty_observation_frame,
@@ -210,10 +211,8 @@ def find_coincident_observations(
     first = count_before((period_target, period_end), (target, start), "left")
     last = count_before((period_target, period_start), (target, end), "right")
     counts = np.maximum(last - first, 0)
-    row = np.repeat(np.arange(len(gdf)), counts)
-    period = (
-        first[row] + np.arange(len(row)) - np.repeat(np.cumsum(counts) - counts, counts)
-    )
+    row, offset = expand_counts(counts)
+    period = first[row] + offset
     contributors = pd.DataFrame(
         {
             "period": period,
