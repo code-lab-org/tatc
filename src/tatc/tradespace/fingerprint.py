@@ -49,14 +49,16 @@ values they close over, and their defaults), or are within other values:
     described as the globals it refers to are, and a module of the study's
     own that it imports whole (`import helpers`) by its source;
   - the classes of the study's own modules, by the code of their methods
-    (and their constants, the members of enumerations, and the types,
-    defaults, and constraints of the fields of pydantic models, but no other
-    annotations, which do not change results), and their objects, also those
-    within the models of others (such as an instrument of the study's own of
-    a satellite), by their classes and their attributes, but those that are
-    mutable containers (lists, dictionaries, and sets), which are often
-    state (such as counters and records of calls) rather than definitions,
-    unless they are fields of a model.
+    (and their constants, the members of enumerations, and what pydantic
+    validates by: the fields of its models and dataclasses, their
+    configuration, and their validators, and the annotations of other classes
+    that are the types of those fields, but no other annotations, which do
+    not change results), and their objects, also those within the models of
+    others (such as an instrument of the study's own of a satellite), by
+    their classes and their attributes, but those that are mutable containers
+    (lists, dictionaries, and sets), which are often state (such as counters
+    and records of calls) rather than definitions, unless they are fields of
+    a model.
 
 - By name: the functions of installed modules (as globals of functions),
   classes and built-in functions (but the study's own classes), and modules
@@ -73,8 +75,8 @@ values they close over, and their defaults), or are within other values:
 
 A store or a cache on disk without a namespace gives a warning of the state
 that a definition leaves out of the objects that it describes (see
-`warn_unseen`): the mutable containers of objects of the study's own classes
-(unless empty), and the state of objects described by type.
+`warn_unseen`): the mutable containers of the study's own classes and their
+objects (unless empty), and the state of objects described by type.
 
 TAT-C is described by the source of the modules that the values depend on:
 the modules that define the functions, classes, and objects of TAT-C they
@@ -101,20 +103,23 @@ import functools
 import hashlib
 import importlib
 import importlib.util
+import inspect
 import json
 import logging
 import re
 import sys
 import types
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any, get_args, get_origin, get_type_hints
 
 import numpy as np
 import pandas as pd
 import shapely
 from pydantic import BaseModel
+from pydantic.dataclasses import is_pydantic_dataclass, rebuild_dataclass
+from pydantic.fields import FieldInfo, ModelPrivateAttr
 from pydantic_core import PydanticUndefined
 
 from .._core.warnings import warn as _warn
@@ -148,6 +153,49 @@ what pydantic keeps of it, which differs in every process."""
 
 _LINE = "__firstlineno__"
 """The name that a class gives the number of its line (from Python 3.13)."""
+
+_MUTABLE = (list, dict, set, bytearray)
+"""The mutable containers, which are often the state of a class or an object
+rather than its definition."""
+
+_KEPT = (
+    "_abc_impl",
+    "_field_defaults",
+    "model_computed_fields",
+    "model_config",
+    "model_fields",
+)
+"""The members of classes that Python keeps of abstract classes and of named
+tuples, and the configuration and fields of models (which some versions of
+pydantic keep among them), which are described on their own."""
+
+_ANNOTATORS = (
+    "annotated_types",
+    "annotationlib",
+    "pydantic",
+    "pydantic_core",
+    "typing",
+    "typing_extensions",
+)
+"""The installed packages whose objects within annotations are described by
+their attributes, such as the constraints and validators of pydantic."""
+
+_REFERRED = ("__value__", "__supertype__", "__bound__", "__constraints__")
+"""The attributes by which types refer to others: those of aliases, new types,
+and type variables."""
+
+_DOCUMENTATION = (
+    "deprecated",
+    "description",
+    "examples",
+    "field_title_generator",
+    "json_schema_extra",
+    "repr",
+    "title",
+    "wrapped_property",
+)
+"""The settings of pydantic that document a field or a model, and do not change
+the values that it takes, or are described otherwise."""
 
 
 def _type(value: Any) -> dict:
@@ -206,6 +254,8 @@ def _has_state(value: Any) -> bool:
     if _is_tatc_module(kind.__module__) or kind.__module__ == "typing":
         return False
     if isinstance(value, (logging.Logger, types.GenericAlias)):
+        return False
+    if value is dataclasses.MISSING:  # (a sentinel of Python's from 3.15)
         return False
     module = sys.modules.get(kind.__module__)
     if any(value is named for named in vars(module).values()) if module else False:
@@ -279,12 +329,72 @@ def _text(value: Any) -> str:
     return re.sub(r" at 0x[0-9a-fA-F]+", "", repr(value))
 
 
-def _parts(annotation: Any) -> Iterator[Any]:
-    """Gets an annotation and those within it, such as the type and the
-    validators of the items of a list."""
-    yield annotation
-    for argument in get_args(annotation):
-        yield from _parts(argument)
+def _settings(value: Any) -> dict[str, Any]:
+    """
+    Gets the attributes of an object of pydantic or of an annotation (such as
+    a constraint, a field, or a type alias) that change the values it takes,
+    but those that are not set.
+    """
+    names = [*_REFERRED, *getattr(value, "__dict__", ())]
+    for base in type(value).__mro__:
+        slots = vars(base).get("__slots__", ())
+        names.extend([slots] if isinstance(slots, str) else slots)
+    found = {}
+    for name in names:
+        if name in _DOCUMENTATION or (name.startswith("_") and name not in _REFERRED):
+            continue
+        try:
+            setting = getattr(value, name, None)
+        except Exception:  # pylint: disable=broad-exception-caught
+            continue  # (of an alias of a type that is not defined)
+        if setting is not None and setting is not PydanticUndefined:
+            found[name] = setting
+    return found
+
+
+def _get_fields(cls: type) -> dict[str, Any]:
+    """
+    Gets the fields (and private attributes) of a pydantic model or dataclass,
+    or none for other classes. One that refers to classes defined after it is
+    completed first, as pydantic does when it is first used, so that its fields
+    are the same before and after.
+    """
+    model = issubclass(cls, BaseModel)
+    if not model and not is_pydantic_dataclass(cls):
+        return {}
+    if not getattr(cls, "__pydantic_complete__", True):
+        rebuild = (
+            cls.model_rebuild if model else functools.partial(rebuild_dataclass, cls)
+        )
+        try:
+            # (by the names of its own module, not those of this function)
+            rebuild(raise_errors=False, _parent_namespace_depth=0)
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass  # as the study finds when it uses the class
+    if model:
+        return {**cls.model_fields, **cls.__private_attributes__}
+    return dict(getattr(cls, "__pydantic_fields__"))
+
+
+def _get_annotations(cls: type) -> dict[str, Any]:
+    """
+    Gets the annotations by which pydantic validates a class that is not its
+    own: a dataclass, a named tuple, or a typed dictionary (none for others).
+    """
+    if not (
+        dataclasses.is_dataclass(cls)
+        or hasattr(cls, "__required_keys__")
+        or (issubclass(cls, tuple) and hasattr(cls, "_fields"))
+    ):
+        return {}
+    try:
+        return get_type_hints(cls, include_extras=True)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass  # (as text, of classes that a function defines)
+    try:
+        return dict(inspect.get_annotations(cls))
+    except Exception:  # pylint: disable=broad-exception-caught
+        return {}
 
 
 def _has_contents(cell: Any) -> bool:
@@ -359,10 +469,9 @@ class _Describer:
         (see `_RULES`), or by its type if none does.
         """
         seen = set() if seen is None else seen
-        if depth <= _MAX_DEPTH:
-            for test, rule in _RULES:
-                if isinstance(value, test) if isinstance(test, tuple) else test(value):
-                    return rule(self, value, depth, seen)
+        rule = _find_rule(value) if depth <= _MAX_DEPTH else None
+        if rule is not None:
+            return rule(self, value, depth, seen)
         if depth > _MAX_DEPTH or _has_state(value):
             self.unseen[_type(value)["type"]] = None
         self.note(type(value).__module__)
@@ -488,29 +597,36 @@ class _Describer:
     def model(self, value: BaseModel, depth: int, seen: set) -> dict:
         """
         Describes a pydantic model by its data, and the objects of the study's
-        own classes within it (see `own_objects`), if any. One of the study's
-        own classes is described by its class and its fields, as its data may
-        leave some out, and cannot always be given (such as of functions).
+        own classes within it (see `own_objects`), if any, or by its fields if
+        there is no JSON of its data (such as of a function). One of the
+        study's own classes is described by its class and its fields, as its
+        data may leave some out.
         """
         self.note(type(value).__module__)
         if not _is_own_object(value):
-            described = {**_type(value), **value.model_dump(mode="json")}
-            own = self.own_objects(value, depth, seen)
-            # (a key that is not the name of a field)
-            return {**described, "own objects": own} if own else described
+            try:
+                data = value.model_dump(mode="json")
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+            else:
+                own = self.own_objects(value, depth, seen)
+                # (a key that is not the name of a field)
+                return {
+                    **_type(value),
+                    **data,
+                    **({"own objects": own} if own else {}),
+                }
         if id(value) in seen:
             return {**_type(value), "recursive": True}
         seen = seen | {id(value)}
-        fields = {
-            **{name: getattr(value, name) for name in type(value).model_fields},
-            **(value.model_extra or {}),
-        }
-        private = self.without_state(value, value.__pydantic_private__ or {})
-        return {
-            **_type(value),
-            "class": self.klass(type(value), depth + 1, seen),
-            "attributes": self.describe({**fields, **private}, depth + 1, seen),
-        }
+        described = _type(value)
+        fields = {name: getattr(value, name) for name in type(value).model_fields}
+        fields.update(value.model_extra or {})
+        if _is_own_object(value):
+            described["class"] = self.klass(type(value), depth + 1, seen)
+            private = value.__pydantic_private__ or {}
+            fields.update(self.without_state(value, private))
+        return {**described, "attributes": self.describe(fields, depth + 1, seen)}
 
     def own_objects(self, value: Any, depth: int, seen: set) -> list:
         """
@@ -760,43 +876,29 @@ class _Describer:
     def klass(self, cls: type, depth: int, seen: set) -> dict:
         """
         Describes a class of the study's own (see `_is_own_module`): its name,
-        bases (other than `object`), and members: its functions (methods,
-        static and class methods, and the functions of properties) by their
-        code, and its constants, the values of an enumeration, in order, and
-        the fields of a pydantic model (see `field`), which its class does not
-        keep among its members.
+        bases (other than `object`), and members (see `member_of`), the values
+        of an enumeration, in order, and, of a pydantic model or dataclass, its
+        fields (see `field`), which it does not keep among its members, its
+        configuration, and its validators.
         """
         if id(cls) in seen:
             return {"class": cls.__qualname__, "recursive": True}
         seen = seen | {id(cls)}
+        fields = _get_fields(cls)
         members: dict[str, Any] = {}
+        decorators: list[Any] = []
         # (some versions of Python keep these among the members of the class)
         values = cls.__members__ if issubclass(cls, enum.Enum) else {}
         for name, member in sorted(vars(cls).items()):
             if name in _ANNOTATE or name in values:
                 continue
-            if isinstance(member, (staticmethod, classmethod)):
-                member = member.__func__
-            if isinstance(member, property):
-                members[name] = {
-                    part: self.function(accessor, depth + 1, seen)
-                    for part, accessor in (("get", member.fget), ("set", member.fset))
-                    if isinstance(accessor, types.FunctionType)
-                }
-            elif isinstance(member, types.FunctionType):
-                # (that of the hash of a frozen model is pydantic's, by its fields)
-                generated = str(member.__module__).partition(".")[0] == "pydantic"
-                members[name] = (
-                    {"name": _name(member)}
-                    if generated
-                    else self.function(member, depth + 1, seen)
-                )
-            elif not name.startswith("__") and _is_constant(member):
-                members[name] = self.describe(member, depth + 1, seen)
-        fields: dict[str, Any] = {}
-        if issubclass(cls, BaseModel):
-            fields = {**cls.model_fields, **cls.__private_attributes__}
-        described = {
+            if type(member).__name__ == "PydanticDescriptorProxy":
+                # (a validator of a class that is not pydantic's)
+                info = self.annotation(member.decorator_info, depth, seen)
+                decorators.append([name, info])
+                member = member.wrapped
+            members.update(self.member_of(cls, name, member, depth, seen))
+        described: dict[str, Any] = {
             "class": cls.__qualname__,
             "bases": [
                 self.describe(base, depth + 1, seen)
@@ -813,35 +915,166 @@ class _Describer:
             described["order"] = list(values)
         if fields:
             described["fields"] = {
-                name: self.field(field, cls.__module__, depth, seen)
-                for name, field in fields.items()
+                name: self.field(field, depth, seen) for name, field in fields.items()
+            }
+        # (validators apply in order)
+        kinds = getattr(cls, "__pydantic_decorators__", None)
+        for kind in dataclasses.fields(kinds) if kinds is not None else ():
+            for name, decorator in getattr(kinds, kind.name).items():
+                info = self.annotation(decorator.info, depth, seen)
+                decorators.append([kind.name, name, info])
+        if decorators:
+            described["decorators"] = decorators
+        config = getattr(
+            cls,
+            "model_config" if issubclass(cls, BaseModel) else "__pydantic_config__",
+            None,
+        )
+        if config:
+            described["config"] = {
+                name: self.annotation(setting, depth, seen)
+                for name, setting in config.items()
+                if name not in _DOCUMENTATION
             }
         return described
 
-    def field(self, field: Any, module: str, depth: int, seen: set) -> dict:
+    def member_of(  # pylint: disable=too-many-return-statements
+        self, cls: type, name: str, member: Any, depth: int, seen: set
+    ) -> dict[str, Any]:
         """
-        Describes a field (or a private attribute) of a pydantic model of a
-        module by what changes the values that it takes: its type and
-        constraints, the validators and classes of the study's own that these
-        refer to, and its default, or the function of it.
+        Describes a member of a class of the study's own, by its name, if it
+        changes results: a function (a method, a static or class method, or
+        the functions of a property) by its code, and other values (such as
+        constants) as any other, but mutable containers, which are often state
+        (such as registries), and are noted as unseen unless empty.
         """
-        annotation = getattr(field, "annotation", None)
-        constraints = getattr(field, "metadata", ())
-        described: dict[str, Any] = {
-            "type": _text(annotation),
-            "constraints": [_text(item) for item in constraints],
-            "uses": [
-                self.reference(getattr(part, "func", part), module, (), depth, seen)
-                for part in (*_parts(annotation), *constraints)
-                if _is_own_class(part) or callable(getattr(part, "func", None))
-            ],
+        if isinstance(member, (staticmethod, classmethod)):
+            member = member.__func__
+        if isinstance(member, functools.cached_property):
+            member = member.func
+        if isinstance(member, property):
+            accessors = (("get", member.fget), ("set", member.fset))
+            return {
+                name: {
+                    part: self.function(accessor, depth + 1, seen)
+                    for part, accessor in accessors
+                    if isinstance(accessor, types.FunctionType)
+                }
+            }
+        if isinstance(member, types.FunctionType):
+            if str(member.__module__).partition(".")[0] == "pydantic":
+                return {name: self.generated(member, depth, seen)}
+            return {name: self.function(member, depth + 1, seen)}
+        if name.startswith("__") or name in _KEPT:
+            return {}
+        if not _is_constant(member):
+            if issubclass(cls, enum.Enum):
+                return {}  # (what Python keeps of its members)
+            if isinstance(member, _MUTABLE):
+                if member:
+                    kind = f"a {type(member).__name__}"
+                    self.unseen[f"{cls.__qualname__}.{name} ({kind})"] = None
+                return {}
+            if hasattr(type(member), "__get__") and not _is_own_object(member):
+                return {}  # (such as those of slots)
+        return {name: self.describe(member, depth + 1, seen)}
+
+    def generated(self, function: types.FunctionType, depth: int, seen: set) -> dict:
+        """
+        Describes a function that pydantic generates for a class (such as the
+        hash of a frozen model, by its fields) by its name, and the functions
+        of the study's own that it calls (as some versions of pydantic wrap
+        the `model_post_init` of a model).
+        """
+        wrapped = [
+            self.function(cell.cell_contents, depth + 1, seen)
+            for cell in function.__closure__ or ()
+            if _has_contents(cell)
+            and isinstance(cell.cell_contents, types.FunctionType)
+            and _is_own_module(cell.cell_contents.__module__)
+        ]
+        return {"name": _name(function), **({"wrapped": wrapped} if wrapped else {})}
+
+    def field(self, field: FieldInfo | ModelPrivateAttr, depth: int, seen: set) -> dict:
+        """
+        Describes a field (or a private attribute) of a pydantic class by what
+        changes the values that it takes: its type and constraints (see
+        `annotation`), its default, or the function of it, and its other
+        settings, such as its alias.
+        """
+        settings = _settings(field)
+        described: dict[str, Any] = {}
+        if "default" in settings or field.default is None:
+            default = settings.pop("default", None)
+            described["default"] = self.describe(default, depth + 1, seen)
+        return {
+            **described,
+            **{
+                name: self.annotation(setting, depth, seen)
+                for name, setting in settings.items()
+            },
         }
-        if field.default is not PydanticUndefined:
-            described["default"] = self.describe(field.default, depth + 1, seen)
-        if field.default_factory is not None:
-            described["factory"] = self.reference(
-                field.default_factory, module, (), depth, seen
-            )
+
+    def annotation(  # pylint: disable=too-many-return-statements
+        self, value: Any, depth: int, seen: set
+    ) -> Any:
+        """
+        Describes an annotation by which pydantic validates values, or a part
+        of one: a type by its origin and arguments, a class of the study's own
+        by its code and its own annotations, the constraints, validators, and
+        settings of pydantic by their attributes, functions as the globals of
+        a function are (see `reference`), and other objects by their text,
+        unless a rule describes them.
+        """
+        if _is_own_class(value):
+            return self.annotated_class(value, depth + 1, seen)
+        if isinstance(value, (list, tuple)):
+            return [self.annotation(item, depth, seen) for item in value]
+        if isinstance(value, (FieldInfo, ModelPrivateAttr)):
+            return self.field(value, depth, seen)
+        if get_origin(value) is not None:
+            return {
+                "origin": self.annotation(get_origin(value), depth, seen),
+                "arguments": self.annotation(get_args(value), depth, seen),
+            }
+        if isinstance(value, re.Pattern):  # (whose text may be cut short)
+            return {"pattern": value.pattern, "flags": value.flags}
+        annotates = type(value).__module__.partition(".")[0] in _ANNOTATORS
+        if _find_rule(value) is not None and not (annotates and _is_dataclass(value)):
+            return self.reference(value, "", (), depth, seen)
+        if id(value) in seen:
+            return {**_type(value), "recursive": True}
+        settings = _settings(value) if annotates else {}
+        if not settings:
+            self.note(type(value).__module__)
+            return {"text": _text(value)}
+        seen = seen | {id(value)}
+        return {
+            **_type(value),
+            **{
+                name: self.annotation(setting, depth, seen)
+                for name, setting in settings.items()
+            },
+        }
+
+    def annotated_class(self, cls: type, depth: int, seen: set) -> dict:
+        """
+        Describes a class of the study's own that is the type of a field, as
+        `klass` does, and by the annotations and the keys that pydantic
+        validates it by, if it is not pydantic's.
+        """
+        described = self.klass(cls, depth, seen)
+        if id(cls) in seen or issubclass(cls, BaseModel) or is_pydantic_dataclass(cls):
+            return described
+        seen = seen | {id(cls)}
+        annotations = {
+            name: self.annotation(annotation, depth, seen)
+            for name, annotation in _get_annotations(cls).items()
+        }
+        if annotations:
+            described["annotations"] = annotations
+        if hasattr(cls, "__required_keys__"):
+            described["required"] = sorted(cls.__required_keys__)
         return described
 
     def instance(self, value: Any, depth: int, seen: set) -> dict:
@@ -875,7 +1108,7 @@ class _Describer:
         """
         kept = {}
         for name, attribute in attributes.items():
-            if not isinstance(attribute, (list, dict, set, bytearray)):
+            if not isinstance(attribute, _MUTABLE):
                 kept[name] = attribute
             elif attribute:
                 kind = f"a {type(attribute).__name__}"
@@ -913,6 +1146,8 @@ _RULES: tuple[tuple[tuple[type, ...] | Callable[[Any], bool], Callable], ...] = 
     # frames by hashes of their data (see `_Describer.array` and `_frame`), and
     # geometries by a hash of their well-known binary
     ((BaseModel,), _Describer.model),
+    # (as the defaults of the fields of other dataclasses)
+    ((FieldInfo, ModelPrivateAttr), _Describer.field),
     ((np.ndarray,), _Describer.array),
     ((pd.DataFrame, pd.Series), lambda _, value, *__: _frame(value)),
     (
@@ -951,6 +1186,14 @@ _RULES: tuple[tuple[tuple[type, ...] | Callable[[Any], bool], Callable], ...] = 
 """What values are described by (see the module): the first rule whose test
 (types, or a predicate) a value matches describes it, and a value that
 matches none is described by its type (as is one nested too deep)."""
+
+
+def _find_rule(value: Any) -> Callable | None:
+    """Finds the first rule that a value matches (see `_RULES`), if any."""
+    for test, rule in _RULES:
+        if isinstance(value, test) if isinstance(test, tuple) else test(value):
+            return rule
+    return None
 
 
 def describe(value: Any) -> Any:
