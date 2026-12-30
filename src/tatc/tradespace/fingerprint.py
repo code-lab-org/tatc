@@ -14,6 +14,9 @@ values they close over, and their defaults), or are within other values:
     durations, slices, and ranges) and their containers (lists, tuples, sets, and
     dictionaries, also as globals, such as a dictionary of instruments),
     long ones by a hash of their items;
+  - paths, decimals and fractions, UUIDs, addresses of networks, URLs, and
+    regular expressions, by their text;
+  - types with arguments, such as `list[float]`, and aliases of types;
   - pydantic models (such as satellites and instruments);
   - arrays and data frames (by a hash of their data, with geometries by
     their well-known binary and coordinate reference system), and
@@ -73,7 +76,9 @@ values they close over, and their defaults), or are within other values:
 A store or a cache on disk without a namespace gives a warning of the state
 that a definition leaves out of the objects that it describes (see
 `warn_unseen`): the mutable containers of the study's own classes and their
-objects (unless empty), and the state of objects described by type.
+objects (unless empty), what these objects keep by the names of their cached
+properties (whether they computed it or were given it), and the state of
+objects described by type.
 
 TAT-C is described by the source of the modules that the values depend on:
 the modules that define the functions, classes, and objects of TAT-C they
@@ -109,17 +114,28 @@ import sys
 import types
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
-from pathlib import Path
+from decimal import Decimal
+from fractions import Fraction
+from ipaddress import (
+    IPv4Address,
+    IPv4Interface,
+    IPv4Network,
+    IPv6Address,
+    IPv6Interface,
+    IPv6Network,
+)
+from pathlib import Path, PurePath
 from typing import Any, get_args, get_origin, get_type_hints
+from uuid import UUID
 
 import numpy as np
 import pandas as pd
 import shapely
 import typing_extensions
-from pydantic import BaseModel
+from pydantic import BaseModel, networks
 from pydantic.dataclasses import is_pydantic_dataclass, rebuild_dataclass
 from pydantic.fields import FieldInfo, ModelPrivateAttr
-from pydantic_core import PydanticUndefined
+from pydantic_core import MultiHostUrl, PydanticUndefined, Url
 
 from .._core.warnings import warn as _warn
 from .hashing import canonical, digest
@@ -137,6 +153,9 @@ from .sources import (
     _get_dependencies,
     _hash,
 )
+
+if sys.version_info >= (3, 14):
+    import annotationlib
 
 _MAX_DEPTH = 24
 """The deepest nesting described, beyond which values are described by type."""
@@ -178,9 +197,35 @@ _REFERRED = (
     "__bound__",
     "__constraints__",
     "__default__",
+    "__type_params__",
 )
 """The attributes by which types refer to others: those of aliases, new types,
 and type variables."""
+
+_VARIABLES = ("ParamSpec", "TypeVar", "TypeVarTuple")
+"""The types of type variables, which are told apart by their names."""
+
+_TEXTUAL = (
+    PurePath,
+    Decimal,
+    Fraction,
+    UUID,
+    IPv4Address,
+    IPv4Interface,
+    IPv4Network,
+    IPv6Address,
+    IPv6Interface,
+    IPv6Network,
+    Url,
+    MultiHostUrl,
+    # (the bases of URLs in later versions of pydantic)
+    *(
+        getattr(networks, name)
+        for name in ("_BaseUrl", "_BaseMultiHostUrl")
+        if hasattr(networks, name)
+    ),
+)
+"""The types of values that their text gives in full."""
 
 _NO_DEFAULT = getattr(typing_extensions, "NoDefault", None)
 """The default of type variables without one (`None` is a default)."""
@@ -223,7 +268,25 @@ def _has_fingerprint(value: Any) -> bool:
 
 def _is_own_class(value: Any) -> bool:
     """Whether a value is a class of the study's own (see `_is_own_module`)."""
-    return isinstance(value, type) and _is_own_module(value.__module__)
+    return (
+        isinstance(value, type)
+        and not _is_type_form(value)
+        and _is_own_module(value.__module__)
+    )
+
+
+def _is_type_form(value: Any) -> bool:
+    """
+    Whether a value is a type with arguments (such as `list[float]`, which
+    Python 3.10 takes as a class) or an alias of a type, not a class.
+    """
+    origin = get_origin(value)
+    return (origin is not None and origin is not value) or _is_alias(value)
+
+
+def _is_alias(value: Any) -> bool:
+    """Whether a value is an alias of a type (as by a `type` statement)."""
+    return type(value).__name__ == "TypeAliasType"
 
 
 def _is_own_object(value: Any) -> bool:
@@ -341,6 +404,8 @@ def _settings(value: Any) -> dict[str, Any]:
             continue
         if setting is not None or name == "__default__":
             found[name] = setting
+    if type(value).__name__ in _VARIABLES:
+        found["__name__"] = value.__name__
     return found
 
 
@@ -380,10 +445,11 @@ def _get_values(value: BaseModel) -> dict[str, Any]:
     }
 
 
-def _has_sets(value: Any, within: frozenset = frozenset()) -> bool:
+def _has_sets(value: Any, visited: set[int] | None = None) -> bool:
     """
     Whether a value is or holds a set, whose items the data of a pydantic model
-    gives in an order that differs in every process.
+    gives in an order that differs in every process (but in the values already
+    `visited`, by identity).
     """
     if isinstance(value, (set, frozenset)):
         return True
@@ -400,10 +466,16 @@ def _has_sets(value: Any, within: frozenset = frozenset()) -> bool:
         items = [getattr(value, f.name, None) for f in dataclasses.fields(value)]
     else:
         return False
-    if id(value) in within:
+    visited = set() if visited is None else visited
+    if id(value) in visited:
         return False
-    within = within | {id(value)}
-    return any(_has_sets(item, within) for item in items)
+    visited.add(id(value))
+    return any(_has_sets(item, visited) for item in items)
+
+
+def _name_of(value: Any) -> str:
+    """Gets the name of a class, or of an alias of a type."""
+    return getattr(value, "__qualname__", None) or value.__name__
 
 
 def _is_decorated(member: Any) -> bool:
@@ -441,14 +513,44 @@ def _get_annotations(cls: type) -> dict[str, Any]:
         or _is_named_tuple(cls)
     ):
         return {}
+    return _evaluate_annotations(cls)
+
+
+def _evaluate_annotations(cls: type) -> dict[str, Any]:
+    """Gets the annotations of a class, or their text if they refer to what is
+    not defined in its module (such as to classes that a function defines)."""
     try:
         return get_type_hints(cls, include_extras=True)
     except Exception:  # pylint: disable=broad-exception-caught
-        pass  # (as text, of classes that a function defines)
+        return _get_own_annotations(cls)
+
+
+def _get_own_annotations(cls: type) -> dict[str, Any]:
+    """Gets the annotations of a class, but those of its bases, as given."""
     try:
         return dict(inspect.get_annotations(cls))
     except Exception:  # pylint: disable=broad-exception-caught
-        return {}
+        pass  # (from Python 3.14, of which some refer to what is not defined)
+    if sys.version_info >= (3, 14):
+        try:
+            return annotationlib.get_annotations(
+                cls, format=annotationlib.Format.FORWARDREF
+            )
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+    return {}
+
+
+def _get_extra(cls: type) -> Any:
+    """Gets the annotation of a pydantic model by which it validates the fields
+    that it does not declare, if it has one of its own (or `None`)."""
+    name = "__pydantic_extra__"
+    own = _get_own_annotations(cls)
+    if name not in own:
+        return None
+    # (evaluated alone, as others of a model may not be)
+    alone = {"__annotations__": {name: own[name]}, "__module__": cls.__module__}
+    return _evaluate_annotations(type(cls.__name__, (), alone)).get(name)
 
 
 def _has_contents(cell: Any) -> bool:
@@ -504,7 +606,7 @@ class _Describer:
     the modules of the package that they depend on.
     """
 
-    def __init__(self):
+    def __init__(self, names: Mapping[int, str] | None = None):
         self.modules: set[str] = set()
         """The modules of the package that the described values refer to."""
         self.unseen: dict[str, None] = {}
@@ -513,8 +615,11 @@ class _Describer:
         self.named: list[Any] = []
         """The classes of the study's own (and aliases of types) that the
         described values refer to, each once, in order."""
-        self.names: dict[int, str] = {}
-        """The names by which descriptions refer to these, by identity."""
+        self.known: set[int] = set()
+        """The identities of these."""
+        self.names = names or {}
+        """The names by which descriptions refer to these, by identity, of
+        those that are not known by their own (see `_tell_apart`)."""
 
     def note(self, module: Any) -> None:
         """Notes a module that a value refers to (if it is of the package)."""
@@ -538,29 +643,24 @@ class _Describer:
     def name(self, value: Any) -> str:
         """
         Names a class (or an alias of a type), which is described apart (see
-        `describe_named`): by its name, with a number if others have the same.
+        `describe_named`).
         """
-        if id(value) not in self.names:
-            name = getattr(value, "__qualname__", None) or value.__name__
-            same = sum(
-                name == (getattr(other, "__qualname__", None) or other.__name__)
-                for other in self.named
-            )
-            self.names[id(value)] = f"{name} ({same + 1})" if same else name
+        if id(value) not in self.known:
+            self.known.add(id(value))
             self.named.append(value)
-        return self.names[id(value)]
+        return self.names.get(id(value)) or _name_of(value)
 
-    def describe_named(self) -> dict[str, dict]:
+    def describe_named(self) -> list[dict]:
         """
         Describes the classes (and aliases of types) that the described values
-        refer to, and those that these refer to in turn, each once, by name.
-        However they refer to one another, each is described from its own
-        members only, so that neither the number of paths to it nor their
-        order matters.
+        refer to, and those that these refer to in turn, each once (in the
+        order of `named`). However they refer to one another, each is described
+        from its own members only, so that neither the number of paths to it
+        nor their order matters.
         """
-        found = {}
+        found = []
         for value in self.named:  # (more are added as these are described)
-            found[self.name(value)] = (
+            found.append(
                 self.class_of(value)
                 if isinstance(value, type)
                 else {
@@ -965,6 +1065,26 @@ class _Describer:
                     getattr(cls, "__extra_items__", None), depth, seen
                 ),
             }
+        # the metadata of fields and the type of extra fields by which pydantic
+        # validates, and the arguments of generic bases (with the order of the
+        # type variables)
+        metadata = {
+            name: {
+                str(key): self.annotation(setting, depth, seen)
+                for key, setting in field.metadata.items()
+                if key not in _DOCUMENTATION
+            }
+            for name, field in vars(cls).get("__dataclass_fields__", {}).items()
+            if field.metadata
+        }
+        extra = _get_extra(cls) if issubclass(cls, BaseModel) else None
+        generic = [b for b in vars(cls).get("__orig_bases__", ()) if _is_type_form(b)]
+        optional = {
+            "metadata": metadata,
+            "extra": None if extra is None else self.annotation(extra, depth, seen),
+            "generic bases": self.annotation(generic, depth, seen),
+        }
+        described.update({key: part for key, part in optional.items() if part})
         # validators, which apply in order: those of a class that is not
         # pydantic's are among its members
         decorators = [
@@ -1083,7 +1203,7 @@ class _Describer:
         a function are (see `reference`), and other objects by their text,
         unless a rule describes them.
         """
-        if type(value).__name__ == "TypeAliasType":
+        if _is_alias(value):
             return {"alias": self.name(value)}
         if (
             _is_own_object(value)
@@ -1098,13 +1218,11 @@ class _Describer:
             return [self.annotation(item, depth, seen) for item in value]
         if isinstance(value, (FieldInfo, ModelPrivateAttr)):
             return self.field(value, depth, seen)
-        if get_origin(value) is not None:
+        if _is_type_form(value):
             return {
                 "origin": self.annotation(get_origin(value), depth, seen),
                 "arguments": self.annotation(get_args(value), depth, seen),
             }
-        if isinstance(value, re.Pattern):  # (whose text may be cut short)
-            return {"pattern": value.pattern, "flags": value.flags}
         annotates = type(value).__module__.partition(".")[0] in _ANNOTATORS
         if _find_rule(value) is not None and not (annotates and _is_dataclass(value)):
             return self.reference(value, "", (), depth, seen)
@@ -1154,13 +1272,16 @@ class _Describer:
         """
         Gets the attributes of an object but its cached properties, which its
         class computes when they are first used, and those that are mutable
-        containers, which are noted as unseen, unless they are empty (as
-        those are likely to be records of calls).
+        containers. Both are noted as unseen (as a cached property may also be
+        given another value), but containers that are empty (as those are likely
+        to be records of calls).
         """
         kept = {}
         for name, attribute in attributes.items():
             declared = inspect.getattr_static(type(value), name, None)
             if isinstance(declared, functools.cached_property):
+                kind = "a cached property"
+                self.unseen[f"{type(value).__qualname__}.{name} ({kind})"] = None
                 continue
             if not isinstance(attribute, _MUTABLE):
                 kept[name] = attribute
@@ -1182,6 +1303,18 @@ _RULES: tuple[tuple[tuple[type, ...] | Callable[[Any], bool], Callable], ...] = 
     ((timedelta,), lambda _, value, *__: {"timedelta": value.total_seconds()}),
     # (compiled code has slices as constants from Python 3.14)
     ((complex,), lambda _, value, *__: {**_type(value), "value": repr(value)}),
+    (
+        lambda value: isinstance(value, _TEXTUAL) and not _is_own_object(value),
+        lambda _, value, *__: {**_type(value), "text": str(value)},
+    ),
+    (  # (whose own text may be cut short)
+        (re.Pattern,),
+        lambda _, value, *__: {
+            **_type(value),
+            "pattern": str(value.pattern),
+            "flags": value.flags,
+        },
+    ),
     (
         (slice, range),
         lambda describer, value, depth, seen: {
@@ -1216,6 +1349,7 @@ _RULES: tuple[tuple[tuple[type, ...] | Callable[[Any], bool], Callable], ...] = 
     ((functools.partial,), _Describer.partial),
     ((types.MethodType,), _Describer.method),
     (lambda value: _wrapped(value) is not None, _Describer.wrapper),
+    (_is_type_form, _Describer.annotation),
     # by code
     ((types.CodeType,), _Describer.code),
     ((types.FunctionType,), _Describer.function),
@@ -1261,10 +1395,53 @@ def describe(value: Any) -> Any:
         Any: the description, as plain data (with those of the classes of the
             study's own that it refers to, if any)
     """
-    describer = _Describer()
-    described = describer.describe(value)
-    classes = describer.describe_named()
-    return {"value": described, "classes": classes} if classes else described
+    _, described, classes = _describe_all({"value": value})
+    return {**described, "classes": classes} if classes else described["value"]
+
+
+def _describe_all(values: Mapping[str, Any]) -> tuple[_Describer, dict, dict]:
+    """
+    Describes values by name, and, by name, the classes of the study's own that
+    they refer to (see `_Describer.describe_named`).
+
+    Classes of the same name (such as those that a function makes) are told
+    apart by their descriptions, which may in turn refer to others of the same
+    name. The values are therefore described again with the names that tell
+    them apart (see `_tell_apart`), until these tell no more of them apart.
+    """
+    names: dict[int, str] = {}
+    kept = []  # (so that the identities of classes remain their own)
+    while True:
+        describer = _Describer(names)
+        kept.append(describer)
+        described = {name: describer.describe(value) for name, value in values.items()}
+        classes = describer.describe_named()
+        labels = [describer.name(value) for value in describer.named]
+        found = _tell_apart(describer.named, classes)
+        if len(set(found.values())) <= len(set(labels)):
+            return describer, described, dict(zip(labels, classes))
+        names = found
+
+
+def _tell_apart(named: Sequence[Any], classes: Sequence[dict]) -> dict[int, str]:
+    """
+    Names classes, by identity: by their own names, with a number if others of
+    the same name have other descriptions. The numbers are in the order of the
+    descriptions (first without their code, so that they are likely to be the
+    same after it is edited), rather than in the order in which the classes are
+    met, which differs in every process for those of a set.
+    """
+    keys: dict[str, dict[int, tuple[str, str]]] = {}
+    for value, described in zip(named, classes):
+        key = canonical(_without_code(described)), canonical(described)
+        keys.setdefault(_name_of(value), {})[id(value)] = key
+    found = {}
+    for name, group in keys.items():
+        order = {key: i for i, key in enumerate(sorted(set(group.values())))}
+        for identity, key in group.items():
+            number = order[key] + 1
+            found[identity] = f"{name} ({number})" if number > 1 else name
+    return found
 
 
 def get_definition(*values: Any, **named: Any) -> dict:
@@ -1295,10 +1472,9 @@ def _define(*values: Any, **named: Any) -> tuple[dict, list[str]]:
     own classes that are lists, dictionaries, or sets (but empty ones), by
     name, and other objects that are described only by their type, by type.
     """
-    describer = _Describer()
-    described = {str(i): describer.describe(value) for i, value in enumerate(values)}
-    described.update({name: describer.describe(value) for name, value in named.items()})
-    classes = describer.describe_named()
+    describer, described, classes = _describe_all(
+        {**{str(i): value for i, value in enumerate(values)}, **named}
+    )
     modules, resources = _get_dependencies(describer.modules)
     files = _module_files()
     definition = {
