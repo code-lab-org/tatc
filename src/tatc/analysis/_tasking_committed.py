@@ -9,7 +9,7 @@ one keeps, as fixed images on the timelines of satellites.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -18,14 +18,13 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from ..schemas import Satellite
 from .._core.geometry import hash_geometries
 from .._core.results import get_span_seconds
 from .._core.time import to_utc_timestamp
+from ._imagers import Imager, Opportunities
 from ._inputs import to_geographic
-from ._pointing import NADIR_VIEW, _get_slew_angle, _Pointing
-from ._scheduler import Scheduler, Timelines
-from ._timelines import _Image
+from ._pointing import NADIR_VIEW, get_slew_angle, Pointing
+from ._timelines import Image, Timelines
 from .communications.commanding import compute_command_times
 
 _COLUMNS = ("request", "satellite", "start", "end")
@@ -64,30 +63,9 @@ def get_releases(
     return dict(zip(names, commanded.fillna(pd.Timestamp.max.tz_localize("UTC"))))
 
 
-@dataclass
-class CommittedImages:
-    """
-    The committed images of a schedule.
-
-    Attributes:
-        timelines (dict[str, list[_Image]]): Those of each satellite with any
-            (by name), in order.
-        records (dict[int, Any]): The fields of the opportunity of each (by
-            label, all negative), as those of the others.
-        pointings (dict[int, _Pointing]): The pointing of each (by label).
-        failed (dict[int, bool] | None): Whether each failed (by label), or
-            `None` if none are given to have or not.
-    """
-
-    timelines: Timelines = field(default_factory=dict)
-    records: dict[int, Any] = field(default_factory=dict)
-    pointings: dict[int, _Pointing] = field(default_factory=dict)
-    failed: dict[int, bool] | None = None
-
-
 def check_committed(
     images: gpd.GeoDataFrame,
-    imagers: Mapping[str, tuple[Satellite, int]],
+    imagers: Mapping[str, Imager],
     period: tuple[pd.Timestamp, pd.Timestamp],
 ) -> gpd.GeoDataFrame:
     """
@@ -96,8 +74,7 @@ def check_committed(
 
     Args:
         images (geopandas.GeoDataFrame): The images (see `schedule_tasks`).
-        imagers (Mapping[str, tuple[Satellite, int]]): Each satellite that
-            images, and the index of its instrument that does.
+        imagers (Mapping[str, Imager]): The satellites that image, by name.
         period (tuple[pandas.Timestamp, pandas.Timestamp]): The period.
 
     Returns:
@@ -132,11 +109,11 @@ def check_committed(
     ).set_geometry("geometry")
     if "instrument" in images.columns:
         for name, instrument in zip(images["satellite"], images["instrument"]):
-            satellite, index = imagers[name]
-            if instrument != satellite.instruments[index].name:
+            expected = imagers[name].instrument.name
+            if instrument != expected:
                 raise ValueError(
                     f"committed images by instrument {instrument!r} of satellite "
-                    f"{name!r}, which images by {satellite.instruments[index].name!r}"
+                    f"{name!r}, which images by {expected!r}"
                 )
     if not (images["start"] < images["end"]).all():
         raise ValueError("each committed image must end after it starts")
@@ -183,7 +160,7 @@ def _find_opportunity(image: Any, opportunities: pd.DataFrame) -> int | None:
     return None if len(found) == 0 else found[0]
 
 
-def _get_given_pointing(image: Any, step: timedelta) -> _Pointing:
+def _get_given_pointing(image: Any, step: timedelta) -> Pointing:
     """
     Gets the pointing of an image by its own angles, sampled at a step from
     its start. Those at one time, such as at the epoch of a plan's image, do
@@ -200,66 +177,60 @@ def _get_given_pointing(image: Any, step: timedelta) -> _Pointing:
         np.isfinite(np.asarray(a, dtype=float)).all() for a in angles if a is not None
     ):
         raise ValueError("the angles of committed images must be finite")
-    return _Pointing.from_samples(image.start, step, *angles)
+    return Pointing.from_samples(image.start, step, *angles)
 
 
 def build_committed(
     images: gpd.GeoDataFrame,
-    imagers: Mapping[str, tuple[Satellite, int]],
-    step: timedelta,
+    opportunities: Opportunities,
     volume_of: Callable[[Any, str, timedelta], float],
-    sampled: tuple[pd.DataFrame, Callable[[int], _Pointing]] | None,
-) -> CommittedImages:
+) -> Timelines:
     """
-    Builds the committed images of the timelines of satellites.
+    Builds the committed images of the timelines of satellites, each with an
+    opportunity of its own (whose label is -1 less its position among them),
+    which is added to the others.
 
     Args:
         images (geopandas.GeoDataFrame): The images (see `check_committed`).
-        imagers (Mapping[str, tuple[Satellite, int]]): Each satellite that
-            images, and the index of its instrument that does.
-        step (datetime.timedelta): The step at which to sample pointings.
+        opportunities (Opportunities): The opportunities (changed).
         volume_of (Callable[[Any, str, timedelta], float]): Gets the volume
             (bits) of the image of a request by a satellite, of a duration,
             for those not given.
-        sampled (tuple[pandas.DataFrame, Callable[[int], _Pointing]] | None):
-            Given opportunities with angles, and the pointing of each, or
-            `None` for the pointings of the satellites.
 
     Returns:
-        CommittedImages: The images.
+        dict[str, list[Image]]: The images of each satellite with any (by
+            name), in order.
 
     Raises:
         ValueError: If opportunities are given with angles, and an image is
             neither within one nor has angles sampled over it.
     """
-    result = CommittedImages()
-    volumes = _get_numbers(images, "volume")
-    if "failed" in images.columns:
-        result.failed = {
-            -1 - k: bool(value) for k, value in enumerate(get_failed(images))
-        }
+    timelines: Timelines = {}
+    volumes, failed = _get_numbers(images, "volume"), get_failed(images)
     hashes = hash_geometries(images.geometry)
     for k, image in enumerate(images.itertuples(index=False)):
-        label = -1 - k
-        satellite, index = imagers[image.satellite]
-        opportunity = None if sampled is None else _find_opportunity(image, sampled[0])
-        if sampled is None:
-            pointing = _Pointing(
-                satellite,
-                satellite.instruments[index],
+        imager, step = opportunities.imagers[image.satellite], opportunities.step
+        within = None
+        if opportunities.is_sampled:
+            within = _find_opportunity(image, opportunities.frame)
+        if not opportunities.is_sampled:
+            pointing = Pointing(
+                imager.satellite,
+                imager.instrument,
                 image.geometry,
                 image.start,
                 image.end,
                 step,
             )
-        elif opportunity is not None:
-            pointing = sampled[1](opportunity)
+        elif within is not None:
+            pointing = opportunities.get_pointing(within)
         else:
             pointing = _get_given_pointing(image, step)
         volume = volumes[k]
         if np.isnan(volume):
             volume = volume_of(image.request, image.satellite, image.end - image.start)
-        result.records[label] = SimpleNamespace(
+        label = -1 - k
+        record = SimpleNamespace(
             request=image.request,
             target_hash=hashes[k],
             geometry=image.geometry,
@@ -267,9 +238,9 @@ def build_committed(
             start=image.start,
             end=image.end,
         )
-        result.pointings[label] = pointing
-        result.timelines.setdefault(image.satellite, []).append(
-            _Image(
+        opportunities.add(label, record, pointing)
+        timelines.setdefault(image.satellite, []).append(
+            Image(
                 image.request,
                 image.satellite,
                 label,
@@ -279,13 +250,14 @@ def build_committed(
                 pointing.view(image.end),
                 volume=volume,
                 fixed=True,
+                failed=bool(failed[k]),
             )
         )
-    return result
+    return timelines
 
 
 def _get_angle_tolerance(
-    satellite: Satellite, index: int, target: Any, time: pd.Timestamp, step: timedelta
+    imager: Imager, target: Any, time: pd.Timestamp, step: timedelta
 ) -> float:
     """
     Gets the most (degrees) by which the view of a target at a time may differ
@@ -293,8 +265,8 @@ def _get_angle_tolerance(
     opportunity of an earlier plan: an eighth of the second difference of the
     angles over the step, doubled as that changes.
     """
-    around = _Pointing(
-        satellite, satellite.instruments[index], target, time - step, time + step, step
+    around = Pointing(
+        imager.satellite, imager.instrument, target, time - step, time + step, step
     )
     return float(
         sum(np.abs(np.diff(angles, 2)).max() for angles in (around.roll, around.pitch))
@@ -303,24 +275,19 @@ def _get_angle_tolerance(
 
 
 def keep_slews(
-    images: gpd.GeoDataFrame,
-    committed: CommittedImages,
-    scheduler: Scheduler,
-    sampling: tuple[Mapping[str, tuple[Satellite, int]], timedelta] | None = None,
+    images: gpd.GeoDataFrame, timelines: Timelines, opportunities: Opportunities
 ) -> None:
     """
     Keeps the given time of the slew to each committed image, if it is from
     the image before it, rather than that of the new plan's pointings, which
-    are sampled at other times than those of the earlier plan.
+    are sampled at other times than those of the earlier plan (but for given
+    angles, whose views are the same in both plans).
 
     Args:
         images (geopandas.GeoDataFrame): The images (see `check_committed`).
-        committed (CommittedImages): Those of the timelines (changed).
-        scheduler (Scheduler): The scheduler.
-        sampling (tuple[Mapping[str, tuple[Satellite, int]], timedelta] | None):
-            Each satellite that images with the index of its instrument, and
-            the step at which their pointings are sampled, or `None` for given
-            angles, whose views are the same in both plans.
+        timelines (dict[str, list[Image]]): Those of each satellite (changed).
+        opportunities (Opportunities): The opportunities, with those of the
+            images.
 
     Raises:
         ValueError: If the times are numbers rather than spans of time.
@@ -329,20 +296,20 @@ def keep_slews(
         return
     given = get_span_seconds(images, "slew_time").to_numpy()
 
-    def get_tolerance(image: _Image, time: pd.Timestamp) -> float:
-        imagers, step = sampling
-        target = committed.records[image.opportunity].geometry
-        return _get_angle_tolerance(*imagers[image.satellite], target, time, step)
+    def get_tolerance(image: Image, time: pd.Timestamp) -> float:
+        imager = opportunities.imagers[image.satellite]
+        target = opportunities.records[image.opportunity].geometry
+        return _get_angle_tolerance(imager, target, time, opportunities.step)
 
-    for name, timeline in committed.timelines.items():
-        agility = scheduler.agility_of(name)
+    for name, timeline in timelines.items():
+        agility = opportunities.imagers[name].agility
         previous = None
         for image in timeline:
             view = NADIR_VIEW if previous is None else previous.last
-            angle = _get_slew_angle(agility, view, image.first)
+            angle = get_slew_angle(agility, view, image.first)
             seconds = given[-1 - image.opportunity]
             is_same = abs(seconds - agility.get_slew_time(angle)) <= _SLEW_TOLERANCE
-            if not is_same and sampling is not None and np.isfinite(seconds):
+            if not is_same and not opportunities.is_sampled and np.isfinite(seconds):
                 tolerance = get_tolerance(image, image.start)
                 if previous is not None:
                     tolerance += get_tolerance(previous, previous.end)
@@ -359,14 +326,16 @@ def keep_slews(
             previous = image
 
 
-def check_resources(committed: CommittedImages, scheduler: Scheduler) -> None:
+def check_resources(timelines: Timelines, imagers: Mapping[str, Imager]) -> None:
     """
     Checks that the storage and battery of each satellite allow its committed
     images. To the rounding of their slews, a battery allows what they take.
 
     Args:
-        committed (CommittedImages): The committed images.
-        scheduler (Scheduler): The scheduler (whose limits may be replaced).
+        timelines (dict[str, list[Image]]): The committed images of each
+            satellite.
+        imagers (Mapping[str, Imager]): The satellites that image, by name
+            (the limits of whose batteries may be replaced).
 
     Raises:
         ValueError: If they do not.
@@ -375,21 +344,21 @@ def check_resources(committed: CommittedImages, scheduler: Scheduler) -> None:
         ": give the downlinks and options of their plan, or leave out those that "
         "are not to be"
     )
-    for name, timeline in committed.timelines.items():
-        storage = scheduler.storages.get(name)
-        if storage is not None and not storage.is_within(timeline):
+    for name, timeline in timelines.items():
+        imager = imagers[name]
+        if imager.storage is not None and not imager.storage.is_within(timeline):
             raise ValueError(
                 f"the committed images do not fit the storage of satellite {name!r}"
                 + advice
             )
-        battery = scheduler.batteries.get(name)
+        battery = imager.battery
         if battery is None:
             continue
-        most = scheduler.get_charge(timeline, name).discharged.max()
+        most = imager.get_charge(timeline).discharged.max()
         if most > battery.allowed * (1 + _ENERGY_TOLERANCE):
             raise ValueError(
                 f"the battery of satellite {name!r} does not power its committed "
                 "images" + advice
             )
         if most > battery.allowed:
-            scheduler.batteries[name] = replace(battery, allowed=float(most))
+            imager.battery = replace(battery, allowed=float(most))

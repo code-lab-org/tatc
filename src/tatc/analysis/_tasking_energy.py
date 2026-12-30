@@ -19,9 +19,10 @@ import pandas as pd
 
 from .._core.time import to_utc_timestamp
 from ..schemas import PowerLoads, PowerSupply, Satellite
+from ._imagers import Imager
 from ._inputs import get_satellite_option
 from ._tasking_storage import combine_downlinks, select_downlinks
-from ._timelines import _Image
+from ._timelines import Image
 from .communications._observation_data import get_column
 from .communications.link_sampling import _get_terminals
 from .energy import _check_names, _find_sunlight
@@ -121,7 +122,7 @@ class EnergyLimit:
     start: pd.Timestamp
 
     def get_state(
-        self, timeline: Sequence[_Image], slews: Sequence[float]
+        self, timeline: Sequence[Image], slews: Sequence[float]
     ) -> EnergyState:
         """
         Gets the state of the battery with the images of a timeline, and the
@@ -204,8 +205,8 @@ class EnergyLimit:
         return most <= self.allowed * (1 + _TOLERANCE)
 
     def get_busy_images(
-        self, state: EnergyState, timeline: Sequence[_Image], span: tuple[int, int]
-    ) -> list[_Image]:
+        self, state: EnergyState, timeline: Sequence[Image], span: tuple[int, int]
+    ) -> list[Image]:
         """
         Gets the images of a timeline whose energy the battery draws with that
         of one during a span (nanoseconds): those since it was last full
@@ -253,8 +254,7 @@ def _name_transmitters(satellite: Satellite, downlinks: pd.DataFrame) -> pd.Data
 
 
 def _get_energy_limit(
-    satellite: Satellite,
-    instrument_index: int,
+    imager: Imager,
     options: tuple[PowerSupply, PowerLoads],
     downlinks: pd.DataFrame | None,
     period: tuple[datetime, datetime],
@@ -263,7 +263,7 @@ def _get_energy_limit(
     Gets the limit of the battery of a satellite (see `get_energy_limits`).
     """
     supply, loads = options
-    instrument = satellite.instruments[instrument_index]
+    satellite, instrument = imager.satellite, imager.instrument
     imaging = loads.imaging
     if imaging is None and instrument.resources is not None:
         imaging = instrument.resources.power
@@ -322,7 +322,7 @@ def _get_energy_limit(
 
 
 def get_energy_limits(
-    imagers: Mapping[str, tuple[Satellite, int]],
+    imagers: Mapping[str, Imager],
     names: set[str],
     supply: PowerSupply | Mapping[str, PowerSupply],
     loads: PowerLoads | Mapping[str, PowerLoads],
@@ -333,8 +333,7 @@ def get_energy_limits(
     Gets the limit of the battery of each satellite that images (by name).
 
     Args:
-        imagers (Mapping[str, tuple[Satellite, int]]): Each satellite that
-            images, and the index of its instrument that does.
+        imagers (Mapping[str, Imager]): The satellites that image, by name.
         names (set[str]): The names of all satellites.
         supply (PowerSupply | Mapping[str, PowerSupply]): The supply of the
             satellites, or of each.
@@ -358,8 +357,7 @@ def get_energy_limits(
     selected = select_downlinks(downlinks, names)
     return {
         name: _get_energy_limit(
-            satellite,
-            index,
+            imager,
             (
                 get_satellite_option(supply, name, "supply"),
                 get_satellite_option(loads, name, "loads"),
@@ -367,5 +365,5 @@ def get_energy_limits(
             selected.get(name),
             period,
         )
-        for name, (satellite, index) in imagers.items()
+        for name, imager in imagers.items()
     }

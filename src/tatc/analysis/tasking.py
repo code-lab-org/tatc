@@ -21,22 +21,19 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
 
 import geopandas as gpd
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-from skyfield.api import wgs84
 
 from ..schemas.agility import Agility
-from ..schemas.attitude import Attitude, AttitudeSchedule, TargetAttitude
+from ..schemas.attitude import AttitudeSchedule
 from ..schemas.instrument import Instrument
 from ..schemas.pointing_limits import PointingLimits
 from ..schemas.power import PowerLoads, PowerSupply
 from ..schemas.space import Satellite
 from ..schemas.space.base_constellation import BaseConstellation
-from ..schemas.surface.point import Point
 from .._core.geometry import hash_geometries
 from ._inputs import (
     check_distinct_names,
@@ -48,25 +45,12 @@ from ._platforms import SATELLITE
 from .._core.time import (
     check_aware,
     check_time_window,
-    to_time,
     to_utc_timestamp,
 )
 from .communications.commanding import compute_command_times
 from .point_sampling import collect_observations
-from ._frames import (
-    BOOL,
-    DURATION,
-    FLOAT,
-    OBJECT,
-    PLATFORM_ANGLES,
-    STRING,
-    TARGET,
-    TIME,
-    build_empty_frame,
-    get_empty_observation_frame,
-)
+from ._frames import OBJECT, STRING, TARGET, TIME, build_empty_frame
 from ._tasking_committed import (
-    CommittedImages,
     build_committed,
     check_committed,
     check_resources,
@@ -74,13 +58,14 @@ from ._tasking_committed import (
     get_releases,
     keep_slews,
 )
-from ._tasking_inputs import _check_opportunities, _get_dwells
-from ._pointing import NADIR_VIEW, _get_slew_angle, _Pointing
+from ._imagers import Imager, Opportunities
+from ._tasking_inputs import check_opportunities, get_dwells
+from ._tasking_results import build_attitudes, build_observations
 from ._pointing_limits import get_limits, get_max_off_nadir, limit_opportunities
 from ._scheduler import Scheduler, improve_schedule
 from ._tasking_energy import get_energy_limits
 from ._tasking_storage import get_storage_limits, get_volume_function
-from ._timelines import _ANGLE_TOLERANCE, _Image, get_slew_times
+from ._timelines import OrbitLimit, Timelines
 
 _ENVELOPE_FIELDS = (
     "field_of_regard",
@@ -108,18 +93,6 @@ _OPPORTUNITY_TYPES = {
 OPPORTUNITY_COLUMNS = tuple(_OPPORTUNITY_TYPES)
 """tuple[str, ...]: The columns of imaging opportunities (see
 `collect_imaging_opportunities`)."""
-
-_IMAGE_TYPES = {
-    **PLATFORM_ANGLES,
-    "request": OBJECT,
-    "roll": FLOAT,
-    "pitch": FLOAT,
-    "off_nadir": FLOAT,
-    "slew_angle": FLOAT,
-    "slew_time": DURATION,
-}
-"""The type of each column of the images of a tasking plan after those of
-observations (see `TaskingPlan.observations`)."""
 
 
 def _get_members(satellites) -> list[Satellite]:
@@ -462,7 +435,133 @@ def _get_order(
     return list(keys.sort_values(columns).index)
 
 
-def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-many-statements
+def _check_options(
+    max_images_per_orbit: int | None,
+    prefer: str,
+    search_iterations: int,
+    time_limit: float | None,
+) -> None:
+    """
+    Checks the options of `schedule_tasks` that do not depend on its other
+    inputs.
+    """
+    if max_images_per_orbit is not None and max_images_per_orbit < 1:
+        raise ValueError(
+            f"the limit of images by orbit must be positive, not {max_images_per_orbit}"
+        )
+    if prefer not in PREFERENCES:
+        raise ValueError(f"prefer must be one of {PREFERENCES}, not {prefer!r}")
+    if search_iterations < 0:
+        raise ValueError(
+            f"the iterations of the search must not be negative: {search_iterations}"
+        )
+    if time_limit is not None and search_iterations == 0:
+        raise ValueError(
+            "the time limit is that of the search: give search_iterations as well"
+        )
+    if time_limit is not None and time_limit < 0:
+        raise ValueError(f"the time limit must not be negative: {time_limit}")
+
+
+def _get_begin(
+    start: datetime, end: datetime, replan_time: datetime | None
+) -> datetime:
+    """
+    Gets the time from which to schedule images: the time to replan, if given,
+    which must be in the period, or its start.
+    """
+    if replan_time is None:
+        return start
+    check_time_window(start, end)
+    check_aware("replan_time", replan_time)
+    if not start <= replan_time <= end:
+        raise ValueError("the replan_time must be in the period")
+    return replan_time
+
+
+def _get_imagers(
+    members: list[Satellite],
+    instrument_index: int | None,
+    agility: Agility | Mapping[str, Agility],
+) -> dict[str, Imager]:
+    """
+    Gets the satellites that image, by name: those with an instrument that
+    views targets (see `_get_imager_index`), each of which needs an agility.
+    """
+    imagers = {}
+    for satellite in members:
+        index = _get_imager_index(satellite, instrument_index)
+        if index is not None:
+            imagers[satellite.name] = Imager(
+                satellite,
+                satellite.instruments[index],
+                get_satellite_option(agility, satellite.name, "agility"),
+            )
+    return imagers
+
+
+def _limit_given_opportunities(
+    opportunities: gpd.GeoDataFrame,
+    requests: gpd.GeoDataFrame,
+    imagers: Mapping[str, Imager],
+    limits: Mapping[str, PointingLimits],
+) -> pd.DataFrame:
+    """
+    Gets the parts of given opportunities within the pointing limits of
+    satellites and the maximum off-nadir angles of requests, as those that
+    `collect_imaging_opportunities` finds, which do not apply to those with
+    angles.
+    """
+    most = get_max_off_nadir(requests)
+    if "roll" in opportunities.columns and (limits or most is not None):
+        raise ValueError(
+            "pointing limits and max_off_nadir angles do not apply to given "
+            + "opportunities with angles, which are taken as within reach"
+        )
+    instruments = {name: (i.satellite, i.instrument) for name, i in imagers.items()}
+    return limit_opportunities(opportunities, instruments, limits, most)
+
+
+def _set_limits(
+    imagers: Mapping[str, Imager],
+    names: Sequence[str],
+    period: tuple[datetime, datetime],
+    max_images_per_orbit: int | None,
+    downlinks: pd.DataFrame | None,
+    supply: PowerSupply | Mapping[str, PowerSupply] | None,
+    loads: PowerLoads | Mapping[str, PowerLoads] | None,
+) -> None:
+    """
+    Sets the limits of the satellites that image, of those of all `names`: the
+    most images in each orbit, and those of their storage and batteries (see
+    `schedule_tasks`).
+    """
+    if (supply is None) != (loads is None):
+        raise ValueError("give both the supply and the loads of the satellites")
+    storages, batteries = {}, {}
+    if downlinks is not None:
+        satellites = [imager.satellite for imager in imagers.values()]
+        storages = get_storage_limits(satellites, names, downlinks, period)
+        if not storages and supply is None:
+            raise ValueError(
+                "downlinks empty the storage of satellites, but none has a storage: "
+                + "give the storage of their resources"
+            )
+    if supply is not None and loads is not None:
+        batteries = get_energy_limits(
+            imagers, set(names), supply, loads, downlinks, period
+        )
+    for name, imager in imagers.items():
+        imager.storage, imager.battery = storages.get(name), batteries.get(name)
+        if max_images_per_orbit is not None:
+            imager.orbit_limit = OrbitLimit(
+                imager.satellite.orbit.get_orbit_period().total_seconds(),
+                max_images_per_orbit,
+                to_utc_timestamp(period[0]),
+            )
+
+
+def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals
     satellites,
     requests: gpd.GeoDataFrame,
     start: datetime,
@@ -745,51 +844,18 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
                 dwell=timedelta(seconds=10),
             )
     """
-    dwells = _get_dwells(requests, dwell)
-    if max_images_per_orbit is not None and max_images_per_orbit < 1:
-        raise ValueError(
-            f"the limit of images by orbit must be positive, not {max_images_per_orbit}"
-        )
-    if prefer not in PREFERENCES:
-        raise ValueError(f"prefer must be one of {PREFERENCES}, not {prefer!r}")
-    if search_iterations < 0:
-        raise ValueError(
-            f"the iterations of the search must not be negative: {search_iterations}"
-        )
-    if time_limit is not None and search_iterations == 0:
-        raise ValueError(
-            "the time limit is that of the search: give search_iterations as well"
-        )
-    if time_limit is not None and time_limit < 0:
-        raise ValueError(f"the time limit must not be negative: {time_limit}")
+    dwells = get_dwells(requests, dwell)
+    _check_options(max_images_per_orbit, prefer, search_iterations, time_limit)
     members = _get_members(satellites)
-    by_name = {satellite.name: satellite for satellite in members}
-    imagers = {
-        satellite.name: _get_imager_index(satellite, instrument_index)
-        for satellite in members
-    }
-    for name, index in imagers.items():
-        if index is not None:
-            # every satellite that images has an agility
-            get_satellite_option(agility, name, "agility")
-    imaging = {
-        name: (by_name[name], index)
-        for name, index in imagers.items()
-        if index is not None
-    }
-    begin = start
-    if replan_time is not None:
-        check_time_window(start, end)
-        check_aware("replan_time", replan_time)
-        if not start <= replan_time <= end:
-            raise ValueError("the replan_time must be in the period")
-        begin = replan_time
+    names = [satellite.name for satellite in members]
+    imagers = _get_imagers(members, instrument_index, agility)
+    begin = _get_begin(start, end, replan_time)
     kept = None
     if committed is not None:
         check_time_window(start, end)
         kept = check_committed(
             committed.observations if isinstance(committed, TaskingPlan) else committed,
-            imaging,
+            imagers,
             (to_utc_timestamp(start), to_utc_timestamp(end)),
         )
     # the requests to image: all but those of committed images that succeed
@@ -809,163 +875,52 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         )
     else:
         check_time_window(start, end)
-        if not requests.index.is_unique:
-            raise ValueError("the labels of the requests (their index) must be unique")
-        opportunities = _check_opportunities(
-            opportunities, requests, imagers, uplinks, OPPORTUNITY_COLUMNS
+        opportunities = _limit_given_opportunities(
+            check_opportunities(
+                opportunities, requests, imagers, uplinks, OPPORTUNITY_COLUMNS
+            ),
+            requests,
+            imagers,
+            get_limits(limits, names),
         )
-        bounded, most = get_limits(limits, set(by_name)), get_max_off_nadir(requests)
-        if "roll" in opportunities.columns and (bounded or most is not None):
-            raise ValueError(
-                "pointing limits and max_off_nadir angles do not apply to given "
-                + "opportunities with angles, which are taken as within reach"
-            )
-        opportunities = limit_opportunities(
-            opportunities,
-            {
-                name: (satellite, satellite.instruments[index])
-                for name, (satellite, index) in imaging.items()
-            },
-            bounded,
-            most,
-        )
-    sampled = {"roll", "pitch"} <= set(opportunities.columns)
-    period_start = pd.Timestamp(start).tz_convert("UTC")
-    # the times from and by which each request may be imaged, which bound
-    # given opportunities as they bound collected ones
-    first, last = _get_window(requests, begin, end)
-    pointings: dict[int, _Pointing] = {}
-    # each opportunity's fields (by label), read as attributes of a record
-    # rather than of a pandas row, which is far slower in the loops below
-    records = dict(zip(opportunities.index, opportunities.itertuples(index=False)))
-
-    def pointing_of(index: int) -> _Pointing:
-        if index not in pointings:
-            record = records[index]
-            satellite = by_name[record.satellite]
-            if sampled:
-                pointings[index] = _Pointing.from_samples(
-                    record.start,
-                    pointing_step,
-                    record.roll,
-                    record.pitch,
-                    getattr(record, "yaw", None),
-                )
-            else:
-                pointings[index] = _Pointing(
-                    satellite,
-                    satellite.instruments[imagers[satellite.name]],
-                    record.geometry,
-                    record.start,
-                    record.end,
-                    pointing_step,
-                )
-        return pointings[index]
-
-    def reach_of(name: str) -> float:
-        # the off-nadir reach of the body, or none for given angles, which
-        # are within reach throughout
-        if imagers[name] is None:
-            return 0.0
-        return (
-            90.0
-            if sampled
-            else by_name[name].instruments[imagers[name]].field_of_regard / 2
-        )
-
-    def limit_of(name: str) -> tuple[float, int] | None:
-        if max_images_per_orbit is None:
-            return None
-        period = by_name[name].orbit.get_orbit_period().total_seconds()
-        return period, max_images_per_orbit
-
-    if (supply is None) != (loads is None):
-        raise ValueError("give both the supply and the loads of the satellites")
-    storages = (
-        {}
-        if downlinks is None
-        else get_storage_limits(
-            [satellite for satellite, _ in imaging.values()],
-            by_name.keys(),
-            downlinks,
-            (start, end),
-        )
+    choices = Opportunities(opportunities, imagers, pointing_step)
+    _set_limits(
+        imagers, names, (start, end), max_images_per_orbit, downlinks, supply, loads
     )
-    if downlinks is not None and not storages and supply is None:
-        raise ValueError(
-            "downlinks empty the storage of satellites, but none has a storage: "
-            + "give the storage of their resources"
-        )
-    batteries = (
-        {}
-        if supply is None or loads is None
-        else get_energy_limits(
-            imaging,
-            set(by_name),
-            supply,
-            loads,
-            downlinks,
-            (start, end),
-        )
-    )
-    # images have volumes in the plan if they limit it, or if requests give them
+    for name, time in get_releases(names, replan_time, uplinks, command_delay).items():
+        if name in imagers:
+            imagers[name].released = time
+    # images have volumes in the plan if they limit it, or if they are given
     has_volumes = (
         downlinks is not None
         or "volume" in requests.columns
         or (kept is not None and "volume" in kept.columns)
     )
     volume_of = (
-        get_volume_function(
-            requests,
-            dwells,
-            {
-                name: (satellite, satellite.instruments[index].name)
-                for name, (satellite, index) in imaging.items()
-            },
-            None if downlinks is None else storages.keys(),
-        )
+        get_volume_function(requests, dwells, imagers, downlinks is not None)
         if has_volumes
         else lambda request, name, duration=None: np.nan
     )
-
-    fixed = CommittedImages()
+    fixed: Timelines = {}
     if kept is not None:
-        fixed = build_committed(
-            kept,
-            imaging,
-            pointing_step,
-            volume_of,
-            (opportunities, pointing_of) if sampled else None,
-        )
-        records.update(fixed.records)
-        pointings.update(fixed.pointings)
+        fixed = build_committed(kept, choices, volume_of)
+        keep_slews(kept, fixed, choices)
+        check_resources(fixed, imagers)
+    # the times from and by which each request may be imaged, which bound
+    # given opportunities as they bound collected ones
+    bounds = _get_window(requests, begin, end)
     scheduler = Scheduler(
-        records=records,
-        by_request=opportunities.groupby("request", sort=False).groups,
-        pointing_of=pointing_of,
-        agility_of=lambda name: get_satellite_option(agility, name, "agility"),
-        reach_of=lambda name: None if sampled else reach_of(name),
-        limit_of=limit_of,
+        opportunities=choices,
         dwells=dwells,
-        bounds=dict(zip(requests.index, zip(first, last))),
-        start=period_start,
+        bounds=dict(zip(requests.index, zip(*bounds))),
+        start=to_utc_timestamp(start),
         volume_of=volume_of,
         prefer=prefer,
-        storages=storages,
-        batteries=batteries,
-        committed=fixed.timelines,
-        released_of=get_releases(
-            list(by_name), replan_time, uplinks, command_delay
-        ).get,
+        committed=fixed,
     )
-    if kept is not None:
-        keep_slews(
-            kept, fixed, scheduler, None if sampled else (imaging, pointing_step)
-        )
-        check_resources(fixed, scheduler)
-    timelines = {name: list(fixed.timelines.get(name, [])) for name in by_name}
+    timelines = {name: list(fixed.get(name, [])) for name in names}
     awaited = set(requests.index[is_open])
-    for request in _get_order(requests, order, opportunities, (first, last)):
+    for request in _get_order(requests, order, opportunities, bounds):
         if request in awaited:
             scheduler.insert(timelines, request)
     if search_iterations > 0:
@@ -978,117 +933,15 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             time_limit=time_limit,
             seed=seed,
         )
-    imaged = {i.request for line in timelines.values() for i in line if not i.fixed}
-    observations = _get_observations(
-        timelines, records, pointings, by_name, agility, imagers, fixed.failed
-    )
+    observations = build_observations(timelines, choices)
     if not has_volumes:
         observations = observations.drop(columns="volume")
-    attitudes = {
-        name: _get_attitude_schedule(
-            timelines[name], records, period_start, reach_of(name)
-        )
-        for name in by_name
-    }
+    if kept is None or "failed" not in kept.columns:
+        observations = observations.drop(columns="failed")
+    imaged = {i.request for line in timelines.values() for i in line if not i.fixed}
     unscheduled = requests.loc[is_open & ~requests.index.isin(imaged)]
+    attitudes = build_attitudes(timelines, choices, scheduler.start)
     return TaskingPlan(observations, unscheduled, attitudes, members)
-
-
-def _get_observations(
-    timelines: dict[str, list[_Image]],
-    records: Mapping[int, Any],
-    pointings: dict[int, _Pointing],
-    by_name: dict[str, Satellite],
-    agility: Agility | Mapping[str, Agility],
-    imagers: dict[str, int | None],
-    failed: Mapping[int, bool] | None = None,
-) -> gpd.GeoDataFrame:
-    """
-    Gets the images of the timelines of satellites as observations (see
-    `TaskingPlan.observations`), with whether each `failed`, if known of any.
-    """
-    rows = []
-    for name, timeline in timelines.items():
-        satellite = by_name[name]
-        origin = NADIR_VIEW
-        measure = get_satellite_option(agility, name, "agility") if timeline else None
-        slews = get_slew_times(timeline, measure) if timeline else []
-        for image, slew in zip(timeline, slews):
-            opportunity = records[image.opportunity]
-            epoch = (image.start + (image.end - image.start) / 2).floor("us")
-            view = pointings[image.opportunity].view(epoch)
-            angle = _get_slew_angle(measure, origin, image.first)
-            target = opportunity.geometry
-            track = satellite.get_track(to_time(epoch.to_pydatetime()))
-            topos = wgs84.latlon(target.y, target.x, target.z if target.has_z else 0)
-            altitude, azimuth, _ = (track - topos.at(track.t)).altaz()
-            rows.append(
-                {
-                    "target_hash": opportunity.target_hash,
-                    "geometry": target,
-                    "satellite": name,
-                    "instrument": satellite.instruments[imagers[name]].name,
-                    "start": image.start,
-                    "epoch": epoch,
-                    "end": image.end,
-                    "platform_alt": float(altitude.degrees),
-                    "platform_az": float(azimuth.degrees),
-                    "request": image.request,
-                    "roll": float(view.angles[0]),
-                    "pitch": float(view.angles[1]),
-                    "off_nadir": view.off_nadir,
-                    "slew_angle": angle,
-                    "slew_time": pd.Timedelta(seconds=slew),
-                    "volume": image.volume,
-                    "failed": (failed or {}).get(image.opportunity, False),
-                }
-            )
-            origin = image.last
-    extra = {**_IMAGE_TYPES, "volume": FLOAT}
-    if failed is not None:
-        extra["failed"] = BOOL
-    empty = get_empty_observation_frame(extra=extra)
-    if not rows:
-        return empty
-    frame = pd.DataFrame(rows, columns=list(empty.columns)).sort_values(
-        ["start", "satellite"], kind="stable"
-    )
-    return gpd.GeoDataFrame(
-        frame.reset_index(drop=True), geometry="geometry", crs="EPSG:4326"
-    )
-
-
-def _get_attitude_schedule(
-    timeline: list[_Image],
-    records: Mapping[int, Any],
-    start: pd.Timestamp,
-    reach: float,
-) -> AttitudeSchedule:
-    """
-    Gets the attitude of a satellite over time from its images: pointing at
-    the target of each image during it, and at nadir, without observing,
-    between them.
-    """
-    starts, attitudes, observing = [start.to_pydatetime()], [Attitude()], [False]
-    for image in timeline:
-        target = records[image.opportunity].geometry
-        point = Point(
-            latitude=target.y,
-            longitude=target.x,
-            elevation=target.z if target.has_z else 0,
-        )
-        starts.append(image.start.floor("us").to_pydatetime())
-        attitudes.append(
-            TargetAttitude(
-                targets=[point],
-                max_off_nadir_angle=min(reach + _ANGLE_TOLERANCE, 89.99),
-            )
-        )
-        observing.append(True)
-        starts.append(image.end.floor("us").to_pydatetime())
-        attitudes.append(Attitude())
-        observing.append(False)
-    return AttitudeSchedule.from_attitudes(starts, attitudes, observing)
 
 
 TASKING_METRICS = ("images", "profit", "completion", "balance", "timeliness")

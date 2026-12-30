@@ -7,6 +7,7 @@ times of requests, and given opportunities and their angles.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import timedelta
 from typing import Any
 
@@ -15,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 
-def _get_dwells(
+def get_dwells(
     requests: gpd.GeoDataFrame, dwell: timedelta | None
 ) -> dict[Any, pd.Timedelta]:
     """
@@ -78,22 +79,25 @@ def _check_angles(opportunities: pd.DataFrame) -> None:
             )
 
 
-def _check_opportunities(
+def check_opportunities(
     opportunities: gpd.GeoDataFrame,
     requests: gpd.GeoDataFrame,
-    imagers: dict[str, int | None],
+    imagers: Collection[str],
     uplinks: pd.DataFrame | None,
     columns: tuple[str, ...],
 ) -> gpd.GeoDataFrame:
     """
     Checks given opportunities (see `schedule_tasks`), which need columns,
-    and gets them with UTC times, in order of start.
+    and gets them with UTC times, in order of start, those of requests by the
+    satellites that image (`imagers`, by name).
     """
     if uplinks is not None:
         raise ValueError(
             "uplinks apply to the opportunities that schedule_tasks collects, "
             + "not to given ones"
         )
+    if not requests.index.is_unique:
+        raise ValueError("the labels of the requests (their index) must be unique")
     missing = [column for column in columns if column not in opportunities.columns]
     if missing:
         raise ValueError(f"the opportunities lack the columns {missing}")
@@ -102,8 +106,7 @@ def _check_opportunities(
         raise ValueError(
             f"opportunities of unknown requests: {sorted(unknown, key=str)[:5]}"
         )
-    imaging = {name for name, index in imagers.items() if index is not None}
-    unknown = set(opportunities["satellite"]) - imaging
+    unknown = set(opportunities["satellite"]) - set(imagers)
     if unknown:
         raise ValueError(
             f"opportunities of unknown satellites (or of only sounders): "

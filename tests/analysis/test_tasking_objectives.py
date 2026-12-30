@@ -544,21 +544,20 @@ class TestPreference(unittest.TestCase):
             seconds = period.total_seconds()
             for number in range(1, 40):
                 origin = start + number * pd.Timedelta(period) - before
-                get_costs = _timelines._get_costs(
-                    (None, None),
-                    pointing,
-                    AGILITY,
-                    DWELL,
-                    (start, origin),
-                    None,
-                    (seconds, np.array([number - 1])),
+                limit = _timelines.OrbitLimit(seconds, 1, start)
+                candidate = _timelines.Candidate(
+                    timeline=[],
+                    opportunity=None,
+                    pointing=pointing,
+                    agility=AGILITY,
+                    dwell=DWELL,
+                    start=start,
+                    orbit_limit=limit,
                 )
+                gap = _timelines._Gap(0, None, None, origin, origin + before * 2)
+                get_costs = candidate._get_costs(gap, origin, np.array([number - 1]))
                 orbits = [
-                    _timelines._get_orbit(
-                        origin + before + pd.Timedelta(microseconds=int(k)),
-                        start,
-                        seconds,
-                    )
+                    limit.get_orbit(origin + before + pd.Timedelta(microseconds=int(k)))
                     for k in near
                 ]
                 self.assertEqual(orbits, [number - 1] * 2 + [number] * 3)
@@ -699,7 +698,10 @@ class TestSearch(unittest.TestCase):
             satellite="agile", start=pd.Timestamp(START), end=pd.Timestamp(END)
         )
         scheduler = SimpleNamespace(
-            records={0: window}, by_request={"request": [0]}, can_image=lambda _: True
+            opportunities=SimpleNamespace(
+                records={0: window}, by_request={"request": [0]}
+            ),
+            can_image=lambda _: True,
         )
         losses = []
 
