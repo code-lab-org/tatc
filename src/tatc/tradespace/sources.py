@@ -61,6 +61,7 @@ def is_own_module(module: Any) -> bool:
     return is_own_file(getattr(sys.modules.get(module), "__file__", None))
 
 
+@functools.lru_cache(maxsize=None)
 def is_own_file(file: str | None) -> bool:
     """Whether a file (if any) is of the study's own (see `is_own_module`)."""
     if file is None:

@@ -25,8 +25,9 @@ from .fingerprint._definition import (
     warn_others,
     warn_unseen,
 )
-from .fingerprint._values import describe_all
+from .fingerprint._values import Description, describe_all
 from .hashing import canonical, digest
+from .memory import Sent
 from .nodes import Infeasible
 from .references import _given_design
 from .space import (
@@ -233,12 +234,15 @@ class Study:
         self.errors = errors
         self.scenarios = _check_scenarios(space, scenarios)
         self.describe = describe
-        self._ran = False  # whether a run was checked (see `warn_changed`)
+        # the descriptions of the study before the runs that changed its values,
+        # and after them (see `_define`)
+        self._changed: tuple[Description, Description] | None = None
 
     def __getstate__(self) -> dict:
         # an executor is not sent to workers (which add evaluations to the store)
         state = self.__dict__.copy()
         state["executor"] = None
+        state["_changed"] = None  # (of this session)
         return state
 
     def _evaluate(
@@ -338,25 +342,6 @@ class Study:
             buffer.put(design.key, replicate, kept, case.variant)
         return records
 
-    def _run_chunk(
-        self,
-        tasks: list[_Task],
-        context: str,
-        shift: Mapping[str, int] | None,
-        cases: Sequence[_Case],
-    ) -> list[list[dict]]:
-        """
-        Evaluates a chunk of tasks in turn (shifted, if given), adding them
-        to the store (if any) in a context.
-        """
-        with _Buffer(self.store, context) as buffer:
-            return [
-                self._evaluate_and_store(
-                    task.design, task.replicate, buffer, shift, cases[task.case]
-                )
-                for task in tasks
-            ]
-
     def _cases(self, shift: Mapping[str, int]) -> list[_Case]:
         """
         Gets the cases of a run: its scenarios (or none), and the variants of
@@ -392,7 +377,10 @@ class Study:
         unknown = sorted(set(changes) - set(arguments))
         if unknown:
             raise TypeError(f"{type(self).__name__} has no arguments {unknown}")
-        return type(self)(**{**arguments, **changes})
+        study = type(self)(**{**arguments, **changes})
+        # (which it matches only if it has the same values)
+        study._changed = self._changed  # pylint: disable=protected-access
+        return study
 
     def _arguments(self) -> dict[str, Any]:
         """
@@ -520,9 +508,25 @@ class Study:
         }
 
     def _define(self) -> Definition:
-        """Gets the definition of the study (see `definition`), and what of its
-        values it does not see."""
-        return Definition(self._values())
+        """
+        Gets the definition of the study (see `definition`), and what of its
+        values it does not see. If its values are as its own runs left them (such
+        as a cache that its functions fill), it is that of the study before
+        these, by which the store keeps their evaluations.
+        """
+        description = describe_all(self._values())
+        if self._changed is not None and description.is_same(self._changed[1]):
+            description = self._changed[0]
+        return Definition(description)
+
+    def _check_changes(self, before: Description) -> None:
+        """Keeps what the study changed of its values in a run, if anything (see
+        `_define`), and warns of it once."""
+        after = describe_all(self._values())
+        if not after.is_same(before):
+            if self._changed is None:
+                warn_changed(before, after)
+            self._changed = (before, after)
 
     def __fingerprint__(self) -> dict:
         """
@@ -676,9 +680,8 @@ class Study:
                 # such as of its realization, which its evaluation records
         context = "" if definition is None else definition.fingerprint
         results.extend(self._execute(tasks, context, shift, cases, progress))
-        if definition is not None and tasks and not self._ran:
-            self._ran = True  # (once, as searches run studies many times)
-            warn_changed(definition, self._values())
+        if definition is not None and tasks:
+            self._check_changes(definition.description)
         results.sort(key=lambda outcome: outcome[:3])
         records = [
             _in_scenario(record, cases[case].name)
@@ -780,8 +783,9 @@ class Study:
         n_chunks = min(total, workers * self.chunks_per_job)
         size = math.ceil(total / max(n_chunks, 1))
         chunks = [tasks[k : k + size] for k in range(0, total, size)]
+        sent = Sent(self)  # (once, for every chunk)
         futures = {
-            executor.submit(self._run_chunk, chunk, context, shift, cases): chunk
+            executor.submit(_run_chunk, sent, chunk, context, shift, cases): chunk
             for chunk in chunks
         }
         done = 0
@@ -801,6 +805,28 @@ class Study:
                 future.cancel()
             raise
         return outcomes
+
+
+def _run_chunk(
+    sent: Sent,
+    tasks: list[_Task],
+    context: str,
+    shift: Mapping[str, int] | None,
+    cases: Sequence[_Case],
+) -> list[list[dict]]:
+    """
+    Evaluates a chunk of the tasks of a study in turn (shifted, if given), by a
+    worker, adding them to its store (if any) in a context.
+    """
+    study = sent.value
+    # pylint: disable=protected-access
+    with _Buffer(study.store, context) as buffer:
+        return [
+            study._evaluate_and_store(
+                task.design, task.replicate, buffer, shift, cases[task.case]
+            )
+            for task in tasks
+        ]
 
 
 class _Task(NamedTuple):
@@ -908,10 +934,11 @@ def _describe_overrides(values: Mapping[str, Any]) -> tuple[str, list[str]]:
     """
     if not values:
         return "", []
-    describer, described = describe_all(values)
+    described = describe_all(values)
     # (the code of functions among them, if any)
-    text = canonical([described, describer.code] if describer.code else described)
-    return text, list(describer.unseen)
+    code = described.code
+    text = canonical([described.values, code] if code else described.values)
+    return text, list(described.unseen)
 
 
 def _variant_of(shift: Mapping[str, int], scenario: str = "") -> str:

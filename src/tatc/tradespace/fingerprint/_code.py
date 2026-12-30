@@ -70,6 +70,13 @@ _FIELD_SETTINGS = (
 )
 """The settings of the fields of dataclasses (see `dataclasses.Field`)."""
 
+_GENERATED = (
+    *("__init__", "__repr__", "__eq__", "__hash__", "__setattr__", "__delattr__"),
+    *("__lt__", "__le__", "__gt__", "__ge__", "__new__"),
+)
+"""The names of the methods that Python generates (as text) for dataclasses and
+named tuples, which follow from their fields and settings."""
+
 _ACCESSORS = (
     types.MemberDescriptorType,
     types.GetSetDescriptorType,
@@ -373,6 +380,7 @@ def describe_class(describer: Describer, cls: type, path: str) -> dict:
         ]
         return described
     if "__dataclass_fields__" in vars(cls):
+        _restore_missing(cls)
         described["fields"] = [
             [
                 field.name,
@@ -401,10 +409,24 @@ def describe_class(describer: Describer, cls: type, path: str) -> dict:
             [name, describer.describe(field.annotation, f"{path}.types.{name}")]
             for name, field in cls.model_fields.items()
         ]
-    schema = _get_schema(cls)
+    schema = _get_schema(describer, cls)
+    if schema is None and _is_validated(cls):
+        described["incomplete"] = _describe_incomplete(
+            describer, cls, f"{path}.incomplete"
+        )
     if schema is not None:
         described["schema"] = _describe_schema(describer, schema, f"{path}.schema", {})
     return described
+
+
+def _restore_missing(cls: type) -> None:
+    """Restores what stands for settings that the fields of a dataclass do not have,
+    of which a class sent to a worker has copies (before Python 3.15), which
+    neither `dataclasses` nor pydantic takes for it."""
+    for field in dataclasses.fields(cls):
+        for name in ("default", "default_factory", "kw_only"):
+            if type(getattr(field, name)) is type(dataclasses.MISSING):
+                setattr(field, name, dataclasses.MISSING)
 
 
 def _get_given(member: enum.Enum) -> dict[str, Any]:
@@ -415,6 +437,32 @@ def _get_given(member: enum.Enum) -> dict[str, Any]:
         for name, value in vars(member).items()
         if not (name.startswith("_") and name.endswith("_"))
     }
+
+
+def get_names_used(cls: type) -> set[str]:
+    """
+    Gets the names that the classes of TAT-C on which a class is based use: those
+    of their fields, and those (and the texts) in the code of their methods, such
+    as of the attributes that their objects have.
+    """
+    names: set[str] = set()
+
+    def add(code: types.CodeType) -> None:
+        names.update(code.co_names)
+        for constant in code.co_consts:
+            if isinstance(constant, types.CodeType):
+                add(constant)
+            elif isinstance(constant, str):
+                names.add(constant)
+
+    for base in cls.__mro__:
+        if is_tatc_module(base.__module__):
+            names.update(vars(base).get("__dataclass_fields__", ()))
+            for _, member in _get_members(base):
+                for function in member if isinstance(member, list) else [member]:
+                    if isinstance(function, types.FunctionType):
+                        add(function.__code__)
+    return names
 
 
 def is_computed(cls: type, name: str) -> bool:
@@ -440,8 +488,12 @@ def _get_members(cls: type) -> Iterator[tuple[str, Any]]:
         if isinstance(member, property):
             yield name, [member.fget, member.fset]
         elif isinstance(member, types.FunctionType):
-            generated = member.__code__.co_filename.startswith("<string>")
-            if name not in ANNOTATE and not (generated and name.startswith("__")):
+            generated = (
+                name in _GENERATED
+                and member.__code__.co_filename.startswith("<string>")
+                and ("__dataclass_fields__" in vars(cls) or "_fields" in vars(cls))
+            )
+            if name not in ANNOTATE and not generated:
                 yield name, member
         elif get_wrapped(member) is not None:
             yield name, member
@@ -519,7 +571,23 @@ def _complete_all(describer: Describer, names: dict[str, Any]) -> None:
             describer.completed |= describer.has_described(value)
 
 
-def _get_schema(cls: type) -> Any:
+def _describe_incomplete(describer: Describer, cls: type, path: str) -> dict:
+    """Describes the fields of a pydantic model or dataclass that refers to
+    classes that are not defined, for which pydantic makes no schema."""
+    members = vars(cls)
+    fields = members.get("__pydantic_fields__") or members.get("model_fields") or {}
+    described = {}
+    for name, field in fields.items():
+        settings = {"type": field.annotation, "metadata": field.metadata}
+        if field.default_factory is not None:
+            settings["default factory"] = field.default_factory
+        elif not field.is_required():
+            settings["default"] = field.default
+        described[name] = describer.describe_items(settings, f"{path}.{name}")
+    return described
+
+
+def _get_schema(describer: Describer, cls: type) -> Any:
     """
     Gets the schema by which pydantic validates a class: of a pydantic model or
     dataclass, and of a dataclass, named tuple, or typed dictionary, which it may
@@ -536,10 +604,13 @@ def _get_schema(cls: type) -> Any:
         or (issubclass(cls, tuple) and "_fields" in vars(cls))
     ):
         return None
-    try:
-        return TypeAdapter(cls).core_schema
-    except Exception:  # pylint: disable=broad-exception-caught
-        return None  # (of types that pydantic does not validate, such as arrays)
+    if cls not in describer.schemas:
+        try:
+            schema = TypeAdapter(cls).core_schema
+        except Exception:  # pylint: disable=broad-exception-caught
+            schema = None  # (of types that pydantic does not validate, as arrays)
+        describer.schemas[cls] = schema
+    return describer.schemas[cls]
 
 
 def _describe_schema(

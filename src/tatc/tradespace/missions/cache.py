@@ -29,6 +29,7 @@ from ...analysis._platforms import get_platform_kind
 from ...schemas import AllPlatforms, Satellite
 from ..fingerprint import Definition
 from ..fingerprint._definition import find_stale, is_former, warn_others
+from ..fingerprint._values import Description, describe_all
 from ..hashing import canonical, digest
 from ..memory import Forgetful
 from ..store import _decode, _encode
@@ -168,7 +169,7 @@ class SatelliteCache(Forgetful):
         self._definition: dict | None = None
         self._context = context
         if self.directory is not None:
-            definition = Definition({"function": function})
+            definition = Definition(self._describe())
             if not namespace:
                 definition.warn_unseen("the cache", "results")
             self.fingerprint = definition.fingerprint
@@ -177,6 +178,10 @@ class SatelliteCache(Forgetful):
             self._definition = definition.data
             self._make_folder()
             self._warn_other_definitions()
+
+    def _describe(self) -> Description:
+        """Describes what gives the results of the cache: its function."""
+        return describe_all({"function": self.function})
 
     def _make_folder(self) -> None:
         """Makes the folder of the results, with what identifies them."""

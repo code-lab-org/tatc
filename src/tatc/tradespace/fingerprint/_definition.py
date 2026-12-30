@@ -18,7 +18,7 @@ from ..._core.warnings import warn as _warn
 from ..hashing import canonical, digest
 from ..sources import ROOT
 from ._modules import get_dependencies, get_module_files, hash_file
-from ._values import describe_all
+from ._values import Description, describe_all
 
 _DESCRIBERS = ("tatc.tradespace.fingerprint", "tatc.tradespace.sources")
 """The modules that describe studies, which change their results only by the
@@ -38,7 +38,8 @@ class Definition:
     The definition of values, such as those of a study.
 
     Args:
-        values (Mapping[str, Any]): The values, by name.
+        values (Mapping[str, Any] | Description): The values, by name, or their
+            description, if it was made before.
 
     Attributes:
         data (dict): The definition, as plain data (see `get_definition`).
@@ -46,15 +47,18 @@ class Definition:
             does not see, as they cannot be described (such as connections).
     """
 
-    def __init__(self, values: Mapping[str, Any]):
-        describer, described = describe_all(values)
-        modules, resources = get_dependencies(describer.modules)
+    def __init__(self, values: Mapping[str, Any] | Description):
+        if not isinstance(values, Description):
+            values = describe_all(values)
+        self.description = values
+        """Description: The description of the values."""
+        modules, resources = get_dependencies(values.modules)
         files = get_module_files()
         self.data: dict[str, Any] = {
             "python": f"{sys.implementation.name} "
             + f"{sys.version_info[0]}.{sys.version_info[1]}",
-            "values": described,
-            "code": describer.code,
+            "values": values.values,
+            "code": values.code,
             "modules": {
                 module: hash_file(files[module])
                 for module in modules
@@ -62,7 +66,7 @@ class Definition:
             },
             "resources": {path: hash_file(ROOT / path) for path in resources},
         }
-        self.unseen = tuple(describer.unseen)
+        self.unseen = values.unseen
 
     @functools.cached_property
     def fingerprint(self) -> str:
@@ -98,28 +102,21 @@ def warn_unseen(unseen: tuple[str, ...], keeper: str, results: str) -> None:
         )
 
 
-def warn_changed(before: Definition, values: Mapping[str, Any]) -> None:
-    """
-    Warns of what a study changed of its values as it ran, if anything, by which
-    a store does not find the evaluations of the run again in the same session.
-    It neither reads the source of TAT-C again nor raises errors, as the results
-    of the run are not returned yet.
-    """
-    try:
-        describer, described = describe_all(values)
-    except Exception:  # pylint: disable=broad-exception-caught
-        return
+def warn_changed(before: Description, after: Description) -> None:
+    """Warns of what a study changed of its values as it ran, by which a store
+    does not find the evaluations of the run for other studies of them in the same
+    session."""
     changes = compare_definitions(
-        {name: before.data[name] for name in ("values", "code")},
-        {"values": described, "code": describer.code},
+        {"values": before.values, "code": before.code},
+        {"values": after.values, "code": after.code},
     )
-    if changes:
-        _warn(
-            "the study changed values that its functions refer to as it ran: "
-            + "; ".join(changes)
-            + ". Until the session restarts, the store does not reuse the "
-            + f"evaluations of this run. If these do not change results, {_REMEDY}"
-        )
+    _warn(
+        "the study changed values that its functions refer to as it ran: "
+        + "; ".join(changes)
+        + ". Until the session restarts, the store does not reuse the evaluations "
+        + "of this run for other studies with these functions. If these values do "
+        + f"not change results, {_REMEDY}"
+    )
 
 
 def _list(names: tuple[str, ...], limit: int = 5) -> str:

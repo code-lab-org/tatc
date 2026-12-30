@@ -22,9 +22,11 @@ from zoneinfo import ZoneInfo
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import scipy.stats
 from shapely.geometry import Point
 
 from tatc.analysis import collect_observations, evaluate_architecture
+from tatc.analysis.architecture import collect_platform_observations
 from tatc.generation import generate_points_fibonacci_lattice
 from tatc.schemas import (
     ActiveWindow,
@@ -996,6 +998,37 @@ class TestObservationStudy(unittest.TestCase):
             parallel = study(n_jobs=2).run(designs)
         columns = [c for c in serial.columns if c != "seconds"]
         pd.testing.assert_frame_equal(serial[columns], parallel[columns])
+
+    def test_parallel_shares_the_cache(self):
+        """Parallel workers keep observations in the folder of the session that
+        runs the study, whatever the analysis refers to (such as a distribution,
+        of which each worker has a copy with a random generator of its own)."""
+        noise = scipy.stats.norm(0, 1)
+
+        def analysis(*args):
+            noise.std()
+            return collect_platform_observations(*args)
+
+        with tempfile.TemporaryDirectory() as directory:
+            observations = Observations(
+                TARGETS, START, HOURS, analysis, directory=directory
+            )
+            study = ObservationStudy(
+                SPACE, _build, observations, _metrics, layout="layout", n_jobs=2
+            )
+            designs = SPACE.enumerate()
+            study.run(designs)
+            for folder in {
+                # pylint: disable-next=protected-access
+                observations._cache_of(design.realize(0)).folder
+                for design in designs
+            }:
+                self.assertTrue(list(folder.glob("*.pkl")))
+                kept = [f for f in folder.parent.iterdir() if f.is_dir()]
+                self.assertEqual(kept, [folder])
+        # (no other copy has the description, which it may outlast)
+        # pylint: disable-next=protected-access
+        self.assertEqual(pickle.loads(pickle.dumps(_observations("a")))._given, {})
 
 
 class TestOneDesign(unittest.TestCase):

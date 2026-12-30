@@ -682,6 +682,41 @@ class TestUnseenState(unittest.TestCase):
         described = type("_D", (_Model,), {"__fingerprint__": lambda self: "cache"})
         self.assertEqual(run(described({}), True), [])
 
+    def test_same_study_after_a_change(self):
+        """A study whose run changes the state of its functions is the same study
+        after it: it reuses the evaluations, prunes those of other code, and is
+        recorded with the definition by which the store keeps them."""
+        kept, calls = {}, Calls()
+
+        def evaluate(d):
+            kept[d.a] = d.a
+            calls.append(d.a)
+            return {"value": d.a}
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = ResultStore(Path(directory) / "a", namespace="a")
+            study = Study(DesignSpace(a=Integer(1, 3)), len, evaluate, store=store)
+            study = study.replace(build=lambda d: d)
+            before = study.fingerprint
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                study.run(study.space.enumerate()[:1])
+                self.assertEqual(study.fingerprint, before)
+                # (which changes them again)
+                study.run()
+                study.replace(replicates=1).run()
+            self.assertEqual(calls, [1, 2, 3])
+            self.assertEqual(study.fingerprint, before)
+            self.assertEqual(study.replace(seed=5).definition["values"]["seed"], 5)
+            stale = {**study.definition, "code": {"evaluate": "other"}}
+            # pylint: disable=protected-access
+            store._put([("design", 0, [{"value": 1}])], "other")
+            store._define("other", stale)
+            self.assertEqual(study.prune(), 1)
+            # (another change is not of its run)
+            kept[7] = 7
+            self.assertNotEqual(study.fingerprint, before)
+
     def test_constants_of_code(self):
         """Functions that differ in a slice or a complex number, which are
         constants of their code, have different fingerprints."""

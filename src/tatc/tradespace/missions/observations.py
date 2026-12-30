@@ -54,8 +54,9 @@ from ...schemas.communication import DataFlow
 from .cache import SatelliteCache, get_satellite_key
 from .constellations import count_planes
 from ..criteria import Requirement
+from ..fingerprint._values import Description, describe_all
 from ..hashing import canonical, digest
-from ..memory import Forgetful
+from ..memory import Forgetful, is_sending
 from .mission import Capability, Mission, PhaseCache
 from .plans import Failures, MissionPlan
 from ..references import (
@@ -207,6 +208,26 @@ def _observe(
     # pylint: disable=too-many-positional-arguments
     # pylint: disable-next=protected-access
     return analysis(targets._of_seed(seed), platform, start, end)
+
+
+class _ObservationCache(SatelliteCache):
+    """
+    A cache of the observations of the targets of a seed over a period (see
+    `_observe`), described from the description of the observations (by
+    `describe`, called only if the cache is on disk).
+    """
+
+    def __init__(
+        self, function: partial, describe: Callable[[], Description], **options: Any
+    ):
+        self._describe_observations = describe
+        super().__init__(function, **options)
+        del self._describe_observations  # (which refers to the observations)
+
+    def _describe(self) -> Description:
+        _, _, seed, start, end = self.function.args
+        period = describe_all({"seed": seed, "start": start, "end": end})
+        return self._describe_observations().join(period)
 
 
 class _Link(BaseModel):
@@ -549,7 +570,7 @@ class Observations(Forgetful):
     namespace: str = ""
     during_contact: DuringContact | None = None
     data_flow: DataFlow | None = None
-    _forgotten = ("_caches",)  # (copies sent to parallel workers)
+    _forgotten = ("_caches", "_given")  # (copies sent to parallel workers)
 
     def __post_init__(self):
         if isinstance(self.targets, pd.DataFrame):
@@ -560,6 +581,25 @@ class Observations(Forgetful):
                 + repr(self.during_contact)
             )
         object.__setattr__(self, "_caches", {})
+        # the description that this session sends to workers (see `_describe`)
+        object.__setattr__(self, "_given", {})
+
+    def __getstate__(self) -> dict:
+        state = super().__getstate__()
+        if self.directory is not None and is_sending():
+            state["_given"] = {"observations": self._describe()}
+        return state
+
+    def _describe(self) -> Description:
+        """
+        Describes what gives the observations of every seed and period: the
+        analysis and the targets. The workers of a study are sent it, so that they
+        share the folders of the caches of the session that runs the study.
+        """
+        if self._given:  # pylint: disable=no-member
+            return self._given["observations"]  # pylint: disable=no-member
+        parts = {"analysis": self.analysis, "targets": self.targets}
+        return describe_all({"function": _observe, **parts})
 
     def _references(self) -> list[tuple[str, Any]]:
         """Gets the references of the observations to values of the design
@@ -658,8 +698,9 @@ class Observations(Forgetful):
         end = shift_time(start, self.duration) if end is None else end
         return self._remember(
             ("observations", seed, start, end),
-            lambda: SatelliteCache(
+            lambda: _ObservationCache(
                 partial(_observe, self.analysis, self.targets, seed, start, end),
+                self._describe,
                 directory=self.directory,
                 namespace=self._namespace(seed, start, end),
                 context=(seed, start) if whole else (seed, start, end),

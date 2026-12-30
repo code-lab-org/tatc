@@ -26,6 +26,7 @@ from unittest import mock
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+from pydantic import TypeAdapter
 from shapely.geometry import Point, box
 
 from tatc.analysis import collect_observations
@@ -433,6 +434,68 @@ class TestValues(unittest.TestCase):
         self.assertEqual(paths[2:], ["c"])
         # (and nothing that is only within it)
         self.assertNotIn("same as", str(definition.data["values"]))
+
+    def test_errors(self):
+        """What raises an error as it is described is described by its type, and
+        noted, and nothing else is left out."""
+
+        class _Failing:
+            def __fingerprint__(self):
+                raise RuntimeError("fails")
+
+        definition = Definition({"a": [_Failing(), 1], "b": _Failing(), "c": 2})
+        self.assertEqual(definition.data["values"]["a"][1], 1)
+        self.assertEqual(definition.data["values"]["c"], 2)
+        paths = [name.partition(" ")[0] for name in definition.unseen]
+        self.assertEqual(paths, ["a[0]", "b"])
+
+    def test_large_default(self):
+        """An installed function whose default leads to too many others is
+        described without it, and as before."""
+
+        def function(x=None):
+            return x
+
+        large = threading.Event()
+        large.many = [[i] for i in range(10_001)]
+        function.__defaults__, function.__module__ = (large,), "logging"
+        definition = Definition({"f": lambda: function, "g": lambda: function})
+        self.assertEqual(len(definition.unseen), 1)
+
+    def test_many_items_of_a_set(self):
+        """The class of the items of a set is described for the first of them
+        only, whether or not it refers to itself."""
+        source = "@dataclasses.dataclass(frozen=True)\nclass A:\n    x: int\n"
+        for method in ("", "    def g(self):\n        return A(self.x)\n"):
+            use = "M = {A(i) for i in range(200)}\ndef f(n):\n    return M\n"
+            function = define(source + method + use)
+            name = "tatc.tradespace.fingerprint._code.TypeAdapter"
+            with mock.patch(name, side_effect=TypeAdapter) as adapter:
+                get_definition(f=function)
+            self.assertEqual(adapter.call_count, 1)
+
+    def test_datasets(self):
+        """A dataset is described by its content, whatever its names."""
+        if importlib.util.find_spec("xarray") is None:
+            self.skipTest("needs xarray")
+        xarray = importlib.import_module("xarray")
+        for options in ({"coords": {"variable": [1]}}, {"attrs": {"variable": 1}}):
+            data = [
+                xarray.Dataset({"a": ("x", [1.0, value])}, **options)
+                for value in (2.0, 3.0)
+            ]
+            self._assert_distinct(*data)
+            self.assertEqual(Definition({"data": data}).unseen, ())
+
+    def test_nested_columns(self):
+        """A column of lists of Arrow is described by its values."""
+        if importlib.util.find_spec("pyarrow") is None:
+            self.skipTest("needs pyarrow")
+        pyarrow = importlib.import_module("pyarrow")
+        kind = pd.ArrowDtype(pyarrow.list_(pyarrow.int64()))
+        self._assert_distinct(
+            *(pd.DataFrame({"a": pd.Series([[1], [v]], dtype=kind)}) for v in (2, 3))
+        )
 
     def test_self_described(self):
         """An object is described by what its method `__fingerprint__` gives, not

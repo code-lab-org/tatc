@@ -81,10 +81,10 @@ def describe(value: Any) -> Any:
         Any: the description, as plain data (with the hashes of the code that
             the value refers to, if any)
     """
-    describer, described = describe_all({"value": value})
-    if describer.code:
-        return {**described, "code": describer.code}
-    return described["value"]
+    described = describe_all({"value": value})
+    if described.code:
+        return {**described.values, "code": described.code}
+    return described.values["value"]
 
 
 def get_definition(*values: Any, **named: Any) -> dict:
