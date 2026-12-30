@@ -42,6 +42,7 @@ from tatc.tradespace import (
     Uncertain,
 )
 from tatc.tradespace.fingerprint import (
+    _define,
     compare_definitions,
     describe,
     get_definition,
@@ -169,8 +170,12 @@ def _space(high=4, fixed=1.0, spread=1.0):
 
 _SCRIPT = """
 import dataclasses
+import os
+# (other addresses in each session, which order the sets of classes)
+fillers = [type("Filler", (), {}) for _ in range(37 * int(os.environ["PYTHONHASHSEED"]))]
 from typing import Annotated
 from pydantic import BaseModel
+from tatc.schemas import CircularOrbit, Instrument, Satellite
 from tatc.tradespace import DesignSpace, Integer, Study, Uncertain
 @dataclasses.dataclass(frozen=True)
 class OneOf:
@@ -182,7 +187,25 @@ class Model(BaseModel):
     kinds: list[Annotated[str, OneOf(frozenset({"a", "b", "c", "d"}))]] = []
 class Holder(BaseModel):
     options: set[str] = set()
-def make(k, j):
+class Linked(BaseModel):
+    k: int = 0
+    links: set = set()
+    __hash__ = object.__hash__
+class Named(BaseModel):
+    x: dict = {}
+class Own(Instrument):
+    x: dict = {}
+def make(k):
+    class Same:
+        value = k
+    return Same
+def make_users():
+    class First:
+        value = make(6)
+    class Second:
+        value = make(7)
+    return First, Second
+def make_nested(k, j):
     class Inner:
         value = k
     class Made:
@@ -192,7 +215,19 @@ def make(k, j):
 class Uses:
     holder = Holder(options={"a", "b", "c", "d"})
     models = frozenset({Model, Holder, OneOf})
-    made = frozenset(make(i % 4, i) for i in range(8))
+    same = frozenset(make(k) for k in range(5))
+    others = frozenset(make_users())
+    linked = Linked(links={Linked(k=k, links={Linked(k=k + 10)}) for k in range(5)})
+    named = Named(x={k: Linked(k=ord(k)) for k in {"p", "q", "r", "s"}})
+    keyed = Named(x={(k,): Linked(k=ord(k)) for k in {"p", "q", "r", "s"}})
+    within = Satellite(
+        name="a",
+        orbit=CircularOrbit(altitude=5e5),
+        instruments=[
+            Own(name="i", x={k: Linked(k=ord(k)) for k in {"p", "q", "r", "s"}})
+        ],
+    )
+    made = frozenset(make_nested(i % 4, i) for i in range(8))
 space = DesignSpace(a=Integer(1, 4), names={"x", "y", "z"}, noise=Uncertain.uniform(0, 1))
 study = Study(space, lambda d: d, lambda d: {"v": d.a in {"p", "q"}, "x": Model().x, "y": Uses.holder})
 print(study.fingerprint)
@@ -631,7 +666,7 @@ class TestFingerprint(unittest.TestCase):
                 text=True,
                 env={**os.environ, "PYTHONHASHSEED": seed},
             )
-            for seed in ("1", "2")
+            for seed in ("1", "2", "3")
         ]
         prints = set()
         for session in sessions:
@@ -783,7 +818,9 @@ class TestOwnClasses(unittest.TestCase):
         namespace = {"__name__": "__main__"}
         source = (
             "import dataclasses\n"
+            "import enum\n"
             "from typing import Annotated, Any, ClassVar, NamedTuple, Optional, Union\n"
+            "from typing import Literal\n"
             "import pydantic\n"
             "from pydantic import AfterValidator, BaseModel, ConfigDict, Discriminator\n"
             "from pydantic import Field, PrivateAttr, Tag, field_validator\n"
@@ -791,7 +828,8 @@ class TestOwnClasses(unittest.TestCase):
             "from typing import Dict, Generic, TypeVar as PlainTypeVar\n"
             "import decimal, pathlib, re, uuid\n"
             "from typing_extensions import TypeAliasType, TypedDict, TypeVar\n"
-            "from tatc.schemas import Instrument\n"
+            "from uuid import SafeUUID\n"
+            "from tatc.schemas import CircularOrbit, Instrument, Satellite\n"
             "from tatc.sizing import SpacecraftSizing\n" + "\n" * shift + source
         )
         exec(source, namespace)  # pylint: disable=exec-used
@@ -861,18 +899,314 @@ class TestOwnClasses(unittest.TestCase):
                 edited = self._define(source.replace(old, new) + use)
                 self.assertNotEqual(before, get_fingerprint(edited))
 
-    def _check_edits(self, *cases):
+    def _check_edits(self, *cases, use=""):
         """Checks that sources give the same fingerprints when they are defined
         again on other lines, and others when they are edited (each case is a
-        source of a class `A`, a part of it, and what replaces it)."""
+        source, a part of it, and what replaces it), each followed by the
+        source of its `use`."""
         for source, old, new in cases:
             with self.subTest(source=source, new=new):
                 self.assertIn(old, source)
-                before = get_fingerprint(self._define(source + _USE))
-                moved = self._define(source + _USE, 3)
+                before = get_fingerprint(self._define(source + use))
+                moved = self._define(source + use, 3)
                 self.assertEqual(before, get_fingerprint(moved))
-                edited = self._define(source.replace(old, new) + _USE)
+                edited = self._define(source.replace(old, new) + use)
                 self.assertNotEqual(before, get_fingerprint(edited))
+
+    def test_enumerations(self):
+        """The values of enumerations of the study's own, their order, and
+        their methods change fingerprints, as do members in use."""
+        kind = "class A(enum.Enum):\n    X = 1\n    Y = 2\n"
+        method = "    def g(self):\n        return self.value * 3\n"
+        self._check_edits(
+            (kind + "def f(n):\n    return A.X.value\n", "X = 1", "X = 4"),
+            (
+                kind + "def f(n):\n    return list(A)[0]\n",
+                "X = 1\n    Y = 2",
+                "Y = 2\n    X = 1",
+            ),
+            (kind + method + "def f(n):\n    return A.X.g()\n", "* 3", "* 4"),
+            (kind + "M = A.X\ndef f(n):\n    return M\n", "M = A.X", "M = A.Y"),
+            (kind + "M = A.X\ndef f(n):\n    return M.value\n", "X = 1", "X = 4"),
+            # one that is also a number, and one of a class
+            (
+                kind.replace("Enum", "IntEnum")
+                + method
+                + "M = A.X\ndef f(n):\n    return M.g()\n",
+                "* 3",
+                "* 4",
+            ),
+            (
+                kind + "class B:\n    m = A.X\ndef f(n):\n    return B.m\n",
+                "m = A.X",
+                "m = A.Y",
+            ),
+            # one of the type of a field
+            (
+                kind + "class B(BaseModel):\n    x: list[Literal[A.X]]\n"
+                "def f(n):\n    return B(x=n).x\n",
+                "X = 1",
+                "X = 4",
+            ),
+            # one of an installed module
+            (
+                "M = SafeUUID.safe\ndef f(n):\n    return M\n",
+                "SafeUUID.safe",
+                "SafeUUID.unsafe",
+            ),
+        )
+
+    def test_objects_of_models(self):
+        """The classes of objects of the study's own pydantic models change
+        fingerprints, as does all of their data."""
+        model = (
+            "class A(BaseModel):\n    x: object = 1.0\n    _y: int = PrivateAttr(1)\n"
+            "    def g(self):\n        return self.x * 2\n"
+        )
+        use = "def f(n):\n    return M.g()\n"
+        satellite = (
+            "class I(Instrument):\n    k: float = 1.0\n"
+            "    def g(self):\n        return self.k * 2\n"
+            "M = Satellite(name='a', orbit=CircularOrbit(altitude=5e5),"
+            " instruments=[I(name='i', k=3)])\n"
+            "def f(n):\n    return M.instruments[0].g()\n"
+        )
+        self._check_edits(
+            (model + "M = A()\n" + use, "* 2", "* 3"),
+            (model + "M = [A()]\ndef f(n):\n    return M[0].g()\n", "* 2", "* 3"),
+            (model + "M = A(x=3)\n" + use, "x=3", "x=4"),
+            # a function, of which there is no JSON
+            (
+                model + "M = A(x=lambda v: v + 1)\ndef f(n):\n    return M.x(n)\n",
+                "v + 1",
+                "v + 2",
+            ),
+            # an object that its own method refers to
+            (model.replace("self.x", "M.x") + "M = A()\n" + use, "* 2", "* 3"),
+            # within a model of TAT-C, which declares neither its field nor method
+            (satellite, "* 2", "* 3"),
+            (satellite, "k=3", "k=4"),
+        )
+
+    def test_models_without_all_fields(self):
+        """Models that were made without some of their fields are described by
+        those that they have."""
+        self._check_edits(
+            (
+                "M = Satellite.model_construct(name='a')\ndef f(n):\n    return M\n",
+                "'a'",
+                "'b'",
+            ),
+            (
+                "class A(BaseModel):\n    x: int\n    y: int\n"
+                "M = A.model_construct(x=1)\ndef f(n):\n    return M.x\n",
+                "x=1",
+                "x=2",
+            ),
+        )
+
+    def test_computed_attributes(self):
+        """What objects keep once it is computed does not change fingerprints,
+        and is noted as unseen if the study's own class declares it as a
+        private attribute."""
+        # pylint: disable=protected-access
+        cached = "    @functools.cached_property\n    def g(self):\n        return 2\n"
+        use = "M = A()\ndef f(n):\n    return M.g\n"
+        for source, unseen in (
+            (
+                "class A(BaseModel):\n    _y: Any = PrivateAttr(None)\n"
+                "    @property\n    def g(self):\n        self._y = (1,)\n" + use,
+                ["A._y (a private attribute)"],
+            ),
+            *(
+                (
+                    f"class A(BaseModel):\n    _y: {declared}\n"
+                    f"    @property\n    def g(self):\n        self._y {step}\n" + use,
+                    ["A._y (a private attribute)"],
+                )
+                for declared, step in (
+                    ("bool = False", "= True"),
+                    ("int = 0", "+= 1"),
+                    ("tuple", "= (1,)"),
+                )
+            ),
+            (
+                "from tatc.utils.atmosphere import SolarActivityHistory\n"
+                "class A(SolarActivityHistory):\n    pass\n"
+                "M = A.model_construct()\n"
+                "def f(n):\n    M._hash = (1,)\n",
+                [],
+            ),
+            (
+                "import functools\nclass A:\n" + cached + use,
+                ["A.g (a cached property)"],
+            ),
+            (
+                "import functools\nclass A(enum.Enum):\n    X = 1\n"
+                + cached
+                + "def f(n):\n    return A.X.g\n",
+                ["A.g (a cached property)"],
+            ),
+        ):
+            with self.subTest(source=source):
+                function = self._define(source)
+                before, noted = fingerprint._define(f=function)
+                self.assertEqual(noted, [])
+                function(1)
+                after, noted = fingerprint._define(f=function)
+                self.assertEqual(before, after)
+                self.assertEqual(noted, unseen)
+        # the attitude that an instrument is given is not computed
+        function = self._define(
+            "class A(Instrument):\n    pass\n"
+            "M = A(name='a')\ndef f(n):\n    return M\n"
+        )
+        before = get_fingerprint(function)
+        function.__globals__["M"]._attitude = (1,)
+        self.assertNotEqual(before, get_fingerprint(function))
+
+    def test_nested_models(self):
+        """Models are described however deep they are nested."""
+        # pylint: disable=protected-access
+        source = (
+            "class A(BaseModel):\n    x: list = []\n    y: int = 1\n"
+            "M = A(y=5)\nfor _ in range(400):\n    M = A(x=[M])\n"
+            "def f(n):\n    return M\n"
+        )
+        self._check_edits((source, "y=5", "y=6"))
+        self.assertEqual(fingerprint._define(f=self._define(source))[1], [])
+
+    def test_linked_models(self):
+        """Models that refer to one another are described once each, whatever
+        the number of paths to them."""
+        source = (
+            "class A(BaseModel):\n    x: list = []\n    y: int = 1\n"
+            "M = [A(y=i) for i in range(20)]\nfor a in M:\n    a.x = M\n"
+            "M[19].y = 50\ndef f(n):\n    return M[0].x[n].y\n"
+        )
+        self._check_edits((source, "y = 50", "y = 60"))
+        function = self._define(source + "M = M[0]\n")
+        definition = get_definition(f=function)
+        self.assertEqual(
+            [
+                model["attributes"]["y"]
+                for model in definition["values"]["f"]["globals"]["M"]["models"]
+            ],
+            [*range(1, 19), 50],
+        )
+
+    def test_order_of_dictionaries(self):
+        """The order of dictionaries of models does not change fingerprints, nor
+        that of attributes, but which model has which key does."""
+        models = "class P(BaseModel):\n    y: int = 0\n"
+        model = models + "class A(BaseModel):\n    x: dict\n"
+        plain = models + "class A:\n    def __init__(self, x):\n"
+        plain += "        self.__dict__.update(x)\n"
+        use = "def f(n):\n    return M\n"
+        for source, first, second in (
+            (model, "'p'", "'q'"),
+            (model, "1", "2"),
+            (model, "('p', 1)", "('p', 2)"),
+            (plain, "'p'", "'q'"),
+        ):
+            with self.subTest(source=source, first=first):
+                prints = [
+                    get_fingerprint(
+                        self._define(f"{source}M = A(x={{{items}}})\n{use}")
+                    )
+                    for items in (
+                        f"{first}: P(y=1), {second}: P(y=2)",
+                        f"{second}: P(y=2), {first}: P(y=1)",
+                        f"{first}: P(y=2), {second}: P(y=1)",
+                    )
+                ]
+                self.assertEqual(prints[0], prints[1])
+                self.assertNotEqual(prints[0], prints[2])
+        # keys of the same description
+        prints = {
+            get_fingerprint(
+                self._define(
+                    "class P(BaseModel):\n    y: int = 0\n"
+                    "    __hash__ = object.__hash__\n"
+                    "class A(BaseModel):\n    x: dict\n"
+                    f"M = A(x={{P(): P(y={y}), P(): P(y={3 - y})}})\n{use}"
+                )
+            )
+            for y in (1, 2)
+        }
+        self.assertEqual(len(prints), 1)
+
+    def test_models_nested_in_sets(self):
+        """Models nested in sets, however deep, are described to a depth, and
+        those within others are noted as unseen."""
+        source = (
+            "class A(BaseModel):\n    y: int = 0\n    links: set = set()\n"
+            "    __hash__ = object.__hash__\nM = A(y=5)\n"
+            "for _ in range(DEEP):\n    M = A(links={M})\n"
+            "def f(n):\n    return M\n"
+        )
+        self._check_edits((source.replace("DEEP", "3"), "y=5", "y=6"))
+        _, unseen = _define(f=self._define(source.replace("DEEP", "400")))
+        self.assertEqual(len(unseen), 1)
+
+    def test_attributes_of_members(self):
+        """The attributes of the members of enumerations change fingerprints."""
+        kind = (
+            "class A(enum.Enum):\n    X = (1, 2.5)\n"
+            "    def __new__(cls, value, k):\n        member = object.__new__(cls)\n"
+            "        member._value_ = value\n        member.k = k\n"
+            "        return member\n"
+        )
+        self._check_edits(
+            (kind + "M = A.X\ndef f(n):\n    return M.k\n", "2.5", "9.5"),
+            (kind + "def f(n):\n    return A.X.k\n", "2.5", "9.5"),
+        )
+
+    def test_members_that_describe_themselves(self):
+        """Members of enumerations with a method `__fingerprint__` are described
+        by it, also those that are strings."""
+        for base in ("enum.Enum", "str, enum.Enum"):
+            with self.subTest(base=base):
+                function = self._define(
+                    f"class A({base}):\n    X = '1'\n"
+                    "    def __fingerprint__(self):\n        return next(VERSIONS)\n"
+                    "VERSIONS = iter('ab')\nM = A.X\ndef f(n):\n    return M\n"
+                )
+                described = [get_definition(f=function)["values"]["f"] for _ in "ab"]
+                self.assertEqual(
+                    [d["globals"]["M"]["fingerprint"] for d in described], ["a", "b"]
+                )
+
+    def test_classes_of_many_objects(self):
+        """The class of many objects is described once, not for each."""
+        # pylint: disable=protected-access
+        for source in (
+            "class A(enum.IntEnum):\n    X = 1\n    Y = 2\nM = list(A) * 50\n",
+            "class A(BaseModel):\n    x: Any = 1\nM = [A(x=A(x=i)) for i in range(50)]\n",
+            "class A:\n    x = 1\nM = [A() for _ in range(50)]\n",
+        ):
+            with self.subTest(source=source):
+                function = self._define(source + "def f(n):\n    return M[n]\n")
+                with mock.patch.object(
+                    fingerprint._Describer,
+                    "class_of",
+                    autospec=True,
+                    side_effect=fingerprint._Describer.class_of,
+                ) as described:
+                    get_fingerprint(function)
+                self.assertEqual(described.call_count, 1)
+
+    def test_models_without_own_classes(self):
+        """Models without objects of the study's own classes are described by
+        their data only."""
+        described = get_definition(f=PAYLOAD)["values"]["f"]
+        self.assertEqual(
+            described,
+            {
+                "type": "tatc.schemas.instrument.simple.Instrument",
+                **PAYLOAD.model_dump(mode="json"),
+            },
+        )
 
     def test_validators_of_models(self):
         """The modes, fields, and order of the validators of models change
@@ -896,6 +1230,7 @@ class TestOwnClasses(unittest.TestCase):
                 "self.x + 1",
                 "self.x + 2",
             ),
+            use=_USE,
         )
 
     def test_settings_of_models(self):
@@ -916,6 +1251,7 @@ class TestOwnClasses(unittest.TestCase):
             (alias, "'p'", "'q'"),
             (alias, "alias", "validation_alias"),
             (pattern, "ab'", "ac'"),
+            use=_USE,
         )
         use = "def f(n):\n    return A(p=n).x\n"
         documented = alias.replace("alias", "title='X', description='Y', alias")
@@ -975,6 +1311,7 @@ class TestOwnClasses(unittest.TestCase):
             (union, "v > 1", "v > 2"),
             (alias, "gt=0", "gt=1"),
             (alias.replace("x: P", "x: list[P]"), "gt=0", "gt=1"),
+            use=_USE,
         )
 
     def test_pydantic_dataclasses(self):
@@ -998,6 +1335,7 @@ class TestOwnClasses(unittest.TestCase):
                 "True",
                 "False",
             ),
+            use=_USE,
         )
 
     def test_classes_defined_later(self):
@@ -1051,6 +1389,7 @@ class TestOwnClasses(unittest.TestCase):
                 "return 1",
                 "return 2",
             ),
+            use=_USE,
         )
         for source, unseen in (
             ("class A:\n    rates: dict = {'a': 1}\n", ["A.rates (a dict)"]),
@@ -1099,7 +1438,9 @@ class TestOwnClasses(unittest.TestCase):
             "class A:\n    one = make(1)\n    other = make(2)\n"
             "    x: Any = None\n    def __init__(self, x):\n        self.x = x\n"
         )
-        self._check_edits((same, "make(1)", "make(3)"), (same, "make(2)", "make(3)"))
+        self._check_edits(
+            (same, "make(1)", "make(3)"), (same, "make(2)", "make(3)"), use=_USE
+        )
 
     def test_order_of_classes(self):
         """The order of the fields of classes, and of the validators of those
@@ -1125,6 +1466,7 @@ class TestOwnClasses(unittest.TestCase):
                 "".join(validators),
                 "".join(validators[::-1]),
             ),
+            use=_USE,
         )
 
     def test_annotations_of_classes(self):
@@ -1140,7 +1482,9 @@ class TestOwnClasses(unittest.TestCase):
                 kind + "    y: Annotated[float, Field(gt=0)]\n"
                 "def A(x):\n    return TypeAdapter(B).validate_python({'y': x})\n"
             )
-            self._check_edits((source, "gt=0", "gt=1"), (source, "float", "int"))
+            self._check_edits(
+                (source, "gt=0", "gt=1"), (source, "float", "int"), use=_USE
+            )
         variable = (
             "T = TypeVar('T', default=float)\n"
             "class A(BaseModel, Generic[T]):\n    x: T\n"
@@ -1161,6 +1505,7 @@ class TestOwnClasses(unittest.TestCase):
             ),
             (closed, "=True", "=False"),
             (closed.replace("closed=True", "extra_items=int"), "=int", "=str"),
+            use=_USE,
         )
 
     def test_names_of_members(self):
@@ -1171,7 +1516,7 @@ class TestOwnClasses(unittest.TestCase):
                 f"class A:\n    {name} = (1, 2)\n"
                 f"    def __init__(self, x):\n        self.x = self.{name}\n"
             )
-            self._check_edits((source, "(1, 2)", "(3, 2)"))
+            self._check_edits((source, "(1, 2)", "(3, 2)"), use=_USE)
 
     def test_named_tuples_of_constraints(self):
         """The code of a constraint that is a named tuple of the study's own
@@ -1184,7 +1529,9 @@ class TestOwnClasses(unittest.TestCase):
             "        return handler(source)\n    def g(self, v):\n        return v + 1\n"
             "class A(BaseModel):\n    x: Annotated[float, C(1)]\n"
         )
-        self._check_edits((source, "v + 1", "v + 2"), (source, "C(1)", "C(2)"))
+        self._check_edits(
+            (source, "v + 1", "v + 2"), (source, "C(1)", "C(2)"), use=_USE
+        )
 
     def test_objects_of_fields_are_unseen(self):
         """The state of objects of installed classes within fields is noted as
@@ -1222,7 +1569,7 @@ class TestOwnClasses(unittest.TestCase):
             "class A:\n    b = B.model_construct(o=object(), j=1)\n"
             "    def __init__(self, x):\n        self.x = self.b.j\n"
         )
-        self._check_edits((partial_model, "j=1", "j=2"))
+        self._check_edits((partial_model, "j=1", "j=2"), use=_USE)
 
     def test_classes_of_the_same_name(self):
         """Classes of the same name are told apart by what they refer to, in
@@ -1246,6 +1593,7 @@ class TestOwnClasses(unittest.TestCase):
         self._check_edits(
             (source, "make(1), make(2)", "make(2), make(1)"),
             (source, "make(2)", "make(3)"),
+            use=_USE,
         )
         # (the same class made twice is one)
         same = get_definition(
@@ -1267,6 +1615,7 @@ class TestOwnClasses(unittest.TestCase):
             (variables + generic + use, "a: T\n    b: V", "a: V\n    b: T"),
             (variables + generic + use, "[T, V]", "[V, T]"),
             (variables + alias, "=(T, V)", "=(V, T)"),
+            use=_USE,
         )
 
     def test_types_with_arguments(self):
@@ -1279,6 +1628,7 @@ class TestOwnClasses(unittest.TestCase):
             (own + use, "k = 1", "k = 2"),
             ("B = list[Annotated[float, Field(gt=0)]]\n" + use, "gt=0", "gt=1"),
             ("B = TypeAliasType('B', list[float])\n" + use, "float", "int"),
+            use=_USE,
         )
 
     def test_extra_fields_and_metadata(self):
@@ -1298,6 +1648,7 @@ class TestOwnClasses(unittest.TestCase):
                 "'p'",
                 "'q'",
             ),
+            use=_USE,
         )
 
     def test_values_by_text(self):
@@ -1316,7 +1667,7 @@ class TestOwnClasses(unittest.TestCase):
                 f"class A:\n    y = {value}\n"
                 "    def __init__(self, x):\n        self.x = self.y\n"
             )
-            self._check_edits((field, value, other), (constant, value, other))
+            self._check_edits((field, value, other), (constant, value, other), use=_USE)
             function = self._define(field + _USE)
             self.assertEqual(fingerprint._define(f=function)[1], [])
 
@@ -1339,6 +1690,7 @@ class TestOwnClasses(unittest.TestCase):
         self._check_edits(
             (source, "k=3", "k=4"),
             (source.replace("object()", "lambda v: v + 1"), "v + 1", "v + 2"),
+            use=_USE,
         )
 
     def test_models_are_seen(self):
@@ -1349,6 +1701,14 @@ class TestOwnClasses(unittest.TestCase):
             "def f(n):\n    return A().x\n"
         )
         self.assertEqual(fingerprint._define(f=function)[1], [])
+        # the lists that are fields of a model are described, not state
+        function = self._define(
+            "class A(BaseModel):\n    x: list = [1]\n    _y: list = PrivateAttr([])\n"
+            "M = A()\ndef f(n):\n    return M.x\n"
+        )
+        self.assertEqual(fingerprint._define(f=function)[1], [])
+        function.__globals__["M"]._y.append(1)
+        self.assertEqual(fingerprint._define(f=function)[1], ["A._y (a list)"])
 
 
 class _Described:

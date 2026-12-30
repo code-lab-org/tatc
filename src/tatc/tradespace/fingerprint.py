@@ -17,7 +17,10 @@ values they close over, and their defaults), or are within other values:
   - paths, decimals and fractions, UUIDs, addresses of networks, URLs, and
     regular expressions, by their text;
   - types with arguments, such as `list[float]`, and aliases of types;
-  - pydantic models (such as satellites and instruments);
+  - pydantic models (such as satellites and instruments), by their data;
+  - the members of enumerations, by their names and values (as plain values,
+    those of installed enumerations that are strings or numbers), and those of
+    the study's own by their other attributes;
   - arrays and data frames (by a hash of their data, with geometries by
     their well-known binary and coordinate reference system), and
     geometries;
@@ -50,15 +53,19 @@ values they close over, and their defaults), or are within other values:
     described as the globals it refers to are, and a module of the study's
     own that it imports whole (`import helpers`) by its source;
   - the classes of the study's own modules, by the code of their methods
-    (and their constants, and what pydantic validates by: the fields of its
-    models and dataclasses, their configuration, and their validators, and
-    the annotations of dataclasses, named tuples, and typed dictionaries, but
-    no other annotations, which do not change results), and their objects, by
+    (and their constants, the members of enumerations, and what pydantic
+    validates by: the fields of its models and dataclasses, their
+    configuration, and their validators, and the annotations of dataclasses,
+    named tuples, and typed dictionaries, but no other annotations, which do
+    not change results), and their objects, also those within the models of
+    others (such as an instrument of the study's own of a satellite), by
     their classes and their attributes, but those that are mutable containers
     (lists, dictionaries, and sets), which are often state (such as counters
-    and records of calls) rather than definitions, and cached properties.
-    Each class is described once, apart from the values, which refer to it by
-    its name (see `_Describer.klass`).
+    and records of calls) rather than definitions, unless they are fields of
+    a model, and what they often keep once computed (cached properties, and
+    the private attributes of models, but for their defaults). Each
+    class is described once, apart from the values, which refer to it by its
+    name (see `_Describer.klass`).
 
 - By name: the functions of installed modules (as globals of functions),
   classes and built-in functions (but the study's own classes), and modules
@@ -76,7 +83,8 @@ values they close over, and their defaults), or are within other values:
 A store or a cache on disk without a namespace gives a warning of the state
 that a definition leaves out of the objects that it describes (see
 `warn_unseen`): the mutable containers of the study's own classes and their
-objects (unless empty), what these objects keep by the names of their cached
+objects (unless empty), the private attributes of its models that no longer
+have their defaults, what these objects keep by the names of their cached
 properties (whether they computed it or were given it), and the state of
 objects described by type.
 
@@ -112,6 +120,7 @@ import logging
 import re
 import sys
 import types
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -179,6 +188,14 @@ rather than its definition."""
 _KEPT = ("model_computed_fields", "model_config", "model_fields")
 """The members of pydantic models that are their configuration and (in some
 versions of pydantic) their fields, which are described on their own."""
+
+_GENERATORS = ("enum", "pydantic")
+"""The installed packages that add functions of theirs to the classes that they
+make, which are described by name."""
+
+_GIVEN = ("_attitude",)
+"""The private attributes of TAT-C's models that they are given (see
+`Instrument.bind_attitude`), rather than compute."""
 
 _ANNOTATORS = (
     "annotated_types",
@@ -292,6 +309,27 @@ def _is_alias(value: Any) -> bool:
 def _is_own_object(value: Any) -> bool:
     """Whether a value is an object of a class of the study's own."""
     return _is_own_module(type(value).__module__)
+
+
+def _is_member(value: Any) -> bool:
+    """
+    Whether a value is a member of an enumeration, but those of installed
+    enumerations that are also plain values (such as strings), which are
+    described as such.
+    """
+    return isinstance(value, enum.Enum) and (
+        _is_own_object(value) or not isinstance(value, _PLAIN)
+    )
+
+
+def _get_attributes(member: enum.Enum) -> dict[str, Any]:
+    """Gets the attributes of a member of an enumeration, but those that Python
+    gives it (such as its name and value)."""
+    return {
+        name: attribute
+        for name, attribute in vars(member).items()
+        if not (name.startswith("_") and name.endswith("_"))
+    }
 
 
 def _has_state(value: Any) -> bool:
@@ -473,6 +511,15 @@ def _has_sets(value: Any, visited: set[int] | None = None) -> bool:
     return any(_has_sets(item, visited) for item in items)
 
 
+def _is_default(value: Any, private: ModelPrivateAttr) -> bool:
+    """Whether the value of a private attribute of a pydantic model is its
+    default, as far as that is known without calling the study's functions."""
+    default = private.default
+    return value is default or (
+        type(value) is type(default) and _is_constant(default) and value == default
+    )
+
+
 def _name_of(value: Any) -> str:
     """Gets the name of a class, or of an alias of a type."""
     return getattr(value, "__qualname__", None) or value.__name__
@@ -584,12 +631,13 @@ _PLAIN = (type(None), bool, int, float, str, bytes, date, time, timedelta, np.ge
 
 def _is_constant(value: Any, depth: int = 0) -> bool:
     """
-    Whether a value is a constant: a number, string, date or time, or a
-    (small) tuple or frozen set of them. Mutable containers (lists,
-    dictionaries, and sets) are not constants: as attributes of classes,
-    they are often state (such as registries) rather than definitions.
+    Whether a value is a constant: a number, string, date or time, member of
+    an enumeration, or a (small) tuple or frozen set of them. Mutable
+    containers (lists, dictionaries, and sets) are not constants: as
+    attributes of classes, they are often state (such as registries) rather
+    than definitions.
     """
-    if isinstance(value, _PLAIN):
+    if isinstance(value, (*_PLAIN, enum.Enum)):
         return True
     if depth > 3:
         return False
@@ -620,6 +668,11 @@ class _Describer:
         self.names = names or {}
         """The names by which descriptions refer to these, by identity, of
         those that are not known by their own (see `_tell_apart`)."""
+        self.models: list[BaseModel] | None = None
+        """The pydantic models that are being described together (see
+        `model`), each once, in order, if any."""
+        self.places: dict[int, int] = {}
+        """The places of these in their order, by identity."""
 
     def note(self, module: Any) -> None:
         """Notes a module that a value refers to (if it is of the package)."""
@@ -749,48 +802,180 @@ class _Describer:
         return self.describe(item, depth, seen)
 
     def collection(self, value: set | frozenset, depth: int, seen: set) -> Any:
-        """Describes a set by its sorted items (or their hash, if many)."""
-        described = sorted(
-            (self.describe(v, depth + 1, seen) for v in value), key=canonical
-        )
-        return self.items(value, described)
+        """
+        Describes a set by its sorted items (or their hash, if many). As the
+        order of a set differs between processes, each item is described apart
+        (see `apart`).
+        """
+        described = [self.apart(v, depth + 1, seen) for v in value]
+        return self.items(value, sorted(described, key=canonical))
+
+    def apart(self, value: Any, depth: int, seen: set) -> Any:
+        """
+        Describes a value apart from the models that are being described, whose
+        places are numbered in the order in which they are found (see `model`),
+        so that its description is the same in whichever order it is found.
+        """
+        models, self.models = self.models, None
+        places, self.places = self.places, {}
+        described = self.describe(value, depth, seen)
+        self.models, self.places = models, places
+        return described
 
     def mapping(self, value: dict, depth: int, seen: set) -> Any:
         """
         Describes a dictionary by its items (sorted pairs, if its keys are
-        not strings), or their hash, if many.
+        not strings), or their hash, if many. The items are described in the
+        order of their keys, not their own, by which the models that they refer
+        to would be numbered (see `model`), but those of keys of the same
+        description, which have no such order, apart (see `apart`).
         """
         if all(isinstance(key, str) for key in value):
             described: Any = {
-                key: self.describe(v, depth + 1, seen) for key, v in value.items()
+                key: self.describe(item, depth + 1, seen)
+                for key, item in sorted(value.items(), key=lambda pair: pair[0])
             }
         else:
-            pairs = (
-                [self.describe(k, depth + 1, seen), self.describe(v, depth + 1, seen)]
-                for k, v in value.items()
-            )
+            keys = [self.apart(key, depth + 1, seen) for key in value]
+            texts = [canonical(key) for key in keys]
+            same = Counter(texts)
+            pairs = [
+                [
+                    key,
+                    (self.describe if same[text] == 1 else self.apart)(
+                        item, depth + 1, seen
+                    ),
+                ]
+                for text, key, item in sorted(
+                    zip(texts, keys, value.values()), key=lambda pair: pair[0]
+                )
+            ]
             described = sorted(pairs, key=canonical)
         return self.items(value, described)
 
-    def model(self, value: BaseModel, depth: int, seen: set) -> dict:
+    def member(self, value: enum.Enum, depth: int, seen: set) -> dict:
         """
-        Describes a pydantic model by its data, or by its fields if there is
-        no JSON of one (such as of a function), or not the same in every
-        process (see `_has_sets`).
+        Describes a member of an enumeration by its name and value, and its
+        class, if of the study's own.
         """
         self.note(type(value).__module__)
-        if not _has_sets(value):
+        described = {
+            **_type(value),
+            "name": value.name,
+            "value": self.describe(value.value, depth + 1, seen),
+        }
+        if _is_own_object(value):
+            described["class"] = self.klass(type(value))
+        return described
+
+    def model(self, value: BaseModel, depth: int, seen: set) -> dict:
+        """
+        Describes a pydantic model by its data, and the objects of the study's
+        own classes within it (see `own_objects`), if any, or by its fields if
+        there is no JSON of its data (such as of a function), or not the same
+        in every process (see `_has_sets`). One of the study's own classes is
+        described by its class and its fields, as its data may leave some out.
+        The models that it refers to by its fields, and those that these refer
+        to in turn, are described with it, each once, by their places in the
+        order in which they are found, each as deep as this one, so that neither
+        how deep they are nested nor the number of paths to them matters (but
+        within sets, whose items are described apart, see `apart`).
+        """
+        self.note(type(value).__module__)
+        if not _is_own_object(value) and not _has_sets(value):
             try:
-                return {**_type(value), **value.model_dump(mode="json")}
+                data = value.model_dump(mode="json")
             except Exception:  # pylint: disable=broad-exception-caught
                 pass
+            else:
+                own = self.own_objects(value, depth, seen)
+                # (a key that is not the name of a field)
+                return {
+                    **_type(value),
+                    **data,
+                    **({"own objects": own} if own else {}),
+                }
         if id(value) in seen:
             return {**_type(value), "recursive": True}
-        fields = {**_get_values(value), **(value.model_extra or {})}
+        if self.models is not None:
+            if id(value) not in self.places:
+                self.places[id(value)] = len(self.models)
+                self.models.append(value)
+            return {**_type(value), "model": self.places[id(value)]}
+        self.models, self.places = [value], {id(value): 0}
+        # (more are added as these are described)
+        described, *others = [
+            self.model_of(model, depth, seen) for model in self.models
+        ]
+        self.models, self.places = None, {}
         return {
-            **_type(value),
-            "attributes": self.describe(fields, depth + 1, seen | {id(value)}),
+            **described,
+            **({"models": self.items(others, others)} if others else {}),
         }
+
+    def model_of(self, value: BaseModel, depth: int, seen: set) -> dict:
+        """Describes a pydantic model by its fields, and, if it is of the
+        study's own, its class and private attributes."""
+        self.note(type(value).__module__)
+        described = _type(value)
+        fields = {**_get_values(value), **(value.model_extra or {})}
+        if _is_own_object(value):
+            described["class"] = self.klass(type(value))
+            fields.update(self.private(value))
+        attributes = self.describe(fields, depth + 1, seen | {id(value)})
+        return {**described, "attributes": attributes}
+
+    def private(self, value: BaseModel) -> dict[str, Any]:
+        """
+        Gets the private attributes of a model of the study's own that its
+        description includes: those that it is given (see `_GIVEN`). Others
+        are often its state, such as what a method computes when it is first
+        called, or counts, and are noted as unseen if they do not have their
+        defaults (which describe its class), but those that TAT-C declares.
+        """
+        kept = {}
+        cls = type(value)
+        for name, attribute in (value.__pydantic_private__ or {}).items():
+            if name in _GIVEN:
+                kept[name] = attribute
+            elif isinstance(attribute, _MUTABLE):
+                self.without_state(value, {name: attribute})
+            elif not _is_default(
+                attribute, cls.__private_attributes__[name]
+            ) and not any(
+                name in getattr(base, "__private_attributes__", ())
+                for base in cls.__mro__
+                if _is_tatc_module(base.__module__)
+            ):
+                self.unseen[f"{cls.__qualname__}.{name} (a private attribute)"] = None
+        return kept
+
+    def own_objects(self, value: Any, depth: int, seen: set) -> list:
+        """
+        Describes the objects of the study's own classes within the fields of
+        a model (and their containers). The data of the model has neither
+        their methods nor the fields that they add to those of the class that
+        the model declares.
+        """
+        if _is_own_object(value):
+            return [self.describe(value, depth + 1, seen)]
+        items: Iterable[Any] = ()
+        if isinstance(value, BaseModel):
+            items = list(_get_values(value).values())
+        elif isinstance(value, dict):
+            # (in an order that is not that of its items, as `mapping` does)
+            pairs = sorted(
+                value.items(), key=lambda pair: canonical(self.apart(pair[0], 0, seen))
+            )
+            items = [item for pair in pairs for item in pair]
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            items = value
+        found = [own for item in items for own in self.own_objects(item, depth, seen)]
+        return (
+            sorted(found, key=canonical)
+            if isinstance(items, (set, frozenset))
+            else found
+        )
 
     def node(self, value: Node, depth: int, seen: set) -> dict:
         """Describes a node of a design space by its attributes."""
@@ -1024,9 +1209,10 @@ class _Describer:
     def class_of(self, cls: type) -> dict:
         """
         Describes the definition of a class of the study's own: its bases
-        (other than `object`), and members (see `member_of`), and, of a
-        pydantic model or dataclass, its fields (see `field`), which it does
-        not keep among its members, its configuration, and its validators.
+        (other than `object`), and members (see `member_of`), the values of an
+        enumeration, and, of a pydantic model or dataclass, its fields (see
+        `field`), which it does not keep among its members, its configuration,
+        and its validators.
         Other dataclasses, named tuples, and typed dictionaries, which pydantic
         validates by their annotations, are described by these, too.
         """
@@ -1034,8 +1220,10 @@ class _Describer:
         fields = _get_fields(cls)
         annotations = {} if fields else _get_annotations(cls)
         members: dict[str, Any] = {}
+        # (some versions of Python keep these among the members of the class)
+        values = cls.__members__ if issubclass(cls, enum.Enum) else {}
         for name, member in sorted(vars(cls).items()):
-            if name not in _ANNOTATE:
+            if name not in _ANNOTATE and name not in values:
                 members.update(self.member_of(cls, name, member, depth, seen))
         described: dict[str, Any] = {
             "bases": [
@@ -1045,6 +1233,18 @@ class _Describer:
             ],
             "members": members,
         }
+        if values:
+            described["values"] = {
+                name: self.describe(member.value, depth + 1, seen)
+                for name, member in values.items()
+            }
+            attributes = {
+                name: self.describe(kept, depth + 1, seen)
+                for name, member in values.items()
+                if (kept := self.without_state(member, _get_attributes(member)))
+            }
+            if attributes:
+                described["attributes"] = attributes
         if fields:
             described["fields"] = {
                 name: self.field(field, depth, seen) for name, field in fields.items()
@@ -1054,9 +1254,9 @@ class _Describer:
                 name: self.annotation(annotation, depth, seen)
                 for name, annotation in annotations.items()
             }
-        if fields or annotations:
-            # (in which they are validated, and given by position)
-            described["order"] = list(fields or annotations)
+        if values or fields or annotations:
+            # (in which fields are validated, and given by position)
+            described["order"] = list(values or fields or annotations)
         if hasattr(cls, "__required_keys__"):
             described["keys"] = {
                 "required": sorted(cls.__required_keys__),
@@ -1138,14 +1338,14 @@ class _Describer:
                 }
             }
         if isinstance(member, types.FunctionType):
-            if str(member.__module__).partition(".")[0] == "pydantic":
+            if str(member.__module__).partition(".")[0] in _GENERATORS:
                 return {name: self.generated(member, depth, seen)}
             return {name: self.function(member, depth + 1, seen)}
         if _is_kept(cls, name):
             return {}
         if not _is_constant(member):
             if issubclass(cls, enum.Enum):
-                return {}  # (its members, and what Python keeps of them)
+                return {}  # (what Python keeps of its members)
             if isinstance(member, _MUTABLE):
                 if member:
                     kind = f"a {type(member).__name__}"
@@ -1157,8 +1357,8 @@ class _Describer:
 
     def generated(self, function: types.FunctionType, depth: int, seen: set) -> dict:
         """
-        Describes a function that pydantic generates for a class (such as the
-        hash of a frozen model, by its fields) by its name, and the functions
+        Describes a function that Python or pydantic adds to a class (such as
+        the hash of a frozen model, by its fields) by its name, and the functions
         of the study's own that it calls (as some versions of pydantic wrap
         the `model_post_init` of a model).
         """
@@ -1282,8 +1482,7 @@ class _Describer:
             if isinstance(declared, functools.cached_property):
                 kind = "a cached property"
                 self.unseen[f"{type(value).__qualname__}.{name} ({kind})"] = None
-                continue
-            if not isinstance(attribute, _MUTABLE):
+            elif not isinstance(attribute, _MUTABLE):
                 kept[name] = attribute
             elif attribute:
                 kind = f"a {type(attribute).__name__}"
@@ -1292,6 +1491,10 @@ class _Describer:
 
 
 _RULES: tuple[tuple[tuple[type, ...] | Callable[[Any], bool], Callable], ...] = (
+    # (before plain values, as some objects that describe themselves, and the
+    # members of some enumerations, are also those)
+    (_has_fingerprint, _Describer.fingerprinted),
+    (_is_member, _Describer.member),
     # by content: plain values as themselves (floats by their representation,
     # exactly, and numpy scalars as Python's), bytes by their hash, dates and
     # times by their ISO format, and durations by their seconds
@@ -1325,11 +1528,10 @@ _RULES: tuple[tuple[tuple[type, ...] | Callable[[Any], bool], Callable], ...] = 
             ],
         },
     ),
-    (_has_fingerprint, _Describer.fingerprinted),
     (_is_dataclass, _Describer.dataclass),
-    # pydantic models by their data, arrays and data frames by hashes of their
-    # data (see `_Describer.array` and `_frame`), and geometries by a hash of
-    # their well-known binary
+    # pydantic models by their data (see `_Describer.model`), arrays and data
+    # frames by hashes of their data (see `_Describer.array` and `_frame`), and
+    # geometries by a hash of their well-known binary
     ((BaseModel,), _Describer.model),
     # (as the defaults of the fields of other dataclasses)
     ((FieldInfo, ModelPrivateAttr), _Describer.field),
@@ -1469,8 +1671,9 @@ def _define(*values: Any, **named: Any) -> tuple[dict, list[str]]:
     """
     Gets the definition of values (see `get_definition`), and what of them it
     does not see (see `warn_unseen`): the attributes of objects of the study's
-    own classes that are lists, dictionaries, or sets (but empty ones), by
-    name, and other objects that are described only by their type, by type.
+    own classes that are lists, dictionaries, or sets (but empty ones),
+    cached properties, or private, by name, and other objects that are
+    described only by their type, by type.
     """
     describer, described, classes = _describe_all(
         {**{str(i): value for i, value in enumerate(values)}, **named}
@@ -1505,7 +1708,8 @@ def warn_unseen(unseen: Sequence[str], keeper: str, results: str) -> None:
     _warn(
         f"the functions refer to values that their fingerprint does not see: "
         + f"{listed}. If these change, {keeper} gives the {results} of their "
-        + "former values. Give an attribute as a tuple or an array, the class "
+        + "former values. Give an attribute as a tuple or an array, a private "
+        + "attribute of a model as a field, the class "
         + "as a dataclass or with a method __fingerprint__ (which returns what "
         + f"identifies its objects), or {keeper} a namespace that changes with them"
     )
