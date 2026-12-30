@@ -23,6 +23,10 @@ Schedules
 .. autoclass:: tatc.analysis.TaskingPlan
    :members: observations, unscheduled, attitudes, satellites
 
+Replanning
+----------
+.. autofunction:: tatc.analysis.select_committed_images
+
 Metrics
 -------
 .. autofunction:: tatc.analysis.compute_tasking_metrics

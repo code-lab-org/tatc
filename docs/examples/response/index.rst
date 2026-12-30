@@ -15,9 +15,14 @@ agile satellites to image them:
    power plans of more and more images, by the flow of their data to one
    antenna and the charge of its battery through each eclipse; and plans
    within its storage and energy.
+#. :doc:`ReplanTasks`: plans made again every few hours as clouds spoil images
+   and new requests arrive, which keep the images to which the satellites are
+   committed; how often to replan; and the wait for a contact to command each
+   satellite.
 
 .. toctree::
   :hidden:
 
   RespondToEvents.ipynb
   CheckPlanResources.ipynb
+  ReplanTasks.ipynb

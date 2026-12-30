@@ -124,6 +124,7 @@ from .sounding_targets import collect_sounding_observations
 from .space_sampling import collect_space_observations
 from .communications.commanding import compute_command_times
 from .communications.contact_scheduling import schedule_contacts
+from .replanning import select_committed_images
 from .repeat_ground_tracks import find_repeat_ground_tracks
 from .response import (
     compute_event_responses,
@@ -236,6 +237,7 @@ __all__ = [
     "compute_response_statistics",
     "estimate_onset_density",
     "select_captures",
+    "select_committed_images",
     "collect_imaging_opportunities",
     "schedule_tasks",
     "compute_tasking_metrics",

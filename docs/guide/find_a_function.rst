@@ -117,6 +117,9 @@ Data Delivery and Response
    * - Which images can an agile satellite take?
      - :py:obj:`~tatc.schemas.Agility`, :py:obj:`~tatc.schemas.PointingLimits`, :py:obj:`~tatc.analysis.collect_imaging_opportunities`, :py:obj:`~tatc.analysis.schedule_tasks`
      - :doc:`/examples/response/RespondToEvents`, :doc:`/validation/trade_studies/ValidateGeometryEOSBench`
+   * - How do I replan as conditions change?
+     - :py:obj:`~tatc.analysis.select_committed_images`, :py:obj:`~tatc.analysis.schedule_tasks` (with ``committed`` and ``replan_time``)
+     - :doc:`/examples/response/ReplanTasks`
    * - Can a satellite store, downlink, and power its plan of images?
      - :py:obj:`~tatc.analysis.compute_data_flow` (with ``DataFlow(generation="observations")``), :py:obj:`~tatc.analysis.schedule_tasks` (with ``downlinks``, ``supply``, and ``loads``), :py:obj:`~tatc.analysis.compute_energy_balance`
      - :doc:`/examples/response/CheckPlanResources`

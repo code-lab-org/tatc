@@ -7,7 +7,6 @@ observations.
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 
 TIME_COLUMNS = ("epoch", "time", "closest_time")
@@ -81,14 +80,14 @@ def get_observation_ends(observations: pd.DataFrame) -> pd.Series:
     return ends
 
 
-def get_span_seconds(frame: pd.DataFrame, column: str) -> pd.Series:
+def get_spans(frame: pd.DataFrame, column: str) -> pd.Series:
     """
-    Gets a column of spans of time in seconds (`NaN` where missing), raising a
+    Gets a column of spans of time (`NaT` where missing), raising a
     `ValueError` for numbers, whose unit is not known.
     """
     given = frame[column].dropna()
     if len(given) == 0:
-        return pd.Series(np.nan, index=frame.index)
+        return pd.Series(pd.NaT, index=frame.index, dtype="timedelta64[ns]")
     if (
         given.dtype.kind != "m"
         and pd.to_numeric(given.astype(str), errors="coerce").notna().any()
@@ -97,4 +96,12 @@ def get_span_seconds(frame: pd.DataFrame, column: str) -> pd.Series:
             f"the {column} must be spans of time, not numbers: give "
             f"pandas.to_timedelta({column}, unit='s') for seconds"
         )
-    return pd.to_timedelta(frame[column]).dt.total_seconds()
+    return pd.to_timedelta(frame[column])
+
+
+def get_span_seconds(frame: pd.DataFrame, column: str) -> pd.Series:
+    """
+    Gets a column of spans of time in seconds (`NaN` where missing), raising a
+    `ValueError` for numbers (see `get_spans`).
+    """
+    return get_spans(frame, column).dt.total_seconds()
