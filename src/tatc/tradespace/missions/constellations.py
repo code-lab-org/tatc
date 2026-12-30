@@ -56,12 +56,13 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from functools import partial
 from math import gcd
+from numbers import Integral
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
 
-from ..._core.time import to_time
+from ..._core.time import shift_time, to_time
 from ...schemas import (
     CircularOrbit,
     Instrument,
@@ -627,9 +628,16 @@ def _track_days(d: Scope) -> int:
     return _parse_track(d.track)[1]
 
 
-def _track_altitude(d: Scope) -> float:
-    """The mean altitude (meters) at which a track repeats."""
-    inclination = None if "crossing" in d else float(d.inclination)
+def _sso_track_altitude(d: Scope) -> float:
+    """The mean altitude (meters) at which a sun-synchronous track repeats."""
+    return compute_repeat_ground_track(d.revolutions, d.days).get_mean_altitude()
+
+
+def _inclined_track_altitude(d: Scope) -> float:
+    """The mean altitude (meters) at which a track of an inclination repeats."""
+    inclination = float(d.inclination)
+    if np.isnan(inclination):  # (uncertain, not realized)
+        return np.nan
     return compute_repeat_ground_track(
         d.revolutions, d.days, inclination
     ).get_mean_altitude()
@@ -734,7 +742,7 @@ def repeat_track_space(
     if isinstance(tracks, pd.DataFrame):
         _check_tracks(tracks, inclination)
         tracks = list(zip(tracks["revolutions"], tracks["days"]))
-    elif isinstance(tracks, tuple) and all(isinstance(n, int) for n in tracks):
+    elif isinstance(tracks, tuple) and all(isinstance(n, Integral) for n in tracks):
         tracks = [tracks]
     if isinstance(tracks, (list, tuple)):
         tracks = [f"{r}/{d}" for r, d in map(_parse_track, tracks)]
@@ -756,14 +764,16 @@ def repeat_track_space(
         children["crossing"] = _node(crossing, Real(6, 18, step=1.5))
         children["ascending"] = ascending
         children["inclination"] = Derived(_track_inclination)
+        altitude = Derived(_sso_track_altitude)
     else:
         if crossing is not None:
             raise ValueError("give either a crossing time or an inclination")
         children["inclination"] = inclination
         children["node_fraction"] = _node(node_fraction, 0.0)
         children["node"] = Derived(_track_node)
+        altitude = Derived(_inclined_track_altitude)
     children["true_anomaly"] = Derived(_group_true_anomaly)
-    children["altitude"] = Derived(_track_altitude)
+    children["altitude"] = altitude
     return DesignSpace(
         constraints=[_fits_track, *_as_constraints(constraints)], **children
     )
@@ -1300,7 +1310,9 @@ class RepeatTrackLayout(_ValuesLayout):
                     RepeatGroundTrackOrbit(
                         **repeat,
                         ascending_node={
-                            "time": epoch - timedelta(seconds=orbit * period),
+                            "time": shift_time(
+                                epoch, timedelta(seconds=-orbit * period)
+                            ),
                             "longitude": (node + 180) % 360 - 180,
                         },
                     )

@@ -6,6 +6,7 @@ Unit tests for building blocks of constellations.
 
 import unittest
 from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -855,6 +856,62 @@ class TestRepeatTracks(unittest.TestCase):
         self.assertEqual(
             len(build_constellation(realized.layout, IMAGER, epoch=EPOCH)), 2
         )
+
+    def test_enclosing_crossing(self):
+        """The altitude is of the layout's inclination, whatever encloses it."""
+        layout = repeat_track_space([(127, 10)], inclination=66.0, per_plane=1)
+        for children in (
+            {"crossing": 10.5, "layout": layout},
+            {"layout": layout, "crossing": 10.5},
+        ):
+            with self.subTest(order=list(children)):
+                (design,) = DesignSpace(**children).enumerate()
+                ((orbit,),) = layout_of(design.layout).orbits(EPOCH)
+                self.assertAlmostEqual(
+                    design.layout.altitude, orbit.get_mean_altitude(), places=6
+                )
+
+    def test_uncertain_inclination(self):
+        """The altitude is that of an uncertain inclination, once realized."""
+        space = DesignSpace(
+            layout=repeat_track_space(
+                [(143, 10)], inclination=Uncertain.uniform(50, 60), per_plane=2
+            )
+        )
+        (design,) = space.enumerate()
+        self.assertTrue(np.isnan(design.layout.altitude))
+        with self.assertRaisesRegex(ValueError, "realized"):
+            build_constellation(design.layout, IMAGER, epoch=EPOCH)
+        layouts = [design.realize(k).layout for k in range(2)]
+        self.assertNotEqual(layouts[0].inclination, layouts[1].inclination)
+        for layout in layouts:
+            for orbit in layout_of(layout).orbits(EPOCH)[0]:
+                self.assertAlmostEqual(orbit.inclination, layout.inclination)
+                self.assertAlmostEqual(
+                    layout.altitude, orbit.get_mean_altitude(), places=6
+                )
+
+    def test_clock_change(self):
+        """Satellites are in the same places for an epoch in any time zone."""
+        layout = self._get_layout(
+            [(143, 10)], crossing=10.5, per_plane=1, phase_fraction=0.5
+        )
+        # (clocks change between the last ascending node and the epoch)
+        epoch = datetime(2026, 3, 8, 3, 30, tzinfo=ZoneInfo("America/New_York"))
+        ((orbit,),) = layout_of(layout).orbits(epoch)
+        ((expected,),) = layout_of(layout).orbits(epoch.astimezone(timezone.utc))
+        self.assertEqual(
+            orbit.get_epoch().astimezone(timezone.utc), expected.get_epoch()
+        )
+        self.assertAlmostEqual(orbit.get_local_time_ascending_node(), 10.5, places=3)
+
+    def test_track_of_table(self):
+        """A track may be a pair of the values of the table of those found."""
+        tracks = find_repeat_ground_tracks((700e3, 800e3), 3)
+        layout = self._get_layout(
+            (tracks.revolutions[0], tracks.days[0]), crossing=10.5, per_plane=1
+        )
+        self.assertEqual(layout.track, f"{tracks.revolutions[0]}/{tracks.days[0]}")
 
     def test_constraints(self):
         """A plane has no more satellites than the days of the cycle."""
