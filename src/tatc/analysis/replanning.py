@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 import geopandas as gpd
 import pandas as pd
 
+from .._core.results import get_spans
 from .._core.time import check_aware
 from ._tasking_committed import get_releases
 from .tasking import TaskingPlan
@@ -53,8 +54,9 @@ def select_committed_images(
         geopandas.GeoDataFrame: The images, with the columns of the plan's.
 
     Raises:
-        ValueError: If the time is not timezone-aware, or the images or the
-            uplinks lack columns.
+        ValueError: If the time is not timezone-aware, the images or the
+            uplinks lack columns, or the times of slews are numbers rather
+            than spans of time.
 
     Example:
         A plan of a day's images, replanned after 6 hours, of which cloudy ones
@@ -89,7 +91,7 @@ def select_committed_images(
         raise ValueError(f"the images lack the columns {missing}")
     begins = pd.to_datetime(images["start"], utc=True)
     if "slew_time" in images.columns:
-        begins = begins - pd.to_timedelta(images["slew_time"]).fillna(pd.Timedelta(0))
+        begins = begins - get_spans(images, "slew_time").fillna(pd.Timedelta(0))
     releases = get_releases(
         list(images["satellite"].unique()), replan_time, uplinks, command_delay
     )

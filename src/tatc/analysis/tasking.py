@@ -685,8 +685,12 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         committed (TaskingPlan | geopandas.GeoDataFrame | None): The images of
             an earlier plan to keep (or all of a plan), each with its `request`
             (which need not be among the requests), `geometry`, `satellite`,
-            `start`, and `end`, and optionally whether it `failed` and its
-            `volume`, or `None` for none.
+            `start`, and `end`, and optionally whether it `failed`, its
+            `slew_time`, and its `volume` (by default, that of its request,
+            or of the instrument's rate over the image), or `None` for none.
+            With given opportunities with angles, give those that the images
+            are within as well, or the angles sampled over each image from
+            its start, as sequences (those of a plan are only at its epoch).
         replan_time (datetime.datetime | None): The time from which images
             besides the committed ones may start, or `None` for the start of
             the period.
@@ -723,6 +727,8 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             downlinks, and must power each without images. Committed images
             must be by satellites (and the instruments) that image, in the
             period, and not overlap, and fit the storage and energy of each,
+            with volumes that are finite and not negative, slew times that are
+            spans of time, and sampled angles if opportunities have them,
             and the time to replan must be timezone-aware and in the period.
 
     Example:
@@ -926,18 +932,8 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             None if downlinks is None else storages.keys(),
         )
         if has_volumes
-        else lambda request, name: np.nan
+        else lambda request, name, duration=None: np.nan
     )
-
-    def volume_of_committed(request, name: str) -> float:
-        # that of a request, unless it is no longer among them
-        if request in dwells:
-            return volume_of(request, name)
-        if name in storages:
-            raise ValueError(
-                f"give the volume of the committed image of request {request!r}"
-            )
-        return np.nan
 
     fixed = CommittedImages()
     if kept is not None:
@@ -945,7 +941,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
             kept,
             imaging,
             pointing_step,
-            volume_of_committed,
+            volume_of,
             (opportunities, pointing_of) if sampled else None,
         )
         records.update(fixed.records)
@@ -970,7 +966,9 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals,too-ma
         ).get,
     )
     if kept is not None:
-        keep_slews(kept, fixed, scheduler)
+        keep_slews(
+            kept, fixed, scheduler, None if sampled else (imaging, pointing_step)
+        )
         check_resources(fixed, scheduler)
     timelines = {name: list(fixed.timelines.get(name, [])) for name in by_name}
     awaited = set(requests.index[is_open])

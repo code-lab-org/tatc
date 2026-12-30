@@ -20,6 +20,7 @@ import pandas as pd
 
 from ..schemas import Satellite
 from .._core.geometry import hash_geometries
+from .._core.results import get_span_seconds
 from .._core.time import to_utc_timestamp
 from ._inputs import to_geographic
 from ._pointing import NADIR_VIEW, _get_slew_angle, _Pointing
@@ -32,8 +33,8 @@ _COLUMNS = ("request", "satellite", "start", "end")
 
 _SLEW_TOLERANCE = 1e-3
 """The tolerance (seconds) within which the given time of a slew to a
-committed image is that from the image before it: that of the interpolation
-of its pointing, which the new plan samples at other times."""
+committed image is that from the image before it, besides that of the
+interpolation of their pointings (see `_get_angle_tolerance`)."""
 
 _ENERGY_TOLERANCE = 1e-6
 """The tolerance of the energy that committed images discharge beyond that
@@ -105,7 +106,8 @@ def check_committed(
     Raises:
         TypeError: If they are not a GeoDataFrame.
         ValueError: If they lack columns, are not of points, are of unknown
-            satellites or other instruments, are not in the period, or overlap.
+            satellites or other instruments, are not in the period, overlap,
+            or have volumes that are negative or infinite.
     """
     if not isinstance(images, gpd.GeoDataFrame):
         raise TypeError(
@@ -148,6 +150,11 @@ def check_committed(
     if (images["start"] < before).any():
         name = images["satellite"][images["start"] < before].iloc[0]
         raise ValueError(f"committed images by satellite {name!r} overlap")
+    volumes = _get_numbers(images, "volume")
+    if ((volumes < 0) | np.isinf(volumes)).any():
+        raise ValueError(
+            "the volumes of committed images must be finite and not negative"
+        )
     return images.reset_index(drop=True)
 
 
@@ -176,11 +183,31 @@ def _find_opportunity(image: Any, opportunities: pd.DataFrame) -> int | None:
     return None if len(found) == 0 else found[0]
 
 
+def _get_given_pointing(image: Any, step: timedelta) -> _Pointing:
+    """
+    Gets the pointing of an image by its own angles, sampled at a step from
+    its start. Those at one time, such as at the epoch of a plan's image, do
+    not tell the views at its start and end, from and to which others slew.
+    """
+    angles = [getattr(image, name, None) for name in ("roll", "pitch", "yaw")]
+    if any(np.ndim(a) != 1 or len(a) == 0 for a in angles[:2]):
+        raise ValueError(
+            f"the committed image of request {image.request!r} is not within the "
+            "given opportunities with angles: give its opportunity as well, or its "
+            "roll and pitch angles sampled over the image (as sequences)"
+        )
+    if not all(
+        np.isfinite(np.asarray(a, dtype=float)).all() for a in angles if a is not None
+    ):
+        raise ValueError("the angles of committed images must be finite")
+    return _Pointing.from_samples(image.start, step, *angles)
+
+
 def build_committed(
     images: gpd.GeoDataFrame,
     imagers: Mapping[str, tuple[Satellite, int]],
     step: timedelta,
-    volume_of: Callable[[Any, str], float],
+    volume_of: Callable[[Any, str, timedelta], float],
     sampled: tuple[pd.DataFrame, Callable[[int], _Pointing]] | None,
 ) -> CommittedImages:
     """
@@ -191,14 +218,19 @@ def build_committed(
         imagers (Mapping[str, tuple[Satellite, int]]): Each satellite that
             images, and the index of its instrument that does.
         step (datetime.timedelta): The step at which to sample pointings.
-        volume_of (Callable[[Any, str], float]): Gets the volume (bits) of
-            the image of a request by a satellite, for those not given.
+        volume_of (Callable[[Any, str, timedelta], float]): Gets the volume
+            (bits) of the image of a request by a satellite, of a duration,
+            for those not given.
         sampled (tuple[pandas.DataFrame, Callable[[int], _Pointing]] | None):
             Given opportunities with angles, and the pointing of each, or
             `None` for the pointings of the satellites.
 
     Returns:
         CommittedImages: The images.
+
+    Raises:
+        ValueError: If opportunities are given with angles, and an image is
+            neither within one nor has angles sampled over it.
     """
     result = CommittedImages()
     volumes = _get_numbers(images, "volume")
@@ -222,18 +254,11 @@ def build_committed(
             )
         elif opportunity is not None:
             pointing = sampled[1](opportunity)
-        elif {"roll", "pitch"} <= set(images.columns):
-            pointing = _Pointing.from_samples(
-                image.start, step, image.roll, image.pitch
-            )
         else:
-            raise ValueError(
-                "committed images need roll and pitch angles, or to be within the "
-                "given opportunities with angles"
-            )
+            pointing = _get_given_pointing(image, step)
         volume = volumes[k]
         if np.isnan(volume):
-            volume = volume_of(image.request, image.satellite)
+            volume = volume_of(image.request, image.satellite, image.end - image.start)
         result.records[label] = SimpleNamespace(
             request=image.request,
             target_hash=hashes[k],
@@ -259,29 +284,77 @@ def build_committed(
     return result
 
 
+def _get_angle_tolerance(
+    satellite: Satellite, index: int, target: Any, time: pd.Timestamp, step: timedelta
+) -> float:
+    """
+    Gets the most (degrees) by which the view of a target at a time may differ
+    from one interpolated between samples at up to a step apart, as of the
+    opportunity of an earlier plan: an eighth of the second difference of the
+    angles over the step, doubled as that changes.
+    """
+    around = _Pointing(
+        satellite, satellite.instruments[index], target, time - step, time + step, step
+    )
+    return float(
+        sum(np.abs(np.diff(angles, 2)).max() for angles in (around.roll, around.pitch))
+        / 4
+    )
+
+
 def keep_slews(
-    images: gpd.GeoDataFrame, committed: CommittedImages, scheduler: Scheduler
+    images: gpd.GeoDataFrame,
+    committed: CommittedImages,
+    scheduler: Scheduler,
+    sampling: tuple[Mapping[str, tuple[Satellite, int]], timedelta] | None = None,
 ) -> None:
     """
     Keeps the given time of the slew to each committed image, if it is from
-    the image before it, rather than that of the new plan's pointings.
+    the image before it, rather than that of the new plan's pointings, which
+    are sampled at other times than those of the earlier plan.
 
     Args:
         images (geopandas.GeoDataFrame): The images (see `check_committed`).
         committed (CommittedImages): Those of the timelines (changed).
         scheduler (Scheduler): The scheduler.
+        sampling (tuple[Mapping[str, tuple[Satellite, int]], timedelta] | None):
+            Each satellite that images with the index of its instrument, and
+            the step at which their pointings are sampled, or `None` for given
+            angles, whose views are the same in both plans.
+
+    Raises:
+        ValueError: If the times are numbers rather than spans of time.
     """
     if "slew_time" not in images.columns:
         return
-    given = pd.to_timedelta(images["slew_time"]).dt.total_seconds().to_numpy()
+    given = get_span_seconds(images, "slew_time").to_numpy()
+
+    def get_tolerance(image: _Image, time: pd.Timestamp) -> float:
+        imagers, step = sampling
+        target = committed.records[image.opportunity].geometry
+        return _get_angle_tolerance(*imagers[image.satellite], target, time, step)
+
     for name, timeline in committed.timelines.items():
         agility = scheduler.agility_of(name)
         previous = None
         for image in timeline:
             view = NADIR_VIEW if previous is None else previous.last
-            time = agility.get_slew_time(_get_slew_angle(agility, view, image.first))
+            angle = _get_slew_angle(agility, view, image.first)
             seconds = given[-1 - image.opportunity]
-            if abs(seconds - time) <= _SLEW_TOLERANCE:
+            is_same = abs(seconds - agility.get_slew_time(angle)) <= _SLEW_TOLERANCE
+            if not is_same and sampling is not None and np.isfinite(seconds):
+                tolerance = get_tolerance(image, image.start)
+                if previous is not None:
+                    tolerance += get_tolerance(previous, previous.end)
+                times = agility.get_slew_time(
+                    [max(angle - tolerance, 0.0), angle + tolerance]
+                )
+                is_same = (
+                    min(times) - _SLEW_TOLERANCE
+                    <= seconds
+                    <= max(times) + _SLEW_TOLERANCE
+                )
+            if is_same:
                 image.slew = (previous, float(seconds))
             previous = image
 

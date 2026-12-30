@@ -11,7 +11,7 @@ from __future__ import annotations
 import functools
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import numpy as np
@@ -412,7 +412,7 @@ def _get_image_rate(satellite: Satellite, instrument: str, strict: bool) -> floa
         raise ValueError(
             f"the volume of images by satellite {satellite.name!r} is not known: give "
             + "the data_rate of its instrument's resources, or the volume "
-            + "of each request"
+            + "of each request and committed image"
         )
     return rate
 
@@ -422,12 +422,13 @@ def get_volume_function(
     dwells: Mapping[Any, pd.Timedelta],
     imagers: Mapping[str, tuple[Satellite, str]],
     limited: Collection[str] | None,
-) -> Callable[[Any, str], float]:
+) -> Callable[..., float]:
     """
     Gets a function of the volume (bits) of the image of a request by a
     satellite (by name): that given for the request, or else the rate at which
     the satellite generates data as it observes (see
-    `tatc.analysis.compute_observation_volumes`) over the dwell time, `NaN` if
+    `tatc.analysis.compute_observation_volumes`) over the dwell time (or that
+    of the image, if given, as for one of a request not among them), `NaN` if
     not known.
 
     Args:
@@ -440,7 +441,8 @@ def get_volume_function(
             volumes limit no images, and those that are not possible are `NaN`.
 
     Returns:
-        Callable[[Any, str], float]: The function.
+        Callable[..., float]: The function, of a request, the name of a
+            satellite, and optionally the duration of the image.
 
     Raises:
         ValueError: If volumes limit images, and one given is not possible, or
@@ -454,9 +456,12 @@ def get_volume_function(
             for name, (satellite, instrument) in imagers.items()
         }
 
-    def get_volume(request: Any, name: str) -> float:
+    def get_volume(request: Any, name: str, duration: timedelta | None = None) -> float:
         if request in given:
             return given[request]
-        return rates[name] * dwells[request].total_seconds()
+        if name not in rates:  # (of a request not among those with volumes)
+            rates[name] = _get_image_rate(*imagers[name], name in (limited or ()))
+        time = dwells[request] if duration is None else duration
+        return rates[name] * time.total_seconds()
 
     return get_volume

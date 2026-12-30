@@ -42,6 +42,9 @@ LATER = START + timedelta(hours=8)
 AGILITY = Agility(max_rate=1, max_acceleration=0.5)
 SUPPLY = PowerSupply(array_power=62, battery_capacity=60, depth_of_discharge=0.4)
 LOADS = PowerLoads(idle=20, imaging=600, slewing=60, transmitting=30)
+# pointing steps (seconds) and depths of discharge of plans that take all of the
+# energy allowed
+DEPTHS = ((10, 0.3154), (30, 0.3154))
 
 
 def _satellite(name="a", storage=None, node=0):
@@ -155,6 +158,11 @@ class TestReplanning(unittest.TestCase):
                 np.testing.assert_allclose(found[column], expected[column], atol=1e-3)
             else:
                 self.assertEqual(list(found[column]), list(expected[column]), column)
+
+    def assert_same_slews(self, images, expected):
+        """Asserts that slews to images take the same times, to rounding."""
+        gaps = images["slew_time"].array - expected["slew_time"].array
+        self.assertTrue((abs(gaps) < timedelta(microseconds=1)).all())
 
     def test_whole_plan(self):
         """
@@ -519,13 +527,63 @@ class TestReplanning(unittest.TestCase):
         full = committed.assign(volume=[1e9, 1e9, 4e9])
         with self.assertRaisesRegex(ValueError, "do not fit the storage of sat.* 'a'"):
             _schedule(satellite, requests, committed=full, **options)
-        with self.assertRaisesRegex(ValueError, "volume of the committed image"):
-            _schedule(
-                satellite,
-                requests.drop(index=committed["request"]),
-                committed=committed.drop(columns="volume"),
-                **options,
+        # negative volumes would make room that is not there
+        for wrong in (-1e10, np.inf):
+            with self.assertRaisesRegex(ValueError, "finite and not negative"):
+                _schedule(
+                    satellite,
+                    requests,
+                    committed=committed.assign(volume=[1e9, wrong, np.nan]),
+                    **options,
+                )
+
+    def test_storage_by_duration(self):
+        """
+        Without its volume, a committed image has the data of its instrument
+        over its own duration, whatever the dwell time of its request (or if
+        that is no longer among them), unless its request gives the volume.
+        """
+        satellite = _satellite(storage=5e9)
+        requests = _requests(60, box=(-180, 180, -45, 45))
+        contact = pd.Timestamp(START + timedelta(hours=16))
+        options = {
+            "downlinks": pd.DataFrame(
+                {
+                    "satellite": ["a"],
+                    "start": [contact],
+                    "end": [contact + timedelta(minutes=5)],
+                }
             )
+        }
+        plan = _schedule(satellite, requests, dwell=timedelta(seconds=20), **options)
+        committed = plan.observations.iloc[:2].drop(columns="volume")
+        left = requests.drop(index=committed["request"])
+        # (every other request has a volume)
+        given = left.assign(volume=1e9)
+        for name, among in (("all", requests), ("left", left), ("given", given)):
+            with self.subTest(requests=name):
+                again = _schedule(satellite, among, committed=committed, **options)
+                images = again.observations
+                kept = images["start"].isin(committed["start"])
+                self.assertEqual(images["volume"][kept].tolist(), [2e9] * 2)
+                before = images["start"] < contact
+                self.assertEqual(images["volume"][before].sum(), 5e9)
+        again = _schedule(
+            satellite, requests.assign(volume=5e8), committed=committed, **options
+        )
+        images = again.observations
+        kept = images["start"].isin(committed["start"])
+        self.assertEqual(images["volume"][kept].tolist(), [5e8] * 2)
+        # that of an instrument without a data rate is not known
+        unknown = satellite.model_copy(
+            update={
+                "instruments": [
+                    satellite.instruments[0].model_copy(update={"resources": None})
+                ]
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "is not known"):
+            _schedule(unknown, given, committed=committed, **options)
 
     def test_energy(self):
         """
@@ -567,6 +625,53 @@ class TestReplanning(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not power its committed"):
             _schedule(satellite, requests, committed=unlimited, **options)
 
+    def test_energy_by_pointing_step(self):
+        """
+        A battery that is just enough powers all of its plan, committed, also
+        if pointings are sampled at a long step.
+        """
+        satellite = _satellite()
+        requests = _requests(150, box=(-180, 180, -48, 48), dwell=30.0)
+        for seconds, depth in DEPTHS:
+            options = {
+                "supply": SUPPLY.model_copy(update={"depth_of_discharge": depth}),
+                "loads": LOADS,
+                "agility": Agility(max_rate=2, max_acceleration=0.5),
+                "pointing_step": timedelta(seconds=seconds),
+            }
+            with self.subTest(seconds=seconds, depth=depth):
+                plan = _schedule(satellite, requests, **options)
+                again = _schedule(
+                    satellite, requests, committed=plan, replan_time=END, **options
+                )
+                self.assert_same_slews(again.observations, plan.observations)
+
+    def test_slews_by_pointing_step(self):
+        """
+        Slews to committed images take the times given at any pointing step,
+        but not if the image before them is no longer committed.
+        """
+        satellite = _satellite()
+        requests = _requests()
+        for seconds in (1, 3, 10, 30):
+            for agility in (AGILITY, Agility(max_rate=1, slew_angle="axes")):
+                options = {
+                    "agility": agility,
+                    "pointing_step": timedelta(seconds=seconds),
+                }
+                plan = _schedule(satellite, requests, **options)
+                images = plan.observations
+                self.assertGreater(len(images), 10)
+                with self.subTest(seconds=seconds, slew_angle=agility.slew_angle):
+                    again = _schedule(
+                        satellite, requests, committed=plan, replan_time=END, **options
+                    )
+                    self.assert_same_slews(again.observations, images)
+        few = images.iloc[::4]
+        again = _schedule(satellite, requests, committed=few, replan_time=END)
+        slews = again.observations["slew_time"].array - few["slew_time"].array
+        self.assertGreater((abs(slews) > timedelta(seconds=1)).sum(), len(few) / 2)
+
     def test_given_angles(self):
         """
         Committed images of opportunities given with angles keep their views.
@@ -594,17 +699,40 @@ class TestReplanning(unittest.TestCase):
         self.assertEqual(images["request"].tolist(), [0, 1])
         self.assertAlmostEqual(images["slew_angle"].iloc[1], 10, places=5)
         self.assertAlmostEqual(images["roll"].iloc[0], 9, places=5)
-        # those of the image, if its opportunity is not among them
+        # those over the image, if its opportunity is not among them, but not
+        # those at its epoch, which are not those from which the next slews
         options["opportunities"] = opportunities.iloc[1:]
-        with self.assertRaisesRegex(ValueError, "need roll and pitch angles"):
-            _schedule(satellite, requests, committed=committed, **options)
+        for unknown in (committed, images.iloc[:1]):
+            with self.assertRaisesRegex(ValueError, "sampled over the image"):
+                _schedule(satellite, requests, committed=unknown, **options)
+
+        def assign(**angles):
+            return committed.assign(**{key: [angles[key]] for key in angles})
+
+        roll = np.linspace(8, 10, 11)
         plan = _schedule(
-            satellite,
-            requests,
-            committed=committed.assign(roll=5.0, pitch=0.0),
-            **options,
+            satellite, requests, committed=assign(roll=roll, pitch=0 * roll), **options
+        )
+        again = plan.observations
+        self.assertEqual(again["start"].tolist(), images["start"].tolist())
+        self.assertAlmostEqual(again["slew_angle"].iloc[1], 10, places=5)
+        # one sample holds throughout
+        plan = _schedule(
+            satellite, requests, committed=assign(roll=[5.0], pitch=[0.0]), **options
         )
         self.assertAlmostEqual(plan.observations["slew_angle"].iloc[1], 15, places=5)
+        # with its yaw, for slews by axes
+        options["agility"] = Agility(max_rate=1, slew_angle="axes")
+        turned = assign(roll=roll, pitch=0 * roll, yaw=0 * roll + 30)
+        plan = _schedule(satellite, requests, committed=turned, **options)
+        self.assertAlmostEqual(plan.observations["slew_angle"].iloc[1], 40, places=5)
+        with self.assertRaisesRegex(ValueError, "must be finite"):
+            _schedule(
+                satellite,
+                requests,
+                committed=assign(roll=[np.nan], pitch=[0.0]),
+                **options,
+            )
 
     def test_rolling(self):
         """
@@ -678,6 +806,28 @@ class TestReplanning(unittest.TestCase):
             select_committed_images(images, LATER.replace(tzinfo=None))
         with self.assertRaisesRegex(ValueError, "lack the columns"):
             select_committed_images(images.drop(columns="start"), LATER)
+
+    def test_slew_times_in_seconds(self):
+        """
+        Times of slews that are numbers, whose unit is not known, raise errors
+        rather than count as none.
+        """
+        satellite, requests = _satellite(), _requests()
+        images = _schedule(satellite, requests).observations
+        numbers = images.assign(slew_time=images["slew_time"].dt.total_seconds())
+        for wrong in (numbers, numbers.astype({"slew_time": object})):
+            with self.assertRaisesRegex(ValueError, "slew_time must be spans of time"):
+                select_committed_images(wrong, LATER)
+            with self.assertRaisesRegex(ValueError, "slew_time must be spans of time"):
+                _schedule(satellite, requests, committed=wrong)
+        # halfway through a slew, without the time of another
+        begin = _get_begins(images).iloc[5]
+        moment = begin + (images["start"].iloc[5] - begin) / 2
+        partial = images.assign(slew_time=images["slew_time"].where(images.index != 2))
+        for spans in (images, partial, partial.astype({"slew_time": object})):
+            self.assertEqual(len(select_committed_images(spans, moment)), 6)
+        none = images.assign(slew_time=None)
+        self.assertEqual(len(select_committed_images(none, moment)), 5)
 
     def test_select_from_images(self):
         """
