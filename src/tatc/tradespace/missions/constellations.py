@@ -3,7 +3,8 @@ Building blocks of trade studies of constellations: fragments of design
 spaces for common constellation layouts (Walker constellations, planes of
 sun-synchronous orbits, and planes of inclined orbits, whose satellites are
 evenly spaced or follow each other in trains, streets-of-coverage
-constellations, and mutual orbiting groups), a builder of the satellites of
+constellations, mutual orbiting groups, and satellites on a repeat ground
+track), a builder of the satellites of
 a layout (or of several, such as the shells of a mixed constellation) with a
 payload (instruments, or entries of the instrument catalog), and counts of
 satellites and planes for objectives and constraints.
@@ -54,21 +55,26 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from functools import partial
+from math import gcd
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import pandas as pd
 
+from ..._core.time import to_time
 from ...schemas import (
     CircularOrbit,
     Instrument,
     MOGConstellation,
+    RepeatGroundTrackOrbit,
     Satellite,
     SOCConstellation,
     SunSynchronousOrbit,
     TrainConstellation,
     WalkerConstellation,
 )
-from ..nodes import Derived, Fixed, Integer, Real, Repeat, Uncertain
+from ...schemas.orbit.repeat_ground_track import compute_repeat_ground_track
+from ..nodes import Categorical, Derived, Fixed, Integer, Real, Repeat, Uncertain
 from ..space import DesignSpace, _as_constraints
 from ..values import ChoiceValues, RepeatValues, Scope, Values
 
@@ -85,6 +91,8 @@ SOC = "soc"
 """The pattern of the layouts of `soc_space`."""
 MOG = "mog"
 """The pattern of the layouts of `mog_space`."""
+REPEAT_TRACK = "repeat track"
+"""The pattern of the layouts of `repeat_track_space`."""
 
 
 def _node(value: Any, default: Any) -> Any:
@@ -572,6 +580,195 @@ def mog_space(
     return DesignSpace(constraints=constraints, **children)
 
 
+def _parse_track(track: Any) -> tuple[int, int]:
+    """
+    Gets the revolutions and days of a repeat ground track: a pair of them, or
+    their text (such as `"233/16"`).
+    """
+    try:
+        revolutions, days = track.split("/") if isinstance(track, str) else track
+        revolutions, days = int(revolutions), int(days)
+    except (TypeError, ValueError) as error:
+        raise ValueError(
+            f"a track must be of revolutions and days, as (233, 16), not {track!r}"
+        ) from error
+    if revolutions < 1 or days < 1 or gcd(revolutions, days) > 1:
+        raise ValueError(
+            f"the revolutions and days of a track must be positive and without a "
+            f"common factor, not {revolutions} and {days}"
+        )
+    return revolutions, days
+
+
+def _check_tracks(tracks: pd.DataFrame, inclination: Any) -> None:
+    """Checks that the tracks found are those of the inclination of a fragment."""
+    if inclination is None:
+        same = tracks["is_sun_synchronous"].all()
+    elif isinstance(inclination, (int, float)):
+        same = not tracks["is_sun_synchronous"].any() and np.allclose(
+            tracks["inclination"], inclination
+        )
+    else:
+        return
+    if not same:
+        raise ValueError(
+            "the tracks are not all of the inclination of the layout (by default, "
+            "sun-synchronous): their altitudes would not be those found"
+        )
+
+
+def _track_revolutions(d: Scope) -> int:
+    """The number of revolutions of the repeat cycle of a layout."""
+    return _parse_track(d.track)[0]
+
+
+def _track_days(d: Scope) -> int:
+    """The number of days of the repeat cycle of a layout."""
+    return _parse_track(d.track)[1]
+
+
+def _track_altitude(d: Scope) -> float:
+    """The mean altitude (meters) at which a track repeats."""
+    inclination = None if "crossing" in d else float(d.inclination)
+    return compute_repeat_ground_track(
+        d.revolutions, d.days, inclination
+    ).get_mean_altitude()
+
+
+def _track_inclination(d: Scope) -> float:
+    """The inclination (degrees) at which a sun-synchronous track repeats."""
+    return compute_repeat_ground_track(d.revolutions, d.days).inclination
+
+
+def _track_node(d: Scope) -> float:
+    """The node (right ascension of the ascending node, degrees) of the first
+    plane of a layout on a repeat ground track."""
+    return float(d.node_fraction) * 360 / d.planes % 360
+
+
+def _fits_track(d: Scope) -> bool:
+    """Whether the satellites of a plane have different places on a track."""
+    return d.per_plane <= d.days
+
+
+def repeat_track_space(
+    tracks: Any,
+    *,
+    inclination: Any = None,
+    crossing: Any = None,
+    ascending: Any = True,
+    planes: Any = 1,
+    per_plane: Any = None,
+    phase_fraction: Any = 0.0,
+    node_fraction: Any = None,
+    constraints: Callable[[Scope], Any] | Sequence[Callable[[Scope], Any]] = (),
+) -> DesignSpace:
+    """
+    Gets a fragment of a design space of satellites that follow one repeat
+    ground track (see `tatc.schemas.RepeatGroundTrackOrbit`), such as those of
+    Landsat or Sentinel-2: which track, of those given (such as the ones that
+    `tatc.analysis.find_repeat_ground_tracks` finds), its number of planes, and
+    the satellites in each. Each is a node of a design space (such as a design
+    variable) or a value. The track gives the altitude, which the fragment
+    derives (`altitude`, meters), as it does `revolutions` and `days`.
+
+    The satellites pass over the same places one after another, spaced as
+    evenly over the repeat cycle as their planes allow: two in one plane, on a
+    track that repeats in 10 days, are 5 days apart. Satellites that follow the
+    same track in the same plane are whole days apart, so a plane has no more
+    of them than the days of the cycle (a constraint). Several planes are
+    evenly spaced in node, over 360 degrees: the local time at which those of
+    sun-synchronous orbits cross the equator differs by 24 hours over their
+    number.
+
+    The orbits are sun-synchronous by default, with a `crossing` time (local
+    mean solar time, in hours) of the first plane. Those of an `inclination`
+    (degrees) have, instead, the node of the first plane, as a fraction of the
+    `360 / planes` degrees between planes. The phase is the
+    true anomaly of the first satellite at the epoch, as a fraction of 360
+    degrees, which moves the ground track east or west: for one satellite,
+    fractions in [0, 1) give every track, at every day of its cycle, once.
+
+    Args:
+        tracks (Any): The repeat ground tracks to choose from: a table of
+            `find_repeat_ground_tracks` (of the same inclination as the
+            layout), a list of pairs of revolutions and days (such as `[(233,
+            16), (143, 10)]`), one pair, or a node of a design space of their
+            texts (such as `"233/16"`), as designs name them.
+        inclination (Any): The inclination, or `None` (default) for
+            sun-synchronous orbits.
+        crossing (Any): The crossing time of sun-synchronous orbits, by default
+            a variable from 6 to 18 hours in steps of 1.5.
+        ascending (Any): Whether the crossing time is of the ascending node.
+        planes (Any): The number of planes, by default 1.
+        per_plane (Any): The number of satellites in each plane, by default a
+            variable from 1 to 4 (or to the days of the repeat cycle, if fewer).
+        phase_fraction (Any): The phase of the first satellite, as a fraction of
+            360 degrees.
+        node_fraction (Any): The node of the first plane of orbits of an
+            inclination, as a fraction of `360 / planes` degrees, by default 0.
+        constraints (Callable | Sequence[Callable]): Another constraint, or
+            other constraints, of the fragment.
+
+    Returns:
+        DesignSpace: the fragment
+
+    Raises:
+        ValueError: if there are no tracks, they are not of the inclination, or
+            a crossing time and an inclination (or its node) are both given.
+
+    Example:
+        One or two satellites on sun-synchronous tracks that repeat within 16
+        days::
+
+            from tatc.analysis import find_repeat_ground_tracks
+            from tatc.tradespace import DesignSpace, Integer, repeat_track_space
+
+            tracks = find_repeat_ground_tracks((700e3, 800e3), max_days=16)
+            space = DesignSpace(
+                layout=repeat_track_space(
+                    tracks, crossing=10.5, per_plane=Integer(1, 2)
+                )
+            )
+    """
+    if isinstance(tracks, pd.DataFrame):
+        _check_tracks(tracks, inclination)
+        tracks = list(zip(tracks["revolutions"], tracks["days"]))
+    elif isinstance(tracks, tuple) and all(isinstance(n, int) for n in tracks):
+        tracks = [tracks]
+    if isinstance(tracks, (list, tuple)):
+        tracks = [f"{r}/{d}" for r, d in map(_parse_track, tracks)]
+        tracks = Categorical(list(dict.fromkeys(tracks)))
+    children = {
+        "pattern": Fixed(REPEAT_TRACK),
+        "track": tracks,
+        "revolutions": Derived(_track_revolutions),
+        "days": Derived(_track_days),
+        "planes": planes,
+        "per_plane": _node(per_plane, Integer(1, lambda d: min(4, d.days))),
+        "phase_fraction": phase_fraction,
+    }
+    if inclination is None:
+        if node_fraction is not None:
+            raise ValueError(
+                "sun-synchronous orbits take a crossing time, not a node_fraction"
+            )
+        children["crossing"] = _node(crossing, Real(6, 18, step=1.5))
+        children["ascending"] = ascending
+        children["inclination"] = Derived(_track_inclination)
+    else:
+        if crossing is not None:
+            raise ValueError("give either a crossing time or an inclination")
+        children["inclination"] = inclination
+        children["node_fraction"] = _node(node_fraction, 0.0)
+        children["node"] = Derived(_track_node)
+    children["true_anomaly"] = Derived(_group_true_anomaly)
+    children["altitude"] = Derived(_track_altitude)
+    return DesignSpace(
+        constraints=[_fits_track, *_as_constraints(constraints)], **children
+    )
+
+
 @dataclass(frozen=True)
 class Plane:
     """
@@ -594,7 +791,8 @@ class Layout:
     constellation (`WalkerLayout`), planes of sun-synchronous orbits
     (`SSOPlanesLayout`) or of inclined orbits (`PlanesLayout`), a
     streets-of-coverage constellation (`SOCLayout`), a mutual orbiting group
-    (`MOGLayout`), or several layouts flown together (`Layouts`). `layout_of`
+    (`MOGLayout`), satellites on a repeat ground track (`RepeatTrackLayout`),
+    or several layouts flown together (`Layouts`). `layout_of`
     gets the layout of the values of a design (of a fragment such as
     `walker_space`). The functions of layouts (`build_constellation`,
     `count_satellites`, `count_planes`, `plane_sizes`, and
@@ -1040,6 +1238,90 @@ class MOGLayout(_MembersLayout):
         )
 
 
+class RepeatTrackLayout(_ValuesLayout):
+    """
+    Satellites on a repeat ground track (see
+    `tatc.schemas.RepeatGroundTrackOrbit`): the values of `repeat_track_space`
+    in a design. Its satellites are named `"<name> <p>-<s>"` (plane `p`,
+    satellite `s`).
+
+    Args:
+        values (Values): The values of the layout.
+    """
+
+    def planes(self) -> list[Plane]:
+        return [Plane(int(self.values.per_plane))] * int(self.values.planes)
+
+    def delays(self) -> list[list[float]]:
+        """
+        Gets the time by which each satellite of each plane trails the first
+        along the ground track, in days of its repeat cycle: whole days within a
+        plane, and those nearest to even spacing over the cycle.
+
+        Returns:
+            list[list[float]]: the delays of the satellites of each plane
+        """
+        days, planes = int(self.values.days), int(self.values.planes)
+        per_plane = int(self.values.per_plane)
+        total = planes * per_plane
+        return [
+            [
+                # (the whole days nearest to its even share of the cycle, less
+                # the part of a day of its plane)
+                (2 * ((s * planes + p) * days - p * per_plane) + total) // (2 * total)
+                + p / planes
+                for s in range(per_plane)
+            ]
+            for p in range(planes)
+        ]
+
+    def orbits(self, epoch: datetime, altitude: float | None = None) -> list[list[Any]]:
+        values = self.values
+        repeat = {"revolutions": int(values.revolutions), "days": int(values.days)}
+        t = to_time(epoch)
+        if "crossing" in values:
+            # the longitude at which the first plane crosses the equator northward
+            crossing = float(values.crossing) + (0 if values.ascending else 12)
+            longitude = 15 * (crossing - (t.ut1 + 0.5) % 1 * 24)
+        else:
+            repeat["inclination"] = float(values.inclination)
+            longitude = float(values.node) - 15 * t.gmst
+        element = compute_repeat_ground_track(**repeat)
+        period, day = element.get_nodal_period_and_day()
+        orbits = []
+        for p, delays in enumerate(self.delays()):
+            orbits.append([])
+            for delay in delays:
+                # the fraction of an orbit since the last ascending node
+                orbit = float(values.true_anomaly) / 360
+                orbit = (orbit - delay * values.revolutions / values.days) % 1
+                node = longitude + 360 * (p / values.planes + orbit * period / day)
+                orbits[-1].append(
+                    RepeatGroundTrackOrbit(
+                        **repeat,
+                        ascending_node={
+                            "time": epoch - timedelta(seconds=orbit * period),
+                            "longitude": (node + 180) % 360 - 180,
+                        },
+                    )
+                )
+        return orbits
+
+    def describe(self) -> str:
+        values = self.values
+        if "crossing" not in values:
+            plane = f"{float(values.inclination):g} deg"
+        elif np.isnan(values.crossing):  # (of an uncertain time, not realized)
+            plane = "SSO"
+        else:
+            plane = f"SSO {hours_to_time(values.crossing):%H:%M}"
+            plane += "" if values.ascending else " descending"
+        return (
+            f"Repeat {values.track} {plane} at {values.altitude / 1e3:.1f} km: "
+            + f"{int(values.planes)} x {int(values.per_plane)}"
+        )
+
+
 class Layouts(Layout):
     """
     Several layouts flown together (such as the shells of a mixed
@@ -1085,6 +1367,7 @@ _PATTERNS = {
     PLANES: PlanesLayout,
     SOC: SOCLayout,
     MOG: MOGLayout,
+    REPEAT_TRACK: RepeatTrackLayout,
 }
 """The layouts of the patterns of the fragments of design spaces (their
 values `pattern`)."""
@@ -1093,8 +1376,8 @@ values `pattern`)."""
 def layout_of(layout: Any) -> Layout:
     """
     Gets the layout of the values of a design: those of a fragment
-    (`walker_space`, `sso_planes_space`, `planes_space`, `soc_space`, or
-    `mog_space`, or of a choice of them), or of several (a list or a
+    (`walker_space`, `sso_planes_space`, `planes_space`, `soc_space`,
+    `mog_space`, or `repeat_track_space`, or of a choice of them), or of several (a list or a
     repetition of layouts, see `Layouts`). A layout is its own.
 
     Args:
@@ -1116,7 +1399,8 @@ def layout_of(layout: Any) -> Layout:
     if not isinstance(pattern, str) or pattern not in _PATTERNS:
         raise ValueError(
             "a layout must be the values of walker_space, sso_planes_space, "
-            + "planes_space, soc_space, or mog_space, or a Layout"
+            + "planes_space, soc_space, mog_space, or repeat_track_space, or a "
+            + "Layout"
         )
     return _PATTERNS[pattern](layout)
 
@@ -1293,8 +1577,8 @@ def build_constellation(
     * a function of a name and an orbit that builds a satellite.
 
     Satellites of Walker and streets-of-coverage constellations and of
-    mutual orbiting groups are named `"<name> <k>"`, and those of planes
-    `"<name> <p>-<s>"` (plane `p`, satellite `s`), in the order of the
+    mutual orbiting groups are named `"<name> <k>"`, and those of planes and
+    repeat ground tracks `"<name> <p>-<s>"` (plane `p`, satellite `s`), in the order of the
     planes (see `Layout`).
 
     Several layouts (a list or a repetition of layouts, such as the shells

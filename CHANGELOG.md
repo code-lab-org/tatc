@@ -3,6 +3,9 @@
 ## Unreleased
 
 Added:
+ - Function `find_repeat_ground_tracks`: the orbits in a range of altitudes that repeat their ground tracks within a number of days, sun-synchronous or of given inclinations, with the spacing of their tracks, the narrowest swath that covers the Earth, and the days between passes on tracks next to each other.
+ - Fragment `repeat_track_space` of trade studies, and its layout `RepeatTrackLayout`: satellites on a repeat ground track, chosen from those found, with their planes and the satellites in each, spaced as evenly over the repeat cycle as their planes allow.
+ - Example notebook `ChooseRepeatGroundTrack`.
  - Support for Python 3.15. Of the optional dependencies, only `osse` and `validation` do not install on it yet, until h5py has a prebuilt version for it.
  - The installation page gives the steps for Windows, macOS, Linux, and conda, for a class, and for common problems. The unit tests also run on Windows and macOS, and the getting started notebooks run on both as the page installs them (on macOS after each merge).
  - Functions `to_dict` and `from_dict` of `tatc.export`: tables of results (such as observations), plans of `schedule_tasks`, data flows, and energy balances as plain values for `json.dumps`, and back. Times are in ISO 8601, durations in seconds, and geometries in GeoJSON.

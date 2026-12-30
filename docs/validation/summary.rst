@@ -69,6 +69,11 @@ Orbits and Propagation
      - Ascending node within 0.02 minutes of local time; Walker slots within 1 to 3 deg; trains within 29 to 45 km;
        Molniya apogee drift under 0.07 deg per day; Tundra apogee latitudes within 0.03 deg; geosynchronous longitudes
        held within 0.004 deg over 30 days (:doc:`orbits/ValidateOrbitGeneration`)
+   * - Repeat ground tracks (`find_repeat_ground_tracks`)
+     - 22 satellites on 12 published cycles of 8 to 91 days, among them Landsat, Sentinel-2, Sentinel-6, SWOT, and
+       ICESat-2
+     - 19 fly within 75 m of the mean semimajor axis given for their cycles; the other three, by their own element
+       sets, are not on them (:doc:`orbits/ValidateOrbitGeneration`)
    * - Streets of coverage (`SOCConstellation`)
      - Iridium
      - Classical theory reproduces Iridium's 6 planes of 11 satellites; the polar pattern, designed for the footprint over
