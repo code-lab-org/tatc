@@ -1,3 +1,4 @@
+import pickle
 import unittest
 import warnings
 from datetime import datetime, timedelta, timezone
@@ -112,6 +113,25 @@ def _find(result, satellite, ends):
         {"satellite": satellite, "end": [START + STEP * end for end in ends]}
     )
     return result.find(observations)
+
+
+class TestPickle(unittest.TestCase):
+    def test_pickle(self):
+        """
+        Tests that a data flow can be pickled, and that one pickled when the
+        class of its storages was of the module of data flows still loads.
+        """
+        result = _analyze([("a", "g", 50, 59)], [_satellite("a")], [_station("g")])
+        # (protocol 0 names classes as text)
+        data = pickle.dumps(result, protocol=0)
+        module = b"tatc.analysis.communications."
+        current = module + b"_storage\nStorage\n"
+        self.assertIn(current, data)
+        earlier = data.replace(current, module + b"data_flow\n_Storage\n")
+        expected = _find(result, "a", [10, 55, 90])
+        for pickled in (data, earlier):
+            found = _find(pickle.loads(pickled), "a", [10, 55, 90])
+            pd.testing.assert_frame_equal(found, expected)
 
 
 class TestStorage(unittest.TestCase):

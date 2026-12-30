@@ -39,23 +39,27 @@ from .._frames import get_empty_latency_frame
 from .._inputs import check_distinct_names
 from .._platforms import SATELLITE
 from ._downlinks import find_downlinks
+from ._flow_tables import (
+    build_cell_links,
+    build_runs,
+    build_storage,
+    build_summary,
+    build_utilization,
+    get_endpoint_by_cell,
+)
+from ._link_simulation import Endpoints, compute_indexed_rates, simulate
 from ._observation_data import (
     GenerationProfile,
     compute_observation_volumes,
     get_column,
     get_generation_profile,
     get_period,
-    get_volume_period,
 )
-from .link_sampling import (
-    _get_terminals,
-    compute_link_rates,
-    get_generation_rate,
-    sample_link_geometry,
-)
+from ._storage import Storage, find_deliveries
+from .link_sampling import _get_terminals, get_generation_rate, sample_link_geometry
 
-_ENDPOINT_COLUMNS = ["ground_station", "relay", "relay_satellite"]
-_LINK_COLUMNS = ["satellite", "transmitter", "transmitter_index", *_ENDPOINT_COLUMNS]
+# data flows pickled by earlier versions name the class of their storages here
+_Storage = Storage
 
 
 def _get_number_cells(start: datetime, end: datetime, step: timedelta) -> int:
@@ -124,378 +128,6 @@ def compute_generation(
     return volume
 
 
-def _get_endpoint_key(row: tuple) -> tuple:
-    """Gets the key of the endpoint of a link: a ground station or relay satellite."""
-    ground_station, relay, relay_satellite = row
-    if relay is not None:
-        return ("relay", relay, relay_satellite)
-    return ("ground_station", ground_station, None)
-
-
-def _empty_schedule() -> pd.DataFrame:
-    """Gets an empty schedule of links (see `_simulate`)."""
-    return pd.DataFrame(
-        {
-            **{
-                column: pd.Series([], dtype=object)
-                for column in ["satellite", "transmitter", *_ENDPOINT_COLUMNS]
-            },
-            "transmitter_index": pd.Series([], dtype="int64"),
-            "contact": pd.Series([], dtype="int64"),
-            "cell": pd.Series([], dtype="int64"),
-            "begins": pd.Series([], dtype=float),
-            "fraction": pd.Series([], dtype=float),
-            "rate": pd.Series([], dtype=float),
-            "capacity": pd.Series([], dtype=float),
-            "volume": pd.Series([], dtype=float),
-        }
-    )
-
-
-@dataclass(frozen=True)
-class _Storage:
-    """
-    The storage of a satellite on the grid of time: the volume generated,
-    lost, and delivered in each cell, and the backlog at the end of each; and
-    the profile of generation within cells, if by observations.
-    """
-
-    generated: np.ndarray
-    lost: np.ndarray
-    delivered: np.ndarray
-    backlog: np.ndarray
-    initial_backlog: float
-    profile: GenerationProfile | None = None
-
-
-@dataclass(frozen=True)
-class _Endpoints:
-    """The ground stations and relay satellites that receive links, by key."""
-
-    index: dict[tuple, int]
-    antennas: list[float]
-    min_access_times: list[float]
-    feeder_rates: list[float]
-
-    @classmethod
-    def of(
-        cls, ground_stations: Sequence[GroundStation], relays: Sequence[Relay]
-    ) -> _Endpoints:
-        """Gets the endpoints of ground stations and relays."""
-        endpoints = cls({}, [], [], [])
-        for station in ground_stations:
-            endpoints.add(
-                ("ground_station", station.name, None),
-                station.communications.antennas if station.communications else np.inf,
-                station.min_access_time,
-                np.inf,
-            )
-        for relay in relays:
-            communications = relay.communications
-            for relay_satellite in relay.satellites:
-                endpoints.add(
-                    ("relay", relay.name, relay_satellite.name),
-                    communications.antennas if communications else np.inf,
-                    relay.min_access_time,
-                    (
-                        communications.feeder_rate
-                        if communications and communications.feeder_rate
-                        else np.inf
-                    ),
-                )
-        return endpoints
-
-    def add(
-        self, key: tuple, antennas: float, min_access_time: timedelta, feeder: float
-    ) -> None:
-        """Adds an endpoint."""
-        self.index[key] = len(self.antennas)
-        self.antennas.append(antennas)
-        self.min_access_times.append(min_access_time.total_seconds())
-        self.feeder_rates.append(feeder)
-
-
-class _Links:
-    """
-    The links that satellites can take in each cell of the grid of time (see
-    `link_sampling.compute_link_rates`), sorted by cell and then by
-    decreasing rate (a satellite's faster links first), from which links are
-    scheduled cell by cell.
-    """
-
-    def __init__(
-        self,
-        rates: pd.DataFrame,
-        satellites: Sequence[Satellite],
-        endpoints: _Endpoints,
-        n_cells: int,
-        step: timedelta,
-    ):
-        frame = rates[(rates["cell"] >= 0) & (rates["cell"] < n_cells)]
-        sat_index = {s.name: i for i, s in enumerate(satellites)}
-        frame = frame[frame["satellite"].isin(sat_index)].reset_index(drop=True)
-        values = frame[_ENDPOINT_COLUMNS].astype(object)
-        values = values.where(values.notna(), None)
-        keys = [_get_endpoint_key(row) for row in values.itertuples(index=False)]
-        known = np.array([key in endpoints.index for key in keys], dtype=bool)
-        frame = frame[known].reset_index(drop=True)
-        endpoint = np.array(
-            [endpoints.index[key] for key, ok in zip(keys, known) if ok], dtype=int
-        )
-        satellite = frame["satellite"].map(sat_index).to_numpy(dtype=int)
-        # transmitters by their index within the satellite (names may repeat)
-        transmitter = pd.factorize(
-            pd.Series(list(zip(satellite, frame["transmitter_index"])), dtype=object)
-        )[0]
-        seconds = frame["fraction"].to_numpy(dtype=float) * step.total_seconds()
-        # the time left in each contact of a transmitter from each cell
-        remaining = (
-            pd.Series(seconds[::-1])
-            .groupby([frame["contact"].to_numpy()[::-1], transmitter[::-1]], sort=False)
-            .cumsum()
-            .to_numpy()[::-1]
-        )
-        order = np.lexsort(
-            (-frame["rate"].to_numpy(dtype=float), frame["cell"].to_numpy())
-        )
-        self.frame = frame
-        self.order = order
-        self.bounds = np.searchsorted(
-            frame["cell"].to_numpy()[order], np.arange(n_cells + 1)
-        ).tolist()
-        self.satellite = satellite[order].tolist()
-        self.transmitter = transmitter[order].tolist()
-        self.endpoint = endpoint[order].tolist()
-        self.contact = frame["contact"].to_numpy()[order].tolist()
-        self.rate = frame["rate"].to_numpy(dtype=float)[order].tolist()
-        self.seconds = seconds[order].tolist()
-        self.remaining = remaining[order].tolist()
-        self.endpoints = endpoints
-
-    def schedule(
-        self,
-        cell: int,
-        wants: np.ndarray,
-        waiting: np.ndarray,
-        active: dict[int, int],
-    ) -> list[tuple[int, float]]:
-        """
-        Schedules the links of a cell: links in progress (`active`, the contact
-        of each transmitter) continue while their contacts last, then
-        satellites that want links take free antennas, the longest `waiting`
-        first (updated for those that request one), each its fastest link
-        first, if its contact lasts the endpoint's minimum access time.
-
-        Returns:
-            list[tuple[int, float]]: The links taken (their rows, in sorted
-                order) and their rates (bits per second).
-        """
-        first, last = self.bounds[cell], self.bounds[cell + 1]
-        if last <= first:
-            active.clear()
-            return []
-        endpoints = self.endpoints
-        occupied: dict[int, int] = {}
-        fed: dict[int, float] = {}
-        busy: set[int] = set()
-        grants: list[tuple[int, float]] = []
-
-        def take(row: int) -> bool:
-            endpoint = self.endpoint[row]
-            rate = min(
-                self.rate[row], endpoints.feeder_rates[endpoint] - fed.get(endpoint, 0)
-            )
-            if occupied.get(endpoint, 0) >= endpoints.antennas[endpoint] or rate <= 0:
-                return False
-            occupied[endpoint] = occupied.get(endpoint, 0) + 1
-            fed[endpoint] = fed.get(endpoint, 0) + rate
-            busy.add(self.transmitter[row])
-            grants.append((row, rate))
-            return True
-
-        available = {
-            (self.contact[r], self.transmitter[r]): r for r in range(first, last)
-        }
-        for transmitter, contact in list(active.items()):
-            row = available.get((contact, transmitter))
-            if row is None or not take(row):
-                del active[transmitter]
-        requests = [
-            r
-            for r in range(first, last)
-            if self.transmitter[r] not in busy
-            and wants[self.satellite[r]]
-            and self.remaining[r] >= endpoints.min_access_times[self.endpoint[r]]
-        ]
-        for r in requests:
-            waiting[self.satellite[r]] = min(waiting[self.satellite[r]], cell)
-        requests.sort(
-            key=lambda r: (waiting[self.satellite[r]], self.satellite[r], -self.rate[r])
-        )
-        for row in requests:
-            if self.transmitter[row] not in busy and take(row):
-                active[self.transmitter[row]] = self.contact[row]
-        return grants
-
-
-def _get_volume_to_come(
-    profile: GenerationProfile | None, time: float, duration: float
-) -> float:
-    """
-    Gets the volume that observations generate in a duration after a time
-    (seconds): none for a satellite without a profile of its observations.
-    """
-    if profile is None:
-        return 0.0
-    now, last = profile.get_volume([time, time + duration])
-    return float(last - now)
-
-
-def _simulate(
-    rates: pd.DataFrame,
-    satellites: Sequence[Satellite],
-    endpoints: _Endpoints,
-    generation: np.ndarray,
-    model: DataFlow,
-    profiles: Sequence[GenerationProfile | None],
-) -> tuple[pd.DataFrame, dict[str, _Storage]]:
-    """
-    Simulates the links and storage of satellites cell by cell of the grid of
-    time (see `compute_data_flow`).
-
-    Args:
-        rates (pandas.DataFrame): The rates of links in each cell (see
-            `link_sampling.compute_link_rates`).
-        satellites (Sequence[Satellite]): The satellites.
-        endpoints (_Endpoints): The ground stations and relay satellites.
-        generation (numpy.ndarray): The volume each satellite generates in each
-            cell (shape: satellites by cells).
-        model (DataFlow): The options of the analysis.
-        profiles (Sequence[GenerationProfile | None]): The profile of the data
-            that each satellite generates by its observations, or `None` for
-            one that generates data continuously.
-
-    Returns:
-        tuple[pandas.DataFrame, dict[str, _Storage]]: The cells of the links
-            taken, and the storage of each satellite.
-    """
-    n_sats, n_cells = generation.shape
-    limits = np.array(
-        [
-            s.resources.storage if s.resources and s.resources.storage else np.inf
-            for s in satellites
-        ]
-    )
-    backlog = np.minimum(np.full(n_sats, float(model.initial_backlog)), limits)
-    initial = backlog.copy()
-    # without streaming, the data generated during a link's contact (the
-    # newest stored), held until the end of the contact
-    held = np.zeros(n_sats)
-    lost = np.zeros((n_sats, n_cells))
-    delivered = np.zeros((n_sats, n_cells))
-    stored = np.zeros((n_sats, n_cells))
-    links = _Links(rates, satellites, endpoints, n_cells, model.step)
-    step_s = model.step.total_seconds()
-    observing = [
-        (s, profile) for s, profile in enumerate(profiles) if profile is not None
-    ]
-
-    active: dict[int, int] = {}  # the contact of each transmitter's link
-    waiting = np.full(n_sats, np.inf)  # the cell since which each has waited
-    taken: list[tuple[int, float, float]] = []
-    for k in range(n_cells):
-        # satellites want links while they store or generate more than the
-        # minimum backlog (or always, holding links to the ends of contacts)
-        wants = (
-            backlog + generation[:, k] > model.min_backlog
-            if model.release == "empty"
-            else np.ones(n_sats, dtype=bool)
-        )
-        grants = links.schedule(k, wants, waiting, active)
-        capacity = np.zeros(n_sats)
-        later = np.zeros(n_sats)  # the capacity left in contacts after the cell
-        rest = np.zeros(n_sats)  # the time left in contacts after the cell
-        for row, rate in grants:
-            s, left = links.satellite[row], links.remaining[row] - links.seconds[row]
-            capacity[s] += rate * links.seconds[row]
-            later[s] += rate * left
-            rest[s] = max(rest[s], left)
-        waiting[(capacity > 0) | ~wants] = np.inf
-        # without streaming, links hold the data generated during their
-        # contacts while the capacity left (at the current rates) can carry
-        # the data stored and still to generate, to play it back at the ends
-        # of the contacts
-        holding = np.zeros(n_sats, dtype=bool)
-        if not model.streaming:
-            needed = backlog + generation[:, k] * (1 + rest / step_s)
-            for s, profile in observing:
-                # that of the observations still to come, not at the current rate
-                if capacity[s] > 0:
-                    needed[s] = (
-                        backlog[s]
-                        + generation[s, k]
-                        + _get_volume_to_come(profile, step_s * (k + 1), rest[s])
-                    )
-            holding = (capacity > 0) & (later >= needed * (1 - 1e-9))
-        # first in, first out storage, losing data generated while it is full
-        sendable = np.where(holding, backlog - held, backlog + generation[:, k])
-        delivered[:, k] = np.minimum(capacity, sendable)
-        level = backlog + generation[:, k] - delivered[:, k]
-        lost[:, k] = np.maximum(0.0, level - limits)
-        stored[:, k] = backlog = np.minimum(level, limits)
-        held = np.where(holding, held + generation[:, k] - lost[:, k], 0.0)
-        for row, rate in grants:
-            s, left = links.satellite[row], links.remaining[row] - links.seconds[row]
-            # the volume delivered through each link, by its share of capacity
-            share = rate * links.seconds[row] / capacity[s] if capacity[s] > 0 else 0
-            taken.append((links.order[row], rate, share * delivered[s, k]))
-            if (
-                model.release == "empty"
-                and backlog[s] <= 0
-                and (
-                    model.streaming
-                    or generation[s, k] <= 0
-                    and _get_volume_to_come(profiles[s], step_s * (k + 1), left) <= 0
-                )
-            ):
-                # released once the satellite's storage empties (without
-                # streaming, held while it generates data to play back, or
-                # observations to come in the contact will)
-                active.pop(links.transmitter[row], None)
-    storages = {
-        s.name: _Storage(
-            generated=generation[i],
-            lost=lost[i],
-            delivered=delivered[i],
-            backlog=stored[i],
-            initial_backlog=float(initial[i]),
-            profile=profiles[i],
-        )
-        for i, s in enumerate(satellites)
-    }
-    if not taken:
-        return _empty_schedule(), storages
-    rows, taken_rates, volumes = zip(*taken)
-    schedule = links.frame.iloc[list(rows)][
-        [
-            "satellite",
-            "transmitter",
-            *_ENDPOINT_COLUMNS,
-            "transmitter_index",
-            "contact",
-            "cell",
-            "fraction",
-            "begins",
-        ]
-    ].reset_index(drop=True)
-    schedule["rate"] = taken_rates
-    schedule["capacity"] = (
-        schedule["rate"] * schedule["fraction"] * model.step.total_seconds()
-    )
-    schedule["volume"] = volumes
-    return schedule, storages
-
-
 @dataclass(frozen=True)
 class DataFlowResult:
     """
@@ -537,7 +169,7 @@ class DataFlowResult:
     utilization: pd.DataFrame
     start: datetime
     step: timedelta
-    _storages: dict[str, _Storage]
+    _storages: dict[str, Storage]
     _endpoints: dict[str, tuple[np.ndarray, np.ndarray]]
 
     @property
@@ -590,7 +222,7 @@ class DataFlowResult:
             for name, storage in self._storages.items():
                 rows = np.flatnonzero(names == name)
                 if len(rows) and len(storage.generated):
-                    found = _find_deliveries(storage, ends[rows], edges, starts[rows])
+                    found = find_deliveries(storage, ends[rows], edges, starts[rows])
                     downlinked[rows], lost[rows], cell = found
                     endpoints = self._endpoints[name]
                     delivered = ~np.isnan(downlinked[rows])
@@ -606,10 +238,6 @@ class DataFlowResult:
             },
             index=observations.index,
         )
-
-
-_VOLUMES = ("generated", "lost", "delivered", "backlog")
-"""The volumes of the storage of a satellite in each cell of the grid."""
 
 
 def get_storage_state(flow: DataFlowResult) -> dict[str, dict[str, Any]]:
@@ -630,14 +258,7 @@ def get_storage_state(flow: DataFlowResult) -> dict[str, dict[str, Any]]:
     # pylint: disable=protected-access
     states = {}
     for name, storage in flow._storages.items():
-        state = {volume: getattr(storage, volume) for volume in _VOLUMES}
-        state["initial_backlog"] = float(storage.initial_backlog)
-        if storage.profile is not None:
-            state["profile"] = {
-                "seconds": storage.profile.seconds,
-                "volumes": storage.profile.volumes,
-                "instants": int(storage.profile.instants),
-            }
+        state = storage.get_state()
         if name in flow._endpoints:
             state["ground_station"], state["relay"] = flow._endpoints[name]
         states[name] = state
@@ -665,18 +286,7 @@ def restore_data_flow(
     """
     storages, endpoints = {}, {}
     for name, state in states.items():
-        profile = state.get("profile")
-        if profile is not None:
-            profile = GenerationProfile(
-                np.asarray(profile["seconds"], dtype=float),
-                np.asarray(profile["volumes"], dtype=float),
-                profile["instants"],
-            )
-        storages[name] = _Storage(
-            **{volume: np.asarray(state[volume], dtype=float) for volume in _VOLUMES},
-            initial_backlog=state["initial_backlog"],
-            profile=profile,
-        )
+        storages[name] = Storage.from_state(state)
         if "ground_station" in state:
             endpoints[name] = (
                 np.array(state["ground_station"], dtype=object),
@@ -684,307 +294,6 @@ def restore_data_flow(
             )
     return DataFlowResult(
         **tables, start=start, step=step, _storages=storages, _endpoints=endpoints
-    )
-
-
-def _get_lost(
-    storage: _Storage, profile: GenerationProfile, times: np.ndarray, edges: np.ndarray
-) -> np.ndarray:
-    """
-    Gets the volume lost by times (seconds from the start of the grid of
-    time) of the data generated by observations: that generated after the
-    storage fills within each cell.
-    """
-    times = np.clip(times, edges[0], edges[-1])
-    cell = np.clip(
-        np.searchsorted(edges, times, side="left") - 1, 0, len(storage.generated) - 1
-    )
-    produced = profile.get_volume(times) - profile.get_volume(edges[cell])
-    kept = storage.generated[cell] - storage.lost[cell]
-    before = np.r_[0, np.cumsum(storage.lost)][cell]
-    return before + np.maximum(0, produced - kept)
-
-
-def _find_deliveries(
-    storage: _Storage, ends: np.ndarray, edges: np.ndarray, starts: np.ndarray
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Finds the delivery of the data generated up to times (seconds from the
-    start of the grid of time) through storage: the time (seconds, `NaN` if
-    lost, not delivered, outside the grid, or in a cell without generation),
-    whether it is lost, and the cell of its delivery. Volumes are linear
-    within each cell (between its `edges`, in seconds), except those generated
-    by observations, which follow their profile, and are of each observation
-    from its start: it is lost if any of its data is.
-    """
-    n_cells = len(storage.generated)
-    profile = storage.profile
-    # the rounding of the total volume, with that stored at the start
-    rounding = 1e-12 * max(
-        1.0, storage.initial_backlog + float(storage.generated.sum())
-    )
-    # (within a microsecond of the ends of the grid)
-    known = (ends >= edges[0] - 1e-6) & (ends <= edges[-1] + 1e-6)
-    if profile is not None:
-        starts, ends = get_volume_period(starts, ends)
-    begins = np.clip(starts, edges[0], edges[-1])
-    ends = np.where(known, ends, edges[0])
-    # the cell in which the data up to each time was generated
-    cell = np.clip(np.searchsorted(edges, ends, side="left") - 1, 0, n_cells - 1)
-    lengths = np.diff(edges)
-    within = np.clip((ends - edges[cell]) / lengths[cell], 0, 1)
-    # data generated after the storage fills within a cell is lost (tail drop)
-    kept = storage.generated[cell] - storage.lost[cell]
-    if profile is None:
-        produced = storage.generated[cell] * within
-        lost = known & (storage.lost[cell] > 0) & (produced > kept)
-        made = storage.generated[cell] > 0
-    else:
-        produced = profile.get_volume(ends) - profile.get_volume(edges[cell])
-        volume = profile.get_volume(ends) - profile.get_volume(begins)
-        losses = _get_lost(storage, profile, ends, edges) - _get_lost(
-            storage, profile, begins, edges
-        )
-        lost, made = known & (losses > rounding), volume > 0
-    accepted = np.r_[0, np.cumsum(storage.generated - storage.lost)]
-    delivered = np.r_[0, np.cumsum(storage.delivered)]
-    position = storage.initial_backlog + accepted[cell] + np.minimum(produced, kept)
-    if profile is not None:
-        # links often deliver exactly the volume through an observation, and
-        # then none until the next contact, to which rounding must not move it
-        position = np.maximum(position - rounding, 0)
-    # the first time the cumulative volume delivered reaches the position
-    index = np.clip(np.searchsorted(delivered, position, side="left"), 1, n_cells)
-    low, high = delivered[index - 1], delivered[index]
-    share = np.clip((position - low) / np.where(high > low, high - low, 1), 0, 1)
-    time = np.maximum(edges[index - 1] + share * lengths[index - 1], ends)
-    # data made while the satellite generates none (inactive) is never delivered
-    done = known & made & ~lost & (position <= delivered[-1] * (1 + 1e-12))
-    return np.where(done, time, np.nan), lost, index - 1
-
-
-def _get_runs(
-    schedule: pd.DataFrame, start: datetime, end: datetime, step: timedelta
-) -> pd.DataFrame:
-    """
-    Gets the runs of a schedule of links (see `_simulate`): consecutive
-    cells of a contact and transmitter, with their `start`, `end` (at most
-    that of the grid of time), `volume`, `mean_rate`, `transmit_time`, and
-    `capacity`.
-    """
-    columns = _LINK_COLUMNS
-    if schedule.empty:
-        return pd.DataFrame(
-            {
-                **_empty_schedule()[columns],
-                "start": pd.Series([], dtype="datetime64[ns, UTC]"),
-                "end": pd.Series([], dtype="datetime64[ns, UTC]"),
-                "volume": pd.Series([], dtype=float),
-                "mean_rate": pd.Series([], dtype=float),
-                "transmit_time": pd.Series([], dtype="timedelta64[ns]"),
-                "capacity": pd.Series([], dtype=float),
-            }
-        )
-    frame = schedule.sort_values(
-        ["contact", "transmitter_index", "cell"], kind="stable"
-    )
-    new_run = (
-        (frame["contact"].diff() != 0)
-        | (frame["transmitter_index"].diff() != 0)
-        | (frame["cell"].diff() != 1)
-    )
-    frame = frame.assign(
-        _run=new_run.cumsum(),
-        _seconds=frame["fraction"] * step.total_seconds(),
-        _sending=frame["volume"] / frame["rate"],
-    )
-    runs = frame.groupby("_run", sort=False).agg(
-        **{column: (column, "first") for column in columns},
-        _first=("cell", "first"),
-        _last=("cell", "last"),
-        volume=("volume", "sum"),
-        capacity=("capacity", "sum"),
-        _seconds=("_seconds", "sum"),
-        _sending=("_sending", "sum"),
-    )
-    reference = to_utc_timestamp(start)
-    # times in nanoseconds, as of the other results
-    runs["start"] = pd.DatetimeIndex(
-        reference + runs["_first"].to_numpy() * step
-    ).as_unit("ns")
-    runs["end"] = np.minimum(
-        pd.DatetimeIndex(reference + (runs["_last"].to_numpy() + 1) * step).as_unit(
-            "ns"
-        ),
-        to_utc_timestamp(end).as_unit("ns"),
-    )
-    runs["mean_rate"] = runs["capacity"] / runs["_seconds"]
-    runs["transmit_time"] = pd.to_timedelta(runs["_sending"], unit="s").dt.as_unit("ns")
-    runs = runs.sort_values(["start", "satellite"], kind="stable").reset_index(
-        drop=True
-    )
-    return runs[
-        [
-            *columns,
-            "start",
-            "end",
-            "volume",
-            "mean_rate",
-            "transmit_time",
-            "capacity",
-        ]
-    ]
-
-
-def _get_cell_links(
-    schedule: pd.DataFrame, start: datetime, step: timedelta
-) -> pd.DataFrame:
-    """
-    Gets the links of each cell of a schedule (see `_simulate`), with the
-    `start` and `end` of the contact within the cell and the `capacity`.
-    """
-    begins = schedule["begins"].to_numpy(dtype=float)
-    ends = begins + schedule["fraction"].to_numpy(dtype=float) * step.total_seconds()
-    begins, ends = (
-        (to_utc_timestamp(start) + pd.to_timedelta(times, unit="s")).as_unit("ns")
-        for times in (begins, ends)
-    )
-    links = schedule[_LINK_COLUMNS].assign(
-        start=begins, end=ends, capacity=schedule["capacity"]
-    )
-    return links.sort_values(["start", "satellite"], kind="stable").reset_index(
-        drop=True
-    )
-
-
-def _get_endpoint_by_cell(
-    schedule: pd.DataFrame, n_cells: int
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Gets the ground station and relay of the fastest link of a satellite in
-    each cell (missing in cells without one).
-    """
-    ground_station = np.full(n_cells, None, dtype=object)
-    relay = np.full(n_cells, None, dtype=object)
-    if len(schedule):
-        best = schedule.sort_values("rate", ascending=False, kind="stable")
-        best = best.drop_duplicates("cell")
-        cells = best["cell"].to_numpy()
-        ground_station[cells] = best["ground_station"].to_numpy()
-        relay[cells] = best["relay"].to_numpy()
-    return ground_station, relay
-
-
-def _get_utilization(
-    schedule: pd.DataFrame,
-    ground_stations: Sequence[GroundStation],
-    relays: Sequence[Relay],
-    duration: float,
-    step: timedelta,
-) -> pd.DataFrame:
-    """
-    Gets the utilization of each ground station and relay satellite: its
-    antennas, the fraction of their time taken, and the volume received.
-    """
-    seconds = schedule["fraction"].to_numpy() * step.total_seconds()
-    is_relay = schedule["relay"].notna().to_numpy()
-    members = []
-    for station in ground_stations:
-        taken = ~is_relay & (schedule["ground_station"] == station.name).to_numpy()
-        antennas = station.communications.antennas if station.communications else None
-        members.append((station.name, None, None, antennas, taken))
-    for relay in relays:
-        antennas = relay.communications.antennas if relay.communications else None
-        for relay_satellite in relay.satellites:
-            taken = (schedule["relay"] == relay.name).to_numpy() & (
-                schedule["relay_satellite"] == relay_satellite.name
-            ).to_numpy()
-            members.append((None, relay.name, relay_satellite.name, antennas, taken))
-    return pd.DataFrame(
-        [
-            {
-                "ground_station": station,
-                "relay": relay,
-                "relay_satellite": relay_satellite,
-                "antennas": antennas,
-                "busy_fraction": (
-                    seconds[taken].sum() / (antennas * duration)
-                    if antennas and duration > 0
-                    else np.nan
-                ),
-                "volume": float(schedule["volume"].to_numpy()[taken].sum()),
-            }
-            for station, relay, relay_satellite, antennas, taken in members
-        ],
-        columns=[
-            "ground_station",
-            "relay",
-            "relay_satellite",
-            "antennas",
-            "busy_fraction",
-            "volume",
-        ],
-    )
-
-
-def _index_transmitters(
-    satellite: Satellite,
-) -> tuple[Satellite, dict[str, tuple[int, str]]]:
-    """
-    Gets a copy of a satellite whose transmitters are named by their index
-    (unnamed transmitters of the same band and link share a name), and the
-    index and name of each transmitter by its name in the copy.
-    """
-    indexed = satellite
-    communications = satellite.communications
-    if communications is not None and communications.transmitters:
-        indexed = satellite.model_copy(
-            update={
-                "communications": communications.model_copy(
-                    update={
-                        "transmitters": [
-                            transmitter.model_copy(update={"name": str(index)})
-                            for index, transmitter in enumerate(
-                                communications.transmitters
-                            )
-                        ]
-                    }
-                )
-            }
-        )
-    return indexed, {
-        renamed.name: (index, terminal.name)
-        for index, (renamed, terminal) in enumerate(
-            zip(_get_terminals(indexed), _get_terminals(satellite))
-        )
-    }
-
-
-def _compute_indexed_rates(
-    samples: pd.DataFrame,
-    satellites: Sequence[Satellite],
-    ground_stations: Sequence[GroundStation],
-    relays: Sequence[Relay],
-) -> pd.DataFrame:
-    """
-    Computes the rates of links (see `link_sampling.compute_link_rates`),
-    with the `transmitter_index` of each transmitter within its satellite.
-    """
-    indexed = [_index_transmitters(satellite) for satellite in satellites]
-    rates = compute_link_rates(
-        samples, [renamed for renamed, _ in indexed], ground_stations, relays
-    )
-    keys = {
-        (satellite.name, name): key
-        for satellite, (_, names) in zip(satellites, indexed)
-        for name, key in names.items()
-    }
-    found = [keys[pair] for pair in zip(rates["satellite"], rates["transmitter"])]
-    return rates.assign(
-        transmitter=pd.Series(
-            [name for _, name in found], index=rates.index, dtype=object
-        ),
-        transmitter_index=np.array([index for index, _ in found], dtype="int64"),
     )
 
 
@@ -1020,6 +329,114 @@ def _get_profiles(
         )
         for satellite in satellites
     }
+
+
+def _get_modeled(
+    satellites: Sequence[Satellite],
+    model: DataFlow,
+    observations: pd.DataFrame | None,
+    start: datetime,
+) -> tuple[list[Satellite], dict[str, GenerationProfile | None]]:
+    """
+    Gets the satellites whose data flow can be modeled, and the profile of the
+    data that each satellite (by name) generates by its observations, if the
+    model generates data by them (see `_get_profiles`). Warns of the other
+    satellites, or raises a `ValueError` if the model is `strict`.
+    """
+    profiles: dict[str, GenerationProfile | None] = {}
+    if model.generation == "observations":
+        if observations is None:
+            raise ValueError(
+                'give the observations that generate data (generation="observations")'
+            )
+        profiles = _get_profiles(satellites, observations, start)
+        modeled = [
+            s
+            for s in satellites
+            if profiles[s.name] is not None and bool(_get_terminals(s))
+        ]
+        reason = "volumes or a data rate of its observations (with a start and end)"
+    else:
+        modeled = [s for s in satellites if is_data_flow_modeled(s)]
+        reason = "a rate of generation"
+    others = [s.name for s in satellites if all(s is not m for m in modeled)]
+    if others:
+        message = (
+            f"the data flow of satellites {others} cannot be modeled (without "
+            + f"{reason}, or a transmitter): their latencies are found "
+            + "by timing alone, and they take no antennas"
+        )
+        if model.strict:
+            raise ValueError(message)
+        warn(message)
+    names = {s.name for s in modeled}
+    instants = [
+        name
+        for name, profile in profiles.items()
+        if name in names and profile is not None and profile.instants
+    ]
+    if instants:
+        warn(
+            f"satellites {instants} have observations of no duration "
+            + "(whose end is not after their start), which generate no data: "
+            + "give the volume of each"
+        )
+    return modeled, profiles
+
+
+def _clip_samples(
+    samples: pd.DataFrame, start: datetime, end: datetime, step: timedelta
+) -> pd.DataFrame:
+    """
+    Clips samples of the geometry of contacts (see `sample_link_geometry`) to
+    the end of the analysis, with the start of the contact within the cell of
+    each (`begins`, seconds from the start of the analysis).
+    """
+    # the contacts end with the period, within a shorter last cell
+    times = pd.to_datetime(samples["time"], utc=True)
+    after = times - to_utc_timestamp(end)
+    excess = after / step + samples["fraction"] / 2
+    samples = samples.assign(
+        fraction=samples["fraction"] - excess.clip(0, samples["fraction"]),
+        # the start of the contact within the cell (seconds)
+        begins=get_seconds(times, start)
+        - samples["fraction"] * step.total_seconds() / 2,
+    )
+    return samples[samples["fraction"] > 0]
+
+
+def _compute_generations(
+    satellites: Sequence[Satellite],
+    profiles: Mapping[str, GenerationProfile | None],
+    start: datetime,
+    end: datetime,
+    step: timedelta,
+    periods: Mapping[str, tuple[datetime, datetime]] | None,
+) -> np.ndarray:
+    """
+    Computes the volume of data that each satellite generates in each cell of
+    the grid of time (shape: satellites by cells): that of its observations,
+    if it has a profile of them, or else at its rate (see
+    `compute_generation`), during its period, if given.
+    """
+    lengths = _get_cell_lengths(start, end, step)
+    generation = np.zeros((len(satellites), len(lengths)))
+    bounds = np.r_[0.0, np.cumsum(lengths)]
+    for i, satellite in enumerate(satellites):
+        profile = profiles.get(satellite.name)
+        if profile is not None:
+            generation[i] = np.diff(profile.get_volume(bounds))
+            continue
+        generation[i] = compute_generation(satellite, start, end, step)
+        if periods is not None and satellite.name in periods:
+            # generated only while active (in cells whose middles are in its period)
+            first, last = (
+                (to_utc_timestamp(time) - to_utc_timestamp(start)).total_seconds()
+                for time in periods[satellite.name]
+            )
+            middles = step.total_seconds() * np.arange(len(lengths)) + lengths / 2
+            generation[i, (middles < first) | (middles >= last)] = 0
+    return generation
 
 
 def analyze_data_flow(
@@ -1072,47 +489,10 @@ def analyze_data_flow(
     check_aware("start", start)
     check_aware("end", end)
     check_distinct_names(list(satellites), SATELLITE, SATELLITE.argument)
-    profiles: dict[str, GenerationProfile | None] = {}
-    if model.generation == "observations":
-        if observations is None:
-            raise ValueError(
-                'give the observations that generate data (generation="observations")'
-            )
-        profiles = _get_profiles(satellites, observations, start)
-        modeled = [
-            s
-            for s in satellites
-            if profiles[s.name] is not None and bool(_get_terminals(s))
-        ]
-        reason = "volumes or a data rate of its observations (with a start and end)"
-    else:
-        modeled = [s for s in satellites if is_data_flow_modeled(s)]
-        reason = "a rate of generation"
-    others = [s.name for s in satellites if all(s is not m for m in modeled)]
-    if others:
-        message = (
-            f"the data flow of satellites {others} cannot be modeled (without "
-            + f"{reason}, or a transmitter): their latencies are found "
-            + "by timing alone, and they take no antennas"
-        )
-        if model.strict:
-            raise ValueError(message)
-        warn(message)
-    names = {s.name for s in modeled}
-    instants = [
-        name
-        for name, profile in profiles.items()
-        if name in names and profile is not None and profile.instants
-    ]
-    if instants:
-        warn(
-            f"satellites {instants} have observations of no duration "
-            + "(whose end is not after their start), which generate no data: "
-            + "give the volume of each"
-        )
+    modeled, profiles = _get_modeled(satellites, model, observations, start)
+    names = [satellite.name for satellite in modeled]
     step = model.step
     lengths = _get_cell_lengths(start, end, step)
-    n_cells = len(lengths)
     if samples is None:
         if len(contacts):
             contacts = contacts[contacts["satellite"].isin(names)]
@@ -1122,113 +502,32 @@ def analyze_data_flow(
     elif len(samples):
         samples = samples[samples["satellite"].isin(names)]
     if len(samples):
-        # the contacts end with the period, within a shorter last cell
-        times = pd.to_datetime(samples["time"], utc=True)
-        after = times - to_utc_timestamp(end)
-        excess = after / step + samples["fraction"] / 2
-        samples = samples.assign(
-            fraction=samples["fraction"] - excess.clip(0, samples["fraction"]),
-            # the start of the contact within the cell (seconds)
-            begins=get_seconds(times, start)
-            - samples["fraction"] * step.total_seconds() / 2,
-        )
-        samples = samples[samples["fraction"] > 0]
-    rates = _compute_indexed_rates(samples, modeled, ground_stations, relays)
-    generation = np.zeros((len(modeled), n_cells))
-    bounds = np.r_[0.0, np.cumsum(lengths)]
-    for i, satellite in enumerate(modeled):
-        profile = profiles.get(satellite.name)
-        if profile is not None:
-            generation[i] = np.diff(profile.get_volume(bounds))
-            continue
-        generation[i] = compute_generation(satellite, start, end, step)
-        if periods is not None and satellite.name in periods:
-            # generated only while active (in cells whose middles are in its period)
-            first, last = (
-                (to_utc_timestamp(time) - to_utc_timestamp(start)).total_seconds()
-                for time in periods[satellite.name]
-            )
-            middles = step.total_seconds() * np.arange(n_cells) + lengths / 2
-            generation[i, (middles < first) | (middles >= last)] = 0
-    schedule, storages = _simulate(
-        rates,
+        samples = _clip_samples(samples, start, end, step)
+    schedule, storages = simulate(
+        compute_indexed_rates(samples, modeled, ground_stations, relays),
         modeled,
-        _Endpoints.of(ground_stations, relays),
-        generation,
+        Endpoints.of(ground_stations, relays),
+        _compute_generations(modeled, profiles, start, end, step, periods),
         model,
         [profiles.get(satellite.name) for satellite in modeled],
     )
-    endpoints = {}
-    summaries = []
-    series = []
-    edges = to_utc_timestamp(start) + pd.to_timedelta(np.cumsum(lengths), unit="s")
-    for satellite in modeled:
-        storage = storages[satellite.name]
-        endpoints[satellite.name] = _get_endpoint_by_cell(
-            schedule[schedule["satellite"] == satellite.name], n_cells
-        )
-        generated = float(storage.generated.sum())
-        summaries.append(
-            {
-                "satellite": satellite.name,
-                "generated": generated,
-                "delivered": float(storage.delivered.sum()),
-                "lost": float(storage.lost.sum()),
-                "loss_fraction": (
-                    float(storage.lost.sum()) / generated if generated > 0 else 0.0
-                ),
-                "peak_backlog": float(
-                    max(storage.initial_backlog, storage.backlog.max(initial=0))
-                ),
-                "final_backlog": float(
-                    storage.backlog[-1] if n_cells else storage.initial_backlog
-                ),
-                "storage": (
-                    satellite.resources.storage if satellite.resources else None
-                ),
-            }
-        )
-        series.append(
-            pd.DataFrame(
-                {
-                    "satellite": satellite.name,
-                    "time": edges,
-                    "backlog": storage.backlog,
-                    "generated": np.cumsum(storage.generated),
-                    "delivered": np.cumsum(storage.delivered),
-                    "lost": np.cumsum(storage.lost),
-                }
-            )
-        )
-    storage_columns = ["satellite", "time", "backlog", "generated", "delivered", "lost"]
     return DataFlowResult(
-        schedule=_get_runs(schedule, start, end, step),
-        links=_get_cell_links(schedule, start, step),
-        storage=(
-            pd.concat(series, ignore_index=True)
-            if series
-            else pd.DataFrame(columns=storage_columns)
-        ),
-        summary=pd.DataFrame(
-            summaries,
-            columns=[
-                "satellite",
-                "generated",
-                "delivered",
-                "lost",
-                "loss_fraction",
-                "peak_backlog",
-                "final_backlog",
-                "storage",
-            ],
-        ),
-        utilization=_get_utilization(
+        schedule=build_runs(schedule, start, end, step),
+        links=build_cell_links(schedule, start, step),
+        storage=build_storage(storages, start, lengths),
+        summary=build_summary(modeled, storages),
+        utilization=build_utilization(
             schedule, ground_stations, relays, float(lengths.sum()), step
         ),
         start=start,
         step=step,
         _storages=storages,
-        _endpoints=endpoints,
+        _endpoints={
+            name: get_endpoint_by_cell(
+                schedule[schedule["satellite"] == name], len(lengths)
+            )
+            for name in storages
+        },
     )
 
 
