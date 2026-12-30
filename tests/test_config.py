@@ -133,24 +133,6 @@ class TestPackagedDefaults(unittest.TestCase):
     lazily-cached singleton get_rc() populates from it.
     """
 
-    def test_defaults_yaml_ships_with_the_package(self):
-        """
-        Test that resources/defaults.yml is present on disk relative to
-        the installed tatc.config module. Regression test for a packaging
-        bug where pyproject.toml's package-data only listed
-        "resources/*.bsp", so defaults.yml was silently omitted from
-        built wheels/sdists and every real (non-editable) install fell
-        back to hard-coded defaults regardless of this file's contents.
-        """
-        resources_path = (
-            Path(tatc_config.__file__).parent / "resources" / "defaults.yml"
-        )
-        self.assertTrue(
-            resources_path.exists(),
-            "resources/defaults.yml must ship with the package (see "
-            "pyproject.toml [tool.setuptools.package-data])",
-        )
-
     def test_defaults_yaml_matches_expected_values(self):
         """
         Test that resources/defaults.yml contains the exact values

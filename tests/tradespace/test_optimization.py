@@ -4,6 +4,7 @@ Unit tests for searches of design spaces with optimizers.
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import functools
 import importlib.util
 import unittest
 from unittest import mock
@@ -240,6 +241,7 @@ class TestEvaluations(unittest.TestCase):
         )
 
 
+@functools.cache
 def _exact_hypervolume():
     summary = summarize(_study().run(), statistics=list(OBJECTIVES))
     return summary, hypervolume(summary, OBJECTIVES, REFERENCE)

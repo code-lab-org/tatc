@@ -392,6 +392,8 @@ class TestRelayContacts(unittest.TestCase):
 class TestEvaluateArchitecture(unittest.TestCase):
     """Tests the evaluation of architectures."""
 
+    evaluation = None
+
     def setUp(self):
         self.points = generate_points_fibonacci_lattice(count=100)
         self.satellites = [_satellite("s1"), _satellite("s2", "13:30")]
@@ -416,6 +418,17 @@ class TestEvaluateArchitecture(unittest.TestCase):
             },
         )
 
+    @classmethod
+    def _evaluate(cls):
+        """Evaluates the architecture, once for the tests that only read it."""
+        if cls.evaluation is None:
+            test = cls("test_observations")
+            test.setUp()
+            cls.evaluation = test.architecture.evaluate(
+                test.points, START, END, _metrics
+            )
+        return cls.evaluation
+
     def test_observations(self):
         evaluation = evaluate_architecture(
             Architecture(satellites=self.satellites), self.points, START, END
@@ -429,7 +442,7 @@ class TestEvaluateArchitecture(unittest.TestCase):
             self.assertNotIn(column, evaluation.observations.columns)
 
     def test_windows(self):
-        evaluation = self.architecture.evaluate(self.points, START, END, _metrics)
+        evaluation = self._evaluate()
         observations = evaluation.observations
         # a satellite observes over the part of the period in its window
         expected = collect_observations(
@@ -453,7 +466,7 @@ class TestEvaluateArchitecture(unittest.TestCase):
         )
 
     def test_latencies(self):
-        evaluation = self.architecture.evaluate(self.points, START, END, _metrics)
+        evaluation = self._evaluate()
         observations = evaluation.observations
         latencies = compute_latencies(
             observations.drop(
@@ -559,7 +572,7 @@ class TestEvaluateArchitecture(unittest.TestCase):
             architecture.evaluate(self.points, START, END, during_contact="later")
 
     def test_leave_one_out(self):
-        evaluation = self.architecture.evaluate(self.points, START, END, _metrics)
+        evaluation = self._evaluate()
         values = evaluation.leave_one_out()
         self.assertEqual(
             list(values.index), ["s1", "s2", "svalbard", "mcmurdo", "relay"]
@@ -603,7 +616,7 @@ class TestEvaluateArchitecture(unittest.TestCase):
         )
 
     def test_add_one(self):
-        evaluation = self.architecture.evaluate(self.points, START, END, _metrics)
+        evaluation = self._evaluate()
         station = GroundStation(name="fairbanks", latitude=64.8, longitude=-147.7)
         satellite = _satellite("s3", "06:00")
         values = evaluation.add_one([station, satellite])

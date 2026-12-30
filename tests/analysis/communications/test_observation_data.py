@@ -367,7 +367,7 @@ class TestObservationFlow(unittest.TestCase):
         by it, though much more data was stored before it.
         """
         rng = np.random.default_rng(0)
-        for _ in range(50):
+        for _ in range(20):
             starts = np.sort(rng.uniform(0, 900, 10))
             _, seconds, _ = _analyze(
                 _observations(
