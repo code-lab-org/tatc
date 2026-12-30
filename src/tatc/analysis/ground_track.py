@@ -18,13 +18,13 @@ from skyfield.positionlib import Geocentric
 from ..schemas import AllInstruments, PixelShape, Satellite
 from .._core.time import index_orbit_track, to_utc
 from ._tracks import (
+    FootprintRequest,
     Mask,
-    _assemble,
-    _check_pixel_instrument,
-    _collect_tracks,
-    _compute_step_footprints,
-    _FootprintRequest,
-    _get_platform_altaz,
+    assemble_results,
+    check_pixel_instrument,
+    collect_tracks,
+    compute_step_footprints,
+    get_platform_altaz,
 )
 from ._frames import (
     INTEGER,
@@ -68,7 +68,7 @@ def _cull_orbit_track(
         half_spans (numpy.typing.NDArray): The half span (seconds) of each
             time's step.
         mask (shapely.geometry.Polygon | shapely.geometry.MultiPolygon):
-                The mask, in WGS84 (lon/lat) coordinates (see `_get_mask_geometry`).
+                The mask, in WGS84 (lon/lat) coordinates (see `get_mask_geometry`).
         elevation (float): The elevation (meters) above the WGS 84 ellipsoid
                 at which to project footprints.
 
@@ -76,7 +76,7 @@ def _cull_orbit_track(
         tuple[skyfield.positionlib.Geocentric, list[shapely.geometry.Polygon | shapely.geometry.MultiPolygon], list[datetime.datetime | None]] | None:
             the culled orbit track, its footprints, and the times at which to
             evaluate their validity if not their own (see
-            `_compute_step_footprints`), or None if no footprint intersects
+            `compute_step_footprints`), or None if no footprint intersects
             the mask
     """
     # over the steps of the times, which begin before and end after them
@@ -108,7 +108,7 @@ def _cull_orbit_track(
     chosen = np.flatnonzero(selected)
     orbit_track = satellite.get_track([times[i] for i in chosen])
     # cull orbit track to observable footprint
-    footprint, represent = _compute_step_footprints(
+    footprint, represent = compute_step_footprints(
         satellite,
         instrument,
         [times[i] for i in chosen],
@@ -211,15 +211,15 @@ def collect_ground_track(
             times = [start + timedelta(minutes=i) for i in range(10)]
             footprints = collect_ground_track(satellite, times)
     """
-    return _collect_tracks(
+    return collect_tracks(
         satellites,
         SATELLITE,
-        _FootprintRequest.create(
+        FootprintRequest.create(
             times,
             instrument_index,
             elevation,
             mask,
-            _get_platform_altaz(platform_altaz, sat_altaz),
+            get_platform_altaz(platform_altaz, sat_altaz),
             solar_altaz,
             time_step,
         ),
@@ -228,7 +228,7 @@ def collect_ground_track(
 
 
 def _collect_satellite(
-    satellite: Satellite, instrument_index: int, request: _FootprintRequest
+    satellite: Satellite, instrument_index: int, request: FootprintRequest
 ) -> gpd.GeoDataFrame | None:
     """
     Collect a satellite instrument's footprints (see `collect_ground_track`)
@@ -238,7 +238,7 @@ def _collect_satellite(
     Args:
         satellite (Satellite): The satellite.
         instrument_index (int): The index of the instrument.
-        request (_FootprintRequest): The request.
+        request (FootprintRequest): The request.
 
     Returns:
         geopandas.GeoDataFrame | None: the footprints or pixels
@@ -248,7 +248,7 @@ def _collect_satellite(
     elevation = request.get_elevation(satellite)
     if request.pixels:
         # before propagating the orbit
-        _check_pixel_instrument(instrument)
+        check_pixel_instrument(instrument)
     # pixel arrays are views at an instant (steps of no span), but for the
     # groups of pixels sampled at their own times (spanning their offsets)
     half_spans = (
@@ -274,11 +274,11 @@ def _collect_satellite(
             ([], [])
             if request.pixels
             # compute footprints (exact ray/WGS 84 ellipsoid intersection)
-            else _compute_step_footprints(
+            else compute_step_footprints(
                 satellite, instrument, times, half_spans, elevation, orbit_track
             )
         )
-    return _assemble(
+    return assemble_results(
         satellite,
         instrument,
         orbit_track.t.utc_datetime(),  # type: ignore
@@ -410,12 +410,12 @@ def compute_ground_track(
             times = [start + timedelta(seconds=30 * i) for i in range(21)]
             swath = compute_ground_track(satellite, times)
     """
-    request = _FootprintRequest.create(
+    request = FootprintRequest.create(
         times, instrument_index, elevation, mask, time_step=time_step
     )
     if dissolve_orbits:
         return dissolve_frame(
-            _collect_tracks(satellites, SATELLITE, request, _collect_satellite)
+            collect_tracks(satellites, SATELLITE, request, _collect_satellite)
         )
     checked = check_satellites(satellites)
     check_distinct_names(checked, SATELLITE, SATELLITE.argument)
@@ -516,15 +516,15 @@ def collect_ground_pixels(
 
         Sorted by time.
     """
-    return _collect_tracks(
+    return collect_tracks(
         satellites,
         SATELLITE,
-        _FootprintRequest.create(
+        FootprintRequest.create(
             times,
             instrument_index,
             elevation,
             mask,
-            _get_platform_altaz(platform_altaz, sat_altaz),
+            get_platform_altaz(platform_altaz, sat_altaz),
             solar_altaz,
             pixels=True,
             pixel_footprints=footprints,

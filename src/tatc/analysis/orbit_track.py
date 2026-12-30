@@ -40,7 +40,7 @@ from ._frames import (
     combine_results,
 )
 from ._inputs import check_satellites, get_instrument_indices, is_single, is_sounder
-from ._tracks import Mask, _get_mask_geometry
+from ._tracks import Mask, get_mask_geometry
 
 
 def _swath_width(
@@ -201,7 +201,7 @@ def collect_orbit_track(
         return _get_empty_orbit_track()
     # the times, shared by every satellite (with their Earth orientation)
     t = to_time(times)
-    region = None if mask is None else _get_mask_geometry(mask)
+    region = None if mask is None else get_mask_geometry(mask)
     tracks = [
         _collect_orbit_track(
             satellite,

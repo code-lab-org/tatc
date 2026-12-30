@@ -22,7 +22,7 @@ from skyfield.api import wgs84
 from .._core.warnings import warn
 from ..schemas import AllPlatforms
 from ..utils._polygons import get_centers, split_drawn_polygon
-from ._tracks import _get_viewing_geometry
+from ._tracks import get_viewing_geometry
 from ._frames import (
     FLOAT,
     INTEGER,
@@ -435,7 +435,7 @@ def collect_feature_observations(
     longitude, latitude = get_centers(viewed)
     for platform, group in observations.groupby("platform"):
         index = group.index.to_numpy()
-        geometry = _get_viewing_geometry(
+        geometry = get_viewing_geometry(
             lookup[platform].get_track(list(group["time"])),
             wgs84.latlon(latitude[index], longitude[index], group["height"].to_numpy()),
         )

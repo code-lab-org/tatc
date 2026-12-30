@@ -18,12 +18,12 @@ from ..._core.angles import wrap_degrees
 from ..._core.time import to_time
 from .gp_elements import _init_satrec
 
-_SUN_RATE = 2 * np.pi / constants.TROPICAL_YEAR_S
+SUN_RATE = 2 * np.pi / constants.TROPICAL_YEAR_S
 """The rate of the mean Sun (radians/second, eastward): a turn per tropical
 year."""
 
 
-def _first_order_cosine(semimajor_axis: float, rate: float) -> float:
+def get_first_order_cosine(semimajor_axis: float, rate: float) -> float:
     """
     Gets the cosine of the inclination of a circular orbit whose plane
     precesses at a rate (radians/second, eastward positive), by the
@@ -37,7 +37,7 @@ def _first_order_cosine(semimajor_axis: float, rate: float) -> float:
     return float(rate / equatorial)
 
 
-def _solve_precession_inclination(
+def solve_precession_inclination(
     epoch: datetime, semimajor_axis: float, rate: float
 ) -> float:
     """
@@ -67,7 +67,7 @@ def _solve_precession_inclination(
     if rate == 0:
         # a polar orbit does not precess
         return 90.0
-    cosine = _first_order_cosine(semimajor_axis, rate)
+    cosine = get_first_order_cosine(semimajor_axis, rate)
     # the first-order rate per unit cosine (radians/minute), as the slope of
     # a fixed-point refinement (robust near a polar orbit, unlike Newton's
     # method on the inclination)
@@ -88,7 +88,7 @@ def _solve_precession_inclination(
     return float(np.degrees(np.arccos(np.clip(cosine, -1, 1))))
 
 
-def _crossing_right_ascension(
+def get_crossing_right_ascension(
     epoch: datetime, equator_crossing_time: time, ascending: bool
 ) -> float:
     """
@@ -114,7 +114,7 @@ def _crossing_right_ascension(
     return wrap_degrees(15 * (epoch_time.gmst + node_hours - universal_hours))
 
 
-def _shift_crossing_time(equator_crossing_time: time, delta_raan: float) -> time:
+def shift_crossing_time(equator_crossing_time: time, delta_raan: float) -> time:
     """
     Shifts an equator crossing time by an hour for every 15 degrees of a
     change in the right ascension of ascending node.

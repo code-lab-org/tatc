@@ -39,8 +39,8 @@ from .communications.data_flow import (
     analyze_data_flow,
     find_data_flow_downlinks,
 )
-from .communications._downlinks import _downlink_data
-from .communications._during_contact import DuringContact, _check_option
+from .communications._downlinks import downlink_data
+from .communications._during_contact import DuringContact, check_during_contact_option
 from .communications.crosslinks import collect_crosslinks
 from .communications._routes import as_nanoseconds
 from .communications.latency_sampling import collect_downlinks, collect_relay_contacts
@@ -477,7 +477,7 @@ def _assemble(
         )
         routed = data_flow is None and architecture.crosslinks is not None
         if data_flow is None:
-            found = _downlink_data(
+            found = downlink_data(
                 observed,
                 downlinks,
                 _get_options(architecture, during_contact),
@@ -827,7 +827,7 @@ def evaluate_parts(
     `ArchitectureParts`), such as cached analyses (see `tatc.tradespace.Observations`).
     """
     if during_contact is not None:
-        _check_option(during_contact)
+        check_during_contact_option(during_contact)
     if data_flow is not None and set(
         _get_options(architecture, during_contact).values()
     ) - {"end"}:

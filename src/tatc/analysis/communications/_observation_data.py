@@ -27,7 +27,7 @@ LEAST_DURATION = 1e-6
 observation, for one of an instant."""
 
 
-def _get_rates(
+def get_observation_rates(
     satellite: Satellite, instruments: npt.NDArray
 ) -> tuple[npt.NDArray, npt.NDArray]:
     """
@@ -159,7 +159,9 @@ def compute_observation_volumes(
     for satellite in satellites:
         rows = np.flatnonzero((names == satellite.name) & np.isnan(volumes))
         if len(rows):
-            volumes[rows] = _get_rates(satellite, instruments[rows])[0] * seconds[rows]
+            volumes[rows] = (
+                get_observation_rates(satellite, instruments[rows])[0] * seconds[rows]
+            )
     return volumes
 
 
@@ -255,7 +257,9 @@ def get_generation_profile(
     periods = [(first, last, volumes[given] / (last - first))]
     # and those of the rates of their sources
     observations, starts, ends = observations[~given], starts[~given], ends[~given]
-    rates, sources = _get_rates(satellite, get_column(observations, "instrument"))
+    rates, sources = get_observation_rates(
+        satellite, get_column(observations, "instrument")
+    )
     if np.any(np.isnan(rates) | ~_has_period(observations)):
         return None
     lasting = ends > starts

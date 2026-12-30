@@ -18,7 +18,7 @@ DuringContactOptions = DuringContact | Mapping[str, DuringContact]
 _DURING_CONTACT = ("next", "end", "immediate")
 
 
-def _check_option(option: Any, satellite: Any = None) -> None:
+def check_during_contact_option(option: Any, satellite: Any = None) -> None:
     """
     Checks a `during_contact` option (see `compute_latencies`), of a
     satellite, if named.
@@ -31,16 +31,16 @@ def _check_option(option: Any, satellite: Any = None) -> None:
         )
 
 
-def _check_during_contact(during_contact: DuringContactOptions) -> None:
+def check_during_contact(during_contact: DuringContactOptions) -> None:
     """
     Checks a `during_contact` option (see `compute_latencies`), or each
     satellite's of a mapping of satellites' names to options.
     """
     if isinstance(during_contact, Mapping):
         for satellite, option in during_contact.items():
-            _check_option(option, satellite)
+            check_during_contact_option(option, satellite)
     else:
-        _check_option(during_contact)
+        check_during_contact_option(during_contact)
 
 
 def _get_satellite_options(
@@ -62,7 +62,7 @@ def _get_satellite_options(
     return {name: during_contact for name in names}
 
 
-def _get_during_contact(
+def get_during_contact(
     observations: pd.DataFrame,
     during_contact: DuringContactOptions,
 ) -> DuringContact | np.ndarray:
@@ -72,7 +72,7 @@ def _get_during_contact(
     satellite, of a mapping of satellites' names (`"end"` for the
     observations of other platforms, which are not downlinked).
     """
-    _check_during_contact(during_contact)
+    check_during_contact(during_contact)
     if not isinstance(during_contact, Mapping):
         return during_contact
     if "satellite" not in observations.columns:
@@ -86,7 +86,7 @@ def _get_during_contact(
     )
 
 
-def _get_routed_options(
+def get_routed_options(
     rows: pd.DataFrame,
     during_contact: DuringContactOptions,
     downlinks: pd.DataFrame,
@@ -94,15 +94,15 @@ def _get_routed_options(
     """
     Gets the `during_contact` option of each satellite that holds data with
     crosslinks, its own observations' or data that reaches it over them
-    (see `_get_during_contact`): of a mapping, which need not name the
+    (see `get_during_contact`): of a mapping, which need not name the
     satellites without downlinks (which only route the data).
     """
     if not isinstance(during_contact, Mapping) or "satellite" not in rows.columns:
-        return _get_during_contact(rows, during_contact)
+        return get_during_contact(rows, during_contact)
     downlinking = set(downlinks["satellite"])
     routing = {
         name: "end"
         for name in pd.unique(rows["satellite"])
         if not pd.isna(name) and name not in during_contact and name not in downlinking
     }
-    return _get_during_contact(rows, {**routing, **during_contact})
+    return get_during_contact(rows, {**routing, **during_contact})

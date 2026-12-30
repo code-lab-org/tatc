@@ -12,7 +12,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field, model_validator
 
-from ._precession import _SUN_RATE, _first_order_cosine
+from ._precession import SUN_RATE, get_first_order_cosine
 from .base_local_time import LocalTimeOrbitBase
 
 
@@ -53,7 +53,7 @@ class PrecessingOrbit(LocalTimeOrbitBase):
         Checks that some inclination precesses fast enough, by the
         first-order precession rate (see `get_inclination`).
         """
-        if abs(_first_order_cosine(self.get_semimajor_axis(), self.get_rate())) > 1:
+        if abs(get_first_order_cosine(self.get_semimajor_axis(), self.get_rate())) > 1:
             raise ValueError(
                 f"a local time period of {self.local_time_period} drifting "
                 + f"{self.local_time_drift} needs a faster precession than any "
@@ -72,4 +72,4 @@ class PrecessingOrbit(LocalTimeOrbitBase):
             float: the precession rate
         """
         drift = 2 * np.pi / self.local_time_period.total_seconds()
-        return _SUN_RATE + (drift if self.local_time_drift == "later" else -drift)
+        return SUN_RATE + (drift if self.local_time_drift == "later" else -drift)

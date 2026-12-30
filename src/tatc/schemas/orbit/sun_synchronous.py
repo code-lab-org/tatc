@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import AliasChoices, Field
 
 from ... import constants
-from ._precession import _SUN_RATE
+from ._precession import SUN_RATE
 from .base_local_time import LocalTimeOrbitBase
 
 
@@ -55,4 +55,4 @@ class SunSynchronousOrbit(LocalTimeOrbitBase):
         Returns:
             float: the precession rate
         """
-        return _SUN_RATE
+        return SUN_RATE

@@ -1,7 +1,7 @@
 """
 Unit tests for the structure of the library: each package imports only the
 packages below it, the internal core imports nothing else of the library,
-and private names stay within their package.
+and private names stay within their package, or their internal module.
 
 @author Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -285,6 +285,23 @@ class TestStructure(unittest.TestCase):
                     self.assertIn((module, target, name), PRIVATE)
                 private.add((module, target, name))
         self.assertEqual(private, set(PRIVATE), "the list has no stale entries")
+
+    def test_private_names_stay_in_internal_module(self):
+        """
+        Tests that no module imports a private name of an internal module
+        (whose name, or that of its package, begins with an underscore): the
+        names that it shares have no underscore.
+        """
+        for module, imports in self.modules.items():
+            for target, name, line, _ in imports:
+                if name is None or not name.startswith("_"):
+                    continue
+                if _resolve(target, name) != target:
+                    continue  # the name of a module
+                with self.subTest(module=module, line=line, name=name):
+                    self.assertFalse(
+                        any(part.startswith("_") for part in target.split("."))
+                    )
 
 
 if __name__ == "__main__":

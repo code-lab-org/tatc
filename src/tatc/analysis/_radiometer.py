@@ -177,14 +177,17 @@ class _View:  # pylint: disable=too-many-instance-attributes,too-few-public-meth
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Sums the cells seen by a group of the satellites (by position), see
-        `_radiometer_band_sums`.
+        `compute_radiometer_band_sums`.
         """
         # pylint: disable=import-outside-toplevel
-        from ._radiometer_kernel import _radiometer_band_sums, _radiometer_row_sums
+        from ._radiometer_kernel import (
+            compute_radiometer_band_sums,
+            compute_radiometer_row_sums,
+        )
 
         bounds = np.ascontiguousarray(self.bounds[:, group])
         if self.regular:
-            return _radiometer_row_sums(
+            return compute_radiometer_row_sums(
                 satellite,
                 up,
                 np.ascontiguousarray(self.position[group]),
@@ -200,7 +203,7 @@ class _View:  # pylint: disable=too-many-instance-attributes,too-few-public-meth
                 shares,
                 cos_limit,
             )
-        return _radiometer_band_sums(
+        return compute_radiometer_band_sums(
             satellite,
             up,
             bounds[0],

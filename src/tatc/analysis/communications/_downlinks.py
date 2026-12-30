@@ -26,8 +26,8 @@ from ._routes import (
 from ._during_contact import (
     DuringContact,
     DuringContactOptions,
-    _get_during_contact,
-    _get_routed_options,
+    get_during_contact,
+    get_routed_options,
 )
 
 
@@ -80,7 +80,7 @@ def _find_endpoint_downlinks(
     return found[[*named, "downlinked"]]
 
 
-def _find_downlinks(
+def find_downlinks(
     observations: pd.DataFrame,
     downlinks: pd.DataFrame,
     during_contact: DuringContact | np.ndarray = "end",
@@ -184,14 +184,14 @@ def _find_downlinks(
     )
 
 
-def _check_durations(**durations: timedelta) -> None:
+def check_durations(**durations: timedelta) -> None:
     """Checks that durations (by their arguments' names) are not negative."""
     for name, value in durations.items():
         if value < timedelta(0):
             raise ValueError(f"{name} ({value}) must not be negative")
 
 
-def _downlink_data(
+def downlink_data(
     observations: pd.DataFrame,
     downlinks: pd.DataFrame,
     during_contact: DuringContactOptions,
@@ -203,7 +203,7 @@ def _downlink_data(
     """
     Finds the downlink of the data of each observation (see
     `compute_latencies`), each with its time (`epoch`) and `end` when its
-    data is ready: by its own satellite (see `_find_downlinks`), or with
+    data is ready: by its own satellite (see `find_downlinks`), or with
     `crosslinks`, by any satellite they route the data to (see
     `_find_routed_downlinks`).
     """
@@ -218,8 +218,8 @@ def _downlink_data(
             }
         )
     if crosslinks is None:
-        return _find_downlinks(
-            observations, downlinks, _get_during_contact(observations, during_contact)
+        return find_downlinks(
+            observations, downlinks, get_during_contact(observations, during_contact)
         )
     return _find_routed_downlinks(
         observations,
@@ -241,7 +241,7 @@ def _find_routed_downlinks(
     buffer: int,
 ) -> pd.DataFrame:
     """
-    Finds the downlink of each observation (see `_find_downlinks`), with
+    Finds the downlink of each observation (see `find_downlinks`), with
     its data routed through crosslinks (see `compute_latencies`): the
     earliest of the downlinks of its own satellite and of each satellite
     its data reaches, as of an observation of that satellite when the data
@@ -256,10 +256,10 @@ def _find_routed_downlinks(
     )
     # each observation downlinked by its own satellite (whose option a
     # mapping need not give if it has no downlinks, and only routes its data)
-    found = _find_downlinks(
+    found = find_downlinks(
         observations,
         downlinks,
-        _get_routed_options(observations, during_contact, downlinks),
+        get_routed_options(observations, during_contact, downlinks),
     ).reset_index(drop=True)
     found["downlink_satellite"] = pd.Series(satellites, dtype=object)
     found["hops"] = 0
@@ -360,7 +360,7 @@ def _find_hop_downlinks(
 ) -> pd.DataFrame:
     """
     Finds the downlinks of the routes of the data of keys (see
-    `route_data`) by the satellites they reach (see `_find_downlinks`),
+    `route_data`) by the satellites they reach (see `find_downlinks`),
     with the `downlink_satellite`, `hops`, `_key`, and `_route` (its
     position) of each, by their numbers of crosslinks in turn: a route is
     skipped if its satellite could not downlink the data before the
@@ -410,8 +410,8 @@ def _find_route_downlinks(
     rows = pd.DataFrame(
         {"satellite": names[holder[chosen]], "epoch": arrival, "end": arrival}
     )
-    found = _find_downlinks(
-        rows, downlinks, _get_routed_options(rows, during_contact, downlinks)
+    found = find_downlinks(
+        rows, downlinks, get_routed_options(rows, during_contact, downlinks)
     )
     return found.assign(
         downlink_satellite=rows["satellite"].to_numpy(),

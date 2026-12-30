@@ -708,9 +708,9 @@ def get_nearest_arc_points(
     before_end = np.cross(end.T, normal.T).T
     # imported here so that importing tatc does not import numba
     # pylint: disable-next=import-outside-toplevel
-    from ._arcs import _find_nearest_arc_points
+    from ._arcs import find_nearest_arc_points
 
-    return _find_nearest_arc_points(
+    return find_nearest_arc_points(
         directions,
         *(
             np.ascontiguousarray(x, dtype=float)

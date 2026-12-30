@@ -38,18 +38,18 @@ from ._common import (
     LAND,
     MISSING,
     WATER,
-    _add_legend,
-    _crs,
-    _first_color,
-    _geographic,
-    _group_colors,
-    _positions,
-    _pyplot,
-    _style,
+    add_legend,
     distinct_values,
+    get_first_color,
+    get_full_styles,
+    get_group_colors,
+    get_positions,
     group_name,
+    import_cartopy_crs,
+    import_pyplot,
+    to_geographic,
 )
-from ._layers import ResultLayer, _handle, _project_geometries
+from ._layers import ResultLayer, get_legend_handle, project_geometries
 
 _PROJECTIONS = (
     "plate_carree",
@@ -84,7 +84,7 @@ def get_projection(
     Returns:
         cartopy.crs.Projection: the projection
     """
-    ccrs = _crs()
+    ccrs = import_cartopy_crs()
     longitude, latitude = (0.0, 0.0) if center is None else center
     if projection == "plate_carree":
         return ccrs.PlateCarree(central_longitude=longitude)
@@ -180,7 +180,7 @@ def _bounds(extent: Any, pad: float) -> tuple[float, float, float, float]:
     longitudes, from -180 to 180 degrees).
     """
     if isinstance(extent, (gpd.GeoDataFrame, gpd.GeoSeries)):
-        extent = _geographic(extent)
+        extent = to_geographic(extent)
         geometries = extent.geometry if isinstance(extent, gpd.GeoDataFrame) else extent
         parts = shapely.get_parts(geometries.to_numpy())
     elif isinstance(extent, BaseGeometry):
@@ -239,7 +239,7 @@ def _get_center(
 def _central_longitude(projection: Any) -> float:
     """Gets the longitude (degrees) of the center of a map projection."""
     longitude, _ = (
-        _crs()
+        import_cartopy_crs()
         .PlateCarree()
         .transform_point(
             np.mean(projection.x_limits), np.mean(projection.y_limits), projection
@@ -254,7 +254,7 @@ def _limit_latitudes(ax: Any, south: float, north: float) -> None:
         return
     longitude = _central_longitude(ax.projection)
     xy = ax.projection.transform_points(
-        _crs().PlateCarree(),
+        import_cartopy_crs().PlateCarree(),
         np.array([longitude, longitude]),
         np.array([south, north]),
     )
@@ -269,7 +269,7 @@ def _set_azimuthal_extent(ax: Any, south: float, north: float) -> None:
     between latitudes (degrees): around the pole, to the latitude farthest
     from it, or to those seen of the globe.
     """
-    ccrs = _crs()
+    ccrs = import_cartopy_crs()
     if isinstance(ax.projection, ccrs.Orthographic):
         latitudes = np.linspace(south, north, 91)
     else:
@@ -298,7 +298,7 @@ def _set_extent(
     the edge of a map (other than a polar one) is shown with all longitudes,
     with a warning, and the margin of a region within it is cut at its edge.
     """
-    ccrs = _crs()
+    ccrs = import_cartopy_crs()
     west, south, east, north = bounds
     polar = _is_polar(ax.projection)
     if east - west < 360 and not polar:
@@ -412,14 +412,14 @@ def create_map(
     Returns:
         cartopy.mpl.geoaxes.GeoAxes: the map axes
     """
-    ccrs = _crs()
+    ccrs = import_cartopy_crs()
     bounds = None if extent is None else _bounds(extent, pad)
     if ax is None:
         if isinstance(projection, str):
             projection = get_projection(
                 projection, _get_center(extent, projection, center)
             )
-        plt = _pyplot()
+        plt = import_pyplot()
         _, ax = plt.subplots(
             figsize=figsize,
             subplot_kw={"projection": projection},
@@ -505,7 +505,7 @@ def _add_usgs_hydrography(
             f"{north - south:g} degrees, or across the antimeridian); use "
             "rivers=True for larger maps"
         )
-    crs = _crs().PlateCarree()
+    crs = import_cartopy_crs().PlateCarree()
     key = tuple(round(value, 6) for value in bounds)
     bodies = _read_hydrography(_WATER_BODIES, key, "1=1")
     if len(bodies):
@@ -596,7 +596,7 @@ def _read_hydrography(
 
 def _is_polar(projection: Any) -> bool:
     """`True` if a projection is a polar stereographic one."""
-    ccrs = _crs()
+    ccrs = import_cartopy_crs()
     return isinstance(projection, (ccrs.NorthPolarStereo, ccrs.SouthPolarStereo))
 
 
@@ -803,15 +803,15 @@ def plot_track(
         raise ValueError("the track has no time column")
     if by is not None and by not in track.columns:
         raise ValueError(f"the track has no column {by!r}")
-    track = _geographic(track)
-    options = {"linewidth": 1.0, **_style(kwargs)}
+    track = to_geographic(track)
+    options = {"linewidth": 1.0, **get_full_styles(kwargs)}
     one_color = options.pop("color", INK if by is None else None)
     if by is None:
         group_colors = {None: one_color}
     elif one_color is not None:
         group_colors = {group: one_color for group in distinct_values(track[by])}
     else:
-        group_colors = _group_colors(distinct_values(track[by]), colors)
+        group_colors = get_group_colors(distinct_values(track[by]), colors)
     ax = create_map() if ax is None else ax
     handles = []
     geometries = track.geometry.to_numpy()
@@ -834,7 +834,7 @@ def plot_track(
             rows.geometry.y.to_numpy(),
             breaks,
         )
-        geometries = _project_geometries(
+        geometries = project_geometries(
             [shapely.LineString(line) for line in lines], ax.projection
         )
         for geometry in geometries:
@@ -844,11 +844,11 @@ def plot_track(
                 xy = shapely.get_coordinates(part)
                 ax.plot(xy[:, 0], xy[:, 1], color=color, **options)
         if one_color is None:
-            handles.append(_handle("line", color, group_label, options))
+            handles.append(get_legend_handle("line", color, group_label, options))
     if one_color is not None and name is not None:
-        handles = [_handle("line", one_color, name, options)]
+        handles = [get_legend_handle("line", one_color, name, options)]
     if legend is not None and len(handles) > (0 if one_color is not None else 1):
-        _add_legend(ax, handles, legend)
+        add_legend(ax, handles, legend)
     return ax
 
 
@@ -891,7 +891,7 @@ def plot_stations(
     elif hasattr(stations, "latitude") and hasattr(stations, "longitude"):
         stations = [stations]
     if isinstance(stations, gpd.GeoDataFrame):
-        longitudes, latitudes = _positions(stations)
+        longitudes, latitudes = get_positions(stations)
         names = (
             ["" if pd.isna(value) else str(value) for value in stations["name"]]
             if "name" in stations.columns
@@ -903,10 +903,14 @@ def plot_stations(
         names = [str(getattr(station, "name", None) or "") for station in stations]
     ax = create_map() if ax is None else ax
     if name is not None and legend is not None:
-        _add_legend(ax, [_handle("point", color, name, {"marker": marker})], legend)
+        add_legend(
+            ax, [get_legend_handle("point", color, name, {"marker": marker})], legend
+        )
     if len(longitudes) == 0:
         return ax
-    xy = ax.projection.transform_points(_crs().PlateCarree(), longitudes, latitudes)
+    xy = ax.projection.transform_points(
+        import_cartopy_crs().PlateCarree(), longitudes, latitudes
+    )
     shown = np.isfinite(xy[:, :2]).all(axis=1)
     ax.plot(
         xy[shown, 0],
@@ -984,7 +988,7 @@ def plot_azimuths(
     for required in (column, by):
         if required is not None and required not in observations.columns:
             raise ValueError(f"the observations have no column {required!r}")
-    longitudes, latitudes = _positions(observations)
+    longitudes, latitudes = get_positions(observations)
     azimuths = np.radians(observations[column].to_numpy(dtype=float))
     # the components of a unit vector toward each azimuth on the ground, in
     # degrees of longitude and latitude (a degree of longitude spans less
@@ -996,7 +1000,12 @@ def plot_azimuths(
         east, north = east / length, north / length
     if by == "is_rising" and names is None:
         names = _rising_name
-    options = {"scale": 40, "scale_units": "width", "width": 0.0025, **_style(kwargs)}
+    options = {
+        "scale": 40,
+        "scale_units": "width",
+        "width": 0.0025,
+        **get_full_styles(kwargs),
+    }
     if "transform" in options:
         raise ValueError("the arrows are drawn at the longitudes and latitudes")
     color = options.pop("color", None)
@@ -1006,9 +1015,9 @@ def plot_azimuths(
             "by group (see colors)"
         )
     group_colors = (
-        {None: color or _first_color(colors)}
+        {None: color or get_first_color(colors)}
         if by is None
-        else _group_colors(distinct_values(observations[by]), colors)
+        else get_group_colors(distinct_values(observations[by]), colors)
     )
     ax = create_map() if ax is None else ax
     handles = []
@@ -1022,12 +1031,12 @@ def plot_azimuths(
             east[rows],
             north[rows],
             color=color,
-            transform=_crs().PlateCarree(),
+            transform=import_cartopy_crs().PlateCarree(),
             **options,
         )
         group_label = name if by is None else group_label
         if group_label is not None:
-            handles.append(_handle("line", color, group_label, {}))
+            handles.append(get_legend_handle("line", color, group_label, {}))
     if legend is not None and handles:
-        _add_legend(ax, handles, legend)
+        add_legend(ax, handles, legend)
     return ax

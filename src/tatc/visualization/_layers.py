@@ -23,17 +23,17 @@ from shapely.geometry.base import BaseGeometry
 from ._common import (
     COLORS,
     MISSING,
-    _add_legend,
-    _crs,
-    _first_color,
-    _geographic,
-    _group_colors,
-    _label,
-    _pyplot,
-    _style,
-    _values,
+    add_legend,
     distinct_values,
+    get_first_color,
+    get_full_styles,
+    get_group_colors,
+    get_numbers,
+    get_value_label,
     group_name,
+    import_cartopy_crs,
+    import_pyplot,
+    to_geographic,
 )
 
 _STEP = 1.0
@@ -106,7 +106,7 @@ def _within_map(polygons: np.ndarray, projection: Any) -> np.ndarray:
     edge of a map, of the projections with an edge of known longitude (or, of
     polar ones, latitude): those that their vertices project.
     """
-    ccrs = _crs()
+    ccrs = import_cartopy_crs()
     west, south, east, north = shapely.bounds(polygons).T
     if isinstance(projection, ccrs.NorthPolarStereo):
         return south > -60
@@ -141,7 +141,7 @@ def _project_polygons(
     dense = shapely.segmentize(polygons[done], _STEP)
     coordinates, index = shapely.get_coordinates(dense, return_index=True)
     xy = projection.transform_points(
-        _crs().PlateCarree(), coordinates[:, 0], coordinates[:, 1]
+        import_cartopy_crs().PlateCarree(), coordinates[:, 0], coordinates[:, 1]
     )[:, :2]
     shown = np.ones(len(dense), dtype=bool)
     shown[index[~np.isfinite(xy).all(axis=1)]] = False
@@ -149,7 +149,7 @@ def _project_polygons(
     return done, shapely.set_coordinates(dense[shown], xy[shown[index]])
 
 
-def _project_geometries(geometries: Sequence, projection: Any) -> np.ndarray:
+def project_geometries(geometries: Sequence, projection: Any) -> np.ndarray:
     """
     Projects geometries (longitude and latitude, degrees) onto a map: points,
     and polygons that do not reach its edge, at once, and other geometries one
@@ -157,7 +157,7 @@ def _project_geometries(geometries: Sequence, projection: Any) -> np.ndarray:
     orthographic one), without the parts of polygons of no area (whose rings
     cartopy cannot orient). The parts not on the map are empty.
     """
-    source = _crs().PlateCarree()
+    source = import_cartopy_crs().PlateCarree()
     geometries = shapely.force_2d(np.asarray(geometries, dtype=object))
     if projection == source:
         return _wrap_geometries(geometries)
@@ -212,7 +212,9 @@ def _kind(geometries: np.ndarray) -> str:
     return "polygon"
 
 
-def _handle(kind: str, color: str, label: str, style: Mapping[str, Any]) -> Any:
+def get_legend_handle(
+    kind: str, color: str, label: str, style: Mapping[str, Any]
+) -> Any:
     """Gets a handle of a legend for a group of geometries of a kind."""
     # pylint: disable-next=import-outside-toplevel
     from matplotlib.lines import Line2D
@@ -254,7 +256,9 @@ def _handle(kind: str, color: str, label: str, style: Mapping[str, Any]) -> Any:
     )
 
 
-def _norm(values: np.ndarray, vmin: float | None, vmax: float | None, norm: Any) -> Any:
+def get_norm(
+    values: np.ndarray, vmin: float | None, vmax: float | None, norm: Any
+) -> Any:
     """
     Gets the normalization of values to colors: given (with the limits that it
     lacks set to those of the values, as matplotlib does), or of their range.
@@ -274,9 +278,9 @@ def _norm(values: np.ndarray, vmin: float | None, vmax: float | None, norm: Any)
     return Normalize(vmin=low, vmax=high)
 
 
-def _add_colorbar(ax: Any, cmap: Any, norm: Any, label: str | None) -> Any:
+def add_colorbar(ax: Any, cmap: Any, norm: Any, label: str | None) -> Any:
     """Adds a horizontal colorbar of a scale of colors beneath map axes."""
-    mappable = _pyplot().cm.ScalarMappable(norm=norm, cmap=cmap)
+    mappable = import_pyplot().cm.ScalarMappable(norm=norm, cmap=cmap)
     colorbar = ax.figure.colorbar(
         mappable, ax=ax, orientation="horizontal", shrink=0.6, pad=0.04, aspect=40
     )
@@ -337,7 +341,7 @@ class ResultLayer:
         for required in (column, by):
             if required is not None and required not in results.columns:
                 raise ValueError(f"the results have no column {required!r}")
-        self.style = _style(style or {})
+        self.style = get_full_styles(style or {})
         fill = [key for key in ("color", "facecolor") if key in self.style]
         if fill and (column is not None or by is not None):
             raise ValueError(
@@ -348,16 +352,16 @@ class ResultLayer:
         self.cmap = cmap
         self.colors: dict[Any, str] = {}
         if column is not None:
-            self.cmap = _pyplot().get_cmap(cmap)
-            self.values = _values(results[column], unit)
-            self.label = _label(None, column, results[column], unit)
-            self.norm = _norm(self.values, vmin, vmax, norm)
+            self.cmap = import_pyplot().get_cmap(cmap)
+            self.values = get_numbers(results[column], unit)
+            self.label = get_value_label(None, column, results[column], unit)
+            self.norm = get_norm(self.values, vmin, vmax, norm)
         elif by is not None:
             self.groups = results[by].reset_index(drop=True)
-            self.colors = _group_colors(distinct_values(self.groups), colors)
+            self.colors = get_group_colors(distinct_values(self.groups), colors)
         else:
-            self.colors = {None: self.style.get("color", _first_color(colors))}
-        self._geometries = _geographic(results.geometry).to_numpy()
+            self.colors = {None: self.style.get("color", get_first_color(colors))}
+        self._geometries = to_geographic(results.geometry).to_numpy()
         # the other columns, which styles may name (such as a markersize)
         self._columns = pd.DataFrame(results).select_dtypes(exclude="geometry")
         self.projected: gpd.GeoDataFrame | None = None
@@ -381,7 +385,7 @@ class ResultLayer:
 
     def project(self, projection: Any) -> None:
         """Projects the results onto a map."""
-        geometries = _project_geometries(self._geometries, projection)
+        geometries = project_geometries(self._geometries, projection)
         self.shown = ~shapely.is_missing(geometries) & ~shapely.is_empty(geometries)
         self.kind = _kind(geometries)
         self.projected = gpd.GeoDataFrame(self._columns, geometry=geometries)
@@ -436,7 +440,7 @@ class ResultLayer:
         """
         if self.values is not None and colorbar:
             label = self.label if label is None else label
-            _add_colorbar(ax, self.cmap, self.norm, label)
+            add_colorbar(ax, self.cmap, self.norm, label)
         if legend is None:
             return
         entries = []
@@ -450,5 +454,7 @@ class ResultLayer:
         if missing is not None and (self.shown & self.without).any():
             entries.append((MISSING, missing))
         if entries:
-            handles = [_handle(self.kind, *entry, self.style) for entry in entries]
-            _add_legend(ax, handles, legend)
+            handles = [
+                get_legend_handle(self.kind, *entry, self.style) for entry in entries
+            ]
+            add_legend(ax, handles, legend)

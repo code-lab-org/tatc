@@ -20,8 +20,8 @@ import pandas as pd
 import shapely
 from shapely.geometry.base import BaseGeometry
 
-from ._common import _crs, _geographic, _positions
-from ._layers import _add_colorbar, _norm
+from ._common import get_positions, import_cartopy_crs, to_geographic
+from ._layers import add_colorbar, get_norm
 from .maps import create_map
 
 _LONGITUDES = ("lon", "longitude")
@@ -218,7 +218,7 @@ def plot_field(
             lon, lat = _fill_coordinates(lon, lat)
     if within is not None:
         if isinstance(within, (gpd.GeoDataFrame, gpd.GeoSeries)):
-            within = _geographic(within).geometry.to_numpy()
+            within = to_geographic(within).geometry.to_numpy()
         elif isinstance(within, BaseGeometry):
             within = [within]
         within = shapely.force_2d(np.asarray(within, dtype=object))
@@ -232,7 +232,7 @@ def plot_field(
     # such as of [0, 360), in place)
     values = np.ma.masked_invalid(values)
     if norm is None:
-        norm = _norm(values.filled(np.nan), vmin, vmax, None)
+        norm = get_norm(values.filled(np.nan), vmin, vmax, None)
     ax.pcolormesh(
         lon,
         lat,
@@ -240,11 +240,11 @@ def plot_field(
         cmap=cmap,
         norm=norm,
         shading="auto",
-        transform=_crs().PlateCarree(),
+        transform=import_cartopy_crs().PlateCarree(),
         **kwargs,
     )
     if colorbar:
-        _add_colorbar(ax, cmap, norm, label)
+        add_colorbar(ax, cmap, norm, label)
     return ax
 
 
@@ -308,7 +308,7 @@ def plot_density(
     south, north = latitudes
     if not -90 <= south < north <= 90:
         raise ValueError(f"latitudes must increase within [-90, 90], not {latitudes}")
-    longitudes, lats = _positions(observations)
+    longitudes, lats = get_positions(observations)
     ax = create_map() if ax is None else ax
     lon_edges = _edges(-180.0, 180.0, cell_size)
     lat_edges = _edges(south, north, cell_size)
@@ -320,16 +320,16 @@ def plot_density(
         density = density / (duration / timedelta(days=1))
     if label is None:
         label = "Samples per day" if duration is not None else "Samples"
-    norm = _norm(density, 0.0, vmax, None)
+    norm = get_norm(density, 0.0, vmax, None)
     ax.pcolormesh(
         lon_edges,
         lat_edges,
         density,
         cmap=cmap,
         norm=norm,
-        transform=_crs().PlateCarree(),
+        transform=import_cartopy_crs().PlateCarree(),
         **kwargs,
     )
     if colorbar:
-        _add_colorbar(ax, cmap, norm, label)
+        add_colorbar(ax, cmap, norm, label)
     return ax
