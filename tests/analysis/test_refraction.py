@@ -1,10 +1,10 @@
+import importlib.util
 import unittest
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
 import shapely
-import xarray as xr
 from scipy.integrate import quad, solve_ivp
 
 from tatc.analysis import (
@@ -21,6 +21,8 @@ from tatc.utils.refraction import (
     REFERENCE_REFRACTIVITY,
     REFERENCE_REFRACTIVITY_SCALE_HEIGHT,
 )
+
+HAS_XARRAY = importlib.util.find_spec("xarray") is not None
 
 START = datetime(2026, 7, 1, tzinfo=timezone.utc)
 RADIUS = 6371e3
@@ -70,10 +72,20 @@ class TestRefractivity(unittest.TestCase):
         self.assertAlmostEqual(
             compute_refractivity(1000e2, 300, humidity), expected, places=9
         )
+
+    @unittest.skipUnless(HAS_XARRAY, "requires xarray")
+    def test_variables(self):
+        """
+        Tests that the refractivity of variables of a dataset is a variable.
+        """
+        import xarray as xr  # pylint: disable=import-outside-toplevel
+
         pressure = xr.DataArray([1000e2, 500e2], dims="level")
-        found = compute_refractivity(pressure, pressure * 0 + 300, humidity)
+        found = compute_refractivity(pressure, pressure * 0 + 300, 0.01)
         self.assertEqual(found.dims, ("level",))
-        self.assertAlmostEqual(float(found[0]), expected, places=9)
+        self.assertAlmostEqual(
+            float(found[0]), compute_refractivity(1000e2, 300, 0.01), places=9
+        )
 
 
 class TestRays(unittest.TestCase):
@@ -280,6 +292,8 @@ class TestRefractOccultations(unittest.TestCase):
         return (300 + latitude) * (1 + 0.2 * days)
 
     def _field(self):
+        import xarray as xr  # pylint: disable=import-outside-toplevel
+
         heights = np.arange(0, 70e3, 500.0)
         latitude = np.linspace(-90, 90, 19)
         # an atmosphere that is denser toward the north, and later
@@ -425,11 +439,14 @@ class TestRefractOccultations(unittest.TestCase):
         self.assertLess(found["height"].min(), 2500)
         self.assertLess(len(found), len(self.rays))
 
+    @unittest.skipUnless(HAS_XARRAY, "requires xarray")
     def test_field(self):
         """
         Tests that each occultation has the profile of a field at its place,
         and that heights of the levels may be given.
         """
+        import xarray as xr  # pylint: disable=import-outside-toplevel
+
         field = self._field()
         rays = self._refract(field, method="linear")
         for key in self.occultations.index[::5]:
@@ -456,6 +473,7 @@ class TestRefractOccultations(unittest.TestCase):
         given = self._refract(renamed, method="linear", dimensions=names)
         np.testing.assert_allclose(given["height"], rays["height"], atol=1e-6)
 
+    @unittest.skipUnless(HAS_XARRAY, "requires xarray")
     def test_sampled_field(self):
         """
         Tests that a field samples at the heights of rays.
@@ -490,8 +508,7 @@ class TestRefractOccultations(unittest.TestCase):
     def test_invalid(self):
         """
         Tests the errors of satellites that are missing or not those of the
-        occultations, of a time step that is not positive, and of a field
-        without a vertical dimension or heights.
+        occultations, and of a time step that is not positive.
         """
         with self.assertRaisesRegex(ValueError, "do not include"):
             refract_occultations(
@@ -505,6 +522,12 @@ class TestRefractOccultations(unittest.TestCase):
             refract_occultations(self.occultations, self.receiver, others)
         with self.assertRaisesRegex(ValueError, "time_step"):
             self._refract(time_step=timedelta(0))
+
+    @unittest.skipUnless(HAS_XARRAY, "requires xarray")
+    def test_invalid_field(self):
+        """
+        Tests the errors of a field without a vertical dimension or heights.
+        """
         field = self._field()
         with self.assertRaisesRegex(ValueError, "vertical"):
             self._refract(field[:, 0].drop_vars("level"))
