@@ -999,6 +999,7 @@ class TestObservationStudy(unittest.TestCase):
         columns = [c for c in serial.columns if c != "seconds"]
         pd.testing.assert_frame_equal(serial[columns], parallel[columns])
 
+    @unittest.skipUnless(HAS_JOBLIB, "requires joblib")
     def test_parallel_shares_the_cache(self):
         """Parallel workers keep observations in the folder of the session that
         runs the study, whatever the analysis refers to (such as a distribution,
