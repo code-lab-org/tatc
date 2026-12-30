@@ -36,8 +36,9 @@ from ..utils.refraction import (
 from ._fields import get_dimension, get_grid
 from ._frames import BOOL, FLOAT, OBJECT, STRING, TIME, build_empty_frame
 from ._inputs import check_satellites
+from ._levels import describe_units, get_meters
 from ._refraction import Atmospheres, Rays, find_rays, get_atmospheres
-from .field_sampling import _describe_units, _get_meters, sample_profiles
+from .field_sampling import sample_profiles
 
 _PROFILE_HEIGHT = 5e3
 """The height (meters) of the ray (through the reference atmosphere) at which the
@@ -239,7 +240,7 @@ def _get_heights(field: Any, dimensions: Mapping[str, str]) -> Any:
             "as the geopotential height"
         )
     levels = field[vertical[0]]
-    if not levels.attrs.get("units") and _get_meters(levels) is not None:
+    if not levels.attrs.get("units") and get_meters(levels) is not None:
         warn(
             f"the vertical coordinate {vertical[0]!r} of the refractivity has no "
             "units, and is taken as heights in meters: give its attribute `units`, "
@@ -261,9 +262,9 @@ def _sample_refractivity(
     """
     if heights is None:
         heights = _get_heights(refractivity, dimensions)
-    if _get_meters(heights) is None:
+    if get_meters(heights) is None:
         raise ValueError(
-            f"{_describe_units(heights)} does not give the heights of the levels of "
+            f"{describe_units(heights)} does not give the heights of the levels of "
             "the refractivity: give them (meters) as `heights`, such as the "
             "geopotential height"
         )

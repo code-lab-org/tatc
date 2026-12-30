@@ -34,8 +34,15 @@ def get_points(geometries: gpd.GeoSeries) -> tuple[np.ndarray, np.ndarray]:
 
 
 def get_dimension(field: Any, names: Sequence[str], given: str | None) -> str:
-    """Gets the name of a dimension of a field."""
+    """
+    Gets the name of a dimension of a field: that given, or else the first of
+    the names that it has. Raises a `ValueError` if the field does not have it.
+    """
     if given is not None:
+        if given not in field.dims:
+            raise ValueError(
+                f"the field has no dimension named {given!r}, only {list(field.dims)}"
+            )
         return given
     for name in names:
         if name in field.dims:
