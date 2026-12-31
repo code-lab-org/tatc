@@ -1,0 +1,1033 @@
+{
+  "entry_id": "gps",
+  "configurations": {
+    "plane": {
+      "digest": "d642587695d84c3c02fdaffd9589454e1735f849b0f233ee05e44ce18c644a2c",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-18 to 2026-12-30",
+      "platforms": [
+        "gps-biir-5",
+        "gps-biir-8",
+        "gps-biir-11",
+        "gps-biir-13",
+        "gps-biirm-1",
+        "gps-biirm-2",
+        "gps-biirm-3",
+        "gps-biirm-4",
+        "gps-biirm-5",
+        "gps-biirm-6",
+        "gps-biirm-8",
+        "gps-biif-1",
+        "gps-biif-3",
+        "gps-biif-4",
+        "gps-biif-5",
+        "gps-biif-6",
+        "gps-biif-7",
+        "gps-biif-8",
+        "gps-biif-9",
+        "gps-biif-10",
+        "gps-biif-11",
+        "gps-biif-12",
+        "gps-biii-1",
+        "gps-biii-2",
+        "gps-biii-3",
+        "gps-biii-4",
+        "gps-biii-5",
+        "gps-biii-6",
+        "gps-biii-7",
+        "gps-biii-8",
+        "gps-biii-9",
+        "gps-biii-10"
+      ],
+      "platform_periods": {
+        "gps-biir-5": "2026-12-18 to 2026-12-29",
+        "gps-biir-8": "2026-12-18 to 2026-12-30",
+        "gps-biir-11": "2026-12-18 to 2026-12-30",
+        "gps-biir-13": "2026-12-18 to 2026-12-30",
+        "gps-biirm-1": "2026-12-18 to 2026-12-30",
+        "gps-biirm-2": "2026-12-18 to 2026-12-29",
+        "gps-biirm-3": "2026-12-18 to 2026-12-29",
+        "gps-biirm-4": "2026-12-18 to 2026-12-30",
+        "gps-biirm-5": "2026-12-18 to 2026-12-30",
+        "gps-biirm-6": "2026-12-18 to 2026-12-29",
+        "gps-biirm-8": "2026-12-18 to 2026-12-30",
+        "gps-biif-1": "2026-12-18 to 2026-12-30",
+        "gps-biif-3": "2026-12-18 to 2026-12-21, 2026-12-23 to 2026-12-30",
+        "gps-biif-4": "2026-12-18 to 2026-12-29",
+        "gps-biif-5": "2026-12-18 to 2026-12-30",
+        "gps-biif-6": "2026-12-18 to 2026-12-29",
+        "gps-biif-7": "2026-12-18 to 2026-12-29",
+        "gps-biif-8": "2026-12-18 to 2026-12-28",
+        "gps-biif-9": "2026-12-18 to 2026-12-29",
+        "gps-biif-10": "2026-12-18 to 2026-12-29",
+        "gps-biif-11": "2026-12-18 to 2026-12-29",
+        "gps-biif-12": "2026-12-18 to 2026-12-29",
+        "gps-biii-1": "2026-12-18 to 2026-12-29",
+        "gps-biii-2": "2026-12-18 to 2026-12-30",
+        "gps-biii-3": "2026-12-18 to 2026-12-29",
+        "gps-biii-4": "2026-12-18 to 2026-12-30",
+        "gps-biii-5": "2026-12-18 to 2026-12-30",
+        "gps-biii-6": "2026-12-18 to 2026-12-23, 2026-12-25 to 2026-12-29",
+        "gps-biii-7": "2026-12-18 to 2026-12-29",
+        "gps-biii-8": "2026-12-19 to 2026-12-22, 2026-12-24 to 2026-12-30",
+        "gps-biii-9": "2026-12-18 to 2026-12-20, 2026-12-24, 2026-12-26 to 2026-12-29",
+        "gps-biii-10": "2026-12-18, 2026-12-20, 2026-12-22 to 2026-12-27, 2026-12-29 to 2026-12-30"
+      },
+      "metrics": [
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0461,
+          "scope": "gps-biir-5"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0049,
+          "scope": "gps-biir-5"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biir-5"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biir-5"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.2032,
+          "scope": "gps-biir-8"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0054,
+          "scope": "gps-biir-8"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "gps-biir-8"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biir-8"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.1475,
+          "scope": "gps-biir-11"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0344,
+          "scope": "gps-biir-11"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "gps-biir-11"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biir-11"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.134,
+          "scope": "gps-biir-13"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0292,
+          "scope": "gps-biir-13"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "gps-biir-13"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biir-13"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.2541,
+          "scope": "gps-biirm-1"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0335,
+          "scope": "gps-biirm-1"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "gps-biirm-1"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biirm-1"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.1521,
+          "scope": "gps-biirm-2"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0075,
+          "scope": "gps-biirm-2"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biirm-2"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biirm-2"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.2323,
+          "scope": "gps-biirm-3"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0041,
+          "scope": "gps-biirm-3"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biirm-3"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biirm-3"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.163,
+          "scope": "gps-biirm-4"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.033,
+          "scope": "gps-biirm-4"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "gps-biirm-4"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biirm-4"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.214,
+          "scope": "gps-biirm-5"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0328,
+          "scope": "gps-biirm-5"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "gps-biirm-5"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biirm-5"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.1481,
+          "scope": "gps-biirm-6"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.008,
+          "scope": "gps-biirm-6"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biirm-6"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biirm-6"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.2368,
+          "scope": "gps-biirm-8"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0214,
+          "scope": "gps-biirm-8"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "gps-biirm-8"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biirm-8"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.1898,
+          "scope": "gps-biif-1"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0027,
+          "scope": "gps-biif-1"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "gps-biif-1"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biif-1"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.028,
+          "scope": "gps-biif-3"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0102,
+          "scope": "gps-biif-3"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biif-3"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biif-3"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0266,
+          "scope": "gps-biif-4"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0311,
+          "scope": "gps-biif-4"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biif-4"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biif-4"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.2108,
+          "scope": "gps-biif-5"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0095,
+          "scope": "gps-biif-5"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "gps-biif-5"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biif-5"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 2.5699,
+          "scope": "gps-biif-6"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0239,
+          "scope": "gps-biif-6"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biif-6"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biif-6"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.2212,
+          "scope": "gps-biif-7"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0291,
+          "scope": "gps-biif-7"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biif-7"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biif-7"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.1982,
+          "scope": "gps-biif-8"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0235,
+          "scope": "gps-biif-8"
+        },
+        {
+          "name": "test_sets",
+          "value": 11.0,
+          "scope": "gps-biif-8"
+        },
+        {
+          "name": "test_span_days",
+          "value": 10.0,
+          "scope": "gps-biif-8"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.205,
+          "scope": "gps-biif-9"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0026,
+          "scope": "gps-biif-9"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biif-9"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biif-9"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.2028,
+          "scope": "gps-biif-10"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0311,
+          "scope": "gps-biif-10"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biif-10"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biif-10"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0251,
+          "scope": "gps-biif-11"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0234,
+          "scope": "gps-biif-11"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biif-11"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biif-11"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.1914,
+          "scope": "gps-biif-12"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0278,
+          "scope": "gps-biif-12"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biif-12"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biif-12"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.1057,
+          "scope": "gps-biii-1"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0276,
+          "scope": "gps-biii-1"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biii-1"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biii-1"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0683,
+          "scope": "gps-biii-2"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0249,
+          "scope": "gps-biii-2"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "gps-biii-2"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biii-2"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0891,
+          "scope": "gps-biii-3"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0223,
+          "scope": "gps-biii-3"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biii-3"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biii-3"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0757,
+          "scope": "gps-biii-4"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0043,
+          "scope": "gps-biii-4"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "gps-biii-4"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biii-4"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.2268,
+          "scope": "gps-biii-5"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0248,
+          "scope": "gps-biii-5"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "gps-biii-5"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biii-5"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.3286,
+          "scope": "gps-biii-6"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0081,
+          "scope": "gps-biii-6"
+        },
+        {
+          "name": "test_sets",
+          "value": 11.0,
+          "scope": "gps-biii-6"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biii-6"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0707,
+          "scope": "gps-biii-7"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0231,
+          "scope": "gps-biii-7"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "gps-biii-7"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biii-7"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.2638,
+          "scope": "gps-biii-8"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0249,
+          "scope": "gps-biii-8"
+        },
+        {
+          "name": "test_sets",
+          "value": 11.0,
+          "scope": "gps-biii-8"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biii-8"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0989,
+          "scope": "gps-biii-9"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0292,
+          "scope": "gps-biii-9"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "gps-biii-9"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "gps-biii-9"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.2436,
+          "scope": "gps-biii-10"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0024,
+          "scope": "gps-biii-10"
+        },
+        {
+          "name": "test_sets",
+          "value": 10.0,
+          "scope": "gps-biii-10"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "gps-biii-10"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 1.3149,
+          "scope": "gps-biir-8"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.008,
+          "scope": "gps-biir-8"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.7385,
+          "scope": "gps-biir-11"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.028,
+          "scope": "gps-biir-11"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.5467,
+          "scope": "gps-biir-13"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0526,
+          "scope": "gps-biir-13"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 1.0934,
+          "scope": "gps-biirm-1"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0314,
+          "scope": "gps-biirm-1"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.9844,
+          "scope": "gps-biirm-2"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0198,
+          "scope": "gps-biirm-2"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 1.7221,
+          "scope": "gps-biirm-3"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.004,
+          "scope": "gps-biirm-3"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.6351,
+          "scope": "gps-biirm-4"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0356,
+          "scope": "gps-biirm-4"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.4139,
+          "scope": "gps-biirm-5"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0244,
+          "scope": "gps-biirm-5"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 4.4243,
+          "scope": "gps-biirm-6"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0306,
+          "scope": "gps-biirm-6"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.2983,
+          "scope": "gps-biirm-8"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0125,
+          "scope": "gps-biirm-8"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.5333,
+          "scope": "gps-biif-1"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0307,
+          "scope": "gps-biif-1"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.864,
+          "scope": "gps-biif-3"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0577,
+          "scope": "gps-biif-3"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1752,
+          "scope": "gps-biif-4"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0374,
+          "scope": "gps-biif-4"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 4.715,
+          "scope": "gps-biif-5"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0585,
+          "scope": "gps-biif-5"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.9433,
+          "scope": "gps-biif-6"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0058,
+          "scope": "gps-biif-6"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.306,
+          "scope": "gps-biif-7"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0178,
+          "scope": "gps-biif-7"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.4497,
+          "scope": "gps-biif-8"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0388,
+          "scope": "gps-biif-8"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.7842,
+          "scope": "gps-biif-9"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0757,
+          "scope": "gps-biif-9"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 1.7433,
+          "scope": "gps-biif-10"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0497,
+          "scope": "gps-biif-10"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.715,
+          "scope": "gps-biif-11"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0466,
+          "scope": "gps-biif-11"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 1.3264,
+          "scope": "gps-biif-12"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0251,
+          "scope": "gps-biif-12"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.014,
+          "scope": "gps-biii-1"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0361,
+          "scope": "gps-biii-1"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 1.5806,
+          "scope": "gps-biii-2"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0441,
+          "scope": "gps-biii-2"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 4.0126,
+          "scope": "gps-biii-3"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0357,
+          "scope": "gps-biii-3"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 3.2931,
+          "scope": "gps-biii-4"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0349,
+          "scope": "gps-biii-4"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 1.1702,
+          "scope": "gps-biii-5"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0486,
+          "scope": "gps-biii-5"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 1.4978,
+          "scope": "gps-biii-6"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0092,
+          "scope": "gps-biii-6"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 1.1222,
+          "scope": "gps-biii-7"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0707,
+          "scope": "gps-biii-7"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.0862,
+          "scope": "gps-biii-8"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0243,
+          "scope": "gps-biii-8"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.6317,
+          "scope": "gps-biii-9"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0121,
+          "scope": "gps-biii-9"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 1.173,
+          "scope": "gps-biii-10"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0035,
+          "scope": "gps-biii-10"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,969 @@
+{
+  "entry_id": "galileo",
+  "configurations": {
+    "plane": {
+      "digest": "a46bc4504f2ab1cbd51a73e2b3a9c5bc3bf064e8aa840b335a5c8b5400899eb8",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-18 to 2026-12-30",
+      "platforms": [
+        "galileo-gsat0101",
+        "galileo-gsat0102",
+        "galileo-gsat0103",
+        "galileo-gsat0203",
+        "galileo-gsat0204",
+        "galileo-gsat0206",
+        "galileo-gsat0209",
+        "galileo-gsat0208",
+        "galileo-gsat0211",
+        "galileo-gsat0210",
+        "galileo-gsat0207",
+        "galileo-gsat0212",
+        "galileo-gsat0213",
+        "galileo-gsat0214",
+        "galileo-gsat0215",
+        "galileo-gsat0216",
+        "galileo-gsat0217",
+        "galileo-gsat0218",
+        "galileo-gsat0221",
+        "galileo-gsat0222",
+        "galileo-gsat0219",
+        "galileo-gsat0220",
+        "galileo-gsat0223",
+        "galileo-gsat0224",
+        "galileo-gsat0225",
+        "galileo-gsat0227",
+        "galileo-gsat0232",
+        "galileo-gsat0226",
+        "galileo-gsat0233",
+        "galileo-gsat0234"
+      ],
+      "platform_periods": {
+        "galileo-gsat0101": "2026-12-18 to 2026-12-26, 2026-12-28 to 2026-12-29",
+        "galileo-gsat0102": "2026-12-20 to 2026-12-29",
+        "galileo-gsat0103": "2026-12-18, 2026-12-20 to 2026-12-21, 2026-12-24 to 2026-12-25",
+        "galileo-gsat0203": "2026-12-18, 2026-12-20 to 2026-12-21, 2026-12-23, 2026-12-25, 2026-12-27 to 2026-12-28",
+        "galileo-gsat0204": "2026-12-18 to 2026-12-19, 2026-12-21 to 2026-12-22, 2026-12-25 to 2026-12-28",
+        "galileo-gsat0206": "2026-12-19, 2026-12-22 to 2026-12-23, 2026-12-25, 2026-12-28 to 2026-12-29",
+        "galileo-gsat0209": "2026-12-18 to 2026-12-19, 2026-12-21 to 2026-12-22, 2026-12-25 to 2026-12-29",
+        "galileo-gsat0208": "2026-12-20, 2026-12-22 to 2026-12-23, 2026-12-25 to 2026-12-29",
+        "galileo-gsat0211": "2026-12-18, 2026-12-20 to 2026-12-28",
+        "galileo-gsat0210": "2026-12-18 to 2026-12-19, 2026-12-21 to 2026-12-25, 2026-12-27 to 2026-12-29",
+        "galileo-gsat0207": "2026-12-20, 2026-12-23 to 2026-12-25, 2026-12-27, 2026-12-29",
+        "galileo-gsat0212": "2026-12-18, 2026-12-22 to 2026-12-25, 2026-12-27 to 2026-12-29",
+        "galileo-gsat0213": "2026-12-18 to 2026-12-19, 2026-12-21, 2026-12-23, 2026-12-25 to 2026-12-26, 2026-12-28",
+        "galileo-gsat0214": "2026-12-18, 2026-12-22, 2026-12-24 to 2026-12-26, 2026-12-28",
+        "galileo-gsat0215": "2026-12-19, 2026-12-21 to 2026-12-22, 2026-12-24 to 2026-12-26, 2026-12-29",
+        "galileo-gsat0216": "2026-12-21 to 2026-12-22, 2026-12-24 to 2026-12-27, 2026-12-29",
+        "galileo-gsat0217": "2026-12-19, 2026-12-22, 2026-12-25 to 2026-12-29",
+        "galileo-gsat0218": "2026-12-18, 2026-12-20 to 2026-12-21, 2026-12-23 to 2026-12-24, 2026-12-28",
+        "galileo-gsat0221": "2026-12-18 to 2026-12-22, 2026-12-24 to 2026-12-26, 2026-12-28 to 2026-12-29",
+        "galileo-gsat0222": "2026-12-18 to 2026-12-20, 2026-12-22 to 2026-12-26, 2026-12-29",
+        "galileo-gsat0219": "2026-12-18 to 2026-12-20, 2026-12-22 to 2026-12-23, 2026-12-25 to 2026-12-26, 2026-12-28 to 2026-12-29",
+        "galileo-gsat0220": "2026-12-18, 2026-12-20 to 2026-12-21, 2026-12-23 to 2026-12-25, 2026-12-28 to 2026-12-29",
+        "galileo-gsat0223": "2026-12-18 to 2026-12-21, 2026-12-24 to 2026-12-29",
+        "galileo-gsat0224": "2026-12-18 to 2026-12-19, 2026-12-21 to 2026-12-29",
+        "galileo-gsat0225": "2026-12-18, 2026-12-20, 2026-12-26 to 2026-12-27, 2026-12-29",
+        "galileo-gsat0227": "2026-12-18 to 2026-12-22, 2026-12-24 to 2026-12-27, 2026-12-29",
+        "galileo-gsat0232": "2026-12-19 to 2026-12-30",
+        "galileo-gsat0226": "2026-12-18 to 2026-12-30",
+        "galileo-gsat0233": "2026-12-18 to 2026-12-20, 2026-12-22 to 2026-12-23, 2026-12-26, 2026-12-29",
+        "galileo-gsat0234": "2026-12-18, 2026-12-21 to 2026-12-22, 2026-12-24 to 2026-12-25, 2026-12-28"
+      },
+      "metrics": [
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0355,
+          "scope": "galileo-gsat0101"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0166,
+          "scope": "galileo-gsat0101"
+        },
+        {
+          "name": "test_sets",
+          "value": 11.0,
+          "scope": "galileo-gsat0101"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0101"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0308,
+          "scope": "galileo-gsat0102"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0167,
+          "scope": "galileo-gsat0102"
+        },
+        {
+          "name": "test_sets",
+          "value": 10.0,
+          "scope": "galileo-gsat0102"
+        },
+        {
+          "name": "test_span_days",
+          "value": 9.0,
+          "scope": "galileo-gsat0102"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0285,
+          "scope": "galileo-gsat0103"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.025,
+          "scope": "galileo-gsat0103"
+        },
+        {
+          "name": "test_sets",
+          "value": 5.0,
+          "scope": "galileo-gsat0103"
+        },
+        {
+          "name": "test_span_days",
+          "value": 7.0,
+          "scope": "galileo-gsat0103"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0678,
+          "scope": "galileo-gsat0203"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0167,
+          "scope": "galileo-gsat0203"
+        },
+        {
+          "name": "test_sets",
+          "value": 7.0,
+          "scope": "galileo-gsat0203"
+        },
+        {
+          "name": "test_span_days",
+          "value": 10.0,
+          "scope": "galileo-gsat0203"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0439,
+          "scope": "galileo-gsat0204"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0162,
+          "scope": "galileo-gsat0204"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "galileo-gsat0204"
+        },
+        {
+          "name": "test_span_days",
+          "value": 10.0,
+          "scope": "galileo-gsat0204"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0236,
+          "scope": "galileo-gsat0206"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0108,
+          "scope": "galileo-gsat0206"
+        },
+        {
+          "name": "test_sets",
+          "value": 6.0,
+          "scope": "galileo-gsat0206"
+        },
+        {
+          "name": "test_span_days",
+          "value": 10.0,
+          "scope": "galileo-gsat0206"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0145,
+          "scope": "galileo-gsat0209"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0277,
+          "scope": "galileo-gsat0209"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "galileo-gsat0209"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0209"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0172,
+          "scope": "galileo-gsat0208"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0266,
+          "scope": "galileo-gsat0208"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "galileo-gsat0208"
+        },
+        {
+          "name": "test_span_days",
+          "value": 9.0,
+          "scope": "galileo-gsat0208"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0211,
+          "scope": "galileo-gsat0211"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0104,
+          "scope": "galileo-gsat0211"
+        },
+        {
+          "name": "test_sets",
+          "value": 10.0,
+          "scope": "galileo-gsat0211"
+        },
+        {
+          "name": "test_span_days",
+          "value": 10.0,
+          "scope": "galileo-gsat0211"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0209,
+          "scope": "galileo-gsat0210"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0106,
+          "scope": "galileo-gsat0210"
+        },
+        {
+          "name": "test_sets",
+          "value": 10.0,
+          "scope": "galileo-gsat0210"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0210"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0084,
+          "scope": "galileo-gsat0207"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0276,
+          "scope": "galileo-gsat0207"
+        },
+        {
+          "name": "test_sets",
+          "value": 6.0,
+          "scope": "galileo-gsat0207"
+        },
+        {
+          "name": "test_span_days",
+          "value": 9.0,
+          "scope": "galileo-gsat0207"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0171,
+          "scope": "galileo-gsat0212"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.027,
+          "scope": "galileo-gsat0212"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "galileo-gsat0212"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0212"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0206,
+          "scope": "galileo-gsat0213"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0277,
+          "scope": "galileo-gsat0213"
+        },
+        {
+          "name": "test_sets",
+          "value": 7.0,
+          "scope": "galileo-gsat0213"
+        },
+        {
+          "name": "test_span_days",
+          "value": 10.0,
+          "scope": "galileo-gsat0213"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0135,
+          "scope": "galileo-gsat0214"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0265,
+          "scope": "galileo-gsat0214"
+        },
+        {
+          "name": "test_sets",
+          "value": 6.0,
+          "scope": "galileo-gsat0214"
+        },
+        {
+          "name": "test_span_days",
+          "value": 10.0,
+          "scope": "galileo-gsat0214"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0208,
+          "scope": "galileo-gsat0215"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0102,
+          "scope": "galileo-gsat0215"
+        },
+        {
+          "name": "test_sets",
+          "value": 7.0,
+          "scope": "galileo-gsat0215"
+        },
+        {
+          "name": "test_span_days",
+          "value": 10.0,
+          "scope": "galileo-gsat0215"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0234,
+          "scope": "galileo-gsat0216"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0154,
+          "scope": "galileo-gsat0216"
+        },
+        {
+          "name": "test_sets",
+          "value": 7.0,
+          "scope": "galileo-gsat0216"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "galileo-gsat0216"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0281,
+          "scope": "galileo-gsat0217"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0104,
+          "scope": "galileo-gsat0217"
+        },
+        {
+          "name": "test_sets",
+          "value": 7.0,
+          "scope": "galileo-gsat0217"
+        },
+        {
+          "name": "test_span_days",
+          "value": 10.0,
+          "scope": "galileo-gsat0217"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.5066,
+          "scope": "galileo-gsat0218"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0104,
+          "scope": "galileo-gsat0218"
+        },
+        {
+          "name": "test_sets",
+          "value": 6.0,
+          "scope": "galileo-gsat0218"
+        },
+        {
+          "name": "test_span_days",
+          "value": 10.0,
+          "scope": "galileo-gsat0218"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0595,
+          "scope": "galileo-gsat0221"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0164,
+          "scope": "galileo-gsat0221"
+        },
+        {
+          "name": "test_sets",
+          "value": 10.0,
+          "scope": "galileo-gsat0221"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0221"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0591,
+          "scope": "galileo-gsat0222"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.016,
+          "scope": "galileo-gsat0222"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "galileo-gsat0222"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0222"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0632,
+          "scope": "galileo-gsat0219"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0162,
+          "scope": "galileo-gsat0219"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "galileo-gsat0219"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0219"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0978,
+          "scope": "galileo-gsat0220"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.017,
+          "scope": "galileo-gsat0220"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "galileo-gsat0220"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0220"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.103,
+          "scope": "galileo-gsat0223"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0173,
+          "scope": "galileo-gsat0223"
+        },
+        {
+          "name": "test_sets",
+          "value": 10.0,
+          "scope": "galileo-gsat0223"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0223"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0973,
+          "scope": "galileo-gsat0224"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0166,
+          "scope": "galileo-gsat0224"
+        },
+        {
+          "name": "test_sets",
+          "value": 11.0,
+          "scope": "galileo-gsat0224"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0224"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.02,
+          "scope": "galileo-gsat0225"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0287,
+          "scope": "galileo-gsat0225"
+        },
+        {
+          "name": "test_sets",
+          "value": 5.0,
+          "scope": "galileo-gsat0225"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0225"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0123,
+          "scope": "galileo-gsat0227"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0274,
+          "scope": "galileo-gsat0227"
+        },
+        {
+          "name": "test_sets",
+          "value": 10.0,
+          "scope": "galileo-gsat0227"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0227"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0152,
+          "scope": "galileo-gsat0232"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0108,
+          "scope": "galileo-gsat0232"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "galileo-gsat0232"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0232"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0169,
+          "scope": "galileo-gsat0226"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0109,
+          "scope": "galileo-gsat0226"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "galileo-gsat0226"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "galileo-gsat0226"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0216,
+          "scope": "galileo-gsat0233"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0286,
+          "scope": "galileo-gsat0233"
+        },
+        {
+          "name": "test_sets",
+          "value": 7.0,
+          "scope": "galileo-gsat0233"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "galileo-gsat0233"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0203,
+          "scope": "galileo-gsat0234"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0279,
+          "scope": "galileo-gsat0234"
+        },
+        {
+          "name": "test_sets",
+          "value": 6.0,
+          "scope": "galileo-gsat0234"
+        },
+        {
+          "name": "test_span_days",
+          "value": 10.0,
+          "scope": "galileo-gsat0234"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0949,
+          "scope": "galileo-gsat0102"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0022,
+          "scope": "galileo-gsat0102"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1756,
+          "scope": "galileo-gsat0103"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0509,
+          "scope": "galileo-gsat0103"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0816,
+          "scope": "galileo-gsat0203"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0009,
+          "scope": "galileo-gsat0203"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0754,
+          "scope": "galileo-gsat0204"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0024,
+          "scope": "galileo-gsat0204"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1201,
+          "scope": "galileo-gsat0206"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0328,
+          "scope": "galileo-gsat0206"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0909,
+          "scope": "galileo-gsat0209"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0523,
+          "scope": "galileo-gsat0209"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0667,
+          "scope": "galileo-gsat0208"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0489,
+          "scope": "galileo-gsat0208"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1085,
+          "scope": "galileo-gsat0211"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0351,
+          "scope": "galileo-gsat0211"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.094,
+          "scope": "galileo-gsat0210"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0322,
+          "scope": "galileo-gsat0210"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0336,
+          "scope": "galileo-gsat0207"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0374,
+          "scope": "galileo-gsat0207"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.082,
+          "scope": "galileo-gsat0212"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.044,
+          "scope": "galileo-gsat0212"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0348,
+          "scope": "galileo-gsat0213"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0436,
+          "scope": "galileo-gsat0213"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0545,
+          "scope": "galileo-gsat0214"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0454,
+          "scope": "galileo-gsat0214"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0558,
+          "scope": "galileo-gsat0215"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0342,
+          "scope": "galileo-gsat0215"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0331,
+          "scope": "galileo-gsat0216"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0343,
+          "scope": "galileo-gsat0216"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0404,
+          "scope": "galileo-gsat0217"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0314,
+          "scope": "galileo-gsat0217"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0973,
+          "scope": "galileo-gsat0218"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.028,
+          "scope": "galileo-gsat0218"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.052,
+          "scope": "galileo-gsat0221"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0025,
+          "scope": "galileo-gsat0221"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1432,
+          "scope": "galileo-gsat0222"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0067,
+          "scope": "galileo-gsat0222"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0389,
+          "scope": "galileo-gsat0219"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0081,
+          "scope": "galileo-gsat0219"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1046,
+          "scope": "galileo-gsat0220"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0065,
+          "scope": "galileo-gsat0220"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0407,
+          "scope": "galileo-gsat0223"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0062,
+          "scope": "galileo-gsat0223"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0499,
+          "scope": "galileo-gsat0224"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0039,
+          "scope": "galileo-gsat0224"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0527,
+          "scope": "galileo-gsat0225"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0308,
+          "scope": "galileo-gsat0225"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0947,
+          "scope": "galileo-gsat0227"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0295,
+          "scope": "galileo-gsat0227"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.094,
+          "scope": "galileo-gsat0232"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0375,
+          "scope": "galileo-gsat0232"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.125,
+          "scope": "galileo-gsat0226"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0345,
+          "scope": "galileo-gsat0226"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1195,
+          "scope": "galileo-gsat0233"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0135,
+          "scope": "galileo-gsat0233"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1459,
+          "scope": "galileo-gsat0234"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0131,
+          "scope": "galileo-gsat0234"
+        }
+      ]
+    }
+  }
+}

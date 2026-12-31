@@ -1,0 +1,809 @@
+{
+  "entry_id": "glonass",
+  "configurations": {
+    "plane": {
+      "digest": "b00811d330687d2d1677f3ffd6bdfb63c74b9889b71b1cad6236cea960be1fba",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-18 to 2026-12-30",
+      "platforms": [
+        "cosmos-2433",
+        "cosmos-2434",
+        "cosmos-2436",
+        "cosmos-2456",
+        "cosmos-2457",
+        "cosmos-2476",
+        "cosmos-2477",
+        "cosmos-2485",
+        "cosmos-2492",
+        "cosmos-2500",
+        "cosmos-2501",
+        "cosmos-2514",
+        "cosmos-2522",
+        "cosmos-2527",
+        "cosmos-2529",
+        "cosmos-2534",
+        "cosmos-2544",
+        "cosmos-2545",
+        "cosmos-2547",
+        "cosmos-2557",
+        "cosmos-2559",
+        "cosmos-2564",
+        "cosmos-2569",
+        "cosmos-2584",
+        "cosmos-2596"
+      ],
+      "platform_periods": {
+        "cosmos-2433": "2026-12-18 to 2026-12-22, 2026-12-24 to 2026-12-30",
+        "cosmos-2434": "2026-12-18 to 2026-12-29",
+        "cosmos-2436": "2026-12-18, 2026-12-20 to 2026-12-29",
+        "cosmos-2456": "2026-12-18 to 2026-12-29",
+        "cosmos-2457": "2026-12-18 to 2026-12-24, 2026-12-26 to 2026-12-30",
+        "cosmos-2476": "2026-12-18 to 2026-12-22, 2026-12-24 to 2026-12-30",
+        "cosmos-2477": "2026-12-18 to 2026-12-27, 2026-12-29",
+        "cosmos-2485": "2026-12-18 to 2026-12-29",
+        "cosmos-2492": "2026-12-18 to 2026-12-23, 2026-12-25 to 2026-12-30",
+        "cosmos-2500": "2026-12-18 to 2026-12-30",
+        "cosmos-2501": "2026-12-18 to 2026-12-29",
+        "cosmos-2514": "2026-12-18 to 2026-12-29",
+        "cosmos-2522": "2026-12-18 to 2026-12-30",
+        "cosmos-2527": "2026-12-18 to 2026-12-22, 2026-12-24 to 2026-12-30",
+        "cosmos-2529": "2026-12-18 to 2026-12-22, 2026-12-25 to 2026-12-29",
+        "cosmos-2534": "2026-12-18 to 2026-12-30",
+        "cosmos-2544": "2026-12-18 to 2026-12-30",
+        "cosmos-2545": "2026-12-18 to 2026-12-22, 2026-12-24 to 2026-12-29",
+        "cosmos-2547": "2026-12-18 to 2026-12-27, 2026-12-29",
+        "cosmos-2557": "2026-12-18 to 2026-12-29",
+        "cosmos-2559": "2026-12-18 to 2026-12-30",
+        "cosmos-2564": "2026-12-18 to 2026-12-29",
+        "cosmos-2569": "2026-12-18 to 2026-12-29",
+        "cosmos-2584": "2026-12-18 to 2026-12-20, 2026-12-22 to 2026-12-29",
+        "cosmos-2596": "2026-12-19 to 2026-12-29"
+      },
+      "metrics": [
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0404,
+          "scope": "cosmos-2433"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0254,
+          "scope": "cosmos-2433"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2433"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "cosmos-2433"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0233,
+          "scope": "cosmos-2434"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0021,
+          "scope": "cosmos-2434"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2434"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2434"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0133,
+          "scope": "cosmos-2436"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0023,
+          "scope": "cosmos-2436"
+        },
+        {
+          "name": "test_sets",
+          "value": 11.0,
+          "scope": "cosmos-2436"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2436"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0264,
+          "scope": "cosmos-2456"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0242,
+          "scope": "cosmos-2456"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2456"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2456"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0355,
+          "scope": "cosmos-2457"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0244,
+          "scope": "cosmos-2457"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2457"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "cosmos-2457"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0346,
+          "scope": "cosmos-2476"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0237,
+          "scope": "cosmos-2476"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2476"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "cosmos-2476"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.035,
+          "scope": "cosmos-2477"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.024,
+          "scope": "cosmos-2477"
+        },
+        {
+          "name": "test_sets",
+          "value": 11.0,
+          "scope": "cosmos-2477"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2477"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.03,
+          "scope": "cosmos-2485"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0229,
+          "scope": "cosmos-2485"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2485"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2485"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0408,
+          "scope": "cosmos-2492"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0262,
+          "scope": "cosmos-2492"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2492"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "cosmos-2492"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0385,
+          "scope": "cosmos-2500"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0267,
+          "scope": "cosmos-2500"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "cosmos-2500"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "cosmos-2500"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0241,
+          "scope": "cosmos-2501"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0021,
+          "scope": "cosmos-2501"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2501"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2501"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0591,
+          "scope": "cosmos-2514"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0267,
+          "scope": "cosmos-2514"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2514"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2514"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0278,
+          "scope": "cosmos-2522"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0022,
+          "scope": "cosmos-2522"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "cosmos-2522"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "cosmos-2522"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0322,
+          "scope": "cosmos-2527"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0243,
+          "scope": "cosmos-2527"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2527"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "cosmos-2527"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0187,
+          "scope": "cosmos-2529"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0024,
+          "scope": "cosmos-2529"
+        },
+        {
+          "name": "test_sets",
+          "value": 10.0,
+          "scope": "cosmos-2529"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2529"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0258,
+          "scope": "cosmos-2534"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0025,
+          "scope": "cosmos-2534"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "cosmos-2534"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "cosmos-2534"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0266,
+          "scope": "cosmos-2544"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0237,
+          "scope": "cosmos-2544"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "cosmos-2544"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "cosmos-2544"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0307,
+          "scope": "cosmos-2545"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0269,
+          "scope": "cosmos-2545"
+        },
+        {
+          "name": "test_sets",
+          "value": 11.0,
+          "scope": "cosmos-2545"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2545"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0128,
+          "scope": "cosmos-2547"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0023,
+          "scope": "cosmos-2547"
+        },
+        {
+          "name": "test_sets",
+          "value": 11.0,
+          "scope": "cosmos-2547"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2547"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.047,
+          "scope": "cosmos-2557"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0266,
+          "scope": "cosmos-2557"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2557"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2557"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0286,
+          "scope": "cosmos-2559"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0272,
+          "scope": "cosmos-2559"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "cosmos-2559"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "cosmos-2559"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0135,
+          "scope": "cosmos-2564"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0029,
+          "scope": "cosmos-2564"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2564"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2564"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0107,
+          "scope": "cosmos-2569"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0239,
+          "scope": "cosmos-2569"
+        },
+        {
+          "name": "test_sets",
+          "value": 12.0,
+          "scope": "cosmos-2569"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2569"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0217,
+          "scope": "cosmos-2584"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0244,
+          "scope": "cosmos-2584"
+        },
+        {
+          "name": "test_sets",
+          "value": 11.0,
+          "scope": "cosmos-2584"
+        },
+        {
+          "name": "test_span_days",
+          "value": 11.0,
+          "scope": "cosmos-2584"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0437,
+          "scope": "cosmos-2596"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0269,
+          "scope": "cosmos-2596"
+        },
+        {
+          "name": "test_sets",
+          "value": 11.0,
+          "scope": "cosmos-2596"
+        },
+        {
+          "name": "test_span_days",
+          "value": 10.0,
+          "scope": "cosmos-2596"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.2075,
+          "scope": "cosmos-2434"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0166,
+          "scope": "cosmos-2434"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.6734,
+          "scope": "cosmos-2436"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0197,
+          "scope": "cosmos-2436"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1415,
+          "scope": "cosmos-2456"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0247,
+          "scope": "cosmos-2456"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.5416,
+          "scope": "cosmos-2457"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0252,
+          "scope": "cosmos-2457"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.296,
+          "scope": "cosmos-2476"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0482,
+          "scope": "cosmos-2476"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.6077,
+          "scope": "cosmos-2477"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0396,
+          "scope": "cosmos-2477"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.2556,
+          "scope": "cosmos-2485"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0477,
+          "scope": "cosmos-2485"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1223,
+          "scope": "cosmos-2492"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0155,
+          "scope": "cosmos-2492"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.3588,
+          "scope": "cosmos-2500"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0143,
+          "scope": "cosmos-2500"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.3541,
+          "scope": "cosmos-2501"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0305,
+          "scope": "cosmos-2501"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.2595,
+          "scope": "cosmos-2514"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0316,
+          "scope": "cosmos-2514"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.2008,
+          "scope": "cosmos-2522"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.005,
+          "scope": "cosmos-2522"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.4739,
+          "scope": "cosmos-2527"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0587,
+          "scope": "cosmos-2527"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.2197,
+          "scope": "cosmos-2529"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.018,
+          "scope": "cosmos-2529"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1855,
+          "scope": "cosmos-2534"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0194,
+          "scope": "cosmos-2534"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.391,
+          "scope": "cosmos-2544"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0601,
+          "scope": "cosmos-2544"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.2584,
+          "scope": "cosmos-2545"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0579,
+          "scope": "cosmos-2545"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.3552,
+          "scope": "cosmos-2547"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0352,
+          "scope": "cosmos-2547"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.4379,
+          "scope": "cosmos-2557"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0665,
+          "scope": "cosmos-2557"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.2723,
+          "scope": "cosmos-2559"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0705,
+          "scope": "cosmos-2559"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.3227,
+          "scope": "cosmos-2564"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.037,
+          "scope": "cosmos-2564"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.274,
+          "scope": "cosmos-2569"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0444,
+          "scope": "cosmos-2569"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.3132,
+          "scope": "cosmos-2584"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0334,
+          "scope": "cosmos-2584"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.6733,
+          "scope": "cosmos-2596"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.046,
+          "scope": "cosmos-2596"
+        }
+      ]
+    }
+  }
+}

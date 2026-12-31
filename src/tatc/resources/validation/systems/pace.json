@@ -1,0 +1,46 @@
+{
+  "entry_id": "pace",
+  "configurations": {
+    "plane": {
+      "digest": "8c2191d84c0797af433e06c554d85dd3fd38ea63bacdd2f6f021c4a7b71583ba",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-10 to 2026-12-30",
+      "platforms": [
+        "pace"
+      ],
+      "platform_periods": {
+        "pace": "2026-12-10 to 2026-12-30"
+      },
+      "metrics": [
+        {
+          "name": "altitude_error_p95",
+          "value": 3.0528,
+          "scope": "pace"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0106,
+          "scope": "pace"
+        },
+        {
+          "name": "local_time_error_p95",
+          "value": 0.1168,
+          "scope": "pace"
+        },
+        {
+          "name": "test_sets",
+          "value": 21.0,
+          "scope": "pace"
+        },
+        {
+          "name": "test_span_days",
+          "value": 20.0,
+          "scope": "pace"
+        }
+      ]
+    }
+  }
+}

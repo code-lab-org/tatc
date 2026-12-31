@@ -1,0 +1,905 @@
+{
+  "entry_id": "beidou",
+  "configurations": {
+    "plane": {
+      "digest": "795897040b7ba326ee478c9e2636b2d37d4292eafcf4e1ee9f4b1e662ebff49a",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-21 to 2026-12-30",
+      "platforms": [
+        "beidou-3-m1",
+        "beidou-3-m2",
+        "beidou-3-m7",
+        "beidou-3-m8",
+        "beidou-3-m4",
+        "beidou-3-m3",
+        "beidou-3-m9",
+        "beidou-3-m10",
+        "beidou-3-m5",
+        "beidou-3-m6",
+        "beidou-3-m12",
+        "beidou-3-m11",
+        "beidou-3-m13",
+        "beidou-3-m14",
+        "beidou-3-m16",
+        "beidou-3-m15",
+        "beidou-3-m17",
+        "beidou-3-m18",
+        "beidou-3-m24",
+        "beidou-3-m23",
+        "beidou-3-m22",
+        "beidou-3-m21",
+        "beidou-3-m19",
+        "beidou-3-m20",
+        "beidou-3-m28",
+        "beidou-3-m26",
+        "beidou-3-m25",
+        "beidou-3-m27"
+      ],
+      "platform_periods": {
+        "beidou-3-m1": "2026-12-21 to 2026-12-28",
+        "beidou-3-m2": "2026-12-22 to 2026-12-30",
+        "beidou-3-m7": "2026-12-21 to 2026-12-29",
+        "beidou-3-m8": "2026-12-21 to 2026-12-29",
+        "beidou-3-m4": "2026-12-21 to 2026-12-30",
+        "beidou-3-m3": "2026-12-21 to 2026-12-29",
+        "beidou-3-m9": "2026-12-21 to 2026-12-22, 2026-12-24 to 2026-12-27, 2026-12-29",
+        "beidou-3-m10": "2026-12-21 to 2026-12-22, 2026-12-25 to 2026-12-29",
+        "beidou-3-m5": "2026-12-21 to 2026-12-27, 2026-12-29",
+        "beidou-3-m6": "2026-12-21 to 2026-12-29",
+        "beidou-3-m12": "2026-12-21 to 2026-12-29",
+        "beidou-3-m11": "2026-12-21 to 2026-12-26, 2026-12-28 to 2026-12-30",
+        "beidou-3-m13": "2026-12-21 to 2026-12-23, 2026-12-25 to 2026-12-29",
+        "beidou-3-m14": "2026-12-21 to 2026-12-23, 2026-12-25 to 2026-12-29",
+        "beidou-3-m16": "2026-12-23 to 2026-12-30",
+        "beidou-3-m15": "2026-12-21 to 2026-12-24, 2026-12-28 to 2026-12-29",
+        "beidou-3-m17": "2026-12-21 to 2026-12-23, 2026-12-25 to 2026-12-30",
+        "beidou-3-m18": "2026-12-21 to 2026-12-24, 2026-12-26 to 2026-12-30",
+        "beidou-3-m24": "2026-12-21 to 2026-12-30",
+        "beidou-3-m23": "2026-12-22 to 2026-12-30",
+        "beidou-3-m22": "2026-12-21 to 2026-12-29",
+        "beidou-3-m21": "2026-12-21 to 2026-12-24, 2026-12-26 to 2026-12-29",
+        "beidou-3-m19": "2026-12-21 to 2026-12-24, 2026-12-26 to 2026-12-30",
+        "beidou-3-m20": "2026-12-21 to 2026-12-29",
+        "beidou-3-m28": "2026-12-21, 2026-12-23 to 2026-12-30",
+        "beidou-3-m26": "2026-12-21 to 2026-12-27, 2026-12-29",
+        "beidou-3-m25": "2026-12-21 to 2026-12-30",
+        "beidou-3-m27": "2026-12-21 to 2026-12-25, 2026-12-27 to 2026-12-29"
+      },
+      "metrics": [
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0482,
+          "scope": "beidou-3-m1"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0316,
+          "scope": "beidou-3-m1"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "beidou-3-m1"
+        },
+        {
+          "name": "test_span_days",
+          "value": 7.0,
+          "scope": "beidou-3-m1"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0437,
+          "scope": "beidou-3-m2"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0326,
+          "scope": "beidou-3-m2"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m2"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m2"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0507,
+          "scope": "beidou-3-m7"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0364,
+          "scope": "beidou-3-m7"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m7"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m7"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0479,
+          "scope": "beidou-3-m8"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0363,
+          "scope": "beidou-3-m8"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m8"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m8"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0381,
+          "scope": "beidou-3-m4"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0331,
+          "scope": "beidou-3-m4"
+        },
+        {
+          "name": "test_sets",
+          "value": 10.0,
+          "scope": "beidou-3-m4"
+        },
+        {
+          "name": "test_span_days",
+          "value": 9.0,
+          "scope": "beidou-3-m4"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0546,
+          "scope": "beidou-3-m3"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0343,
+          "scope": "beidou-3-m3"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m3"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m3"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0432,
+          "scope": "beidou-3-m9"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0368,
+          "scope": "beidou-3-m9"
+        },
+        {
+          "name": "test_sets",
+          "value": 7.0,
+          "scope": "beidou-3-m9"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m9"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0455,
+          "scope": "beidou-3-m10"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0369,
+          "scope": "beidou-3-m10"
+        },
+        {
+          "name": "test_sets",
+          "value": 7.0,
+          "scope": "beidou-3-m10"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m10"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0303,
+          "scope": "beidou-3-m5"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0029,
+          "scope": "beidou-3-m5"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "beidou-3-m5"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m5"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0586,
+          "scope": "beidou-3-m6"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0031,
+          "scope": "beidou-3-m6"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m6"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m6"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0257,
+          "scope": "beidou-3-m12"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0026,
+          "scope": "beidou-3-m12"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m12"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m12"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0275,
+          "scope": "beidou-3-m11"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.003,
+          "scope": "beidou-3-m11"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m11"
+        },
+        {
+          "name": "test_span_days",
+          "value": 9.0,
+          "scope": "beidou-3-m11"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0493,
+          "scope": "beidou-3-m13"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0317,
+          "scope": "beidou-3-m13"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "beidou-3-m13"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m13"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0466,
+          "scope": "beidou-3-m14"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0321,
+          "scope": "beidou-3-m14"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "beidou-3-m14"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m14"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0077,
+          "scope": "beidou-3-m16"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0378,
+          "scope": "beidou-3-m16"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "beidou-3-m16"
+        },
+        {
+          "name": "test_span_days",
+          "value": 7.0,
+          "scope": "beidou-3-m16"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0098,
+          "scope": "beidou-3-m15"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0368,
+          "scope": "beidou-3-m15"
+        },
+        {
+          "name": "test_sets",
+          "value": 6.0,
+          "scope": "beidou-3-m15"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m15"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0188,
+          "scope": "beidou-3-m17"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0033,
+          "scope": "beidou-3-m17"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m17"
+        },
+        {
+          "name": "test_span_days",
+          "value": 9.0,
+          "scope": "beidou-3-m17"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0473,
+          "scope": "beidou-3-m18"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.003,
+          "scope": "beidou-3-m18"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m18"
+        },
+        {
+          "name": "test_span_days",
+          "value": 9.0,
+          "scope": "beidou-3-m18"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 37.5334,
+          "scope": "beidou-3-m24"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0219,
+          "scope": "beidou-3-m24"
+        },
+        {
+          "name": "test_sets",
+          "value": 10.0,
+          "scope": "beidou-3-m24"
+        },
+        {
+          "name": "test_span_days",
+          "value": 9.0,
+          "scope": "beidou-3-m24"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.064,
+          "scope": "beidou-3-m23"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0031,
+          "scope": "beidou-3-m23"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m23"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m23"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0558,
+          "scope": "beidou-3-m22"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0366,
+          "scope": "beidou-3-m22"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m22"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m22"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0486,
+          "scope": "beidou-3-m21"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0368,
+          "scope": "beidou-3-m21"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "beidou-3-m21"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m21"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0464,
+          "scope": "beidou-3-m19"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0331,
+          "scope": "beidou-3-m19"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m19"
+        },
+        {
+          "name": "test_span_days",
+          "value": 9.0,
+          "scope": "beidou-3-m19"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0571,
+          "scope": "beidou-3-m20"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0324,
+          "scope": "beidou-3-m20"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m20"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m20"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0104,
+          "scope": "beidou-3-m28"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0347,
+          "scope": "beidou-3-m28"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "beidou-3-m28"
+        },
+        {
+          "name": "test_span_days",
+          "value": 9.0,
+          "scope": "beidou-3-m28"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0094,
+          "scope": "beidou-3-m26"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0327,
+          "scope": "beidou-3-m26"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "beidou-3-m26"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m26"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0317,
+          "scope": "beidou-3-m25"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0378,
+          "scope": "beidou-3-m25"
+        },
+        {
+          "name": "test_sets",
+          "value": 10.0,
+          "scope": "beidou-3-m25"
+        },
+        {
+          "name": "test_span_days",
+          "value": 9.0,
+          "scope": "beidou-3-m25"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0313,
+          "scope": "beidou-3-m27"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0376,
+          "scope": "beidou-3-m27"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "beidou-3-m27"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "beidou-3-m27"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0421,
+          "scope": "beidou-3-m2"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0054,
+          "scope": "beidou-3-m2"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1824,
+          "scope": "beidou-3-m7"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0983,
+          "scope": "beidou-3-m7"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.4075,
+          "scope": "beidou-3-m8"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.099,
+          "scope": "beidou-3-m8"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.2517,
+          "scope": "beidou-3-m4"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0043,
+          "scope": "beidou-3-m4"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.2559,
+          "scope": "beidou-3-m3"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0037,
+          "scope": "beidou-3-m3"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0996,
+          "scope": "beidou-3-m9"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0994,
+          "scope": "beidou-3-m9"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1559,
+          "scope": "beidou-3-m10"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.1011,
+          "scope": "beidou-3-m10"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.3251,
+          "scope": "beidou-3-m5"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0827,
+          "scope": "beidou-3-m5"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0517,
+          "scope": "beidou-3-m6"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0746,
+          "scope": "beidou-3-m6"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0868,
+          "scope": "beidou-3-m12"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0795,
+          "scope": "beidou-3-m12"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0771,
+          "scope": "beidou-3-m11"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0758,
+          "scope": "beidou-3-m11"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.138,
+          "scope": "beidou-3-m13"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0072,
+          "scope": "beidou-3-m13"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1648,
+          "scope": "beidou-3-m14"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0009,
+          "scope": "beidou-3-m14"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.4507,
+          "scope": "beidou-3-m16"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.1083,
+          "scope": "beidou-3-m16"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.2086,
+          "scope": "beidou-3-m15"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.1075,
+          "scope": "beidou-3-m15"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.3448,
+          "scope": "beidou-3-m17"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.077,
+          "scope": "beidou-3-m17"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1352,
+          "scope": "beidou-3-m18"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0734,
+          "scope": "beidou-3-m18"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 18.2393,
+          "scope": "beidou-3-m24"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0652,
+          "scope": "beidou-3-m24"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1963,
+          "scope": "beidou-3-m23"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0663,
+          "scope": "beidou-3-m23"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.25,
+          "scope": "beidou-3-m22"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.1084,
+          "scope": "beidou-3-m22"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1667,
+          "scope": "beidou-3-m21"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.113,
+          "scope": "beidou-3-m21"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.5121,
+          "scope": "beidou-3-m19"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0068,
+          "scope": "beidou-3-m19"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.4378,
+          "scope": "beidou-3-m20"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0021,
+          "scope": "beidou-3-m20"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1165,
+          "scope": "beidou-3-m28"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0238,
+          "scope": "beidou-3-m28"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.1263,
+          "scope": "beidou-3-m26"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0257,
+          "scope": "beidou-3-m26"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.3116,
+          "scope": "beidou-3-m25"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.1004,
+          "scope": "beidou-3-m25"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.3618,
+          "scope": "beidou-3-m27"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.0984,
+          "scope": "beidou-3-m27"
+        }
+      ]
+    }
+  }
+}

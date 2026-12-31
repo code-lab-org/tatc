@@ -1,0 +1,73 @@
+{
+  "entry_id": "sentinel_6",
+  "configurations": {
+    "plane": {
+      "digest": "9099ead8392774a0fb10a23e8cd6984c2830830f4621473a6ed2b5011f1fab61",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-09 to 2026-12-30",
+      "platforms": [
+        "sentinel-6a",
+        "sentinel-6b"
+      ],
+      "platform_periods": {
+        "sentinel-6a": "2026-12-09 to 2026-12-30",
+        "sentinel-6b": "2026-12-09 to 2026-12-30"
+      },
+      "metrics": [
+        {
+          "name": "altitude_error_p95",
+          "value": 0.003,
+          "scope": "sentinel-6a"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0015,
+          "scope": "sentinel-6a"
+        },
+        {
+          "name": "test_sets",
+          "value": 22.0,
+          "scope": "sentinel-6a"
+        },
+        {
+          "name": "test_span_days",
+          "value": 21.0,
+          "scope": "sentinel-6a"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0044,
+          "scope": "sentinel-6b"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0014,
+          "scope": "sentinel-6b"
+        },
+        {
+          "name": "test_sets",
+          "value": 22.0,
+          "scope": "sentinel-6b"
+        },
+        {
+          "name": "test_span_days",
+          "value": 21.0,
+          "scope": "sentinel-6b"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 0.0124,
+          "scope": "sentinel-6b"
+        },
+        {
+          "name": "relative_node_error_p95",
+          "value": 0.1268,
+          "scope": "sentinel-6b"
+        }
+      ]
+    }
+  }
+}

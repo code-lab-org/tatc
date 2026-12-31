@@ -1,0 +1,46 @@
+{
+  "entry_id": "sentinel_5p",
+  "configurations": {
+    "plane": {
+      "digest": "ccb09c735a1b13ef4a5d19ef74fd87d2abaab73065f874e85ba0f2289dc16641",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-07 to 2026-12-30",
+      "platforms": [
+        "sentinel-5p"
+      ],
+      "platform_periods": {
+        "sentinel-5p": "2026-12-07 to 2026-12-30"
+      },
+      "metrics": [
+        {
+          "name": "altitude_error_p95",
+          "value": 0.031,
+          "scope": "sentinel-5p"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0849,
+          "scope": "sentinel-5p"
+        },
+        {
+          "name": "local_time_error_p95",
+          "value": 1.9343,
+          "scope": "sentinel-5p"
+        },
+        {
+          "name": "test_sets",
+          "value": 24.0,
+          "scope": "sentinel-5p"
+        },
+        {
+          "name": "test_span_days",
+          "value": 23.0,
+          "scope": "sentinel-5p"
+        }
+      ]
+    }
+  }
+}

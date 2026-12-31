@@ -1,0 +1,41 @@
+{
+  "entry_id": "intelsat_40e",
+  "configurations": {
+    "slot": {
+      "digest": "f111f3b24752b8a3bd62b90cb3af9d1e4f1b90c3f425adb756cf8b9dbf052ad0",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-11 to 2026-12-16, 2026-12-19 to 2026-12-26, 2026-12-29 to 2026-12-30",
+      "platforms": [
+        "intelsat-40e"
+      ],
+      "platform_periods": {
+        "intelsat-40e": "2026-12-11 to 2026-12-16, 2026-12-19 to 2026-12-26, 2026-12-29 to 2026-12-30"
+      },
+      "metrics": [
+        {
+          "name": "slot_longitude_error_p95",
+          "value": 0.0179,
+          "scope": "intelsat-40e"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0127,
+          "scope": "intelsat-40e"
+        },
+        {
+          "name": "test_sets",
+          "value": 16.0,
+          "scope": "intelsat-40e"
+        },
+        {
+          "name": "test_span_days",
+          "value": 19.0,
+          "scope": "intelsat-40e"
+        }
+      ]
+    }
+  }
+}

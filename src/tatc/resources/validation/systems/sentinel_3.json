@@ -1,0 +1,78 @@
+{
+  "entry_id": "sentinel_3",
+  "configurations": {
+    "plane": {
+      "digest": "68536c37f09628e463001a2b59b194ca6801aceff02086626142f9b08b867562",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-08 to 2026-12-30",
+      "platforms": [
+        "sentinel-3a",
+        "sentinel-3b"
+      ],
+      "platform_periods": {
+        "sentinel-3a": "2026-12-08 to 2026-12-30",
+        "sentinel-3b": "2026-12-21 to 2026-12-30"
+      },
+      "metrics": [
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0041,
+          "scope": "sentinel-3a"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0038,
+          "scope": "sentinel-3a"
+        },
+        {
+          "name": "local_time_error_p95",
+          "value": 0.0194,
+          "scope": "sentinel-3a"
+        },
+        {
+          "name": "test_sets",
+          "value": 23.0,
+          "scope": "sentinel-3a"
+        },
+        {
+          "name": "test_span_days",
+          "value": 22.0,
+          "scope": "sentinel-3a"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0043,
+          "scope": "sentinel-3b"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0034,
+          "scope": "sentinel-3b"
+        },
+        {
+          "name": "local_time_error_p95",
+          "value": 0.0196,
+          "scope": "sentinel-3b"
+        },
+        {
+          "name": "test_sets",
+          "value": 10.0,
+          "scope": "sentinel-3b"
+        },
+        {
+          "name": "test_span_days",
+          "value": 9.0,
+          "scope": "sentinel-3b"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 2.4402,
+          "scope": "sentinel-3b"
+        }
+      ]
+    }
+  }
+}

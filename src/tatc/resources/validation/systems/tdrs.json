@@ -1,0 +1,195 @@
+{
+  "entry_id": "tdrs",
+  "configurations": {
+    "slot": {
+      "digest": "f6e5119107f73c431020db8cbdfaf3bd469d0dc41c0f638994ca3420d0215c09",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-22 to 2026-12-30",
+      "platforms": [
+        "tdrs-3",
+        "tdrs-5",
+        "tdrs-6",
+        "tdrs-7",
+        "tdrs-8",
+        "tdrs-11",
+        "tdrs-12",
+        "tdrs-13"
+      ],
+      "platform_periods": {
+        "tdrs-3": "2026-12-22 to 2026-12-29",
+        "tdrs-5": "2026-12-22 to 2026-12-30",
+        "tdrs-6": "2026-12-22 to 2026-12-30",
+        "tdrs-7": "2026-12-22 to 2026-12-30",
+        "tdrs-8": "2026-12-22 to 2026-12-30",
+        "tdrs-11": "2026-12-22 to 2026-12-30",
+        "tdrs-12": "2026-12-22 to 2026-12-30",
+        "tdrs-13": "2026-12-22 to 2026-12-30"
+      },
+      "metrics": [
+        {
+          "name": "slot_longitude_error_p95",
+          "value": 0.1379,
+          "scope": "tdrs-3"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0247,
+          "scope": "tdrs-3"
+        },
+        {
+          "name": "test_sets",
+          "value": 8.0,
+          "scope": "tdrs-3"
+        },
+        {
+          "name": "test_span_days",
+          "value": 7.0,
+          "scope": "tdrs-3"
+        },
+        {
+          "name": "slot_longitude_error_p95",
+          "value": 0.0361,
+          "scope": "tdrs-5"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0035,
+          "scope": "tdrs-5"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "tdrs-5"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "tdrs-5"
+        },
+        {
+          "name": "slot_longitude_error_p95",
+          "value": 0.3001,
+          "scope": "tdrs-6"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0037,
+          "scope": "tdrs-6"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "tdrs-6"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "tdrs-6"
+        },
+        {
+          "name": "slot_longitude_error_p95",
+          "value": 0.3288,
+          "scope": "tdrs-7"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.485,
+          "scope": "tdrs-7"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "tdrs-7"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "tdrs-7"
+        },
+        {
+          "name": "slot_longitude_error_p95",
+          "value": 0.1844,
+          "scope": "tdrs-8"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0579,
+          "scope": "tdrs-8"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "tdrs-8"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "tdrs-8"
+        },
+        {
+          "name": "slot_longitude_error_p95",
+          "value": 0.1938,
+          "scope": "tdrs-11"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0598,
+          "scope": "tdrs-11"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "tdrs-11"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "tdrs-11"
+        },
+        {
+          "name": "slot_longitude_error_p95",
+          "value": 0.288,
+          "scope": "tdrs-12"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0446,
+          "scope": "tdrs-12"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "tdrs-12"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "tdrs-12"
+        },
+        {
+          "name": "slot_longitude_error_p95",
+          "value": 0.0226,
+          "scope": "tdrs-13"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0152,
+          "scope": "tdrs-13"
+        },
+        {
+          "name": "test_sets",
+          "value": 9.0,
+          "scope": "tdrs-13"
+        },
+        {
+          "name": "test_span_days",
+          "value": 8.0,
+          "scope": "tdrs-13"
+        }
+      ]
+    }
+  }
+}
