@@ -23,7 +23,7 @@ import numpy as np
 
 from .events import Launch, _Manifest
 from .failures import _BELOW_ONE, FailureModel
-from .mission import Decision, Failure, MissionHistory, Move, Restoration
+from .mission import Arrival, Decision, Failure, MissionHistory, Move, Restoration
 
 if TYPE_CHECKING:
     from .deployment import Deployment
@@ -33,11 +33,14 @@ if TYPE_CHECKING:
 class _Slot:
     """
     The state of a position of a plane: the generation of its satellite,
-    when it began to operate (or `None`), when it failed, and whether it
-    awaits restoration.
+    when it began to operate (or `None`), when it failed, whether it awaits
+    restoration, the generation of the last satellite launched to it, and the
+    satellites on their way to it (see `MissionTransfers`).
     """
 
     generation: int = -1
+    latest: int = -1
+    coming: int = 0
     up: float | None = None
     down: float | None = None
     pending: bool = False
@@ -229,6 +232,9 @@ class _Simulation:
         self.retired: set[int] = set()
         self.claimed: set[int] = set()  # those of the stages decided
         self.moved_to: dict[tuple[int, int], tuple[int, int]] = {}
+        self.moving_years: dict[tuple[int, int], float] = {}
+        # whether satellites operate from their launch, on the way to their places
+        self.observe = deployment.transfers is not None and deployment.transfers.observe
         # the planes of the stages deployed together, by decision and start
         self.together: dict[tuple[float, float], list[int]] = {}
         self.decided: dict[int, float] = {}
@@ -310,39 +316,41 @@ class _Simulation:
         built = self.deployment.planes[launch.plane].satellites
         positions = range(launch.first, launch.first + launch.satellites)
         retired = launch.plane in self.retired
-        for plane, position in self._targets(launch.plane, positions, built):
-            slot = self.slots[plane, position]
-            if launch.purpose == "deployment":
-                if failed:
-                    self._fail(time, plane, position, "launch")
-                else:
-                    self._up(time, plane, position)
-            elif not failed:
-                # a planned replacement takes the place of the satellite
-                if slot.up is not None:
-                    self._close(plane, position, time)
-                self._up(time, plane, position)
-        # the spares in orbit of a deployment (planned replacements carry
-        # none: spares in orbit do not age)
-        spares = sum(position >= built for position in positions)
-        if spares and not failed and not retired:
-            self._park(time, launch.plane, spares)
+        replaces = launch.purpose != "deployment"
+        spares: dict[float, int] = {}
+        for index, (position, arrival) in enumerate(zip(positions, launch.arrivals)):
+            if position >= built:
+                # a spare in orbit of a deployment (planned replacements carry
+                # none: spares in orbit do not age)
+                spares[arrival] = spares.get(arrival, 0) + 1
+                continue
+            target = self._target(launch.plane, position)
+            if target is None:
+                continue
+            if failed:
+                if not replaces:
+                    self._fail(time, *target, "launch")
+            elif arrival > time and self.observe and not replaces:
+                # (operating on the way, in its transfer orbit)
+                self._up(time, *target)
+                self.history.transfers.append(
+                    Arrival(time, arrival, *target, launch.transfers[index])
+                )
+            else:
+                self._send(time, arrival, *target, "replacement" if replaces else None)
+        if not failed and not retired:
+            for arrival, count in spares.items():
+                self._send_spares(time, arrival, launch.plane, count)
 
-    def _targets(
-        self, plane: int, positions: range, built: int
-    ) -> list[tuple[int, int]]:
+    def _target(self, plane: int, position: int) -> tuple[int, int] | None:
         """
-        Gets the positions of the layout that a launch to positions of a
-        plane fills: its own, or of a retired plane, those of the satellites
-        moved from them (see `_on_reconfigure`).
+        Gets the position of the layout that a satellite launched to a position
+        of a plane fills: that one, or of a retired plane, that of the satellite
+        moved from it, if any (see `_on_reconfigure`).
         """
         if plane not in self.retired:
-            return [(plane, position) for position in positions if position < built]
-        return [
-            self.moved_to[plane, position]
-            for position in positions
-            if position < built and (plane, position) in self.moved_to
-        ]
+            return plane, position
+        return self.moved_to.get((plane, position))
 
     def _on_decide(self, time: float, index: int) -> None:
         if index in self.decided:
@@ -368,6 +376,11 @@ class _Simulation:
                         self.deployment.planes,
                         operating,
                         time - self.deployment.begin,
+                        {
+                            (item.plane, item.position): item.transfer
+                            for item in self.history.transfers
+                            if item.arrival > time
+                        },
                     )
                 ),
                 self.scenario,
@@ -415,9 +428,10 @@ class _Simulation:
         kind = self.deployment.planes[plane].kind
         if self.spares[plane] > 0:
             self._park(time, plane, -1)
-            self._push(
-                time + self.policy.drift_years, "activate", plane, position, "orbit"
-            )
+            drift = self.policy.drift_years
+            if drift is None:
+                drift = self.deployment.planner.spare(plane)
+            self._push(time + drift, "activate", plane, position, "orbit")
             if self.policy.replenish:
                 ready = self._order(time, kind, "spare", plane)
                 if ready is not None:
@@ -458,12 +472,16 @@ class _Simulation:
                 failed=failed,
             )
         )
-        for item in booking.items:
+        years = self._restoring_years(
+            booking.plane,
+            [0 if item[0] == "spare" else item[1] for item in booking.items],
+        )
+        for item, transfer in zip(booking.items, years):
             if booking.plane in self.retired:
                 break  # (to a retired plane)
             if item[0] == "spare":
                 if not failed:
-                    self._park(time, booking.plane, 1)
+                    self._send_spares(time, time + transfer, booking.plane, 1)
                 continue
             _, position, source = item
             slot = self.slots[booking.plane, position]
@@ -480,21 +498,157 @@ class _Simulation:
                         booking.plane,
                         position,
                     )
-            elif slot.up is not None:
-                self._park(time, booking.plane, 1)  # not needed: a spare in orbit
             else:
-                self._restore(time, booking.plane, position, source)
+                self._send(time, time + transfer, booking.plane, position, source)
 
     # --- actions
 
+    def _restoring_years(self, plane: int, positions: Sequence[int]) -> list[float]:
+        """The time in which each satellite of a launch of restorations reaches
+        its position (none without transfers)."""
+        planner = self.deployment.planner
+        if planner is None:
+            return [0.0] * len(positions)
+        return planner.restore(plane, positions)
+
+    def _next_generation(self, slot: _Slot) -> int:
+        """Numbers the next satellite launched (or moved) to a position."""
+        slot.latest += 1
+        return slot.latest
+
     def _up(self, time: float, plane: int, position: int) -> None:
+        """A satellite operates in a position from its launch."""
+        generation = self._next_generation(self.slots[plane, position])
+        dies = time + self._life(plane, position, generation, time)
+        self._operate(time, plane, position, generation, dies)
+
+    def _operate(
+        self, time: float, plane: int, position: int, generation: int, dies: float
+    ) -> None:
+        """A satellite operates in a position until it fails."""
         slot = self.slots[plane, position]
-        slot.generation += 1
-        slot.up, slot.pending = time, False
-        life = self._life(plane, position, slot.generation, time)
-        slot.dies = time + life
-        if time + life < self.end:
-            self._push(time + life, "fail", plane, position, slot.generation)
+        slot.generation = generation
+        slot.up, slot.pending, slot.dies = time, False, dies
+        if dies < self.end:
+            self._push(dies, "fail", plane, position, generation)
+
+    def _send(
+        self, time: float, arrival: float, plane: int, position: int, source: str | None
+    ) -> None:
+        """
+        Launches a satellite to a position, where it operates once it arrives,
+        if it does not fail on the way (its life is from its launch): of a
+        deployment (without a source), a planned replacement (`"replacement"`), or
+        a restoration (by its source, see `Restoration`).
+        """
+        slot = self.slots[plane, position]
+        if arrival <= time and slot.up is not None and source != "replacement":
+            self._park(time, plane, 1)  # not needed: a spare in orbit
+            return
+        generation = self._next_generation(slot)
+        dies = time + self._life(plane, position, generation, time)
+        if arrival <= time:
+            self._settle(time, plane, position, generation, dies, source)
+            return
+        slot.coming += 1
+        end = min(arrival, dies, self.end)
+        self.history.transits.append((time, end, 1))
+        self._push(
+            end, "settle", plane, position, generation, dies, source, dies < arrival
+        )
+
+    def _send_spares(self, time: float, arrival: float, plane: int, count: int) -> None:
+        """Launches spares to a plane, where they wait once they arrive."""
+        if arrival <= time:
+            self._park(time, plane, count)
+            return
+        self.history.transits.append((time, min(arrival, self.end), count))
+        self._push(arrival, "spares", plane, count)
+
+    def _on_spares(self, time: float, plane: int, count: int) -> None:
+        """Spares arrive in a plane (that is not retired since)."""
+        if plane not in self.retired:
+            self._park(time, plane, count)
+
+    def _on_settle(
+        self,
+        time: float,
+        plane: int,
+        position: int,
+        generation: int,
+        dies: float,
+        source: str | None,
+        lost: bool,
+    ) -> None:
+        """
+        A satellite arrives at its position, or fails on the way. If its plane
+        was reconfigured meanwhile, it goes on to the position of the satellites
+        moved from there, if any (see `_on_reconfigure`).
+        """
+        self.slots[plane, position].coming -= 1
+        target = self._target(plane, position)
+        if target is None:
+            return
+        if lost:
+            slot = self.slots[target]
+            if source is None:
+                self._on_lost(time, *target)
+            elif source != "replacement" and slot.up is None:
+                # (to restore again, from the first failure; a replacement that is
+                # lost, as one whose launch fails, leaves the satellite it would
+                # replace)
+                down, slot.pending = slot.down, False
+                self._fail(time, *target, "life")
+                slot.down = down
+        elif target != (plane, position):
+            self._move(
+                time,
+                (plane, position),
+                target,
+                self.moving_years[plane, position],
+                dies,
+            )
+        else:
+            self._settle(time, plane, position, generation, dies, source)
+
+    def _settle(
+        self,
+        time: float,
+        plane: int,
+        position: int,
+        generation: int,
+        dies: float,
+        source: str | None,
+    ) -> None:
+        """A satellite takes its position (see `_send`)."""
+        slot = self.slots[plane, position]
+        if slot.up is not None:
+            if source != "replacement":
+                self._park(time, plane, 1)  # not needed: a spare in orbit
+                return
+            # a planned replacement takes the place of the satellite
+            self._close(plane, position, time)
+        elif source not in (None, "replacement"):
+            self.history.restorations.append(
+                Restoration(plane, position, slot.down, time, source)
+            )
+        self._operate(time, plane, position, generation, dies)
+
+    def _move(
+        self,
+        time: float,
+        source: tuple[int, int],
+        target: tuple[int, int],
+        transfer: float,
+        dies: float,
+    ) -> None:
+        """Moves a satellite to another position, where it arrives after the
+        transfer (if it does not fail before)."""
+        self.history.moves.append(Move(time, *source, *target, time + transfer))
+        if dies < time + transfer:  # (fails in transfer)
+            self._push(dies, "lost", *target)
+        else:
+            self._push(time + transfer, "arrive", *target, dies)
 
     def _close(self, plane: int, position: int, time: float) -> None:
         slot = self.slots[plane, position]
@@ -543,7 +697,7 @@ class _Simulation:
                 (plane, position)
                 for plane in retiring
                 for position in range(self.deployment.planes[plane].satellites)
-                if self.slots[plane, position].generation >= 0
+                if self.slots[plane, position].latest >= 0
             ]
             targets = [
                 (plane, position)
@@ -563,33 +717,40 @@ class _Simulation:
         time: float,
         retiring: tuple[int, ...],
         pairs: tuple[tuple[tuple[int, int], tuple[int, int]], ...],
-        transfer: float,
+        transfer: float | None,
     ) -> None:
         """
         Moves the satellites operating in the planes reconfigured to their
         positions in a stage's planes, where they arrive after the transfer
-        (keeping their lives), and retires the planes: their other
+        (keeping their lives, each after its own time if it is computed), and retires the planes: their other
         satellites and spares in orbit stop operating, and their planned
         launches carry the satellites moved from them (see `_on_planned`).
         A position whose satellite is not operating then awaits restoration
         (by the policy), or its planned replacement.
         """
         self.retired.update(retiring)
+        for source, target in pairs:
+            self.moving_years[source] = (
+                self.deployment.planner.move(
+                    source, target, time - self.deployment.begin
+                )
+                if transfer is None
+                else transfer
+            )
         for (plane, position), (to_plane, to_position) in pairs:
             self.moved_to[plane, position] = (to_plane, to_position)
             slot = self.slots[plane, position]
             slot.pending = False
             if slot.up is not None:
-                dies = slot.dies
                 self._close(plane, position, time)
-                self.history.moves.append(
-                    Move(time, plane, position, to_plane, to_position, time + transfer)
+                self._move(
+                    time,
+                    (plane, position),
+                    (to_plane, to_position),
+                    self.moving_years[plane, position],
+                    slot.dies,
                 )
-                if dies < time + transfer:  # (fails in transfer)
-                    self._push(dies, "lost", to_plane, to_position)
-                else:
-                    self._push(time + transfer, "arrive", to_plane, to_position, dies)
-            else:
+            elif not slot.coming:  # (one on its way goes on, see `_on_settle`)
                 target = self.slots[to_plane, to_position]
                 target.down = time
                 if self.policy.restore and not target.pending:
@@ -614,10 +775,7 @@ class _Simulation:
         slot = self.slots[plane, position]
         if slot.up is not None:
             return  # (its position filled by a planned replacement meanwhile)
-        slot.generation += 1
-        slot.up, slot.pending, slot.dies = time, False, dies
-        if dies < self.end:
-            self._push(dies, "fail", plane, position, slot.generation)
+        self._operate(time, plane, position, self._next_generation(slot), dies)
 
     def _on_lost(self, time: float, plane: int, position: int) -> None:
         """A satellite moving to a position fails in transfer."""
@@ -640,6 +798,7 @@ class _Simulation:
             if plane is not None:
                 booking, slot = self._next_launch(plane, used)
                 used = slot if booking is None else booking.time
+                used += self._restoring_years(plane, [0])[0]
             if used >= self.end:
                 return None
         return self.manifest.produce(earliest, kind, 1, purpose)

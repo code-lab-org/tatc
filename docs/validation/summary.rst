@@ -65,6 +65,11 @@ Orbits and Propagation
        203 to 491 days (60 days for the one whose raise was paused, and 18 for one to the separation it achieved); and
        planes within 0.9 to 2.6 deg rms over 700 days given the dates of the raises
        (:doc:`orbits/ValidateDeploymentCOSMIC`)
+   * - Missions with transfers (`MissionTransfers`)
+     - The recorded orbits of COSMIC-1's six satellites as their planes spread, 2006 to 2008
+     - The hours of local time that a nominal instrument covers in a day: 6% above that of the recorded orbits on
+       average over two years (0.8 hours rms), against 48% if satellites are taken to be in place from their launch
+       (:doc:`orbits/ValidateDeploymentCOSMIC`)
    * - Drifting orbits
      - Terra, since its inclination adjustments ended
      - A single TLE reproduces the local time drift (39.5 vs. 37.3 minutes per year) within 0.3 minutes over three
@@ -970,10 +975,10 @@ Not Modeled
   performance, or the maximum benefit by variable; the benefit of
   redundancy, and of performance past an application's most useful values,
   is not valued.
-* Transfers in missions: `plan_transfer` gives the orbit of one satellite as it
-  moves, but the satellites of a mission operate in their own orbits from their
-  launches, and the time that a stage or a restoration takes to move satellites
-  is given. Drag is not counted in transfers. The failures and
+* Drag in transfers, whose satellites are taken to hold their altitudes as they
+  drift, and what satellites observe as they move later in a mission (into the
+  planes of a stage, or from the place of a spare), which takes a computed time
+  in which they do not operate. The failures and
   capability phases of a mission are not summarized over the scenarios of an
   uncertain process (only its cash flows), and interference between the beams
   of a communications satellite is not modeled (beyond frequency reuse).

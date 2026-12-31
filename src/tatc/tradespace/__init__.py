@@ -130,6 +130,7 @@ from .processes import (
 from .pareto import hypervolume, hypervolume_progress, pareto_front, pareto_ranks
 from .missions.histories import summarize_scenarios
 from .missions.plans import Failures, MissionPlan
+from .missions.transfers import MissionTransfers
 from .plotting import (
     COLORS,
     GRAY,
@@ -218,6 +219,7 @@ __all__ = [
     "LaunchCost",
     "LogisticGrowth",
     "MissionPlan",
+    "MissionTransfers",
     "ObservationStudy",
     "Observations",
     "OperationsCost",

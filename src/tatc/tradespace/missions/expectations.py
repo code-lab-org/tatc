@@ -250,7 +250,8 @@ def exact_expectations(
         ExactExpectationsError: if the deployment is staged (see `Stage`),
             whose launches depend on its rules, its policy restores failures,
             its launches that may fail are shared by planes (and fail
-            together, see `DeploymentSchedule.planes_per_launch`), or it has
+            together, see `DeploymentSchedule.planes_per_launch`), its
+            satellites transfer to their places (see `MissionTransfers`), or it has
             more sets to enumerate than `max_sets` (raised before
             any is enumerated).
     """
@@ -270,6 +271,11 @@ def exact_expectations(
         raise ExactExpectationsError(
             "exact expectations need launches that fail independently, not "
             + "launches shared by planes: simulate histories instead"
+        )
+    if any(launch.transfers for launch in deployment.launches):
+        raise ExactExpectationsError(
+            "exact expectations need satellites that operate from their launch, "
+            + "not after transfers: simulate histories instead"
         )
     names = list(_position_names(deployment.planes, capability.names).values())
     # the times in the equal interval of each window of the mission

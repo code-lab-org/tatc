@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from .cost import CostEstimate, CostModel
     from .deployment import Deployment, DeploymentSchedule
     from .plans import Failures
+    from ...sizing import OrbitTransfer
     from ..processes import Paths
     from ..space import Design
 
@@ -54,6 +55,11 @@ class Phase:
     """float: The end (years from the start of development)."""
     satellites: tuple[str, ...]
     """tuple[str, ...]: The names of the satellites that operate."""
+    transfers: Mapping[str, OrbitTransfer] = field(
+        default_factory=dict, repr=False, hash=False
+    )
+    """Mapping[str, OrbitTransfer]: The transfers of those that observe on the
+    way to their places, by name (see `MissionTransfers.observe`)."""
 
     @property
     def duration(self) -> float:
@@ -181,6 +187,24 @@ class Move(NamedTuple):
     """float: The time it arrived (its start, if retired)."""
 
 
+class Arrival(NamedTuple):
+    """
+    A satellite that operates from its launch while it transfers to its place
+    (see `MissionTransfers.observe` and `MissionHistory.transfers`).
+    """
+
+    time: float
+    """float: The time of its launch (years from the start of development)."""
+    arrival: float
+    """float: The time at which it arrives, if it does not fail before."""
+    plane: int
+    """int: The plane (its index)."""
+    position: int
+    """int: The position in the plane."""
+    transfer: OrbitTransfer
+    """OrbitTransfer: Its transfer."""
+
+
 @dataclass
 class MissionHistory:
     """
@@ -216,6 +240,12 @@ class MissionHistory:
     """dict: When each position (by plane and position) was retired by a
     reconfiguration without a satellite moved from it, whether its satellite
     operated until then or not (years from the start of development)."""
+    transfers: list[Arrival] = field(default_factory=list)
+    """list[Arrival]: The satellites that operate from their launch, on the way
+    to their places (see `MissionTransfers.observe`)."""
+    transits: list[tuple[float, float, int]] = field(default_factory=list)
+    """list: The intervals in which satellites transfer from their launch to
+    their places without operating, and their number."""
     weight: float = 1.0
     """float: The likelihood ratio of the history, drawn from stressed
     failures (see `Deployment.simulate_many`), or 1."""
@@ -257,7 +287,8 @@ class MissionHistory:
     @property
     def deployed(self) -> float:
         """float: The time by which the satellites of the first generation
-        are launched (years), whether their launches succeed or not: of the
+        are launched and reach their places (years, see `Launch.arrivals`),
+        whether their launches succeed or not: of the
         planes that are not staged, and of the stages that this history
         deployed (see `decided`). It is infinite if the deployment does not
         finish within the mission (a launch of the first generation booked at
@@ -284,14 +315,19 @@ class MissionHistory:
             if launched[plane] < satellites + spares:
                 return math.inf
         return max(
-            [launch.time for launch in self.launches if launch.purpose == "deployment"]
+            [
+                max(launch.arrivals)
+                for launch in self.launches
+                if launch.purpose == "deployment"
+            ]
             + [move.arrival for move in self.moves if move.to_plane is not None]
         )
 
     def in_orbit(self) -> list[tuple[float, float, int]]:
         """
-        Gets the intervals in which satellites are in orbit (operating, or
-        spares waiting), for the cost of their operations.
+        Gets the intervals in which satellites are in orbit (operating,
+        transferring from their launch to their places, or spares waiting), for
+        the cost of their operations.
 
         Returns:
             list: the intervals, and the number of satellites in each
@@ -301,12 +337,13 @@ class MissionHistory:
             for intervals in self.operating.values()
             for start, stop in intervals
         ]
-        return spans + list(self.parked)
+        return spans + self.transits + list(self.parked)
 
     def phases(self, satellites: Sequence[Satellite | str]) -> list[Phase]:
         """
         Gets the phases of the mission, from its beginning to its end, in
-        which constant sets of satellites operate.
+        which constant sets of satellites operate, in their places or on the way
+        to them (see `Phase.transfers`).
 
         The satellites are those built for the layouts of the deployment
         (see `build_constellation`), in the order of their planes (and of
@@ -328,11 +365,23 @@ class MissionHistory:
         for spans in self.operating.values():
             for span in spans:
                 events.update(span)
+        transfers = {(item.plane, item.position): item for item in self.transfers}
+        events.update(item.arrival for item in self.transfers)
         times = np.array(sorted(time for time in events if begin <= time <= end))
         active = _operates(self.operating, list(named), times)
+        arriving = active & _operates(
+            {place: [(item.time, item.arrival)] for place, item in transfers.items()},
+            list(named),
+            times,
+        )
         # the periods of a duration, and those whose satellites change
         kept = np.flatnonzero(np.diff(times) > 1e-12)
-        changed = np.any(active[kept[1:]] != active[kept[:-1]], axis=1)
+        changed = np.any(
+            (active[kept[1:]] != active[kept[:-1]])
+            | (arriving[kept[1:]] != arriving[kept[:-1]]),
+            axis=1,
+        )
+        places = list(named)
         firsts = kept[np.concatenate([[True], changed])]
         lasts = kept[np.concatenate([changed, [True]])]
         return [
@@ -340,6 +389,10 @@ class MissionHistory:
                 float(times[first]),
                 float(times[last + 1]),
                 tuple(names[active[first]].tolist()),
+                {
+                    named[places[k]]: transfers[places[k]].transfer
+                    for k in np.flatnonzero(arriving[first])
+                },
             )
             for first, last in zip(firsts, lasts)
         ]
@@ -353,7 +406,8 @@ class MissionHistory:
         mean time from failure to restoration (`restoration years`, `NaN`
         without restorations), and the availability of the satellites
         (`availability`: their years of operation, as a share of those
-        possible from the launches that deployed them to the end of the
+        possible from the launches that deployed them, or their arrival if they
+        do not observe on the way (see `MissionTransfers`), to the end of the
         mission, or to the reconfiguration that retired them, see
         `retired`, whether these succeeded or not, and of the stages that
         this history deployed).
@@ -363,25 +417,19 @@ class MissionHistory:
         """
         operated = sum(b - a for spans in self.operating.values() for a, b in spans)
         built = [b for _, b, _ in self.planes]
-        possible = sum(
-            max(self.end - launch.time, 0.0)
-            * max(
-                min(launch.first + launch.satellites, built[launch.plane])
-                - launch.first,
-                0,
-            )
-            for launch in self.launches
-            if launch.purpose == "deployment"
-        )
-        if self.retired:  # (the years after the satellites are retired)
-            possible -= sum(
-                max(self.end - max(time, launch.time), 0.0)
-                for launch in self.launches
-                if launch.purpose == "deployment"
-                for (plane, position), time in self.retired.items()
-                if plane == launch.plane
-                and 0 <= position - launch.first < launch.satellites
-            )
+        transfers = self.deployment.transfers
+        observe = transfers is not None and transfers.observe
+        possible = 0.0
+        for launch in self.launches:
+            if launch.purpose != "deployment":
+                continue
+            starts = (launch.time,) * launch.satellites if observe else launch.arrivals
+            for position, start in enumerate(starts, launch.first):
+                if position < built[launch.plane]:
+                    end = min(
+                        self.retired.get((launch.plane, position), self.end), self.end
+                    )
+                    possible += max(end - start, 0.0)
         delays = [r.restored - r.failed for r in self.restorations]
         metrics = {
             "failures": float(len(self.failures)),
@@ -661,7 +709,9 @@ class MissionWindows:
     observe: Callable[[timedelta], pd.DataFrame] = field(repr=False)
     """Callable: A function of the time from the window of the first launch
     to another that gives the observations of every platform over it (as
-    those of a `Capability`)."""
+    those of a `Capability`), also called, if satellites observe in transfer (see
+    `MissionTransfers.observe`), with a mapping of names to satellites in their
+    transfer orbits, which it observes in place of those of these names."""
 
     def __post_init__(self):
         if not self.mission_years > 0:
@@ -933,8 +983,8 @@ class Capability:
         if windows is None or not phases:
             return _evaluate_phases(
                 phases,
-                lambda phase: self(phase.satellites),
-                lambda phase: frozenset(phase.satellites),
+                lambda phase: self(phase.satellites, None, phase.transfers),
+                lambda phase: (frozenset(phase.satellites), frozenset(phase.transfers)),
             )
         begin = phases[0].start
 
@@ -943,18 +993,30 @@ class Capability:
 
         return _evaluate_phases(
             _split_phases(phases, windows.bounds),
-            lambda phase: self(phase.satellites, middle(phase)),
-            lambda phase: (frozenset(phase.satellites), windows.index(middle(phase))),
+            lambda phase: self(phase.satellites, middle(phase), phase.transfers),
+            lambda phase: (
+                frozenset(phase.satellites),
+                frozenset(phase.transfers),
+                windows.index(middle(phase)),
+            ),
         )
 
-    def _observe(self, index: int) -> pd.DataFrame:
-        """Gets the observations over a window (found once, and kept)."""
+    def _observe(
+        self, index: int, moving: Mapping[str, Satellite] | None = None
+    ) -> pd.DataFrame:
+        """Gets the observations over a window (found once, and kept), or with
+        satellites in transfer orbits, by name, in place of theirs."""
+        if moving:
+            return self.windows.observe(self.windows.shift(index), moving)
         if index not in self._observed:
             self._observed[index] = self.windows.observe(self.windows.shift(index))
         return self._observed[index]
 
     def __call__(
-        self, names: Iterable[str], since_launch: float | None = None
+        self,
+        names: Iterable[str],
+        since_launch: float | None = None,
+        transfers: Mapping[str, OrbitTransfer] | None = None,
     ) -> dict[str, float]:
         """
         Gets the metrics of satellites that operate together.
@@ -965,6 +1027,9 @@ class Capability:
                 launch) at which they operate, over whose window they are
                 evaluated if the mission has several (see `MissionWindows`),
                 or `None` for the window of the first launch.
+            transfers (Mapping[str, OrbitTransfer] | None): The transfers of
+                those that are on the way to their places, by name, whose orbits
+                they are in (in a mission with several windows), if any.
 
         Returns:
             dict[str, float]: the metrics
@@ -973,18 +1038,31 @@ class Capability:
         unknown = names - set(self.names)
         if unknown:
             raise ValueError(f"satellites that are not given: {sorted(unknown)}")
+        keys = {name: self._keys[name] for name in names}
+        moving = {}
+        if transfers:
+            if self.windows is None or since_launch is None:
+                raise ValueError("satellites in transfer need the windows of a mission")
+            moving = {
+                satellite.name: satellite.model_copy(
+                    update={"orbit": transfers[satellite.name].orbit}
+                )
+                for satellite in self.satellites
+                if satellite.name in names and satellite.name in transfers
+            }
+            keys.update(_satellite_keys(list(moving.values())))
         observations: Any = self.observations
         context, period = self.context, self.period
         if self.windows is not None and since_launch is not None:
             index = self.windows.index(since_launch)
             shift = self.windows.shift(index)
-            observations = partial(self._observe, index)
+            observations = partial(self._observe, index, moving)
             context = (context, "window", shift)
             if period is not None:
                 start = shift_time(period[0], shift)
                 period = start, shift_time(start, get_elapsed_time(*period))
         return self._cache._metrics_of(
-            {name: self._keys[name] for name in names},
+            keys,
             observations,
             context=context,
             design=self.design,
@@ -997,16 +1075,18 @@ class Capability:
         planes: Sequence[PlannedPlane],
         positions: Iterable[tuple[int, int]],
         since_launch: float | None = None,
+        transfers: Mapping[tuple[int, int], OrbitTransfer] | None = None,
     ) -> dict[str, float]:
         """
         Gets the metrics of the satellites at positions (by plane and
-        position) of the planes of a deployment (see `Deployment.planes`), as
+        position, as are the `transfers` of those on their way) of the planes of a deployment (see `Deployment.planes`), as
         the phases of its missions name them (see `MissionHistory.phases`),
         at a time (years after the first launch, see `__call__`).
         """
         named = _position_names(planes, self.names)
-        names = (named[plane, position] for plane, position in positions)
-        return self(names, since_launch)
+        names = [named[plane, position] for plane, position in positions]
+        moving = {named[place]: value for place, value in (transfers or {}).items()}
+        return self(names, since_launch, moving)
 
 
 @dataclass(frozen=True, eq=False)

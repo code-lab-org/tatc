@@ -86,6 +86,10 @@ Orbit Transfers
 
 .. autofunction:: tatc.sizing.plan_transfer
 
+.. autofunction:: tatc.sizing.plan_transfer_to
+
+.. autofunction:: tatc.sizing.plan_launch_transfers
+
 .. autopydantic_model:: tatc.sizing.OrbitTransfer
    :members: delta_v, duration, to_frame
 
