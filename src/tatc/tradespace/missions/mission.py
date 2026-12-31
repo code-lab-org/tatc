@@ -16,20 +16,21 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 import pandas as pd
 
+from ..._core.time import get_elapsed_time, shift_time
 from ...constants import JULIAN_YEAR_S
 from ...schemas import Satellite
 from .cache import get_satellite_key
 from ..criteria import Requirement
 from .events import Launch, PlannedPlane, Production, count_launches
 from ..memory import Forgetful
-from ..references import _given_design
+from ..references import _given_design, _given_period
 
 if TYPE_CHECKING:
     from .cashflows import Economics
@@ -744,7 +745,9 @@ class PhaseCache(Forgetful):
     the observations, see `evaluate_phases`), not on the names of the
     satellites. A metric with a parameter named `design` is given the design
     of the mission (see `Capability`), on which it must depend only through
-    what the context identifies (such as a scenario). Copies sent to the
+    what the context identifies (such as a scenario), and one with parameters
+    named `start` and `end` the period of the observations, which the context
+    identifies, too. Copies sent to the
     parallel workers of a study start with an empty memory, which the
     evaluations of a chunk share (consecutive evaluations of the same
     replicate, see `Study`).
@@ -782,6 +785,7 @@ class PhaseCache(Forgetful):
         *,
         context: Any = None,
         design: Any = None,
+        period: tuple[datetime, datetime] | None = None,
         planned: frozenset | None = None,
     ) -> dict[str, float]:
         """
@@ -792,14 +796,14 @@ class PhaseCache(Forgetful):
         of their observations (or of a function that gets them, called only
         then), kept with those of the platforms that are not `planned`, if
         given (see `_subset`), which the context must identify, given the
-        design if the metric takes one.
+        design and the period of the observations if the metric takes them.
         """
         key = (context, tuple(sorted(keys.values())))
         if key in self._memory:
             self.hits += 1
         else:
             self.misses += 1
-            metric = _given_design(self.metric, design)
+            metric = _given_period(_given_design(self.metric, design), period)
             if callable(observations):
                 observations = observations()
             subset = _subset(observations, frozenset(keys), planned)
@@ -856,6 +860,10 @@ class Capability:
             cache (see `PhaseCache`), including those of the other platforms.
         design (Design | None): The (realized) design of the mission, for a
             metric with a parameter named `design`.
+        period (tuple[datetime.datetime, datetime.datetime] | None): The
+            start and end of the period of the `observations`, for a metric
+            with parameters named `start` and `end`, which is given those of
+            the window over which it is evaluated.
         windows (MissionWindows | None): The windows of the mission, if
             several, whose first launch is at the window of the
             `observations`, or `None` to evaluate every phase over that one.
@@ -871,6 +879,7 @@ class Capability:
         *,
         context: Any = None,
         design: Any = None,
+        period: tuple[datetime, datetime] | None = None,
         windows: MissionWindows | None = None,
     ):
         self.satellites = list(satellites)
@@ -883,6 +892,9 @@ class Capability:
         """Any: The identifier of the observations, for a cache."""
         self.design = design
         """Design | None: The (realized) design of the mission."""
+        self.period = period
+        """tuple[datetime.datetime, datetime.datetime] | None: The period of
+        the observations."""
         self.windows = windows
         """MissionWindows | None: The windows of the mission, if several."""
         self._observed: dict[int, pd.DataFrame] = {}
@@ -962,16 +974,21 @@ class Capability:
         if unknown:
             raise ValueError(f"satellites that are not given: {sorted(unknown)}")
         observations: Any = self.observations
-        context = self.context
+        context, period = self.context, self.period
         if self.windows is not None and since_launch is not None:
             index = self.windows.index(since_launch)
+            shift = self.windows.shift(index)
             observations = partial(self._observe, index)
-            context = (context, "window", self.windows.shift(index))
+            context = (context, "window", shift)
+            if period is not None:
+                start = shift_time(period[0], shift)
+                period = start, shift_time(start, get_elapsed_time(*period))
         return self._cache._metrics_of(
             {name: self._keys[name] for name in names},
             observations,
             context=context,
             design=self.design,
+            period=period,
             planned=frozenset(self.names),
         )
 

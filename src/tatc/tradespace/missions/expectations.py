@@ -25,7 +25,9 @@ MAX_SETS = 4_096
 """The most sets of satellites that exact expectations enumerate by default
 (see `exact_expectations`), as those of the failures of a study do (see
 `Failures`): those of about 12 satellites, whose metrics they evaluate
-(nearly every set) in about 35 times as many evaluations as 20 histories."""
+(nearly every set) in about 35 times as many evaluations as 20 histories. Both
+evaluate them again in each window of a mission, if several, so that the limit is
+of each window, on average."""
 
 
 class ExactExpectationsError(ValueError):
@@ -225,7 +227,8 @@ def exact_expectations(
 
     The sets of a capability with several windows (see `MissionWindows`) are
     enumerated and evaluated over each, for the share of its interval in which
-    they operate, and `sets` and `max_sets` count those of every window.
+    they operate. `sets` counts those of every window, and `max_sets` limits
+    their mean number by window, as histories are also evaluated over each.
 
     Args:
         deployment (Deployment): The deployment, whose policy does not
@@ -237,7 +240,8 @@ def exact_expectations(
         tolerance (float): The share of the mission's time that the sets
             evaluated may leave out.
         steps (int): The times at which the probabilities are integrated.
-        max_sets (int): The most sets to enumerate.
+        max_sets (int): The most sets to enumerate (in each window, on
+            average).
 
     Returns:
         dict[str, float]: the expected metrics
@@ -275,7 +279,7 @@ def exact_expectations(
     for part in np.split(times, windows):
         count, groups = _launch_groups(deployment, model, part)
         parts.append((part, groups, _missing_levels(groups, count, tolerance)))
-    if sum(_sets(count, levels) for _, _, levels in parts) > max_sets:
+    if sum(_sets(count, levels) for _, _, levels in parts) > max_sets * windows:
         raise ExactExpectationsError(
             "too many sets of satellites to enumerate: simulate histories"
         )

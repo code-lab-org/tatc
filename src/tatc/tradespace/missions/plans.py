@@ -259,7 +259,10 @@ class MissionPlan:
     over the windows of an interval at a time (see `MissionWindows`), the
     first launch at the start of the observations: such as `0.25` for shells
     of different altitudes or inclinations, whose planes drift apart over
-    months, or for metrics that vary with the seasons. The metrics of every
+    months, or for metrics that vary with the seasons. Metrics that analyze a
+    period must take the `start` and `end` of each window (see
+    `ObservationStudy`): over the fixed period of the first, they would find
+    no observations of the others. The metrics of every
     satellite of a design remain those of the first window. Give satellites
     orbits that hold over the mission, as those of `build_constellation` do
     (and an element set does with `remove_drag`)::
@@ -589,10 +592,13 @@ class Failures:
     the exact expectations over the failures (see `exact_expectations`) if
     they apply: if the deployment is not staged (see `Stage`, whose rules
     make its launches depend on the history) and has at most `MAX_SETS`
-    (4,096) sets of satellites to enumerate, which is known before they are
-    enumerated; otherwise (such as for constellations of more than about 12
-    satellites, whose sets would cost far more evaluations than the
-    histories) they are the means of the histories.
+    (4,096) sets of satellites to enumerate (in each window of the mission on
+    average, if several, see `MissionPlan.window_years`), which is known
+    before they are enumerated; otherwise (such as for constellations of
+    more than about 12 satellites, whose sets would cost far more
+    evaluations than the histories) they are the means of the histories, of
+    which designs near that limit need enough to compare with those of exact
+    means.
 
     With a `stress`, the failures of satellites and launches are drawn from
     stressed distributions for importance sampling (see

@@ -63,6 +63,7 @@ from ..references import (
     Reference,
     _check_references,
     _given_design,
+    _given_period,
     _number,
     _takes_design,
     value_of,
@@ -825,8 +826,9 @@ class Observations(Forgetful):
             architecture (Architecture | Sequence[Satellite]): The
                 architecture, or its satellites.
             design (Design | None): The (realized) design.
-            metrics (Callable | None): A function of the observations that
-                gives their metrics, if any.
+            metrics (Callable | None): A function of the observations (and of
+                the start and end of the period, if it has parameters named
+                `start` and `end`) that gives their metrics, if any.
             after (timedelta): The time from the start of the period to that
                 of the period to evaluate, of the same duration (such as a
                 later one of a mission, see `MissionPlan.window_years`).
@@ -835,12 +837,13 @@ class Observations(Forgetful):
             ArchitectureEvaluation: the evaluation
         """
         start = shift_time(self.start_of(design), after)
+        end = shift_time(start, self.duration)
         # pylint: disable-next=protected-access
         analyses = _Cached(self, self.targets._seed_of(design))
         return evaluate_parts(
             _as_architecture(architecture),
-            ArchitectureParts(analyses, start, shift_time(start, self.duration)),
-            metrics,
+            ArchitectureParts(analyses, start, end),
+            None if metrics is None else _given_period(metrics, (start, end)),
             self.during_contact,
             self.data_flow,
         )
@@ -944,12 +947,15 @@ class _Evaluation:
         satellites = built.satellites
         architecture = self.architecture_of(built)
         observations = self.observations(architecture, design)
+        metrics = _given_period(
+            _given_design(self.metrics, design), self._period_of(design)
+        )
         record: dict[str, Any] = {"satellites": len(satellites)}
         layout = value_of(design, self.layout)
         if layout is not None:
             record["planes"] = count_planes(layout)
         if self.plan is None:
-            record.update(_given_design(self.metrics, design)(observations))
+            record.update(metrics(observations))
             return record
         mission = self.mission_from(satellites, observations, design, architecture)
         if "satellite" in observations.columns:
@@ -958,9 +964,13 @@ class _Evaluation:
             capability = mission.capability
             record.update(capability(capability.names))
         else:
-            record.update(_given_design(self.metrics, design)(observations))
+            record.update(metrics(observations))
         record.update(mission._record())
         return record
+
+    def _period_of(self, design: Design) -> tuple[datetime, datetime]:
+        """Gets the start and end of the period of a design's observations."""
+        return self.observations.start_of(design), self.observations.end_of(design)
 
     def context_of(
         self,
@@ -1035,6 +1045,7 @@ class _Evaluation:
             self._phase_cache,
             context=self.context_of(design, architecture, satellites),
             design=design,
+            period=self._period_of(design),
             windows=windows,
         )
         return self.plan.plan_mission(
@@ -1123,7 +1134,17 @@ class ObservationStudy(Study):
     design's architecture and the baseline), which operates in every phase
     (within its window). One that takes the realized `design` must depend
     on it only through the scenario and the uncertain values of the
-    replicate, by which phases are cached. The parts of an evaluation are
+    replicate, by which phases are cached. One that analyzes a period (such
+    as with `tatc.analysis.compute_revisit_statistics`) takes the `start` and
+    `end` of the period of the observations that it is given, rather than
+    refer to fixed ones, which are not those of the later windows of a
+    mission::
+
+        def sample(observations, start, end):
+            table = compute_revisit_statistics(observations, start, end, targets=TARGETS)
+            return {"gap": table["max_gap"].mean() / HOUR}
+
+    The parts of an evaluation are
     also given apart (`architecture_of`, `satellites_of`, `targets_of`,
     `observations_of`, and `mission_of`), and the value of each member of a
     design's architecture is measured by `evaluation_of` (see
@@ -1137,8 +1158,9 @@ class ObservationStudy(Study):
             `build_constellation`): those that a `plan` deploys.
         observations (Observations): The observations of the targets.
         metrics (Callable): A function of observations (and of the realized
-            design, if it has a parameter named `design`) that gives their
-            metrics (a mapping).
+            design, if it has a parameter named `design`, and of the start
+            and end of their period, if it has parameters named `start` and
+            `end` without values) that gives their metrics (a mapping).
         layout (Reference | None): The value of the design that is its
             layout (see `layout_of`), which a `plan` requires, or `None` for
             the value `layout` of a design space that has one.

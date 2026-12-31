@@ -9,11 +9,12 @@ Unit tests for missions evaluated over several windows, at their own dates.
 import dataclasses
 import unittest
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
-from tatc.analysis import collect_observations
+from tatc.analysis import collect_observations, compute_revisit_statistics
 from tatc.generation import generate_points_fibonacci_lattice
 from tatc.schemas import CircularOrbit, Instrument, Satellite
 from tatc.tradespace import (
@@ -176,9 +177,10 @@ class TestMissionWindows(unittest.TestCase):
         histories = deployment.simulate_many(model, 1, histories=2000)
         sampled = evaluate_histories(histories, capability)["total mission"].mean()
         self.assertAlmostEqual(sampled / expected, 1, delta=0.02)
-        # the most sets are of all windows
+        # the most sets are of each window, on average: as many as of one
+        exact_expectations(deployment, model, capability, tolerance=0, max_sets=4)
         with self.assertRaisesRegex(ExactExpectationsError, "too many sets"):
-            exact_expectations(deployment, model, capability, tolerance=0, max_sets=15)
+            exact_expectations(deployment, model, capability, tolerance=0, max_sets=3)
         # one window gives the same as none
         for windows in (_capability(4, 4, lambda _: _observe(0 * DAY)), None):
             one = windows or Capability(NAMES, _observe(0 * DAY), _total)
@@ -186,6 +188,60 @@ class TestMissionWindows(unittest.TestCase):
             self.assertAlmostEqual(
                 result["total mission"], np.mean(2 * np.exp(-0.3 * times)), delta=2e-3
             )
+
+    def test_most_sets(self):
+        """A mission whose expectations are exact over one window is exact
+        over any number of them, within the same limit of sets."""
+        layout = (
+            DesignSpace(layout=walker_space(inclination=60, planes=2, per_plane=3))
+            .enumerate()[0]
+            .layout
+        )
+        names = [f"s{k}" for k in range(6)]
+        deployment = DeploymentSchedule(years=5).plan(layout, policy=DEGRADE)
+        model = FailureModel(life=ExponentialLifetime(0.05))
+        observations = pd.DataFrame({"satellite": names, "value": 1.0})
+        results = []
+        for window_years in (None, 1, 0.5, 0.25):
+            windows = window_years and MissionWindows(
+                5, window_years, lambda _: observations
+            )
+            capability = Capability(names, observations, _total, windows=windows)
+            # (the limit is of every set of the six satellites)
+            results.append(
+                exact_expectations(deployment, model, capability, max_sets=2**6)
+            )
+        for result in results[1:]:
+            self.assertAlmostEqual(
+                result["total mission"], results[0]["total mission"], delta=5e-3
+            )
+        self.assertGreater(results[-1]["sets"], 64)  # (more than all sets of one)
+
+    def test_period(self):
+        """A metric is given the period of the window that it is evaluated
+        over, once for each, in the time zone of the first."""
+        zone = ZoneInfo("America/New_York")
+        start = START.astimezone(zone)
+
+        def period_of(observations, start, end):
+            del observations
+            return {"start": start, "hours": (end - start) / timedelta(hours=1)}
+
+        capability = _capability(
+            4,
+            1,
+            metric=period_of,
+            period=(start, start + timedelta(hours=6)),
+        )
+        self.assertEqual(capability(NAMES), {"start": start, "hours": 6.0})
+        for k, since_launch in enumerate((0.5, 1.5, 2.5, 3.5)):
+            found = capability(NAMES, since_launch)
+            shifted = START + capability.windows.shift(k)
+            self.assertEqual(found, {"start": shifted, "hours": 6.0})
+            self.assertEqual(found["start"].tzinfo, zone)
+        # without a period, a metric that needs one is an error
+        with self.assertRaises(TypeError):
+            _capability(4, 1, metric=period_of)(NAMES)
 
     def test_decision(self):
         """The rule of a stage reads the capability at its decision."""
@@ -250,7 +306,16 @@ def _both(observations):
     return {"both": float((counts == 2).sum())}
 
 
-def _study(window_years, **options):
+def _gaps(observations, start, end):
+    """The samples in the period, and the observations."""
+    table = compute_revisit_statistics(observations, start, end)
+    return {
+        "samples": float(table["samples"].sum()),
+        "observed": float(len(observations)),
+    }
+
+
+def _study(window_years, metrics=_both, **options):
     return ObservationStudy(
         SPACE,
         _build,
@@ -264,7 +329,7 @@ def _study(window_years, **options):
             START,
             PERIOD,
         ),
-        _both,
+        metrics,
         plan=MissionPlan(
             DeploymentSchedule(years=3),
             policy=DEGRADE,
@@ -305,6 +370,30 @@ class TestStudyOfWindows(unittest.TestCase):
         one = _study(None, phases=True).run().iloc[0]
         self.assertEqual(record["both"], one["both"])
         self.assertEqual(one["both mission"], one["both"])
+
+    def test_metrics_of_periods(self):
+        """Metrics that analyze a period are given that of each window."""
+        design = SPACE.enumerate()[0]
+        for window_years in (None, 1.0):
+            with self.subTest(window_years=window_years):
+                study = _study(window_years, _gaps, phases=True)
+                phases = study.mission_of(design).phases()
+                self.assertGreater(phases.samples.min(), 0)
+                self.assertEqual(phases.samples.tolist(), phases.observed.tolist())
+                record = study.run().iloc[0]
+                self.assertGreater(record["samples"], 0)
+                self.assertAlmostEqual(record["samples mission"], phases.samples.mean())
+        # and those of a study without a plan, and of its evaluations
+        plain = ObservationStudy(SPACE, _build, study.observations, _gaps)
+        self.assertEqual(plain.run().iloc[0]["samples"], record["samples"])
+        evaluation = plain.evaluation_of(design)
+        self.assertEqual(evaluation.metrics["samples"], record["samples"])
+        realized = plain.realize(design)
+        later = plain.observations.evaluate(
+            _build(design), realized, _gaps, after=100 * DAY
+        )
+        self.assertGreater(later.metrics["samples"], 0)
+        self.assertEqual(later.metrics["samples"], later.metrics["observed"])
 
     def test_failures(self):
         """The failures of a study are evaluated over the windows."""

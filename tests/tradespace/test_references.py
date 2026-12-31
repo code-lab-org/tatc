@@ -9,6 +9,8 @@ configured from them, and functions given them.
 
 import dataclasses
 import unittest
+from datetime import datetime
+from functools import partial
 
 from tatc.tradespace import (
     Choice,
@@ -24,6 +26,7 @@ from tatc.tradespace import (
 from tatc.tradespace.references import (
     _check_references,
     _given_design,
+    _given_period,
     _takes_design,
 )
 
@@ -196,6 +199,30 @@ class TestGivenDesign(unittest.TestCase):
             return x
 
         self.assertIs(_given_design(alone, design), alone)
+
+    def test_given_period(self):
+        """A function is given the start and end of a period as those of its
+        keywords `start` and `end` that have no value yet."""
+        period = datetime(2026, 7, 1), datetime(2026, 7, 2)
+
+        def both(x, start, end=None):
+            return x, start, end
+
+        self.assertEqual(_given_period(both, period)(1), (1, *period))
+        self.assertEqual(
+            _given_period(lambda x, *, end: (x, end), period)(1)[1], period[1]
+        )
+        # beside the design
+        given = _given_design(lambda x, design, start, end: (x, design, start, end), 5)
+        self.assertEqual(_given_period(given, period)(1), (1, 5, *period))
+        # values that the function has already are kept
+        bound = partial(both, start=0, end=9)
+        self.assertEqual(_given_period(bound, period)(1), (1, 0, 9))
+        self.assertEqual(_given_period(lambda x, start=0: start, period)(1), 0)
+        # the first parameter is given what the function is of
+        for alone in (lambda start: start, lambda x: x, len):
+            self.assertIs(_given_period(alone, period), alone)
+        self.assertIs(_given_period(both, None), both)
 
 
 class TestConfigureOverrides(unittest.TestCase):
