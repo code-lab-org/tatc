@@ -18,10 +18,10 @@ from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, computed_field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from .._core.angles import wrap_degrees
-from .._core.time import check_aware, to_utc
+from .._core.time import check_aware, get_elapsed_time, shift_time, to_utc
 from ..constants import EARTH_MEAN_RADIUS, EARTH_MU
 from ..schemas.orbit import AllOrbits, GeneralPerturbationsOrbit
 from ..schemas.orbit.gp_elements import GeneralPerturbationsElements
@@ -39,6 +39,15 @@ Sun, which transfers leave out."""
 
 _TOLERANCE = 1e-9
 """The tolerance of angles (degrees) and coasts (seconds), for rounding."""
+
+_SAME_ALTITUDE = 1e-3
+"""The difference of altitudes (meters) below which they are the same, well
+above the rounding of a semimajor axis converted from a mean motion."""
+
+_NODE_TOLERANCE = 1.0
+"""The most by which a transfer to a phase may miss its node (degrees): more
+than a drift between orbits of one inclination does in a revolution of phase,
+near-equatorial ones aside."""
 
 _ZOOMS = 8
 """The refinements of the search of drift altitudes, each of an eighth of the
@@ -109,7 +118,6 @@ class OrbitTransfer(BaseModel):
         + "transfer, without drag.",
     )
 
-    @computed_field  # type: ignore[prop-decorator]
     @property
     def delta_v(self) -> float:
         """float: The total velocity (meters per second)."""
@@ -118,7 +126,7 @@ class OrbitTransfer(BaseModel):
     @property
     def duration(self) -> timedelta:
         """datetime.timedelta: The time from the start to the arrival."""
-        return self.end - self.start
+        return get_elapsed_time(self.start, self.end)
 
     def to_frame(self) -> pd.DataFrame:
         """
@@ -219,6 +227,21 @@ def _wrap_half(angle: float) -> float:
     return (angle + 180) % 360 - 180
 
 
+def _split_hohmann(start: float, end: float) -> tuple[float, float]:
+    """
+    Splits the time of a Hohmann transfer between two semimajor axes into the
+    times (seconds) in each circular orbit that together gain the phase of its
+    ellipse, half a revolution.
+    """
+    middle = (start + end) / 2
+    duration = float(semimajor_axis_to_orbit_period(middle)) / 2
+    first, last, mean = (axis**-1.5 for axis in (start, end, middle))
+    if first == last:
+        return duration / 2, duration / 2
+    fraction = min(max((mean - last) / (first - last), 0.0), 1.0)
+    return fraction * duration, (1 - fraction) * duration
+
+
 @dataclass(frozen=True)
 class _Problem:
     """
@@ -244,9 +267,9 @@ class _Problem:
         """
         Gets a maneuver between semimajor axes, which also changes the
         inclination if it `arrives` in the final orbit. The orbit steps from
-        one to the other midway through a Hohmann transfer, by when it gains
-        nearly the phase and node of the transfer's ellipse, and in equal
-        steps of velocity through a spiral.
+        one to the other about midway through a Hohmann transfer, when it
+        gains the phase of the transfer's ellipse (half a revolution, see
+        `_split_hohmann`), and in equal steps of velocity through a spiral.
         """
         first = self.inclination
         last = self.final_inclination if arrives else first
@@ -257,9 +280,9 @@ class _Problem:
         if start == end:
             return _Move([], plane)
         if self.acceleration is None:
-            half = float(semimajor_axis_to_orbit_period((start + end) / 2)) / 4
+            before, after = _split_hohmann(start, end)
             return _Move(
-                [_Segment(half, start, first), _Segment(half, end, last)],
+                [_Segment(before, start, first), _Segment(after, end, last)],
                 float(compute_hohmann_delta_v(start, end)) + plane,
             )
         speeds = math.sqrt(EARTH_MU / start), math.sqrt(EARTH_MU / end)
@@ -313,7 +336,9 @@ class _Problem:
     def _get_coast(self, node: float, phase: float, rates: _Rates) -> float | None:
         """
         Gets the time to drift at rates relative to the final orbit for the
-        targets, after the maneuvers' own gain of the node and phase.
+        targets, after the maneuvers' own gain of the node and phase, or
+        `None` if none reaches them (the node within `_NODE_TOLERANCE`, if
+        there is a target of the phase, too).
         """
         coast = 0.0
         if self.node is not None:
@@ -334,6 +359,13 @@ class _Problem:
         if nearest < -_TOLERANCE and nearest + synodic >= 0:
             nearest += synodic
         if nearest < -_TOLERANCE or abs(nearest - coast) > synodic:
+            return None
+        # with a change of inclination, the phase may recur so slowly that the
+        # node drifts far from its target until then
+        if (
+            self.node is not None
+            and abs(rates.node * (nearest - coast)) > _NODE_TOLERANCE
+        ):
             return None
         return max(nearest, 0.0)
 
@@ -449,6 +481,10 @@ def _build_transfer(
     Builds a transfer from its plan, after the elements of the orbit before
     it (and the times of the switches between them), to which it adds.
     """
+
+    def after(seconds: float) -> datetime:
+        return shift_time(start, timedelta(seconds=seconds))
+
     coast = _Segment(plan.coast, plan.semimajor_axis, problem.inclination)
     segments = [
         *plan.departure.segments,
@@ -464,21 +500,21 @@ def _build_transfer(
     for key, group in groupby(timed, key=lambda item: item[1][1:]):
         begin = next(group)[0]
         if key != current:
-            time = start + timedelta(seconds=begin)
+            time = after(begin)
             elements.append(_propagate(elements[-1], time, *key))
             switches.append(time)
             current = key
     arrival = plan.departure.duration + plan.coast
     maneuvers = [
         OrbitManeuver(
-            start=start + timedelta(seconds=begin),
-            end=start + timedelta(seconds=begin + move.duration),
+            start=after(begin),
+            end=after(begin + move.duration),
             delta_v=move.delta_v,
-            initial_altitude=before - EARTH_MEAN_RADIUS,
-            final_altitude=after - EARTH_MEAN_RADIUS,
+            initial_altitude=origin - EARTH_MEAN_RADIUS,
+            final_altitude=target - EARTH_MEAN_RADIUS,
             inclination_change=change,
         )
-        for begin, move, before, after, change in (
+        for begin, move, origin, target, change in (
             (0.0, plan.departure, problem.initial, plan.semimajor_axis, 0.0),
             (
                 arrival,
@@ -493,7 +529,7 @@ def _build_transfer(
     node, phase = problem.gain(segments)
     return OrbitTransfer(
         start=start,
-        end=start + timedelta(seconds=plan.duration),
+        end=after(plan.duration),
         maneuvers=maneuvers,
         drift_altitude=plan.semimajor_axis - EARTH_MEAN_RADIUS,
         drift_time=timedelta(seconds=plan.coast),
@@ -576,8 +612,9 @@ def plan_transfer(
     A drift changes both, by nearly the same ratio at every altitude (hundreds
     of degrees of phase for each of the node). With targets of both, the
     transfer arrives at the phase, and near the node, by at most about half a
-    revolution of phase: some tenths of a degree. The changes achieved are
-    those of the transfer returned.
+    revolution of phase: some tenths of a degree, and never more than 1 degree
+    (as a change of inclination could otherwise cause). The changes achieved
+    are those of the transfer returned.
 
     The drift altitude follows from what is limited: the velocity (`delta_v`),
     for the soonest arrival, or the time (`duration`), for the least velocity
@@ -649,6 +686,8 @@ def plan_transfer(
     active = elements[-1]
     initial = float(active.get_semimajor_axis())
     final = initial if altitude is None else EARTH_MEAN_RADIUS + altitude
+    if abs(final - initial) <= _SAME_ALTITUDE:
+        final = initial
     seconds = None if duration is None else duration.total_seconds()
     _check_arguments(
         active.eccentricity,

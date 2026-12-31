@@ -7,21 +7,29 @@ Unit tests for the transfers between orbits of the tatc.sizing module.
 import math
 import unittest
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from tatc.analysis import collect_observations
+from tatc.analysis import collect_downlinks, collect_observations
 from tatc.constants import EARTH_MEAN_RADIUS, EARTH_MU
 from tatc.schemas import (
     CircularOrbit,
     GeneralPerturbationsOrbit,
     GeosynchronousOrbit,
+    GroundStation,
     Instrument,
     KeplerianOrbit,
     Point,
     Satellite,
 )
-from tatc.sizing import OrbitError, compute_transfer_delta_v, plan_transfer
+from tatc.sizing import (
+    OrbitError,
+    OrbitTransfer,
+    compute_transfer_delta_v,
+    plan_transfer,
+)
+from tatc.sizing.transfers import _split_hohmann
 from tatc.utils import compute_hohmann_delta_v
 
 START = datetime(2027, 1, 1, tzinfo=timezone.utc)
@@ -188,6 +196,31 @@ class TestPlanTransfer(unittest.TestCase):
                 self.assertAlmostEqual(transfer.node_change, -30, delta=0.25)
                 self.assert_arrives(orbit, transfer)
 
+    def test_node_and_phase_with_inclination(self):
+        """
+        Tests that targets of both are reached with a change of inclination,
+        by which the phase may recur so slowly that the node would drift tens
+        of degrees until it does.
+        """
+        orbit = circular(800e3, 72)
+        for change, limits in (
+            (-1, {"duration": 200 * DAY}),
+            (-2, {"duration": 200 * DAY}),
+            (1, {"delta_v": 300}),
+        ):
+            with self.subTest(change=change):
+                transfer = plan_transfer(
+                    orbit,
+                    START,
+                    node_change=-30,
+                    phase_change=60,
+                    inclination_change=change,
+                    **limits,
+                )
+                self.assertAlmostEqual(transfer.phase_change, 60, 6)
+                self.assertAlmostEqual(transfer.node_change, -30, delta=1)
+                self.assert_arrives(orbit, transfer)
+
     def test_inclination(self):
         """
         Tests that a change of inclination costs as `compute_transfer_delta_v`
@@ -206,13 +239,22 @@ class TestPlanTransfer(unittest.TestCase):
 
     def test_hohmann_phase(self):
         """
-        Tests that the step midway through a Hohmann transfer gains the phase
-        of its ellipse, half a revolution, to a hundredth of a degree.
+        Tests that the step of a Hohmann transfer gains the phase of its
+        ellipse, half a revolution, between any altitudes, in either direction.
         """
+        for altitudes in ((510e3, 560e3), (516e3, 2752e3), (5900e3, 500e3)):
+            with self.subTest(altitudes=altitudes):
+                radii = [EARTH_MEAN_RADIUS + altitude for altitude in altitudes]
+                times = _split_hohmann(*radii)
+                self.assertAlmostEqual(
+                    sum(times), math.pi * math.sqrt((sum(radii) / 2) ** 3 / EARTH_MU), 6
+                )
+                stepped = sum(
+                    t * math.sqrt(EARTH_MU / r**3) for t, r in zip(times, radii)
+                )
+                self.assertAlmostEqual(math.degrees(stepped), 180, 6)
         low, high = EARTH_MEAN_RADIUS + 510e3, EARTH_MEAN_RADIUS + 560e3
         half = math.pi * math.sqrt(((low + high) / 2) ** 3 / EARTH_MU)
-        stepped = sum(math.sqrt(EARTH_MU / r**3) for r in (low, high)) * half / 2
-        self.assertAlmostEqual(math.degrees(stepped), 180, delta=0.01)
         transfer = plan_transfer(circular(510e3, 60), START, altitude=560e3)
         self.assertAlmostEqual(transfer.duration.total_seconds(), half, 3)
         self.assertAlmostEqual(transfer.delta_v, compute_hohmann_delta_v(low, high))
@@ -251,6 +293,51 @@ class TestPlanTransfer(unittest.TestCase):
         self.assertEqual(transfer.orbit.elements, orbit.to_gp_orbit().elements)
         self.assertEqual(len(transfer.to_frame()), 0)
         self.assertIn("delta_v", transfer.to_frame())
+
+    def test_same_altitude(self):
+        """
+        Tests that the altitude of the orbit itself, given explicitly, is no
+        change, whatever the rounding of its mean motion.
+        """
+        for altitude in (500e3, 516e3, 550e3, 600e3, 700e3, 800e3):
+            with self.subTest(altitude=altitude):
+                transfer = plan_transfer(
+                    circular(altitude, 60), START, altitude=altitude
+                )
+                self.assertEqual(transfer.maneuvers, [])
+                self.assertEqual(transfer.duration, timedelta(0))
+
+    def test_time_zone(self):
+        """
+        Tests that a transfer from a time in another time zone, whose clocks
+        change before its arrival, is the same as from that time in UTC.
+        """
+        orbit = circular(516e3, 72)
+        wanted = {"altitude": 800e3, "node_change": -30}
+        zone = ZoneInfo("America/New_York")
+        utc = plan_transfer(orbit, START, **wanted)
+        local = plan_transfer(orbit, START.astimezone(zone), **wanted)
+        self.assertNotEqual(local.start.utcoffset(), local.end.utcoffset())
+        self.assertEqual(local.end.astimezone(timezone.utc), utc.end)
+        self.assertEqual(local.duration, utc.duration)
+        for a, b in zip(local.maneuvers, utc.maneuvers):
+            self.assertEqual(a.start.astimezone(timezone.utc), b.start)
+            self.assertEqual(a.end.astimezone(timezone.utc), b.end)
+        a, b = local.orbit.elements[-1], utc.orbit.elements[-1]
+        self.assertEqual(a.epoch.astimezone(timezone.utc), b.epoch)
+        self.assertAlmostEqual(a.mean_anomaly, b.mean_anomaly, 6)
+
+    def test_round_trip(self):
+        """
+        Tests that a transfer is read back from what it writes.
+        """
+        transfer = plan_transfer(circular(500e3, 60), START, altitude=550e3)
+        for copy in (
+            OrbitTransfer.model_validate_json(transfer.model_dump_json()),
+            OrbitTransfer.model_validate(transfer.model_dump()),
+        ):
+            self.assertEqual(copy, transfer)
+            self.assertEqual(copy.delta_v, transfer.delta_v)
 
     def test_continues(self):
         """
@@ -295,7 +382,7 @@ class TestPlanTransfer(unittest.TestCase):
         transfer = plan_transfer(orbit, START + DAY, altitude=560e3)
         switch = transfer.orbit.element_switch_times[0]
         self.assertAlmostEqual(
-            (switch - transfer.start) / (transfer.end - transfer.start), 0.5, 6
+            (switch - transfer.start) / (transfer.end - transfer.start), 0.5, 2
         )
         instruments = [Instrument(name="Camera", field_of_regard=90)]
         point = Point(id=0, latitude=40, longitude=-100)
@@ -313,6 +400,46 @@ class TestPlanTransfer(unittest.TestCase):
         self.assertEqual(len(epochs), len(expected))
         for epoch, other in zip(epochs, expected):
             self.assertLess(abs((epoch - other).total_seconds()), 0.01)
+
+    def test_observations_after_raise(self):
+        """
+        Tests that observations and downlinks after a transfer to a much
+        higher orbit are those of that orbit, which sees farther than the
+        first.
+        """
+        transfer = plan_transfer(circular(500e3, 72), START, altitude=1200e3)
+        after = GeneralPerturbationsOrbit(elements=transfer.orbit.elements[-1:])
+        instruments = [Instrument(name="Camera", field_of_regard=170)]
+        points = [
+            Point(id=k, latitude=-75 + 30 * k, longitude=-170 + 60 * k)
+            for k in range(6)
+        ]
+        station = GroundStation(
+            name="G", latitude=64, longitude=-147, min_elevation_angle=5
+        )
+        window = transfer.end, transfer.end + 2 * DAY
+        observed, contacts = (
+            [
+                collect(target, satellite, *window)
+                for satellite in (
+                    Satellite(name="A", orbit=orbit, instruments=instruments)
+                    for orbit in (transfer.orbit, after)
+                )
+            ]
+            for collect, target in (
+                (collect_observations, points),
+                (collect_downlinks, station),
+            )
+        )
+        for moved, expected in (observed, contacts):
+            self.assertGreater(len(expected), 10)
+            self.assertEqual(len(moved), len(expected))
+            for column in ("start", "end"):
+                errors = (
+                    moved[column].reset_index(drop=True)
+                    - expected[column].reset_index(drop=True)
+                ).dt.total_seconds()
+                self.assertLess(errors.abs().max(), 0.01)
 
     def test_unreachable(self):
         """
