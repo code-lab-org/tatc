@@ -40,6 +40,7 @@ from tatc.tradespace.missions.expectations import (
 )
 from tatc.tradespace.missions.mission import Capability, MissionWindows, evaluate_phases
 from tatc.tradespace.missions.simulation import _Simulation
+from tatc.tradespace.nodes import Infeasible
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 LEAVE = RestorationPolicy(restore=False, respacings=9, respace_years=0.05)
@@ -209,6 +210,28 @@ class TestRespacing(unittest.TestCase):
             self.assertEqual(history.respacings, 0)
             self.assertEqual(history.respaced, [])
 
+    def test_restored_at_once(self):
+        """Satellites stay, and keep their moves, if the one that failed is restored
+        as soon as it is known."""
+        for options in (
+            {"ground_spares": 1},
+            {"orbit_spares": 1, "drift_years": 0},
+            {},
+        ):
+            with self.subTest(**options):
+                policy = RestorationPolicy(respacings=2, respace_years=0.05, **options)
+                history = _simulate(_plan(policy), {(0, 2, 0): 1.0})
+                self.assertEqual([r.restored for r in history.restorations], [1.1])
+                self.assertEqual(history.respacings, 0)
+                self.assertEqual(history.respaced, [])
+        # ... so that they can move after another fails, restored later
+        policy = RestorationPolicy(
+            respacings=2, respace_years=0.05, ground_spares=1, procurement_years=1
+        )
+        history = _simulate(_plan(policy), {(0, 2, 0): 1.0, (0, 5, 0): 3.0})
+        self.assertEqual({r.time for r in history.respaced}, {3.15})
+        self.assertEqual(history.respacings, 8)
+
     def test_moves_left(self):
         """A plane stays as it is once a satellite has no moves left, which one
         that replaces it has again, in its place."""
@@ -248,6 +271,25 @@ class TestRespacing(unittest.TestCase):
         self.assertAlmostEqual(days, expected, places=3)
         self.assertLess(days, 10)
 
+    def test_infeasible(self):
+        """A plane along which satellites cannot move is infeasible when it is
+        planned, whether or not any fails, unless the time is given."""
+        satellites = [
+            satellite.model_copy(
+                update={
+                    "orbit": satellite.orbit.model_copy(update={"mean_altitude": 8e6})
+                }
+            )
+            for satellite in _satellites()
+        ]
+        options = {
+            "capability": _capability(satellites),
+            "transfers": MissionTransfers(delta_v=20),
+        }
+        with self.assertRaisesRegex(Infeasible, "225 minutes"):
+            _plan(RestorationPolicy(restore=False, respacings=1), **options)
+        _plan(LEAVE, **options)
+
     def test_other_planes(self):
         """Only the satellites of the plane of one that failed move."""
         deployment = _plan(planes=2)
@@ -268,6 +310,22 @@ class TestRespacing(unittest.TestCase):
             self.assertEqual(history.shifted(1.9)[0, 3], -24)
             self.assertTrue(all(r.end == 2 for r in history.respaced if r.plane == 0))
             self.assertEqual(history.respacings, moves)
+
+    def test_reconfigured_in_turn(self):
+        """Satellites keep count of their moves through a plane that is reconfigured
+        while they are on their way to it."""
+        policy = RestorationPolicy(restore=False, respacings=1, respace_years=0.05)
+        for second in (2.5, 2.05):
+            with self.subTest(second=second):
+                stages = [
+                    Stage([1], 2.0, reconfigure=[0], transfer_years=0.1),
+                    Stage([2], second, reconfigure=[1], transfer_years=0.1),
+                ]
+                deployment = _plan(policy, planes=3, stages=stages)
+                history = _simulate(deployment, {(0, 2, 0): 1.0})
+                self.assertEqual(len(history.moves), 10)
+                self.assertEqual(history.respacings, 4)
+                self.assertEqual({r.plane for r in history.respaced}, {0})
 
     def test_launch(self):
         """Satellites lost in a launch are missing from their plane."""

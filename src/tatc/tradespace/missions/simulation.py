@@ -278,7 +278,10 @@ class _Simulation:
     # --- events
 
     def _push(self, time: float, event: str, *payload: Any) -> None:
-        heapq.heappush(self.events, (time, next(self.counter), event, payload))
+        # (satellites move along their planes after all else at a time, such as the
+        # restoration of the one that failed)
+        order = (time, event == "respace", next(self.counter))
+        heapq.heappush(self.events, (order, event, payload))
 
     def run(self) -> MissionHistory:
         """Runs the simulation, returning the history of the mission."""
@@ -299,7 +302,7 @@ class _Simulation:
                 self._push(self.deployment.begin + time, "decide", index)
         steps = 0
         while self.events:
-            time, _, event, payload = heapq.heappop(self.events)
+            (time, *_), event, payload = heapq.heappop(self.events)
             if time >= self.end:
                 break
             steps += 1
@@ -694,7 +697,6 @@ class _Simulation:
         if dies < self.end:
             self._push(dies, "fail", plane, position, generation)
         if self.spacing is not None:
-            # (after the others that arrive at the time)
             self._push(time, "respace", plane)
 
     def _send(
@@ -745,10 +747,12 @@ class _Simulation:
         dies: float,
         source: str | None,
         lost: bool,
+        moves: int = 0,
     ) -> None:
         """
         A satellite launched (or moved, without a generation yet) to a position
-        arrives there, or fails on the way. If the plane was reconfigured
+        arrives there, or fails on the way, having moved along the planes that it
+        left (see `RestorationPolicy.respacings`). If the plane was reconfigured
         meanwhile, it goes on to the next position of the satellites moved from
         there, if any (see `_on_reconfigure`).
         """
@@ -758,16 +762,15 @@ class _Simulation:
         if lost:
             self._lose(time, plane, position, source)
         elif plane in self.retired:
-            self._go_on(time, (plane, position), dies, source)
+            self._go_on(time, (plane, position), dies, source, moves)
         elif generation is not None:
             self._settle(time, plane, position, generation, dies, source)
         elif slot.up is None or source is not None:
             # (or else its planned replacement is there already)
             generation = self._next_generation(slot)
             self._settle(time, plane, position, generation, dies, source)
-            if source is None and slot.generation == generation:
-                # (with the moves that it made in the plane it left)
-                slot.moves = self.slots[self.origins[plane, position]].moves
+            if slot.generation == generation:
+                slot.moves = moves
 
     def _on_placed(self, time: float, plane: int, position: int) -> None:
         """
@@ -778,10 +781,15 @@ class _Simulation:
         slot = self.slots[plane, position]
         if slot.up is not None:
             self._close(plane, position, time)
-            self._go_on(time, (plane, position), slot.dies, None)
+            self._go_on(time, (plane, position), slot.dies, None, slot.moves)
 
     def _go_on(
-        self, time: float, origin: tuple[int, int], dies: float, source: str | None
+        self,
+        time: float,
+        origin: tuple[int, int],
+        dies: float,
+        source: str | None,
+        moves: int,
     ) -> None:
         """
         A satellite in a plane reconfigured moves to the next position of those
@@ -790,7 +798,7 @@ class _Simulation:
         """
         target = self._target(*origin)
         if target is not None and (source is not None or self.slots[target].up is None):
-            self._move(time, origin, dies, source)
+            self._move(time, origin, dies, source, moves)
 
     def _settle(
         self,
@@ -839,10 +847,12 @@ class _Simulation:
         origin: tuple[int, int],
         dies: float,
         source: str | None,
+        moves: int,
     ) -> None:
         """Moves a satellite of a source (see `_send`) to the position of those
         moved from its own, where it arrives after the transfer, whose time is
-        given or computed (if it does not fail before)."""
+        given or computed (if it does not fail before), with the moves that it
+        made along its planes."""
         target = self.history.moved_to[origin]
         transfer = self.moving_years[origin]
         if transfer is None:
@@ -855,7 +865,7 @@ class _Simulation:
             self.slots[target].coming += 1
         lost = dies < arrival  # (fails in transfer)
         end = dies if lost else arrival
-        self._push(end, "settle", *target, None, dies, source, lost)
+        self._push(end, "settle", *target, None, dies, source, lost, moves)
 
     def _close(self, plane: int, position: int, time: float) -> None:
         slot = self.slots[plane, position]
@@ -963,7 +973,7 @@ class _Simulation:
                 self._push(arrival, "placed", *origin)
             else:
                 self._close(*origin, time)
-                self._go_on(time, origin, slot.dies, None)
+                self._go_on(time, origin, slot.dies, None, slot.moves)
         moved = {source for source, _ in pairs}
         for plane in retiring:
             for position in range(self.deployment.planes[plane].satellites):

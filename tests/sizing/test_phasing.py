@@ -67,6 +67,19 @@ class TestDragPhasing(unittest.TestCase):
                 found = self._compute(change, drift_rate=drift) * JULIAN_YEAR_S
                 self.assertAlmostEqual(found / min(times), 1, delta=0.02)
 
+    def test_first_rest(self):
+        """The changes about that of the first rest, between those for which one or
+        the other satellite sinks first, are reached in times without a gap."""
+        for drift, change in ((1.0, 3.915), (3.0, 35.17), (-3.0, -35.17)):
+            with self.subTest(drift=drift):
+                times = [
+                    compute_drag_phasing_time(
+                        500e3, 97.4, change + offset, BALLISTIC, drift_rate=drift
+                    )
+                    for offset in np.linspace(-0.05, 0.05, 41)
+                ]
+                self.assertLess(max(times), 1.25 * min(times))
+
     def test_trends(self):
         """Phasing is faster in denser air, and by a larger ratio of areas."""
         base = self._compute(180)

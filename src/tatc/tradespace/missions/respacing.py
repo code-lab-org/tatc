@@ -65,6 +65,8 @@ class PlaneSpacing:
     Raises:
         ValueError: If the satellites, or a function to observe them in other
             places, are not given, or if those of a plane are not evenly spaced.
+        Infeasible: If the time that they take is computed, and those of a plane
+            cannot move along it.
     """
 
     def __init__(
@@ -102,6 +104,11 @@ class PlaneSpacing:
             for index, (start, stop) in enumerate(zip(offsets[:-1], offsets[1:]))
         ]
         self._memory: dict[tuple[int, frozenset[int]], dict[int, float]] = {}
+        # (planned for a first failure, so that whether a design is feasible does
+        # not depend on the failures that a simulation draws)
+        for plane, slots in enumerate(self.slots):
+            if len(slots) > 2:
+                self.get_years(plane, max(self.get_shifts(plane, [0]).values()))
 
     def get_shifts(self, plane: int, missing: Collection[int]) -> dict[int, float]:
         """

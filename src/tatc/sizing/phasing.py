@@ -32,6 +32,12 @@ def _get_time(
     each of the times (seconds) a relative rate (from zero, increasing); or NaN if
     there is none within the times.
     """
+    if 0 < abs(rate) < gains[-1]:
+        # the first rest, after one of them has the higher drag throughout, from
+        # which the changes that follow each order of the drags are apart
+        index = np.searchsorted(gains, abs(rate))
+        times = np.insert(times, index, np.interp(abs(rate), gains, times))
+        gains = np.insert(gains, index, abs(rate))
     angles = np.concatenate(
         [[0], np.cumsum(np.diff(times) * (gains[1:] + gains[:-1]) / 2)]
     )
