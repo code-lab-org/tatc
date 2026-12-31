@@ -17,7 +17,8 @@ from __future__ import annotations
 import dataclasses
 import math
 import numbers
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import timedelta
 from typing import Any
 
 import numpy as np
@@ -34,7 +35,7 @@ from .events import _per_type
 from .expectations import ExactExpectationsError, exact_expectations
 from .failures import FailureModel, RestorationPolicy
 from .histories import _history_statistics, evaluate_histories, summarize_histories
-from .mission import Capability, Mission
+from .mission import Capability, Mission, MissionWindows
 from ..nodes import Infeasible
 from ..references import Reference, _number, configure, value_of
 from .simulation import Sampling, _check_sampling
@@ -250,6 +251,24 @@ class MissionPlan:
         SIZING = SpacecraftSizing(payload_mass_fraction=0.3, drag_area=1.5, specific_impulse=220)
         PLAN = MissionPlan(SCHEDULE, COST_MODEL, sizing=SIZING)
 
+    The capability of the satellites operating at each time (of the phases of
+    the mission, for the rules of its stages, and for its income) is
+    evaluated over the one window of the observations, as if the geometry of
+    the constellation and the season were those of its first launch
+    throughout (see `evaluate_phases`). With `window_years`, it is evaluated
+    over the windows of an interval at a time (see `MissionWindows`), the
+    first launch at the start of the observations: such as `0.25` for shells
+    of different altitudes or inclinations, whose planes drift apart over
+    months, or for metrics that vary with the seasons. Metrics that analyze a
+    period must take the `start` and `end` of each window (see
+    `ObservationStudy`): over the fixed period of the first, they would find
+    no observations of the others. The metrics of every
+    satellite of a design remain those of the first window. Give satellites
+    orbits that hold over the mission, as those of `build_constellation` do
+    (and an element set does with `remove_drag`)::
+
+        PLAN = MissionPlan(SCHEDULE, COST_MODEL, window_years=0.25)
+
     The growth of the costs of the components of the cost model (see
     `Component`) is drawn from scores that are values of the design (such as
     a group of `risk_space`), shared by designs that share components::
@@ -294,6 +313,10 @@ class MissionPlan:
             `Periods.metric`), whose net present value the evaluations
             record (see `CashFlows.metrics`), with the costs, or a function
             of the design that gives it (such as a fee of the design).
+        window_years (float | Reference | None): The longest interval of the
+            mission of which one window is evaluated (see `MissionWindows`),
+            or `None` to evaluate all of it over the one window of the
+            observations.
     """
 
     schedule: DeploymentSchedule | Reference
@@ -307,6 +330,7 @@ class MissionPlan:
     scores: Reference | None = None
     sizing: SpacecraftSizing | Reference | None = None
     income: Sequence[Income] | Reference = ()
+    window_years: float | Reference | None = None
 
     def _references(self) -> list[tuple[str, Any]]:
         """
@@ -323,6 +347,7 @@ class MissionPlan:
             ("MissionPlan scores", self.scores),
             ("MissionPlan sizing", self.sizing),
             ("MissionPlan income", self.income),
+            ("MissionPlan window_years", self.window_years),
         ]
         for name, value in (("growth", self.growth), ("masses", self.masses)):
             references.append((f"MissionPlan {name}", value))
@@ -333,6 +358,19 @@ class MissionPlan:
                         (f"MissionPlan {name}[{key!r}][{kind!r}]", number)
                     )
         return references
+
+    def _windows_of(
+        self, design: Design, observe: Callable[[timedelta], pd.DataFrame]
+    ) -> MissionWindows | None:
+        """
+        Gets the windows of the mission of a design, whose observations a
+        function gives, or `None` if it is evaluated over one.
+        """
+        years = _numbers(design, self.window_years)
+        if years is None:
+            return None
+        schedule = _resolve(design, self.schedule, DeploymentSchedule)
+        return MissionWindows(schedule.years, float(years), observe)
 
     def _policy_of(self, design: Design) -> RestorationPolicy:
         """
@@ -554,10 +592,13 @@ class Failures:
     the exact expectations over the failures (see `exact_expectations`) if
     they apply: if the deployment is not staged (see `Stage`, whose rules
     make its launches depend on the history) and has at most `MAX_SETS`
-    (4,096) sets of satellites to enumerate, which is known before they are
-    enumerated; otherwise (such as for constellations of more than about 12
-    satellites, whose sets would cost far more evaluations than the
-    histories) they are the means of the histories.
+    (4,096) sets of satellites to enumerate (in each window of the mission on
+    average, if several, see `MissionPlan.window_years`), which is known
+    before they are enumerated; otherwise (such as for constellations of
+    more than about 12 satellites, whose sets would cost far more
+    evaluations than the histories) they are the means of the histories, of
+    which designs near that limit need enough to compare with those of exact
+    means.
 
     With a `stress`, the failures of satellites and launches are drawn from
     stressed distributions for importance sampling (see

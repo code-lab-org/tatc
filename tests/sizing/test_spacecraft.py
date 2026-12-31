@@ -26,6 +26,7 @@ from tatc.sizing import (
     DisposalRule,
     OrbitError,
     PowerSystem,
+    SizedSpacecraft,
     SpacecraftSizing,
     compute_budget_propellant_mass,
     compute_collision_probability,
@@ -93,6 +94,12 @@ class TestSizeSpacecraft(unittest.TestCase):
         self.assertAlmostEqual(sized.resources.launch_mass, 160 + sized.propellant_mass)
         self.assertEqual(sized.resources.design_life, 5)
         self.assertTrue(sized.feasible)
+        # it is read back, with its budgets, from what it writes
+        for copy in (
+            SizedSpacecraft.model_validate(sized.model_dump()),
+            SizedSpacecraft.model_validate_json(sized.model_dump_json()),
+        ):
+            self.assertEqual(copy, sized)
 
     def test_resources_take_precedence(self):
         """

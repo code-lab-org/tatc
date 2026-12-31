@@ -363,7 +363,12 @@ class _Simulation:
                     None
                     if capability is None
                     # pylint: disable-next=protected-access
-                    else partial(capability._at, self.deployment.planes, operating)
+                    else partial(
+                        capability._at,
+                        self.deployment.planes,
+                        operating,
+                        time - self.deployment.begin,
+                    )
                 ),
                 self.scenario,
             )

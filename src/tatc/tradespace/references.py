@@ -26,7 +26,9 @@ A function of a study's results (such as the evaluation function of a
 `design` (other than its first parameter, which is given what it is of,
 such as what a design builds) is given the realized design as it, as for a
 function that depends on values of the design other than those it is
-given.
+given. The metrics of an `ObservationStudy` that take keywords named `start`
+and `end`, without values of their own, are given the period of their
+observations as them.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -37,6 +39,7 @@ import dataclasses
 import inspect
 import numbers
 from collections.abc import Callable, Iterable, Mapping
+from datetime import datetime
 from functools import partial
 from typing import Any
 
@@ -182,26 +185,32 @@ def configure(base: Any, values: Any = None, **overrides: Any) -> Any:
     return dataclasses.replace(base, **{**changes, **overrides})
 
 
-def _takes_design(function: Callable[..., Any]) -> bool:
+def _get_keywords(function: Callable[..., Any]) -> dict[str, Any]:
     """
-    Whether a function takes a keyword named `design` (a parameter named
-    `design` that may be given by keyword), by which the parts of studies
-    give it the realized design (see `_given_design`), other than its first
+    Gets the parameters of a function that may be given by keyword, with
+    their defaults (`inspect.Parameter.empty` if none), other than its first
     parameter, which is given what the function is of (such as what a design
     builds, or its observations), whatever its name.
     """
     try:
         parameters = list(inspect.signature(function).parameters.values())
     except (TypeError, ValueError):  # such as of some built-in functions
-        return False
-    return any(
-        parameter.name == "design"
-        and (
-            parameter.kind == inspect.Parameter.KEYWORD_ONLY
-            or (parameter.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD and i > 0)
-        )
+        return {}
+    return {
+        parameter.name: parameter.default
         for i, parameter in enumerate(parameters)
-    )
+        if parameter.kind == inspect.Parameter.KEYWORD_ONLY
+        or (parameter.kind == inspect.Parameter.POSITIONAL_OR_KEYWORD and i > 0)
+    }
+
+
+def _takes_design(function: Callable[..., Any]) -> bool:
+    """
+    Whether a function takes a keyword named `design` (see `_get_keywords`),
+    by which the parts of studies give it the realized design (see
+    `_given_design`).
+    """
+    return "design" in _get_keywords(function)
 
 
 def _given_design(function: Callable[..., Any], design: Design) -> Callable[..., Any]:
@@ -213,3 +222,25 @@ def _given_design(function: Callable[..., Any], design: Design) -> Callable[...,
         outcome = _given_design(evaluate, realized)(built)
     """
     return partial(function, design=design) if _takes_design(function) else function
+
+
+def _given_period(
+    function: Callable[..., Any], period: tuple[datetime, datetime] | None
+) -> Callable[..., Any]:
+    """
+    Gets a function of its other arguments: the function given the start and
+    end of the period of its observations, if any, as its keywords `start`
+    and `end`, those of them that it takes (see `_get_keywords`) and that do
+    not have a value already (a default other than `None`, such as one bound
+    by `functools.partial`), or the function itself.
+    """
+    if period is None:
+        return function
+    keywords = _get_keywords(function)
+    given = {
+        name: time
+        for name, time in zip(("start", "end"), period)
+        if name in keywords
+        and (keywords[name] is None or keywords[name] is inspect.Parameter.empty)
+    }
+    return partial(function, **given) if given else function

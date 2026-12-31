@@ -24,6 +24,7 @@ from ..constants import (
 from ..schemas.orbit import AllOrbits
 from ..utils.atmosphere import YEAR_S
 from ..utils.orbital import mean_motion_to_semimajor_axis
+from ._totals import TotaledBudget
 from .orbits import MAX_ECCENTRICITY
 
 GEOSYNCHRONOUS_ALTITUDE = (
@@ -123,13 +124,11 @@ class StationKeeping(BaseModel):
     )
 
 
-class StationKeepingBudget(BaseModel):
+class StationKeepingBudget(TotaledBudget):
     """
     The velocity (meters per second) of the station-keeping of a spacecraft
     over its life (see `compute_station_keeping`).
     """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     inclination: float = Field(0.0, ge=0, description="To hold its inclination.")
     perigee: float = Field(

@@ -15,19 +15,22 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 import pandas as pd
 
+from ..._core.time import get_elapsed_time, shift_time
+from ...constants import JULIAN_YEAR_S
 from ...schemas import Satellite
 from .cache import get_satellite_key
 from ..criteria import Requirement
 from .events import Launch, PlannedPlane, Production, count_launches
 from ..memory import Forgetful
-from ..references import _given_design
+from ..references import _given_design, _given_period
 
 if TYPE_CHECKING:
     from .cashflows import Economics
@@ -501,11 +504,14 @@ def evaluate_phases(
     nodes of shells of different inclinations or altitudes (which precess at
     different rates), the drift of the local times of planes that are not
     sun-synchronous, and seasons (for metrics that depend on the sun, or on
-    fields that vary with the seasons). Replicates average over these if the
-    epoch of the window is an uncertain parameter drawn over the mission (see
-    `Observations`), as are the relative nodes of shells (such as the nodes
-    of `planes_space`). A constellation whose planes share an altitude and
-    inclination keeps its geometry, so that only seasons remain.
+    fields that vary with the seasons). The phases of a plan with several
+    windows (see `MissionPlan.window_years` and `MissionWindows`) are
+    evaluated at their own dates instead. Replicates of one window average
+    over these if the epoch of the window is an uncertain parameter drawn
+    over the mission (see `Observations`), as are the relative nodes of
+    shells (such as the nodes of `planes_space`). A constellation whose
+    planes share an altitude and inclination keeps its geometry, so that
+    only seasons remain.
 
     Args:
         phases (Sequence[Phase]): The phases (see `MissionHistory.phases`).
@@ -522,7 +528,11 @@ def evaluate_phases(
             number of `satellites`, and metrics
     """
     given = _given_design(metric, design)
-    return _evaluate_phases(phases, observations, lambda subset, _: given(subset()))
+    return _evaluate_phases(
+        phases,
+        lambda phase: given(_subset(observations, frozenset(phase.satellites))),
+        lambda phase: frozenset(phase.satellites),
+    )
 
 
 def summarize_phases(
@@ -579,27 +589,26 @@ def summarize_phases(
 
 def _evaluate_phases(
     phases: Sequence[Phase],
-    observations: pd.DataFrame,
-    metric: Callable[[Callable[[], pd.DataFrame], frozenset], Mapping[str, float]],
+    metric: Callable[[Phase], Mapping[str, float]],
+    key: Callable[[Phase], Any],
 ) -> pd.DataFrame:
     """
-    Evaluates phases with a metric of a function that gets their
-    observations (only if needed) and the names of their satellites (see
-    `evaluate_phases`), each set of satellites once.
+    Evaluates phases with their metrics (see `evaluate_phases`), once for
+    those of the same key (such as of the same satellites).
     """
-    rows, evaluated = [], {}
+    rows: list[dict] = []
+    evaluated: dict[Any, dict] = {}
     for phase in phases:
-        names = frozenset(phase.satellites)
-        if names not in evaluated:
-            subset = partial(_subset, observations, names)
-            evaluated[names] = dict(metric(subset, names))
+        name = key(phase)
+        if name not in evaluated:
+            evaluated[name] = dict(metric(phase))
         rows.append(
             {
                 "start": phase.start,
                 "end": phase.end,
                 "duration": phase.duration,
                 "satellites": len(phase.satellites),
-                **evaluated[names],
+                **evaluated[name],
             }
         )
     return pd.DataFrame(rows)
@@ -627,6 +636,96 @@ def _subset(
     return observations.iloc[0:0]
 
 
+@dataclass(frozen=True)
+class MissionWindows:
+    """
+    The windows over which the phases of a mission are evaluated at their own
+    dates (see `Capability`), rather than all over the one window of its
+    first launch (see `evaluate_phases`): one in each of the equal intervals
+    of at most `window_years` into which the mission is divided, at the
+    middle of the interval, a whole number of days after the window of the
+    first launch (which it follows at the same time of day). The satellites'
+    orbits are propagated to each window, so that shells of different
+    altitudes or inclinations drift apart, and local times and seasons change,
+    over the mission, as if each satellite held its own orbit against drag.
+
+    Intervals much shorter than the drifts and seasons approximate the mean
+    of a metric over the mission closely (as the midpoint rule does), at the
+    cost of the observations of every platform in each window.
+    """
+
+    mission_years: float
+    """float: The duration of the mission (years)."""
+    window_years: float
+    """float: The longest interval (years) of which a window is evaluated."""
+    observe: Callable[[timedelta], pd.DataFrame] = field(repr=False)
+    """Callable: A function of the time from the window of the first launch
+    to another that gives the observations of every platform over it (as
+    those of a `Capability`)."""
+
+    def __post_init__(self):
+        if not self.mission_years > 0:
+            raise ValueError("mission_years must be positive")
+        if not self.window_years > 0:
+            raise ValueError("window_years must be positive")
+
+    @cached_property
+    def count(self) -> int:
+        """int: The number of windows."""
+        return max(math.ceil(self.mission_years / self.window_years - 1e-9), 1)
+
+    @cached_property
+    def bounds(self) -> np.ndarray:
+        """numpy.ndarray: The bounds of the intervals (years after the first
+        launch), from 0 to the end of the mission."""
+        return np.linspace(0, self.mission_years, self.count + 1)
+
+    def index(self, since_launch: float) -> int:
+        """
+        Gets the interval of a time.
+
+        Args:
+            since_launch (float): The time (years after the first launch).
+
+        Returns:
+            int: the index of the interval (the first, or last, of a time
+                before, or after, the mission)
+        """
+        index = math.floor(since_launch / self.mission_years * self.count + 1e-9)
+        return min(max(index, 0), self.count - 1)
+
+    def shift(self, index: int) -> timedelta:
+        """
+        Gets the time from the window of the first launch to that of an
+        interval.
+
+        Args:
+            index (int): The interval.
+
+        Returns:
+            timedelta: the time, in whole days
+        """
+        middle = (index + 0.5) * self.mission_years / self.count
+        return timedelta(days=round(middle * JULIAN_YEAR_S / 86400))
+
+
+def _split_phases(phases: Sequence[Phase], bounds: np.ndarray) -> list[Phase]:
+    """
+    Splits the phases of a mission, the first of which starts it, at bounds
+    (years after the first launch).
+    """
+    split = []
+    for phase in phases:
+        times = phases[0].start + bounds
+        inside = times[(times > phase.start + 1e-9) & (times < phase.end - 1e-9)]
+        edges = [phase.start, *inside.tolist(), phase.end]
+        split.extend(
+            replace(phase, start=start, end=end)
+            for start, end in zip(edges[:-1], edges[1:])
+        )
+    return split
+
+
 def _as_cache(metric: Callable[..., Mapping[str, float]] | PhaseCache) -> PhaseCache:
     """Gets a cache of a metric (see `PhaseCache`), or the cache given."""
     return metric if isinstance(metric, PhaseCache) else PhaseCache(metric)
@@ -646,7 +745,9 @@ class PhaseCache(Forgetful):
     the observations, see `evaluate_phases`), not on the names of the
     satellites. A metric with a parameter named `design` is given the design
     of the mission (see `Capability`), on which it must depend only through
-    what the context identifies (such as a scenario). Copies sent to the
+    what the context identifies (such as a scenario), and one with parameters
+    named `start` and `end` the period of the observations, which the context
+    identifies, too. Copies sent to the
     parallel workers of a study start with an empty memory, which the
     evaluations of a chunk share (consecutive evaluations of the same
     replicate, see `Study`).
@@ -680,10 +781,11 @@ class PhaseCache(Forgetful):
     def _metrics_of(
         self,
         keys: Mapping[str, str],
-        observations: pd.DataFrame,
+        observations: pd.DataFrame | Callable[[], pd.DataFrame],
         *,
         context: Any = None,
         design: Any = None,
+        period: tuple[datetime, datetime] | None = None,
         planned: frozenset | None = None,
     ) -> dict[str, float]:
         """
@@ -691,16 +793,19 @@ class PhaseCache(Forgetful):
         in the cache (by their names in the observations), from the cache if
         they are in it (keyed by the context and the keys, with those of
         satellites of the same content counted, as each observes), or else
-        of their observations (and kept, with those of the platforms that are
-        not `planned`, if given, see `_subset`, which the context must
-        identify), given the design if the metric takes one.
+        of their observations (or of a function that gets them, called only
+        then), kept with those of the platforms that are not `planned`, if
+        given (see `_subset`), which the context must identify, given the
+        design and the period of the observations if the metric takes them.
         """
         key = (context, tuple(sorted(keys.values())))
         if key in self._memory:
             self.hits += 1
         else:
             self.misses += 1
-            metric = _given_design(self.metric, design)
+            metric = _given_period(_given_design(self.metric, design), period)
+            if callable(observations):
+                observations = observations()
             subset = _subset(observations, frozenset(keys), planned)
             self._memory[key] = dict(metric(subset))
         return dict(self._memory[key])
@@ -735,6 +840,11 @@ class Capability:
     `evaluate`, `evaluate_histories`, and `exact_expectations`), with its
     cache.
 
+    With `windows`, the satellites that operate at a time of the mission are
+    evaluated over the window of that time (see `MissionWindows`), whose
+    observations are found when first needed and kept, and phases are split
+    at the bounds of their intervals.
+
     Args:
         satellites (Sequence[Satellite | str]): The satellites (or their
             names), in the order of the planes (see `MissionHistory.phases`).
@@ -750,7 +860,16 @@ class Capability:
             cache (see `PhaseCache`), including those of the other platforms.
         design (Design | None): The (realized) design of the mission, for a
             metric with a parameter named `design`.
+        period (tuple[datetime.datetime, datetime.datetime] | None): The
+            start and end of the period of the `observations`, for a metric
+            with parameters named `start` and `end`, which is given those of
+            the window over which it is evaluated.
+        windows (MissionWindows | None): The windows of the mission, if
+            several, whose first launch is at the window of the
+            `observations`, or `None` to evaluate every phase over that one.
     """
+
+    # pylint: disable=too-many-instance-attributes
 
     def __init__(
         self,
@@ -760,6 +879,8 @@ class Capability:
         *,
         context: Any = None,
         design: Any = None,
+        period: tuple[datetime, datetime] | None = None,
+        windows: MissionWindows | None = None,
     ):
         self.satellites = list(satellites)
         """list: The satellites (or their names), in the order of the planes."""
@@ -771,6 +892,12 @@ class Capability:
         """Any: The identifier of the observations, for a cache."""
         self.design = design
         """Design | None: The (realized) design of the mission."""
+        self.period = period
+        """tuple[datetime.datetime, datetime.datetime] | None: The period of
+        the observations."""
+        self.windows = windows
+        """MissionWindows | None: The windows of the mission, if several."""
+        self._observed: dict[int, pd.DataFrame] = {}
         self.names = _names(self.satellites)
         """list[str]: The names of the satellites, in the order of the
         planes."""
@@ -790,24 +917,54 @@ class Capability:
         Evaluates the phases of a mission of the satellites (see
         `evaluate_phases`): the metrics of the satellites that operate in
         each, each set evaluated once (by the cache, with the context and the
-        design, see `PhaseCache`).
+        design, see `PhaseCache`), or, with several windows, once in each,
+        with the phases split at the bounds of their intervals.
 
         Args:
             phases (Sequence[Phase]): The phases (of the satellites, see
-                `MissionHistory.phases`).
+                `MissionHistory.phases`), the first of which starts the
+                mission.
 
         Returns:
             pandas.DataFrame: a row per phase: its `start`, `end`,
                 `duration`, number of `satellites`, and metrics
         """
-        return _evaluate_phases(phases, self.observations, lambda _, names: self(names))
+        windows = self.windows
+        if windows is None or not phases:
+            return _evaluate_phases(
+                phases,
+                lambda phase: self(phase.satellites),
+                lambda phase: frozenset(phase.satellites),
+            )
+        begin = phases[0].start
 
-    def __call__(self, names: Iterable[str]) -> dict[str, float]:
+        def middle(phase: Phase) -> float:
+            return (phase.start + phase.end) / 2 - begin
+
+        return _evaluate_phases(
+            _split_phases(phases, windows.bounds),
+            lambda phase: self(phase.satellites, middle(phase)),
+            lambda phase: (frozenset(phase.satellites), windows.index(middle(phase))),
+        )
+
+    def _observe(self, index: int) -> pd.DataFrame:
+        """Gets the observations over a window (found once, and kept)."""
+        if index not in self._observed:
+            self._observed[index] = self.windows.observe(self.windows.shift(index))
+        return self._observed[index]
+
+    def __call__(
+        self, names: Iterable[str], since_launch: float | None = None
+    ) -> dict[str, float]:
         """
         Gets the metrics of satellites that operate together.
 
         Args:
             names (Iterable[str]): The names of the satellites.
+            since_launch (float | None): The time (years after the first
+                launch) at which they operate, over whose window they are
+                evaluated if the mission has several (see `MissionWindows`),
+                or `None` for the window of the first launch.
 
         Returns:
             dict[str, float]: the metrics
@@ -816,11 +973,22 @@ class Capability:
         unknown = names - set(self.names)
         if unknown:
             raise ValueError(f"satellites that are not given: {sorted(unknown)}")
+        observations: Any = self.observations
+        context, period = self.context, self.period
+        if self.windows is not None and since_launch is not None:
+            index = self.windows.index(since_launch)
+            shift = self.windows.shift(index)
+            observations = partial(self._observe, index)
+            context = (context, "window", shift)
+            if period is not None:
+                start = shift_time(period[0], shift)
+                period = start, shift_time(start, get_elapsed_time(*period))
         return self._cache._metrics_of(
             {name: self._keys[name] for name in names},
-            self.observations,
-            context=self.context,
+            observations,
+            context=context,
             design=self.design,
+            period=period,
             planned=frozenset(self.names),
         )
 
@@ -828,14 +996,17 @@ class Capability:
         self,
         planes: Sequence[PlannedPlane],
         positions: Iterable[tuple[int, int]],
+        since_launch: float | None = None,
     ) -> dict[str, float]:
         """
         Gets the metrics of the satellites at positions (by plane and
         position) of the planes of a deployment (see `Deployment.planes`), as
-        the phases of its missions name them (see `MissionHistory.phases`).
+        the phases of its missions name them (see `MissionHistory.phases`),
+        at a time (years after the first launch, see `__call__`).
         """
         named = _position_names(planes, self.names)
-        return self(named[plane, position] for plane, position in positions)
+        names = (named[plane, position] for plane, position in positions)
+        return self(names, since_launch)
 
 
 @dataclass(frozen=True, eq=False)
