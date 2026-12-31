@@ -81,6 +81,16 @@ Velocity Budgets
 
 .. autodata:: tatc.sizing.orbits.MAX_ECCENTRICITY
 
+Orbit Transfers
+---------------
+
+.. autofunction:: tatc.sizing.plan_transfer
+
+.. autopydantic_model:: tatc.sizing.OrbitTransfer
+   :members: delta_v, duration, to_frame
+
+.. autopydantic_model:: tatc.sizing.OrbitManeuver
+
 Station-Keeping
 ---------------
 

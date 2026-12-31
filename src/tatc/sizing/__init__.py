@@ -2,8 +2,8 @@
 Sizing of spacecraft for pre-Phase A studies: the velocity budgets of their
 orbits (raising, holding against drag, station-keeping, and disposal), the propellant of those
 budgets, the mass and power of spacecraft sized from their payloads, the
-power of electric thrusters, solar arrays and batteries, and the risk of
-collision with orbital debris.
+power of electric thrusters, solar arrays and batteries, the risk of
+collision with orbital debris, and the transfers of satellites between orbits.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -52,6 +52,7 @@ from .station_keeping import (
     StationKeepingBudget,
     compute_station_keeping,
 )
+from .transfers import OrbitManeuver, OrbitTransfer, plan_transfer
 
 __all__ = [
     "DeltaVBudget",
@@ -90,4 +91,7 @@ __all__ = [
     "StationKeeping",
     "StationKeepingBudget",
     "compute_station_keeping",
+    "OrbitManeuver",
+    "OrbitTransfer",
+    "plan_transfer",
 ]

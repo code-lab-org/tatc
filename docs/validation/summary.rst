@@ -58,6 +58,13 @@ Orbits and Propagation
        but Tiangong-1's within -28% as its coefficient doubled; median errors 5% to 23% from 7 days to a year before
        reentry, and 7% to 30% fully predictive under a mean solar cycle, whose default maximum overstates cycles 23 and 24 (errors to
        -75%, to -65% with the last cycle's strength, `SolarCycle.strength`) (:doc:`orbits/ValidateLifetimeDecay`)
+   * - Orbit transfers (`plan_transfer`, `OrbitTransfer`)
+     - The published design of a 24-CubeSat deployment; precise orbits of COSMIC-1's six satellites, 2006 to 2008
+     - Published times of low-thrust deployments (940 to 2,816 days) within 0.3%; the drift of waiting satellites'
+       planes within 0.25% over 144 to 432 days; COSMIC-1's planes reached 4 to 9 days after the design predicts, over
+       203 to 491 days (60 days for the one whose raise was paused, and 18 for one to the separation it achieved); and
+       planes within 0.9 to 2.6 deg rms over 700 days given the dates of the raises
+       (:doc:`orbits/ValidateDeploymentCOSMIC`)
    * - Drifting orbits
      - Terra, since its inclination adjustments ended
      - A single TLE reproduces the local time drift (39.5 vs. 37.3 minutes per year) within 0.3 minutes over three
@@ -963,8 +970,10 @@ Not Modeled
   performance, or the maximum benefit by variable; the benefit of
   redundancy, and of performance past an application's most useful values,
   is not valued.
-* Reconfiguration of satellites between shells and launches shared by planes,
-  which `ValidateStagedDeploymentMLSD` writes in the notebook. The failures and
+* Transfers in missions: `plan_transfer` gives the orbit of one satellite as it
+  moves, but the phases of a mission are evaluated with fixed orbits, and the
+  time that a stage or a restoration takes to move satellites is given. Drag is
+  not counted in transfers. The failures and
   capability phases of a mission are not summarized over the scenarios of an
   uncertain process (only its cash flows), and interference between the beams
   of a communications satellite is not modeled (beyond frequency reuse).

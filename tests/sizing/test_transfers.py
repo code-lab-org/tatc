@@ -1,0 +1,364 @@
+"""
+Unit tests for the transfers between orbits of the tatc.sizing module.
+
+@author: Paul T. Grogan <paul.grogan@asu.edu>
+"""
+
+import math
+import unittest
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+
+from tatc.analysis import collect_observations
+from tatc.constants import EARTH_MEAN_RADIUS, EARTH_MU
+from tatc.schemas import (
+    CircularOrbit,
+    GeneralPerturbationsOrbit,
+    GeosynchronousOrbit,
+    Instrument,
+    KeplerianOrbit,
+    Point,
+    Satellite,
+)
+from tatc.sizing import OrbitError, compute_transfer_delta_v, plan_transfer
+from tatc.utils import compute_hohmann_delta_v
+
+START = datetime(2027, 1, 1, tzinfo=timezone.utc)
+DAY = timedelta(days=1)
+THRUST = 1.1667e-4  # the electrospray CubeSat of McGrath and Macdonald (2020)
+
+
+def circular(altitude, inclination, **fields):
+    """Gets a circular orbit of an epoch at the start."""
+    return CircularOrbit(
+        mean_altitude=altitude, inclination=inclination, epoch=START, **fields
+    )
+
+
+def wrap(angle):
+    """Wraps an angle to [-180, 180) degrees."""
+    return (angle + 180) % 360 - 180
+
+
+def mean_state(element, time):
+    """Gets the mean node and argument of latitude SGP4 propagates (degrees)."""
+    satrec = element.to_satrec()
+    days = (time - element.epoch) / DAY
+    error, _, _ = satrec.sgp4(satrec.jdsatepoch, satrec.jdsatepochF + days)
+    assert error == 0
+    return math.degrees(satrec.Om), math.degrees(satrec.om + satrec.mm)
+
+
+class TestPlanTransfer(unittest.TestCase):
+    """
+    Tests the transfers that `plan_transfer` plans.
+    """
+
+    def assert_arrives(self, orbit, transfer):
+        """
+        Asserts that SGP4 propagates the orbit of a transfer to the changes it
+        reports, relative to a satellite in the final orbit from the start.
+        """
+        final = transfer.orbit.elements[-1]
+        node, latitude = mean_state(orbit.to_gp_orbit().elements[0], transfer.start)
+        reference = final.model_copy(
+            update={
+                "epoch": transfer.start,
+                "ra_of_asc_node": node % 360,
+                "arg_of_pericenter": 0.0,
+                "mean_anomaly": latitude % 360,
+            }
+        )
+        later = transfer.end + 10 * DAY
+        moved, still = mean_state(final, later), mean_state(reference, later)
+        self.assertAlmostEqual(wrap(moved[0] - still[0] - transfer.node_change), 0, 4)
+        self.assertAlmostEqual(wrap(moved[1] - still[1] - transfer.phase_change), 0, 3)
+
+    def test_cosmic(self):
+        """
+        Tests the transfer of COSMIC's satellites: a wait in the injection orbit
+        for 30 degrees of the node, then the raise of McGrath and Macdonald
+        (2020), of 151.7 m/s by their spherical radius.
+        """
+        orbit = circular(516e3, 72)
+        transfer = plan_transfer(orbit, START, altitude=800e3, node_change=-30)
+        self.assertAlmostEqual(transfer.delta_v, 151.7, delta=0.6)
+        self.assertAlmostEqual(transfer.duration / DAY, 96.8, delta=0.2)
+        self.assertAlmostEqual(transfer.node_change, -30)
+        self.assertAlmostEqual(transfer.drift_altitude, 516e3, 3)
+        self.assertEqual(len(transfer.maneuvers), 1)
+        self.assertEqual(transfer.maneuvers[0].end, transfer.end)
+        self.assert_arrives(orbit, transfer)
+
+    def test_published_deployment(self):
+        """
+        Tests the least-velocity deployment of four planes from one launch of
+        McGrath and Macdonald (2020, Table 3): 940, 1,878, and 2,816 days, and
+        3 for the plane raised at once.
+        """
+        orbit = circular(500e3, 60)
+        for node, days in ((-90, 940), (-180, 1878), (-270, 2816)):
+            with self.subTest(node=node):
+                transfer = plan_transfer(
+                    orbit,
+                    START,
+                    altitude=550e3,
+                    node_change=node,
+                    acceleration=THRUST,
+                )
+                self.assertAlmostEqual(transfer.duration / DAY / days, 1, delta=0.005)
+                self.assertAlmostEqual(transfer.delta_v, 27.5, delta=0.1)
+        direct = plan_transfer(orbit, START, altitude=550e3, acceleration=THRUST)
+        self.assertAlmostEqual(direct.duration / DAY, 3, delta=0.5)
+        self.assertAlmostEqual(direct.duration.total_seconds() * THRUST, direct.delta_v)
+
+    def test_delta_v_limit(self):
+        """
+        Tests that more velocity arrives sooner, spending the limit.
+        """
+        orbit = circular(516e3, 72)
+        durations = []
+        for limit in (160, 200, 300):
+            transfer = plan_transfer(
+                orbit, START, altitude=800e3, node_change=-30, delta_v=limit
+            )
+            self.assertLessEqual(transfer.delta_v, limit + 1e-6)
+            self.assertAlmostEqual(transfer.delta_v, limit, delta=0.01)
+            self.assertAlmostEqual(transfer.node_change, -30)
+            self.assertLess(transfer.drift_altitude, 516e3)
+            self.assert_arrives(orbit, transfer)
+            durations.append(transfer.duration)
+        self.assertEqual(durations, sorted(durations, reverse=True))
+
+    def test_duration_limit(self):
+        """
+        Tests that a limit of time gives the least velocity, which a limit of
+        that velocity turns back into the time.
+        """
+        orbit = circular(516e3, 72)
+        wanted = {"altitude": 800e3, "node_change": -30}
+        slow = plan_transfer(orbit, START, duration=200 * DAY, **wanted)
+        self.assertAlmostEqual(slow.drift_altitude, 516e3, 3)
+        fast = plan_transfer(orbit, START, duration=60 * DAY, **wanted)
+        self.assertLessEqual(fast.duration, 60 * DAY + timedelta(milliseconds=1))
+        self.assertAlmostEqual(fast.duration / DAY, 60, 2)
+        self.assertGreater(fast.delta_v, slow.delta_v)
+        back = plan_transfer(orbit, START, delta_v=fast.delta_v, **wanted)
+        self.assertAlmostEqual(back.duration / DAY, 60, 1)
+        with self.assertRaises(ValueError):
+            plan_transfer(
+                orbit, START, duration=60 * DAY, delta_v=fast.delta_v - 1, **wanted
+            )
+
+    def test_phase(self):
+        """
+        Tests the changes of position in a plane, from the nearer side.
+        """
+        orbit = circular(
+            510e3, 97.4, true_anomaly=350, right_ascension_ascending_node=5
+        )
+        for phase, below in ((60, True), (-60, False), (300, False)):
+            with self.subTest(phase=phase):
+                transfer = plan_transfer(orbit, START, phase_change=phase, delta_v=10)
+                self.assertAlmostEqual(wrap(transfer.phase_change - phase), 0)
+                self.assertEqual(transfer.drift_altitude < 510e3, below)
+                self.assertAlmostEqual(transfer.delta_v, 10, delta=0.01)
+                self.assertLess(abs(transfer.node_change), 0.05)
+                self.assertEqual(len(transfer.maneuvers), 2)
+                self.assert_arrives(orbit, transfer)
+
+    def test_node_and_phase(self):
+        """
+        Tests that targets of both reach the phase, and the node within half a
+        revolution of phase.
+        """
+        orbit = circular(516e3, 72)
+        for phase in range(-180, 180, 45):
+            with self.subTest(phase=phase):
+                transfer = plan_transfer(
+                    orbit,
+                    START,
+                    altitude=800e3,
+                    node_change=-30,
+                    phase_change=phase,
+                    delta_v=200,
+                )
+                self.assertAlmostEqual(wrap(transfer.phase_change - phase), 0, 6)
+                self.assertAlmostEqual(transfer.node_change, -30, delta=0.25)
+                self.assert_arrives(orbit, transfer)
+
+    def test_inclination(self):
+        """
+        Tests that a change of inclination costs as `compute_transfer_delta_v`
+        and is reached.
+        """
+        orbit = circular(500e3, 60)
+        transfer = plan_transfer(orbit, START, altitude=600e3, inclination_change=-1)
+        self.assertAlmostEqual(
+            transfer.delta_v, compute_transfer_delta_v(500e3, 600e3, -1)
+        )
+        self.assertAlmostEqual(transfer.orbit.elements[-1].inclination, 59)
+        plane = plan_transfer(orbit, START, inclination_change=1)
+        self.assertEqual(plane.duration, timedelta(0))
+        self.assertAlmostEqual(plane.orbit.elements[-1].inclination, 61)
+        self.assert_arrives(orbit, transfer)
+
+    def test_hohmann_phase(self):
+        """
+        Tests that the step midway through a Hohmann transfer gains the phase
+        of its ellipse, half a revolution, to a hundredth of a degree.
+        """
+        low, high = EARTH_MEAN_RADIUS + 510e3, EARTH_MEAN_RADIUS + 560e3
+        half = math.pi * math.sqrt(((low + high) / 2) ** 3 / EARTH_MU)
+        stepped = sum(math.sqrt(EARTH_MU / r**3) for r in (low, high)) * half / 2
+        self.assertAlmostEqual(math.degrees(stepped), 180, delta=0.01)
+        transfer = plan_transfer(circular(510e3, 60), START, altitude=560e3)
+        self.assertAlmostEqual(transfer.duration.total_seconds(), half, 3)
+        self.assertAlmostEqual(transfer.delta_v, compute_hohmann_delta_v(low, high))
+
+    def test_spiral(self):
+        """
+        Tests that spirals of strong thrust approach impulses, and that their
+        phase converges with their steps.
+        """
+        orbit = circular(500e3, 60)
+        wanted = {"altitude": 550e3, "node_change": -5}
+        impulse = plan_transfer(orbit, START, **wanted)
+        strong = plan_transfer(orbit, START, acceleration=1.0, **wanted)
+        self.assertAlmostEqual(strong.duration / impulse.duration, 1, 3)
+        self.assertAlmostEqual(strong.delta_v, impulse.delta_v, 2)
+        phases = [
+            plan_transfer(
+                orbit, START, altitude=550e3, acceleration=THRUST, steps=steps
+            ).phase_change
+            for steps in (20, 400)
+        ]
+        self.assertAlmostEqual(phases[0], phases[1], delta=0.01)
+        transfer = plan_transfer(orbit, START, acceleration=THRUST, **wanted)
+        self.assertEqual(len(transfer.orbit.elements), 22)
+        self.assert_arrives(orbit, transfer)
+
+    def test_unchanged(self):
+        """
+        Tests a transfer to the orbit itself.
+        """
+        orbit = circular(500e3, 60)
+        transfer = plan_transfer(orbit, START)
+        self.assertEqual(transfer.maneuvers, [])
+        self.assertEqual(transfer.delta_v, 0)
+        self.assertEqual(transfer.duration, timedelta(0))
+        self.assertEqual(transfer.orbit.elements, orbit.to_gp_orbit().elements)
+        self.assertEqual(len(transfer.to_frame()), 0)
+        self.assertIn("delta_v", transfer.to_frame())
+
+    def test_continues(self):
+        """
+        Tests a transfer of the orbit of another transfer, and one that starts
+        before the epoch of its orbit.
+        """
+        orbit = circular(500e3, 60)
+        first = plan_transfer(orbit, START, altitude=550e3)
+        second = plan_transfer(first.orbit, START + 5 * DAY, altitude=600e3)
+        self.assertEqual(len(second.orbit.elements), 3)
+        self.assertEqual(second.orbit.elements[:2], first.orbit.elements)
+        self.assertAlmostEqual(second.maneuvers[0].initial_altitude, 550e3, 3)
+        # interrupted before its raise, the satellite is in its first orbit
+        waiting = plan_transfer(orbit, START, altitude=550e3, node_change=-1)
+        early = plan_transfer(waiting.orbit, START + DAY, altitude=600e3)
+        self.assertAlmostEqual(early.maneuvers[0].initial_altitude, 500e3, 3)
+        self.assertEqual(len(early.orbit.elements), 2)
+        # elements switched midway between their epochs, by default
+        sets = [circular(500e3, 60), circular(520e3, 60)]
+        sets[1] = sets[1].model_copy(update={"epoch": START + 10 * DAY})
+        pair = GeneralPerturbationsOrbit(
+            elements=[s.to_gp_orbit().elements[0] for s in sets]
+        )
+        for days, altitude, count in ((4, 500e3, 2), (6, 520e3, 3)):
+            moved = plan_transfer(pair, START + days * DAY, altitude=600e3)
+            self.assertAlmostEqual(moved.maneuvers[0].initial_altitude, altitude, 3)
+            self.assertEqual(len(moved.orbit.elements), count)
+        before = plan_transfer(orbit, START - 3 * DAY, altitude=550e3)
+        self.assertEqual(before.orbit.elements[0].epoch, START - 3 * DAY)
+        np.testing.assert_allclose(
+            before.orbit.get_orbit_track(START - 3 * DAY).position.km,
+            orbit.to_gp_orbit().get_orbit_track(START - 3 * DAY).position.km,
+            atol=0.01,
+        )
+
+    def test_observations(self):
+        """
+        Tests that observations over a transfer are those of the orbits before
+        and after its maneuver.
+        """
+        orbit = circular(500e3, 60)
+        transfer = plan_transfer(orbit, START + DAY, altitude=560e3)
+        switch = transfer.orbit.element_switch_times[0]
+        self.assertAlmostEqual(
+            (switch - transfer.start) / (transfer.end - transfer.start), 0.5, 6
+        )
+        instruments = [Instrument(name="Camera", field_of_regard=90)]
+        point = Point(id=0, latitude=40, longitude=-100)
+
+        def collect(orbit, start, end):
+            satellite = Satellite(name="A", orbit=orbit, instruments=instruments)
+            return list(collect_observations(point, satellite, start, end).epoch)
+
+        after = GeneralPerturbationsOrbit(elements=transfer.orbit.elements[-1:])
+        expected = collect(orbit, START, switch) + collect(
+            after, switch, START + 3 * DAY
+        )
+        self.assertGreater(len(expected), 4)
+        epochs = collect(transfer.orbit, START, START + 3 * DAY)
+        self.assertEqual(len(epochs), len(expected))
+        for epoch, other in zip(epochs, expected):
+            self.assertLess(abs((epoch - other).total_seconds()), 0.01)
+
+    def test_unreachable(self):
+        """
+        Tests the errors of changes that no transfer reaches.
+        """
+        orbit = circular(516e3, 72)
+        cases = {
+            "the wrong way without a limit": {"altitude": 800e3, "node_change": 30},
+            "no drift without a limit": {"phase_change": 60},
+            "too little velocity": {"altitude": 800e3, "delta_v": 100},
+            "too little time": {"node_change": -30, "duration": DAY},
+        }
+        for name, arguments in cases.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                plan_transfer(orbit, START, **arguments)
+        with self.assertRaises(ValueError):  # polar orbits do not precess
+            plan_transfer(circular(516e3, 90), START, node_change=5, delta_v=300)
+
+    def test_invalid(self):
+        """
+        Tests the errors of orbits that are not modeled and invalid arguments.
+        """
+        eccentric = KeplerianOrbit(
+            semimajor_axis=8000e3, eccentricity=0.1, inclination=60, epoch=START
+        )
+        with self.assertRaises(OrbitError):
+            plan_transfer(eccentric, START, altitude=800e3)
+        with self.assertRaises(OrbitError):
+            plan_transfer(GeosynchronousOrbit(epoch=START, longitude=0), START)
+        orbit = circular(500e3, 60)
+        with self.assertRaises(OrbitError):
+            plan_transfer(orbit, START, altitude=20000e3)
+        for arguments in (
+            {"altitude": -7000e3},
+            {"delta_v": 0},
+            {"duration": timedelta(0)},
+            {"acceleration": -1.0},
+            {"steps": 0},
+            {"inclination_change": 130},
+            {"inclination_change": 1, "acceleration": 1e-3},
+        ):
+            with self.subTest(arguments), self.assertRaises(ValueError):
+                plan_transfer(orbit, START, **arguments)
+        with self.assertRaises(ValueError):
+            plan_transfer(orbit, datetime(2027, 1, 1), altitude=600e3)
+
+
+if __name__ == "__main__":
+    unittest.main()
