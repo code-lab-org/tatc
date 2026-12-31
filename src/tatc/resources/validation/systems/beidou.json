@@ -2,7 +2,7 @@
   "entry_id": "beidou",
   "configurations": {
     "plane": {
-      "digest": "795897040b7ba326ee478c9e2636b2d37d4292eafcf4e1ee9f4b1e662ebff49a",
+      "digest": "9d52c0f83479b1efd418afc1015da3a8ca2b046d296b7638b898df76d9be1fae",
       "standard_version": 3,
       "tatc_version": "3.13.0",
       "source": "validation/catalog/validate_system_orbits.py",
@@ -431,12 +431,12 @@
         },
         {
           "name": "altitude_error_p95",
-          "value": 37.5334,
+          "value": 0.0327,
           "scope": "beidou-3-m24"
         },
         {
           "name": "inclination_error_p95",
-          "value": 0.0219,
+          "value": 0.0026,
           "scope": "beidou-3-m24"
         },
         {
@@ -801,7 +801,7 @@
         },
         {
           "name": "relative_phase_error_p95",
-          "value": 18.2393,
+          "value": 0.6093,
           "scope": "beidou-3-m24"
         },
         {

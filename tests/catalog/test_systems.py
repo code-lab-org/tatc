@@ -90,13 +90,9 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "beidou": (
-        "partial",
+        "validated",
         {
-            "plane": (
-                "partial",
-                30,
-                ["altitude_error_p95", "relative_phase_error_p95"],
-            ),
+            "plane": ("validated", 30, []),
         },
         [],
     ),
