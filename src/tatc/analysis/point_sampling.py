@@ -482,10 +482,16 @@ def _get_elevation_angles(
     )
 
 
-def _get_max_radius(satellite: Satellite) -> float:
-    """Gets the largest radius (meters) of a satellite's orbit (its apogee's)."""
-    return compute_apoapsis_radius(
-        satellite.orbit.get_semimajor_axis(), satellite.orbit.get_eccentricity()
+def _get_max_radius(orbit: GeneralPerturbationsOrbit) -> float:
+    """
+    Gets the largest radius (meters) of an orbit: that of the highest apogee of
+    its elements, which differ if the satellite maneuvers (as in a transfer).
+    """
+    return max(
+        float(
+            compute_apoapsis_radius(element.get_semimajor_axis(), element.eccentricity)
+        )
+        for element in orbit.elements
     )
 
 
@@ -550,17 +556,23 @@ def _compute_access_periods(
         distance = np.linalg.norm(los, axis=0)
         return minimum[index] - _get_elevation_angles(los, distance, up[:, index])
 
-    # the time to orbit at the rate at perigee, relative to a low orbit's
-    eccentricity = satellite.orbit.get_eccentricity()
-    perigee = satellite.orbit.get_semimajor_axis() * (1 - eccentricity)
-    rate = np.sqrt(EARTH_MU * (1 + eccentricity) / perigee**3)
+    # the time to orbit at the (fastest) rate at perigee of the orbit's
+    # elements, relative to a low orbit's
+    rate = max(
+        np.sqrt(
+            EARTH_MU
+            * (1 + element.eccentricity)
+            / (element.get_semimajor_axis() * (1 - element.eccentricity)) ** 3
+        )
+        for element in orbit.elements
+    )
     scale = max(1.0, 2 * np.pi / rate / _LOW_ORBIT_PERIOD)
     times, directions = yield from _sample_directions(
         orbit, reference, duration, scale * _SCREEN_STEP
     )
     # the Earth central angle at which a satellite of the largest radius is
     # seen at the minimum elevation angle from the smallest radius of a point
-    ratio = (EARTH_POLAR_RADIUS + np.minimum(elevation, 0)) / _get_max_radius(satellite)
+    ratio = (EARTH_POLAR_RADIUS + np.minimum(elevation, 0)) / _get_max_radius(orbit)
     radius = np.arccos(
         np.clip(ratio * np.cos(np.radians(minimum)), -1, 1)
     ) - np.radians(minimum - _SCREEN_MARGIN)
@@ -629,7 +641,7 @@ def _collect_batch_observations(
     geometries = [geo.Point(x, y, z) for x, y, z in coordinates.T]
     # use the apogee radius and the polar radius (below a point below the
     # ellipsoid) as conservative bounds of the satellite's and points' radii
-    max_radius = _get_max_radius(satellite)
+    max_radius = _get_max_radius(orbit)
     # each point's own bounds, so that its result does not depend on the others
     min_radius = EARTH_POLAR_RADIUS + np.minimum(elevation, 0)
     min_elevation_angle = np.maximum(

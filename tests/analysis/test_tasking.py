@@ -28,6 +28,7 @@ from tatc.constants import timescale
 from tatc.schemas import (
     Agility,
     CircularOrbit,
+    GeneralPerturbationsOrbit,
     LimbSounder,
     PointedInstrument,
     Satellite,
@@ -819,6 +820,39 @@ class TestSchedulingOptions(unittest.TestCase):
             2,
         )
         self.assertLess(len(limited.observations), len(free.observations))
+        # the period is that of the element in use, not of an earlier orbit, in
+        # one of which (of about a day) the satellite passes twice
+        used = SATELLITE.orbit.to_gp_orbit().elements[0]
+        earlier = used.model_copy(
+            update={
+                "epoch": START - timedelta(days=30),
+                "mean_motion": used.mean_motion / 15,
+            }
+        )
+        moved = SATELLITE.model_copy(
+            update={
+                "orbit": GeneralPerturbationsOrbit(
+                    elements=[earlier, used],
+                    element_switch_times=[START - timedelta(days=1)],
+                )
+            }
+        )
+        starts, expected = (
+            schedule_tasks(
+                satellite,
+                requests,
+                START,
+                START + timedelta(days=2),
+                FAST,
+                dwell=DWELL,
+                max_images_per_orbit=2,
+            ).observations["start"]
+            for satellite in (moved, SATELLITE)
+        )
+        self.assertEqual(len(starts), len(expected))
+        errors = starts - expected
+        # (opportunities are found to within a millisecond)
+        self.assertLess(errors.abs().max(), timedelta(milliseconds=2))
         with self.assertRaisesRegex(ValueError, "positive"):
             schedule_tasks(
                 SATELLITE,

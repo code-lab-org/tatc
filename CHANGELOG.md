@@ -14,6 +14,7 @@ Changed:
 
 Fixed:
  - The orbit of BeiDou-3 M24 in the catalog's BeiDou system (`beidou`), which was fitted to an erroneous element set, 37.5 km too high and 18 degrees from its place in its plane.
+ - Observations, access periods, and downlinks of a satellite whose element sets differ in altitude, such as after a raise of its orbit, were found as if it stayed at the altitude of its first element set, which left out those seen only from higher. Its images in each orbit (`max_images_per_orbit` of `schedule_tasks`) are counted by the period of the element set in use at the start.
 
 ## 3.13.0
 
