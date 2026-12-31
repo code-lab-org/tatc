@@ -119,12 +119,12 @@ class TestPlanTransfer(unittest.TestCase):
         """
         orbit = circular(516e3, 72)
         durations = []
-        for limit in (160, 200, 300):
+        for limit in (160, 200, 238, 300):
             transfer = plan_transfer(
                 orbit, START, altitude=800e3, node_change=-30, delta_v=limit
             )
             self.assertLessEqual(transfer.delta_v, limit + 1e-6)
-            self.assertAlmostEqual(transfer.delta_v, limit, delta=0.01)
+            self.assertAlmostEqual(transfer.delta_v, limit, delta=1e-4)
             self.assertAlmostEqual(transfer.node_change, -30)
             self.assertLess(transfer.drift_altitude, 516e3)
             self.assert_arrives(orbit, transfer)

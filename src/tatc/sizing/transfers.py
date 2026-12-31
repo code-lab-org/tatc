@@ -376,7 +376,15 @@ class _Problem:
         for _ in range(_ZOOMS):
             k, plan = found
             low, high = axes[max(k - 1, 0)], axes[min(k + 1, len(axes) - 1)]
-            axes = sorted({*np.linspace(low, high, 17).tolist(), plan.semimajor_axis})
+            best = plan.semimajor_axis
+            # leave out one that equals the best but for rounding, which would
+            # end the search as its neighbor
+            axes = [
+                axis
+                for axis in np.linspace(low, high, 17).tolist()
+                if abs(axis - best) > 1e-3 * (high - low)
+            ]
+            axes = sorted([*axes, best])
             found = best_of(axes) or found
         return found[1]
 
