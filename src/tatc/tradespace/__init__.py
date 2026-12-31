@@ -129,6 +129,7 @@ from .processes import (
 )
 from .pareto import hypervolume, hypervolume_progress, pareto_front, pareto_ranks
 from .missions.histories import summarize_scenarios
+from .missions.maneuvers import ManeuverPlan, ManeuverPlanner
 from .missions.plans import Failures, MissionPlan
 from .missions.transfers import MissionTransfers
 from .plotting import (
@@ -218,6 +219,8 @@ __all__ = [
     "GeometricBrownianMotion",
     "LaunchCost",
     "LogisticGrowth",
+    "ManeuverPlan",
+    "ManeuverPlanner",
     "MissionPlan",
     "MissionTransfers",
     "ObservationStudy",

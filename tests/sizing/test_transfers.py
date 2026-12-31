@@ -27,7 +27,10 @@ from tatc.sizing import (
     OrbitError,
     OrbitTransfer,
     compute_transfer_delta_v,
+    get_argument_of_latitude,
+    get_mean_elements,
     plan_launch_transfers,
+    plan_plane_change,
     plan_transfer,
     plan_transfer_to,
 )
@@ -587,6 +590,105 @@ class TestTransferTo(unittest.TestCase):
         )
         with self.assertRaises(OrbitError):
             plan_transfer_to(orbit, eccentric, START, delta_v=1000)
+
+
+class TestPlaneChange(unittest.TestCase):
+    """
+    Test cases for changes of the orbit plane by one burn.
+    """
+
+    ORBIT = CircularOrbit(
+        mean_altitude=1000e3, inclination=45, true_anomaly=70, epoch=START
+    )
+
+    def test_velocity(self):
+        """The velocity is that of Lee et al. (2025, arXiv 2401.11567, Table 8)."""
+        for node, inclination, expected in (
+            (5, 0, 453),
+            (-5, 0, 453),
+            (0, 5, 641),
+            (0, -5, 641),
+            (5, 5, 796),
+            (-5, -5, 773),
+        ):
+            with self.subTest(node=node, inclination=inclination):
+                transfer = plan_plane_change(
+                    self.ORBIT, START, node_change=node, inclination_change=inclination
+                )
+                self.assertAlmostEqual(transfer.delta_v, expected, delta=1)
+                self.assertEqual(len(transfer.maneuvers), 1)
+                self.assertLessEqual(transfer.duration, timedelta(minutes=53))
+
+    def test_continuous(self):
+        """The burn changes the velocity by its own, and not the position."""
+        instant = timedelta(milliseconds=1)
+        for eccentricity in (0, 0.01):
+            orbit = KeplerianOrbit(
+                semimajor_axis=EARTH_MEAN_RADIUS + 1000e3,
+                inclination=60,
+                eccentricity=eccentricity,
+                perigee_argument=50,
+                true_anomaly=200,
+                epoch=START,
+            )
+            transfer = plan_plane_change(
+                orbit, START + DAY, node_change=-2, inclination_change=1
+            )
+            track = transfer.orbit.get_orbit_track(
+                [transfer.end - instant, transfer.end + instant]
+            )
+            # (but for the periodic terms of SGP4, of each plane)
+            jump = np.linalg.norm(np.diff(track.position.m, axis=1))
+            self.assertLess(jump, 2000)
+            change = np.linalg.norm(np.diff(track.velocity.m_per_s, axis=1))
+            self.assertAlmostEqual(
+                change / transfer.delta_v, 1, delta=0.01 + 2 * eccentricity
+            )
+
+    def test_changes(self):
+        """The changes are those relative to a satellite in the final plane."""
+        transfer = plan_plane_change(
+            self.ORBIT, START, node_change=3, inclination_change=2
+        )
+        reference = self.ORBIT.model_copy(update={"inclination": 47})
+        moved = get_mean_elements(transfer.orbit, transfer.end)
+        still = get_mean_elements(reference, transfer.end)
+        self.assertAlmostEqual(moved.inclination, 47)
+        self.assertAlmostEqual(
+            (moved.ra_of_asc_node - still.ra_of_asc_node) % 360,
+            transfer.node_change,
+            places=6,
+        )
+        ahead = get_argument_of_latitude(
+            transfer.orbit, transfer.end
+        ) - get_argument_of_latitude(reference, transfer.end)
+        self.assertAlmostEqual(
+            (ahead - transfer.phase_change + 180) % 360 - 180, 0, places=6
+        )
+
+    def test_none(self):
+        """No change takes no burn."""
+        transfer = plan_plane_change(self.ORBIT, START)
+        self.assertEqual((transfer.delta_v, transfer.maneuvers), (0, []))
+        self.assertEqual(transfer.end, START)
+
+    def test_continues(self):
+        """A change after another transfer keeps the orbit until then."""
+        first = plan_transfer(self.ORBIT, START, phase_change=30, duration=DAY)
+        second = plan_plane_change(first.orbit, first.end, node_change=1)
+        self.assertEqual(len(second.orbit.elements), len(first.orbit.elements) + 1)
+        self.assertEqual(second.orbit.element_switch_times[-1], second.end)
+
+    def test_errors(self):
+        """Invalid changes and orbits are reported."""
+        with self.assertRaisesRegex(ValueError, "0 to 180"):
+            plan_plane_change(self.ORBIT, START, inclination_change=-50)
+        with self.assertRaises(ValueError):
+            plan_plane_change(self.ORBIT, START.replace(tzinfo=None))
+        with self.assertRaises(OrbitError):
+            plan_plane_change(
+                CircularOrbit(mean_altitude=20000e3, epoch=START), START, node_change=1
+            )
 
 
 class TestLaunchTransfers(unittest.TestCase):

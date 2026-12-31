@@ -614,6 +614,7 @@ def _collect_batch_observations(
     end: datetime,
     instrument_index: int = 0,
     omit_solar: bool = True,
+    least_elevation: float = 0.0,
 ) -> TimeRequest:
     """
     Collect single satellite observations of many points together, as a
@@ -628,7 +629,8 @@ def _collect_batch_observations(
        the sub-satellite path (see `_screen_windows`);
     2. each window is divided into parts, each part is sampled, and the
        periods in which the point lies within the field of regard (and the
-       satellite is above the minimum elevation angle) are refined from the
+       satellite is above the minimum elevation angle, that at the edge of the
+       field of regard or the `least_elevation` given) are refined from the
        changes of sign between samples and from minima between them (see
        `_find_hidden_minima`); and
     3. the epochs (view or cone crossings) and validity of the observations
@@ -645,7 +647,7 @@ def _collect_batch_observations(
     # each point's own bounds, so that its result does not depend on the others
     min_radius = EARTH_POLAR_RADIUS + np.minimum(elevation, 0)
     min_elevation_angle = np.maximum(
-        0.0,
+        least_elevation,
         np.atleast_1d(
             compute_min_elevation_angle(
                 max_radius - min_radius, instrument.field_of_regard
@@ -954,6 +956,7 @@ def collect_observations(
     end: datetime,
     instrument_index: int | None = 0,
     omit_solar: bool = True,
+    min_elevation_angle: float = 0.0,
 ) -> gpd.GeoDataFrame:
     """
     Collect observations of one or more geodetic points of interest by one
@@ -976,7 +979,8 @@ def collect_observations(
 
     Each observation spans a period when the point lies within the
     instrument's field of regard (when its angle from nadir is at most half
-    the field of regard). Its epoch is the period's midpoint or, for
+    the field of regard) and sees the satellite at or above the
+    `min_elevation_angle`. Its epoch is the period's midpoint or, for
     a `PointedInstrument`, the time when the instrument's view sweeps over
     the point (when the point's along-track view angle relative to the view
     center is zero), or, for a `ConicalInstrument`, a time when the point
@@ -1007,6 +1011,9 @@ def collect_observations(
                 in each satellite, or `None` for every instrument of each
                 satellite.
         omit_solar (bool): `True`, to omit solar angles to improve performance.
+        min_elevation_angle (float): The least elevation angle (degrees, from 0 to
+                90) of the satellite seen from a point at which it is observed, such
+                as to leave out views too oblique to use, whatever the altitude.
 
     Returns:
         geopandas.GeoDataFrame: A row for each observation, with columns:
@@ -1056,6 +1063,8 @@ def collect_observations(
     single = is_single(points, satellites, instrument_index=instrument_index)
     satellites = check_satellites(satellites)
     check_time_window(start, end)
+    if not 0 <= min_elevation_angle <= 90:
+        raise ValueError("min_elevation_angle must be from 0 to 90 degrees")
     points = list(points) if isinstance(points, (list, tuple)) else [points]
     for point in points:
         if not isinstance(point, (Point, geo.Point)):
@@ -1071,7 +1080,13 @@ def collect_observations(
         else [
             run(
                 _collect_batch_observations(
-                    points, satellite, start, end, index, omit_solar
+                    points,
+                    satellite,
+                    start,
+                    end,
+                    index,
+                    omit_solar,
+                    min_elevation_angle,
                 )
             )
             for satellite in satellites

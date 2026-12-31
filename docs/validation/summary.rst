@@ -288,6 +288,14 @@ Coverage Analyses
      - TC PRIMED tropical cyclone overpasses, 2025 Atlantic season, 10 satellites
      - All 1,433 archived overpasses predicted; viewed fraction within 0.2 percentage points (median)
        (:doc:`coverage/ValidateFeaturesTCPRIMED`)
+   * - Maneuvers for events (`ManeuverPlanner`, `plan_plane_change`)
+     - Published studies of the reconfiguration of constellations for Hurricane Harvey and 100 tropical cyclones, by
+       moves at once; tracks of 100 other storms (IBTrACS)
+     - Changes of plane take the published velocities within 1 m/s; the plan for Harvey is worth 1,737 with one stage
+       (published optimum: 1,736) and 1,869 with eight (published: 1,963); mean gains over the storms in six cases are 3%
+       to 8% above those published, each within a standard error. By moves that take time, 200 m/s for each satellite
+       gives a mean gain of 331% in the time in view, given the whole track in advance (not compared with flight data)
+       (:doc:`coverage/ValidateManeuversStorms`)
    * - Gridded statistics (`grid_observations`)
      - SMAP radiometer, one day
      - Same number of passes at 89% of points; gridded samples within 2.1% and revisit equal (median)
@@ -971,6 +979,9 @@ Not Modeled
   of view, and slews between attitudes, which are instantaneous in attitude
   schedules (only `schedule_tasks` times slews, by an agility, between the
   images it plans).
+* Forecast errors in the choice of maneuvers: `ManeuverPlanner` knows every
+  event from the first decision. To count what a forecast misses, plan for the
+  events forecast, and analyze those that take place with the plan's satellites.
 * Acquisition plans, downlink processing time, and data gaps.
 * The Sun's interference with optical crosslinks: `collect_crosslinks` takes
   lines of sight regardless of the Sun's direction (Kling et al. find its

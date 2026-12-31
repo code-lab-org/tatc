@@ -295,6 +295,18 @@ Ground Station Selection
 
 .. autoclass:: tatc.tradespace.StationSelection
 
+Maneuvers for Events
+--------------------
+
+.. automodule:: tatc.tradespace.missions.maneuvers
+   :no-members:
+
+.. autoclass:: tatc.tradespace.ManeuverPlanner
+   :members: plan
+
+.. autoclass:: tatc.tradespace.ManeuverPlan
+   :members: delta_v
+
 Cost-Estimating Relationships
 -----------------------------
 
