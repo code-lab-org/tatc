@@ -416,6 +416,20 @@ class RestorationPolicy:
     ground) before the end of the mission is not produced, but for a
     sustained constellation (see `DeploymentSchedule`).
 
+    The satellites left in a plane may also spread evenly along it, to close
+    the gap of one that failed: each has the propellant for a number of moves
+    (`respacings`), whether or not failed satellites are restored. They start
+    when the failure is known and arrive together after `respace_years`, given
+    or computed, and are taken to be in their former places until then. A
+    satellite launched to the plane goes to its own place, and the others then
+    move back to theirs, so that a failure that is restored takes two moves: with
+    `restore`, satellites leave their places only if they can also move back. A
+    plane stays as it is if a satellite that must move has too few moves left. The
+    satellites of a plane must be evenly spaced. Spreading them closes the gaps of
+    planes whose satellites overlap along the plane, as in streets of coverage, but
+    not of those spaced farther apart, whose phasing with other planes it breaks: a
+    trade of both shows whether it helps a design.
+
     A deployment has one policy (see `DeploymentSchedule.plan`), with which
     it simulates its missions (see `Deployment.simulate`).
 
@@ -439,6 +453,13 @@ class RestorationPolicy:
         replenish (bool): `True` to replace the spares that are used.
         batch_years (float): The time that restorations of a plane wait to
             share a launch.
+        respacings (int): The times that each satellite can move along its plane
+            to keep it evenly spaced after others fail (none by default).
+        respace_years (float | None): The time of each of these moves, such as by
+            differential drag (see `tatc.sizing.compute_drag_phasing_time`), or
+            `None` to compute it from the orbits of the satellites and the
+            velocity of a transfer (see `MissionTransfers.delta_v`), for which
+            the satellites are then sized.
     """
 
     restore: bool = True
@@ -449,6 +470,8 @@ class RestorationPolicy:
     ground_spares: int | Mapping[Any, int] = 0
     replenish: bool = False
     batch_years: float = 0.0
+    respacings: int = 0
+    respace_years: float | None = None
 
     def __post_init__(self):
         for name in (
@@ -456,9 +479,11 @@ class RestorationPolicy:
             "drift_years",
             "procurement_years",
             "batch_years",
+            "respacings",
+            "respace_years",
         ):
             value = getattr(self, name)
-            if value is None and name == "drift_years":
+            if value is None and name in ("drift_years", "respace_years"):
                 continue  # (computed, see `MissionTransfers`)
             if value < 0:
                 raise ValueError(f"{name} must not be negative")

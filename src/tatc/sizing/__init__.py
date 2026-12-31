@@ -3,7 +3,7 @@ Sizing of spacecraft for pre-Phase A studies: the velocity budgets of their
 orbits (raising, holding against drag, station-keeping, and disposal), the propellant of those
 budgets, the mass and power of spacecraft sized from their payloads, the
 power of electric thrusters, solar arrays and batteries, the risk of
-collision with orbital debris, and the transfers of satellites between orbits.
+collision with orbital debris, and the transfers of satellites between orbits and along them.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -32,6 +32,7 @@ from .eclipses import (
 )
 from .loads import DutyCycles, LoadItem, PowerBudget
 from .orbits import LIFETIME_HORIZON, MAX_ECCENTRICITY, OrbitError
+from .phasing import compute_drag_phasing_time
 from .power import (
     SOLAR_IRRADIANCE,
     ArrayOrientation,
@@ -55,6 +56,7 @@ from .station_keeping import (
 from .transfers import (
     OrbitManeuver,
     OrbitTransfer,
+    get_argument_of_latitude,
     plan_launch_transfers,
     plan_transfer,
     plan_transfer_to,
@@ -89,6 +91,7 @@ __all__ = [
     "LIFETIME_HORIZON",
     "MAX_ECCENTRICITY",
     "OrbitError",
+    "compute_drag_phasing_time",
     "MassBudget",
     "SizedSpacecraft",
     "SpacecraftSizing",
@@ -99,6 +102,7 @@ __all__ = [
     "compute_station_keeping",
     "OrbitManeuver",
     "OrbitTransfer",
+    "get_argument_of_latitude",
     "plan_launch_transfers",
     "plan_transfer",
     "plan_transfer_to",

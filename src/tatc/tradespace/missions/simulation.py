@@ -23,7 +23,15 @@ import numpy as np
 
 from .events import Launch, _Manifest
 from .failures import _BELOW_ONE, FailureModel
-from .mission import Arrival, Decision, Failure, MissionHistory, Move, Restoration
+from .mission import (
+    Arrival,
+    Decision,
+    Failure,
+    MissionHistory,
+    Move,
+    Respacing,
+    Restoration,
+)
 
 if TYPE_CHECKING:
     from .deployment import Deployment
@@ -35,7 +43,9 @@ class _Slot:
     The state of a position of a plane: the generation of its satellite,
     when it began to operate (or `None`), when it failed, whether it awaits
     restoration, the generation of the last satellite launched to it, and the
-    restorations on their way to it (see `MissionTransfers`).
+    restorations on their way to it (see `MissionTransfers`). Also the times that
+    its satellite moved along its plane, and the index in the history of its stay
+    away from its place, if any (see `RestorationPolicy.respacings`).
     """
 
     generation: int = -1
@@ -45,6 +55,8 @@ class _Slot:
     down: float | None = None
     pending: bool = False
     dies: float = math.inf
+    moves: int = 0
+    away: int | None = None
 
 
 @dataclass
@@ -245,6 +257,9 @@ class _Simulation:
         # the planes of the stages deployed together, by decision and start
         self.together: dict[tuple[float, float], list[int]] = {}
         self.decided: dict[int, float] = {}
+        # the shifts to which the satellites of each plane are moving, by position
+        self.spacing = deployment.spacing
+        self.respacing: dict[int, dict[int, float]] = {}
 
     # --- randomness
 
@@ -350,6 +365,8 @@ class _Simulation:
                 self.history.transfers.append(
                     Arrival(time, arrival, arrival, *target, launch.transfers[index])
                 )
+                if self.spacing is not None:
+                    self._push(arrival, "respace", target[0])
             else:
                 self._send(time, arrival, *target, "replacement" if replaces else None)
         if not failed and not retired:
@@ -420,6 +437,7 @@ class _Simulation:
                         operating,
                         time - self.deployment.begin,
                         self.history.in_transfer(time),
+                        self.history.shifted(time),
                     )
                 ),
                 self.scenario,
@@ -459,6 +477,8 @@ class _Simulation:
         if self.policy.restore and not slot.pending:
             slot.pending = True
             self._push(time + self.policy.detection_years, "request", plane, position)
+        if self.spacing is not None:
+            self._push(time + self.policy.detection_years, "respace", plane)
 
     def _on_request(self, time: float, plane: int, position: int) -> None:
         slot = self.slots[plane, position]
@@ -548,7 +568,101 @@ class _Simulation:
             else:
                 self._send(time, time + transfer, booking.plane, position, source)
 
+    def _missing(self, time: float, plane: int, position: int) -> bool:
+        """Whether the satellite of a position is known to have failed."""
+        slot = self.slots[plane, position]
+        return (
+            slot.up is None
+            and slot.down is not None
+            and slot.down + self.policy.detection_years <= time
+        )
+
+    def _in_place(self, time: float, plane: int) -> list[int]:
+        """The positions of a plane whose satellites operate in the plane, not on
+        the way to it."""
+        positions = []
+        for position in range(self.deployment.planes[plane].satellites):
+            index = self.drifting.get((plane, position))
+            if self.slots[plane, position].up is not None and (
+                index is None or self.history.transfers[index].arrival <= time
+            ):
+                positions.append(position)
+        return positions
+
+    def _shift(self, plane: int, position: int) -> float:
+        """The shift of a satellite from its place along its plane (degrees)."""
+        index = self.slots[plane, position].away
+        return 0.0 if index is None else self.history.respaced[index].shift
+
+    def _on_respace(self, time: float, plane: int) -> None:
+        """
+        The satellites of a plane start to move to where they are evenly spaced
+        without those known to have failed, if they are not there or on the way
+        already and each that must move has the moves left (see
+        `RestorationPolicy.respacings`).
+        They arrive together, after the time of the longest move: also from where
+        those on the way were going, as they may be anywhere between.
+        """
+        if plane in self.retired:
+            return
+        built = range(self.deployment.planes[plane].satellites)
+        targets = self.spacing.get_shifts(
+            plane, [k for k in built if self._missing(time, plane, k)]
+        )
+        going = self.respacing.get(plane, {})
+        longest, moving, to = 0.0, [], {}
+        for position in self._in_place(time, plane):
+            shift = self._shift(plane, position)
+            heading = going.get(position, shift)
+            to[position] = targets[position]
+            if targets[position] != heading:
+                # (and back again, if those that failed are to be restored)
+                back = self.policy.restore and targets[position] != 0
+                moving.append((self.slots[plane, position], 2 if back else 1))
+            longest = max(
+                longest, *(abs(targets[position] - value) for value in (shift, heading))
+            )
+        if not moving or any(
+            slot.moves + needed > self.policy.respacings for slot, needed in moving
+        ):
+            return
+        for slot, _ in moving:
+            slot.moves += 1
+        self.history.respacings += len(moving)
+        self.respacing[plane] = to
+        arrival = time + self.spacing.get_years(plane, longest)
+        self._push(arrival, "respaced", plane, to)
+
+    def _on_respaced(self, time: float, plane: int, targets: dict[int, float]) -> None:
+        """The satellites of a plane arrive where they move, unless they were moved
+        elsewhere meanwhile."""
+        if self.respacing.get(plane) is not targets or plane in self.retired:
+            return
+        del self.respacing[plane]
+        for position in self._in_place(time, plane):
+            if position in targets:
+                self._place(time, plane, position, targets[position])
+
     # --- actions
+
+    def _place(self, time: float, plane: int, position: int, shift: float) -> None:
+        """A satellite operates at a shift from its place along its plane."""
+        slot = self.slots[plane, position]
+        if shift == self._shift(plane, position):
+            return
+        self._leave(time, slot)
+        if shift != 0:
+            slot.away = len(self.history.respaced)
+            self.history.respaced.append(
+                Respacing(time, self.end, plane, position, shift)
+            )
+
+    def _leave(self, time: float, slot: _Slot) -> None:
+        """A satellite no longer operates away from its place, if it did."""
+        if slot.away is not None:
+            item = self.history.respaced[slot.away]
+            self.history.respaced[slot.away] = item._replace(end=time)
+            slot.away = None
 
     def _restoring_years(self, plane: int, positions: Sequence[int]) -> list[float]:
         """The time in which each satellite of a launch of restorations reaches
@@ -576,8 +690,12 @@ class _Simulation:
         slot = self.slots[plane, position]
         slot.generation = generation
         slot.up, slot.pending, slot.dies = time, False, dies
+        slot.moves = 0
         if dies < self.end:
             self._push(dies, "fail", plane, position, generation)
+        if self.spacing is not None:
+            # (after the others that arrive at the time)
+            self._push(time, "respace", plane)
 
     def _send(
         self, time: float, arrival: float, plane: int, position: int, source: str | None
@@ -647,6 +765,9 @@ class _Simulation:
             # (or else its planned replacement is there already)
             generation = self._next_generation(slot)
             self._settle(time, plane, position, generation, dies, source)
+            if source is None and slot.generation == generation:
+                # (with the moves that it made in the plane it left)
+                slot.moves = self.slots[self.origins[plane, position]].moves
 
     def _on_placed(self, time: float, plane: int, position: int) -> None:
         """
@@ -697,14 +818,20 @@ class _Simulation:
         ):
             self._park(time, plane, 1)  # not needed: a spare in orbit
             return
+        shift = 0.0
         if slot.up is not None:
-            # a planned replacement takes the place of the satellite
+            # a planned replacement takes the place of the satellite, wherever along
+            # the plane it is (or is going)
+            shift = self._shift(plane, position)
             self._close(plane, position, time)
-        elif restores:
+        else:
+            self.respacing.get(plane, {}).pop(position, None)
+        if restores:
             self.history.restorations.append(
                 Restoration(plane, position, slot.down, time, source)
             )
         self._operate(time, plane, position, generation, dies)
+        self._place(time, plane, position, shift)
 
     def _move(
         self,
@@ -737,6 +864,7 @@ class _Simulation:
                 (slot.up, time)
             )
         slot.up = None
+        self._leave(time, slot)
         index = self.drifting.pop((plane, position), None)
         if index is not None:
             item = self.history.transfers[index]
@@ -744,6 +872,7 @@ class _Simulation:
 
     def _restore(self, time: float, plane: int, position: int, source: str) -> None:
         slot = self.slots[plane, position]
+        self.respacing.get(plane, {}).pop(position, None)
         self.history.restorations.append(
             Restoration(plane, position, slot.down, time, source)
         )
@@ -866,6 +995,8 @@ class _Simulation:
         if self.policy.restore and not coming and not target.pending:
             target.pending = True
             self._push(time, "request", *place)
+        if self.spacing is not None:
+            self._push(time + self.policy.detection_years, "respace", place[0])
 
     def _lose(self, time: float, plane: int, position: int, source: str | None) -> None:
         """

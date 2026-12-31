@@ -60,6 +60,7 @@ from .failures import FailureModel, RestorationPolicy
 from .mission import Capability, Decision, MissionHistory, Phase
 from ..processes import Threshold
 from .simulation import Sampling, _check_sampling, _Sampler, _Simulation
+from .respacing import PlaneSpacing
 from .transfers import MissionTransfers, TransferPlanner, check_transfers
 from ..values import Values
 
@@ -243,6 +244,9 @@ class Deployment:
     planner: TransferPlanner | None = field(default=None, repr=False, compare=False)
     """TransferPlanner | None: The planner of these transfers, from the orbits of
     the satellites."""
+    spacing: PlaneSpacing | None = field(default=None, repr=False, compare=False)
+    """PlaneSpacing | None: The places of the satellites left in a plane after
+    others fail, if they move (see `RestorationPolicy.respacings`)."""
     _planned: MissionHistory | None = field(
         default=None, init=False, repr=False, compare=False
     )
@@ -837,8 +841,9 @@ class DeploymentSchedule:
         Raises:
             ValueError: if a plane is in several stages or is not a plane of
                 the layouts, if no satellites are planned, if the spares of
-                the policy lack a type of the layouts, or if transfers lack the
-                satellites, windows, or velocity that they need.
+                the policy lack a type of the layouts, if transfers or
+                respacings lack the satellites, windows, or velocity that they
+                need, or if satellites to respace are not evenly spaced.
             Infeasible: if a satellite exceeds the mass capacity of a launch
                 (also a `ValueError`), or cannot reach its place.
         """
@@ -903,6 +908,10 @@ class DeploymentSchedule:
                 deployment.planes,
                 capability.satellites,
                 None if capability.period is None else capability.period[0],
+            )
+        if policy.respacings > 0:
+            deployment.spacing = PlaneSpacing(
+                policy, deployment.planes, capability, deployment.planner
             )
         # each type's planes produced on its line from the end of its development
         manifest = _Manifest(deployment, deployment.production)

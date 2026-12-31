@@ -190,6 +190,9 @@ Mission Design and Trade Studies
    * - When do satellites launched together reach their planes, and what do they observe on the way?
      - :py:obj:`~tatc.tradespace.MissionTransfers`, :py:obj:`~tatc.sizing.plan_launch_transfers`
      - :doc:`/validation/orbits/ValidateDeploymentCOSMIC`
+   * - Should the satellites left in a plane spread out after one fails, and how long does it take?
+     - :py:obj:`~tatc.tradespace.RestorationPolicy` (its `respacings`), :py:obj:`~tatc.tradespace.MissionTransfers` (its `delta_v`), :py:obj:`~tatc.sizing.compute_drag_phasing_time`
+     - :doc:`/validation/orbits/ValidatePhasingFlock`
    * - How much mass and power with margins, and with loads by activity?
      - :py:obj:`~tatc.sizing.SpacecraftSizing`, :py:obj:`~tatc.sizing.MassBudget`, :py:obj:`~tatc.sizing.PowerBudget`
      - :doc:`/examples/sizing/SizeSpacecraft`
