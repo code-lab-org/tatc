@@ -38,6 +38,7 @@ from tatc.tradespace import (
     Uncertain,
     walker_space,
 )
+from tatc.tradespace.missions.cashflows import _periods
 from tatc.tradespace.missions.expectations import (
     ExactExpectationsError,
     exact_expectations,
@@ -261,6 +262,14 @@ class TestLaunchTransfers(unittest.TestCase):
         with self.assertRaises(ExactExpectationsError):
             exact_expectations(deployment, FailureModel(), deployment.capability)
 
+    def test_start(self):
+        """Without the period of a capability, the first launch is at the epoch of
+        the satellites."""
+        satellites = _satellites(3)
+        names = pd.DataFrame({"satellite": [s.name for s in satellites]})
+        deployment = _plan(capability=Capability(satellites, names, _count))
+        self.assertEqual(deployment.launches, _plan().launches)
+
     def test_validation(self):
         """Transfers without what they need raise errors."""
         for options in (
@@ -350,6 +359,221 @@ class TestStageTransfers(unittest.TestCase):
             self._plan(None, stage)
 
 
+class TestTransfersMeetFailures(unittest.TestCase):
+    """Test cases for satellites that fail, or are moved or replaced, while others
+    are on their way."""
+
+    OBSERVING = dataclasses.replace(INJECTION, observe=True)
+    SLOW = MissionTransfers(injection_altitude=516e3, delta_v=80, acceleration=2e-5)
+    SPARES = RestorationPolicy(detection_years=0.02, ground_spares=2)
+
+    @staticmethod
+    def _reconfigured(transfers, stage, policy=DEGRADE, planes=2, **schedule):
+        """Plans planes, the last of which is that of a stage, at 700 km."""
+        satellites = _satellites(planes)
+        satellites[-1] = _satellites(planes, altitude=700e3)[-1]
+        return DeploymentSchedule(**{"years": 5, **schedule}).plan(
+            _layout(planes),
+            stages=[stage],
+            policy=policy,
+            capability=_capability(satellites, 0.25),
+            transfers=transfers,
+        )
+
+    def test_unplanned_spares(self):
+        """A restoration that is not needed waits in orbit, so that computing the
+        time of spares needs a velocity without any planned."""
+        policy = RestorationPolicy(drift_years=None, procurement_years=0.4)
+        schedule = DeploymentSchedule(years=10, design_life=1)
+        for transfers in (None, INJECTION):
+            with self.assertRaisesRegex(ValueError, "delta_v"):
+                _plan(policy=policy, transfers=transfers, schedule=schedule)
+        # (not to degrade)
+        _plan(policy=dataclasses.replace(policy, restore=False))
+        deployment = _plan(
+            policy=policy,
+            transfers=dataclasses.replace(INJECTION, delta_v=10),
+            schedule=schedule,
+        )
+        model = FailureModel(ExponentialLifetime(3.0))
+        sources = {
+            item.source
+            for seed in range(10)
+            for item in deployment.simulate(model, seed).restorations
+        }
+        self.assertIn("orbit", sources)
+
+    def test_restored_before_arrival(self):
+        """A satellite launched straight to a plane to restore one that failed on
+        its way there does not observe from the transfer orbit of the other."""
+        capability = _capability(_satellites(3), 0.25)
+        deployment = _plan(
+            transfers=self.OBSERVING, capability=capability, policy=self.SPARES
+        )
+        model = FailureModel(ExponentialLifetime(3.0))
+        restored = 0
+        for seed in range(20):
+            history = deployment.simulate(model, seed)
+            arrivals = {item.plane: item for item in history.transfers}
+            for item in history.restorations:
+                arrival = arrivals.get(item.plane)
+                if arrival is None or item.restored >= arrival.arrival:
+                    continue
+                restored += 1
+                self.assertLess(arrival.end, item.restored)
+                self.assertNotIn((item.plane, 0), history.in_transfer(item.restored))
+                for phase in history.phases(capability.satellites):
+                    if phase.start >= item.restored:
+                        self.assertNotIn(f"{item.plane}-0", phase.transfers)
+        self.assertGreater(restored, 0)
+
+    def test_availability(self):
+        """Satellites restored before the others would arrive are not available
+        for longer than is possible."""
+        deployment = _plan(
+            policy=self.SPARES,
+            schedule=DeploymentSchedule(years=1, planes_per_launch=None),
+        )
+        model = FailureModel(launch=0.5)
+        failed = 0
+        for seed in range(10):
+            history = deployment.simulate(model, seed)
+            early = [r for r in history.restorations if r.restored < 0.2]
+            failed += len(early) == 3
+            self.assertLessEqual(history.metrics()["availability"], 1 + 1e-9)
+        self.assertGreater(failed, 0)
+
+    def test_replacement_on_the_way(self):
+        """A planned replacement on its way to a plane that is reconfigured goes on
+        to take over from the satellite moved from there."""
+        stage = Stage([1], 2.1, reconfigure=[0], transfer_years=0.01)
+        history = self._reconfigured(self.SLOW, stage, design_life=2).planned()
+        launch = next(l for l in history.launches if l.purpose == "replacement")
+        self.assertAlmostEqual(launch.time, 2)
+        arrival = launch.arrivals[0]
+        self.assertGreater(arrival, 2.1)
+        spans = history.operating[1, 0]
+        self.assertAlmostEqual(spans[0][0], 2.11)
+        self.assertAlmostEqual(spans[0][1], arrival + 0.01)
+        self.assertAlmostEqual(spans[1][0], arrival + 0.01)
+        # ... which does not deploy the plane again
+        self.assertAlmostEqual(history.deployed, 2.11)
+
+    def test_replacement_after_reconfiguration(self):
+        """Replacements of satellites moved to another plane are launched to it."""
+        stage = Stage([1], 1.0, reconfigure=[0], transfer_years=0.01)
+        history = self._reconfigured(self.SLOW, stage, design_life=2).planned()
+        first, second, *_ = history.launches
+        self.assertEqual(second.purpose, "replacement")
+        raises = [launch.transfers[0] for launch in (first, second)]
+        self.assertAlmostEqual(
+            raises[0].maneuvers[-1].final_altitude
+            - raises[1].maneuvers[-1].final_altitude,
+            100e3,
+            delta=1,
+        )
+        self.assertLess(raises[1].duration, 0.8 * raises[0].duration)
+        self.assertAlmostEqual(history.operating[1, 0][1][0], second.arrivals[0])
+        # ... with the others of a shared launch, for their places
+        history = self._reconfigured(
+            INJECTION,
+            Stage([2], 1.0, reconfigure=[0], transfer_years=0.01),
+            planes=3,
+            design_life=2,
+            planes_per_launch=None,
+        ).planned()
+        launches = {
+            launch.plane: launch
+            for launch in history.launches
+            if launch.generation == 1
+        }
+        planned = history.deployment.planner.inject([(2, 0), (1, 0)], 2.0)
+        self.assertEqual(launches[0].transfers + launches[1].transfers, planned)
+        self.assertNotEqual(launches[1].transfers[0].duration, timedelta(0))
+
+    def test_lost_restorations(self):
+        """A restoration lost on its way to a plane that is reconfigured is made
+        again, from the failure of the position."""
+        stage = Stage([1], 2.1, reconfigure=[0], transfer_years=0.1)
+        policy = RestorationPolicy(detection_years=0.02)
+        deployment = self._reconfigured(self.SLOW, stage, policy)
+        model = FailureModel(ExponentialLifetime(3.0))
+        moved = 0
+        for seed in range(60):
+            history = deployment.simulate(model, seed)
+            history.metrics()
+            for item in history.restorations:
+                self.assertGreater(item.restored, item.failed)
+            arrivals = {move.arrival for move in history.moves}
+            moved += any(item.restored in arrivals for item in history.restorations)
+        self.assertGreater(moved, 0)
+
+    def test_restoration_not_needed(self):
+        """A restoration that a planned replacement precedes is not of a failure
+        of the new plane, to which a satellite is moving."""
+        deployment = self._reconfigured(
+            self.SLOW,
+            Stage([1], 0.95, reconfigure=[0], transfer_years=None),
+            RestorationPolicy(detection_years=0.02),
+            design_life=0.7,
+        )
+        model = FailureModel(ExponentialLifetime(3.0))
+        for seed in range(30):
+            history = deployment.simulate(model, seed)
+            for item in history.restorations:
+                self.assertIsNotNone(item.failed)
+
+    def test_observing_until_moved(self):
+        """A satellite reconfigured on its way first arrives, whether or not it
+        observes until then."""
+        moves = []
+        for observe in (False, True):
+            history = self._reconfigured(
+                dataclasses.replace(INJECTION, observe=observe),
+                Stage([2], 0.1, reconfigure=[0], transfer_years=0.01),
+                planes=3,
+                planes_per_launch=None,
+            ).planned()
+            moves.append([(m.plane, m.time, m.arrival) for m in history.moves])
+            arrival = max(history.launches[0].arrivals)
+            self.assertAlmostEqual(history.operating[2, 0][0][0], arrival + 0.01)
+        self.assertGreater(arrival, 0.2)
+        self.assertEqual(history.operating[0, 0], [(0, arrival)])
+        self.assertEqual(history.transfers[0].end, arrival)
+        self.assertEqual(moves[0], moves[1])
+
+    def test_observing_until_lost(self):
+        """One that fails on its way to a plane that is reconfigured is restored
+        in its new position."""
+        deployment = self._reconfigured(
+            self.OBSERVING,
+            Stage([2], 0.05, reconfigure=[0], transfer_years=0.01),
+            self.SPARES,
+            planes=3,
+            planes_per_launch=None,
+        )
+        arrival = max(deployment.launches[0].arrivals)
+        model = FailureModel(ExponentialLifetime(3.0))
+        lost = 0
+        for seed in range(20):
+            history = deployment.simulate(model, seed)
+            stop = history.operating[0, 0][0][1]
+            if 0.05 < stop < arrival:
+                lost += 1
+                self.assertIn((stop, 2), [(f.time, f.plane) for f in history.failures])
+                self.assertIn(
+                    (stop, 2), [(r.failed, r.plane) for r in history.restorations]
+                )
+            self.assertLessEqual(history.metrics()["availability"], 1 + 1e-9)
+        self.assertGreater(lost, 0)
+
+    def test_unfinished(self):
+        """A deployment whose satellites arrive after the mission is not done."""
+        schedule = DeploymentSchedule(years=0.3, planes_per_launch=None)
+        self.assertEqual(_plan(schedule=schedule).deployed, math.inf)
+        self.assertLess(_plan(2, schedule=schedule).deployed, 0.3)
+
+
 class TestObservingTransfers(unittest.TestCase):
     """Test cases for satellites that observe on the way to their places."""
 
@@ -405,6 +629,32 @@ class TestObservingTransfers(unittest.TestCase):
         ).planned()
         self.assertEqual(read, [2.0])
         self.assertEqual(sorted(seen[-1][1]), ["1-0"])
+
+    def test_income(self):
+        """Income that depends on a metric reads that of the phases, in which
+        satellites are in their transfer orbits."""
+        names = [satellite.name for satellite in _satellites(3)]
+
+        def observe(_, moving=None):
+            placed = [name not in (moving or {}) for name in names]
+            return pd.DataFrame({"satellite": names, "placed": placed})
+
+        capability = Capability(
+            _satellites(3),
+            observe(None),
+            lambda observations: {"placed": float(observations["placed"].sum())},
+            windows=MissionWindows(5, 0.25, observe),
+        )
+        deployment = _plan(transfers=self.TRANSFERS, capability=capability)
+        history = deployment.planned()
+        periods = _periods(history)
+        values = periods.metric("placed")
+        self.assertEqual(sorted(set(values.ravel())), [0, 1, 2, 3])
+        phases = capability.evaluate(history.phases(capability.satellites))
+        self.assertAlmostEqual(
+            float((values * periods.duration).sum()),
+            float((phases["placed"] * phases["duration"]).sum()),
+        )
 
     def test_study(self):
         """A study evaluates the coverage of the orbits of its satellites on
@@ -482,6 +732,19 @@ class TestTransferSizing(unittest.TestCase):
         self.assertAlmostEqual(
             self._delta_v(INJECTION, sizing=given), self._delta_v(INJECTION)
         )
+        # ... with its apogee and inclination
+        for apogee in (400e3, 800e3):
+            given = SpacecraftSizing(
+                **{
+                    **self.SIZING.model_dump(),
+                    "injection_altitude": 300e3,
+                    "injection_apogee_altitude": apogee,
+                    "injection_inclination": 70,
+                }
+            )
+            self.assertAlmostEqual(
+                self._delta_v(INJECTION, sizing=given), self._delta_v(INJECTION)
+            )
 
     def test_reference(self):
         """The transfers may be a value of the design."""

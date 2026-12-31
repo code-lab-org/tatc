@@ -48,6 +48,10 @@ _SAME_ALTITUDE = 1e-3
 """The difference of altitudes (meters) below which they are the same, well
 above the rounding of a semimajor axis converted from a mean motion."""
 
+_PHASE_TOLERANCE = 1e-6
+"""The difference of phases (degrees) within which a satellite is already at its
+position (about 0.1 meters), for rounding."""
+
 _NODE_TOLERANCE = 1.0
 """The most by which a transfer to a phase may miss its node (degrees): more
 than a drift between orbits of one inclination does in a revolution of phase,
@@ -377,6 +381,10 @@ class _Problem:
         # gained or lost
         synodic = 360 / abs(rates.latitude)
         nearest = coast + needed / rates.latitude
+        # (a phase that the maneuvers alone reach, but for rounding, which a slow
+        # drift would take a revolution to correct)
+        if nearest < 0 and -nearest * abs(rates.latitude) <= _PHASE_TOLERANCE:
+            nearest = 0.0
         if nearest < -_TOLERANCE and nearest + synodic >= 0:
             nearest += synodic
         if nearest < -_TOLERANCE or abs(nearest - coast) > synodic:

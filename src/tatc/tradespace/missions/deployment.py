@@ -261,10 +261,11 @@ class Deployment:
     @property
     def deployed(self) -> float:
         """float: The time by which every satellite of the first generation
-        is launched, and has reached its place (years): of the planes that are not staged, and of the
-        stages that their rules deploy, in the history of the mission without
-        failures (see `planned` and `MissionHistory.deployed`, which is
-        infinite if the deployment does not finish within the mission)."""
+        is launched, and has reached its place (years): of the planes that
+        are not staged, and of the stages that their rules deploy, in the
+        history of the mission without failures (see `planned` and
+        `MissionHistory.deployed`, which is infinite if the deployment does
+        not finish within the mission)."""
         return self.planned().deployed
 
     @property

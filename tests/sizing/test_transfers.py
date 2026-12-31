@@ -644,6 +644,17 @@ class TestLaunchTransfers(unittest.TestCase):
                 self.assertLess(transfer.duration, timedelta(days=3))
                 self.assertLess(abs(get_misses(transfer, target)[1]), 0.05)
 
+    def test_near_altitude(self):
+        """
+        Tests that the first satellite arrives after its raise alone from close to
+        its altitude, where a drift takes months to change its position.
+        """
+        for altitude in (549e3, 548e3, 546e3):
+            for k in range(40):
+                target = placed(550e3, 53, node=9.7 * k, latitude=8.3 * k)
+                (transfer,) = plan_launch_transfers([target], START, altitude)
+                self.assertLess(transfer.duration, timedelta(hours=1))
+
     def test_same_altitude(self):
         """
         Tests an injection in the final orbit, from which a satellite drifts away

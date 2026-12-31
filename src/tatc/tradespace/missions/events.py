@@ -209,6 +209,12 @@ class Launch:
     restorations and spares."""
 
     @property
+    def places(self) -> list[tuple[int, int]]:
+        """list[tuple[int, int]]: The plane and position of each of its
+        satellites (of spares, positions after those of the layout)."""
+        return [(self.plane, self.first + k) for k in range(self.satellites)]
+
+    @property
     def arrivals(self) -> tuple[float, ...]:
         """tuple[float, ...]: The time at which each of its satellites reaches
         its place (years from the start of development): that of the launch,

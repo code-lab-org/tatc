@@ -396,8 +396,8 @@ class RestorationPolicy:
       the policy produces and launches with the plane: see
       `DeploymentSchedule.plan`, and `MissionPlan`, which plans the
       deployment of each design with its policy), which takes its place
-      after `drift_years`, given or computed (and is then replaced as planned, as the satellite
-      it replaces would have been);
+      after `drift_years`, given or computed (and is then replaced as
+      planned, as the satellite it replaces would have been);
     * a spare on the ground (`ground_spares` of each type, produced after
       the first satellites and stored), launched at the next launch slot;
     * a satellite produced when needed, `procurement_years` after it is
@@ -425,7 +425,8 @@ class RestorationPolicy:
         drift_years (float | None): The time for a spare in orbit to take the
             place of a failed satellite, or `None` to compute it from the orbits
             of the satellites and the velocity of a transfer (see
-            `MissionTransfers.delta_v`).
+            `MissionTransfers.delta_v`, which a policy that restores failed
+            satellites then needs, with or without spares in orbit).
         procurement_years (float): The time from ordering a satellite to the
             start of its production.
         orbit_spares (int | Mapping[Any, int]): The spares in orbit in each

@@ -28,7 +28,6 @@ from ...sizing import (
     plan_transfer,
     plan_transfer_to,
 )
-from .events import _per_type_values
 from ..nodes import Infeasible
 
 if TYPE_CHECKING:
@@ -80,7 +79,15 @@ class MissionTransfers:
     failed satellite (see `RestorationPolicy.drift_years`) are computed where they
     are `None`: the soonest that each satellite arrives within that velocity. A
     spare is taken to start from the other side of its plane, the farthest it may
-    be, as the position of spares is not modeled.
+    be, as the position of spares is not modeled. A satellite in orbit may be a
+    spare without being planned as one, such as a restoration that arrives after a
+    planned replacement, so a policy that computes this time needs the `delta_v`
+    whether or not it plans spares in orbit.
+
+    A satellite whose plane is reconfigured while it is on its way first reaches
+    its place there, and moves on from it. Those launched to the plane later are
+    injected for the places of the satellites moved from there instead (which must
+    be of one inclination with the others of their launch).
 
     The transfers of satellites of near-circular orbits with periods below 225
     minutes are modeled, without drag (see `tatc.sizing.plan_transfer`). A design
@@ -141,7 +148,8 @@ class MissionTransfers:
     ) -> SpacecraftSizing:
         """
         Gets the assumptions by which to size a satellite with the velocity of its
-        transfers: from the injection altitude (in place of that of the sizing),
+        transfers: from the injection altitude (in place of the injection of the
+        sizing, as the orbit is circular and of the inclination of the satellite),
         with all of the `launch_delta_v`, if given, and of the `delta_v`, if it may
         move later.
 
@@ -158,6 +166,8 @@ class MissionTransfers:
         other = sizing.other_delta_v
         if self.injection_altitude is not None:
             update["injection_altitude"] = self.injection_altitude
+            update["injection_apogee_altitude"] = None
+            update["injection_inclination"] = None
             if self.launch_delta_v is not None:
                 elements = satellite.orbit.to_gp_orbit().elements[0]
                 raising = compute_transfer_delta_v(
@@ -194,8 +204,9 @@ def check_transfers(
         ValueError: If a time is to be computed without a velocity, or satellites
             observe on the way in a mission without windows.
     """
-    spares = any(count > 0 for count in _per_type_values(policy.orbit_spares))
-    moves = (spares and policy.drift_years is None) or any(
+    # (a restoration that is not needed when it arrives is a spare in orbit, whether
+    # or not the policy has any)
+    moves = (policy.restore and policy.drift_years is None) or any(
         stage.reconfigure and stage.transfer_years is None for stage in stages
     )
     if moves and (transfers is None or transfers.delta_v is None):
@@ -250,7 +261,7 @@ class TransferPlanner:
             *itertools.accumulate(plane.satellites for plane in planes),
         ]
         if start is None:
-            start = self.orbits[0].to_gp_orbit().elements[0].get_epoch()
+            start = self.orbits[0].to_gp_orbit().elements[0].epoch
         self.start = start
         self._memory: dict[Any, Any] = {}
 
@@ -295,6 +306,22 @@ class TransferPlanner:
             ),
         )
 
+    def inject(
+        self, places: Iterable[tuple[int, int]], since_launch: float
+    ) -> tuple[OrbitTransfer, ...]:
+        """
+        Gets the transfers of the satellites of one launch from their injection to
+        their places.
+
+        Args:
+            places (Iterable[tuple[int, int]]): The plane and position of each.
+            since_launch (float): The time of the launch (years after the first).
+
+        Returns:
+            tuple[OrbitTransfer, ...]: the transfer of each
+        """
+        return self._inject(tuple(places), self._date(since_launch))
+
     def launch(self, launches: Iterable[Launch], begin: float) -> list[Launch]:
         """
         Adds the transfers of their satellites to launches (see
@@ -315,13 +342,8 @@ class TransferPlanner:
             key = (launch.vehicle, None if launch.vehicle is not None else index)
             vehicles.setdefault(key, []).append(index)
         for indices in vehicles.values():
-            places = tuple(
-                (launches[index].plane, launches[index].first + k)
-                for index in indices
-                for k in range(launches[index].satellites)
-            )
-            start = self._date(launches[indices[0]].time - begin)
-            planned = iter(self._inject(places, start))
+            places = [place for index in indices for place in launches[index].places]
+            planned = iter(self.inject(places, launches[indices[0]].time - begin))
             for index in indices:
                 launch = launches[index]
                 transfers = tuple(itertools.islice(planned, launch.satellites))
