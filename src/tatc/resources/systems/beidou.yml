@@ -203,7 +203,7 @@ configurations:
       beidou-3-m15: {type: circular, mean_altitude: 21535560, inclination: 53.9414, right_ascension_ascending_node: 236.51, phase: 348.87}
       beidou-3-m17: {type: circular, mean_altitude: 21535440, inclination: 54.1639, right_ascension_ascending_node: 118.89, phase: 240.87}
       beidou-3-m18: {type: circular, mean_altitude: 21535600, inclination: 54.1649, right_ascension_ascending_node: 118.88, phase: 331.53}
-      beidou-3-m24: {type: circular, mean_altitude: 21572890, inclination: 54.3721, right_ascension_ascending_node: 119.35, phase: 269.27}
+      beidou-3-m24: {type: circular, mean_altitude: 21535350, inclination: 54.3914, right_ascension_ascending_node: 119.35, phase: 286.9}
       beidou-3-m23: {type: circular, mean_altitude: 21535510, inclination: 54.3897, right_ascension_ascending_node: 119.32, phase: 197.62}
       beidou-3-m22: {type: circular, mean_altitude: 21535540, inclination: 53.7912, right_ascension_ascending_node: 236.33, phase: 32.94}
       beidou-3-m21: {type: circular, mean_altitude: 21535490, inclination: 53.7649, right_ascension_ascending_node: 236.29, phase: 299.33}
@@ -449,15 +449,15 @@ configurations:
       beidou-3-m24:
         mean_altitude: &beidou_3_m24
           kind: measured
-          source: validate_system_orbits.py --fit, from the element set nearest the middle of the day
+          source: validate_system_orbits.py --fit, from the element set nearest the middle of the day (not the next one, of 2026-11-08, whose mean motion is erroneous)
           platforms: [beidou-3-m24]
-          period: "2026-11-08"
+          period: "2026-11-04"
         inclination: *beidou_3_m24
         right_ascension_ascending_node: &beidou_3_m24_relative
           kind: measured
           source: validate_system_orbits.py --fit, relative to BeiDou-3 M1's at 12:00 UTC on 2026-11-21, from their element sets
           platforms: [beidou-3-m24, beidou-3-m1]
-          period: "2026-11-08, 2026-11-21"
+          period: "2026-11-04, 2026-11-21"
         phase: *beidou_3_m24_relative
       beidou-3-m23:
         mean_altitude: &beidou_3_m23
