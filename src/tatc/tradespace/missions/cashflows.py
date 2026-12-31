@@ -195,9 +195,13 @@ class Periods:
                 + "a capability (see Deployment.capability)"
             )
         planes = self.history.planes
+        middles = (self._bounds[:-1] + self._bounds[1:]) / 2 - self.history.begin
         return np.array(
-            # pylint: disable-next=protected-access
-            [[capability._at(planes, positions)[name]] for positions in self.positions],
+            [
+                # pylint: disable-next=protected-access
+                [capability._at(planes, positions, float(middle))[name]]
+                for positions, middle in zip(self.positions, middles)
+            ],
             dtype=float,
         )
 
@@ -210,9 +214,12 @@ def _periods(
     """
     Gets the periods of a mission (from its beginning to its end): between
     the changes of the satellites operating and the times of a grid (years
-    after the first launch).
+    after the first launch), and those of the windows of the capability of its
+    satellites, if several (see `MissionWindows`).
     """
     begin, end = history.begin, history.end
+    capability = history.deployment.capability
+    windows = None if capability is None else capability.windows
     plane_ids, starts, stops = [], [], []
     for (plane, _), spans in history.operating.items():
         for a, b in spans:
@@ -225,6 +232,7 @@ def _periods(
             np.asarray(starts, dtype=float),
             np.asarray(stops, dtype=float),
             begin + np.asarray(list(grid), dtype=float),
+            begin + (np.empty(0) if windows is None else windows.bounds),
         ]
     )
     times = np.unique(times[(times >= begin) & (times <= end)])

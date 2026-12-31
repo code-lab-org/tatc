@@ -178,6 +178,9 @@ Mission Design and Trade Studies
    * - What if satellites fail, or are deployed in stages?
      - :py:obj:`~tatc.tradespace.FailureModel`, :py:obj:`~tatc.tradespace.MissionPlan`, :py:obj:`~tatc.tradespace.Stage`
      - :doc:`/examples/tradespace/PlanForFailures`, :doc:`/examples/tradespace/PlanDeployment`
+   * - How does what a constellation achieves change as its planes drift and seasons pass?
+     - :py:obj:`~tatc.tradespace.MissionPlan` (its `window_years`), :py:obj:`~tatc.tradespace.missions.mission.MissionWindows`
+     - :doc:`/examples/tradespace/PlanDeployment`
    * - How large a spacecraft, and how much propellant?
      - :py:obj:`~tatc.sizing.size_spacecraft`, :py:obj:`~tatc.sizing.compute_delta_v_budget`, :py:obj:`~tatc.sizing.compute_station_keeping`
      - :doc:`/examples/sizing/SizeSpacecraft`

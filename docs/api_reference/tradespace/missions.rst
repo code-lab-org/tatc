@@ -208,6 +208,9 @@ Missions
    :members: evaluate, names
    :special-members: __call__
 
+.. autoclass:: tatc.tradespace.missions.mission.MissionWindows
+   :members: count, bounds, index, shift
+
 .. automodule:: tatc.tradespace.missions.histories
    :no-members:
 

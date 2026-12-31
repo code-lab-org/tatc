@@ -4,6 +4,8 @@
 
 Added:
  - Function `plan_transfer` (of `tatc.sizing`): the transfer of a satellite to another altitude, orbit plane, or position in its plane, by drifting at an altitude where its orbit precesses and revolves at another rate, as to deploy the planes of a constellation from one launch or to move a spare. It gives the soonest arrival within a velocity, or the least velocity within a time, by impulses or continuous thrust. The `orbit` of the `OrbitTransfer` it returns follows the satellite before, during, and after its maneuvers, so that the analyses give what it observes meanwhile. Drag is not counted.
+ - Option `window_years` of `MissionPlan`: the phases of a mission are evaluated at their own dates, over one window of observations in each interval of at most so many years (`MissionWindows`), rather than all over the one window of the first launch. Shells of different altitudes or inclinations then drift apart, and seasons pass, over the mission. The phases of deployments and of histories of failures, exact expectations, the rules of stages (`Decision.capability`), and income (`Periods.metric`) follow it. Missions are evaluated over one window by default, so existing results are unchanged.
+ - Option `after` of `Observations`: the observations of a later period.
  - Validation notebook `ValidateDeploymentCOSMIC`: transfers compared with a published design and with the recorded deployment of COSMIC-1.
 
 Changed:

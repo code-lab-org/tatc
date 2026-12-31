@@ -223,6 +223,10 @@ def exact_expectations(
     or with restoration (whose shared production and launches make failures
     dependent), simulate histories.
 
+    The sets of a capability with several windows (see `MissionWindows`) are
+    enumerated and evaluated over each, for the share of its interval in which
+    they operate, and `sets` and `max_sets` count those of every window.
+
     Args:
         deployment (Deployment): The deployment, whose policy does not
             restore failures.
@@ -264,36 +268,46 @@ def exact_expectations(
             + "launches shared by planes: simulate histories instead"
         )
     names = list(_position_names(deployment.planes, capability.names).values())
-    count, groups = _launch_groups(deployment, model, _times(deployment, steps))
-    levels = _missing_levels(groups, count, tolerance)
-    if _sets(count, levels) > max_sets:
+    # the times in the equal interval of each window of the mission
+    windows = 1 if capability.windows is None else capability.windows.count
+    times = _times(deployment, math.ceil(steps / windows) * windows)
+    parts = []
+    for part in np.split(times, windows):
+        count, groups = _launch_groups(deployment, model, part)
+        parts.append((part, groups, _missing_levels(groups, count, tolerance)))
+    if sum(_sets(count, levels) for _, _, levels in parts) > max_sets:
         raise ExactExpectationsError(
             "too many sets of satellites to enumerate: simulate histories"
         )
     # availability: the expected years of operation of the positions, as a
     # share of those of the planned deployment
-    operating = sum(
-        len(group.members) * float(np.mean(group.expected)) for group in groups
-    )
-    planned = sum(
-        len(group.members) * float(np.mean(group.launched)) for group in groups
+    operating, planned = (
+        sum(
+            len(group.members) * float(np.mean(getattr(group, name)))
+            for _, groups, _ in parts
+            for group in groups
+        )
+        for name in ("expected", "launched")
     )
     availability = operating / planned if planned > 0 else math.nan
     totals: dict[str, float] = {}
-    evaluated, sets = 0.0, 0
-    enumerated = _get_sets(groups, count, levels)
-    for weight, members in sorted(enumerated, key=lambda item: -item[0]):
-        # the metrics of the set, as of a phase in which it operates
-        for name, value in capability(names[k] for k in members).items():
-            if name in _PHASE_COLUMNS:
-                continue
-            totals[f"{name} mission"] = totals.get(
-                f"{name} mission", 0.0
-            ) + weight * float(value)
-        evaluated += weight
-        sets += 1
-        if evaluated >= 1 - tolerance:
-            break
-    result = {name: total / evaluated for name, total in totals.items()}
-    result.update(availability=availability, coverage=evaluated, sets=float(sets))
-    return result
+    covered, sets = 0.0, 0
+    for part, groups, levels in parts:
+        middle = float(np.mean(part)) - deployment.begin
+        enumerated = sorted(_get_sets(groups, count, levels), key=lambda item: -item[0])
+        shares = np.cumsum([weight for weight, _ in enumerated])
+        # the sets that cover all but the tolerance of the interval's time
+        last = int(np.searchsorted(shares, 1 - tolerance)) + 1
+        evaluated = float(shares[min(last, len(shares)) - 1])
+        for weight, members in enumerated[:last]:
+            # the metrics of the set, as of a phase in which it operates
+            for name, value in capability((names[k] for k in members), middle).items():
+                if name in _PHASE_COLUMNS:
+                    continue
+                name = f"{name} mission"
+                share = weight / evaluated / windows
+                totals[name] = totals.get(name, 0.0) + share * float(value)
+            sets += 1
+        covered += evaluated / windows
+    totals.update(availability=availability, coverage=covered, sets=float(sets))
+    return totals

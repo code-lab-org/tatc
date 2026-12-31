@@ -971,9 +971,9 @@ Not Modeled
   redundancy, and of performance past an application's most useful values,
   is not valued.
 * Transfers in missions: `plan_transfer` gives the orbit of one satellite as it
-  moves, but the phases of a mission are evaluated with fixed orbits, and the
-  time that a stage or a restoration takes to move satellites is given. Drag is
-  not counted in transfers. The failures and
+  moves, but the satellites of a mission operate in their own orbits from their
+  launches, and the time that a stage or a restoration takes to move satellites
+  is given. Drag is not counted in transfers. The failures and
   capability phases of a mission are not summarized over the scenarios of an
   uncertain process (only its cash flows), and interference between the beams
   of a communications satellite is not modeled (beyond frequency reuse).

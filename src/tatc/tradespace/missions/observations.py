@@ -510,7 +510,8 @@ class Observations(Forgetful):
     calls (other than TAT-C's).
 
     The period is one window that represents the mission (see
-    `evaluate_phases`): its start may be a value of the design (see
+    `evaluate_phases`), or the first of several over it, at the first launch
+    (see `MissionPlan.window_years`): its start may be a value of the design (see
     `value_of`), such as an uncertain epoch drawn for each replicate over the
     mission (`Uncertain`), so that the replicates average over the geometry
     of the mission (such as the drift of the relative nodes of shells of
@@ -581,6 +582,7 @@ class Observations(Forgetful):
                 + repr(self.during_contact)
             )
         object.__setattr__(self, "_caches", {})
+        object.__setattr__(self, "_most", {"caches": _MAX_TARGETS})
         # the description that this session sends to workers (see `_describe`)
         object.__setattr__(self, "_given", {})
 
@@ -670,14 +672,24 @@ class Observations(Forgetful):
         context = f"targets of seed {seed}, from {start.isoformat()} for {duration}"
         return f"{self.namespace}: {context}" if self.namespace else context
 
+    def _keep(self, windows: int) -> None:
+        """
+        Keeps enough caches for the windows of a mission (see
+        `MissionPlan.window_years`), those of the observations, contacts, and
+        crosslinks of each, so that the designs of a replicate share them.
+        """
+        most = self._most  # pylint: disable=no-member
+        most["caches"] = max(most["caches"], 3 * (windows + 1))
+
     def _remember(
         self, key: tuple, make: Callable[[], SatelliteCache]
     ) -> SatelliteCache:
         """Gets a cache by key, made if needed (and the oldest forgotten)."""
         # set in __post_init__ (not a field of the frozen dataclass)
         caches = self._caches  # pylint: disable=no-member
+        most = self._most["caches"]  # pylint: disable=no-member
         if key not in caches:
-            if len(caches) >= _MAX_TARGETS:
+            while len(caches) >= most:
                 caches.pop(next(iter(caches)))
             caches[key] = make()
         return caches[key]
@@ -800,6 +812,8 @@ class Observations(Forgetful):
         architecture: Architecture | Sequence[Satellite],
         design: Design | None = None,
         metrics: Callable[[pd.DataFrame], Mapping[str, Any]] | None = None,
+        *,
+        after: timedelta = timedelta(0),
     ) -> ArchitectureEvaluation:
         """
         Evaluates an architecture (or satellites) over the period of a design
@@ -813,11 +827,14 @@ class Observations(Forgetful):
             design (Design | None): The (realized) design.
             metrics (Callable | None): A function of the observations that
                 gives their metrics, if any.
+            after (timedelta): The time from the start of the period to that
+                of the period to evaluate, of the same duration (such as a
+                later one of a mission, see `MissionPlan.window_years`).
 
         Returns:
             ArchitectureEvaluation: the evaluation
         """
-        start = self.start_of(design)
+        start = shift_time(self.start_of(design), after)
         # pylint: disable-next=protected-access
         analyses = _Cached(self, self.targets._seed_of(design))
         return evaluate_parts(
@@ -832,6 +849,8 @@ class Observations(Forgetful):
         self,
         architecture: Architecture | Sequence[Satellite],
         design: Design | None = None,
+        *,
+        after: timedelta = timedelta(0),
     ) -> pd.DataFrame:
         """
         Gets the observations of the targets of a design by an architecture
@@ -842,11 +861,13 @@ class Observations(Forgetful):
             architecture (Architecture | Sequence[Satellite]): The
                 architecture, or its satellites.
             design (Design | None): The (realized) design.
+            after (timedelta): The time from the start of the period to that
+                of the period to observe (see `evaluate`).
 
         Returns:
             pandas.DataFrame: the observations
         """
-        return self.evaluate(architecture, design).observations
+        return self.evaluate(architecture, design, after=after).observations
 
 
 def _hashable(value: Any) -> Any:
@@ -866,6 +887,17 @@ def _uncertain_values(design: Design) -> tuple:
     return tuple(
         (path, _hashable(value)) for path, value in design.uncertain_values().items()
     )
+
+
+def _observe_after(
+    observations: Observations,
+    architecture: Architecture | Sequence[Satellite],
+    design: Design,
+    after: timedelta,
+) -> pd.DataFrame:
+    """The observations over a later window of a mission (see
+    `MissionWindows.observe`)."""
+    return observations(architecture, design, after=after)
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
@@ -982,14 +1014,28 @@ class _Evaluation:
         observations of its architecture, if any (see
         `MissionPlan.plan_mission`), with the capability of its satellites
         (and the cache of the metrics of their phases), whose phases keep the
-        observations of the architecture's other platforms.
+        observations of the architecture's other platforms, over the windows
+        of the plan, if several (see `MissionPlan.window_years`).
         """
+        windows = self.plan._windows_of(  # pylint: disable=protected-access
+            design,
+            partial(
+                _observe_after,
+                self.observations,
+                satellites if architecture is None else architecture,
+                design,
+            ),
+        )
+        if windows is not None:
+            # pylint: disable-next=protected-access
+            self.observations._keep(windows.count)
         capability = Capability(
             satellites,
             observations,
             self._phase_cache,
             context=self.context_of(design, architecture, satellites),
             design=design,
+            windows=windows,
         )
         return self.plan.plan_mission(
             design,
@@ -1071,7 +1117,8 @@ class ObservationStudy(Study):
     (which may be empty), with the downlink of each if the architecture has
     ground stations or relays (see `tatc.analysis.evaluate_architecture`),
     evaluated for those of each phase over the one window of the
-    observations (see `evaluate_phases`): the satellites that the plan
+    observations (see `evaluate_phases`), or that of its date (see
+    `MissionPlan.window_years`): the satellites that the plan
     deploys and operate in the phase, and every other platform (of the
     design's architecture and the baseline), which operates in every phase
     (within its window). One that takes the realized `design` must depend
