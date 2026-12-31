@@ -554,8 +554,12 @@ def _set_limits(
     for name, imager in imagers.items():
         imager.storage, imager.battery = storages.get(name), batteries.get(name)
         if max_images_per_orbit is not None:
+            # of the element in use at the start, as an orbit may have others
+            # of other periods before it (as after a transfer)
+            orbit = imager.satellite.orbit.to_gp_orbit()
+            index = orbit.get_element_index(period[0])
             imager.orbit_limit = OrbitLimit(
-                imager.satellite.orbit.get_orbit_period().total_seconds(),
+                orbit.get_orbit_period(index).total_seconds(),
                 max_images_per_orbit,
                 to_utc_timestamp(period[0]),
             )
@@ -738,7 +742,7 @@ def schedule_tasks(  # pylint: disable=too-many-arguments,too-many-locals
             `priority`, `profit`, or `flexibility`, or a sequence of the
             labels of all requests.
         max_images_per_orbit (int | None): The most images of each satellite
-            in each orbit, or `None` for no limit.
+            in each orbit (of its period at the start), or `None` for no limit.
         opportunities (geopandas.GeoDataFrame | None): The opportunities to
             image the requests (with the columns of
             `collect_imaging_opportunities`, and optionally `roll` and

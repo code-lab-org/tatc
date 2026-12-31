@@ -181,6 +181,9 @@ Mission Design and Trade Studies
    * - How large a spacecraft, and how much propellant?
      - :py:obj:`~tatc.sizing.size_spacecraft`, :py:obj:`~tatc.sizing.compute_delta_v_budget`, :py:obj:`~tatc.sizing.compute_station_keeping`
      - :doc:`/examples/sizing/SizeSpacecraft`
+   * - How long, and how much propellant, to move a satellite to another plane, altitude, or position?
+     - :py:obj:`~tatc.sizing.plan_transfer`, :py:obj:`~tatc.sizing.OrbitTransfer`
+     - :doc:`/validation/orbits/ValidateDeploymentCOSMIC`
    * - How much mass and power with margins, and with loads by activity?
      - :py:obj:`~tatc.sizing.SpacecraftSizing`, :py:obj:`~tatc.sizing.MassBudget`, :py:obj:`~tatc.sizing.PowerBudget`
      - :doc:`/examples/sizing/SizeSpacecraft`

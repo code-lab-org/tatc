@@ -2,12 +2,17 @@
 
 ## Unreleased
 
+Added:
+ - Function `plan_transfer` (of `tatc.sizing`): the transfer of a satellite to another altitude, orbit plane, or position in its plane, by drifting at an altitude where its orbit precesses and revolves at another rate, as to deploy the planes of a constellation from one launch or to move a spare. It gives the soonest arrival within a velocity, or the least velocity within a time, by impulses or continuous thrust. The `orbit` of the `OrbitTransfer` it returns follows the satellite before, during, and after its maneuvers, so that the analyses give what it observes meanwhile. Drag is not counted.
+ - Validation notebook `ValidateDeploymentCOSMIC`: transfers compared with a published design and with the recorded deployment of COSMIC-1.
+
 Changed:
  - The orbits of the catalog's GCOM-W, Metop-SG, SMAP, and SWOT systems (`gcom_w`, `metop_sg`, `smap`, and `swot`) are tested on more element sets held out from their fits, through December 2026. All four are now validated, where they were partial for too few sets.
  - The orbits of 19 other systems of the catalog are tested on element sets of December 2026, held out at least 30 days from their fits. The GPS, GLONASS, Galileo, BeiDou, COSMIC-2, DMSP, EOS, GOES, Himawari, Intelsat 40e, OCO-2, PACE, and Sentinel-1, -2, -3, -5P, and -6 systems are now validated. MTG and TDRS are partial, as some of their satellites are beyond the limits of the standard.
 
 Fixed:
  - The orbit of BeiDou-3 M24 in the catalog's BeiDou system (`beidou`), which was fitted to an erroneous element set, 37.5 km too high and 18 degrees from its place in its plane.
+ - Observations, access periods, and downlinks of a satellite whose element sets differ in altitude, such as after a raise of its orbit, were found as if it stayed at the altitude of its first element set, which left out those seen only from higher. Its images in each orbit (`max_images_per_orbit` of `schedule_tasks`) are counted by the period of the element set in use at the start.
 
 ## 3.13.0
 
