@@ -59,7 +59,7 @@ Deployment
 .. autoclass:: tatc.tradespace.Stage
 
 .. autoclass:: tatc.tradespace.missions.deployment.Deployment
-   :members: simulate, simulate_many, planned, planned_scenarios, decisions, scenario_count, phases, begin, end, deployed, units, stages, policy, capability
+   :members: simulate, simulate_many, planned, planned_scenarios, decisions, scenario_count, phases, begin, end, deployed, units, stages, policy, capability, transfers
 
 .. automodule:: tatc.tradespace.missions.events
    :no-members:
@@ -67,6 +67,7 @@ Deployment
 .. autoclass:: tatc.tradespace.missions.events.PlannedPlane
 
 .. autoclass:: tatc.tradespace.missions.events.Launch
+   :members: transfers, arrivals
 
 .. autofunction:: tatc.tradespace.missions.events.count_launches
 
@@ -74,6 +75,15 @@ Deployment
 
 .. autoclass:: tatc.tradespace.missions.mission.Decision
    :members: time, since_launch, stage, satellites_operating, history, stages_deployed, capability, scenario, value
+
+.. automodule:: tatc.tradespace.missions.transfers
+   :no-members:
+
+.. autoclass:: tatc.tradespace.MissionTransfers
+   :members: size
+
+.. autoclass:: tatc.tradespace.missions.transfers.TransferPlanner
+   :members: launch, restore, move, spare
 
 Uncertain Processes
 ===================

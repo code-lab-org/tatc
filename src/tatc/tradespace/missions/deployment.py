@@ -60,6 +60,7 @@ from .failures import FailureModel, RestorationPolicy
 from .mission import Capability, Decision, MissionHistory, Phase
 from ..processes import Threshold
 from .simulation import Sampling, _check_sampling, _Sampler, _Simulation
+from .transfers import MissionTransfers, TransferPlanner, check_transfers
 from ..values import Values
 
 
@@ -125,13 +126,18 @@ class Stage:
     their new positions (and are not launched for positions whose
     satellites were not moved). A plane that several stages reconfigure
     moves with the first of them decided that deploys before the mission
-    ends. A satellite that is not operating when the
+    ends. A stage may reconfigure the planes of one decided before it,
+    whose satellites still on their way there first arrive and then move
+    on. A satellite that is not operating when the
     reconfiguration begins does not move, and its new position awaits
     restoration (if the policy restores failures) or its planned
     replacement. The maneuvers cost what the cost model gives for each
     satellite moved (see `OperationsCost.per_move`), and their velocity
     sizes the satellites' propellant (such as `SpacecraftSizing.other_delta_v`
-    of `tatc.sizing.compute_transfer_delta_v`, in a `MissionPlan`).
+    of `tatc.sizing.compute_transfer_delta_v`, in a `MissionPlan`). With
+    `transfer_years` of `None`, the time of each satellite is computed from its
+    orbit, that of its new position, and the velocity of the transfers of the
+    plan, which also sizes it (see `MissionTransfers.delta_v`).
 
     Args:
         planes (Sequence[int] | int): The planes of the stage (their indices,
@@ -151,8 +157,9 @@ class Stage:
         reconfigure (Sequence[int] | int): The planes whose satellites move
             into the stage's planes when it is deployed (of the same type),
             which are then retired, or none.
-        transfer_years (float): The time the satellites of a
-            reconfiguration take to move.
+        transfer_years (float | None): The time the satellites of a
+            reconfiguration take to move, or `None` to compute it for each (see
+            `MissionTransfers`).
     """
 
     planes: Sequence[int] | int
@@ -160,7 +167,7 @@ class Stage:
     rule: Callable[[Decision], bool] | None = None
     lead_years: float = 0.0
     reconfigure: Sequence[int] | int = ()
-    transfer_years: float = 0.0
+    transfer_years: float | None = 0.0
 
     def __post_init__(self):
         planes = _indices(self.planes)
@@ -176,7 +183,7 @@ class Stage:
             raise ValueError("a stage needs times of decisions, not negative")
         if self.lead_years < 0:
             raise ValueError("lead_years must not be negative")
-        if self.transfer_years < 0:
+        if self.transfer_years is not None and self.transfer_years < 0:
             raise ValueError("transfer_years must not be negative")
         reconfigure = _indices(self.reconfigure)
         if len(set(reconfigure)) != len(reconfigure) or min(reconfigure, default=0) < 0:
@@ -230,6 +237,12 @@ class Deployment:
     every simulation of the deployment (given to `DeploymentSchedule.plan`,
     as the evaluations of an `ObservationStudy` with a `MissionPlan` give
     it)."""
+    transfers: MissionTransfers | None = None
+    """MissionTransfers | None: The transfers of the satellites between orbits,
+    if any, as from the injection orbits of their launches."""
+    planner: TransferPlanner | None = field(default=None, repr=False, compare=False)
+    """TransferPlanner | None: The planner of these transfers, from the orbits of
+    the satellites."""
     _planned: MissionHistory | None = field(
         default=None, init=False, repr=False, compare=False
     )
@@ -250,10 +263,11 @@ class Deployment:
     @property
     def deployed(self) -> float:
         """float: The time by which every satellite of the first generation
-        is launched (years): of the planes that are not staged, and of the
-        stages that their rules deploy, in the history of the mission without
-        failures (see `planned` and `MissionHistory.deployed`, which is
-        infinite if the deployment does not finish within the mission)."""
+        is launched, and has reached its place (years): of the planes that
+        are not staged, and of the stages that their rules deploy, in the
+        history of the mission without failures (see `planned` and
+        `MissionHistory.deployed`, which is infinite if the deployment does
+        not finish within the mission)."""
         return self.planned().deployed
 
     @property
@@ -643,7 +657,10 @@ class DeploymentSchedule:
       that drift from the plane of their launch to their own (or launched
       to planes that a launcher reaches in turn): each launch is filled in
       the order the planes are ready, up to its capacity, and flies once
-      its satellites are all ready. The records of such a launch (one for
+      its satellites are all ready. They operate from their launch, unless the
+      deployment is planned with their transfers (see `MissionTransfers`),
+      which compute when each arrives, and with which planes of different
+      inclinations do not share a launch. The records of such a launch (one for
       each plane, see `Launch.vehicle`) are one launch, priced, counted,
       and failing together, whose satellites are replaced together.
     * The mission lasts `years` from the first launch. Satellites are
@@ -774,6 +791,7 @@ class DeploymentSchedule:
         masses: float | Mapping[Any, float] | None = None,
         stages: Sequence[Stage] = (),
         capability: Capability | None = None,
+        transfers: MissionTransfers | None = None,
     ) -> Deployment:
         """
         Plans the deployment of a constellation: the layout (or layouts) of
@@ -788,6 +806,12 @@ class DeploymentSchedule:
         simulation of the mission (see `Stage` and `Deployment.simulate`), and
         the others as planned; their rules may read the `capability` of the
         satellites operating at their decisions (see `Decision.capability`).
+
+        With `transfers`, the satellites of the `capability` drift to their
+        places from the injection orbits of their launches, or later between
+        places, over times computed from their orbits at the dates of the
+        mission, whose first launch is at the start of the period of the
+        capability (or the epoch of the first satellite, without one).
 
         Args:
             layout (Any): The layout (or layouts) of the satellites, or a
@@ -804,16 +828,19 @@ class DeploymentSchedule:
                 rules decide to.
             capability (Capability | None): The capability of the
                 satellites, in the order of the planes, if any.
+            transfers (MissionTransfers | None): The transfers of the satellites
+                between orbits, if any.
 
         Returns:
             Deployment: the deployment
 
         Raises:
             ValueError: if a plane is in several stages or is not a plane of
-                the layouts, if no satellites are planned, or if the spares of
-                the policy lack a type of the layouts.
+                the layouts, if no satellites are planned, if the spares of
+                the policy lack a type of the layouts, or if transfers lack the
+                satellites, windows, or velocity that they need.
             Infeasible: if a satellite exceeds the mass capacity of a launch
-                (also a `ValueError`).
+                (also a `ValueError`), or cannot reach its place.
         """
         policy = RestorationPolicy() if policy is None else policy
         stages = tuple(stages)
@@ -821,8 +848,13 @@ class DeploymentSchedule:
         if len(staged) != sum(len(stage.planes) for stage in stages):
             raise ValueError("a plane is in several stages")
         fleets = _get_fleets(layout, kind)
+        check_transfers(transfers, policy, stages, capability)
         deployment = Deployment(
-            schedule=self, stages=stages, policy=policy, capability=capability
+            schedule=self,
+            stages=stages,
+            policy=policy,
+            capability=capability,
+            transfers=transfers,
         )
         produced = []  # the planes that are not staged, in their order
         for name, item in fleets.items():
@@ -863,6 +895,15 @@ class DeploymentSchedule:
                 )
         if not produced:
             raise ValueError("a deployment requires satellites (that are not staged)")
+        if transfers is not None:
+            if capability is None:
+                raise ValueError("transfers need the capability of the satellites")
+            deployment.planner = TransferPlanner(
+                transfers,
+                deployment.planes,
+                capability.satellites,
+                None if capability.period is None else capability.period[0],
+            )
         # each type's planes produced on its line from the end of its development
         manifest = _Manifest(deployment, deployment.production)
         deployment.launches.extend(manifest.deploy(produced, 0.0))

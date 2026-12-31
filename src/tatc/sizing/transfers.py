@@ -10,9 +10,10 @@ during, and after them, from which analyses collect its observations.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import lru_cache
 from itertools import accumulate, groupby
 from typing import NamedTuple
 
@@ -40,9 +41,16 @@ Sun, which transfers leave out."""
 _TOLERANCE = 1e-9
 """The tolerance of angles (degrees) and coasts (seconds), for rounding."""
 
+SAME_INCLINATION = 1e-3
+"""The difference of inclinations (degrees) of places that one launch reaches."""
+
 _SAME_ALTITUDE = 1e-3
 """The difference of altitudes (meters) below which they are the same, well
 above the rounding of a semimajor axis converted from a mean motion."""
+
+_PHASE_TOLERANCE = 1e-6
+"""The difference of phases (degrees) within which a satellite is already at its
+position (about 0.1 meters), for rounding."""
 
 _NODE_TOLERANCE = 1.0
 """The most by which a transfer to a phase may miss its node (degrees): more
@@ -194,6 +202,7 @@ class _Plan(NamedTuple):
         return self.departure.duration + self.coast + self.arrival.duration
 
 
+@lru_cache(maxsize=65_536)
 def _get_rates(
     semimajor_axis: float, inclination: float, eccentricity: float
 ) -> _Rates:
@@ -242,6 +251,51 @@ def _split_hohmann(start: float, end: float) -> tuple[float, float]:
     return fraction * duration, (1 - fraction) * duration
 
 
+@lru_cache(maxsize=16_384)
+def _get_move(
+    start: float,
+    end: float,
+    first: float,
+    last: float,
+    acceleration: float | None,
+    steps: int,
+) -> _Move:
+    """
+    Gets a maneuver between semimajor axes, and from the first inclination to the
+    last (kept, as the satellites of a launch share them). The orbit steps from
+    one to the other about midway through a Hohmann transfer, when it gains the
+    phase of the transfer's ellipse (half a revolution, see `_split_hohmann`), and
+    in equal steps of velocity through a spiral.
+    """
+    plane = 0.0
+    if last != first:
+        speed = math.sqrt(EARTH_MU / max(start, end))
+        plane = 2 * speed * math.sin(math.radians(abs(last - first)) / 2)
+    if start == end:
+        return _Move([], plane)
+    if acceleration is None:
+        before, after = _split_hohmann(start, end)
+        return _Move(
+            [_Segment(before, start, first), _Segment(after, end, last)],
+            float(compute_hohmann_delta_v(start, end)) + plane,
+        )
+    speeds = math.sqrt(EARTH_MU / start), math.sqrt(EARTH_MU / end)
+    delta_v = abs(speeds[1] - speeds[0])
+    duration = delta_v / acceleration / steps
+    return _Move(
+        [
+            _Segment(
+                duration,
+                EARTH_MU
+                / (speeds[0] + (speeds[1] - speeds[0]) * (k + 0.5) / steps) ** 2,
+                first,
+            )
+            for k in range(steps)
+        ],
+        delta_v,
+    )
+
+
 @dataclass(frozen=True)
 class _Problem:
     """
@@ -266,40 +320,11 @@ class _Problem:
     def move(self, start: float, end: float, arrives: bool) -> _Move:
         """
         Gets a maneuver between semimajor axes, which also changes the
-        inclination if it `arrives` in the final orbit. The orbit steps from
-        one to the other about midway through a Hohmann transfer, when it
-        gains the phase of the transfer's ellipse (half a revolution, see
-        `_split_hohmann`), and in equal steps of velocity through a spiral.
+        inclination if it `arrives` in the final orbit.
         """
-        first = self.inclination
-        last = self.final_inclination if arrives else first
-        plane = 0.0
-        if last != first:
-            speed = math.sqrt(EARTH_MU / max(start, end))
-            plane = 2 * speed * math.sin(math.radians(abs(last - first)) / 2)
-        if start == end:
-            return _Move([], plane)
-        if self.acceleration is None:
-            before, after = _split_hohmann(start, end)
-            return _Move(
-                [_Segment(before, start, first), _Segment(after, end, last)],
-                float(compute_hohmann_delta_v(start, end)) + plane,
-            )
-        speeds = math.sqrt(EARTH_MU / start), math.sqrt(EARTH_MU / end)
-        delta_v = abs(speeds[1] - speeds[0])
-        duration = delta_v / self.acceleration / self.steps
-        return _Move(
-            [
-                _Segment(
-                    duration,
-                    EARTH_MU
-                    / (speeds[0] + (speeds[1] - speeds[0]) * (k + 0.5) / self.steps)
-                    ** 2,
-                    first,
-                )
-                for k in range(self.steps)
-            ],
-            delta_v,
+        last = self.final_inclination if arrives else self.inclination
+        return _get_move(
+            start, end, self.inclination, last, self.acceleration, self.steps
         )
 
     def relative_rates(self, semimajor_axis: float, inclination: float) -> _Rates:
@@ -356,6 +381,10 @@ class _Problem:
         # gained or lost
         synodic = 360 / abs(rates.latitude)
         nearest = coast + needed / rates.latitude
+        # (a phase that the maneuvers alone reach, but for rounding, which a slow
+        # drift would take a revolution to correct)
+        if nearest < 0 and -nearest * abs(rates.latitude) <= _PHASE_TOLERANCE:
+            nearest = 0.0
         if nearest < -_TOLERANCE and nearest + synodic >= 0:
             nearest += synodic
         if nearest < -_TOLERANCE or abs(nearest - coast) > synodic:
@@ -743,3 +772,254 @@ def plan_transfer(
             "phase within the limits"
         )
     return _build_transfer(problem, plan, elements, switches, start)
+
+
+_PLACE_TOLERANCE = 0.5
+"""The difference of nodes (degrees) within which a satellite is already in the
+plane of its place, which it reaches by drifting to its position alone (see
+`plan_transfer_to`)."""
+
+
+def _get_place(
+    orbit: AllOrbits, time: datetime
+) -> tuple[GeneralPerturbationsElements, float]:
+    """
+    Gets the elements of an orbit (without drag) at a time, and its argument of
+    latitude (degrees).
+    """
+    elements, _ = _get_active_elements(orbit.to_gp_orbit(), time)
+    element = _propagate(elements[-1], time)
+    return element, element.arg_of_pericenter + element.mean_anomaly
+
+
+def plan_transfer_to(
+    orbit: AllOrbits,
+    target: AllOrbits,
+    start: datetime,
+    *,
+    delta_v: float | None = None,
+    duration: timedelta | None = None,
+    acceleration: float | None = None,
+    min_altitude: float = 300e3,
+) -> OrbitTransfer:
+    """
+    Plans a transfer of a satellite to the place of another: to its altitude,
+    inclination, node, and position along its orbit, such as of a satellite
+    launched to an injection orbit to its place in a constellation, or of a spare
+    to that of a failed satellite (see `plan_transfer`).
+
+    The node is reached by drifting west or east, whichever is better. The
+    satellite arrives at the position of the target, and within a degree of its
+    node: from a node within half a degree, it only drifts to the position.
+
+    Args:
+        orbit (AllOrbits): The orbit of the satellite.
+        target (AllOrbits): The orbit of the place to reach.
+        start (datetime.datetime): The time from which the satellite may
+            maneuver.
+        delta_v (float | None): The most velocity (meters per second), for the
+            soonest arrival.
+        duration (datetime.timedelta | None): The most time to the arrival, for
+            the least velocity. With neither, the satellite drifts in its
+            initial orbit.
+        acceleration (float | None): The acceleration (meters per second
+            squared) of continuous thrust, or `None` for impulses.
+        min_altitude (float): The least altitude (meters) at which to drift.
+
+    Returns:
+        OrbitTransfer: the transfer
+
+    Raises:
+        OrbitError: If an orbit is not near-circular, or has a period of 225
+            minutes or longer (a `ValueError`).
+        ValueError: If no transfer reaches the place within the limits, or an
+            argument is invalid.
+    """
+    check_aware("start", start)
+    initial, latitude = _get_place(orbit, start)
+    final, final_latitude = _get_place(target, start)
+    node = wrap_degrees(final.ra_of_asc_node - initial.ra_of_asc_node)
+    change = final.inclination - initial.inclination
+    if final.eccentricity > MAX_ECCENTRICITY:
+        raise OrbitError(
+            f"transfers are between near-circular orbits, not of an eccentricity "
+            f"of {final.eccentricity:.4g} (above {MAX_ECCENTRICITY})"
+        )
+    # (from the plane of the place, first to the position alone, which takes far
+    # less than a drift of its node)
+    changes = [node - 360, node]
+    if min(node, 360 - node) <= _PLACE_TOLERANCE:
+        changes.insert(0, None)
+    plans, errors = [], []
+    for node_change in changes:
+        try:
+            plan = plan_transfer(
+                orbit,
+                start,
+                altitude=float(final.get_semimajor_axis()) - EARTH_MEAN_RADIUS,
+                node_change=node_change,
+                phase_change=final_latitude - latitude,
+                inclination_change=0.0 if abs(change) < _TOLERANCE else change,
+                delta_v=delta_v,
+                duration=duration,
+                acceleration=acceleration,
+                min_altitude=min_altitude,
+            )
+        except OrbitError:
+            raise
+        except ValueError as error:
+            errors.append(error)
+            continue
+        if abs(_wrap_half(plan.node_change - node)) <= _NODE_TOLERANCE:
+            plans.append(plan)
+            if node_change is None:
+                break
+    if not plans:
+        raise (
+            errors[0]
+            if errors
+            else ValueError("no transfer reaches the place within the limits")
+        )
+    if duration is None:
+        return min(plans, key=lambda plan: (plan.duration, plan.delta_v))
+    return min(plans, key=lambda plan: (round(plan.delta_v, 6), plan.duration))
+
+
+def _choose_first(nodes: Sequence[float], rate: float) -> int:
+    """
+    Chooses the satellite of a launch to inject where it needs no drift, by the
+    nodes (degrees) of their places: that from which the others are the least
+    drift away, in the direction of the rate at which nodes drift (the first of
+    those, if several).
+    """
+    sign = -1.0 if rate < 0 else 1.0
+
+    def span(node: float) -> float:
+        # (a place behind by no more than the tolerance is not a turn away)
+        drifts = [(sign * (other - node) + _PLACE_TOLERANCE) % 360 for other in nodes]
+        return round(max(drifts), 6)
+
+    return min(range(len(nodes)), key=lambda index: span(nodes[index]))
+
+
+def plan_launch_transfers(
+    targets: Sequence[AllOrbits],
+    start: datetime,
+    altitude: float,
+    *,
+    delta_v: float | None = None,
+    acceleration: float | None = None,
+    min_altitude: float = 300e3,
+) -> list[OrbitTransfer]:
+    """
+    Plans the transfers of the satellites of one launch from its injection orbit
+    to their places, such as of all the planes of a constellation (see
+    `plan_transfer_to`). The launch injects them together in a circular orbit at
+    an altitude and their inclination, whose node is that from which one plane is
+    reached by the raise alone: the plane from which the others are the least
+    drift away. They then drift to the others, each until its own.
+
+    With a `delta_v`, each satellite arrives as soon as it allows, by drifting at
+    a lower altitude (or a higher one). Without, each waits in the injection
+    orbit until it raises its orbit, as COSMIC's satellites did, which takes the
+    least velocity.
+
+    Args:
+        targets (Sequence[AllOrbits]): The orbits of the places of the
+            satellites, of one inclination.
+        start (datetime.datetime): The time of the injection.
+        altitude (float): The mean altitude (meters) of the injection orbit.
+        delta_v (float | None): The most velocity (meters per second) of each
+            satellite, or `None` to wait in the injection orbit.
+        acceleration (float | None): The acceleration (meters per second
+            squared) of continuous thrust, or `None` for impulses.
+        min_altitude (float): The least altitude (meters) at which to drift.
+
+    Returns:
+        list[OrbitTransfer]: the transfer of each satellite
+
+    Raises:
+        OrbitError: If an orbit is not near-circular, or has a period of 225
+            minutes or longer (a `ValueError`).
+        ValueError: If no transfer reaches a place within the velocity, the
+            inclinations of the places differ, or an argument is invalid.
+
+    Example:
+        Six satellites in planes 30 degrees apart, launched together::
+
+            from datetime import datetime, timezone
+
+            from tatc.schemas import CircularOrbit
+            from tatc.sizing import plan_launch_transfers
+
+            start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            places = [
+                CircularOrbit(
+                    mean_altitude=800e3,
+                    inclination=72,
+                    right_ascension_ascending_node=30 * plane,
+                    epoch=start,
+                )
+                for plane in range(6)
+            ]
+            transfers = plan_launch_transfers(places, start, 516e3)
+            years = [transfer.duration.days / 365.25 for transfer in transfers]
+    """
+    check_aware("start", start)
+    if altitude <= 0:
+        raise ValueError("the altitude must be positive")
+    if not targets:
+        return []
+    places = [_get_place(target, start) for target in targets]
+    inclinations = [element.inclination for element, _ in places]
+    if max(inclinations) - min(inclinations) > SAME_INCLINATION:
+        raise ValueError(
+            "the satellites of a launch are injected at one inclination, not from "
+            f"{min(inclinations):.4g} to {max(inclinations):.4g} degrees"
+        )
+    axis = EARTH_MEAN_RADIUS + altitude
+    element = places[0][0]
+    final = float(element.get_semimajor_axis())
+    drift = axis if abs(axis - final) > _SAME_ALTITUDE else final - _SAME_ALTITUDE
+    rates = [
+        _get_rates(value, element.inclination, element.eccentricity).node
+        for value in (drift, final)
+    ]
+    first = _choose_first(
+        [element.ra_of_asc_node for element, _ in places], rates[0] - rates[1]
+    )
+
+    def inject(element: GeneralPerturbationsElements, node: float, latitude: float):
+        """The injection orbit of a satellite, at its own inclination."""
+        update = {
+            "mean_motion": float(semimajor_axis_to_mean_motion(axis)),
+            "ra_of_asc_node": wrap_degrees(node),
+            "mean_anomaly": wrap_degrees(latitude - element.arg_of_pericenter),
+        }
+        return GeneralPerturbationsOrbit(
+            elements=[element.model_copy(update=update)], remove_drag=True
+        )
+
+    # that of the first, whose raise ends at its place, from which follow the
+    # node and latitude of the injection
+    element, latitude = places[first]
+    direct = plan_transfer(
+        inject(element, element.ra_of_asc_node, latitude),
+        start,
+        altitude=float(element.get_semimajor_axis()) - EARTH_MEAN_RADIUS,
+        delta_v=delta_v,
+        acceleration=acceleration,
+    )
+    node = element.ra_of_asc_node - direct.node_change
+    latitude -= direct.phase_change
+    return [
+        plan_transfer_to(
+            inject(element, node, latitude),
+            target,
+            start,
+            delta_v=delta_v,
+            acceleration=acceleration,
+            min_altitude=min_altitude,
+        )
+        for target, (element, _) in zip(targets, places)
+    ]

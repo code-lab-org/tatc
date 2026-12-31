@@ -897,9 +897,22 @@ def _observe_after(
     architecture: Architecture | Sequence[Satellite],
     design: Design,
     after: timedelta,
+    moving: Mapping[str, Satellite] | None = None,
 ) -> pd.DataFrame:
     """The observations over a later window of a mission (see
-    `MissionWindows.observe`)."""
+    `MissionWindows.observe`), with the satellites that are `moving`, by name, in
+    place of those of the same names."""
+    if moving:
+        # (the cached observations of the others are not computed again)
+        architecture = _as_architecture(architecture)
+        architecture = architecture.model_copy(
+            update={
+                "satellites": [
+                    moving.get(satellite.name, satellite)
+                    for satellite in architecture.satellites
+                ]
+            }
+        )
     return observations(architecture, design, after=after)
 
 

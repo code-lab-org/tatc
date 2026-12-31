@@ -17,9 +17,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from ...constants import JULIAN_YEAR_S
 from ..nodes import Infeasible
 
 if TYPE_CHECKING:
+    from ...sizing import OrbitTransfer
     from .deployment import Deployment, DeploymentSchedule
 
 _TOLERANCE = 1e-9
@@ -200,6 +202,29 @@ class Launch:
     other planes (see `DeploymentSchedule.planes_per_launch`), or `None` for
     a launch of these satellites alone. The records of the same vehicle are
     one launch: priced, counted, and failing together."""
+    transfers: tuple[OrbitTransfer, ...] = field(default=(), repr=False)
+    """tuple[OrbitTransfer, ...]: The transfer of each of its satellites from
+    the injection orbit to its place (see `MissionTransfers`), or none for
+    satellites launched directly to their places, and for launches of
+    restorations and spares."""
+
+    @property
+    def places(self) -> list[tuple[int, int]]:
+        """list[tuple[int, int]]: The plane and position of each of its
+        satellites (of spares, positions after those of the layout)."""
+        return [(self.plane, self.first + k) for k in range(self.satellites)]
+
+    @property
+    def arrivals(self) -> tuple[float, ...]:
+        """tuple[float, ...]: The time at which each of its satellites reaches
+        its place (years from the start of development): that of the launch,
+        without transfers."""
+        if not self.transfers:
+            return (self.time,) * self.satellites
+        return tuple(
+            self.time + transfer.duration.total_seconds() / JULIAN_YEAR_S
+            for transfer in self.transfers
+        )
 
 
 def count_launches(launches: Sequence[Launch], failed: bool = False) -> int:
@@ -417,19 +442,24 @@ class _Manifest:
         and number of planes, and flies at the next launch slot once they
         are all ready (each plane from a position, see `launch`). The
         launches of several types are filled at the same time, and fly in the
-        order they are ready. Returns the launches of each plane.
+        order they are ready, as are those of planes of several inclinations, if
+        satellites transfer from the injection orbits of their launches (see
+        `MissionTransfers`). Returns the launches of each plane.
         """
         limit = self.schedule.planes_per_launch
         vehicles: list[_Vehicle] = []
-        filling: dict[Any, _Vehicle] = {}  # that of each type
+        # that of each type (and, from an injection orbit, of each inclination)
+        filling: dict[tuple[Any, int], _Vehicle] = {}
+        planner = self.deployment.planner
         for time, plane, first in ready:
             kind, size, spares = self.deployment.planes[plane]
             capacity = self.capacity(plane)
             remaining = size + spares - first
+            key = (kind, 0 if planner is None else planner.launch_group(plane))
             while remaining > 0:
-                vehicle = filling.get(kind)
+                vehicle = filling.get(key)
                 if vehicle is None or not vehicle.takes(plane, capacity, limit):
-                    vehicle = filling[kind] = _Vehicle(kind, capacity, time)
+                    vehicle = filling[key] = _Vehicle(kind, capacity, time)
                     vehicles.append(vehicle)
                 take = vehicle.load(plane, first, remaining, capacity, time)
                 first, remaining = first + take, remaining - take
@@ -454,7 +484,8 @@ class _Manifest:
     ) -> list[Launch]:
         """
         Deploys planes, as a plan deploys those that are not staged and a
-        simulation the planes of a stage: produces the satellites of each
+        simulation the planes of a stage (with the transfers of their
+        satellites, see `Launch.transfers`): produces the satellites of each
         (and its spares in orbit) on its type's line from a time (after the
         work before them), in order; launches each plane when they are ready
         (see `launch`, or `share` for launches shared by planes), in the
@@ -500,7 +531,25 @@ class _Manifest:
                 )
         if end is None:  # a mission that begins at the first launch
             end = min(launch.time for launch in launches) + self.schedule.years
-        return launches + self.replace(launches, end)
+        launches += self.replace(launches, end)
+        planner = self.deployment.planner
+        if planner is None:
+            return launches
+        return planner.launch(launches, end - self.schedule.years)
+
+    def _late(
+        self, portions: Sequence[tuple[int, int, int]], time: float, end: float
+    ) -> bool:
+        """Whether the satellites of a launch (by plane, first position, and
+        number), before the end of a mission, all reach their places after it."""
+        planner = self.deployment.planner
+        if planner is None or time >= end - 1e-9:
+            return False
+        places = [
+            (plane, first + k) for plane, first, count in portions for k in range(count)
+        ]
+        begin = end - self.schedule.years
+        return time + planner.soonest(places, time - begin) >= end - 1e-9
 
     def replace(self, launches: Sequence[Launch], end: float) -> list[Launch]:
         """
@@ -510,8 +559,10 @@ class _Manifest:
         of spares in orbit, which do not age), each produced just before it
         is needed (at the production rate, apart from the line) and launched
         at the next launch slot then, in the order they are needed, and
-        replaced in turn a design life after that launch. A replacement that
-        no slot before the end of the mission launches is not produced, but
+        replaced in turn a design life after that launch (whether or not its
+        satellites drift to their places from there). A replacement that no
+        slot before the end of the mission launches, or whose satellites would
+        all reach their places after it, is not produced, but
         for a sustained constellation, whose replacements are produced after
         the end (their production begun within the development years of
         their type after it), though not launched. The satellites of a
@@ -545,6 +596,8 @@ class _Manifest:
             time = math.inf
             if need < end - 1e-9:
                 time = _next_slot(schedule, self.booked, need)
+                if not schedule.sustained and self._late(portions, time, end):
+                    time = math.inf
             if time < end - 1e-9:
                 bisect.insort(self.booked, time)
                 vehicle = next(self.vehicles) if len(portions) > 1 else None

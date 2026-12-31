@@ -27,7 +27,9 @@ from tatc.sizing import (
     OrbitError,
     OrbitTransfer,
     compute_transfer_delta_v,
+    plan_launch_transfers,
     plan_transfer,
+    plan_transfer_to,
 )
 from tatc.sizing.transfers import _split_hohmann
 from tatc.utils import compute_hohmann_delta_v
@@ -485,6 +487,198 @@ class TestPlanTransfer(unittest.TestCase):
                 plan_transfer(orbit, START, **arguments)
         with self.assertRaises(ValueError):
             plan_transfer(orbit, datetime(2027, 1, 1), altitude=600e3)
+
+
+def placed(altitude, inclination, node=0, latitude=0):
+    """Gets a circular orbit of a node and argument of latitude (degrees)."""
+    return circular(
+        altitude,
+        inclination,
+        right_ascension_ascending_node=node % 360,
+        true_anomaly=latitude % 360,
+    )
+
+
+def get_misses(transfer, target, after=timedelta(days=20)):
+    """
+    Gets the node and argument of latitude (degrees) of a satellite relative to
+    its target after a transfer, by SGP4.
+    """
+    time = transfer.end + after
+    places = []
+    for orbit in (transfer.orbit, target.to_gp_orbit()):
+        satrec = orbit.elements[-1].to_satrec()
+        minutes = (time - orbit.elements[-1].epoch).total_seconds() / 60
+        satrec.sgp4_tsince(minutes)
+        places.append(np.degrees([satrec.Om, satrec.om + satrec.mm]))
+    return tuple((places[0] - places[1] + 180) % 360 - 180)
+
+
+class TestTransferTo(unittest.TestCase):
+    """
+    Unit tests for transfers to the places of other satellites.
+    """
+
+    def test_place(self):
+        """
+        Tests that a satellite holds the position and nearly the node of its place,
+        from planes on either side.
+        """
+        for node, latitude in ((20, 100), (340, 250), (0, 0)):
+            target = placed(550e3, 53, node=node, latitude=latitude)
+            with self.subTest(node):
+                transfer = plan_transfer_to(
+                    placed(400e3, 53), target, START, delta_v=150
+                )
+                self.assertLessEqual(transfer.delta_v, 150 + 1e-3)
+                misses = get_misses(transfer, target)
+                self.assertLess(abs(misses[0]), 0.75)
+                self.assertLess(abs(misses[1]), 0.05)
+
+    def test_same_orbit(self):
+        """
+        Tests a satellite that moves along its orbit, either way, or not at all.
+        """
+        orbit = placed(550e3, 53)
+        ahead, behind = (
+            plan_transfer_to(
+                orbit, placed(550e3, 53, latitude=latitude), START, delta_v=10
+            )
+            for latitude in (60, 300)
+        )
+        self.assertAlmostEqual(ahead.duration / behind.duration, 1, delta=0.05)
+        self.assertLess(ahead.drift_altitude, 550e3)
+        self.assertGreater(behind.drift_altitude, 550e3)
+        self.assertEqual(plan_transfer_to(orbit, orbit, START, delta_v=10).delta_v, 0)
+
+    def test_epochs(self):
+        """
+        Tests that the target is that of the start, whatever the epoch of its orbit.
+        """
+        later = START + timedelta(days=300)
+        target = placed(700e3, 53, node=30)
+        transfer = plan_transfer_to(placed(550e3, 53), target, later, delta_v=150)
+        self.assertLess(abs(get_misses(transfer, target)[0]), 0.75)
+
+    def test_duration(self):
+        """
+        Tests that more time takes less velocity.
+        """
+        target = placed(550e3, 53, node=10)
+        months = [
+            plan_transfer_to(
+                placed(550e3, 53), target, START, duration=timedelta(days=days)
+            ).delta_v
+            for days in (60, 120)
+        ]
+        self.assertLess(months[1], 0.6 * months[0])
+
+    def test_errors(self):
+        """
+        Tests places out of reach and arguments that are invalid.
+        """
+        orbit = placed(550e3, 53)
+        with self.assertRaises(ValueError):
+            plan_transfer_to(orbit, placed(800e3, 53), START, delta_v=10)
+        with self.assertRaises(ValueError):
+            plan_transfer_to(orbit, orbit, datetime(2027, 1, 1), delta_v=10)
+        eccentric = KeplerianOrbit(
+            semimajor_axis=8000e3, eccentricity=0.1, inclination=53, epoch=START
+        )
+        with self.assertRaises(OrbitError):
+            plan_transfer_to(orbit, eccentric, START, delta_v=1000)
+
+
+class TestLaunchTransfers(unittest.TestCase):
+    """
+    Unit tests for the transfers of the satellites of one launch.
+    """
+
+    def test_cosmic(self):
+        """
+        Tests COSMIC's design: planes 30 degrees apart, reached every 97 days
+        by satellites that wait at 516 km, for the velocity of the raise.
+        """
+        targets = [
+            placed(800e3, 72, node=30 * plane, latitude=52.5 * plane)
+            for plane in range(6)
+        ]
+        transfers = plan_launch_transfers(targets, START, 516e3)
+        days = [transfer.duration / timedelta(days=1) for transfer in transfers]
+        self.assertLess(days[5], 0.1)
+        np.testing.assert_allclose(-np.diff(days), 96.8, atol=1)
+        raising = compute_transfer_delta_v(516e3, 800e3)
+        for target, transfer in zip(targets, transfers):
+            self.assertAlmostEqual(transfer.delta_v, raising, places=3)
+            misses = get_misses(transfer, target)
+            self.assertLess(abs(misses[0]), 0.5)
+            self.assertLess(abs(misses[1]), 0.05)
+        # they are injected together
+        first = [t.orbit.elements[0] for t in transfers]
+        self.assertLess(np.ptp([e.ra_of_asc_node for e in first]), 1e-6)
+        self.assertLess(
+            np.ptp([(e.arg_of_pericenter + e.mean_anomaly) % 360 for e in first]), 1e-6
+        )
+
+    def test_across_the_node(self):
+        """
+        Tests that the first plane is the one that leaves the others the least
+        drift, across the zero of the node and for retrograde orbits.
+        """
+        for inclination, first in ((53, 2), (97.6, 0)):
+            targets = [placed(550e3, inclination, node=n) for n in (350, 0, 10)]
+            transfers = plan_launch_transfers(targets, START, 400e3)
+            durations = [transfer.duration for transfer in transfers]
+            with self.subTest(inclination):
+                self.assertEqual(durations.index(min(durations)), first)
+                self.assertLess(max(durations), timedelta(days=300))
+
+    def test_one_plane(self):
+        """
+        Tests that the satellites of one plane spread along it within days.
+        """
+        targets = [placed(550e3, 53, latitude=360 / 22 * k) for k in range(22)]
+        for delta_v in (None, 150):
+            transfers = plan_launch_transfers(targets, START, 350e3, delta_v=delta_v)
+            for target, transfer in zip(targets, transfers):
+                self.assertLess(transfer.duration, timedelta(days=3))
+                self.assertLess(abs(get_misses(transfer, target)[1]), 0.05)
+
+    def test_near_altitude(self):
+        """
+        Tests that the first satellite arrives after its raise alone from close to
+        its altitude, where a drift takes months to change its position.
+        """
+        for altitude in (549e3, 548e3, 546e3):
+            for k in range(40):
+                target = placed(550e3, 53, node=9.7 * k, latitude=8.3 * k)
+                (transfer,) = plan_launch_transfers([target], START, altitude)
+                self.assertLess(transfer.duration, timedelta(hours=1))
+
+    def test_same_altitude(self):
+        """
+        Tests an injection in the final orbit, from which a satellite drifts away
+        only with a velocity.
+        """
+        targets = [placed(550e3, 53, latitude=latitude) for latitude in (0, 90)]
+        transfers = plan_launch_transfers(targets, START, 550e3, delta_v=10)
+        self.assertEqual(transfers[0].duration, timedelta(0))
+        self.assertGreater(transfers[1].duration, timedelta(days=1))
+        with self.assertRaises(ValueError):
+            plan_launch_transfers(targets, START, 550e3)
+
+    def test_errors(self):
+        """
+        Tests invalid arguments, and a launch of no satellites.
+        """
+        self.assertEqual(plan_launch_transfers([], START, 500e3), [])
+        targets = [placed(550e3, inclination) for inclination in (53, 54)]
+        with self.assertRaisesRegex(ValueError, "inclination"):
+            plan_launch_transfers(targets, START, 400e3)
+        with self.assertRaises(ValueError):
+            plan_launch_transfers(targets[:1], START, -1.0)
+        with self.assertRaises(ValueError):
+            plan_launch_transfers(targets[:1], START, 400e3, delta_v=10)
 
 
 if __name__ == "__main__":

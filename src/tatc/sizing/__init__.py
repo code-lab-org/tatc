@@ -52,7 +52,13 @@ from .station_keeping import (
     StationKeepingBudget,
     compute_station_keeping,
 )
-from .transfers import OrbitManeuver, OrbitTransfer, plan_transfer
+from .transfers import (
+    OrbitManeuver,
+    OrbitTransfer,
+    plan_launch_transfers,
+    plan_transfer,
+    plan_transfer_to,
+)
 
 __all__ = [
     "DeltaVBudget",
@@ -93,5 +99,7 @@ __all__ = [
     "compute_station_keeping",
     "OrbitManeuver",
     "OrbitTransfer",
+    "plan_launch_transfers",
     "plan_transfer",
+    "plan_transfer_to",
 ]

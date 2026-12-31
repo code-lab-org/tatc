@@ -39,6 +39,7 @@ from .mission import Capability, Mission, MissionWindows
 from ..nodes import Infeasible
 from ..references import Reference, _number, configure, value_of
 from .simulation import Sampling, _check_sampling
+from .transfers import MissionTransfers, check_transfers
 from ..space import Design
 from ..statistics import Statistic
 from ..values import ChoiceValues, Values
@@ -269,6 +270,16 @@ class MissionPlan:
 
         PLAN = MissionPlan(SCHEDULE, COST_MODEL, window_years=0.25)
 
+    By default, satellites operate in their places from their launch. With
+    `transfers` (see `MissionTransfers`), launches inject them in another orbit,
+    from which they drift to their places, over times computed from their orbits
+    and the velocity they may use, which also sizes them; and they may observe on
+    the way. The times of the reconfigurations of stages and of spares in orbit are
+    computed in the same way, if not given::
+
+        TRANSFERS = MissionTransfers(injection_altitude=500e3, launch_delta_v=200, observe=True)
+        PLAN = MissionPlan(SCHEDULE, COST_MODEL, transfers=TRANSFERS, window_years=0.1)
+
     The growth of the costs of the components of the cost model (see
     `Component`) is drawn from scores that are values of the design (such as
     a group of `risk_space`), shared by designs that share components::
@@ -317,6 +328,8 @@ class MissionPlan:
             mission of which one window is evaluated (see `MissionWindows`),
             or `None` to evaluate all of it over the one window of the
             observations.
+        transfers (MissionTransfers | Reference | None): The transfers of the
+            satellites between orbits, or `None` to launch them to their places.
     """
 
     schedule: DeploymentSchedule | Reference
@@ -331,6 +344,7 @@ class MissionPlan:
     sizing: SpacecraftSizing | Reference | None = None
     income: Sequence[Income] | Reference = ()
     window_years: float | Reference | None = None
+    transfers: MissionTransfers | Reference | None = None
 
     def _references(self) -> list[tuple[str, Any]]:
         """
@@ -348,6 +362,7 @@ class MissionPlan:
             ("MissionPlan sizing", self.sizing),
             ("MissionPlan income", self.income),
             ("MissionPlan window_years", self.window_years),
+            ("MissionPlan transfers", self.transfers),
         ]
         for name, value in (("growth", self.growth), ("masses", self.masses)):
             references.append((f"MissionPlan {name}", value))
@@ -427,12 +442,16 @@ class MissionPlan:
         kind: Any,
         schedule: DeploymentSchedule,
         capability: Capability,
+        transfers: MissionTransfers | None = None,
+        moves: int = 0,
     ) -> _Sizing:
         """
         Gets the resources of the satellites of a design (sized, with a
-        sizing), raising `Infeasible` if they violate a constraint of their
-        sizing, and a `ValueError` if a sizing is given for satellites given
-        by their names (without orbits or resources).
+        sizing, and the velocity of their `transfers`, if any, with that of the
+        most `moves` of a satellite later), raising `Infeasible` if they
+        violate a constraint of their sizing, and a `ValueError` if a sizing
+        is given for satellites given by their names (without orbits or
+        resources).
         """
         sizing = _resolve(design, self.sizing, SpacecraftSizing)
         if sizing is not None and not isinstance(sizing, SpacecraftSizing):
@@ -466,7 +485,15 @@ class MissionPlan:
                     else _per_type(schedule.design_life, name, "design life")
                 )
                 try:
-                    result = size_spacecraft(satellite, sizing, design_life=life)
+                    result = size_spacecraft(
+                        satellite,
+                        (
+                            sizing
+                            if transfers is None
+                            else transfers.size(sizing, satellite, moves)
+                        ),
+                        design_life=life,
+                    )
                 except OrbitError as error:
                     raise Infeasible(
                         f"satellite {satellite.name} cannot be sized: {error}"
@@ -539,7 +566,17 @@ class MissionPlan:
         schedule = _resolve(design, self.schedule, DeploymentSchedule)
         kind = value_of(design, self.kind)
         masses = _numbers(design, self.masses)
-        sizing = self._size(design, layout, kind, schedule, capability)
+        policy = self._policy_of(design)
+        stages = tuple(stages or ())
+        transfers = _resolve(design, self.transfers, MissionTransfers)
+        if transfers is not None and not isinstance(transfers, MissionTransfers):
+            raise TypeError(
+                f"the transfers of a design are a MissionTransfers, not {transfers!r}"
+            )
+        moves = check_transfers(transfers, policy, stages, capability)
+        sizing = self._size(
+            design, layout, kind, schedule, capability, transfers, moves
+        )
         if masses is None and sizing.masses:
             masses = sizing.masses
         if schedule.design_life is None and sizing.lives:
@@ -547,10 +584,11 @@ class MissionPlan:
         deployment = schedule.plan(
             layout,
             kind=kind,
-            policy=self._policy_of(design),
+            policy=policy,
             masses=masses,
-            stages=tuple(stages or ()),
+            stages=stages,
             capability=capability,
+            transfers=transfers,
         )
         cost_model = self._cost_model_of(design)
         income = tuple(_resolve(design, self.income, (list, tuple)) or ())
