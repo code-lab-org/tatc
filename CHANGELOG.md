@@ -15,6 +15,7 @@ Changed:
 Fixed:
  - The orbit of BeiDou-3 M24 in the catalog's BeiDou system (`beidou`), which was fitted to an erroneous element set, 37.5 km too high and 18 degrees from its place in its plane.
  - Observations, access periods, and downlinks of a satellite whose element sets differ in altitude, such as after a raise of its orbit, were found as if it stayed at the altitude of its first element set, which left out those seen only from higher. Its images in each orbit (`max_images_per_orbit` of `schedule_tasks`) are counted by the period of the element set in use at the start.
+ - `DeltaVBudget` and `StationKeepingBudget`, and a `SizedSpacecraft` with a budget, could not be read back from what they write (`model_dump` or `model_dump_json`), as that has the `total` of the budget. A `total` is accepted if it is that of the parts.
 
 ## 3.13.0
 

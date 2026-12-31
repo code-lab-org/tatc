@@ -15,6 +15,7 @@ from tatc.constants import EARTH_MEAN_RADIUS, EARTH_MU, STANDARD_GRAVITY
 from tatc.schemas import CircularOrbit, GeosynchronousOrbit, KeplerianOrbit
 from tatc.sizing import (
     DeltaVBudget,
+    StationKeepingBudget,
     DisposalRule,
     compute_budget_propellant_mass,
     compute_delta_v_budget,
@@ -116,6 +117,33 @@ class TestPropellant(unittest.TestCase):
             compute_budget_propellant_mass(160, DeltaVBudget(margin=20), 220),
             compute_propellant_mass(160, 20, 220),
         )
+
+    def test_budget_round_trip(self):
+        """
+        Tests that budgets are read back from what they write, which has their
+        total, and that a total that is not of the parts is an error.
+        """
+        parts = {"raising": 80.1, "drag": 100.2, "disposal": 50.3, "other": 10.7}
+        for budget in (
+            DeltaVBudget(**parts, margin=0.1, station_keeping=0.2),
+            StationKeepingBudget(inclination=46.1, perigee=0.2, longitude=1.3),
+            DeltaVBudget(),
+        ):
+            kind = type(budget)
+            with self.subTest(kind=kind.__name__):
+                data = budget.model_dump()
+                self.assertEqual(data["total"], budget.total)
+                self.assertEqual(kind.model_validate(data), budget)
+                self.assertEqual(kind(**data), budget)
+                self.assertEqual(
+                    kind.model_validate_json(budget.model_dump_json()), budget
+                )
+                self.assertIs(kind.model_validate(budget), budget)
+                for total in (budget.total + 1, "a total", None):
+                    with self.assertRaisesRegex(ValidationError, "total"):
+                        kind.model_validate({**data, "total": total})
+                with self.assertRaisesRegex(ValidationError, "unknown"):
+                    kind.model_validate({**data, "unknown": 1})
 
     def test_budget_limits(self):
         """

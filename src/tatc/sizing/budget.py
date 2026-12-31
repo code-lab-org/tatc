@@ -24,6 +24,7 @@ from ..utils.atmosphere import (
 )
 from ..utils.decay import compute_drag_delta_v, compute_orbit_lifetime
 from ..utils.orbital import compute_hohmann_delta_v
+from ._totals import TotaledBudget
 from .orbits import MAX_ECCENTRICITY, OrbitError, get_mean_altitude
 from .station_keeping import (
     GEOSYNCHRONOUS_ALTITUDE,
@@ -86,13 +87,11 @@ class DisposalRule(BaseModel):
     )
 
 
-class DeltaVBudget(BaseModel):
+class DeltaVBudget(TotaledBudget):
     """
     The velocity budget (meters per second) of a spacecraft's orbit over its
     life (see `compute_delta_v_budget`).
     """
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     raising: float = Field(
         0.0, ge=0, description="To raise its orbit from its injection by a launch."
