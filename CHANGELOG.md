@@ -20,6 +20,7 @@ Fixed:
  - Observations, access periods, and downlinks of a satellite whose element sets differ in altitude, such as after a raise of its orbit, were found as if it stayed at the altitude of its first element set, which left out those seen only from higher. Its images in each orbit (`max_images_per_orbit` of `schedule_tasks`) are counted by the period of the element set in use at the start.
  - `DeltaVBudget` and `StationKeepingBudget`, and a `SizedSpacecraft` with a budget, could not be read back from what they write (`model_dump` or `model_dump_json`), as that has the `total` of the budget. A `total` is accepted if it is that of the parts.
  - `MissionHistory.deployed` and `Deployment.deployed` gave the time at which the satellites moved by a reconfiguration arrive even if after the end of the mission, rather than infinity, as for a launch after it.
+ - A stage that reconfigures the planes of another stage (`Stage.reconfigure`) left the satellites, planned replacements, and restorations still on their way to these planes operating there for the rest of the mission, and built others for the positions of the later stage. They now go on to those positions.
 
 ## 3.13.0
 

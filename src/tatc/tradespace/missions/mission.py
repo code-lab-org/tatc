@@ -459,11 +459,14 @@ class MissionHistory:
             starts = (launch.time,) * launch.satellites if observe else launch.arrivals
             for place, start in zip(launch.places, starts):
                 if place[1] < built[launch.plane]:
-                    # (or once another launched later operates in its place)
-                    for position in (place, self.moved_to.get(place)):
+                    end = self.end
+                    position: tuple[int, int] | None = place
+                    while position is not None:  # (and those it is moved to)
+                        # (or once another launched later operates in its place)
                         for span in self.operating.get(position, ())[:1]:
                             start = min(start, span[0])
-                    end = min(self.retired.get(place, self.end), self.end)
+                        end = min(end, self.retired.get(position, end))
+                        position = self.moved_to.get(position)
                     possible += max(end - start, 0.0)
         delays = [r.restored - r.failed for r in self.restorations]
         metrics = {

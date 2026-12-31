@@ -443,14 +443,15 @@ class MissionPlan:
         schedule: DeploymentSchedule,
         capability: Capability,
         transfers: MissionTransfers | None = None,
-        moves: bool = False,
+        moves: int = 0,
     ) -> _Sizing:
         """
         Gets the resources of the satellites of a design (sized, with a
-        sizing, and the velocity of their `transfers`, if any, later ones if the
-        satellites may have `moves`), raising `Infeasible` if they violate a constraint of their
-        sizing, and a `ValueError` if a sizing is given for satellites given
-        by their names (without orbits or resources).
+        sizing, and the velocity of their `transfers`, if any, with that of the
+        most `moves` of a satellite later), raising `Infeasible` if they
+        violate a constraint of their sizing, and a `ValueError` if a sizing
+        is given for satellites given by their names (without orbits or
+        resources).
         """
         sizing = _resolve(design, self.sizing, SpacecraftSizing)
         if sizing is not None and not isinstance(sizing, SpacecraftSizing):

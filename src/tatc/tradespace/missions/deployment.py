@@ -126,7 +126,9 @@ class Stage:
     their new positions (and are not launched for positions whose
     satellites were not moved). A plane that several stages reconfigure
     moves with the first of them decided that deploys before the mission
-    ends. A satellite that is not operating when the
+    ends. A stage may reconfigure the planes of one decided before it,
+    whose satellites still on their way there first arrive and then move
+    on. A satellite that is not operating when the
     reconfiguration begins does not move, and its new position awaits
     restoration (if the policy restores failures) or its planned
     replacement. The maneuvers cost what the cost model gives for each
@@ -657,7 +659,8 @@ class DeploymentSchedule:
       the order the planes are ready, up to its capacity, and flies once
       its satellites are all ready. They operate from their launch, unless the
       deployment is planned with their transfers (see `MissionTransfers`),
-      which compute when each arrives. The records of such a launch (one for
+      which compute when each arrives, and with which planes of different
+      inclinations do not share a launch. The records of such a launch (one for
       each plane, see `Launch.vehicle`) are one launch, priced, counted,
       and failing together, whose satellites are replaced together.
     * The mission lasts `years` from the first launch. Satellites are

@@ -41,7 +41,7 @@ Sun, which transfers leave out."""
 _TOLERANCE = 1e-9
 """The tolerance of angles (degrees) and coasts (seconds), for rounding."""
 
-_SAME_INCLINATION = 1e-3
+SAME_INCLINATION = 1e-3
 """The difference of inclinations (degrees) of places that one launch reaches."""
 
 _SAME_ALTITUDE = 1e-3
@@ -972,7 +972,7 @@ def plan_launch_transfers(
         return []
     places = [_get_place(target, start) for target in targets]
     inclinations = [element.inclination for element, _ in places]
-    if max(inclinations) - min(inclinations) > _SAME_INCLINATION:
+    if max(inclinations) - min(inclinations) > SAME_INCLINATION:
         raise ValueError(
             "the satellites of a launch are injected at one inclination, not from "
             f"{min(inclinations):.4g} to {max(inclinations):.4g} degrees"

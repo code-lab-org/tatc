@@ -12,9 +12,11 @@ times and velocities follow from the orbits of the satellites (see
 from __future__ import annotations
 
 import itertools
+import math
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from ..._core.time import shift_time
@@ -28,6 +30,7 @@ from ...sizing import (
     plan_transfer,
     plan_transfer_to,
 )
+from ...sizing.transfers import SAME_INCLINATION
 from ..nodes import Infeasible
 
 if TYPE_CHECKING:
@@ -62,7 +65,8 @@ class MissionTransfers:
     launch (see `DeploymentSchedule.planes_per_launch`) reach their planes by
     drifting: the plane of an orbit at another altitude turns at another rate, so
     that one plane is reached at once and the others in turn, over months (see
-    `tatc.sizing.plan_launch_transfers`). By default, they wait in the injection
+    `tatc.sizing.plan_launch_transfers`). Planes of different inclinations do not
+    share a launch then. By default, satellites wait in the injection
     orbit, which takes the least velocity; with a `launch_delta_v`, each drifts at
     the altitude from which it arrives the soonest within that velocity.
 
@@ -102,7 +106,8 @@ class MissionTransfers:
             `None` to wait in the injection orbit for the least.
         delta_v (float | None): The most velocity (meters per second) of each
             later transfer of a satellite (into the planes of a stage, or of a
-            spare), or `None` if the plan has no transfers to compute.
+            spare), or `None` if the plan has no transfers to compute. A satellite
+            is sized for as many of them as it may make.
         acceleration (float | None): The acceleration (meters per second squared)
             of continuous thrust, or `None` for impulses.
         min_altitude (float): The least altitude (meters) at which to drift.
@@ -144,20 +149,20 @@ class MissionTransfers:
                 raise ValueError("observe needs an injection_altitude")
 
     def size(
-        self, sizing: SpacecraftSizing, satellite: Satellite, moves: bool = False
+        self, sizing: SpacecraftSizing, satellite: Satellite, moves: int = 0
     ) -> SpacecraftSizing:
         """
         Gets the assumptions by which to size a satellite with the velocity of its
         transfers: from the injection altitude (in place of the injection of the
         sizing, as the orbit is circular and of the inclination of the satellite),
-        with all of the `launch_delta_v`, if given, and of the `delta_v`, if it may
-        move later.
+        with all of the `launch_delta_v`, if given, and of the `delta_v`, for each
+        time that it may move later.
 
         Args:
             sizing (SpacecraftSizing): The assumptions of its sizing.
             satellite (Satellite): The satellite.
-            moves (bool): Whether it may move later: a spare, or a satellite of a
-                constellation that a stage reconfigures.
+            moves (int): The most times that it may move later: as a spare, and
+                by each stage that reconfigures its plane in turn.
 
         Returns:
             SpacecraftSizing: the assumptions
@@ -175,10 +180,35 @@ class MissionTransfers:
                     float(elements.get_semimajor_axis()) - EARTH_MEAN_RADIUS,
                 )
                 other += max(self.launch_delta_v - float(raising), 0.0)
-        if moves and self.delta_v is not None:
-            other += self.delta_v
+        if self.delta_v is not None:
+            other += moves * self.delta_v
         update["other_delta_v"] = other
         return sizing.model_copy(update=update)
+
+
+def _count_moves(stages: Sequence[Stage]) -> int:
+    """
+    Counts the most moves of a satellite over times to compute, by stages that
+    reconfigure in turn the planes of those before them: each after the other, as a
+    satellite moves with the first stage that reconfigures its plane.
+    """
+
+    def count(index: int, before: frozenset[int]) -> int:
+        """The most moves from that of a stage, after those of others."""
+        stage, before = stages[index], before | {index}
+        following = (
+            count(k, before)
+            for k, other in enumerate(stages)
+            if k not in before
+            and set(other.reconfigure) & set(stage.planes)
+            and max(other.times) >= min(stage.times)
+        )
+        return int(stage.transfer_years is None) + max(following, default=0)
+
+    return max(
+        (count(k, frozenset()) for k, stage in enumerate(stages) if stage.reconfigure),
+        default=0,
+    )
 
 
 def check_transfers(
@@ -186,10 +216,10 @@ def check_transfers(
     policy: RestorationPolicy,
     stages: Sequence[Stage],
     capability: Capability | None,
-) -> bool:
+) -> int:
     """
-    Checks the transfers of a deployment, returning whether its satellites may
-    move after they arrive, over times to compute.
+    Checks the transfers of a deployment, returning the most times that one of its
+    satellites may move after it is launched, over times to compute.
 
     Args:
         transfers (MissionTransfers | None): The transfers, if any.
@@ -198,7 +228,7 @@ def check_transfers(
         capability (Capability | None): The capability of its satellites.
 
     Returns:
-        bool: whether they may
+        int: the most times
 
     Raises:
         ValueError: If a time is to be computed without a velocity, or satellites
@@ -206,9 +236,8 @@ def check_transfers(
     """
     # (a restoration that is not needed when it arrives is a spare in orbit, whether
     # or not the policy has any)
-    moves = (policy.restore and policy.drift_years is None) or any(
-        stage.reconfigure and stage.transfer_years is None for stage in stages
-    )
+    crosses = policy.restore and policy.drift_years is None
+    moves = int(crosses) + _count_moves(stages)
     if moves and (transfers is None or transfers.delta_v is None):
         raise ValueError(
             "a drift_years or transfer_years of None is computed from the delta_v of "
@@ -281,6 +310,37 @@ class TransferPlanner:
                 )
         return self._memory[key]
 
+    @cached_property
+    def _launch_groups(self) -> dict[int, int]:
+        """The group of planes of one inclination of each plane."""
+        inclinations = sorted(
+            (self._orbit(index, 0).to_gp_orbit().elements[0].inclination, index)
+            for index, plane in enumerate(self.planes)
+            if plane.satellites > 0
+        )
+        groups, group, lowest = {}, 0, -math.inf
+        for inclination, index in inclinations:
+            if inclination - lowest > SAME_INCLINATION:
+                group, lowest = group + 1, inclination
+            groups[index] = group
+        return groups
+
+    def launch_group(self, plane: int) -> int:
+        """
+        Gets the group of the planes with which a plane may share a launch: any,
+        without an injection, or else those of its inclination, as a launch injects
+        its satellites at one.
+
+        Args:
+            plane (int): The plane.
+
+        Returns:
+            int: the index of the group
+        """
+        if self.transfers.injection_altitude is None:
+            return 0
+        return self._launch_groups[plane]
+
     def _date(self, since_launch: float) -> datetime:
         """The date of a time of the mission (years after the first launch)."""
         return shift_time(
@@ -321,6 +381,23 @@ class TransferPlanner:
             tuple[OrbitTransfer, ...]: the transfer of each
         """
         return self._inject(tuple(places), self._date(since_launch))
+
+    def soonest(self, places: Iterable[tuple[int, int]], since_launch: float) -> float:
+        """
+        Gets the time (years) in which the first of the satellites of one launch
+        reaches its place (none without an injection).
+
+        Args:
+            places (Iterable[tuple[int, int]]): The plane and position of each.
+            since_launch (float): The time of the launch (years after the first).
+
+        Returns:
+            float: the time
+        """
+        if self.transfers.injection_altitude is None:
+            return 0.0
+        planned = self.inject(places, since_launch)
+        return min(to_years(transfer.duration) for transfer in planned)
 
     def launch(self, launches: Iterable[Launch], begin: float) -> list[Launch]:
         """
