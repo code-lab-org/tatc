@@ -845,8 +845,8 @@ class DeploymentSchedule:
                 respacings lack the satellites, windows, or velocity that they
                 need, or if satellites to respace are not evenly spaced.
             Infeasible: if a satellite exceeds the mass capacity of a launch
-                (also a `ValueError`), or cannot reach its place or move
-                along its plane to respace it.
+                (also a `ValueError`), or cannot reach its place, or move
+                along its plane as a spare or to respace it.
         """
         policy = RestorationPolicy() if policy is None else policy
         stages = tuple(stages)
@@ -910,6 +910,13 @@ class DeploymentSchedule:
                 capability.satellites,
                 None if capability.period is None else capability.period[0],
             )
+            if policy.restore and policy.drift_years is None:
+                # (also without spares planned, as a restoration may become one, so
+                # that whether a design is feasible does not depend on the failures
+                # that a simulation draws)
+                for index, plane in enumerate(deployment.planes):
+                    if plane.satellites > 0:
+                        deployment.planner.spare(index)
         if policy.respacings > 0:
             deployment.spacing = PlaneSpacing(
                 policy, deployment.planes, capability, deployment.planner
