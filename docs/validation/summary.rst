@@ -70,6 +70,11 @@ Orbits and Propagation
      - The hours of local time that a nominal instrument covers in a day: 6% above that of the recorded orbits on
        average over two years (0.8 hours rms), against 48% if satellites are taken to be in place from their launch
        (:doc:`orbits/ValidateDeploymentCOSMIC`)
+   * - Phasing by differential drag (`compute_drag_phasing_time`)
+     - Planet's daily orbits of two flocks without propulsion, of 44 and 36 satellites, as they spread in 2022 and 2023
+     - Losses of altitude 1.01 and 1.11 times those predicted (medians) from Planet's ballistic coefficients; the 36
+       satellites spread in 55 days, against 57 predicted, and the 44 in 113 days (147 evenly), against a least time of
+       94 (:doc:`orbits/ValidatePhasingFlock`)
    * - Drifting orbits
      - Terra, since its inclination adjustments ended
      - A single TLE reproduces the local time drift (39.5 vs. 37.3 minutes per year) within 0.3 minutes over three
@@ -978,7 +983,9 @@ Not Modeled
 * Drag in transfers, whose satellites are taken to hold their altitudes as they
   drift, and what satellites observe as they move later in a mission (into the
   planes of a stage, or from the place of a spare), which takes a computed time
-  in which they do not operate. The failures and
+  in which they do not operate. Those that spread along their plane after others
+  fail are taken to be in their former places until they all arrive, and the
+  policy that spreads them is not compared with flight data. The failures and
   capability phases of a mission are not summarized over the scenarios of an
   uncertain process (only its cash flows), and interference between the beams
   of a communications satellite is not modeled (beyond frequency reuse).

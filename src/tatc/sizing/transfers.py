@@ -792,6 +792,26 @@ def _get_place(
     return element, element.arg_of_pericenter + element.mean_anomaly
 
 
+def get_argument_of_latitude(orbit: AllOrbits, time: datetime) -> float:
+    """
+    Gets the mean argument of latitude of a satellite at a time: its mean angle
+    along its orbit from the ascending node, without drag, such as to compare the
+    positions of the satellites of one plane.
+
+    Args:
+        orbit (AllOrbits): The orbit.
+        time (datetime.datetime): The time.
+
+    Returns:
+        float: the argument of latitude (degrees, from 0 to 360)
+
+    Raises:
+        ValueError: If the time has no time zone.
+    """
+    check_aware("time", time)
+    return wrap_degrees(_get_place(orbit, time)[1])
+
+
 def plan_transfer_to(
     orbit: AllOrbits,
     target: AllOrbits,

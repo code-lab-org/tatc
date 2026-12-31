@@ -257,6 +257,22 @@ class TestLaunchTransfers(unittest.TestCase):
         with self.assertRaises(Infeasible):
             _plan(transfers=dataclasses.replace(INJECTION, launch_delta_v=50))
 
+    def test_infeasible_spares(self):
+        """A design whose spares cannot cross their planes is infeasible when it is
+        planned, whether or not any satellite fails, unless the time is given or
+        satellites are not restored."""
+        options = {
+            "transfers": MissionTransfers(delta_v=20),
+            "capability": _capability(_satellites(3, altitude=8e6)),
+        }
+        for spares in (0, 1):  # (a restoration that is not needed is a spare)
+            policy = RestorationPolicy(orbit_spares=spares, drift_years=None)
+            with self.subTest(spares=spares):
+                with self.assertRaisesRegex(Infeasible, "225 minutes"):
+                    _plan(policy=policy, **options)
+                _plan(policy=dataclasses.replace(policy, drift_years=0.1), **options)
+                _plan(policy=dataclasses.replace(policy, restore=False), **options)
+
     def test_exact_expectations(self):
         """Exact expectations do not apply to satellites that arrive in turn."""
         deployment = _plan()

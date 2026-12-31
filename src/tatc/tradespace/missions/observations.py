@@ -1040,15 +1040,14 @@ class _Evaluation:
         observations of the architecture's other platforms, over the windows
         of the plan, if several (see `MissionPlan.window_years`).
         """
-        windows = self.plan._windows_of(  # pylint: disable=protected-access
+        observe = partial(
+            _observe_after,
+            self.observations,
+            satellites if architecture is None else architecture,
             design,
-            partial(
-                _observe_after,
-                self.observations,
-                satellites if architecture is None else architecture,
-                design,
-            ),
         )
+        # pylint: disable-next=protected-access
+        windows = self.plan._windows_of(design, observe)
         if windows is not None:
             # pylint: disable-next=protected-access
             self.observations._keep(windows.count)
@@ -1060,6 +1059,7 @@ class _Evaluation:
             design=design,
             period=self._period_of(design),
             windows=windows,
+            observe=partial(observe, timedelta(0)),
         )
         return self.plan.plan_mission(
             design,

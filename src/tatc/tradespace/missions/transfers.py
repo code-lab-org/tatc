@@ -86,7 +86,9 @@ class MissionTransfers:
     be, as the position of spares is not modeled. A satellite in orbit may be a
     spare without being planned as one, such as a restoration that arrives after a
     planned replacement, so a policy that computes this time needs the `delta_v`
-    whether or not it plans spares in orbit.
+    whether or not it plans spares in orbit. The time in which the satellites left
+    in a plane spread along it after a failure is computed in the same way (see
+    `RestorationPolicy.respacings`).
 
     A satellite whose plane is reconfigured while it is on its way first reaches
     its place there, and moves on from it. Those launched to the plane later are
@@ -105,8 +107,8 @@ class MissionTransfers:
             the transfer of a satellite from its injection to its place, or
             `None` to wait in the injection orbit for the least.
         delta_v (float | None): The most velocity (meters per second) of each
-            later transfer of a satellite (into the planes of a stage, or of a
-            spare), or `None` if the plan has no transfers to compute. A satellite
+            later transfer of a satellite (into the planes of a stage, of a spare,
+            or along its plane), or `None` if the plan has no transfers to compute. A satellite
             is sized for as many of them as it may make.
         acceleration (float | None): The acceleration (meters per second squared)
             of continuous thrust, or `None` for impulses.
@@ -161,8 +163,9 @@ class MissionTransfers:
         Args:
             sizing (SpacecraftSizing): The assumptions of its sizing.
             satellite (Satellite): The satellite.
-            moves (int): The most times that it may move later: as a spare, and
-                by each stage that reconfigures its plane in turn.
+            moves (int): The most times that it may move later: as a spare, by
+                each stage that reconfigures its plane in turn, and to keep its
+                plane evenly spaced.
 
         Returns:
             SpacecraftSizing: the assumptions
@@ -238,10 +241,12 @@ def check_transfers(
     # or not the policy has any)
     crosses = policy.restore and policy.drift_years is None
     moves = int(crosses) + _count_moves(stages)
+    if policy.respace_years is None:
+        moves += policy.respacings
     if moves and (transfers is None or transfers.delta_v is None):
         raise ValueError(
-            "a drift_years or transfer_years of None is computed from the delta_v of "
-            + "the transfers of the plan (see MissionTransfers)"
+            "a drift_years, transfer_years, or respace_years of None is computed from "
+            + "the delta_v of the transfers of the plan (see MissionTransfers)"
         )
     if transfers is not None and transfers.observe:
         if capability is None or capability.windows is None:
@@ -484,13 +489,31 @@ class TransferPlanner:
         Returns:
             float: the time
         """
+        return self._along(plane, 180.0)
+
+    def shift(self, plane: int, change: float) -> float:
+        """
+        Gets the time (years) in which satellites move along their plane, ahead or
+        behind, whichever takes longer.
+
+        Args:
+            plane (int): The plane.
+            change (float): The size of the change of their positions (degrees).
+
+        Returns:
+            float: the time
+        """
+        return max(self._along(plane, sign * round(change, 6)) for sign in (1, -1))
+
+    def _along(self, plane: int, change: float) -> float:
+        """The time (years) of a change of position (degrees) along a plane."""
         return self._plan(
-            ("spare", plane),
+            ("along", plane, change),
             lambda: to_years(
                 plan_transfer(
                     self._orbit(plane, 0),
                     self.start,
-                    phase_change=180.0,
+                    phase_change=change,
                     delta_v=self.transfers.delta_v,
                     acceleration=self.transfers.acceleration,
                     min_altitude=self.transfers.min_altitude,

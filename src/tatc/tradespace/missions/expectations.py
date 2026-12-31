@@ -265,6 +265,11 @@ def exact_expectations(
             "exact expectations need a deployment whose policy does not restore "
             + "failures (RestorationPolicy(restore=False)): simulate histories instead"
         )
+    if deployment.policy.respacings > 0:
+        raise ExactExpectationsError(
+            "exact expectations need satellites that keep their places, not that "
+            + "move after others fail: simulate histories instead"
+        )
     if model.launch > 0 and any(
         launch.vehicle is not None for launch in deployment.launches
     ):

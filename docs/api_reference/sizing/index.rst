@@ -90,6 +90,10 @@ Orbit Transfers
 
 .. autofunction:: tatc.sizing.plan_launch_transfers
 
+.. autofunction:: tatc.sizing.compute_drag_phasing_time
+
+.. autofunction:: tatc.sizing.get_argument_of_latitude
+
 .. autopydantic_model:: tatc.sizing.OrbitTransfer
    :members: delta_v, duration, to_frame
 
