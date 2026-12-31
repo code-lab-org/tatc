@@ -1,0 +1,151 @@
+{
+  "entry_id": "cosmic_2",
+  "configurations": {
+    "plane": {
+      "digest": "7fdb662143eae3d9809f8164578cd68087153ec99b9cc36a913c27535d62ac78",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-18 to 2026-12-30",
+      "platforms": [
+        "formosat-7-1",
+        "formosat-7-2",
+        "formosat-7-3",
+        "formosat-7-4",
+        "formosat-7-5",
+        "formosat-7-6"
+      ],
+      "platform_periods": {
+        "formosat-7-1": "2026-12-18 to 2026-12-30",
+        "formosat-7-2": "2026-12-18 to 2026-12-30",
+        "formosat-7-3": "2026-12-18 to 2026-12-30",
+        "formosat-7-4": "2026-12-18 to 2026-12-30",
+        "formosat-7-5": "2026-12-18 to 2026-12-30",
+        "formosat-7-6": "2026-12-18 to 2026-12-30"
+      },
+      "metrics": [
+        {
+          "name": "altitude_error_p95",
+          "value": 0.3743,
+          "scope": "formosat-7-1"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0018,
+          "scope": "formosat-7-1"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "formosat-7-1"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "formosat-7-1"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.375,
+          "scope": "formosat-7-2"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0023,
+          "scope": "formosat-7-2"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "formosat-7-2"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "formosat-7-2"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.6872,
+          "scope": "formosat-7-3"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0026,
+          "scope": "formosat-7-3"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "formosat-7-3"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "formosat-7-3"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.3572,
+          "scope": "formosat-7-4"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0015,
+          "scope": "formosat-7-4"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "formosat-7-4"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "formosat-7-4"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.3703,
+          "scope": "formosat-7-5"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0019,
+          "scope": "formosat-7-5"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "formosat-7-5"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "formosat-7-5"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.3627,
+          "scope": "formosat-7-6"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0034,
+          "scope": "formosat-7-6"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "formosat-7-6"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "formosat-7-6"
+        }
+      ]
+    }
+  }
+}

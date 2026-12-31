@@ -1,0 +1,41 @@
+{
+  "entry_id": "himawari",
+  "configurations": {
+    "slot": {
+      "digest": "cb235008f0d80d30c305caf33f10db4925ba4f25cb4d3a2ec13b396bd4c69096",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-09 to 2026-12-27, 2026-12-29 to 2026-12-30",
+      "platforms": [
+        "himawari-9"
+      ],
+      "platform_periods": {
+        "himawari-9": "2026-12-09 to 2026-12-27, 2026-12-29 to 2026-12-30"
+      },
+      "metrics": [
+        {
+          "name": "slot_longitude_error_p95",
+          "value": 0.0442,
+          "scope": "himawari-9"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0255,
+          "scope": "himawari-9"
+        },
+        {
+          "name": "test_sets",
+          "value": 21.0,
+          "scope": "himawari-9"
+        },
+        {
+          "name": "test_span_days",
+          "value": 21.0,
+          "scope": "himawari-9"
+        }
+      ]
+    }
+  }
+}

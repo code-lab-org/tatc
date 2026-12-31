@@ -4,36 +4,58 @@
     "slot": {
       "digest": "90f85842bc73fd97586561cb85cb84a098fcfc5dae95c665b0445ca2f2d66eb9",
       "standard_version": 3,
-      "tatc_version": "3.7.0",
+      "tatc_version": "3.13.0",
       "source": "validation/catalog/validate_system_orbits.py",
       "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
-      "period": "2026-11-21",
+      "period": "2026-11-21, 2026-12-08 to 2026-12-11, 2026-12-13 to 2026-12-30",
       "platforms": [
-        "goes-19"
+        "goes-19",
+        "goes-18"
       ],
       "platform_periods": {
-        "goes-19": "2026-11-21"
+        "goes-19": "2026-11-21, 2026-12-08 to 2026-12-11, 2026-12-13 to 2026-12-30",
+        "goes-18": "2026-12-18 to 2026-12-30"
       },
       "metrics": [
         {
           "name": "slot_longitude_error_p95",
-          "value": 0.0,
+          "value": 0.0162,
           "scope": "goes-19"
         },
         {
           "name": "inclination_error_p95",
-          "value": 0.0253,
+          "value": 0.0249,
           "scope": "goes-19"
         },
         {
           "name": "test_sets",
-          "value": 1.0,
+          "value": 23.0,
           "scope": "goes-19"
         },
         {
           "name": "test_span_days",
-          "value": 0.0,
+          "value": 39.0,
           "scope": "goes-19"
+        },
+        {
+          "name": "slot_longitude_error_p95",
+          "value": 0.0424,
+          "scope": "goes-18"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0822,
+          "scope": "goes-18"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "goes-18"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "goes-18"
         }
       ]
     }

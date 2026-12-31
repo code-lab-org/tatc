@@ -10,6 +10,7 @@ import os
 import unittest
 import warnings
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import numpy as np
 import yaml
@@ -89,20 +90,12 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "beidou": (
-        "nominal",
+        "partial",
         {
             "plane": (
-                "nominal",
-                None,
-                [
-                    "altitude_error_p95",
-                    "inclination_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "relative_phase_error_p95",
-                    "relative_node_error_p95",
-                    "no comparison with reference data",
-                ],
+                "partial",
+                30,
+                ["altitude_error_p95", "relative_phase_error_p95"],
             ),
         },
         [],
@@ -123,19 +116,9 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "cosmic_2": (
-        "nominal",
+        "validated",
         {
-            "plane": (
-                "nominal",
-                None,
-                [
-                    "altitude_error_p95",
-                    "inclination_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "no comparison with reference data",
-                ],
-            ),
+            "plane": ("validated", 30, []),
         },
         [],
     ),
@@ -157,20 +140,9 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "dmsp": (
-        "nominal",
+        "validated",
         {
-            "plane": (
-                "nominal",
-                None,
-                [
-                    "altitude_error_p95",
-                    "inclination_error_p95",
-                    "local_time_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "no comparison with reference data",
-                ],
-            ),
+            "plane": ("validated", 30, []),
         },
         [],
     ),
@@ -183,32 +155,16 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "eos": (
-        "partial",
+        "validated",
         {
-            "plane": (
-                "partial",
-                32,
-                ["test_sets", "test_span_days", "not tested on aqua"],
-            ),
+            "plane": ("validated", 30, []),
         },
         [],
     ),
     "galileo": (
-        "nominal",
+        "validated",
         {
-            "plane": (
-                "nominal",
-                None,
-                [
-                    "altitude_error_p95",
-                    "inclination_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "relative_phase_error_p95",
-                    "relative_node_error_p95",
-                    "no comparison with reference data",
-                ],
-            ),
+            "plane": ("validated", 30, []),
         },
         [],
     ),
@@ -221,32 +177,16 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "glonass": (
-        "nominal",
+        "validated",
         {
-            "plane": (
-                "nominal",
-                None,
-                [
-                    "altitude_error_p95",
-                    "inclination_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "relative_phase_error_p95",
-                    "relative_node_error_p95",
-                    "no comparison with reference data",
-                ],
-            ),
+            "plane": ("validated", 30, []),
         },
         [],
     ),
     "goes": (
-        "partial",
+        "validated",
         {
-            "slot": (
-                "partial",
-                48,
-                ["test_sets", "test_span_days", "not tested on goes-18"],
-            ),
+            "slot": ("validated", 30, []),
         },
         [],
     ),
@@ -258,38 +198,16 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "gps": (
-        "nominal",
+        "validated",
         {
-            "plane": (
-                "nominal",
-                None,
-                [
-                    "altitude_error_p95",
-                    "inclination_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "relative_phase_error_p95",
-                    "relative_node_error_p95",
-                    "no comparison with reference data",
-                ],
-            ),
+            "plane": ("validated", 30, []),
         },
         [],
     ),
     "himawari": (
-        "nominal",
+        "validated",
         {
-            "slot": (
-                "nominal",
-                None,
-                [
-                    "slot_longitude_error_p95",
-                    "inclination_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "no comparison with reference data",
-                ],
-            ),
+            "slot": ("validated", 30, []),
         },
         [],
     ),
@@ -316,19 +234,9 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "intelsat_40e": (
-        "nominal",
+        "validated",
         {
-            "slot": (
-                "nominal",
-                None,
-                [
-                    "slot_longitude_error_p95",
-                    "inclination_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "no comparison with reference data",
-                ],
-            ),
+            "slot": ("validated", 32, []),
         },
         [],
     ),
@@ -374,19 +282,9 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "mtg": (
-        "nominal",
+        "partial",
         {
-            "slot": (
-                "nominal",
-                None,
-                [
-                    "slot_longitude_error_p95",
-                    "inclination_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "no comparison with reference data",
-                ],
-            ),
+            "slot": ("partial", 30, ["slot_longitude_error_p95"]),
         },
         [],
     ),
@@ -550,38 +448,16 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "oco_2": (
-        "nominal",
+        "validated",
         {
-            "plane": (
-                "nominal",
-                None,
-                [
-                    "altitude_error_p95",
-                    "inclination_error_p95",
-                    "local_time_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "no comparison with reference data",
-                ],
-            ),
+            "plane": ("validated", 30, []),
         },
         [],
     ),
     "pace": (
-        "nominal",
+        "validated",
         {
-            "plane": (
-                "nominal",
-                None,
-                [
-                    "altitude_error_p95",
-                    "inclination_error_p95",
-                    "local_time_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "no comparison with reference data",
-                ],
-            ),
+            "plane": ("validated", 32, []),
         },
         [],
     ),
@@ -619,78 +495,39 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "sentinel_1": (
-        "partial",
+        "validated",
         {
-            "plane": (
-                "partial",
-                53,
-                ["relative_phase_error_p95", "not tested on sentinel-1d"],
-            ),
+            "plane": ("validated", 30, []),
             "ground_track": ("validated", 52, []),
         },
         [],
     ),
     "sentinel_2": (
-        "partial",
+        "validated",
         {
-            "plane": ("partial", 55, ["not tested on sentinel-2a"]),
+            "plane": ("validated", 30, []),
             "ground_track": ("validated", 54, []),
         },
         [],
     ),
     "sentinel_3": (
-        "nominal",
+        "validated",
         {
-            "plane": (
-                "nominal",
-                None,
-                [
-                    "altitude_error_p95",
-                    "inclination_error_p95",
-                    "local_time_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "relative_phase_error_p95",
-                    "no comparison with reference data",
-                ],
-            ),
+            "plane": ("validated", 30, []),
         },
         [],
     ),
     "sentinel_5p": (
-        "nominal",
+        "validated",
         {
-            "plane": (
-                "nominal",
-                None,
-                [
-                    "altitude_error_p95",
-                    "inclination_error_p95",
-                    "local_time_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "no comparison with reference data",
-                ],
-            ),
+            "plane": ("validated", 30, []),
         },
         [],
     ),
     "sentinel_6": (
-        "nominal",
+        "validated",
         {
-            "plane": (
-                "nominal",
-                None,
-                [
-                    "altitude_error_p95",
-                    "inclination_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "relative_phase_error_p95",
-                    "relative_node_error_p95",
-                    "no comparison with reference data",
-                ],
-            ),
+            "plane": ("validated", 30, []),
         },
         [],
     ),
@@ -741,18 +578,12 @@ EXPECTED_SYSTEM_STATUS = {
         [],
     ),
     "tdrs": (
-        "nominal",
+        "partial",
         {
             "slot": (
-                "nominal",
-                None,
-                [
-                    "slot_longitude_error_p95",
-                    "inclination_error_p95",
-                    "test_sets",
-                    "test_span_days",
-                    "no comparison with reference data",
-                ],
+                "partial",
+                30,
+                ["slot_longitude_error_p95", "inclination_error_p95"],
             ),
         },
         [],
@@ -941,16 +772,31 @@ class TestLoading(unittest.TestCase):
         serves the plane grade, and a grade selects the systems with a
         configuration for it.
         """
+        # Sentinel-1 as if the planes were tested on one of its two satellites
         sentinel_1 = get_system("sentinel_1")
+        records = dict(sentinel_1.record.configurations)
+        records["plane"] = records["plane"].model_copy(
+            update={"platforms": ["sentinel-1c"]}
+        )
+        sentinel_1 = sentinel_1.model_copy(
+            update={
+                "record": sentinel_1.record.model_copy(
+                    update={"configurations": records}
+                )
+            }
+        )
         self.assertEqual(sentinel_1.get_tier().value, "partial")
         self.assertEqual(sentinel_1.get_tier("ground_track").value, "validated")
         # the plane grade takes the plane configuration, partial, as well
         self.assertEqual(sentinel_1.get_tier("plane").value, "partial")
         self.assertIsNone(sentinel_1.get_tier("siting"))
-        validated = [s.id for s in list_systems(tier="validated")]
-        for_tracks = [
-            s.id for s in list_systems(tier="validated", grade="ground_track")
-        ]
+        systems = {i: get_system(i) for i in get_system_ids()}
+        systems["sentinel_1"] = sentinel_1
+        with mock.patch("tatc.catalog.loader._load_system", systems.__getitem__):
+            validated = [s.id for s in list_systems(tier="validated")]
+            for_tracks = [
+                s.id for s in list_systems(tier="validated", grade="ground_track")
+            ]
         self.assertIn("sentinel_1", for_tracks)
         self.assertNotIn("sentinel_1", validated)
         self.assertNotIn("gpm", for_tracks)

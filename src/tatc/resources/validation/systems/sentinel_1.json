@@ -4,50 +4,50 @@
     "ground_track": {
       "digest": "c4f6c61111bc4fefccb85901612cdf70514556d7dbb19b185fba76d406815f17",
       "standard_version": 3,
-      "tatc_version": "3.6.0",
+      "tatc_version": "3.13.0",
       "source": "validation/catalog/validate_system_orbits.py",
       "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
-      "period": "2026-10-02, 2026-11-11, 2026-11-21",
+      "period": "2026-10-02, 2026-11-11, 2026-11-21, 2026-12-07 to 2026-12-27, 2026-12-29 to 2026-12-30",
       "platforms": [
         "sentinel-1c"
       ],
       "platform_periods": {
-        "sentinel-1c": "2026-10-02, 2026-11-11, 2026-11-21"
+        "sentinel-1c": "2026-10-02, 2026-11-11, 2026-11-21, 2026-12-07 to 2026-12-27, 2026-12-29 to 2026-12-30"
       },
       "metrics": [
         {
           "name": "altitude_error_p95",
-          "value": 0.0041,
+          "value": 0.0078,
           "scope": "sentinel-1c"
         },
         {
           "name": "inclination_error_p95",
-          "value": 0.0016,
+          "value": 0.0021,
           "scope": "sentinel-1c"
         },
         {
           "name": "local_time_error_p95",
-          "value": 0.025,
+          "value": 0.0202,
           "scope": "sentinel-1c"
         },
         {
           "name": "node_longitude_error_p95",
-          "value": 0.1635,
+          "value": 0.1282,
           "scope": "sentinel-1c"
         },
         {
           "name": "node_time_error_p95",
-          "value": 1.5686,
+          "value": 1.2546,
           "scope": "sentinel-1c"
         },
         {
           "name": "test_sets",
-          "value": 3.0,
+          "value": 26.0,
           "scope": "sentinel-1c"
         },
         {
           "name": "test_span_days",
-          "value": 50.0,
+          "value": 89.0,
           "scope": "sentinel-1c"
         }
       ]
@@ -55,41 +55,73 @@
     "plane": {
       "digest": "eb85f672c9201b081f17390fab74b6e2c7ed53f9ff09abaddc2596d2f6b7811f",
       "standard_version": 3,
-      "tatc_version": "3.6.0",
+      "tatc_version": "3.13.0",
       "source": "validation/catalog/validate_system_orbits.py",
       "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
-      "period": "2026-10-02, 2026-11-11, 2026-11-21",
+      "period": "2026-10-02, 2026-11-11, 2026-11-21, 2026-12-07 to 2026-12-30",
       "platforms": [
-        "sentinel-1c"
+        "sentinel-1c",
+        "sentinel-1d"
       ],
       "platform_periods": {
-        "sentinel-1c": "2026-10-02, 2026-11-11, 2026-11-21"
+        "sentinel-1c": "2026-10-02, 2026-11-11, 2026-11-21, 2026-12-07 to 2026-12-27, 2026-12-29 to 2026-12-30",
+        "sentinel-1d": "2026-12-08 to 2026-12-30"
       },
       "metrics": [
         {
           "name": "altitude_error_p95",
-          "value": 0.0135,
+          "value": 0.0172,
           "scope": "sentinel-1c"
         },
         {
           "name": "inclination_error_p95",
-          "value": 0.0016,
+          "value": 0.0021,
           "scope": "sentinel-1c"
         },
         {
           "name": "local_time_error_p95",
-          "value": 0.0232,
+          "value": 0.022,
           "scope": "sentinel-1c"
         },
         {
           "name": "test_sets",
-          "value": 3.0,
+          "value": 26.0,
           "scope": "sentinel-1c"
         },
         {
           "name": "test_span_days",
-          "value": 50.0,
+          "value": 89.0,
           "scope": "sentinel-1c"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0074,
+          "scope": "sentinel-1d"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0023,
+          "scope": "sentinel-1d"
+        },
+        {
+          "name": "local_time_error_p95",
+          "value": 0.0409,
+          "scope": "sentinel-1d"
+        },
+        {
+          "name": "test_sets",
+          "value": 23.0,
+          "scope": "sentinel-1d"
+        },
+        {
+          "name": "test_span_days",
+          "value": 22.0,
+          "scope": "sentinel-1d"
+        },
+        {
+          "name": "relative_phase_error_p95",
+          "value": 1.0471,
+          "scope": "sentinel-1d"
         }
       ]
     }

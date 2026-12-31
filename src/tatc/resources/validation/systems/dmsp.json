@@ -1,0 +1,46 @@
+{
+  "entry_id": "dmsp",
+  "configurations": {
+    "plane": {
+      "digest": "80ef31be9cf79a04e29836a4c029ca6d8f6e6e00ea0fa7c811a7fca2a0dc18d8",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-08 to 2026-12-30",
+      "platforms": [
+        "dmsp-f18"
+      ],
+      "platform_periods": {
+        "dmsp-f18": "2026-12-08 to 2026-12-30"
+      },
+      "metrics": [
+        {
+          "name": "altitude_error_p95",
+          "value": 0.0675,
+          "scope": "dmsp-f18"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0054,
+          "scope": "dmsp-f18"
+        },
+        {
+          "name": "local_time_error_p95",
+          "value": 0.0887,
+          "scope": "dmsp-f18"
+        },
+        {
+          "name": "test_sets",
+          "value": 23.0,
+          "scope": "dmsp-f18"
+        },
+        {
+          "name": "test_span_days",
+          "value": 22.0,
+          "scope": "dmsp-f18"
+        }
+      ]
+    }
+  }
+}

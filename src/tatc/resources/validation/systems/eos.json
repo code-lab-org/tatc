@@ -4,67 +4,94 @@
     "plane": {
       "digest": "4d063031de7b03049675c8afe6cefdc8d0c1213b5dc7c9b3990700712ec7999d",
       "standard_version": 3,
-      "tatc_version": "3.6.0",
+      "tatc_version": "3.13.0",
       "source": "validation/catalog/validate_system_orbits.py",
       "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
-      "period": "2026-11-07, 2026-11-18, 2026-11-21",
+      "period": "2026-11-07, 2026-11-18, 2026-11-21, 2026-12-07 to 2026-12-30",
       "platforms": [
         "terra",
+        "aqua",
         "aura"
       ],
       "platform_periods": {
-        "terra": "2026-11-07, 2026-11-21",
-        "aura": "2026-11-18, 2026-11-21"
+        "terra": "2026-11-07, 2026-11-21, 2026-12-07 to 2026-12-30",
+        "aqua": "2026-12-07 to 2026-12-30",
+        "aura": "2026-11-18, 2026-11-21, 2026-12-07 to 2026-12-30"
       },
       "metrics": [
         {
           "name": "altitude_error_p95",
-          "value": 0.1066,
+          "value": 5.0731,
           "scope": "terra"
         },
         {
           "name": "inclination_error_p95",
-          "value": 0.0076,
+          "value": 0.013,
           "scope": "terra"
         },
         {
           "name": "local_time_error_p95",
-          "value": 0.0809,
+          "value": 0.1266,
           "scope": "terra"
         },
         {
           "name": "test_sets",
-          "value": 2.0,
+          "value": 26.0,
           "scope": "terra"
         },
         {
           "name": "test_span_days",
-          "value": 14.0,
+          "value": 53.0,
           "scope": "terra"
         },
         {
           "name": "altitude_error_p95",
-          "value": 0.4054,
+          "value": 0.149,
+          "scope": "aqua"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0063,
+          "scope": "aqua"
+        },
+        {
+          "name": "local_time_error_p95",
+          "value": 0.0875,
+          "scope": "aqua"
+        },
+        {
+          "name": "test_sets",
+          "value": 24.0,
+          "scope": "aqua"
+        },
+        {
+          "name": "test_span_days",
+          "value": 23.0,
+          "scope": "aqua"
+        },
+        {
+          "name": "altitude_error_p95",
+          "value": 0.5312,
           "scope": "aura"
         },
         {
           "name": "inclination_error_p95",
-          "value": 0.0184,
+          "value": 0.0239,
           "scope": "aura"
         },
         {
           "name": "local_time_error_p95",
-          "value": 0.5692,
+          "value": 1.0016,
           "scope": "aura"
         },
         {
           "name": "test_sets",
-          "value": 2.0,
+          "value": 26.0,
           "scope": "aura"
         },
         {
           "name": "test_span_days",
-          "value": 3.0,
+          "value": 42.0,
           "scope": "aura"
         }
       ]

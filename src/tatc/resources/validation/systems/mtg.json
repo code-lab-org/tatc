@@ -1,0 +1,41 @@
+{
+  "entry_id": "mtg",
+  "configurations": {
+    "slot": {
+      "digest": "ada864507656674a0400a40cc1abe0651b1a428b25c4492a19e5a6f0c2d3b830",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-18 to 2026-12-30",
+      "platforms": [
+        "meteosat-12"
+      ],
+      "platform_periods": {
+        "meteosat-12": "2026-12-18 to 2026-12-30"
+      },
+      "metrics": [
+        {
+          "name": "slot_longitude_error_p95",
+          "value": 0.1437,
+          "scope": "meteosat-12"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0119,
+          "scope": "meteosat-12"
+        },
+        {
+          "name": "test_sets",
+          "value": 13.0,
+          "scope": "meteosat-12"
+        },
+        {
+          "name": "test_span_days",
+          "value": 12.0,
+          "scope": "meteosat-12"
+        }
+      ]
+    }
+  }
+}

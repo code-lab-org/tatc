@@ -1,0 +1,46 @@
+{
+  "entry_id": "oco_2",
+  "configurations": {
+    "plane": {
+      "digest": "d0886f7593ec490c8797996c1470a9deeb7dbb90cf99ee581bd9d14eda44a9fd",
+      "standard_version": 3,
+      "tatc_version": "3.13.0",
+      "source": "validation/catalog/validate_system_orbits.py",
+      "reference": "Element sets of the spacecraft (registered, from NOAA's archives of the JPSS satellites, or in files of element sets)",
+      "period": "2026-12-09 to 2026-12-30",
+      "platforms": [
+        "oco-2"
+      ],
+      "platform_periods": {
+        "oco-2": "2026-12-09 to 2026-12-30"
+      },
+      "metrics": [
+        {
+          "name": "altitude_error_p95",
+          "value": 0.1527,
+          "scope": "oco-2"
+        },
+        {
+          "name": "inclination_error_p95",
+          "value": 0.0129,
+          "scope": "oco-2"
+        },
+        {
+          "name": "local_time_error_p95",
+          "value": 0.2533,
+          "scope": "oco-2"
+        },
+        {
+          "name": "test_sets",
+          "value": 22.0,
+          "scope": "oco-2"
+        },
+        {
+          "name": "test_span_days",
+          "value": 21.0,
+          "scope": "oco-2"
+        }
+      ]
+    }
+  }
+}
