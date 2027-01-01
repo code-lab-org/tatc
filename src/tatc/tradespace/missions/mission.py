@@ -300,8 +300,9 @@ class MissionHistory:
     """list[Resupply]: The orders of spares that parking orbits sent to planes (see
     `RestorationPolicy.resupply`)."""
     stocks: list[tuple[float, float, int, int]] = field(default_factory=list)
-    """list: The intervals in which the spares of each parking orbit are constant: its
-    index, and their number (also among those `parked`)."""
+    """list: The intervals in which the spares of each parking orbit are constant, from
+    the first launch of its type: its index, and their number (also among those
+    `parked`)."""
     weight: float = 1.0
     """float: The likelihood ratio of the history, drawn from stressed
     failures (see `Deployment.simulate_many`), or 1."""

@@ -1,8 +1,8 @@
 """
-The spares of a mission by reorder points: those of each plane, resupplied in orders
-from the ground or from parking orbits that drift under the planes (see
-`RestorationPolicy.resupply` and `SparesPolicy`), as a part of the simulation of the
-mission (see `Deployment.simulate`).
+The spares of a mission by reorder points (see `SparesPolicy` and
+`RestorationPolicy.resupply`): those of each plane, resupplied in orders from the
+ground or from parking orbits that drift under the planes, as a part of the
+simulation of the mission (see `Deployment.simulate`).
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ...constants import EARTH_MEAN_RADIUS, JULIAN_YEAR_S
 from ...schemas import Satellite
+from ...sizing.orbits import MAX_ECCENTRICITY
 from ...sizing.transfers import SAME_INCLINATION
 from ...utils.orbital import compute_j2_raan_rate, semimajor_axis_to_orbit_period
 from ..nodes import Infeasible
@@ -27,13 +28,111 @@ if TYPE_CHECKING:
     from .deployment import Deployment
     from .events import Launch, PlannedPlane
     from .mission import Capability
-    from .spares import SparesPolicy
 
 _TURN = 2 * math.pi
 
 
+def set_counts(instance: Any, *names: str) -> None:
+    """
+    Sets the fields of counts of a frozen dataclass to integers, as of the
+    values of a design (which may be floats).
+
+    Raises:
+        ValueError: if a count is not an integer.
+    """
+    for name in names:
+        value = getattr(instance, name)
+        if value != int(value):
+            raise ValueError(f"{name} must be an integer, not {value}")
+        object.__setattr__(instance, name, int(value))
+
+
+@dataclass(frozen=True)
+class SparesPolicy:
+    """
+    The (s, Q) policies of the spares of a constellation: in each plane, an
+    order of `order` spares when its inventory position (spares on hand,
+    less failures waiting for them, plus spares ordered) falls to
+    `reorder`; and, with parking orbits, in each parking orbit an order of
+    `parking_order` orders of the planes when its inventory position (in
+    orders of the planes) falls to `parking_reorder`. Without parking orbits
+    the planes order from the ground; with them, each order of a plane is
+    filled by the parking orbit with spares that first drifts to the plane,
+    and the parking orbits order from the ground.
+
+    A reorder point of a plane may be negative, to order only once failures wait
+    for spares: with -1 and orders of two, a plane holds at most one spare, and
+    orders two when a satellite fails without one.
+
+    A parking orbit reserves the spares of an order of a plane when it is ordered
+    (`reserve`), so that it also orders sooner from the ground, as in the study. Or
+    else the spares are in its stock until it is in line with the plane, which takes
+    what the parking orbit then has (as in Han et al., 2025, "Spare Strategy Analysis
+    and Design for Mega Satellite Constellations Using Markov Chain").
+
+    A mission may restore its satellites by such a policy, for what they observe
+    with it (see `RestorationPolicy.resupply`).
+
+    Args:
+        order (int): The order quantity of each plane (satellites).
+        reorder (int): The reorder point of each plane (satellites).
+        parking_orbits (int): The parking orbits, equally spaced in right
+            ascension, or 0 for none.
+        parking_altitude (float | None): The altitude of the parking orbits
+            (meters), at the inclination of the planes.
+        parking_order (int): The order quantity of each parking orbit (in
+            orders of the planes).
+        parking_reorder (int): The reorder point of each parking orbit (in
+            orders of the planes).
+        reserve (bool): Whether the parking orbits reserve the spares of an order
+            when it is ordered, or else send those they have once in line with the
+            plane.
+    """
+
+    order: int = 1
+    reorder: int = 0
+    parking_orbits: int = 0
+    parking_altitude: float | None = None
+    parking_order: int = 1
+    parking_reorder: int = 0
+    reserve: bool = True
+
+    def __post_init__(self):
+        set_counts(
+            self,
+            "order",
+            "reorder",
+            "parking_orbits",
+            "parking_order",
+            "parking_reorder",
+        )
+        if self.order < 1 or self.parking_order < 1:
+            raise ValueError("the order quantities must be at least 1")
+        if self.parking_reorder < 0:
+            raise ValueError("the parking reorder point must not be negative")
+        if self.parking_orbits < 0:
+            raise ValueError("the parking orbits must not be negative")
+        if self.parking_orbits and self.parking_altitude is None:
+            raise ValueError("parking orbits need an altitude")
+        if self.parking_altitude is not None and self.parking_altitude < 0:
+            raise ValueError("the parking altitude must not be negative")
+
+    @property
+    def most_spares(self) -> int:
+        """int: The most spares of each plane, which has them at its start."""
+        return max(self.order + self.reorder, 0)
+
+    @property
+    def launch_size(self) -> int:
+        """int: The satellites of each launch from the ground."""
+        return self.order * (self.parking_order if self.parking_orbits else 1)
+
+
 def get_parking_drift(
-    altitude: float, inclination: float, parking_altitude: float
+    altitude: float,
+    inclination: float,
+    parking_altitude: float,
+    eccentricity: float = 0.0,
 ) -> tuple[float, float]:
     """
     Gets how spares reach a plane from a parking orbit of its inclination.
@@ -41,7 +140,9 @@ def get_parking_drift(
     Args:
         altitude (float): The altitude of the plane (meters).
         inclination (float): Its inclination (degrees).
-        parking_altitude (float): The altitude of the parking orbit (meters).
+        parking_altitude (float): The altitude of the parking orbit (meters), which is
+            circular.
+        eccentricity (float): The eccentricity of the plane, which is near circular.
 
     Returns:
         tuple[float, float]: the rate of the right ascension of the parking orbit
@@ -54,7 +155,7 @@ def get_parking_drift(
     radius, parking = EARTH_MEAN_RADIUS + altitude, EARTH_MEAN_RADIUS + parking_altitude
     drift = math.radians(
         compute_j2_raan_rate(parking, inclination, 0.0)
-        - compute_j2_raan_rate(radius, inclination, 0.0)
+        - compute_j2_raan_rate(radius, inclination, eccentricity)
     )
     if abs(drift) * JULIAN_YEAR_S < 1e-9:
         raise Infeasible("the parking orbits do not drift relative to the planes")
@@ -138,9 +239,17 @@ def _get_parking(
                 "parking orbits need planes of one inclination, and those of type "
                 + f"{kind!r} are not"
             )
+        if item.eccentricity > MAX_ECCENTRICITY:
+            raise ValueError(
+                "parking orbits need planes of near-circular orbits, and those of "
+                + f"type {kind!r} are not"
+            )
         radius = float(item.get_semimajor_axis())
         drifts[plane], flights[plane] = get_parking_drift(
-            radius - EARTH_MEAN_RADIUS, item.inclination, policy.parking_altitude
+            radius - EARTH_MEAN_RADIUS,
+            item.inclination,
+            policy.parking_altitude,
+            item.eccentricity,
         )
         rate = compute_j2_raan_rate(radius, item.inclination, item.eccentricity)
         since = (date - item.epoch).total_seconds()
@@ -177,11 +286,12 @@ def plan_parking(
             orbits are those of the planes.
 
     Returns:
-        list[ParkingOrbit]: the parking orbits of each type in turn
+        list[ParkingOrbit]: the parking orbits of each type (that has satellites) in
+            turn
 
     Raises:
         ValueError: If the satellites are not given, or the planes of a type differ
-            in inclination.
+            in inclination or are not near circular.
         Infeasible: If the parking orbits do not drift relative to the planes.
     """
     if not any(policy.parking_orbits for policy in policies.values()):
@@ -208,7 +318,8 @@ def plan_parking(
                 for index, plane in enumerate(planes)
                 if plane.kind == kind and plane.satellites > 0
             }
-            parking.extend(_get_parking(kind, policy, orbits, date))
+            if orbits:
+                parking.extend(_get_parking(kind, policy, orbits, date))
     return parking
 
 
@@ -269,22 +380,29 @@ class Stocks:
         self.ordered = [0] * count
         self.seeking = [0] * count
         # the orders of planes on hand in each parking orbit, those that wait for
-        # them (by plane), and the orders of the parking orbit from the ground
+        # them (by plane), and the orders of the parking orbit from the ground; and
+        # since when it has those on hand (`None` before its type is launched)
         self.parking = deployment.parking
         self.units = [0] * len(self.parking)
-        self.since = [self.begin] * len(self.parking)
+        self.since: list[float | None] = [None] * len(self.parking)
         self.owed: list[deque[int]] = [deque() for _ in self.parking]
         self.coming = [0] * len(self.parking)
 
     # --- planes
 
-    def start(self, time: float) -> None:
-        """The parking orbits order their first spares, at the first launch."""
-        for parking in range(len(self.parking)):
+    def start(self, time: float, parking: int) -> None:
+        """A parking orbit orders its first spares, at the first launch of its type."""
+        if self.since[parking] is None:
+            self.since[parking] = time
             self.order_parking(time, parking)
 
     def expect(self, launches: Sequence[Launch]) -> None:
-        """Planned launches carry the first spares of planes."""
+        """Planned launches carry the first spares of planes, and the first of a type
+        starts its parking orbits."""
+        for parking, item in enumerate(self.parking):
+            times = [launch.time for launch in launches if launch.kind == item.kind]
+            if times and self.since[parking] is None:
+                self.simulation.push_stocks(min(times), "start", parking)
         for launch in launches:
             built = self.simulation.deployment.planes[launch.plane].satellites
             spares = launch.first + launch.satellites - max(built, launch.first)
@@ -343,15 +461,21 @@ class Stocks:
                     self._seek(time, plane)
 
     def arrive(self, time: float, plane: int, count: int) -> None:
-        """Spares ordered arrive in a plane."""
+        """Spares ordered arrive in a plane, unless it is retired meanwhile."""
         self.ordered[plane] -= count
+        if plane in self.simulation.retired:
+            return
         self.simulation.store_spares(time, plane, count)
 
     def lose(self, time: float, plane: int, count: int) -> None:
         """The launch of spares to a plane fails, which orders others once it is
-        known."""
+        known (and expects them until then)."""
+        self._later(time, "replace", plane, count)
+
+    def replace(self, time: float, plane: int, count: int) -> None:
+        """The spares of a plane are known to be lost in their launch."""
         self.ordered[plane] -= count
-        self._later(time, "order", plane)
+        self.order(time, plane)
 
     def _later(self, time: float, action: str, *payload: Any) -> None:
         known = time + max(self.simulation.policy.detection_years, 1e-6)
@@ -429,10 +553,10 @@ class Stocks:
         """A launch of spares reaches a parking orbit, or fails."""
         policy = self.parking[parking].policy
         orders = count // policy.launch_size
-        self.coming[parking] -= orders
         if failed:
-            self._later(time, "order_parking", parking)
+            self._later(time, "replace_parking", parking, orders)
             return
+        self.coming[parking] -= orders
         self._keep(time, parking, orders * policy.parking_order)
         owed = self.owed[parking]
         while owed and self.units[parking] > 0:
@@ -440,11 +564,16 @@ class Stocks:
             if plane not in self.simulation.retired:
                 self._send(time, parking, plane, self._wait(time, plane, parking))
 
+    def replace_parking(self, time: float, parking: int, orders: int) -> None:
+        """The orders of a parking orbit are known to be lost in their launch."""
+        self.coming[parking] -= orders
+        self.order_parking(time, parking)
+
     def _keep(self, time: float, parking: int, change: int) -> None:
         """Changes the orders of planes on hand in a parking orbit."""
         size = self.parking[parking].policy.order
         since, held = self.since[parking], self.units[parking]
-        if time > since:
+        if since is not None and time > since:
             self.history.stocks.append((since, time, parking, held * size))
             if held > 0:
                 self.history.parked.append((since, time, held * size))

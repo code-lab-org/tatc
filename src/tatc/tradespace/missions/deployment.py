@@ -869,7 +869,8 @@ class DeploymentSchedule:
                 the policy lack a type of the layouts, if transfers or
                 respacings lack the satellites, windows, or delta-v that they
                 need, if satellites to respace are not evenly spaced, or if the
-                parking orbits of the policy lack the satellites of a capability.
+                parking orbits of the policy lack the satellites of a capability, or
+                planes of one inclination and near-circular orbits for each type.
             Infeasible: if a satellite exceeds the mass capacity of a launch
                 (also a `ValueError`), or cannot reach its place, or move
                 along its plane as a spare or to respace it, if an order of spares

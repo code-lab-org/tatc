@@ -424,8 +424,6 @@ class _Simulation:
                 self.ground.setdefault(kind, 0)
                 self._push(ready, "stock", kind, count)
         self._plan(self.deployment.launches)
-        if self.stocks is not None:
-            self.push_stocks(self.deployment.begin, "start")
         for index, stage in enumerate(self.deployment.stages):
             if self.fixed is not None:
                 if self.fixed[index] is not None:

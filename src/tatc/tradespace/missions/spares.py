@@ -33,25 +33,10 @@ from ..nodes import Infeasible, Integer, Real
 from ..space import DesignSpace
 from ..values import Scope
 from .cost import LaunchCost
-from .resupply import get_parking_drift
+from .resupply import SparesPolicy, get_parking_drift, set_counts
 
 _QUADRATURE = 48
 """int: The nodes of the quadratures over lead times."""
-
-
-def _set_counts(instance: Any, *names: str) -> None:
-    """
-    Sets the fields of counts of a frozen dataclass to integers, as of the
-    values of a design (which may be floats).
-
-    Raises:
-        ValueError: if a count is not an integer.
-    """
-    for name in names:
-        value = getattr(instance, name)
-        if value != int(value):
-            raise ValueError(f"{name} must be an integer, not {value}")
-        object.__setattr__(instance, name, int(value))
 
 
 @dataclass(frozen=True)
@@ -91,7 +76,7 @@ class SupplyChain:  # pylint: disable=too-many-instance-attributes
     specific_impulse: float = 300.0
 
     def __post_init__(self):
-        _set_counts(self, "planes", "satellites_per_plane", "launch_capacity")
+        set_counts(self, "planes", "satellites_per_plane", "launch_capacity")
         if self.planes < 1 or self.satellites_per_plane < 1:
             raise ValueError("a constellation needs planes and satellites")
         if self.failure_rate <= 0:
@@ -118,87 +103,6 @@ class SupplyChain:  # pylint: disable=too-many-instance-attributes
     def failures(self) -> float:
         """float: The failures of the constellation each year."""
         return self.planes * self.plane_failures
-
-
-@dataclass(frozen=True)
-class SparesPolicy:
-    """
-    The (s, Q) policies of the spares of a constellation: in each plane, an
-    order of `order` spares when its inventory position (spares on hand,
-    less failures waiting for them, plus spares ordered) falls to
-    `reorder`; and, with parking orbits, in each parking orbit an order of
-    `parking_order` orders of the planes when its inventory position (in
-    orders of the planes) falls to `parking_reorder`. Without parking orbits
-    the planes order from the ground; with them, each order of a plane is
-    filled by the parking orbit with spares that first drifts to the plane,
-    and the parking orbits order from the ground.
-
-    A reorder point of a plane may be negative, to order only once failures wait
-    for spares: with -1 and orders of two, a plane holds at most one spare, and
-    orders two when a satellite fails without one.
-
-    A parking orbit reserves the spares of an order of a plane when it is ordered
-    (`reserve`), so that it also orders sooner from the ground, as in the study. Or
-    else the spares are in its stock until it is in line with the plane, which takes
-    what the parking orbit then has (as in Han et al., 2025, "Spare Strategy Analysis
-    and Design for Mega Satellite Constellations Using Markov Chain").
-
-    A mission may restore its satellites by such a policy, for what they observe
-    with it (see `RestorationPolicy.resupply`).
-
-    Args:
-        order (int): The order quantity of each plane (satellites).
-        reorder (int): The reorder point of each plane (satellites).
-        parking_orbits (int): The parking orbits, equally spaced in right
-            ascension, or 0 for none.
-        parking_altitude (float | None): The altitude of the parking orbits
-            (meters), at the inclination of the planes.
-        parking_order (int): The order quantity of each parking orbit (in
-            orders of the planes).
-        parking_reorder (int): The reorder point of each parking orbit (in
-            orders of the planes).
-        reserve (bool): Whether the parking orbits reserve the spares of an order
-            when it is ordered, or else send those they have once in line with the
-            plane.
-    """
-
-    order: int = 1
-    reorder: int = 0
-    parking_orbits: int = 0
-    parking_altitude: float | None = None
-    parking_order: int = 1
-    parking_reorder: int = 0
-    reserve: bool = True
-
-    def __post_init__(self):
-        _set_counts(
-            self,
-            "order",
-            "reorder",
-            "parking_orbits",
-            "parking_order",
-            "parking_reorder",
-        )
-        if self.order < 1 or self.parking_order < 1:
-            raise ValueError("the order quantities must be at least 1")
-        if self.parking_reorder < 0:
-            raise ValueError("the parking reorder point must not be negative")
-        if self.parking_orbits < 0:
-            raise ValueError("the parking orbits must not be negative")
-        if self.parking_orbits and self.parking_altitude is None:
-            raise ValueError("parking orbits need an altitude")
-        if self.parking_altitude is not None and self.parking_altitude < 0:
-            raise ValueError("the parking altitude must not be negative")
-
-    @property
-    def most_spares(self) -> int:
-        """int: The most spares of each plane, which has them at its start."""
-        return max(self.order + self.reorder, 0)
-
-    @property
-    def launch_size(self) -> int:
-        """int: The satellites of each launch from the ground."""
-        return self.order * (self.parking_order if self.parking_orbits else 1)
 
 
 @dataclass(frozen=True)
@@ -748,8 +652,10 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
             self.schedule(self.launch(), "parking", parking)
 
     def fail(self) -> None:
-        """Fails a satellite of a random plane."""
+        """Fails a satellite of a random plane, unless none of it operates."""
         plane = int(self.rng.integers(self.chain.planes))
+        if self.waiting[plane] >= self.chain.satellites_per_plane:
+            return
         if self.counting:
             self.failures += 1
             self.filled += bool(self.on_hand[plane] > 0)
@@ -859,10 +765,11 @@ def simulate_spares(
     """
     Simulates a spares policy, as Jakob et al. (2019) check their analytic
     model (see `evaluate_spares`): satellites of random planes fail as a
-    Poisson process, and each failure takes a spare of its plane, or waits
-    for one. Each plane orders spares when its inventory position falls to
-    its reorder point: from the ground (a launch, after the procurement
-    time and an exponential wait), or from the parking orbit with spares
+    Poisson process (at a constant rate, until none of a plane operates), and
+    each failure takes a spare of its plane, or waits for one. Each plane orders
+    spares when its inventory position falls to its reorder point: from the
+    ground (a launch, after the procurement time and an exponential wait), or
+    from the parking orbit with spares
     that first drifts to the plane (by their nodal regression, from a random
     offset of their right ascensions), whose spares arrive after the drift
     and the flight of a Hohmann transfer. An order of a plane that finds no

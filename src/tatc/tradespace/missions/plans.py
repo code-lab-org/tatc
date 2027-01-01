@@ -36,7 +36,6 @@ from .expectations import ExactExpectationsError, exact_expectations
 from .failures import FailureModel, RestorationPolicy
 from .histories import _history_statistics, evaluate_histories, summarize_histories
 from .mission import Capability, Mission, MissionWindows
-from .spares import SparesPolicy
 from ..nodes import Infeasible
 from ..references import Reference, _number, configure, value_of
 from .simulation import Sampling, _check_sampling
@@ -77,8 +76,7 @@ def _policy(value: Any) -> RestorationPolicy | None:
     """
     Gets the policy that a value gives: a policy, or the default policy
     configured from the values of a group (a mapping, or a choice of
-    groups, see `configure`), or else `None`. A group `resupply` configures a
-    `SparesPolicy` (see `spares_space`).
+    groups, see `configure`), or else `None`.
     """
     if isinstance(value, RestorationPolicy):
         return value
@@ -87,10 +85,6 @@ def _policy(value: Any) -> RestorationPolicy | None:
             return None  # a choice of other values
     elif not isinstance(value, Mapping):
         return None
-    spares = value.value if isinstance(value, ChoiceValues) else value
-    spares = None if spares is None else spares.get("resupply")
-    if isinstance(spares, (Values, ChoiceValues)):
-        return configure(RestorationPolicy(resupply=SparesPolicy()), value)
     return configure(RestorationPolicy(), value)
 
 

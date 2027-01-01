@@ -23,20 +23,19 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, fields
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass, field, fields
+from typing import Any
 
 import numpy as np
 
 from ..._core.deprecation import deprecate
 from .delays import Delay, check_delay
 from .events import _per_type, _per_type_values
+from .resupply import SparesPolicy
 from ..nodes import Categorical
+from ..references import CONFIGURE, configure
 from ..space import DesignSpace
-from ..values import ChoiceValues, Scope
-
-if TYPE_CHECKING:
-    from .spares import SparesPolicy
+from ..values import ChoiceValues, Scope, Values
 
 _RENAMED = {
     "Exponential": "ExponentialLifetime",
@@ -466,6 +465,29 @@ class FailureModel:
         return _per_type(self.production_delay_years, kind, "production delay")
 
 
+def _configure_resupply(base: Any, value: Any) -> Any:
+    """
+    Gets the policy of the spares by reorder points of a design (see `configure`),
+    from that of a base policy (the default if it has none): a group of the values of
+    a `SparesPolicy` (see `spares_space`) configures it, and a group of others gives
+    that of each type of satellite.
+    """
+    if isinstance(value, ChoiceValues):
+        value = value.value
+    if not isinstance(value, Values):
+        return value
+    names = {item.name for item in fields(SparesPolicy)}
+    if value and names.isdisjoint(value):
+        bases = base if isinstance(base, Mapping) else dict.fromkeys(value, base)
+        return {
+            kind: _configure_resupply(bases.get(kind), item)
+            for kind, item in value.items()
+        }
+    if isinstance(base, Mapping):
+        return {kind: configure(item, value) for kind, item in base.items()}
+    return configure(SparesPolicy() if base is None else base, value)
+
+
 @dataclass(frozen=True)
 class RestorationPolicy:
     """
@@ -592,7 +614,9 @@ class RestorationPolicy:
     batch_years: float = 0.0
     respacings: int = 0
     respace_years: float | None = None
-    resupply: SparesPolicy | Mapping[Any, SparesPolicy] | None = None
+    resupply: SparesPolicy | Mapping[Any, SparesPolicy] | None = field(
+        default=None, metadata={CONFIGURE: _configure_resupply}
+    )
 
     def __post_init__(self):
         for name in (
@@ -618,7 +642,7 @@ class RestorationPolicy:
         if self.resupply is None:
             return
         for value in _per_type_values(self.resupply):
-            if not hasattr(value, "most_spares"):
+            if not isinstance(value, SparesPolicy):
                 raise TypeError(f"resupply must be a SparesPolicy, not {value!r}")
         if not self.restore:
             raise ValueError("resupply needs a policy that restores satellites")
@@ -674,12 +698,25 @@ def _spares_restore(d: Scope) -> bool:
     return bool(d.restore) or (d.orbit_spares == 0 and d.ground_spares == 0)
 
 
+def _get_numbers(value: Any) -> list:
+    """Gets the numbers of a value of a design: of every type, or of each."""
+    if isinstance(value, ChoiceValues):
+        value = value.value
+    if isinstance(value, Mapping):
+        return [number for item in value.values() for number in _get_numbers(item)]
+    return [value]
+
+
 def _resupply_restores(d: Scope) -> bool:
-    """Whether spares are only resupplied by a policy that restores failures."""
+    """Whether spares are only resupplied by a policy that restores failures, and
+    has no others."""
     resupply = d.resupply
     if isinstance(resupply, ChoiceValues):
         resupply = resupply.value
-    return bool(d.restore) or resupply is None
+    if resupply is None:
+        return True
+    others = [d.orbit_spares, d.ground_spares, d.replenish]
+    return bool(d.restore) and not any(n for v in others for n in _get_numbers(v))
 
 
 def policy_space(
@@ -721,6 +758,9 @@ def policy_space(
     `spares_space`), in place of the numbers of spares::
 
         policy_space(restore=True, resupply=spares_space(reorder=Integer(0, 3)))
+
+    or a group of such groups (or policies), by type of satellite. A constraint
+    excludes them with other spares, or without restoration.
 
     Spares without restoration would never be used, so a constraint excludes
     them (unless `require_restoration` is `False`).

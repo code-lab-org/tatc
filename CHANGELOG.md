@@ -14,7 +14,7 @@ Added:
  - The metrics of spares policies (`SparesMetrics`) have the mean satellites missing from each plane (`plane_shortage`), the share of satellites that operate (`availability`), and the share of the time for which a parking orbit has no spares (`parking_outage`).
  - Option `reserve` of `SparesPolicy`: whether parking orbits reserve the spares of an order of a plane, or send those that they have once in line with the plane. The reorder point of a plane may be negative, to order only once failures wait for spares.
  - Options `launch_delay_years` and `production_delay_years` of `FailureModel` may be given by type of satellite, such as of a late block of satellites.
- - Function `configure` also configures the fields of a dataclass that are dataclasses, from the groups of values of their names.
+ - Function `configure` also configures the fields of a dataclass that are dataclasses, from the groups of values of their names, and gives a field the value of the branch that a choice chose.
  - Function `compute_drag_phasing_time` (of `tatc.sizing`): the least time in which satellites without propulsion change their relative position along their orbit by differential drag, as to spread a flock deployed together.
  - Maneuvers chosen for the observation of events, such as storms (`tradespace.ManeuverPlanner`): at each of a sequence of decisions, each satellite stays at its place or moves to another along its orbit (or in another orbit plane), within a delta-v budget, so that together they have the events in view for the longest, observe the most of them, or observe them most often. Satellites also observe while they drift to their next place. The `ManeuverPlan` gives the moves and their delta-v, the satellites (whose orbits any analysis follows), and the value observed of each event with and without maneuvers.
  - Function `plan_plane_change` (of `tatc.sizing`): the change of the orbit plane of a satellite by one burn where the planes cross.
@@ -40,6 +40,7 @@ Fixed:
  - `MissionHistory.deployed` and `Deployment.deployed` gave the time at which the satellites moved by a reconfiguration arrive even if after the end of the mission, rather than infinity, as for a launch after it.
  - Missions no longer launch satellites (or planned replacements) to planes that a stage has retired (`Stage.reconfigure`), if none of the satellites has a new position to go to. These launches were flown, and priced, for satellites that never operated.
  - A stage that reconfigures the planes of another stage (`Stage.reconfigure`) left the satellites, planned replacements, and restorations still on their way to these planes operating there for the rest of the mission, and built others for the positions of the later stage. They now go on to those positions.
+ - `simulate_spares` no longer has more satellites of a plane fail than it has, while spares take long to arrive. The results of policies under which whole planes fail change.
 
 ## 3.13.0
 

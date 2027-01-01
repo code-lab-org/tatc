@@ -217,6 +217,21 @@ class TestShortage(unittest.TestCase):
 
 
 class TestSimulateSpares(unittest.TestCase):
+    def test_few_satellites(self):
+        # no more satellites fail than operate, however long spares take to arrive
+        chain = configure(
+            CHAIN,
+            planes=2,
+            satellites_per_plane=2,
+            failure_rate=2.0,
+            procurement_years=3.0,
+            launch_wait_years=1.0,
+        )
+        runs = simulate_spares(chain, SparesPolicy(1, 0), COSTS, runs=10)
+        self.assertTrue(runs.plane_shortage.between(0, 2).all())
+        self.assertTrue(runs.availability.between(0, 1).all())
+        self.assertGreater(runs.plane_shortage.mean(), 1)
+
     def test_agrees_with_analytic(self):
         for policy in [IN_PLANE, PARKING]:
             expected = evaluate_spares(CHAIN, policy, COSTS)

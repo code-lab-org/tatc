@@ -132,6 +132,16 @@ class TestConfigure(unittest.TestCase):
     Unit tests for dataclasses configured from the values of designs.
     """
 
+    def test_choice_of_values(self):
+        """A field has the value of the branch of a choice, of numbers or others."""
+        space = DesignSpace(years=Choice(short=2.0, long=9.0))
+        found = [configure(_Policy(), design).years for design in space.enumerate()]
+        self.assertEqual(found, [2.0, 9.0])
+        policy = _Policy(spares=5)
+        space = DesignSpace(policy=Choice(none=None, some=policy))
+        found = [configure(_Plan(), design).policy for design in space.enumerate()]
+        self.assertEqual(found, [None, policy])
+
     def test_design(self):
         """A dataclass is configured from a design, or a view of its values."""
         design = DesignSpace(spares=Integer(1, 2), other=Integer(0, 1)).enumerate()[-1]

@@ -7,11 +7,14 @@ parking orbits (`RestorationPolicy.resupply`).
 
 import math
 import unittest
+from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
-from tatc.constants import JULIAN_YEAR_S
+from tatc.constants import EARTH_MEAN_RADIUS, JULIAN_YEAR_S
 from tatc.generation import generate_points_fibonacci_lattice
-from tatc.schemas import CircularOrbit, Instrument, Satellite
+from tatc.schemas import CircularOrbit, Instrument, KeplerianOrbit, Satellite
 from tatc.sizing import get_mean_elements
 from tatc.tradespace import (
     Categorical,
@@ -33,6 +36,7 @@ from tatc.tradespace import (
     SatelliteCost,
     SparesCost,
     SparesPolicy,
+    Stage,
     SupplyChain,
     Targets,
     configure,
@@ -42,6 +46,8 @@ from tatc.tradespace import (
     walker_space,
 )
 from tatc.tradespace.missions.mission import Capability
+from tatc.tradespace.missions.simulation import _Simulation
+from tatc.utils.orbital import compute_j2_raan_rate
 from tests.tradespace.missions.test_failures import _Fixed, _walker
 
 START = datetime(2030, 1, 1, tzinfo=timezone.utc)
@@ -89,6 +95,16 @@ def _plan(spares, planes=2, per_plane=4, years=10, schedule=None, **fields):
         policy=RestorationPolicy(**{"resupply": spares, **fields}),
         capability=_capability(planes, per_plane),
     )
+
+
+@dataclass(frozen=True)
+class _Listed(_Fixed):
+    """Lives in turn, and then ones longer than a mission."""
+
+    years: Iterator[float]
+
+    def from_uniform(self, uniform):
+        return next(self.years, 99.0)
 
 
 class TestPolicy(unittest.TestCase):
@@ -146,6 +162,51 @@ class TestPolicy(unittest.TestCase):
         with self.assertRaises(Infeasible):
             _plan(configure(PARKING, parking_altitude=ALTITUDE))
 
+    def test_plan_checks_eccentricity(self):
+        """Parking orbits need planes of near-circular orbits, whose eccentricity
+        counts in their drift."""
+        drifts = []
+        for eccentricity in (0.0, 0.009, 0.1):
+            capability = _capability(2, 4)
+            for satellite in capability.satellites:
+                satellite.orbit = KeplerianOrbit(
+                    semimajor_axis=EARTH_MEAN_RADIUS + ALTITUDE,
+                    inclination=INCLINATION,
+                    eccentricity=eccentricity,
+                    epoch=START,
+                    right_ascension_ascending_node=(
+                        satellite.orbit.right_ascension_ascending_node
+                    ),
+                )
+            arguments = {
+                "policy": RestorationPolicy(resupply=PARKING),
+                "capability": capability,
+            }
+            if eccentricity > 0.01:
+                with self.assertRaises(ValueError):
+                    DeploymentSchedule(years=5).plan(_walker(2, 4), **arguments)
+                continue
+            plan = DeploymentSchedule(years=5).plan(_walker(2, 4), **arguments)
+            drifts.append(plan.parking[0].drifts[0])
+        # (planes drift sooner by 1 / (1 - e^2)^2, so parking orbits by less)
+        plane = math.radians(
+            compute_j2_raan_rate(EARTH_MEAN_RADIUS + ALTITUDE, INCLINATION, 0.0)
+        )
+        self.assertAlmostEqual(
+            (drifts[0] - drifts[1]) / (plane * JULIAN_YEAR_S * 2 * 0.009**2),
+            1,
+            places=3,
+        )
+
+    def test_type_without_satellites(self):
+        """A type of a design without satellites has no parking orbits."""
+        deployment = DeploymentSchedule(years=5).plan(
+            {"a": _walker(1, 4), "b": []},
+            policy=RestorationPolicy(resupply=PARKING),
+            capability=_capability(1, 4),
+        )
+        self.assertEqual({item.kind for item in deployment.parking}, {"a"})
+
     def test_space(self):
         """A group of a design space configures the spares of a policy."""
         space = DesignSpace(
@@ -198,6 +259,84 @@ class TestPolicy(unittest.TestCase):
             for p in policies
         }
         self.assertEqual(found, {(False, None), (True, None), (True, 1), (True, 2)})
+
+    def test_space_without_base(self):
+        """A group configures the default spares of a base policy without any."""
+        (design,) = DesignSpace(
+            policy=policy_space(restore=True, resupply=DesignSpace(order=2, reorder=1))
+        ).enumerate()
+        policy = configure(RestorationPolicy(detection_years=0.2), design.policy)
+        self.assertEqual(policy.resupply, SparesPolicy(2, 1))
+        self.assertEqual(policy.detection_years, 0.2)
+
+    def test_space_by_type(self):
+        """Groups by type configure the spares of each type of satellite."""
+        space = DesignSpace(
+            policy=policy_space(
+                restore=True,
+                resupply=DesignSpace(
+                    a=DesignSpace(order=Integer(1, 2)),
+                    b=Choice(given=SparesPolicy(3, 1), group=DesignSpace(reorder=2)),
+                ),
+            )
+        )
+        expected = {
+            (a, b)
+            for a in (SparesPolicy(1), SparesPolicy(2))
+            for b in (SparesPolicy(3, 1), SparesPolicy(reorder=2))
+        }
+        plan = MissionPlan(DeploymentSchedule(years=5))
+        found = set()
+        for design in space.enumerate():
+            policy = plan._policy_of(design)  # pylint: disable=protected-access
+            self.assertEqual(set(policy.resupply), {"a", "b"})
+            found.add((policy.resupply_of("a"), policy.resupply_of("b")))
+        self.assertEqual(found, expected)
+        # from the base of each type, or of every type
+        design = space.enumerate()[0]
+        for base in (SparesPolicy(reorder=-1), {"a": SparesPolicy(reorder=-1)}):
+            policy = configure(RestorationPolicy(resupply=base), design.policy)
+            self.assertEqual(policy.resupply_of("a").reorder, -1)
+        (design,) = DesignSpace(resupply=DesignSpace(order=2)).enumerate()
+        base = {"a": SparesPolicy(reorder=1), "b": SparesPolicy(reorder=2)}
+        self.assertEqual(
+            configure(RestorationPolicy(resupply=base), design).resupply,
+            {"a": SparesPolicy(2, 1), "b": SparesPolicy(2, 2)},
+        )
+        (design,) = DesignSpace(resupply=DesignSpace(oder=2)).enumerate()
+        with self.assertRaises(TypeError):  # neither a field nor a policy of a type
+            configure(RestorationPolicy(), design)
+
+    def test_space_of_policies(self):
+        """A choice may be of given policies."""
+        space = DesignSpace(
+            policy=policy_space(
+                restore=True, resupply=Choice(none=None, some=SparesPolicy(3, 1))
+            )
+        )
+        found = [
+            configure(RestorationPolicy(), design.policy).resupply
+            for design in space.enumerate()
+        ]
+        self.assertCountEqual(found, [None, SparesPolicy(3, 1)])
+
+    def test_space_excludes_other_spares(self):
+        """A space has no policies of reorder points with other spares."""
+        space = DesignSpace(
+            policy=policy_space(
+                orbit_spares=Integer(0, 1),
+                ground_spares=Integer(0, 1),
+                replenish=Categorical([False, True]),
+                resupply=Choice(none=None, some=SparesPolicy(3, 1)),
+            )
+        )
+        policies = [
+            configure(RestorationPolicy(), design.policy)
+            for design in space.enumerate()
+        ]
+        self.assertEqual(sum(p.resupply is not None for p in policies), 1)
+        # (8 that restore, and 2 that do not, without spares)
+        self.assertEqual(sum(p.resupply is None for p in policies), 10)
 
 
 class TestDirect(unittest.TestCase):
@@ -273,6 +412,31 @@ class TestDirect(unittest.TestCase):
             failed = len([f for f in history.failures if f.time < 9])
             self.assertGreater(len(history.restorations), 0.3 * failed)
         self.assertGreater(lost, 20)
+
+    def test_losses_are_known_later(self):
+        """Spares lost in a launch are not ordered again before that is known, by a
+        plane or by a parking orbit."""
+        parking = configure(
+            PARKING, order=1, parking_orbits=1, parking_order=1, parking_reorder=0
+        )
+        # after the launch of the plane (and one to its parking orbit, if any), the
+        # next is lost at 1.5, which is known at 2: another satellite fails meanwhile
+        for policy, flown in ((SparesPolicy(1, 0), 1), (parking, 2)):
+            results = iter([False] * flown + [True])
+            deployment = _plan(
+                policy, planes=1, per_plane=2, years=2.1, detection_years=0.5
+            )
+            with mock.patch.object(
+                _Simulation, "_launch_fails", lambda *_, r=results: next(r, False)
+            ):
+                history = deployment.simulate(
+                    FailureModel(_Listed(iter([1.0, 1.3])), launch=0.5), 0
+                )
+            launches = [l for l in history.launches if l.time > 1]
+            self.assertEqual([l.failed for l in launches], [True, False, False])
+            self.assertEqual([l.satellites for l in launches], [1, 1, 1])
+            for launch, time in zip(launches, (1.5, 1.8, 2.0)):
+                self.assertAlmostEqual(launch.time, time)
 
     def test_agrees_with_the_model(self):
         """The satellites missing are those of the analytic model."""
@@ -443,6 +607,48 @@ class TestParking(unittest.TestCase):
             {("a", 0, True), ("b", 1, False)},
         )
         self.assertEqual({item.plane for item in history.resupplies}, {1})
+
+    def test_retired_planes(self):
+        """Spares on their way to a plane that is retired meanwhile are not stored."""
+        policy = configure(PARKING, parking_orbits=1)
+        late = 0
+        for seed in range(12):
+            deployment = DeploymentSchedule(years=10).plan(
+                _walker(3, 4),
+                policy=RestorationPolicy(resupply=policy),
+                capability=_capability(3, 4),
+                stages=[Stage([2], 5.0, reconfigure=[0])],
+            )
+            history = deployment.simulate(self.MODEL, seed)
+            arrivals = {
+                item.arrival
+                for item in history.resupplies
+                if item.plane == 0 and item.arrival > deployment.begin + 5
+            }
+            late += len(arrivals)
+            self.assertTrue(arrivals.isdisjoint(start for start, *_ in history.parked))
+        self.assertGreater(late, 0)
+
+    def test_starts_with_its_type(self):
+        """A parking orbit orders spares once satellites of its type are launched."""
+
+        def simulate(decides):
+            deployment = DeploymentSchedule(years=8).plan(
+                {"a": _walker(1, 4), "b": _walker(1, 4)},
+                policy=RestorationPolicy(resupply={"a": DIRECT, "b": PARKING}),
+                capability=_capability(2, 4),
+                stages=[Stage([1], 3.0, lambda decision: decides)],
+            )
+            return deployment.simulate(FailureModel(), 0)
+
+        history = simulate(False)
+        self.assertEqual({launch.kind for launch in history.launches}, {"a"})
+        self.assertEqual(history.stocks, [])
+        history = simulate(True)
+        launches = [l for l in history.launches if l.parking is not None]
+        self.assertEqual([l.time for l in launches], [3.0, 3.0])
+        self.assertEqual(min(start for start, *_ in history.stocks), 3.0)
+        self.assertEqual(history.metrics()["parking outage"], 0)
 
     def test_repeats(self):
         """The same seed gives the same history."""
