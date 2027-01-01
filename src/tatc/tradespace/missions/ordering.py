@@ -55,7 +55,7 @@ class OrderState:  # pylint: disable=too-many-instance-attributes
     the soonest first (0 for those that are late), without planned replacements."""
     ages: tuple[float, ...] = ()
     """tuple[float, ...]: The time since the launch of each satellite that operates in
-    the plane (years), in no order."""
+    the plane, or is not known to have failed (years), in no order."""
     planes: tuple[PlaneStock, ...] = ()
     """tuple[PlaneStock, ...]: The satellites of every plane of the mission."""
 
@@ -133,7 +133,8 @@ class OrderPolicy:
     `RestorationPolicy.resupply`).
 
     The rule is a function of an `OrderState` that returns how many satellites to order.
-    It decides for each plane when the plane is launched, and then either each time that
+    It decides for each plane when the plane is launched, or filled by satellites of
+    other planes (see `Stage.reconfigure`), and then either each time that
     a failure of one of its satellites, or of a launch of spares to it, is known, or at
     regular reviews (`review_years`). Satellites ordered together share as few launches
     as the capacity of these allows, take the places of those that are missing when they

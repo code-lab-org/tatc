@@ -763,9 +763,9 @@ Trade Studies
        (2003): optimal replacement of the satellites of a constellation
      - All 24 policies the same, and their costs to three decimals; the costs of Sumter to three decimals where no
        spares are kept on the ground, which `ReplenishmentModel` does not optimize (up to 17.6% more than the best
-       policy in the example of the study); expected results within 1.3 standard errors of
-       simulated missions; in an example over 12 years, adapting saves 11.3% of the cost of a fixed reorder point, of
-       which stopping orders in time saves 10.4%. Both references are models, not records of constellations
+       policy in the example of the study); expected results within 1.2 standard errors of
+       simulated missions; in an example over 12 years, adapting saves 6.9% of the cost of a fixed reorder point, of
+       which stopping orders in time saves 6.2%. Both references are models, not records of constellations
        (:doc:`trade_studies/ValidateAdaptiveOrders`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)

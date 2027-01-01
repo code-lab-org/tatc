@@ -1492,14 +1492,29 @@ class _Simulation:
         return slot.down if slot.up is None else None
 
     def get_ages(self, time: float, plane: int) -> tuple[float, ...]:
-        """The time since the launch of each satellite that operates in a plane."""
-        slots = (
-            self.slots[plane, position]
-            for position in range(self.deployment.planes[plane].satellites)
-        )
-        return tuple(
-            time - slot.craft.launched for slot in slots if slot.up is not None
-        )
+        """The time since the launch of each satellite that operates in a plane, or is
+        not yet known to have failed."""
+        ages = []
+        for position in range(self.deployment.planes[plane].satellites):
+            slot = self.slots[plane, position]
+            unknown = slot.requested is not None and slot.requested > time
+            if slot.up is None and not unknown:
+                continue
+            if slot.craft is not None:
+                ages.append(time - slot.craft.launched)
+            elif self.deployment.transfers is None and (
+                (plane, position) not in self.origins
+            ):
+                # (lost in its launch, or else on the way to its place)
+                ages.append(time - slot.down)
+        return tuple(ages)
+
+    def next_due(self, time: float) -> float | None:
+        """When the last event before reviews at a time is due, if any is left but for
+        the rounding of its time (see `Stocks.review`)."""
+        # (those of rank 1, such as the reviews of other planes, do not count)
+        due = [at for (at, rank, _), *_ in self.events if rank < 1]
+        return max((at for at in due if at <= time + _TOLERANCE), default=None)
 
     def store_spares(self, time: float, plane: int, count: int) -> None:
         """Spares wait in a plane, or take the places that wait for them."""
@@ -1763,6 +1778,8 @@ class _Simulation:
             for _, (plane, _) in pairs:
                 filled[plane] = filled.get(plane, 0) + 1
             self._push(start, "reconfigure", retiring, pairs, stage.transfer_years)
+            for plane in filled if self.stocks is not None else ():
+                self.stocks.watch(start, plane)
         planes = [plane for plane in stage.planes if plane not in self.retired]
         self._plan(self.manifest.deploy(planes, start, self.end, filled))
 

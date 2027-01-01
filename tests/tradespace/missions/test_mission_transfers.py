@@ -32,6 +32,7 @@ from tatc.tradespace import (
     Observations,
     ObservationStudy,
     OperationsCost,
+    OrderPolicy,
     RecordedDelay,
     RestorationPolicy,
     SatelliteCost,
@@ -259,6 +260,31 @@ class TestLaunchTransfers(unittest.TestCase):
         """A design whose satellites cannot reach their places is infeasible."""
         with self.assertRaises(Infeasible):
             _plan(transfers=dataclasses.replace(INJECTION, launch_delta_v=50))
+
+    def test_expected_spares(self):
+        """The rule of a plane expects its first spares when they arrive, and does not
+        know the ages of satellites on their way."""
+        states = {0: [], 1: [], 2: []}
+
+        def rule(state):
+            states[state.plane].append(state)
+            return 0
+
+        policy = RestorationPolicy(resupply=OrderPolicy(rule, 2, 0.1), drift_years=0)
+        deployment = _plan(policy=policy)
+        deployment.simulate(FailureModel(), 1)
+        arrivals = {l.plane: l.arrivals for l in deployment.launches}
+        self.assertGreater(arrivals[0][-1], 0.5)
+        for plane, items in states.items():
+            for state in items:
+                coming = [a - state.time for a in arrivals[plane][1:] if a > state.time]
+                with self.subTest(plane=plane, time=state.time):
+                    self.assertEqual(len(state.ordered), len(coming))
+                    for when, expected in zip(state.ordered, coming):
+                        self.assertAlmostEqual(when, expected)
+                    self.assertEqual(state.spares, 2 - len(coming))
+                    there = arrivals[plane][0] <= state.time
+                    self.assertEqual(len(state.ages), int(there))
 
     def test_infeasible_spares(self):
         """A design whose spares cannot cross their planes is infeasible when it is

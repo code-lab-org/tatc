@@ -422,15 +422,17 @@ class Stocks:
             spares = launch.first + launch.satellites - max(built, launch.first)
             if launch.purpose == "deployment" and spares > 0:
                 self.ordered[launch.plane] += spares
-                self._await(launch.plane, launch.time, spares)
+                for arrival in launch.arrivals[-spares:]:
+                    self._await(launch.plane, arrival, 1)
         for launch in launches:
-            if launch.plane not in self.reviewed and isinstance(
-                self.policies[launch.plane], OrderPolicy
-            ):
-                self.reviewed.add(launch.plane)
-                self.simulation.push_stocks(
-                    launch.time, "review", launch.plane, last=True
-                )
+            self.watch(launch.time, launch.plane)
+
+    def watch(self, time: float, plane: int) -> None:
+        """A plane that orders spares by a rule first decides at a time, if it does not
+        already: once it is launched, or filled by satellites of other planes."""
+        if plane not in self.reviewed and isinstance(self.policies[plane], OrderPolicy):
+            self.reviewed.add(plane)
+            self.simulation.push_stocks(time, "review", plane, last=True)
 
     def request(self, time: float, plane: int, position: int) -> bool:
         """The satellite of a position is known to have failed, which takes a spare
@@ -496,9 +498,14 @@ class Stocks:
         self.expected[plane] = sorted([*self.expected[plane], *[arrival] * count])
 
     def review(self, time: float, plane: int) -> None:
-        """A plane that orders spares by a rule decides as it is launched, and then at
-        each review, if it has any."""
+        """A plane that orders spares by a rule decides as it is launched (or filled),
+        and then at each review, if it has any."""
         if plane in self.simulation.retired:
+            return
+        due = self.simulation.next_due(time)
+        if due is not None:
+            # (at the same time but for rounding, such as the arrival of an order)
+            self.simulation.push_stocks(due, "review", plane, last=True)
             return
         self._decide(time, plane)
         years = self.policies[plane].review_years
@@ -553,6 +560,12 @@ class Stocks:
     def lose(self, time: float, plane: int, count: int) -> None:
         """The launch of spares to a plane fails, which orders others once it is
         known (and expects them until then)."""
+        policy = self.policies[plane]
+        if isinstance(policy, OrderPolicy) and policy.review_years is not None:
+            # (known to a review at the same time, which orders others)
+            known = time + self.simulation.policy.detection_years
+            self.simulation.push_stocks(known, "replace", plane, count)
+            return
         self._later(time, "replace", plane, count)
 
     def replace(self, time: float, plane: int, count: int) -> None:

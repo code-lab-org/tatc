@@ -8,8 +8,10 @@ of least expected cost (`ReplenishmentModel`).
 import dataclasses
 import itertools
 import unittest
+import warnings
 
 import numpy as np
+import pytest
 from scipy.stats import poisson
 
 from tatc.tradespace import (
@@ -19,6 +21,7 @@ from tatc.tradespace import (
     ExponentialDelay,
     ExponentialLifetime,
     FailureModel,
+    OrderPlan,
     OrderPolicy,
     OrderState,
     OrderTable,
@@ -34,6 +37,9 @@ from tatc.tradespace import (
 )
 from tatc.tradespace.missions.replenishment import solve_orders
 from tests.tradespace.missions.test_failures import _walker
+
+# (most models here have few spares, to be solved sooner)
+pytestmark = pytest.mark.filterwarnings("ignore:the best policy has max_spares")
 
 MODEL = FailureModel(ExponentialLifetime(0.2))
 PLANE = ReplenishmentModel(
@@ -117,6 +123,40 @@ class TestOrderRules(unittest.TestCase):
         table = OrderTable(orders[:, :, 0, 0], satellites=2, review_years=0.25)
         self.assertEqual(table(OrderState(0.0, 0.25, 0, 2, 1, 0)), 1)
         self.assertEqual(table(OrderState(0.0, 0.25, 0, 2, 1, 0, (0.0,))), 0)
+        # planes of other numbers of satellites are not those of the table
+        with self.assertRaisesRegex(ValueError, "planes of 2 satellites, not 3"):
+            table(OrderState(0.0, 0.25, 0, 3, 1, 0))
+
+    def test_compare(self):
+        """Tables, and the policies and plans with them, compare by all their orders."""
+        orders = np.zeros((40, 5, 3, 3), dtype=np.int8)
+        other = orders.copy()
+        other[20, 1, 1, 1] = 1  # (which numpy leaves out of its text)
+        first, same, changed = (
+            OrderTable(item, 2, 0.25) for item in (orders, orders.astype(int), other)
+        )
+        for wrap in (
+            lambda table: table,
+            lambda table: RestorationPolicy(resupply=OrderPolicy(table, 1, 0.25)),
+            lambda table: OrderPlan(table, np.zeros((5, 5)), 10.0, 10.0),
+        ):
+            self.assertEqual(wrap(first), wrap(same))
+            self.assertNotEqual(wrap(first), wrap(changed))
+            self.assertEqual(str(wrap(first)), str(wrap(same)))
+            self.assertNotEqual(str(wrap(first)), str(wrap(changed)))
+        self.assertEqual(hash(OrderPolicy(first)), hash(OrderPolicy(same)))
+        self.assertEqual(len({first, same, changed}), 2)
+        whole = [OrderTable(orders, 2, years) for years in (1, 1.0)]
+        self.assertEqual(len(set(whole)), 1)
+        self.assertNotEqual(first, orders.shape)
+        plan = OrderPlan(first, np.zeros((5, 5)), 10.0, 10.0)
+        self.assertEqual(len({plan, dataclasses.replace(plan, table=same)}), 1)
+        self.assertNotEqual(plan, dataclasses.replace(plan, values=np.ones((5, 5))))
+        self.assertNotEqual(plan, 10.0)
+        space = DesignSpace(
+            policy=Categorical([OrderPolicy(first), OrderPolicy(changed)])
+        )
+        self.assertEqual(len(list(space.enumerate())), 2)
 
     def test_invalid(self):
         """Policies and rules that are not possible raise errors."""
@@ -267,6 +307,80 @@ class TestOrderPolicy(unittest.TestCase):
         self.assertGreaterEqual(min(times[1]), 3.0)
         np.testing.assert_allclose(np.diff(times[1]), 2.0)
 
+    def test_reconfigured(self):
+        """Planes filled by satellites of others decide from then on."""
+        for review_years, expected in ((0.5, np.arange(2.0, 10.0, 0.5)), (None, [2.0])):
+            times = {0: [], 1: []}
+
+            def rule(state, times=times):
+                times[state.plane].append(state.time)
+                return max(-state.position, 0)
+
+            history = self._history(
+                OrderPolicy(rule, 0, review_years),
+                stages=[Stage([1], 2.0, reconfigure=[0], transfer_years=0.1)],
+            )
+            spares = [
+                l for l in history.launches if l.purpose == "spare" and l.plane == 1
+            ]
+            with self.subTest(review_years=review_years):
+                self.assertTrue(spares)
+                self.assertLess(max(times[0]), 2.0)
+                np.testing.assert_allclose(times[1][: len(expected)], expected)
+
+    def test_reviews_after_losses(self):
+        """A review knows of a launch that fails then, if failures are known at once."""
+        # (with times that are not exact, such as 3 * 0.1)
+        for review, lead in ((0.5, 1.0), (0.1, 0.3), (0.7, 2.1)):
+            lost = 0
+            for seed in range(4):
+                states = []
+
+                def rule(state, states=states):
+                    states.append(state)
+                    return max(1 - state.position, 0)
+
+                history = self._history(
+                    OrderPolicy(rule, 0, review),
+                    seed,
+                    FailureModel(ExponentialLifetime(0.2), launch=0.5),
+                    planes=1,
+                    procurement_years=lead,
+                )
+                lost += sum(l.failed and l.purpose == "spare" for l in history.launches)
+                for state in states:
+                    with self.subTest(review=review, seed=seed, time=state.time):
+                        # (neither late, nor arriving now)
+                        self.assertTrue(all(when > 1e-6 for when in state.ordered))
+            self.assertGreater(lost, 0)
+
+    def test_ages(self):
+        """Satellites have ages until their failures are known."""
+        states = []
+
+        def rule(state):
+            states.append(state)
+            return max(-state.position, 0)
+
+        for model in (MODEL, FailureModel(ExponentialLifetime(0.2), launch=0.4)):
+            for seed in range(6):
+                states.clear()
+                history = self._history(
+                    OrderPolicy(rule, 1, 0.25), seed, model, detection_years=0.4
+                )
+                hidden = 0
+                for state in states:
+                    self.assertEqual(len(state.ages), state.operating)
+                    time = history.begin + state.time
+                    up = sum(
+                        a <= time < b
+                        for (plane, _), spans in history.operating.items()
+                        for a, b in spans
+                        if plane == state.plane
+                    )
+                    hidden += len(state.ages) - up
+                self.assertGreater(hidden, 0)
+
     def test_design_space(self):
         """Designs choose policies, or configure the fields of one."""
         policies = [OrderPolicy(ReorderRule(1, 0)), SparesPolicy(2, 0)]
@@ -287,6 +401,29 @@ class TestOrderPolicy(unittest.TestCase):
         found = [configure(base, d.policy).resupply for d in space.enumerate()]
         self.assertEqual([item.spares for item in found], [0, 2])
         self.assertEqual({item.rule for item in found}, {ReorderRule(1, 0)})
+        # and those of each type of satellite
+        for other in (OrderPolicy(ReorderRule(2, 0)), None):
+            base = RestorationPolicy(resupply={"a": policies[0], "b": policies[0]})
+            bases = base.resupply if other is None else {"a": policies[0], "b": other}
+            base = dataclasses.replace(base, resupply=bases)
+            found = [configure(base, d.policy).resupply for d in space.enumerate()]
+            for spares, item in zip((0, 2), found):
+                self.assertEqual(
+                    item,
+                    {
+                        k: dataclasses.replace(v, spares=spares)
+                        for k, v in bases.items()
+                    },
+                )
+        mixed = {"a": OrderPolicy(ReorderRule(1, 0)), "b": SparesPolicy(1, 0)}
+        kinds = DesignSpace(
+            a=DesignSpace(spares=Categorical([3])),
+            b=DesignSpace(order=Categorical([2])),
+        )
+        space = DesignSpace(policy=policy_space(restore=True, resupply=kinds))
+        (design,) = space.enumerate()
+        found = configure(RestorationPolicy(resupply=mixed), design.policy).resupply
+        self.assertEqual((found["a"].spares, found["b"].order), (3, 2))
 
 
 class TestSolveOrders(unittest.TestCase):
@@ -456,6 +593,94 @@ class TestReplenishmentModel(unittest.TestCase):
             with self.subTest(name=name):
                 error = values.std() / len(values) ** 0.5
                 self.assertAlmostEqual(found[name], values.mean(), delta=4 * error)
+
+    def test_lost_missions(self):
+        """Missions whose launches may fail have the expected results."""
+        model = dataclasses.replace(PLANE, launch_failure=0.3, lead_years=0.5)
+        plan = model.optimize()
+        mission = _plan(plan.policy(1), years=6.0, planes=1, procurement_years=0.5)
+        # (after the first launch, which the model takes to succeed)
+        missing = [
+            3 - sum(b - a for s in history.operating.values() for a, b in s) / 6
+            for history in mission.simulate_many(
+                FailureModel(ExponentialLifetime(0.2), launch=0.3), 1, histories=2000
+            )
+            if not history.launches[0].failed
+        ]
+        error = np.std(missing) / len(missing) ** 0.5
+        self.assertAlmostEqual(
+            plan.metrics(1)["missing"], np.mean(missing), delta=4 * error
+        )
+
+    def test_lead(self):
+        """The lead time is in the reviews that a mission has."""
+        model = dataclasses.replace(PLANE, years=5, review_years=2, lead_years=3)
+        self.assertEqual((model.periods, model.lead), (2, 1))
+        self.assertGreater(model.optimize().table.orders.max(), 0)
+        self.assertEqual(PLANE.lead, 2)
+
+    def test_long_lead(self):
+        """Nothing is ordered that arrives after the end, however long it takes."""
+        for lead in (1.0, 1.5, 2.0):
+            model = dataclasses.replace(PLANE, years=1.0, lead_years=lead)
+            expected = model.optimize().metrics()
+            self.assertEqual(expected["satellites"], 0)
+            for stop in (False, True):
+                with self.subTest(lead=lead, stop=stop):
+                    _, plan = model.optimize_reorder(stop=stop)
+                    self.assertEqual(plan.metrics(), expected)
+
+    def test_too_many(self):
+        """Models with too many states raise an error before they are solved."""
+        for changes in (
+            {"satellites": 6, "max_spares": 4, "review_years": 0.25, "lead_years": 2},
+            {"lead_years": 6, "review_years": 0.25},
+        ):
+            model = dataclasses.replace(PLANE, **changes)
+            for solve in (
+                model.optimize,
+                model.optimize_reorder,
+                lambda model=model: model.evaluate(ReorderRule()),
+                lambda model=model: model.evaluate(lambda state: 0),
+            ):
+                with self.assertRaisesRegex(ValueError, "too many"):
+                    solve()
+
+    def test_most_spares(self):
+        """A warning tells if the best policy has the most spares of the model."""
+        for spares in (2, 8):
+            model = dataclasses.replace(PLANE, max_spares=spares)
+            for solve in (model.optimize, model.optimize_reorder):
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    solve()
+                texts = [str(item.message) for item in caught]
+                with self.subTest(spares=spares):
+                    self.assertEqual(len(texts), int(spares == 2))
+                    self.assertTrue(all("max_spares (2)" in text for text in texts))
+                    self.assertTrue(all(w.filename == __file__ for w in caught))
+
+    def test_spares_of_policy(self):
+        """A policy is evaluated with the spares that it launches with each plane."""
+        rule = ReorderRule(1, -1)
+        free = PLANE.evaluate(rule)
+        for policy, spares in (
+            (OrderPolicy(rule, spares=0), 0),
+            (OrderPolicy(rule, spares=1), 1),
+            (OrderPolicy(lambda state: rule(state), spares=1), 1),
+            (SparesPolicy(1, -1), 0),
+            (SparesPolicy(1, 1), 2),
+        ):
+            plan = PLANE.evaluate(policy)
+            with self.subTest(policy=policy):
+                self.assertEqual(plan.spares, spares)
+                self.assertEqual(plan.metrics(), plan.metrics(spares))
+                self.assertEqual(plan.policy().spares, spares)
+                if not isinstance(policy, SparesPolicy):
+                    self.assertEqual(plan.metrics(), free.metrics(spares))
+        self.assertLess(free.metrics()["cost"], free.metrics(0)["cost"])
+        with self.assertRaisesRegex(ValueError, "more satellites"):
+            PLANE.evaluate(OrderPolicy(rule, spares=3))
 
     def test_optimal(self):
         """No other orders cost less, and fewer satellites are ordered near the end."""

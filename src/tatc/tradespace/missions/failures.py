@@ -503,16 +503,22 @@ def _configure_resupply(base: Any, value: Any) -> Any:
     Gets the policy of the spares by reorder points of a design (see `configure`),
     from that of a base policy (the default if it has none): a group of the values of
     a `SparesPolicy` (see `spares_space`), or of an `OrderPolicy` if the base policy has
-    one, configures it, and a group of others gives
+    one, configures it (or that of each type of satellite), and a group of others gives
     that of each type of satellite.
     """
     if isinstance(value, ChoiceValues):
         value = value.value
     if not isinstance(value, Values):
         return value
-    names = {item.name for item in fields(SparesPolicy)}
-    if isinstance(base, OrderPolicy):
-        names = {item.name for item in fields(OrderPolicy)}
+    policies = tuple(base.values()) if isinstance(base, Mapping) else (base,)
+    if all(policy is None for policy in policies):
+        policies = (SparesPolicy,)
+    names = {
+        item.name
+        for policy in policies
+        if policy is not None
+        for item in fields(policy)
+    }
     if value and names.isdisjoint(value):
         bases = base if isinstance(base, Mapping) else dict.fromkeys(value, base)
         return {
