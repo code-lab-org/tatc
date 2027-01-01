@@ -102,8 +102,8 @@ def plan_plane_change(
         OrbitTransfer: The transfer.
 
     Raises:
-        OrbitError: If the orbit is not near-circular, or has a period of 225 minutes
-            or longer (a `ValueError`).
+        OrbitError: If the orbit is not near-circular, has decayed by the start, or
+            has a period of 225 minutes or longer (a `ValueError`).
         ValueError: If the final inclination is not from 0 to 180 degrees, or the
             start has no time zone.
 

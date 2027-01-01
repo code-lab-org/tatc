@@ -6,6 +6,7 @@ Unit tests for the transfers between orbits of the tatc.sizing module.
 
 import math
 import unittest
+import warnings
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -14,6 +15,7 @@ import numpy as np
 from tatc.analysis import collect_downlinks, collect_observations
 from tatc.constants import EARTH_MEAN_RADIUS, EARTH_MU
 from tatc.schemas import (
+    GeneralPerturbationsOrbit,
     CircularOrbit,
     GeneralPerturbationsOrbit,
     GeosynchronousOrbit,
@@ -27,6 +29,7 @@ from tatc.sizing import (
     OrbitError,
     OrbitTransfer,
     compute_transfer_delta_v,
+    find_flyovers,
     get_argument_of_latitude,
     get_mean_elements,
     plan_launch_transfers,
@@ -515,6 +518,105 @@ def get_misses(transfer, target, after=timedelta(days=20)):
         satrec.sgp4_tsince(minutes)
         places.append(np.degrees([satrec.Om, satrec.om + satrec.mm]))
     return tuple((places[0] - places[1] + 180) % 360 - 180)
+
+
+class TestOldElements(unittest.TestCase):
+    """
+    Test cases for satellites whose orbits have drag, or a repeat cycle, until they
+    start to maneuver, long after their epochs.
+    """
+
+    def setUp(self):
+        self.start = START + 20 * DAY
+        element = circular(500e3, 50, true_anomaly=70).to_gp_orbit().elements[0]
+        self.orbits = [
+            GeneralPerturbationsOrbit(
+                elements=[element.model_copy(update={"bstar": 3e-4})]
+            ),
+            GeneralPerturbationsOrbit(
+                elements=[element], remove_drag=True, repeat_cycle=5 * DAY
+            ),
+        ]
+
+    def assert_close(self, orbit, other, time, limit):
+        """Asserts that satellites are within a distance (kilometers) at a time."""
+        positions = [
+            item.get_orbit_track([time]).position.km for item in (orbit, other)
+        ]
+        self.assertLess(np.linalg.norm(positions[0] - positions[1]), limit)
+
+    def test_mean_elements(self):
+        for orbit in self.orbits:
+            element = get_mean_elements(orbit, self.start)
+            self.assertFalse(element.has_drag)
+            followed = GeneralPerturbationsOrbit(elements=[element])
+            self.assert_close(orbit, followed, self.start, 0.5)
+            self.assert_close(orbit, followed, self.start + DAY, 1)
+            # (far from where it would be without drag, or a repeat cycle, until then)
+            free = GeneralPerturbationsOrbit(elements=orbit.elements, remove_drag=True)
+            with self.assertRaises(AssertionError):
+                self.assert_close(orbit, free, self.start, 500)
+
+    def test_maneuvers(self):
+        for orbit in self.orbits:
+            for transfer in (
+                plan_transfer(orbit, self.start, phase_change=20, duration=3 * DAY),
+                plan_plane_change(orbit, self.start, node_change=1),
+                plan_transfer_to(
+                    orbit,
+                    GeneralPerturbationsOrbit(
+                        elements=[
+                            get_mean_elements(orbit, self.start).model_copy(
+                                update={"mean_anomaly": 10.0}
+                            )
+                        ]
+                    ),
+                    self.start,
+                    duration=3 * DAY,
+                ),
+            ):
+                self.assertIsNone(transfer.orbit.repeat_cycle)
+                self.assert_close(orbit, transfer.orbit, self.start, 0.5)
+
+    def test_flyovers(self):
+        # a flyover that needs no maneuver is of the satellite as it is
+        place = Point(latitude=34, longitude=-118)
+        for orbit in self.orbits:
+            flyovers = find_flyovers(
+                orbit,
+                place,
+                self.start,
+                self.start + 3 * DAY,
+                swath_width=1000e3,
+                delta_v=0,
+            )
+            self.assertGreater(len(flyovers), 0)
+            satellite = Satellite(
+                name="Imager",
+                orbit=orbit,
+                instruments=[Instrument(name="Camera").with_swath_width(500e3, 1100e3)],
+            )
+            looks = collect_observations(
+                place, satellite, self.start, self.start + 3 * DAY
+            )
+            for flyover in flyovers:
+                self.assertLess(
+                    (looks.epoch - flyover.time).abs().min(), timedelta(seconds=30)
+                )
+
+    def test_decayed(self):
+        element = circular(300e3, 50).to_gp_orbit().elements[0]
+        orbit = GeneralPerturbationsOrbit(
+            elements=[element.model_copy(update={"bstar": 1e-3})]
+        )
+        for plan in (
+            get_mean_elements,
+            lambda *args: plan_transfer(*args, phase_change=5, duration=DAY),
+        ):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                with self.assertRaisesRegex(OrbitError, "decayed"):
+                    plan(orbit, START + 90 * DAY)
 
 
 class TestTransferTo(unittest.TestCase):

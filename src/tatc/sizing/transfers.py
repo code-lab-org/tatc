@@ -32,6 +32,7 @@ from ..utils.orbital import (
     semimajor_axis_to_mean_motion,
     semimajor_axis_to_orbit_period,
 )
+from ._drag_release import fit_without_drag
 from .orbits import MAX_ECCENTRICITY, OrbitError
 
 DEEP_SPACE_PERIOD_S = 225 * 60
@@ -494,6 +495,10 @@ def _get_active_elements(
     Gets the elements of an orbit (without drag) used until a time, and the
     times of the switches between them. The last is of an epoch no later than
     the time.
+
+    With drag, or a repeat cycle, the last is that which has the satellite where it is
+    by then, and follows it without them (of a near-circular orbit in which satellites
+    transfer: others are taken without them from their epochs).
     """
     index = orbit.get_element_index(start)
     elements = [element.without_drag() for element in orbit.elements[: index + 1]]
@@ -501,7 +506,26 @@ def _get_active_elements(
     if switches is None:
         epochs = [to_utc(epoch) for epoch in orbit.get_element_epochs()]
         switches = [a + (b - a) / 2 for a, b in zip(epochs[:-1], epochs[1:])]
-    if to_utc(elements[-1].epoch) > to_utc(start):
+    active = orbit.elements[index]
+    is_free = orbit.repeat_cycle is None and (orbit.remove_drag or not active.has_drag)
+    if not (
+        is_free
+        or active.eccentricity > MAX_ECCENTRICITY
+        or active.get_orbit_period().total_seconds() >= DEEP_SPACE_PERIOD_S
+    ):
+        released = fit_without_drag(
+            GeneralPerturbationsOrbit(
+                elements=[active],
+                remove_drag=orbit.remove_drag,
+                repeat_cycle=orbit.repeat_cycle,
+            ),
+            _propagate(elements[-1], start),
+            start,
+        )
+        if released is None:
+            raise OrbitError(f"the orbit has decayed by {to_utc(start).isoformat()}")
+        elements[-1] = released
+    elif to_utc(elements[-1].epoch) > to_utc(start):
         elements[-1] = _propagate(elements[-1], start)
     return elements, list(switches[:index])
 
@@ -692,11 +716,11 @@ def plan_transfer(
     are spirals of continuous thrust along the velocity, whose arrival later
     than that of impulses counts in the plan.
 
-    The satellite is taken to hold its altitude against drag throughout, whose
+    The satellite is taken to hold its altitude against drag from the start, whose
     delta-v is not counted (see `tatc.utils.compute_drag_delta_v`, which grows
     fast below 400 km), and its orbit is returned without drag (and without a
-    repeat cycle). A transfer of the orbit of another transfer, from a later
-    start, continues it.
+    repeat cycle), from where its orbit has it at the start. A transfer of the
+    orbit of another transfer, from a later start, continues it.
 
     Args:
         orbit (AllOrbits): The orbit.
@@ -723,8 +747,8 @@ def plan_transfer(
         OrbitTransfer: The transfer.
 
     Raises:
-        OrbitError: If the orbit is not near-circular, or an orbit has a
-            period of 225 minutes or longer (such as a geosynchronous orbit),
+        OrbitError: If the orbit is not near-circular, has decayed by the start, or
+            has a period of 225 minutes or longer (such as a geosynchronous orbit),
             whose drift the Moon and the Sun also change (a `ValueError`).
         ValueError: If no transfer reaches the changes within the limits, a
             limit is needed, or an argument is invalid.
@@ -796,8 +820,11 @@ plane of its place, which it reaches by drifting to its position alone (see
 
 def get_mean_elements(orbit: AllOrbits, time: datetime) -> GeneralPerturbationsElements:
     """
-    Gets the mean elements of an orbit at a time, without drag, whose epoch is that
-    time, such as to define places in a constellation relative to a satellite.
+    Gets the mean elements of an orbit at a time, without drag from then, whose epoch
+    is that time, such as to define places in a constellation relative to a satellite.
+
+    A satellite in a near-circular low orbit is where its orbit has it then, with its
+    drag until then, or maintained on its repeat cycle.
 
     Args:
         orbit (AllOrbits): The orbit.
@@ -807,6 +834,7 @@ def get_mean_elements(orbit: AllOrbits, time: datetime) -> GeneralPerturbationsE
         GeneralPerturbationsElements: the elements
 
     Raises:
+        OrbitError: If the orbit has decayed by then (a `ValueError`).
         ValueError: If the time has no time zone.
     """
     check_aware("time", time)
@@ -828,8 +856,8 @@ def _get_place(
 def get_argument_of_latitude(orbit: AllOrbits, time: datetime) -> float:
     """
     Gets the mean argument of latitude of a satellite at a time: its mean angle
-    along its orbit from the ascending node, without drag, such as to compare the
-    positions of the satellites of one plane.
+    along its orbit from the ascending node (see `get_mean_elements`), such as to
+    compare the positions of the satellites of one plane.
 
     Args:
         orbit (AllOrbits): The orbit.
@@ -839,6 +867,7 @@ def get_argument_of_latitude(orbit: AllOrbits, time: datetime) -> float:
         float: the argument of latitude (degrees, from 0 to 360)
 
     Raises:
+        OrbitError: If the orbit has decayed by then (a `ValueError`).
         ValueError: If the time has no time zone.
     """
     return wrap_degrees(_get_place(orbit, time)[1])

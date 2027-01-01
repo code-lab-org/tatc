@@ -8,6 +8,7 @@ Unit tests for the choice of the maneuvers of satellites for events.
 
 import itertools
 import unittest
+import warnings
 from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
@@ -446,6 +447,46 @@ class TestManeuverPlanner(unittest.TestCase):
         np.testing.assert_allclose(
             plan.events["observed"], seconds * events["value"], atol=41
         )
+
+    def test_old_elements(self):
+        """Satellites start from where their drag, or repeat cycle, has them."""
+        for drag, options in (
+            (3e-4, {}),
+            (0, {"remove_drag": True, "repeat_cycle": 5 * DAY}),
+        ):
+            satellites = []
+            for satellite in _satellites(
+                mean_altitude=500e3, epoch=START - timedelta(days=20)
+            ):
+                element = satellite.orbit.to_gp_orbit().elements[0]
+                orbit = GeneralPerturbationsOrbit(
+                    elements=[element.model_copy(update={"bstar": drag})], **options
+                )
+                satellites.append(satellite.model_copy(update={"orbit": orbit}))
+            storm = _storm()
+            plan = _planner(satellites, storm).plan(0)
+            given = collect_observations(list(storm.geometry), satellites, START, END)
+            self.assertEqual(len(plan.maneuvers), 0)
+            # (the starts of observations, of the orbits as they are given)
+            expected = _seconds_in_view(given, storm)
+            self.assertGreater(expected.sum(), 0)
+            np.testing.assert_allclose(
+                plan.events["observed"] / storm["value"], expected, atol=40
+            )
+
+    def test_decayed(self):
+        """A satellite that has decayed by the first decision is reported."""
+        satellite = _satellites(
+            1, mean_altitude=300e3, epoch=START - timedelta(days=90)
+        )[0]
+        element = satellite.orbit.to_gp_orbit().elements[0]
+        orbit = GeneralPerturbationsOrbit(
+            elements=[element.model_copy(update={"bstar": 1e-3})]
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with self.assertRaisesRegex(OrbitError, "decayed"):
+                _planner([satellite.model_copy(update={"orbit": orbit})])
 
     def test_invalid(self):
         """Invalid arguments are reported."""

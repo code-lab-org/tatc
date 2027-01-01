@@ -297,8 +297,9 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
     for the time in view may choose this for its oblique views near the horizon. Give
     the `min_elevation_angle` of the views that are of use.
 
-    The satellites are taken to hold their altitude against drag, the delta-v of
-    which is not counted. Their orbits may not change after the first decision, as
+    The satellites are taken to hold their altitude against drag from the first
+    decision, the delta-v of which is not counted. They start from where their orbits
+    have them then, with the drag since their epochs, or on their repeat cycles. Their orbits may not change after the first decision, as
     those of the satellites of another plan that still maneuver then. To plan again
     from a time at which they are at their places, give the orbits that they have
     then, without the maneuvers planned for later (the elements of
@@ -339,8 +340,8 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
             all of each satellite.
 
     Raises:
-        OrbitError: If an orbit is not near-circular, or has a period of 225 minutes
-            or longer (a `ValueError`).
+        OrbitError: If an orbit is not near-circular, has decayed by the first
+            decision, or has a period of 225 minutes or longer (a `ValueError`).
         ValueError: If an argument is invalid, or an orbit changes after the first
             decision.
 
