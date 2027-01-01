@@ -269,8 +269,9 @@ class TestOrderPolicy(unittest.TestCase):
                 np.testing.assert_allclose(state.ordered, coming)
                 own = state.planes[state.plane]
                 self.assertEqual(
-                    own, (state.operating, state.spares, len(state.ordered), 0)
+                    own[:4], (state.operating, state.spares, len(state.ordered), 0)
                 )
+                self.assertEqual((own.shared, own.expected), (False, state.ordered))
                 self.assertEqual(len(state.planes), 2)
 
     def test_orders(self):

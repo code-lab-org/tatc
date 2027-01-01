@@ -29,7 +29,14 @@ class PlaneStock(NamedTuple):
     """int: The satellites ordered for it that have not arrived."""
     ground: int = 0
     """int: Its satellites on the ground, or in production for it, that are not to be
-    launched yet."""
+    launched yet. If planes share these, each has all of them."""
+    shared: bool = False
+    """bool: Whether it shares its satellites on the ground with the plane that decides
+    (see `OrderPolicy.shared_ground`), which also does with itself: not if it is retired,
+    or its launch is not planned yet."""
+    expected: tuple[float, ...] = ()
+    """tuple[float, ...]: The time until each satellite ordered for it is expected
+    (years), as those of `OrderState.ordered`."""
 
 
 class PlaneOrder(NamedTuple):
@@ -75,9 +82,10 @@ class OrderState:  # pylint: disable=too-many-instance-attributes
     planes: tuple[PlaneStock, ...] = ()
     """tuple[PlaneStock, ...]: The satellites of every plane of the mission."""
     ground: int = 0
-    """int: The satellites of the plane on the ground, ready to be launched."""
+    """int: The satellites on the ground, ready to be launched: those of the plane, or
+    those that it shares with others (see `OrderPolicy.shared_ground`)."""
     building: tuple[float, ...] = ()
-    """tuple[float, ...]: The time until each satellite bought for its stock on the
+    """tuple[float, ...]: The time until each satellite bought for the same stock on the
     ground is ready (years), the soonest first (0 for those that are late)."""
 
     @property
@@ -172,8 +180,11 @@ class OrderPolicy:
     them on the ground, where they do not fail, until it decides to launch them. They are
     ready `RestorationPolicy.procurement_years` and their production after they are
     bought, and those launched take the first slot after `launch_years`. Each plane has
-    its own, which are not launched to others, even if it is retired by a stage. A rule that decides when failures are
-    known then also decides once satellites that were bought are ready.
+    its own, which are not launched to others, even if it is retired by a stage. Or the
+    planes of a type of satellite share theirs (`shared_ground`): each then decides, for
+    all, how many to launch to itself and how many to buy, in the order of their indices
+    if they decide at the same time. A rule that decides when failures are known then
+    also decides once satellites that were bought are ready.
 
     Args:
         rule (Callable[[OrderState], int | PlaneOrder]): The rule.
@@ -181,14 +192,19 @@ class OrderPolicy:
         review_years (float | None): The time between decisions, or `None` to decide
             when failures are known.
         ground_spares (int): The satellites on the ground for each plane at first,
-            produced after those launched.
+            or for all that share them, produced after those launched (of the first
+            plane).
         launch_years (float): The time to prepare the launch of satellites on the
             ground, before the slot that they take.
+        shared_ground (bool): Whether the planes of a type of satellite share those on
+            the ground, rather than each having its own (see `SharedStockModel` for the
+            best rule).
 
     Example:
         Planes that order two satellites once one is missing, but none in the last two
-        years of the mission, and others that keep a satellite on the ground, launched
-        once one is missing::
+        years of the mission, others that keep a satellite on the ground, launched once
+        one is missing, and others that share the satellites on the ground, of which two
+        are there or in production::
 
             from tatc.tradespace import OrderPolicy, PlaneOrder, RestorationPolicy
 
@@ -203,6 +219,14 @@ class OrderPolicy:
 
             resupply = OrderPolicy(keep_one, ground_spares=1, launch_years=0.25)
             policy = RestorationPolicy(resupply=resupply)
+
+            def share_two(state):
+                launch = min(state.ground, max(-state.position, 0))
+                left = state.ground - launch + len(state.building)
+                return PlaneOrder(launch, buy=max(2 - left, 0))
+
+            resupply = OrderPolicy(share_two, ground_spares=2, shared_ground=True)
+            policy = RestorationPolicy(resupply=resupply)
     """
 
     rule: Callable[[OrderState], int | PlaneOrder]
@@ -210,6 +234,7 @@ class OrderPolicy:
     review_years: float | None = None
     ground_spares: int = 0
     launch_years: float = 0.0
+    shared_ground: bool = False
 
     def __post_init__(self):
         if not callable(self.rule):

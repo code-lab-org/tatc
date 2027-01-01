@@ -155,6 +155,7 @@ def solve_orders(
     discount: float | np.ndarray = 1.0,
     arrivals: np.ndarray | None = None,
     orders: np.ndarray | None = None,
+    supply: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Finds the orders of least expected cost of a stock that is reviewed periodically,
@@ -181,12 +182,19 @@ def solve_orders(
             (columns) arrives of an order of each size (rows), or `None` if all do.
         orders (numpy.ndarray | None): The orders to evaluate, as those returned, or
             `None` for those of least cost (the smallest of equal cost).
+        supply (numpy.ndarray | None): The probability that each number of satellites
+            from 0 is there to be ordered (columns; the last, that number or more), at
+            each review (rows), or `None` if any number is. The orders of least cost
+            then depend on it, which is known at the review.
 
     Returns:
         tuple[numpy.ndarray, numpy.ndarray]: the expected cost from the first review on,
             by measure, level, and orders that arrive at each of the next `lead - 1`
-            reviews; and the orders, by review and the same state
+            reviews; and the orders, by review and the same state (and with a `supply`,
+            by the number there, last)
     """
+    if orders is not None and supply is not None:
+        raise ValueError("orders are evaluated without a supply")
     period_costs, order_costs = np.atleast_2d(period_costs), np.atleast_2d(order_costs)
     count, levels = period_costs.shape
     sizes = order_costs.shape[1]
@@ -216,21 +224,35 @@ def solve_orders(
 
     values = np.zeros((count, *shape))
     dtype = np.int16 if sizes > 127 else np.int8
-    table = np.zeros((periods, *shape), dtype=dtype)
+    table = np.zeros((periods, *shape, *[sizes] * (supply is not None)), dtype=dtype)
+
+    def choose(totals: np.ndarray, most: int | None = None) -> np.ndarray:
+        """The orders of least cost, of at most a number of satellites."""
+        first = np.where(allowed, totals[0], np.inf)[..., :most]
+        least = first.min(axis=-1, keepdims=True)
+        return np.argmax(first <= least + 1e-9 * np.maximum(np.abs(least), 1), -1)
+
+    def take(totals: np.ndarray, best: np.ndarray) -> np.ndarray:
+        """The costs of some orders."""
+        return np.take_along_axis(totals, best[None, ..., None], axis=-1)[..., 0]
+
     for review in reversed(range(periods)):
         if lead == 0:
             totals = placed + receive(pass_period(values))
         else:
             # (the first slot arrives, and the order of this review takes the last)
             totals = placed + pass_period(receive(values))
-        if orders is None:
-            first = np.where(allowed, totals[0], np.inf)
-            least = first.min(axis=-1, keepdims=True)
-            best = np.argmax(first <= least + 1e-9 * np.maximum(np.abs(least), 1), -1)
-        else:
-            best = np.asarray(orders[review])
+        if supply is not None:
+            best = [choose(totals, most + 1) for most in range(sizes)]
+            table[review] = np.stack(best, axis=-1)
+            values = sum(
+                chance * take(totals, found)
+                for chance, found in zip(supply[review], best)
+            )
+            continue
+        best = choose(totals) if orders is None else np.asarray(orders[review])
         table[review] = best
-        values = np.take_along_axis(totals, best[None, ..., None], axis=-1)[..., 0]
+        values = take(totals, best)
     return values, table
 
 
@@ -449,7 +471,8 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
     which is known at once. Satellites ordered arrive together after a given
     time, or are lost with their launch, which is known then. The service lost depends
     on how many satellites of the plane are missing, whatever those of other planes: a
-    constellation is planned one plane at a time.
+    constellation is planned one plane at a time, unless its planes share satellites on
+    the ground (see `SharedStockModel`).
 
     Satellites ordered are launched once built, unless the plane may keep some on the
     ground (`max_ground`). It then decides at each review how many to buy, which are

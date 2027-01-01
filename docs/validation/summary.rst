@@ -775,6 +775,15 @@ Trade Studies
        age is from generic data of dormant parts (Reistle, 2014), not of satellites. The references are models, not
        records of constellations
        (:doc:`trade_studies/ValidateAdaptiveOrders`)
+   * - Spares on the ground that orbit planes share (`SharedStockModel`, `OrderPolicy.shared_ground`)
+     - Queueing theory: machines that share spares and are repaired without waiting for each other; an exact solution
+       for two planes, written for the test
+     - Missions within 0.8 standard errors of the formula; policies that cost 0.5% to 4.4% more than the best for two
+       planes, and for eight planes 1% to 7% more than a bound that no policy can beat; expected results within 0.9
+       standard errors of simulated missions. In an example with eight planes, sharing saves 1% to 14% over spares on
+       the ground for each plane, most for planes of few satellites. No published case of planes that share spares on
+       the ground was found, nor a record of one
+       (:doc:`trade_studies/ValidateSharedSpares`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)
      - Boukabara and Hoffman (2022): ATMS's benefit to global NWP (Figs. 2 and 3); Hoffman et al. (2025, WCAS): eight
@@ -1061,16 +1070,17 @@ Not Modeled
 * Partial failures other than of whole instruments, such as channels lost, noise,
   or power that degrades: `FailureModel` gives each instrument one life, after
   which its observations are lost. Instruments fail independently of each other.
-* Spares in orbit that use propellant as they wait, and those of parking orbits
-  that fail: only the spares in the planes of a mission may age
+* Spares in orbit that use propellant as they wait: they only age
   (`FailureModel.spare_aging`).
 * The supplies and failures of servicers in orbit: `ServicingPolicy` limits the
   delta-v of each visit, but not what a servicer carries or uses in all. Repairs
   and refueling always succeed, and servicers that stay attached to a satellite,
   to hold its orbit, are not modeled.
-* Orders optimized for several planes together: `ReplenishmentModel` plans each
-  plane alone, for satellites that fail at a constant rate. Planes that share
-  launches, or lose more coverage as others do, may have better policies.
+* Orders optimized for several planes together, other than for the satellites on
+  the ground that they share: `ReplenishmentModel` plans each plane alone, and
+  `SharedStockModel` planes alike, for satellites that fail at a constant rate.
+  Planes that share launches, or lose more coverage as others do, may have better
+  policies.
 * Forecast errors in the choice of maneuvers: `ManeuverPlanner` knows every
   event from the first decision. To count what a forecast misses, plan for the
   events forecast, and analyze those that take place with the plan's satellites.

@@ -149,6 +149,7 @@ from .missions.propellant import DeltaVUse, PropellantSupply
 from .missions.replenishment import OrderPlan, OrderTable, ReplenishmentModel
 from .missions.stocking import StockTable
 from .missions.servicing import ServicingPolicy
+from .missions.sharing import SharedPlan, SharedStockModel, SharedTable
 from .missions.transfers import MissionTransfers
 from .plotting import (
     COLORS,
@@ -278,6 +279,9 @@ __all__ = [
     "SatelliteCache",
     "SatelliteCost",
     "ServicingPolicy",
+    "SharedPlan",
+    "SharedStockModel",
+    "SharedTable",
     "PassageDiscounts",
     "Stage",
     "StagedPath",
