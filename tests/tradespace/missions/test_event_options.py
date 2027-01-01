@@ -4,6 +4,7 @@ Unit tests for tatc.tradespace.missions.event_options.
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+import importlib.util
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -21,6 +22,8 @@ from tatc.tradespace import (
     ResponseOption,
     compare_responses,
 )
+
+HAS_JOBLIB = importlib.util.find_spec("joblib") is not None
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 HORIZON = timedelta(days=6)
@@ -238,6 +241,7 @@ class TestCompareResponses(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.comparison.compute_annual_costs([-1])
 
+    @unittest.skipUnless(HAS_JOBLIB, "requires joblib")
     def test_parallel(self):
         other = compare_responses(self.events, self.options, HORIZON, n_jobs=2)
         pd.testing.assert_frame_equal(
