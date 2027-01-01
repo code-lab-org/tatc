@@ -489,7 +489,8 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
         launch_years (float): The part of the lead time from the decision to launch a
             satellite on the ground to its arrival, rounded to whole reviews.
         ground_cost (float): The cost of a year of each satellite on the ground.
-        spare_failure_rate (float): The failures of a spare in orbit in a year.
+        spare_failure_rate (float): The failures of a spare in orbit in a year: a
+            share of `failure_rate` (see `FailureModel.spare_aging` for its values).
 
     Example:
         What adapting orders to the state of a plane saves over the best reorder

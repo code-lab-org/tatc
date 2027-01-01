@@ -768,8 +768,9 @@ Trade Studies
        1.2 standard errors of simulated missions; in an example over 12 years, adapting saves 6.9% of the cost of a
        fixed reorder point, of which stopping orders in time saves 6.2%, and spares on the ground save 1.1% at most
        if planes have enough in orbit, but 7% to 54% if they have none. Spares that fail in orbit
-       (`FailureModel.spare_aging`): planes without orders within 1.3 standard errors of the formula. The references
-       are models, not records of constellations
+       (`FailureModel.spare_aging`): planes without orders within 1.3 standard errors of the formula. How fast they
+       age is from generic data of dormant parts (Reistle, 2014), not of satellites. The references are models, not
+       records of constellations
        (:doc:`trade_studies/ValidateAdaptiveOrders`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)
