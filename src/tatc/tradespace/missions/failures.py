@@ -7,8 +7,9 @@ The life of a satellite (from its launch) follows a distribution whose
 failure rate may vary over its lifecycle: constant (`ExponentialLifetime`),
 decreasing in infancy or increasing with wear (`WeibullLifetime`), both (`BathtubLifetime`,
 the earliest of competing causes), or given by intervals of age
-(`PiecewiseLifetime`). A `FailureModel` gives the life of each type of satellite and
-the probability that a launch fails, and a `RestorationPolicy` whether and
+(`PiecewiseLifetime`). A `FailureModel` gives the life of each type of satellite, the
+probability that a launch fails, and how late launches and satellites are (see
+`Delay`), and a `RestorationPolicy` whether and
 how failed satellites are restored: by spares in orbit, by spares on the
 ground, or by satellites built when needed. A policy is a decision of a
 design with a fragment of a design space (`policy_space`), whose values
@@ -28,6 +29,7 @@ from typing import Any
 import numpy as np
 
 from ..._core.deprecation import deprecate
+from .delays import Delay, check_delay
 from .events import _per_type, _per_type_values
 from ..nodes import Categorical
 from ..space import DesignSpace
@@ -355,20 +357,67 @@ class FailureModel:
     """
     The failures of a mission: the life of the satellites (of every type, or
     of each, by type; `None` if they do not fail) and the probability that a
-    launch fails, losing its satellites.
+    launch fails, losing its satellites. Also how late its supply is, each by a
+    number of years or a distribution of them (see `Delay`):
+
+    * `launch_delay_years`: how late each launch flies after the time for which it
+      was booked, by its launcher or its satellites.
+    * `stand_down_years`: how long no launch of the mission flies after one fails,
+      while the failure is investigated. The launches booked meanwhile wait.
+    * `production_delay_years`: how late each batch of satellites is produced that
+      is ordered during the mission (restorations, spares, and the planes of
+      stages), which holds up the work after it on the line. The lateness of the
+      satellites that the plan produces is that of their launches.
+
+    Launches keep the least interval between them (see `DeploymentSchedule`), so that
+    those that waited for a stand-down then fly in turn, and hold up those booked
+    after them. A launch does not fly after the end of the mission. Planned
+    replacements keep their dates, a design life after the launch planned before
+    them, and the mission its beginning and end, those of its plan.
 
     Args:
         life (Lifetime | Mapping[Any, Lifetime] | None): The life of the
             satellites.
         launch (float): The probability that a launch fails.
+        launch_delay_years (float | Delay): The delay of each launch.
+        stand_down_years (float | Delay): The time without launches after one that
+            fails.
+        production_delay_years (float | Delay): The delay of each batch of
+            satellites ordered during the mission.
     """
 
     life: Lifetime | Mapping[Any, Lifetime | None] | None = None
     launch: float = 0.0
+    launch_delay_years: float | Delay = 0.0
+    stand_down_years: float | Delay = 0.0
+    production_delay_years: float | Delay = 0.0
 
     def __post_init__(self):
         if not 0 <= self.launch <= 1:
             raise ValueError("launch must be a probability")
+        for name in (
+            "launch_delay_years",
+            "stand_down_years",
+            "production_delay_years",
+        ):
+            check_delay(getattr(self, name), name)
+
+    @property
+    def holds_launches(self) -> bool:
+        """bool: Whether launches may fly later than they are booked."""
+        return self.launch_delay_years != 0 or (
+            self.launch > 0 and self.stand_down_years != 0
+        )
+
+    @property
+    def is_random(self) -> bool:
+        """bool: Whether the model changes a mission, which needs a seed."""
+        return (
+            self.life is not None
+            or self.launch > 0
+            or self.holds_launches
+            or self.production_delay_years != 0
+        )
 
     def life_of(self, kind: Any) -> Lifetime | None:
         """

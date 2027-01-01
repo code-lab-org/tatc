@@ -703,6 +703,16 @@ Trade Studies
        simulated); Fig. 6's peak saving at 0.01 failures a year and single parking orbit at 0.001 reproduced, savings
        within 6.4 points, and larger at every failure rate within the wider bounds (13.2% to 52.0%)
        (:doc:`trade_studies/ValidateSparesMultiEchelon`)
+   * - Late launches and launch on need (`FailureModel`, `ExponentialDelay`, `TriangularDelay`, `RecordedDelay`)
+     - An exact formula of the availability of one satellite; GCAT: the 70 GPS satellites of Blocks II and III in
+       orbit from 1989 to 2026, and 60 launch failures of 22 launchers since 2000
+     - Availability within 0.0005 in five cases of delays, launch failures, and stand-downs; the GPS satellites
+       operating within 1.6 (rms) of the record if launched on their recorded dates, with lives fitted to each
+       generation, but 21 rather than 32 in 2025 with the lives known in 2010; 71.4 launches to keep 29.9 satellites
+       operating, where GPS flew 71 for 30.9 (a check of consistency, as the lives are from the same record);
+       launchers flew 8.3 times in the year after a failure, from 9.1 in the year before, between 7.8 simulated
+       without catching up and 8.8 with; delays of production and stages decided on failures are not validated
+       (:doc:`trade_studies/ValidateLaunchOnNeedGPS`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)
      - Boukabara and Hoffman (2022): ATMS's benefit to global NWP (Figs. 2 and 3); Hoffman et al. (2025, WCAS): eight
@@ -812,6 +822,13 @@ numerical error in TAT-C:
   it serves, by its production and launch time: a stage decided when demand
   reaches capacity leaves demand unserved while it is produced (8.7% against
   5.1% deployed at once).
+* **Late launches.** Draw the stand-down after a launch failure from records
+  (`RecordedDelay`) rather than use one number: half of the launchers since
+  2000 flew again within 134 days, but the mean is 185 and a tenth took more
+  than 422. Set `launch_interval` to the least time between launches, not
+  their average, or a mission never catches up after a delay, which launchers
+  do in part. Try longer and shorter lives of satellites: those known in 2010
+  put the GPS satellites operating in 2025 a third too low.
 * **Near-polar streets of coverage.** The seam of near-polar planes opens by
   at least twice their inclination's difference from 90 deg, so that
   `SOCConstellation` chooses its polar pattern only where the footprints can

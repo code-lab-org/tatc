@@ -148,7 +148,7 @@ Failures
    :no-members:
 
 .. autoclass:: tatc.tradespace.FailureModel
-   :members: life_of
+   :members: life_of, holds_launches, is_random
 
 .. autoclass:: tatc.tradespace.missions.failures.Lifetime
    :members: survival, hazard, cumulative_hazard, sample, from_uniform, dimensions, stressed
@@ -163,6 +163,21 @@ Failures
 
 .. autoclass:: tatc.tradespace.RestorationPolicy
    :members: orbit_spares_of, ground_spares_of
+
+Delays
+======
+
+.. automodule:: tatc.tradespace.missions.delays
+   :no-members:
+
+.. autoclass:: tatc.tradespace.Delay
+   :members: mean, from_uniform
+
+.. autoclass:: tatc.tradespace.ExponentialDelay
+
+.. autoclass:: tatc.tradespace.TriangularDelay
+
+.. autoclass:: tatc.tradespace.RecordedDelay
 
 Spares
 ======

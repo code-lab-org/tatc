@@ -249,7 +249,8 @@ def exact_expectations(
     Raises:
         ExactExpectationsError: if the deployment is staged (see `Stage`),
             whose launches depend on its rules, its policy restores failures,
-            its launches that may fail are shared by planes (and fail
+            its launches may fly late or stand down (see `FailureModel`), its
+            launches that may fail are shared by planes (and fail
             together, see `DeploymentSchedule.planes_per_launch`), its
             satellites transfer to their places (see `MissionTransfers`), or it has
             more sets to enumerate than `max_sets` (raised before
@@ -269,6 +270,11 @@ def exact_expectations(
         raise ExactExpectationsError(
             "exact expectations need satellites that keep their places, not that "
             + "move after others fail: simulate histories instead"
+        )
+    if model.holds_launches:
+        raise ExactExpectationsError(
+            "exact expectations need launches that fly when they are planned, not "
+            + "late or after a stand-down: simulate histories instead"
         )
     if model.launch > 0 and any(
         launch.vehicle is not None for launch in deployment.launches

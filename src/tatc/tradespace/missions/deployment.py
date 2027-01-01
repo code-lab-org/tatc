@@ -107,6 +107,13 @@ class Stage:
     `Deployment.planned_scenarios`), or a function that reads it
     (`Decision.value`), simulated one scenario at a time.
 
+    A stage may also be decided when a failure is known (`on_failure`), as a launch
+    on need: whenever a satellite or a launch of the mission fails, the policy's
+    `detection_years` after it. Without other `times`, and without a rule, the first
+    failure deploys it. A rule may wait for more, such as `Stage([6], (),
+    lambda decision: decision.satellites_operating < 22, on_failure=True)`, whose
+    plane is launched once fewer than 22 satellites operate.
+
     A stage without planes is a decision alone, which deploys no
     satellites: such as to build ground stations if a partner defects (see
     `GroundCost.staged`). Stages decided at the same time (with the same
@@ -148,7 +155,7 @@ class Stage:
             to build ground stations, see `GroundCost.staged`).
         times (float | Sequence[float]): The times of the decisions, in years
             after the first launch (a number, or a sequence or array of
-            them).
+            them), none only for a stage decided on failures alone.
         rule (Callable | None): A function of a `Decision` that returns
             whether to deploy the stage, or `None` to deploy it at the first
             time (a planned delay).
@@ -161,6 +168,8 @@ class Stage:
         transfer_years (float | None): The time the satellites of a
             reconfiguration take to move, or `None` to compute it for each (see
             `MissionTransfers`).
+        on_failure (bool): Whether the stage is also decided each time that a
+            failure of a satellite or a launch is known.
     """
 
     planes: Sequence[int] | int
@@ -169,6 +178,7 @@ class Stage:
     lead_years: float = 0.0
     reconfigure: Sequence[int] | int = ()
     transfer_years: float | None = 0.0
+    on_failure: bool = False
 
     def __post_init__(self):
         planes = _indices(self.planes)
@@ -180,7 +190,7 @@ class Stage:
         if isinstance(times, numbers.Real) or np.ndim(times) == 0:
             times = (times,)
         times = tuple(sorted(float(time) for time in times))
-        if not times or times[0] < 0:
+        if (not times and not self.on_failure) or min(times, default=0) < 0:
             raise ValueError("a stage needs times of decisions, not negative")
         if self.lead_years < 0:
             raise ValueError("lead_years must not be negative")
@@ -316,7 +326,10 @@ class Deployment:
         and its generation; and that of a launch of restorations or spares
         from one seeded by its plane and its order among them: with common
         random numbers, the satellite at the same position of the same plane
-        fails at the same age in the same replicate of every design. Spares
+        fails at the same age in the same replicate of every design. The delay of
+        each launch, and the stand-down after one that fails, are drawn likewise (see
+        `FailureModel`), and that of each batch of satellites by its order among
+        those of its type. Spares
         in orbit do not age or fail until they take a failed satellite's
         place, which they then hold (and which planned replacements replace).
 
@@ -341,8 +354,11 @@ class Deployment:
             MissionHistory: the history of the mission
         """
         model = model or FailureModel()
-        if seed is None and (model.life is not None or model.launch > 0):
-            _warn("nothing fails without a seed: give the simulation of failures one")
+        if seed is None and model.is_random:
+            _warn(
+                "nothing fails or is late without a seed: give the simulation of "
+                + "failures one"
+            )
         return _Simulation(self, model, seed, scenario=scenario).run()
 
     def scenario_count(self) -> int:
