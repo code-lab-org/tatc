@@ -30,9 +30,9 @@ import numpy as np
 from scipy.linalg import expm
 from scipy.sparse import csr_array
 
-from ..hashing import digest
-from .ordering import OrderPolicy, OrderState, PlaneOrder, ReorderRule
-from .resupply import SparesPolicy
+from ...hashing import digest
+from ..ordering import OrderPolicy, OrderState, PlaneOrder, ReorderRule
+from ..resupply import SparesPolicy
 from .stocking import (
     MOST_STATES,
     StockTable,

@@ -31,7 +31,7 @@ from tatc.sizing import (
     plan_transfer,
 )
 from tatc.tradespace import ManeuverPlanner
-from tatc.tradespace.missions._maneuver_search import (
+from tatc.tradespace.missions.responses._maneuver_search import (
     find_path,
     keep_efficient,
     Layer,

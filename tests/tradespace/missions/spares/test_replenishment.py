@@ -36,8 +36,8 @@ from tatc.tradespace import (
     configure,
     policy_space,
 )
-from tatc.tradespace.missions.replenishment import solve_orders
-from tatc.tradespace.missions.stocking import compute_full_chance, solve_stocks
+from tatc.tradespace.missions.spares.replenishment import solve_orders
+from tatc.tradespace.missions.spares.stocking import compute_full_chance, solve_stocks
 from tests.tradespace.missions.test_failures import _walker
 
 # (most models here have few spares, to be solved sooner)

@@ -17,10 +17,10 @@ import numpy.typing as npt
 from skyfield.framelib import itrs
 from skyfield.positionlib import Geocentric
 
-from ..._core.ellipsoid import geodetic_to_rectangular
-from ..._core.time import shift_time, to_utc
-from ...constants import EARTH_MEAN_RADIUS, EARTH_ROTATION_RATE
-from ...schemas import (
+from ...._core.ellipsoid import geodetic_to_rectangular
+from ...._core.time import shift_time, to_utc
+from ....constants import EARTH_MEAN_RADIUS, EARTH_ROTATION_RATE
+from ....schemas import (
     AttitudeSchedule,
     ConicalInstrument,
     GeneralPerturbationsOrbit,
@@ -30,17 +30,17 @@ from ...schemas import (
     Satellite,
     TargetAttitude,
 )
-from ...schemas.instrument.conical import get_cone_ray
-from ...schemas.orbit import AllOrbits
-from ...schemas.orbit.gp_elements import GeneralPerturbationsElements
-from ...sizing import get_mean_elements
-from ...sizing._drag_release import get_normals
-from ...sizing._ground_passes import SolarLimits
-from ...sizing.orbits import MAX_ECCENTRICITY, OrbitError
-from ...sizing.transfers import DEEP_SPACE_PERIOD_S
-from ...utils import compute_earth_central_angle
-from ...utils._rays import compute_projected_rays
-from ...utils.projection import ViewGeometry
+from ....schemas.instrument.conical import get_cone_ray
+from ....schemas.orbit import AllOrbits
+from ....schemas.orbit.gp_elements import GeneralPerturbationsElements
+from ....sizing import get_mean_elements
+from ....sizing._drag_release import get_normals
+from ....sizing._ground_passes import SolarLimits
+from ....sizing.orbits import MAX_ECCENTRICITY, OrbitError
+from ....sizing.transfers import DEEP_SPACE_PERIOD_S
+from ....utils import compute_earth_central_angle
+from ....utils._rays import compute_projected_rays
+from ....utils.projection import ViewGeometry
 
 _RAYS = 721
 """The rays across the view of an instrument by which to find its swath."""

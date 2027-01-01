@@ -47,10 +47,10 @@ from tatc.tradespace.missions.expectations import (
 )
 from tatc.tradespace.missions.mission import Arrival, Capability
 from tatc.tradespace.missions.simulation import _Simulation
-from tatc.tradespace.missions.spares import (
+from tatc.tradespace.missions.spares._simulation import get_warmup
+from tatc.tradespace.missions.spares._steady_state import (
     _get_backorders,
     _get_repaired_echelon,
-    _get_warmup,
 )
 from tatc.tradespace.missions.transfers import MissionTransfers
 
@@ -802,7 +802,7 @@ class TestSparesRepaired(unittest.TestCase):
         """A simulation warms up until as many satellites are repaired as fail."""
         chain, policy = self._chain(), SparesPolicy(2, 2)
         lead = chain.procurement_years + chain.launch_wait_years
-        self.assertAlmostEqual(_get_warmup(chain, policy, 15, 2), 2 * (lead + 2))
+        self.assertAlmostEqual(get_warmup(chain, policy, 15, 2), 2 * (lead + 2))
         servicing = ServicingPolicy(refuel=False, repairable=0.3, travel_years=4)
         options = {"servicing": servicing}
         found = simulate_spares(

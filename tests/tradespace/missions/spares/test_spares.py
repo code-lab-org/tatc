@@ -19,8 +19,9 @@ from tatc.tradespace import (
     spares_space,
 )
 from tatc.sizing import compute_transfer_delta_v
-from tatc.tradespace.missions.aging import AgingStock, find_fixed_point
-from tatc.tradespace.missions.spares import _get_shortage, _get_warmup
+from tatc.tradespace.missions.spares._aging import AgingStock, find_fixed_point
+from tatc.tradespace.missions.spares._simulation import get_warmup
+from tatc.tradespace.missions.spares._steady_state import get_shortage
 
 # the case study of Jakob et al. (2019): 40 planes of 40 satellites at 1,200 km
 CHAIN = SupplyChain(
@@ -59,7 +60,7 @@ class TestEvaluateSpares(unittest.TestCase):
             k = np.arange(reorder + 1, reorder + 2000)
             expected = [np.sum((k - reorder) * stats.poisson.pmf(k, m)) for m in mean]
             np.testing.assert_allclose(
-                _get_shortage(reorder, mean), expected, atol=1e-9, err_msg=reorder
+                get_shortage(reorder, mean), expected, atol=1e-9, err_msg=reorder
             )
 
     def test_in_plane_case_study(self):
@@ -287,13 +288,13 @@ class TestSimulateSpares(unittest.TestCase):
 
     def test_warmup(self):
         lead = CHAIN.procurement_years + CHAIN.launch_wait_years
-        self.assertAlmostEqual(_get_warmup(CHAIN, IN_PLANE, 15), 2 * lead)
+        self.assertAlmostEqual(get_warmup(CHAIN, IN_PLANE, 15), 2 * lead)
         transfers = get_parking_transfers(CHAIN, PARKING)
         self.assertAlmostEqual(
-            _get_warmup(CHAIN, PARKING, 15),
+            get_warmup(CHAIN, PARKING, 15),
             2 * (lead + transfers.cycle + transfers.flight),
         )
-        self.assertEqual(_get_warmup(CHAIN, PARKING, 0.5), 0.5)
+        self.assertEqual(get_warmup(CHAIN, PARKING, 0.5), 0.5)
         # the default warm-up is that of a simulation given it
         default = simulate_spares(CHAIN, PARKING, COSTS, years=2, runs=2, seed=3)
         given = simulate_spares(
@@ -301,7 +302,7 @@ class TestSimulateSpares(unittest.TestCase):
             PARKING,
             COSTS,
             years=2,
-            warmup_years=_get_warmup(CHAIN, PARKING, 2),
+            warmup_years=get_warmup(CHAIN, PARKING, 2),
             runs=2,
             seed=3,
         )

@@ -1,5 +1,5 @@
 """
-Unit tests for tatc.tradespace.missions._event_views.
+Unit tests for tatc.tradespace.missions.responses._views.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -27,7 +27,7 @@ from tatc.schemas import (
 )
 from tatc.sizing import get_mean_elements
 from tatc.sizing._ground_passes import Ground
-from tatc.tradespace.missions._event_views import get_views, release_orbit
+from tatc.tradespace.missions.responses._views import get_views, release_orbit
 from tatc.utils import compute_earth_central_angle
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)

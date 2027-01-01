@@ -17,7 +17,7 @@ from tatc.tradespace import (
     evaluate_spares,
     simulate_joint_spares,
 )
-from tatc.tradespace.missions.joint import (
+from tatc.tradespace.missions.spares.joint import (
     _count_orders,
     _get_orders,
     _JointSimulation,

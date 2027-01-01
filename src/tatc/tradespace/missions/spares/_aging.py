@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.special import gammainc, gammaincc
 
-from ..._core.warnings import warn
+from ...._core.warnings import warn
 
 _TAIL = 1e-9
 """float: The probability left out of the distributions."""

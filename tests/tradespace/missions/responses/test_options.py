@@ -1,5 +1,5 @@
 """
-Unit tests for tatc.tradespace.missions.event_options.
+Unit tests for tatc.tradespace.missions.responses.options.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """

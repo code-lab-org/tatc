@@ -22,16 +22,16 @@ import numpy as np
 import pandas as pd
 from shapely import geometry as geo
 
-from ..._core.time import shift_time
-from ...analysis import collect_observations, compute_event_responses
-from ...constants import EARTH_MEAN_RADIUS
-from ...schemas import GeneralPerturbationsOrbit, GroundStation, Point, Satellite
-from ...sizing import Flyover, LaunchPlan, get_mean_elements
-from ...sizing._ground_passes import SolarLimits
-from ...sizing.flyovers import search_flyovers
-from ...sizing.launches import find_launches, select_inclinations
-from ..executors import _count_processors, _get_executor
-from ._event_views import View, get_views, release_orbit
+from ...._core.time import shift_time
+from ....analysis import collect_observations, compute_event_responses
+from ....constants import EARTH_MEAN_RADIUS
+from ....schemas import GeneralPerturbationsOrbit, GroundStation, Point, Satellite
+from ....sizing import Flyover, LaunchPlan, get_mean_elements
+from ....sizing._ground_passes import SolarLimits
+from ....sizing.flyovers import search_flyovers
+from ....sizing.launches import find_launches, select_inclinations
+from ...executors import _count_processors, _get_executor
+from ._views import View, get_views, release_orbit
 
 _MARGIN_M = 10e3
 """The width (meters) by which the swath of a planned flyover is narrower than that of

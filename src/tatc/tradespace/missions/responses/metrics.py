@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import Point
 
-from ...analysis.response import compute_response_statistics, select_captures
+from ....analysis.response import compute_response_statistics, select_captures
 
 _STATISTICS = ("mean", "median", "max")
 

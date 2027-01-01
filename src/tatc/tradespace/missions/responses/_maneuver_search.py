@@ -1,6 +1,6 @@
 """
 The search of the maneuvers of satellites that observe the most of events (see
-`tatc.tradespace.missions.maneuvers`): what the observations of each move cover of
+`tatc.tradespace.missions.responses.maneuvers`): what the observations of each move cover of
 the events, and the moves of each satellite that are worth the most together.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
@@ -17,10 +17,10 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from ..._core.geometry import hash_geometries
-from ..._core.time import get_elapsed_time, to_utc_timestamp
-from ...analysis import collect_observations
-from ...schemas import Satellite
+from ...._core.geometry import hash_geometries
+from ...._core.time import get_elapsed_time, to_utc_timestamp
+from ....analysis import collect_observations
+from ....schemas import Satellite
 
 ManeuverObjective = Literal["time", "events", "looks"]
 """What the maneuvers of satellites are chosen for (see `ManeuverPlanner`)."""
