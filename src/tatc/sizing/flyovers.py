@@ -34,17 +34,9 @@ from ._ground_passes import (
     get_solar_elevation_below,
     select_light,
 )
-from .transfers import (
-    OrbitTransfer,
-    _build_transfer,
-    _check_arguments,
-    _get_active_elements,
-    _get_rates,
-    _Move,
-    _Plan,
-    _Problem,
-    get_mean_elements,
-)
+from ._secular import get_active_elements, get_rates
+from ._transfer_plans import Move, TransferPlan, TransferProblem, check_arguments
+from .transfers import OrbitTransfer, build_transfer, get_mean_elements
 
 _STEPS = 20
 """The steps of the orbit in each spiral (the default of `plan_transfer`)."""
@@ -107,7 +99,9 @@ class _Drifts(NamedTuple):
             return math.inf
         return float(np.interp(phase, phases, self.delta_v[: len(phases)]))
 
-    def plan(self, problem: _Problem, phase: float, seconds: float) -> _Plan:
+    def plan(
+        self, problem: TransferProblem, phase: float, seconds: float
+    ) -> TransferPlan:
         """Plans the change of the phase (degrees) that takes a time (or all of it)."""
         phases = self.get_phases(seconds + _ROUNDING_S)
         axis = float(np.interp(phase, phases, self.axes[: len(phases)]))
@@ -121,20 +115,20 @@ class _Drifts(NamedTuple):
         return self._plan_at(problem, phase, axis)
 
     @staticmethod
-    def _plan_at(problem: _Problem, phase: float, axis: float) -> _Plan:
+    def _plan_at(problem: TransferProblem, phase: float, axis: float) -> TransferPlan:
         """Plans a change of the phase (degrees) by a drift at a semimajor axis."""
         departure = problem.move(problem.initial, axis, False)
         arrival = problem.move(axis, problem.final, True)
         if phase == 0:
-            return _Plan(problem.initial, 0.0, _Move([], 0.0), _Move([], 0.0))
+            return TransferPlan(problem.initial, 0.0, Move([], 0.0), Move([], 0.0))
         rates = problem.relative_rates(axis, problem.inclination)
         _, gained = problem.gain(departure.segments + arrival.segments)
         coast = (phase - abs(gained)) / abs(rates.latitude)
-        return _Plan(axis, max(coast, 0.0), departure, arrival)
+        return TransferPlan(axis, max(coast, 0.0), departure, arrival)
 
 
 @lru_cache(maxsize=256)
-def _get_drifts(problem: _Problem, lowest: float) -> tuple[_Drifts, _Drifts]:
+def _get_drifts(problem: TransferProblem, lowest: float) -> tuple[_Drifts, _Drifts]:
     """
     Gets the drifts of a satellite at lower altitudes, by which it moves ahead, and
     at higher ones, by which it falls behind.
@@ -194,7 +188,7 @@ class Flyover:
     """float: The distance (meters) of the place from the ground track."""
     _orbit: AllOrbits = field(repr=False)
     _start: datetime = field(repr=False)
-    _problem: _Problem = field(repr=False)
+    _problem: TransferProblem = field(repr=False)
     _lowest: float = field(repr=False)
 
     def get_transfer(self) -> OrbitTransfer:
@@ -207,12 +201,12 @@ class Flyover:
         """
         seconds = get_elapsed_time(self._start, self.time).total_seconds()
         ahead, behind = _get_drifts(self._problem, self._lowest)
-        return _build_transfer(
+        return build_transfer(
             self._problem,
             (ahead if self.phase_change > 0 else behind).plan(
                 self._problem, abs(self.phase_change), seconds
             ),
-            *_get_active_elements(self._orbit.to_gp_orbit(), self._start),
+            *get_active_elements(self._orbit.to_gp_orbit(), self._start),
             self._start,
         )
 
@@ -453,7 +447,7 @@ def search_flyovers(
     check_time_window(start, end)
     element = get_mean_elements(orbit, start)
     axis = float(element.get_semimajor_axis())
-    _check_arguments(
+    check_arguments(
         element.eccentricity,
         axis,
         axis,
@@ -462,7 +456,7 @@ def search_flyovers(
     )
     if delta_v is not None and delta_v < 0:
         raise ValueError("delta_v must not be negative")
-    problem = _Problem(
+    problem = TransferProblem(
         initial=axis,
         final=axis,
         inclination=element.inclination,
@@ -474,7 +468,7 @@ def search_flyovers(
         steps=_STEPS,
     )
     drifts = _get_drifts(problem, EARTH_MEAN_RADIUS + min_altitude)
-    motion = _get_rates(axis, element.inclination, element.eccentricity)
+    motion = get_rates(axis, element.inclination, element.eccentricity)
     ground = Ground.at(place, axis - EARTH_MEAN_RADIUS, swath_width, swath_offset)
     turning = get_node_rate(motion.node)
     angle = ground.get_right_ascension(start) - element.ra_of_asc_node

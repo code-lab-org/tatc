@@ -13,7 +13,7 @@ import numpy as np
 import numpy.typing as npt
 from skyfield.positionlib import Geocentric
 
-from .._core.angles import wrap_degrees
+from .._core.angles import wrap_degrees, wrap_half
 from .._core.time import shift_time
 from ..constants import EARTH_EQUATORIAL_RADIUS
 from ..schemas.orbit import GeneralPerturbationsOrbit
@@ -24,11 +24,6 @@ _FIT_REVOLUTIONS = (1, 1, 15, 15, 15)
 """The revolutions after the time at which an orbit without drag is matched to one with
 it, in turn: more give a more exact mean motion. They are whole ones, after which the
 effects of the eccentricity are the same."""
-
-
-def _wrap_half(angles: npt.ArrayLike) -> npt.NDArray:
-    """Wraps angles to [-180, 180) degrees."""
-    return (np.asarray(angles) + 180) % 360 - 180
 
 
 def get_normals(track: Geocentric) -> npt.NDArray:
@@ -63,7 +58,7 @@ def fit_without_drag(
         nodes = [
             np.degrees(np.arctan2(normal[0, 0], -normal[1, 0])) for normal in normals
         ]
-        ahead = _wrap_half(
+        ahead = wrap_half(
             np.subtract(
                 *(
                     compute_argument_of_latitude(
@@ -81,7 +76,7 @@ def fit_without_drag(
                 ),
                 "mean_anomaly": wrap_degrees(element.mean_anomaly + float(ahead[0])),
                 "mean_motion": element.mean_motion
-                + float(_wrap_half(ahead[1] - ahead[0])) / seconds,
+                + float(wrap_half(ahead[1] - ahead[0])) / seconds,
             }
         )
     return element

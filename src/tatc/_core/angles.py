@@ -4,6 +4,10 @@ Methods for angles.
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
 
+from __future__ import annotations
+
+from typing import Any
+
 import numpy as np
 
 
@@ -21,3 +25,16 @@ def wrap_degrees(angle: float) -> float:
     """
     wrapped = float(np.mod(angle, 360))
     return 0.0 if wrapped >= 360 else wrapped
+
+
+def wrap_half(angle: Any) -> Any:
+    """
+    Wraps an angle to [-180, 180) degrees, such as the difference of two.
+
+    Args:
+        angle (Any): The angle (degrees), or an array of angles.
+
+    Returns:
+        Any: the angle, wrapped (degrees)
+    """
+    return (angle + 180) % 360 - 180
