@@ -35,7 +35,7 @@ from ..space import DesignSpace
 from ..values import ChoiceValues, Scope
 from ._configure import configure_resupply, configure_servicing
 from .delays import Delay, check_delay
-from .events import _per_type, _per_type_values
+from ._per_type import per_type, per_type_values
 from .ordering import OrderPolicy
 from .resupply import JointResupply, SparesPolicy
 from .servicing import ServicingPolicy
@@ -438,28 +438,26 @@ class FailureModel:
     def __post_init__(self):
         if not 0 <= self.launch <= 1:
             raise ValueError("launch must be a probability")
-        if not all(0 <= value <= 1 for value in _per_type_values(self.spare_aging)):
+        if not all(0 <= value <= 1 for value in per_type_values(self.spare_aging)):
             raise ValueError("spare_aging must be from 0 to 1")
         if self.instruments is not None and not isinstance(self.instruments, Mapping):
             raise TypeError("instruments are a mapping of names to lives")
         check_delay(self.stand_down_years, "stand_down_years")
         for name in ("launch_delay_years", "production_delay_years"):
-            for value in _per_type_values(getattr(self, name)):
+            for value in per_type_values(getattr(self, name)):
                 check_delay(value, name)
 
     @property
     def holds_launches(self) -> bool:
         """bool: Whether launches may fly later than they are booked."""
         return any(
-            value != 0 for value in _per_type_values(self.launch_delay_years)
+            value != 0 for value in per_type_values(self.launch_delay_years)
         ) or (self.launch > 0 and self.stand_down_years != 0)
 
     @property
     def delays_production(self) -> bool:
         """bool: Whether satellites may be produced later than planned."""
-        return any(
-            value != 0 for value in _per_type_values(self.production_delay_years)
-        )
+        return any(value != 0 for value in per_type_values(self.production_delay_years))
 
     @property
     def loses_instruments(self) -> bool:
@@ -487,13 +485,13 @@ class FailureModel:
         Returns:
             Lifetime | None: the life, or `None` if it does not fail
         """
-        return _per_type(self.life, kind, "life")
+        return per_type(self.life, kind, "life")
 
     @property
     def ages_spares(self) -> bool:
         """bool: Whether spares in orbit age, and may fail."""
-        lives = _per_type_values(self.life)
-        return any(value > 0 for value in _per_type_values(self.spare_aging)) and (
+        lives = per_type_values(self.life)
+        return any(value > 0 for value in per_type_values(self.spare_aging)) and (
             any(life is not None for life in lives) or self.loses_instruments
         )
 
@@ -507,7 +505,7 @@ class FailureModel:
         Returns:
             float: the years of operation by which it ages
         """
-        return _per_type(self.spare_aging, kind, "spare aging")
+        return per_type(self.spare_aging, kind, "spare aging")
 
     def launch_delay_of(self, kind: Any) -> float | Delay:
         """
@@ -519,7 +517,7 @@ class FailureModel:
         Returns:
             float | Delay: the delay
         """
-        return _per_type(self.launch_delay_years, kind, "launch delay")
+        return per_type(self.launch_delay_years, kind, "launch delay")
 
     def production_delay_of(self, kind: Any) -> float | Delay:
         """
@@ -531,7 +529,7 @@ class FailureModel:
         Returns:
             float | Delay: the delay
         """
-        return _per_type(self.production_delay_years, kind, "production delay")
+        return per_type(self.production_delay_years, kind, "production delay")
 
 
 @dataclass(frozen=True)
@@ -725,7 +723,7 @@ class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
             if value < 0:
                 raise ValueError(f"{name} must not be negative")
         for name in ("orbit_spares", "ground_spares"):
-            if any(value < 0 for value in _per_type_values(getattr(self, name))):
+            if any(value < 0 for value in per_type_values(getattr(self, name))):
                 raise ValueError(f"{name} must not be negative")
         self._check_resupply()
         if not (self.servicing is None or isinstance(self.servicing, ServicingPolicy)):
@@ -737,7 +735,7 @@ class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
         """Checks the policy of the spares by reorder points, if any."""
         if self.resupply is None:
             return
-        for value in _per_type_values(self.resupply):
+        for value in per_type_values(self.resupply):
             if isinstance(value, JointResupply) and value is self.resupply:
                 continue
             if not isinstance(value, (SparesPolicy, OrderPolicy)):
@@ -747,8 +745,8 @@ class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
                 )
         if not self.restore:
             raise ValueError("resupply needs a policy that restores satellites")
-        others = _per_type_values(self.orbit_spares)
-        others += _per_type_values(self.ground_spares)
+        others = per_type_values(self.orbit_spares)
+        others += per_type_values(self.ground_spares)
         if any(value != 0 for value in others) or self.replenish:
             raise ValueError(
                 "resupply replaces orbit_spares, ground_spares, and replenish"
@@ -767,7 +765,7 @@ class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
         """
         if isinstance(self.resupply, JointResupply):
             return self.resupply.policy_of(kind)
-        return _per_type(self.resupply, kind, "resupply")
+        return per_type(self.resupply, kind, "resupply")
 
     def orbit_spares_of(self, kind: Any) -> int:
         """
@@ -782,7 +780,7 @@ class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
         """
         if self.resupply is not None:
             return self.resupply_of(kind).most_spares
-        return int(_per_type(self.orbit_spares, kind, "orbit spares"))
+        return int(per_type(self.orbit_spares, kind, "orbit spares"))
 
     def ground_spares_of(self, kind: Any) -> int:
         """
@@ -794,7 +792,7 @@ class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
         Returns:
             int: the number of spares
         """
-        return int(_per_type(self.ground_spares, kind, "ground spares"))
+        return int(per_type(self.ground_spares, kind, "ground spares"))
 
 
 def _spares_restore(d: Scope) -> bool:

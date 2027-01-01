@@ -1403,12 +1403,12 @@ class TestArchitectureStudy(unittest.TestCase):
             contexts = SatelliteCache._contexts(directory)
             self.assertIn(("contacts", START, START + HOURS), contexts.values())
             self.assertIn((seed, START, START + HOURS / 3), contexts.values())
-            folder = observations._contacts(START, START + HOURS).folder
+            folder = observations._links("contacts", START, START + HOURS).folder
             self.assertGreater(len(list(folder.glob("*.pkl"))), 0)
             # a fresh session reads them from disk
             again = Observations(TARGETS, START, HOURS, directory=directory)
             again.evaluate(study.architecture_of(design), study.realize(design, 0))
-            self.assertEqual(again._contacts(START, START + HOURS).misses, 0)
+            self.assertEqual(again._links("contacts", START, START + HOURS).misses, 0)
             self.assertEqual(observations.prune(), 0)
 
 
@@ -1448,7 +1448,7 @@ class TestCrosslinksCached(unittest.TestCase):
         )
         pd.testing.assert_frame_equal(evaluation.observations, expected.observations)
         self.assertGreater((evaluation.observations["hops"] > 0).sum(), 0)
-        cache = observations._crosslinks(START, START + HOURS)
+        cache = observations._links("crosslinks", START, START + HOURS)
         self.assertEqual((cache.misses, cache.hits), (3, 0))
         # (the satellites in another order, and without one)
         reordered = self.architecture.model_copy(
@@ -1467,7 +1467,7 @@ class TestCrosslinksCached(unittest.TestCase):
             self.assertIn(("crosslinks", START, START + HOURS), contexts.values())
             again = Observations(TARGETS, START, HOURS, directory=directory)
             second = again.evaluate(self.architecture, self.design)
-            self.assertEqual(again._crosslinks(START, START + HOURS).misses, 0)
+            self.assertEqual(again._links("crosslinks", START, START + HOURS).misses, 0)
             pd.testing.assert_frame_equal(first.observations, second.observations)
             self.assertEqual(observations.prune(), 0)
 
@@ -1612,7 +1612,7 @@ class TestDataFlowStudy(unittest.TestCase):
         first = observations.evaluate(slow, realized)
         seed = realized.points_seed
         cache = observations._cache(seed, START)
-        contacts = observations._contacts(START, START + HOURS)
+        contacts = observations._links("contacts", START, START + HOURS)
         misses = (cache.misses, contacts.misses)
         second = observations.evaluate(fast, realized)
         self.assertEqual((cache.misses, contacts.misses), misses)

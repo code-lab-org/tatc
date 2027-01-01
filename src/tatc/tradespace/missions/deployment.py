@@ -47,14 +47,13 @@ import pandas as pd
 
 from ..._core.warnings import warn as _warn
 from ...schemas import Satellite
+from ._per_type import per_type, per_type_values
 from .constellations import layout_of
 from .events import (
     Launch,
     PlannedPlane,
     Production,
     _Manifest,
-    _per_type,
-    _per_type_values,
     _split,
 )
 from .failures import FailureModel, RestorationPolicy
@@ -934,8 +933,7 @@ class DeploymentSchedule:
         if self.years <= 0:
             raise ValueError("years must be positive")
         if any(
-            life is not None and life <= 0
-            for life in _per_type_values(self.design_life)
+            life is not None and life <= 0 for life in per_type_values(self.design_life)
         ):
             raise ValueError("design_life must be positive")
         if self.launch_interval < 0:
@@ -946,15 +944,15 @@ class DeploymentSchedule:
             raise ValueError("planes_per_launch must be at least 1")
         if any(
             rate is not None and rate <= 0
-            for rate in _per_type_values(self.production_rate)
+            for rate in per_type_values(self.production_rate)
         ):
             raise ValueError("production_rate must be positive")
-        if any(years < 0 for years in _per_type_values(self.development_years)):
+        if any(years < 0 for years in per_type_values(self.development_years)):
             raise ValueError("development_years must not be negative")
         if self.lot_years is not None:
             if self.production_rate is not None:
                 raise ValueError("give production_rate or lot_years, not both")
-            if any(years < 0 for years in _per_type_values(self.lot_years)):
+            if any(years < 0 for years in per_type_values(self.lot_years)):
                 raise ValueError("lot_years must not be negative")
 
     def launches_of(
@@ -1106,12 +1104,12 @@ class DeploymentSchedule:
         policy = deployment.policy
         produced: list[int] = []
         for name, item in fleets.items():
-            developed = float(_per_type(self.development_years, name, "development"))
+            developed = float(per_type(self.development_years, name, "development"))
             spares = policy.orbit_spares_of(name)
             policy.ground_spares_of(name)  # (raises if it lacks the type)
             deployment.development[name] = developed
             deployment.masses[name] = (
-                None if masses is None else _per_type(masses, name, "mass")
+                None if masses is None else per_type(masses, name, "mass")
             )
             listed = []
             for plane in layout_of(item).planes():

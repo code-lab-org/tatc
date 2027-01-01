@@ -25,6 +25,7 @@ from ..schemas import (
     Satellite,
 )
 from ..utils.observation import field_of_regard_to_swath_width
+from .._core.ellipsoid import get_local_axes
 from .._core.time import (
     check_times,
     index_orbit_track,
@@ -303,20 +304,11 @@ def _collect_orbit_track(
             ecef_velocity = np.reshape(
                 orbit_track.frame_xyz_and_velocity(itrs)[1].m_per_s, (3, -1)
             )
-            lon = np.radians(np.atleast_1d(sat_pos.longitude.degrees))
-            lat = np.radians(np.atleast_1d(sat_pos.latitude.degrees))
-            east = -np.sin(lon) * ecef_velocity[0] + np.cos(lon) * ecef_velocity[1]
-            north = (
-                -np.sin(lat) * np.cos(lon) * ecef_velocity[0]
-                - np.sin(lat) * np.sin(lon) * ecef_velocity[1]
-                + np.cos(lat) * ecef_velocity[2]
+            axes = get_local_axes(
+                np.atleast_1d(sat_pos.longitude.degrees),
+                np.atleast_1d(sat_pos.latitude.degrees),
             )
-            up = (
-                np.cos(lat) * np.cos(lon) * ecef_velocity[0]
-                + np.cos(lat) * np.sin(lon) * ecef_velocity[1]
-                + np.sin(lat) * ecef_velocity[2]
-            )
-            velocity = np.array([east, north, up])
+            velocity = np.array([np.sum(ecef_velocity * axis, axis=0) for axis in axes])
         columns["velocity"] = shapely.points(velocity.T)
 
     # tag the CRS to match the requested output coordinates: WGS84 is

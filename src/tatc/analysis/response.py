@@ -460,6 +460,21 @@ def _get_onset_density(
     return breaks, rates / total
 
 
+def _get_pieces(
+    look: np.ndarray, length: float, breaks: np.ndarray, rates: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Divides the onsets of events over a period (from 0 to its length, seconds) into the
+    pieces between looks (their times, in order) and the breaks of their density: the low
+    and high ends of each, the next look at or after it, and its density (per second).
+    """
+    inside = breaks[(breaks > 0) & (breaks < length)]
+    edges = np.unique(np.concatenate([[0.0, length], np.clip(look, 0, length), inside]))
+    low, high = edges[:-1], edges[1:]
+    following = np.searchsorted(look, high, side="left")
+    return low, high, following, rates[np.searchsorted(breaks, low, side="right") - 1]
+
+
 def _get_waits(
     look: np.ndarray,
     answer: np.ndarray,
@@ -491,13 +506,8 @@ def _get_waits(
     """
     # the earliest answer of each look and those after it
     earliest = np.minimum.accumulate(answer[::-1])[::-1]
-    inside = breaks[(breaks > 0) & (breaks < length)]
-    edges = np.unique(np.concatenate([[0.0, length], np.clip(look, 0, length), inside]))
-    low_onset, high_onset = edges[:-1], edges[1:]
-    # the next look at or after the onsets of each piece
-    following = np.searchsorted(look, high_onset, side="left")
+    low_onset, high_onset, following, rate = _get_pieces(look, length, breaks, rates)
     answered = following < len(look)
-    rate = rates[np.searchsorted(breaks, low_onset, side="right") - 1]
     answers = np.full(len(low_onset), np.inf)
     answers[answered] = earliest[following[answered]]
     if at_end:
@@ -544,11 +554,7 @@ def _get_probable_waits(
             look that answers it, and the density of its onsets (per second)
             times the chance that the look answers them
     """
-    inside = breaks[(breaks > 0) & (breaks < length)]
-    edges = np.unique(np.concatenate([[0.0, length], np.clip(look, 0, length), inside]))
-    low_onset, high_onset = edges[:-1], edges[1:]
-    following = np.searchsorted(look, high_onset, side="left")
-    rate = rates[np.searchsorted(breaks, low_onset, side="right") - 1]
+    low_onset, high_onset, following, rate = _get_pieces(look, length, breaks, rates)
     # looks without answers (never delivered) answer nothing
     chance = np.where(np.isfinite(answer), probability, 0.0)
     # the looks that may answer, in order of their answers (and of time, for

@@ -494,7 +494,7 @@ class Architecture(BaseModel):
             Architecture: the copy
         """
         fields = {field: list(getattr(self, field)) for field in _FIELDS.values()}
-        for member in _expand_constellations(_flatten(members)):
+        for member in _expand_constellations(_flatten(members, BaseModel)):
             fields[_field_of(member)].append(member)
         return Architecture(
             name=self.name if name is None else name,
@@ -522,7 +522,7 @@ class Architecture(BaseModel):
         Raises:
             KeyError: if a name is not of a member.
         """
-        removed = set(_flatten_names(names))
+        removed = set(_flatten(names, str))
         unknown = sorted(removed - {member.name for member in self.members})
         if unknown:
             raise KeyError(f"members that are not in the architecture: {unknown}")
@@ -590,22 +590,11 @@ class Architecture(BaseModel):
         return evaluate_architecture(self, targets, start, end, metrics, **options)
 
 
-def _flatten(values: Iterable[Any]) -> list[Any]:
-    """Flattens members given alone or in lists (but not as models)."""
+def _flatten(values: Iterable[Any], kind: type) -> list[Any]:
+    """Flattens values given alone (those of a kind) or in lists."""
     flat = []
     for value in values:
-        if isinstance(value, BaseModel):
-            flat.append(value)
-        else:
-            flat.extend(value)
-    return flat
-
-
-def _flatten_names(values: Iterable[Any]) -> list[str]:
-    """Flattens names given alone or in lists."""
-    flat = []
-    for value in values:
-        if isinstance(value, str):
+        if isinstance(value, kind):
             flat.append(value)
         else:
             flat.extend(value)

@@ -25,7 +25,7 @@ from ...sizing import SizedSpacecraft, SpacecraftSizing
 from ...sizing.orbits import get_mean_altitude
 from ...utils.atmosphere import varies_over_time
 from ...utils.decay import compute_drag_delta_v
-from .events import _per_type, _per_type_values
+from ._per_type import per_type, per_type_values
 from ..nodes import Infeasible
 
 if TYPE_CHECKING:
@@ -166,7 +166,7 @@ class PropellantSupply:
 
     def __post_init__(self):
         for name in ("delta_v", "annual_delta_v", "reserve"):
-            for value in _per_type_values(getattr(self, name)):
+            for value in per_type_values(getattr(self, name)):
                 if value is None or isinstance(value, DeltaVUse):
                     continue
                 if not (value >= 0 and math.isfinite(value)):
@@ -180,7 +180,7 @@ class PropellantSupply:
         return all(
             value is not None
             for name in ("delta_v", "annual_delta_v", "reserve")
-            for value in _per_type_values(getattr(self, name))
+            for value in per_type_values(getattr(self, name))
         )
 
     def factor(self, uniform: float) -> float:
@@ -209,8 +209,8 @@ class PropellantSupply:
             float: the delta-v (meters per second), negative if the supply is less than
                 the reserve
         """
-        supply = _per_type(self.delta_v, kind, "delta-v")
-        reserve = _per_type(self.reserve, kind, "reserve")
+        supply = per_type(self.delta_v, kind, "delta-v")
+        reserve = per_type(self.reserve, kind, "reserve")
         return float(supply) - float(reserve)
 
     def until(
@@ -232,7 +232,7 @@ class PropellantSupply:
         if left < -_ROUNDING:
             return start
         left = max(left, 0.0)
-        use = _per_type(self.annual_delta_v, kind, "annual delta-v")
+        use = per_type(self.annual_delta_v, kind, "annual delta-v")
         if isinstance(use, DeltaVUse):
             return use.until(start, left / factor)
         return start + left / (factor * use) if use > 0 else math.inf
@@ -277,7 +277,7 @@ class PropellantSupply:
                         + "give the sizing a specific impulse, or the supply its values"
                     )
                 given = [
-                    _per_type(getattr(self, name), kind, name)
+                    per_type(getattr(self, name), kind, name)
                     for name in ("delta_v", "annual_delta_v", "reserve")
                 ]
                 raising = max(budget.raising, launch_delta_v)
