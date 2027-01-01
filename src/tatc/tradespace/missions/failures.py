@@ -410,7 +410,10 @@ class FailureModel:
         spare_aging (float | Mapping[Any, float]): How much a spare ages in a year in
             orbit, from 0 (not at all) to 1 (as a satellite that operates), of every
             type or of each. The failure rate of a spare is this share of that of a
-            satellite of the same age, if it is constant.
+            satellite of the same age, if it is constant. Parts that are switched off
+            fail at about 0.02 of the rate of those in use on average, and 0.5 at most,
+            by generic data (Reistle, 2014). A spare that holds its attitude and orbit
+            likely ages faster, as much of its platform is in use.
 
     Example:
         Satellites that last ten years on average, a radiometer that lasts eight, and
