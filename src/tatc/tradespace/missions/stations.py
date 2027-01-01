@@ -437,7 +437,185 @@ def _get_prices(
     return _get_station_prices(stations, prices).reset_index(drop=True)
 
 
-def _select_program(  # pylint: disable=too-many-arguments,too-many-locals,too-many-statements,too-many-branches
+class _ScheduleProgram(_Program):  # pylint: disable=too-many-instance-attributes
+    """
+    The program of the stations, and of the contacts scheduled at them, of the most value
+    or the least cost (Eddy et al.'s Appendices C and D, Kim et al.'s eq. 2). Its variables
+    are whether each of these is used, in order:
+
+    * the providers (from 0), if they are limited or their integration has a price: one, of
+      stations without providers, as `price_ground_services` groups them;
+    * the stations (from `xs`);
+    * the contacts (from `cs`), which need their station, and so its provider;
+    * the licenses (from `vs`) of pairs of a satellite and a station that have contacts, if
+      licenses have a price, which the contacts need.
+
+    Args:
+        candidates (_Candidates): The candidate stations and their contacts.
+        values (numpy.ndarray): The value of each contact.
+        table (pandas.DataFrame | None): The prices of each station, if any.
+        limits_providers (bool): Whether the providers are limited.
+    """
+
+    def __init__(
+        self,
+        candidates: _Candidates,
+        values: np.ndarray,
+        table: pd.DataFrame | None,
+        limits_providers: bool,
+    ):
+        self.candidates, self.values, self.table = candidates, values, table
+        count, contacts = len(candidates.names), len(candidates.frame)
+        self.satellites = candidates.frame["satellite"].to_numpy()
+        self.provider_of = candidates.provider_of
+        if self.provider_of is None:
+            self.provider_of = np.zeros(count, dtype=int)
+        self.with_providers = limits_providers or (
+            table is not None and bool(table["integration"].any())
+        )
+        self.groups = 0
+        if self.with_providers:
+            self.groups = (
+                1 if candidates.providers is None else len(candidates.providers)
+            )
+        pairs = pd.MultiIndex.from_arrays([self.satellites, candidates.station])
+        self.licensed = table is not None and bool(table["license"].any())
+        self.pairs = pairs.unique() if self.licensed else pairs[:0]
+        self.pair_of = self.pairs.get_indexer(pairs) if self.licensed else None
+        self.xs, self.cs = self.groups, self.groups + count
+        self.vs = self.cs + contacts
+        super().__init__(self.vs + len(self.pairs))
+
+    def add_needs(self, max_stations: int | None, max_providers: int | None) -> None:
+        """Adds what stations and contacts need, and the limits of the numbers of stations
+        and providers."""
+        station = self.candidates.station
+        if self.with_providers:
+            for index, provider in enumerate(self.provider_of):
+                self.add([self.xs + index, provider], [1, -1], upper=0)
+            if max_providers is not None:
+                self.add(np.arange(self.groups), upper=max_providers)
+        if max_stations is not None:
+            self.add(np.arange(self.xs, self.cs), upper=max_stations)
+        for k in range(self.vs - self.cs):
+            self.add([self.cs + k, self.xs + station[k]], [1, -1], upper=0)
+            if self.licensed:
+                self.add([self.cs + k, self.vs + self.pair_of[k]], [1, -1], upper=0)
+
+    def add_overlaps(
+        self, antennas: int | Mapping[str, int] | None, turnaround: float
+    ) -> None:
+        """Adds that a satellite has one contact at a time, and a station as many as its
+        antennas, if limited, with a time (seconds) between contacts."""
+        candidates = self.candidates
+        starts, ends = candidates.starts, candidates.ends + turnaround
+        for name in pd.unique(self.satellites):
+            members = np.flatnonzero(self.satellites == name)
+            for clique in get_cliques(starts, ends, members):
+                if len(clique) > 1:
+                    self.add(self.cs + clique, upper=1)
+        if antennas is None:
+            return
+        for index, name in enumerate(candidates.names):
+            limit = antennas.get(name) if isinstance(antennas, Mapping) else antennas
+            if limit is None:
+                continue
+            members = np.flatnonzero(candidates.station == index)
+            for clique in get_cliques(starts, ends, members):
+                if len(clique) > limit:
+                    self.add(self.cs + clique, upper=limit)
+
+    def get_usage(self) -> np.ndarray:
+        """Gets the price of each contact."""
+        candidates = self.candidates
+        price = self.table.iloc[candidates.station]
+        minutes = (candidates.ends - candidates.starts) / 60
+        return (
+            price["per_minute"].to_numpy()
+            * np.maximum(minutes, price["minimum_minutes"].to_numpy())
+            + price["per_pass"].to_numpy()
+        )
+
+    def get_costs(self, years: float) -> np.ndarray:
+        """Gets the cost over a number of years of each variable (zero without prices)."""
+        cost = np.zeros(self.size)
+        table = self.table
+        if table is None:
+            return cost
+        if self.with_providers:
+            cost[: self.groups] = (
+                table.groupby(self.provider_of)["integration"]
+                .max()
+                .reindex(range(self.groups), fill_value=0.0)
+                .to_numpy()
+            )
+        cost[self.xs : self.cs] = (
+            table["setup"].to_numpy() + years * 12 * table["per_month"].to_numpy()
+        )
+        period_years = self.candidates.duration / JULIAN_YEAR_S
+        cost[self.cs : self.vs] = self.get_usage() * years / period_years
+        if self.licensed:
+            stations = self.pairs.get_level_values(1)
+            cost[self.vs :] = table["license"].to_numpy()[stations]
+        return cost
+
+    def add_cost_cap(self, max_cost_per_month: float) -> None:
+        """Adds the cap of the monthly costs of the stations and contacts."""
+        months = self.candidates.duration / JULIAN_YEAR_S * 12
+        row = np.concatenate(
+            [self.table["per_month"].to_numpy(), self.get_usage() / months]
+        )
+        scale = max_cost_per_month if max_cost_per_month > 0 else 1.0
+        self.add(
+            np.arange(self.xs, self.vs), row / scale, upper=max_cost_per_month / scale
+        )
+
+    def add_daily_value(self, min_value_per_day: float) -> None:
+        """Adds the least value of each satellite in every day of the period."""
+        candidates = self.candidates
+        # the starts of the windows of a day, hourly, and the last day's
+        last = candidates.duration - 86400
+        moments = np.append(np.arange(0.0, last, 3600.0), last)
+        for name in candidates.satellites:
+            mine = np.flatnonzero(self.satellites == name)
+            for moment in moments:
+                inside = mine[
+                    (candidates.starts[mine] <= moment + 86400)
+                    & (candidates.ends[mine] >= moment)
+                ]
+                self.add(
+                    self.cs + inside, self.values[inside] / min_value_per_day, lower=1.0
+                )
+                # (valid covers: a contact needs its station, license, provider)
+                stations = candidates.station[inside]
+                self.add(self.xs + np.unique(stations), lower=1)
+                if self.licensed:
+                    self.add(self.vs + np.unique(self.pair_of[inside]), lower=1)
+                if self.with_providers:
+                    self.add(np.unique(self.provider_of[stations]), lower=1)
+
+    def keep_used(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Keeps in a solution only the stations, providers, and licenses of its scheduled
+        contacts of any value: the others add no value (a solver may select them at will)
+        but may add costs, and every constraint holds without them. Returns the stations
+        and the contacts.
+        """
+        scheduled = np.flatnonzero(x[self.cs : self.vs])
+        scheduled = scheduled[self.values[scheduled] > 0]
+        used = np.unique(self.candidates.station[scheduled])
+        x[self.xs : self.cs] = False
+        x[self.xs + used] = True
+        if self.with_providers:
+            x[: self.groups] = False
+            x[np.unique(self.provider_of[used])] = True
+        if self.licensed:
+            x[self.vs :] = False
+            x[self.vs + np.unique(self.pair_of[scheduled])] = True
+        return used, scheduled
+
+
+def _select_program(  # pylint: disable=too-many-arguments
     candidates: _Candidates,
     objective: str,
     values: np.ndarray,
@@ -454,135 +632,27 @@ def _select_program(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     mip_gap: float,
 ) -> tuple[np.ndarray, np.ndarray, float, float, bool]:
     """
-    Gets the stations and contacts of the most value or the least cost (Eddy
-    et al.'s Appendices C and D, Kim et al.'s eq. 2): the chosen stations and
-    contacts (positions), the objective, its bound, and whether it is
-    optimal (within the tolerance).
+    Gets the stations and contacts of the most value or the least cost (see
+    `_ScheduleProgram`): the chosen stations and contacts (positions), the
+    objective, its bound, and whether it is optimal (within the tolerance).
     """
-    frame = candidates.frame
-    count, contacts = len(candidates.names), len(frame)
-    # the providers of the stations (one, of stations without providers, as
-    # `price_ground_services` groups them), whose integration is a cost
-    provider_of = candidates.provider_of
-    if provider_of is None:
-        provider_of = np.zeros(count, dtype=int)
-    with_providers = max_providers is not None or (
-        table is not None and bool(table["integration"].any())
-    )
-    groups = 0
-    if with_providers:
-        groups = 1 if candidates.providers is None else len(candidates.providers)
-    pairs = pd.MultiIndex.from_arrays(
-        [frame["satellite"].to_numpy(), candidates.station]
-    )
-    licensed = table is not None and bool(table["license"].any())
-    unique_pairs = pairs.unique() if licensed else pairs[:0]
-    xs, cs, vs = groups, groups + count, groups + count + contacts
-    program = _Program(vs + len(unique_pairs))
-    if with_providers:
-        for index, provider in enumerate(provider_of):
-            program.add([xs + index, provider], [1, -1], upper=0)
-        if max_providers is not None:
-            program.add(np.arange(groups), upper=max_providers)
-    if max_stations is not None:
-        program.add(xs + np.arange(count), upper=max_stations)
-    pair_of = unique_pairs.get_indexer(pairs) if licensed else None
-    for k in range(contacts):  # each contact needs its station (and license)
-        program.add([cs + k, xs + candidates.station[k]], [1, -1], upper=0)
-        if licensed:
-            program.add([cs + k, vs + pair_of[k]], [1, -1], upper=0)
-    ends = candidates.ends + turnaround
-    satellites = frame["satellite"].to_numpy()
-    for name in pd.unique(satellites):
-        for clique in get_cliques(
-            candidates.starts, ends, np.flatnonzero(satellites == name)
-        ):
-            if len(clique) > 1:
-                program.add(cs + clique, upper=1)
-    if antennas is not None:
-        for index, name in enumerate(candidates.names):
-            limit = antennas.get(name) if isinstance(antennas, Mapping) else antennas
-            if limit is None:
-                continue
-            members = np.flatnonzero(candidates.station == index)
-            for clique in get_cliques(candidates.starts, ends, members):
-                if len(clique) > limit:
-                    program.add(cs + clique, upper=limit)
-    # the prices of the contacts in the period, and the costs of the program
-    period_years = candidates.duration / JULIAN_YEAR_S
-    usage = np.zeros(contacts)
-    cost = np.zeros(program.size)
-    if table is not None:
-        minutes = (candidates.ends - candidates.starts) / 60
-        price = table.iloc[candidates.station]
-        usage = (
-            price["per_minute"].to_numpy()
-            * np.maximum(minutes, price["minimum_minutes"].to_numpy())
-            + price["per_pass"].to_numpy()
-        )
-        if with_providers:
-            cost[:groups] = (
-                table.groupby(provider_of)["integration"]
-                .max()
-                .reindex(range(groups), fill_value=0.0)
-                .to_numpy()
-            )
-        cost[xs:cs] = (
-            table["setup"].to_numpy() + years * 12 * table["per_month"].to_numpy()
-        )
-        cost[cs:vs] = usage * years / period_years
-        if licensed:
-            cost[vs:] = table["license"].to_numpy()[unique_pairs.get_level_values(1)]
+    program = _ScheduleProgram(candidates, values, table, max_providers is not None)
+    program.add_needs(max_stations, max_providers)
+    program.add_overlaps(antennas, turnaround)
     if max_cost_per_month is not None:
-        months = period_years * 12
-        row = np.concatenate([table["per_month"].to_numpy(), usage / months])
-        scale = max_cost_per_month if max_cost_per_month > 0 else 1.0
-        program.add(np.r_[xs:cs, cs:vs], row / scale, upper=max_cost_per_month / scale)
+        program.add_cost_cap(max_cost_per_month)
     if min_value_per_day is not None and min_value_per_day > 0:
-        # the starts of the windows of a day, hourly, and the last day's
-        last = candidates.duration - 86400
-        moments = np.append(np.arange(0.0, last, 3600.0), last)
-        for name in candidates.satellites:
-            mine = np.flatnonzero(satellites == name)
-            for moment in moments:
-                inside = mine[
-                    (candidates.starts[mine] <= moment + 86400)
-                    & (candidates.ends[mine] >= moment)
-                ]
-                scale = min_value_per_day
-                program.add(cs + inside, values[inside] / scale, lower=1.0)
-                # (valid covers: a contact needs its station, license, provider)
-                program.add(xs + np.unique(candidates.station[inside]), lower=1)
-                if licensed:
-                    program.add(vs + np.unique(pair_of[inside]), lower=1)
-                if with_providers:
-                    program.add(
-                        np.unique(provider_of[candidates.station[inside]]), lower=1
-                    )
+        program.add_daily_value(min_value_per_day)
+    cost = program.get_costs(years)
+    goal = cost
     if objective == "value":
         goal = np.zeros(program.size)
-        goal[cs:vs] = -values
-    else:
-        goal = cost
+        goal[program.cs : program.vs] = -values
     result = program.solve(goal, time_limit, mip_gap)
     if result.x is None:
         raise RuntimeError(f"no stations were found: {result.message}")
     x = result.x > 0.5
-    # the stations (and providers and licenses) of the scheduled contacts: the
-    # others add no value (a solver may select them at will) but may add costs,
-    # and every constraint holds without them
-    # (those of no value as well: every constraint holds without them)
-    scheduled = np.flatnonzero(x[cs:vs])
-    scheduled = scheduled[values[scheduled] > 0]
-    used = np.unique(candidates.station[scheduled])
-    x[xs:cs] = False
-    x[xs + used] = True
-    if with_providers:
-        x[:groups] = False
-        x[np.unique(provider_of[used])] = True
-    if licensed:
-        x[vs:] = False
-        x[vs + np.unique(pair_of[scheduled])] = True
+    used, scheduled = program.keep_used(x)
     sign = -1.0 if objective == "value" else 1.0
     return (
         used,
