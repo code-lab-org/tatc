@@ -39,7 +39,7 @@ from tatc.tradespace.missions.expectations import (
     exact_expectations,
 )
 from tatc.tradespace.missions.mission import Capability, MissionWindows, evaluate_phases
-from tatc.tradespace.missions.simulation import _Simulation
+from tatc.tradespace.missions.simulation import Simulation
 from tatc.tradespace.nodes import Infeasible
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -123,7 +123,7 @@ def _simulate(deployment, lives):
 
     # (of a rate of 1, in which no uniform number is 1)
     model = FailureModel(ExponentialLifetime(1.0))
-    return _Simulation(deployment, model, 0, uniforms).run()
+    return Simulation(deployment, model, 0, uniforms).run()
 
 
 class TestRespacing(unittest.TestCase):

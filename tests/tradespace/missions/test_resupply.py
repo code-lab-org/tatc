@@ -53,8 +53,9 @@ from tatc.tradespace import (
 )
 from tatc.tradespace.missions.events import count_launches
 from tatc.tradespace.missions.mission import Capability
-from tatc.tradespace.missions.resupply import Stocks, fill_launch
-from tatc.tradespace.missions.simulation import _Simulation
+from tatc.tradespace.missions.resupply import fill_launch
+from tatc.tradespace.missions.simulation._launches import Launches
+from tatc.tradespace.missions.simulation._stocks import Stocks
 from tatc.utils.orbital import compute_j2_raan_rate
 from tests.tradespace.missions.test_failures import _Fixed, _walker
 
@@ -435,7 +436,7 @@ class TestDirect(unittest.TestCase):
                 policy, planes=1, per_plane=2, years=2.1, detection_years=0.5
             )
             with mock.patch.object(
-                _Simulation, "_launch_fails", lambda *_, r=results: next(r, False)
+                Launches, "fails", lambda *_, r=results: next(r, False)
             ):
                 history = deployment.simulate(
                     FailureModel(_Listed(iter([1.0, 1.3])), launch=0.5), 0
@@ -858,12 +859,11 @@ class TestJoint(unittest.TestCase):
                 if stocks.since[k] is not None
             )
             before = list(stocks.coming)
-            launched = len(
-                stocks.simulation.open.get(stocks.simulation._line(0, 0), ())
-            )
+            (orbit,) = stocks.simulation.parking[:1]
+            launched = len(stocks.simulation.bookings.open.get(orbit, ()))
             order(stocks, time, last)
             change = [b - a for a, b in zip(before, stocks.coming)]
-            bookings = stocks.simulation.open.get(stocks.simulation._line(0, 0), ())
+            bookings = stocks.simulation.bookings.open.get(orbit, ())
             loads = [item.loads for item in list(bookings)[launched:]]
             for k, item in enumerate(stocks.parking):
                 count = sum(load.get(k, 0) for load in loads)

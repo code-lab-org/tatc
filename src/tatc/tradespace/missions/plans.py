@@ -39,7 +39,7 @@ from .propellant import PropellantSupply
 from .mission import Capability, Mission, MissionWindows
 from ..nodes import Infeasible
 from ..references import Reference, _number, configure, value_of
-from .simulation import Sampling, _check_sampling
+from .simulation import Sampling, check_sampling
 from .transfers import MissionTransfers, check_transfers
 from ..space import Design
 from ..statistics import Statistic
@@ -751,7 +751,7 @@ class Failures:
             raise ValueError("failures need a seed: a value of the design")
         if self.control_histories < 1:
             raise ValueError("control_histories must be at least 1")
-        _check_sampling(self.histories, self.sampling, self.stress)
+        check_sampling(self.histories, self.sampling, self.stress)
 
     def _references(self) -> list[tuple[str, Any]]:
         """Gets the references of the failures to values of the design (see

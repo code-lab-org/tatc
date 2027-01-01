@@ -38,7 +38,8 @@ from tatc.tradespace.missions.expectations import (
     exact_expectations,
 )
 from tatc.tradespace.missions.mission import Capability
-from tatc.tradespace.missions.simulation import _Draws, _Simulation
+from tatc.tradespace.missions.simulation import Simulation
+from tatc.tradespace.missions.simulation._draws import Draws
 from tatc.utils import SolarCycle
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -102,7 +103,7 @@ def _simulate(deployment, lives):
         return np.full(dimensions, -math.expm1(-life))
 
     model = FailureModel(ExponentialLifetime(1))
-    return _Simulation(deployment, model, 0, uniforms).run()
+    return Simulation(deployment, model, 0, uniforms).run()
 
 
 class TestDeltaVUse(unittest.TestCase):
@@ -312,8 +313,8 @@ class TestDepletion(unittest.TestCase):
         deployment = _plan(propellant=supply, policy=policy)
         for seed in range(40):
             with self.subTest(seed=seed):
-                simulation = _Simulation(deployment, FailureModel(), seed)
-                history, life = simulation.run(), 4 / simulation.factor
+                simulation = Simulation(deployment, FailureModel(), seed)
+                history, life = simulation.run(), 4 / simulation.lives.factor
                 # (at most two in each life)
                 self.assertLessEqual(len(history.launches), 2 * (10 / life + 1))
                 self.assertFalse(history.failures)
@@ -341,7 +342,7 @@ class TestDepletion(unittest.TestCase):
         schedule = DeploymentSchedule(years=6, design_life=3.5)
         deployment = _plan(policy=policy, schedule=schedule)
         with unittest.mock.patch.object(
-            _Draws, "launch_fails", lambda _, __, key: key == (1, 0, 0, 0, 1)
+            Draws, "launch_fails", lambda _, __, key: key == (1, 0, 0, 0, 1)
         ):
             history = deployment.simulate(FailureModel(launch=0.5), 0)
         np.testing.assert_allclose(history.operating[0, 0], [(0, 3.9), (3.9, 6)])
@@ -354,7 +355,7 @@ class TestDepletion(unittest.TestCase):
             with (
                 self.subTest(late=late),
                 unittest.mock.patch.object(
-                    _Draws,
+                    Draws,
                     "delay",
                     lambda _, __, key, late=late: late if key == (2, 0, 0, 0, 1) else 0,
                 ),
@@ -382,7 +383,7 @@ class TestDepletion(unittest.TestCase):
         )
         self.assertGreater(len(planned), 1)
         with unittest.mock.patch.object(
-            _Draws, "launch_fails", lambda _, __, key: key == (1, 0, 0, 0, 1)
+            Draws, "launch_fails", lambda _, __, key: key == (1, 0, 0, 0, 1)
         ):
             history = deployment.simulate(
                 FailureModel(launch=0.5, stand_down_years=1), 0

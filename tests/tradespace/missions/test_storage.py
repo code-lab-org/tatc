@@ -33,7 +33,8 @@ from tatc.tradespace import (
     walker_space,
 )
 from tatc.tradespace.missions.mission import Capability
-from tatc.tradespace.missions.simulation import _Draws, _Simulation
+from tatc.tradespace.missions.simulation._bookings import Bookings
+from tatc.tradespace.missions.simulation._draws import Draws
 
 LIFE = ExponentialLifetime(0.2)
 MODEL = FailureModel(LIFE, spare_aging=0.5)
@@ -94,7 +95,7 @@ def _simulate(deployment, lives, model=MODEL, drawn=None):
             drawn[key] = remaining
         return lives.get(key, math.inf)
 
-    with mock.patch.object(_Draws, "life", draw):
+    with mock.patch.object(Draws, "life", draw):
         return deployment.simulate(model, 1)
 
 
@@ -376,7 +377,7 @@ class TestTransfers(unittest.TestCase):
 
     def setUp(self):
         years = mock.patch.object(
-            _Simulation, "_restoring_years", lambda _, plane, items: [0.5] * len(items)
+            Bookings, "_get_transfer_years", lambda _, plane, items: [0.5] * len(items)
         )
         years.start()
         self.addCleanup(years.stop)

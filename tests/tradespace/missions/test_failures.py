@@ -58,7 +58,8 @@ from tatc.tradespace.missions.mission import (
     evaluate_phases,
     summarize_phases,
 )
-from tatc.tradespace.missions.simulation import _Simulation
+from tatc.tradespace.missions.simulation import Sampler
+from tatc.tradespace.missions.simulation._lives import Lives
 from tatc.tradespace import configure
 
 
@@ -372,11 +373,11 @@ class TestSimulation(unittest.TestCase):
         deployment = DeploymentSchedule(years=10).plan(self.layout, policy=policy)
         lives = {(0, 0, 0): 1.0, (0, 1, 0): 1.5}  # position 0 fails at 1, 1 at 1.5
 
-        def life(simulation, plane, position, generation, start=0.0):
-            del simulation, start
+        def life(lives_, plane, position, generation, start=0.0):
+            del lives_, start
             return lives.get((plane, position, generation), math.inf)
 
-        with mock.patch.object(_Simulation, "_life", life):
+        with mock.patch.object(Lives, "draw", life):
             history = deployment.simulate(self.failures, seed=0)
         restored = {r.position: (r.source, r.restored) for r in history.restorations}
         self.assertEqual(restored[0], ("orbit", 1.0 + 0.1 + 0.25))
@@ -424,11 +425,11 @@ class TestSimulation(unittest.TestCase):
         # launched at 1, failed at 2.9, replaced at 3, failed at 3.2
         lives = {(0, 0, 0): 1.9, (0, 0, 1): 0.2}
 
-        def life(simulation, plane, position, generation, start=0.0):
-            del simulation, start
+        def life(lives_, plane, position, generation, start=0.0):
+            del lives_, start
             return lives.get((plane, position, generation), math.inf)
 
-        with mock.patch.object(_Simulation, "_life", life):
+        with mock.patch.object(Lives, "draw", life):
             history = deployment.simulate(self.failures, seed=0)
         (restoration,) = history.restorations
         self.assertAlmostEqual(restoration.failed, 3.2)
@@ -823,12 +824,8 @@ class TestVarianceReduction(unittest.TestCase):
 
     def test_strata(self):
         """Each draw of the histories of a replicate takes each stratum once."""
-        from tatc.tradespace.missions.simulation import (
-            _Sampler,
-        )  # pylint: disable=import-outside-toplevel
-
         count = 16
-        draws = np.array([_Sampler(3, k, count)((0, 1, 2, 0), 2) for k in range(count)])
+        draws = np.array([Sampler(3, k, count)((0, 1, 2, 0), 2) for k in range(count)])
         for dimension in range(2):
             strata = np.sort(np.floor(draws[:, dimension] * count).astype(int))
             np.testing.assert_array_equal(strata, np.arange(count))
