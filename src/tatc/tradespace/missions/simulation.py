@@ -27,6 +27,7 @@ from .events import _TOLERANCE, Launch, _Manifest
 from .failures import _BELOW_ONE, FailureModel
 from .propellant import PropellantSupply
 from .resupply import Stocks
+from .servicing import Servicers
 from .mission import (
     Arrival,
     Decision,
@@ -52,6 +53,12 @@ class _Craft:  # pylint: disable=too-many-instance-attributes
     (see `RestorationPolicy.respacings`). If it replaced one before that ran out of
     propellant, also when that would have, and if it is a planned replacement on its
     way, its key in those planned (see `_Simulation.replaced`).
+
+    Of one that may be serviced (see `Servicers`): since when it uses the propellant
+    that it has, the times that it was serviced, the number of its random numbers, when
+    it was last known to need a repair that is drawn, whether it cannot be repaired, the
+    service that it awaits, since when it does not age (waiting to operate again), and
+    whether it is as good as new once it does.
     """
 
     kind: Any
@@ -65,6 +72,14 @@ class _Craft:  # pylint: disable=too-many-instance-attributes
     moves: int = 0
     after: float = -math.inf
     planned: tuple[tuple[int, int], int] | None = None
+    filled: float = 0.0
+    services: int = 0
+    faults: int = 0
+    drawn: float | None = None
+    refused: bool = False
+    visit: Any = None
+    paused: float = 0.0
+    renewed: bool = False
 
     @property
     def ends(self) -> float:
@@ -89,7 +104,9 @@ class _Slot:  # pylint: disable=too-many-instance-attributes
     the index in the history of its stay away from its place, if any (see
     `RestorationPolicy.respacings`), those of the failures of its instruments, when it
     was found to need a replacement while it operates (kept until it is replaced, also
-    once it fails), and when it lost a critical instrument, if that is why.
+    once it fails), and when it lost a critical instrument, if that is why. Also whether
+    that replacement is ordered or on its way, for which the satellite is not serviced
+    any longer, and the time of the last request of a restoration.
     """
 
     generation: int = -1
@@ -103,6 +120,8 @@ class _Slot:  # pylint: disable=too-many-instance-attributes
     lost: list[int] = field(default_factory=list)
     worn: float | None = None
     impaired: float | None = None
+    relieved: bool = False
+    requested: float | None = None
 
     @property
     def is_open(self) -> bool:
@@ -360,6 +379,8 @@ class _Simulation:
         self.respacing: dict[int, dict[int, float]] = {}
         # the spares ordered by reorder points, if the policy has any
         self.stocks = None if self.policy.resupply is None else Stocks(self)
+        # the servicers of its satellites, if the policy has any
+        self.services = None if self.policy.servicing is None else Servicers(self)
         # the propellant of the satellites, if it limits their lives, and the factor of
         # its use in this history
         self.propellant: PropellantSupply | None = deployment.propellant
@@ -418,7 +439,7 @@ class _Simulation:
     ) -> _Craft:
         """Launches a satellite (or starts to operate a spare, which did not age
         before), drawing its life and those of its instruments."""
-        craft = _Craft(self.deployment.planes[plane].kind, time)
+        craft = _Craft(self.deployment.planes[plane].kind, time, filled=time)
         craft.fails = time + self._life(plane, position, generation, time)
         carried = self.carried.get((plane, position), ())
         if carried:
@@ -452,7 +473,7 @@ class _Simulation:
         """When a satellite runs out of propellant, if it also moves by a delta-v."""
         # (whose use is by the time after the first launch)
         return self.begin + self.propellant.until(
-            craft.kind, craft.launched - self.begin, craft.spent + delta_v, self.factor
+            craft.kind, craft.filled - self.begin, craft.spent + delta_v, self.factor
         )
 
     def _launch_fails(self, *key: int) -> bool:
@@ -859,10 +880,18 @@ class _Simulation:
         slot = self.slots[plane, position]
         if slot.generation != generation or slot.up is None:
             return  # a satellite replaced before it failed
+        if time < slot.craft.ends - _TOLERANCE:
+            return  # (refueled meanwhile)
         cause = slot.craft.cause
         if cause == "propellant":
             time = slot.craft.ends  # (see `_expect`)
+        # (before it leaves its place, or its way there)
+        serviced = self._is_serviced(time, plane, position) and not slot.relieved
         self._close(plane, position, time)
+        if serviced:
+            slot.craft.paused = time
+            known = time + self.policy.detection_years
+            self.services.fail((plane, position), slot.craft, cause, known)
         if plane in self.retired:  # (which only those on their way to it outlast)
             self._lose(time, plane, position, None, cause)
         else:
@@ -873,7 +902,9 @@ class _Simulation:
     ) -> None:
         """An instrument of a satellite fails, if it still operates there."""
         slot = self.slots[plane, position]
-        if slot.generation == generation and slot.up is not None:
+        if slot.generation != generation or slot.up is None:
+            return
+        if time <= slot.craft.ends:  # (not as it runs out, see `_expect`)
             self._impair(time, plane, position, name)
 
     def _impair(self, time: float, plane: int, position: int, name: str) -> None:
@@ -892,17 +923,25 @@ class _Simulation:
                 self._alert(time)
         if critical and plane not in self.retired:
             slot.impaired = time if slot.impaired is None else slot.impaired
-            self._wear(time, plane, position, self.policy.detection_years)
+            after = self.policy.detection_years
+            if not (
+                self._is_serviced(time, plane, position)
+                and not slot.relieved
+                and self.services.impair((plane, position), slot.craft, time + after)
+            ):
+                self._wear(time, plane, position, after)
 
     def _on_foresee(
         self, time: float, plane: int, position: int, generation: int
     ) -> None:
-        """A satellite is foreseen to run out of propellant, and needs a replacement,
-        unless a planned one is to arrive before (see
+        """A satellite is foreseen to run out of propellant, and needs to be refueled,
+        or a replacement, unless a planned one is to arrive before (see
         `RestorationPolicy.anticipation_years`)."""
         slot = self.slots[plane, position]
         if slot.generation != generation or slot.up is None or plane in self.retired:
             return
+        if time < slot.craft.empty - self.policy.anticipation_years - _TOLERANCE:
+            return  # (refueled meanwhile)
         place: tuple[int, int] | None = (plane, position)
         while place is not None:  # (and of those from which its satellites moved)
             if any(
@@ -911,22 +950,49 @@ class _Simulation:
             ):
                 return
             place = self.origins.get(place)
+        if (
+            self._is_serviced(time, plane, position)
+            and not slot.relieved
+            and self.services.foresee((plane, position), slot.craft, time)
+        ):
+            return
         self._wear(time, plane, position, 0.0)
+
+    def _is_serviced(self, time: float, plane: int, position: int) -> bool:
+        """Whether servicers may reach the satellite of a position, if the policy has
+        any: once it is there, in a plane that is not retired."""
+        if self.services is None or plane in self.retired:
+            return False
+        index = self.drifting.get((plane, position))
+        return index is None or self.history.transfers[index].arrival <= time
 
     def _wear(self, time: float, plane: int, position: int, after: float) -> None:
         """A satellite that operates needs a replacement, which is requested after a
-        time, unless one is on its way already."""
+        time, unless one is on its way already. It may be serviced until then, or if
+        none is to come."""
         slot = self.slots[plane, position]
         if slot.worn is not None:
             return
         slot.worn = time
-        if (
-            self.policy.restore
-            and not slot.pending
-            and not self._is_coming((plane, position))
-        ):
-            slot.pending = True
-            self._push(time + after, "request", plane, position)
+        if self._is_coming((plane, position)):
+            self._relieve(plane, position)
+        elif self.policy.restore and not slot.pending:
+            self._request(time + after, plane, position)
+
+    def _relieve(self, plane: int, position: int) -> None:
+        """A replacement is ordered or on its way to a position: its satellite is not
+        serviced any longer, if it was found to need one while it operated."""
+        slot = self.slots[plane, position]
+        if slot.worn is not None and self.services is not None:
+            slot.relieved = True
+            self.services.cancel(slot.craft)
+
+    def _request(self, time: float, plane: int, position: int) -> None:
+        """A restoration of a position is requested at a time, in place of any before
+        that was not yet."""
+        slot = self.slots[plane, position]
+        slot.pending, slot.requested = True, time
+        self._push(time, "request", plane, position)
 
     def _is_coming(self, place: tuple[int, int]) -> bool:
         """Whether a restoration is on its way to a position, or to one whose
@@ -943,8 +1009,7 @@ class _Simulation:
         slot.down = time
         self.history.failures.append(Failure(time, plane, position, cause))
         if self.policy.restore and not slot.pending:
-            slot.pending = True
-            self._push(time + self.policy.detection_years, "request", plane, position)
+            self._request(time + self.policy.detection_years, plane, position)
         if self.spacing is not None:
             self._push(time + self.policy.detection_years, "respace", plane)
         self._alert(time)
@@ -965,46 +1030,73 @@ class _Simulation:
 
     def _on_request(self, time: float, plane: int, position: int) -> None:
         slot = self.slots[plane, position]
+        if self.services is not None and slot.requested != time:
+            return  # (serviced meanwhile, and requested again)
         if not slot.is_open or plane in self.retired:
             # restored by a planned replacement, or of a retired plane
             slot.pending = False
             return
+        relieved, slot.relieved = slot.relieved, False
+        if self._replace(time, plane, position):
+            self._relieve(plane, position)
+        elif relieved:
+            # (its replacement was lost, and there is no other)
+            self._foresee(time, plane, position)
+
+    def _replace(self, time: float, plane: int, position: int) -> bool:
+        """Restores a position by a spare or a launch, returning whether either is to
+        arrive: not if its satellite is to be serviced instead, or if the launch would
+        be after the mission ends."""
+        slot = self.slots[plane, position]
         if self.stocks is not None:
-            self.stocks.request(time, plane, position)
-            return
+            return self.stocks.request(time, plane, position)
         kind = self.deployment.planes[plane].kind
+        # (one that needs a replacement while it operates is not serviced instead)
+        serviced = (
+            self.services is not None
+            and slot.worn is None
+            and self.services.awaits(slot.craft)
+        )
         if self.spares[plane] > 0:
             self.use_spare(time, plane, position)
-            if self.policy.replenish:
+            # (one that is serviced becomes a spare)
+            if self.policy.replenish and not serviced:
                 ready = self._order(time, kind, "spare", plane)
                 if ready is not None:
                     self._book(plane, kind, ready, ("spare",))
-        elif self.ground.get(kind, 0) > 0:
+            return True
+        if serviced:
+            slot.pending = False  # (it returns to its place)
+            return False
+        if self.ground.get(kind, 0) > 0:
             launched, operating = self._next_use(plane, time)
-            if (
-                launched < self.end <= operating
-                and not self.deployment.schedule.sustained
-            ):
-                return  # (it would arrive after the mission, as any other)
+            arrives = operating < self.end or self.deployment.schedule.sustained
+            if launched < self.end and not arrives:
+                return False  # (it would arrive after the mission, as any other)
             self.ground[kind] -= 1
             self._book(plane, kind, time, ("slot", position, "ground"))
             if self.policy.replenish:
                 ready = self._order(time, kind, "spare")
                 if ready is not None:
                     self._push(ready, "stock", kind, 1)
-        else:
-            ready = self._order(time, kind, "restoration", plane)
-            if ready is not None:
-                self._book(plane, kind, ready, ("slot", position, "production"))
+            return arrives
+        ready = self._order(time, kind, "restoration", plane)
+        if ready is not None:
+            self._book(plane, kind, ready, ("slot", position, "production"))
+        return ready is not None
 
-    def _on_activate(self, time: float, plane: int, position: int, source: str) -> None:
+    def _on_activate(
+        self, time: float, plane: int, position: int, source: str, craft: Any
+    ) -> None:
         slot = self.slots[plane, position]
         if plane in self.retired:
             return  # (of a retired plane)
         if not slot.is_open:
+            if self.services is not None:
+                self.services.keep(plane, craft)
             self.store_spares(time, plane, 1)  # not needed: back to waiting
             return
-        self._restore(time, plane, position, source)
+        self._restore(time, plane, position, source, craft)
 
     def _on_booking(self, time: float, booking: _Booking) -> None:
         # (open to more until it flies)
@@ -1064,10 +1156,8 @@ class _Simulation:
                     Failure(time, booking.plane, position, "launch")
                 )
                 if self.policy.restore:
-                    slot.pending = True
-                    self._push(
+                    self._request(
                         time + max(self.policy.detection_years, 1e-6),
-                        "request",
                         booking.plane,
                         position,
                     )
@@ -1201,12 +1291,17 @@ class _Simulation:
         position: int,
         delta_v: float = 0.0,
         after: float = -math.inf,
+        serviced: _Craft | None = None,
     ) -> None:
         """A satellite operates in a position from its launch, or a spare once it
         has moved there by a delta-v, in place of one that would have run out of
-        propellant later, if any."""
+        propellant later, if any. Or one that was serviced operates again."""
         generation = self._next_generation(self.slots[plane, position])
-        craft = self._launch(time, plane, position, generation)
+        if serviced is None or serviced.renewed:
+            craft = self._launch(time, plane, position, generation)
+            craft.services = 0 if serviced is None else serviced.services
+        else:
+            craft = self._resume(time, serviced)
         if delta_v > 0:
             self._spend(time, craft, delta_v)
         craft.after = after
@@ -1220,10 +1315,11 @@ class _Simulation:
         slot.generation = generation
         slot.up, slot.pending, slot.craft = time, False, craft
         slot.worn = slot.impaired = None
+        slot.relieved = False
         for failed, name in craft.instruments:
             if failed <= time:  # (on its way, or before it moved)
                 self._impair(time, plane, position, name)
-            elif failed <= craft.ends and failed < self.end:
+            elif failed < self.end:  # (also once it would end, if it is refueled)
                 self._push(failed, "impair", plane, position, generation, name)
         self._expect(time, plane, position)
         if self.spacing is not None:
@@ -1319,6 +1415,61 @@ class _Simulation:
         else:
             self.store_spares(time, plane, count)
 
+    # --- satellites serviced in orbit (see `Servicers`)
+
+    def push_services(self, time: float, action: str, *payload: Any) -> None:
+        """Schedules an action of the servicers."""
+        self._push(time, "services", action, *payload)
+
+    def _on_services(self, time: float, action: str, *payload: Any) -> None:
+        """The servicers act."""
+        getattr(self.services, action)(time, *payload)
+
+    def return_serviced(
+        self, time: float, plane: int, position: int, craft: _Craft, repaired: bool
+    ) -> None:
+        """A satellite is refueled, or repaired and as good as new: it goes on in its
+        place, or is a spare of its plane if another took it."""
+        slot = self.slots[plane, position]
+        craft.renewed = repaired
+        if slot.craft is not craft:
+            self.services.keep(plane, craft)
+            self.store_spares(time, plane, 1)
+            return
+        if slot.up is not None and not repaired:
+            # (not foreseen to run out again before it would have, see `_foresee`)
+            craft.after = craft.empty
+            craft.filled, craft.spent, craft.moves = time, 0.0, 0
+            self._spend(time, craft, 0.0)
+            if slot.impaired is None:
+                # (nor needs a replacement, if it did for its propellant)
+                slot.worn, slot.pending = None, False
+            self._expect(time, plane, position)
+            return
+        needed = slot.needed(time)
+        shift = self._vacate(time, plane, position)
+        self.history.restorations.append(
+            Restoration(plane, position, needed, time, "service")
+        )
+        self._up(time, plane, position, serviced=craft)
+        self._place(time, plane, position, shift)
+
+    def _resume(self, time: float, craft: _Craft) -> _Craft:
+        """A satellite that was refueled operates again, with all of its propellant,
+        and the rest of its life and those of its instruments, which did not age since
+        it stopped."""
+        waited = time - craft.paused
+        craft.fails += waited
+        craft.instruments = tuple(
+            (failed + waited if failed > craft.paused else failed, name)
+            for failed, name in craft.instruments
+        )
+        if craft.blind < math.inf:
+            craft.blind = craft.instruments[-1][0]
+        craft.filled, craft.spent, craft.moves = time, 0.0, 0
+        self._spend(time, craft, 0.0)
+        return craft
+
     # --- spares ordered by reorder points (see `Stocks`)
 
     def push_stocks(self, time: float, action: str, *payload: Any) -> None:
@@ -1345,11 +1496,13 @@ class _Simulation:
 
     def use_spare(self, time: float, plane: int, position: int) -> None:
         """A spare of a plane starts to drift to the place of a failed satellite."""
+        self._relieve(plane, position)
         self._park(time, plane, -1)
         drift = self.policy.drift_years
         if drift is None:
             drift = self.deployment.planner.spare(plane)
-        self._push(time + drift, "activate", plane, position, "orbit")
+        craft = None if self.services is None else self.services.take(plane)
+        self._push(time + drift, "activate", plane, position, "orbit", craft)
 
     def order_spares(
         self, time: float, plane: int, count: int, parking: int | None = None
@@ -1450,6 +1603,8 @@ class _Simulation:
                 if self.slots[origin].up is not None:
                     self._close(*origin, time)
                 origin = self.origins.get(origin)
+            if self.services is not None:
+                self.services.cancel(slot.craft)
         restores = source not in (None, "replacement")
         # (a position that has not failed awaits a satellite moved from another)
         if (not slot.is_open and source != "replacement") or (
@@ -1525,9 +1680,16 @@ class _Simulation:
             item = self.history.transfers[index]
             self.history.transfers[index] = item._replace(end=min(item.arrival, time))
 
-    def _restore(self, time: float, plane: int, position: int, source: str) -> None:
-        """A spare in orbit takes a position, with the delta-v of its move if that
-        computes its time."""
+    def _restore(
+        self,
+        time: float,
+        plane: int,
+        position: int,
+        source: str,
+        serviced: _Craft | None = None,
+    ) -> None:
+        """A spare in orbit (which was serviced, if it is given) takes a position, with
+        the delta-v of its move if that computes its time."""
         slot = self.slots[plane, position]
         needed, after = slot.needed(time), slot.spared
         shift = self._vacate(time, plane, position)
@@ -1536,7 +1698,7 @@ class _Simulation:
         )
         computed = self.policy.drift_years is None
         delta_v = self.deployment.transfers.delta_v if computed else 0
-        self._up(time, plane, position, delta_v, after)
+        self._up(time, plane, position, delta_v, after, serviced)
         self._place(time, plane, position, shift)
 
     def _park(self, time: float, plane: int, change: int) -> None:
@@ -1608,6 +1770,8 @@ class _Simulation:
         then awaits restoration (by the policy), or its planned replacement.
         """
         self.retired.update(retiring)
+        if self.services is not None:
+            self.services.retire(retiring)
         for origin, place in pairs:
             self.moving_years[origin] = transfer
             self.history.moved_to[origin] = place
@@ -1651,8 +1815,7 @@ class _Simulation:
         target.down = time
         coming = self._is_coming(origin)
         if self.policy.restore and not coming and not target.pending:
-            target.pending = True
-            self._push(time, "request", *place)
+            self._request(time, *place)
         if self.spacing is not None:
             self._push(time + self.policy.detection_years, "respace", place[0])
 

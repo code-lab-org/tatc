@@ -313,8 +313,11 @@ class TransferPlanner:
         if key not in self._memory:
             try:
                 self._memory[key] = plan()
-            except ValueError as error:
-                raise Infeasible(f"a satellite cannot reach its place: {error}") from (
+            except (ValueError, OverflowError) as error:
+                # (of a transfer that takes longer than dates can tell)
+                late = isinstance(error, OverflowError)
+                reason = "it would take thousands of years" if late else error
+                raise Infeasible(f"a satellite cannot reach its place: {reason}") from (
                     error
                 )
         return self._memory[key]
@@ -476,6 +479,100 @@ class TransferPlanner:
                     self._orbit(*target),
                     start,
                     delta_v=self.transfers.delta_v,
+                    acceleration=self.transfers.acceleration,
+                    min_altitude=self.transfers.min_altitude,
+                ).duration
+            ),
+        )
+
+    @cached_property
+    def _shapes(self) -> dict[int, int]:
+        """The first plane of the altitude and inclination of each plane, whose right
+        ascensions, and those of its satellites, keep their distances."""
+        shapes: dict[int, int] = {}
+        found: list[tuple[int, float, float]] = []
+        for index, plane in enumerate(self.planes):
+            if plane.satellites == 0:
+                continue
+            elements = self._orbit(index, 0).to_gp_orbit().elements[0]
+            axis, tilt = float(elements.get_semimajor_axis()), elements.inclination
+            same = (
+                k for k, a, i in found if abs(a - axis) < 1 and abs(i - tilt) < 1e-6
+            )
+            shapes[index] = next(same, index)
+            if shapes[index] == index:
+                found.append((index, axis, tilt))
+        return shapes
+
+    def distinct_trips(self) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+        """
+        Gets the trips between satellites that show whether all are possible within a
+        delta-v (see `visit`): between the first planes of each two altitudes and
+        inclinations, and for each of these, between the two planes the farthest apart
+        in right ascension, and across the plane of the most satellites.
+
+        Returns:
+            list[tuple[tuple[int, int], tuple[int, int]]]: the plane and position of the
+                source and of the target of each
+        """
+        groups: dict[int, list[int]] = {}
+        for plane, shape in self._shapes.items():
+            groups.setdefault(shape, []).append(plane)
+        trips = [
+            ((source, 0), (target, 0))
+            for source, target in itertools.permutations(groups, 2)
+        ]
+        nodes = {
+            plane: self._orbit(plane, 0).get_right_ascension_ascending_node()
+            for plane in self._shapes
+        }
+
+        def separate(pair: tuple[int, int]) -> float:
+            return abs((nodes[pair[0]] - nodes[pair[1]] + 180) % 360 - 180)
+
+        for planes in groups.values():
+            if len(planes) > 1:
+                source, target = max(itertools.combinations(planes, 2), key=separate)
+                trips.append(((source, 0), (target, 0)))
+            largest = max(planes, key=lambda plane: self.planes[plane].satellites)
+            if self.planes[largest].satellites > 1:
+                across = self.planes[largest].satellites // 2
+                trips.append(((largest, 0), (largest, across)))
+        return trips
+
+    def visit(
+        self,
+        source: tuple[int, int],
+        target: tuple[int, int],
+        since_launch: float,
+        delta_v: float,
+    ) -> float:
+        """
+        Gets the time (years) in which a servicer travels from one satellite to
+        another, which does not depend on the date between planes of one altitude and
+        inclination.
+
+        Args:
+            source (tuple[int, int]): The plane and position where it is.
+            target (tuple[int, int]): Those of the satellite.
+            since_launch (float): When it starts (years after the first launch).
+            delta_v (float): The most delta-v (meters per second) that it uses.
+
+        Returns:
+            float: the time
+        """
+        if source == target:
+            return 0.0
+        fixed = self._shapes[source[0]] == self._shapes[target[0]]
+        start = self.start if fixed else self._date(since_launch)
+        return self._plan(
+            (source, target, start, delta_v),
+            lambda: to_years(
+                plan_transfer_to(
+                    self._orbit(*source),
+                    self._orbit(*target),
+                    start,
+                    delta_v=delta_v,
                     acceleration=self.transfers.acceleration,
                     min_altitude=self.transfers.min_altitude,
                 ).duration

@@ -145,6 +145,7 @@ from .missions.histories import summarize_scenarios
 from .missions.maneuvers import ManeuverPlan, ManeuverPlanner
 from .missions.plans import Failures, MissionPlan
 from .missions.propellant import DeltaVUse, PropellantSupply
+from .missions.servicing import ServicingPolicy
 from .missions.transfers import MissionTransfers
 from .plotting import (
     COLORS,
@@ -265,6 +266,7 @@ __all__ = [
     "Revenue",
     "SatelliteCache",
     "SatelliteCost",
+    "ServicingPolicy",
     "PassageDiscounts",
     "Stage",
     "StagedPath",

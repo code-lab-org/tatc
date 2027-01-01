@@ -177,6 +177,16 @@ Propellant
 .. autoclass:: tatc.tradespace.DeltaVUse
    :members: total, until
 
+Servicing
+=========
+
+.. automodule:: tatc.tradespace.missions.servicing
+   :no-members:
+
+.. autoclass:: tatc.tradespace.ServicingPolicy
+
+.. autoclass:: tatc.tradespace.missions.servicing.Servicing
+
 Delays
 ======
 

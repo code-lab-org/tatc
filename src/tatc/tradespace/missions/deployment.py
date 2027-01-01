@@ -63,6 +63,7 @@ from ..processes import Threshold
 from .simulation import Sampling, _check_sampling, _Sampler, _Simulation
 from .respacing import PlaneSpacing
 from .resupply import ParkingOrbit, check_orders, plan_parking
+from .servicing import check_servicing
 from .transfers import MissionTransfers, TransferPlanner, check_transfers
 from ..values import Values
 
@@ -277,6 +278,9 @@ class Deployment:
     propellant: PropellantSupply | None = None
     """PropellantSupply | None: The propellant of the satellites, if it limits their
     lives."""
+    servicing: TransferPlanner | None = field(default=None, repr=False, compare=False)
+    """TransferPlanner | None: The planner of the travel of servicers, if it is computed
+    (see `ServicingPolicy.travel_years`)."""
     _planned: MissionHistory | None = field(
         default=None, init=False, repr=False, compare=False
     )
@@ -412,7 +416,8 @@ class Deployment:
         fails at the same age in the same replicate of every design. The delay of
         each launch, and the stand-down after one that fails, are drawn likewise (see
         `FailureModel`), and that of each batch of satellites by its order among
-        those of its type. Spares
+        those of its type, and whether a failure can be repaired and the times of its
+        servicing, by its order among those of its satellite. Spares
         in orbit do not age or fail until they take a failed satellite's
         place, which they then hold (and which planned replacements replace).
 
@@ -947,13 +952,15 @@ class DeploymentSchedule:
                 respacings lack the satellites, windows, or delta-v that they
                 need, if satellites to respace are not evenly spaced, if no satellites
                 have the critical instruments of the policy, if their propellant lacks a
-                value or a type of the layouts, or if the
+                value or a type of the layouts, if satellites are only to be refueled in
+                orbit and do not run out, or if the
                 parking orbits of the policy lack the satellites of a capability, or
                 planes of one inclination and near-circular orbits for each type.
             Infeasible: if a satellite exceeds the mass capacity of a launch
                 (also a `ValueError`), or cannot reach its place, or move
                 along its plane as a spare or to respace it, if an order of spares
-                exceeds a launch, if parking orbits do not drift, or if the propellant
+                exceeds a launch, if parking orbits do not drift, if a servicer cannot
+                travel between the planes, or if the propellant
                 of a satellite is used up once it is in its place.
         """
         policy = RestorationPolicy() if policy is None else policy
@@ -1029,6 +1036,21 @@ class DeploymentSchedule:
         deployment.check_instruments()
         if propellant is not None:
             check_propellant(propellant, fleets, policy, transfers)
+        if policy.servicing is not None:
+            if policy.servicing.travel_years is None:
+                if capability is None:
+                    raise ValueError(
+                        "the travel of servicers needs the capability of the satellites"
+                    )
+                deployment.servicing = deployment.planner or TransferPlanner(
+                    MissionTransfers(),
+                    deployment.planes,
+                    capability.satellites,
+                    None if capability.period is None else capability.period[0],
+                )
+            check_servicing(
+                policy.servicing, propellant is not None, deployment.servicing
+            )
         if policy.respacings > 0:
             deployment.spacing = PlaneSpacing(
                 policy, deployment.planes, capability, deployment.planner

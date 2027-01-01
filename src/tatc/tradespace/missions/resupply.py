@@ -87,6 +87,9 @@ class SparesPolicy:
         reserve (bool): Whether the parking orbits reserve the spares of an order
             when it is ordered, or else send those they have once in line with the
             plane.
+        flight_years (float | None): The time for spares to rise from a parking orbit
+            to a plane in line with it, such as by low thrust, or `None` for that of a
+            Hohmann transfer.
     """
 
     order: int = 1
@@ -96,8 +99,11 @@ class SparesPolicy:
     parking_order: int = 1
     parking_reorder: int = 0
     reserve: bool = True
+    flight_years: float | None = None
 
     def __post_init__(self):
+        if self.flight_years is not None and not self.flight_years >= 0:
+            raise ValueError("flight_years must not be negative")
         set_counts(
             self,
             "order",
@@ -251,6 +257,8 @@ def _get_parking(
             policy.parking_altitude,
             item.eccentricity,
         )
+        if policy.flight_years is not None:
+            flights[plane] = policy.flight_years
         rate = compute_j2_raan_rate(radius, item.inclination, item.eccentricity)
         since = (date - item.epoch).total_seconds()
         nodes[plane] = math.radians(item.ra_of_asc_node + rate * since)
@@ -409,14 +417,18 @@ class Stocks:
             if launch.purpose == "deployment" and spares > 0:
                 self.ordered[launch.plane] += spares
 
-    def request(self, time: float, plane: int, position: int) -> None:
+    def request(self, time: float, plane: int, position: int) -> bool:
         """The satellite of a position is known to have failed, which takes a spare
-        of its plane, or waits for one."""
+        of its plane, or waits for one: returns whether one is there or ordered."""
         self.waiting[plane].append(
             (position, self.simulation.failed_at(plane, position))
         )
         self.fill(time, plane)
         self.order(time, plane)
+        # (those ordered go to the positions that wait in order, of which it is last)
+        waiting = self.waiting[plane]
+        waits = bool(waiting) and waiting[-1][0] == position
+        return not waits or len(waiting) <= self.ordered[plane]
 
     def fill(self, time: float, plane: int) -> None:
         """The spares of a plane take the places that wait for them."""

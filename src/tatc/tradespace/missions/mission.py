@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from .cost import CostEstimate, CostModel
     from .deployment import Deployment, DeploymentSchedule
     from .resupply import Resupply
+    from .servicing import Servicing
     from .plans import Failures
     from ...sizing import OrbitTransfer
     from ..processes import Paths
@@ -197,7 +198,8 @@ class Restoration(NamedTuple):
     """float: The time of the restoration."""
     source: str
     """str: `"orbit"` (a spare in orbit), `"ground"` (a spare on the ground),
-    or `"production"` (a satellite produced when needed)."""
+    `"production"` (a satellite produced when needed), or `"service"` (the same
+    satellite, refueled or repaired, see `RestorationPolicy.servicing`)."""
 
 
 class Move(NamedTuple):
@@ -295,7 +297,7 @@ class MissionHistory:
     restorations: list[Restoration] = field(default_factory=list)
     """list[Restoration]: The restorations: their plane, position, the time
     of the failure and of the restoration, and the source (`"orbit"`,
-    `"ground"`, or `"production"`)."""
+    `"ground"`, `"production"`, or `"service"`)."""
     moves: list[Move] = field(default_factory=list)
     """list[Move]: The satellites moved by reconfigurations (see
     `Stage.reconfigure`), and those retired by them."""
@@ -339,6 +341,9 @@ class MissionHistory:
     failed, by instrument."""
     instrument_failures: int = 0
     """int: The instruments that failed of satellites that operated."""
+    servicings: list[Servicing] = field(default_factory=list)
+    """list[Servicing]: The visits of servicers to satellites, in the order in which
+    they started (see `RestorationPolicy.servicing`)."""
     weight: float = 1.0
     """float: The likelihood ratio of the history, drawn from stressed
     failures (see `Deployment.simulate_many`), or 1."""
@@ -595,6 +600,26 @@ class MissionHistory:
         """The names of the instruments that may fail, in order."""
         return sorted({name for names in self.instruments.values() for name in names})
 
+    def _servicing_metrics(self) -> dict[str, float]:
+        """Gets the metrics of the servicing of satellites (see `metrics`)."""
+        policy = self.deployment.policy.servicing
+        done = [item for item in self.servicings if item.done]
+        waits = [item.completed - item.requested for item in done]
+        metrics = {
+            "repairs": float(sum(item.purpose == "repair" for item in done)),
+            "refuels": float(sum(item.purpose == "refuel" for item in done)),
+            "service years": float(np.mean(waits)) if waits else math.nan,
+        }
+        if policy.servicers is not None:
+            used = sum(
+                min(item.freed, self.end) - item.begun for item in self.servicings
+            )
+            years = self.end - self.begin - policy.available_years
+            metrics["servicer use"] = (
+                used / years / policy.servicers if years > 0 else math.nan
+            )
+        return metrics
+
     def metrics(self) -> dict[str, float]:
         """
         Gets measures of the mission as metrics of an evaluation: the
@@ -603,7 +628,12 @@ class MissionHistory:
         restorations (`restorations`), the spares used (`spares used`), the
         mean time from failure to restoration (`restoration years`, `NaN`
         without restorations), the moves of satellites along their planes
-        (`respacings`, if the policy has any), the orders of spares that parking
+        (`respacings`, if the policy has any), the satellites repaired (`repairs`) and
+        refueled (`refuels`) in orbit, the mean time from the request of these services
+        to their completion (`service years`, `NaN` without any), and the share of the
+        time of the servicers in which they are in use (`servicer use`, if their number
+        is given; all four if the policy has any, see `RestorationPolicy.servicing`),
+        the orders of spares that parking
         orbits sent to planes (`resupplies`) and the share of the time for which a
         parking orbit has none (`parking outage`, both if the policy has any, see
         `RestorationPolicy.resupply`), and the availability of the
@@ -655,13 +685,15 @@ class MissionHistory:
             "launch failures": float(count_launches(self.launches, failed=True)),
             "restorations": float(len(self.restorations)),
             "spares used": float(
-                sum(r.source != "production" for r in self.restorations)
+                sum(r.source in ("orbit", "ground") for r in self.restorations)
             ),
             "restoration years": float(np.mean(delays)) if delays else math.nan,
             "availability": operated / possible if possible > 0 else math.nan,
         }
         if self.deployment.policy.respacings > 0:
             metrics["respacings"] = float(self.respacings)
+        if self.deployment.policy.servicing is not None:
+            metrics.update(self._servicing_metrics())
         if self.deployment.propellant is not None:
             metrics["depletions"] = float(
                 sum(failure.cause == "propellant" for failure in self.failures)

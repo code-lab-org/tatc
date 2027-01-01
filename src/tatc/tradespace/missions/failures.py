@@ -33,6 +33,7 @@ from ..._core.deprecation import deprecate
 from .delays import Delay, check_delay
 from .events import _per_type, _per_type_values
 from .resupply import SparesPolicy
+from .servicing import ServicingPolicy
 from ..nodes import Categorical
 from ..references import CONFIGURE, configure
 from ..space import DesignSpace
@@ -519,8 +520,20 @@ def _configure_resupply(base: Any, value: Any) -> Any:
     return configure(SparesPolicy() if base is None else base, value)
 
 
+def _configure_servicing(base: Any, value: Any) -> Any:
+    """
+    Gets the servicing of a design (see `configure`), from that of a base policy (the
+    default if it has none), which a group of the values of its fields configures.
+    """
+    if isinstance(value, ChoiceValues):
+        value = value.value
+    if not isinstance(value, Values):
+        return value
+    return configure(ServicingPolicy() if base is None else base, value)
+
+
 @dataclass(frozen=True)
-class RestorationPolicy:
+class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
     """
     A policy for satellites that fail: to fly the others (`restore=False`,
     degrading the constellation until the satellites are replaced at the end
@@ -589,6 +602,10 @@ class RestorationPolicy:
     `PropellantSupply`), unless a planned replacement arrives before. It operates until
     its replacement does, or fails.
 
+    Servicers may refuel satellites in orbit and repair those that fail (`servicing`,
+    see `ServicingPolicy`), whether or not the others are restored. A satellite that is
+    to be serviced is not replaced from the ground.
+
     A deployment has one policy (see `DeploymentSchedule.plan`), with which
     it simulates its missions (see `Deployment.simulate`).
 
@@ -629,7 +646,9 @@ class RestorationPolicy:
             its replacement is requested, such as the time to produce and launch it (0
             to replace it as one that fails). A satellite that lasts no longer is
             replaced as soon as possible, but its replacement not before the former
-            would have run out.
+            would have run out. Or how long before its refueling is requested.
+        servicing (ServicingPolicy | None): How servicers refuel and repair satellites
+            in orbit, or `None` without any.
 
     Example:
         Planes that hold up to three spares, resupplied in pairs from four parking
@@ -664,6 +683,9 @@ class RestorationPolicy:
     )
     critical_instruments: Sequence[str] = ()
     anticipation_years: float = 0.0
+    servicing: ServicingPolicy | None = field(
+        default=None, metadata={CONFIGURE: _configure_servicing}
+    )
 
     def __post_init__(self):
         if isinstance(self.critical_instruments, str):
@@ -689,6 +711,10 @@ class RestorationPolicy:
             if any(value < 0 for value in _per_type_values(getattr(self, name))):
                 raise ValueError(f"{name} must not be negative")
         self._check_resupply()
+        if not (self.servicing is None or isinstance(self.servicing, ServicingPolicy)):
+            raise TypeError(
+                f"servicing must be a ServicingPolicy, not {self.servicing!r}"
+            )
 
     def _check_resupply(self) -> None:
         """Checks the policy of the spares by reorder points, if any."""
@@ -813,7 +839,10 @@ def policy_space(
         policy_space(restore=True, resupply=spares_space(reorder=Integer(0, 3)))
 
     or a group of such groups (or policies), by type of satellite. A constraint
-    excludes them with other spares, or without restoration.
+    excludes them with other spares, or without restoration. So is the servicing of
+    satellites in orbit (see `ServicingPolicy`)::
+
+        policy_space(servicing=DesignSpace(servicers=Integer(1, 4), repairable=0.25))
 
     Spares without restoration would never be used, so a constraint excludes
     them (unless `require_restoration` is `False`).
