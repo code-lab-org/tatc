@@ -226,6 +226,17 @@ Orders That Adapt
 
 .. autofunction:: tatc.tradespace.missions.stocking.solve_stocks
 
+.. automodule:: tatc.tradespace.missions.sharing
+   :no-members:
+
+.. autoclass:: tatc.tradespace.SharedStockModel
+   :members: optimize, compute_bound
+
+.. autoclass:: tatc.tradespace.SharedPlan
+   :members: metrics, policy
+
+.. autoclass:: tatc.tradespace.SharedTable
+
 Delays
 ======
 
