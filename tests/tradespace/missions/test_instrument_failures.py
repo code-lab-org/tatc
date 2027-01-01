@@ -41,7 +41,7 @@ from tatc.tradespace.missions.mission import (
     PhaseCache,
     evaluate_phases,
 )
-from tatc.tradespace.missions.simulation import _Draws
+from tatc.tradespace.missions.simulation._draws import Draws
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 DEGRADE = RestorationPolicy(restore=False)
@@ -108,7 +108,7 @@ def _simulate(deployment, lives, model=MODEL):
         name = "" if key[0] == 0 else list(model.instruments)[key[4]]
         return lives.get((name, *key[1:4]), math.inf)
 
-    with unittest.mock.patch.object(_Draws, "life", life):
+    with unittest.mock.patch.object(Draws, "life", life):
         return deployment.simulate(model, 0)
 
 
@@ -324,7 +324,7 @@ class TestCriticalInstruments(unittest.TestCase):
         deployment = _plan(policy=REPLACE)
         model = dataclasses.replace(MODEL, launch=0.5)
         with unittest.mock.patch.object(
-            _Draws, "launch_fails", lambda _, __, key: key == (1, 1, 0, 0)
+            Draws, "launch_fails", lambda _, __, key: key == (1, 1, 0, 0)
         ):
             history = _simulate(deployment, {("A", 0, 0, 0): 2}, model)
         self.assertEqual([f.cause for f in history.failures], ["launch"])

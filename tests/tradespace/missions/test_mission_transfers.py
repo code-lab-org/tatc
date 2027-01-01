@@ -47,7 +47,7 @@ from tatc.tradespace.missions.expectations import (
     exact_expectations,
 )
 from tatc.tradespace.missions.mission import Capability, MissionWindows
-from tatc.tradespace.missions.simulation import _Simulation
+from tatc.tradespace.missions.simulation._lives import Lives
 from tatc.tradespace.missions.transfers import check_transfers
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -472,7 +472,7 @@ class TestTransfersMeetFailures(unittest.TestCase):
             # (the replacement in plane 0, which takes months to arrive, fails)
             return 0.01 if (plane, generation) == (0, 1) and start > 0 else math.inf
 
-        with unittest.mock.patch.object(_Simulation, "_life", live):
+        with unittest.mock.patch.object(Lives, "draw", live):
             history = deployment.simulate(FailureModel(ExponentialLifetime(1)), 0)
         self.assertEqual(history.failures, [])
         (lost,) = {l.time for l in history.launches if l.purpose == "replacement"}

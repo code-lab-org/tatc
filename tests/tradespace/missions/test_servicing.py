@@ -46,7 +46,7 @@ from tatc.tradespace.missions.expectations import (
     exact_expectations,
 )
 from tatc.tradespace.missions.mission import Arrival, Capability
-from tatc.tradespace.missions.simulation import _Simulation
+from tatc.tradespace.missions.simulation import Simulation
 from tatc.tradespace.missions.spares._simulation import get_warmup
 from tatc.tradespace.missions.spares._steady_state import (
     _get_backorders,
@@ -123,7 +123,7 @@ def _simulate(deployment, lives=None, refused=(), instruments=None):
         ExponentialLifetime(1),
         instruments={name: ExponentialLifetime(1) for name in names} or None,
     )
-    return _Simulation(deployment, model, 0, uniforms).run()
+    return Simulation(deployment, model, 0, uniforms).run()
 
 
 class _Case(unittest.TestCase):
@@ -527,9 +527,9 @@ class TestRepair(_Case):
         deployment = _plan(policy={"servicing": REPAIR})
         deployment.transfers = MissionTransfers()
         for arrival, repaired in ((0.5, False), (0.05, True)):
-            simulation = _Simulation(deployment, FailureModel(), 0)
+            simulation = Simulation(deployment, FailureModel(), 0)
             simulation.end = 10
-            simulation._up(0, 0, 0)
+            simulation.up(0, 0, 0)
             simulation.slots[0, 0].craft.fails = 0.1
             simulation.drifting[0, 0] = 0
             simulation.history.transfers.append(

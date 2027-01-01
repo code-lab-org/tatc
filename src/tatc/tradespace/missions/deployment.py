@@ -61,7 +61,7 @@ from .failures import FailureModel, RestorationPolicy
 from .mission import Capability, Decision, MissionHistory, Phase
 from .propellant import PropellantSupply, check_propellant
 from ..processes import Threshold
-from .simulation import Sampling, _check_sampling, _Sampler, _Simulation
+from .simulation import Sampler, Sampling, Simulation, check_sampling
 from .respacing import PlaneSpacing
 from .resupply import JointResupply, ParkingOrbit, check_orders, plan_parking
 from .servicing import check_servicing
@@ -450,7 +450,7 @@ class Deployment:
                 "nothing fails or is late without a seed: give the simulation of "
                 + "failures one"
             )
-        return _Simulation(self, model, seed, scenario=scenario).run()
+        return Simulation(self, model, seed, scenario=scenario).run()
 
     def scenario_count(self) -> int:
         """
@@ -550,7 +550,7 @@ class Deployment:
             np.nan_to_num(decided, nan=-np.inf), axis=0, return_inverse=True
         )
         histories = [
-            _Simulation(
+            Simulation(
                 self,
                 FailureModel(),
                 None,
@@ -638,7 +638,7 @@ class Deployment:
                 without a seed), the sampling is unknown, or a stress is not
                 positive.
         """
-        _check_sampling(histories, sampling, stress, launch_stress)
+        check_sampling(histories, sampling, stress, launch_stress)
         if seed is None:
             if histories > 1:
                 raise ValueError(
@@ -651,12 +651,12 @@ class Deployment:
         # the permutations of the strata, shared by the histories of the replicate
         orders: dict = {}
         return [
-            _Simulation(
+            Simulation(
                 self,
                 model,
                 (seed, k),
                 (
-                    _Sampler(seed, k, histories, orders)
+                    Sampler(seed, k, histories, orders)
                     if sampling == "stratified"
                     else None
                 ),

@@ -29,7 +29,8 @@ from tatc.tradespace.missions.expectations import (
     ExactExpectationsError,
     exact_expectations,
 )
-from tatc.tradespace.missions.simulation import _Simulation
+from tatc.tradespace.missions.simulation import Simulation
+from tatc.tradespace.missions.simulation._launches import Launches
 
 FLY_ON = RestorationPolicy(restore=False, detection_years=0.1)
 
@@ -241,9 +242,9 @@ class TestLateLaunches(unittest.TestCase):
         model = FailureModel(launch=0.002, stand_down_years=3.0013)
         patch = unittest.mock.patch.object
         with (
-            patch(_Simulation, "_launch_fails", lambda _, *key: key[1] == 0),
+            patch(Launches, "fails", lambda _, *key: key[1] == 0),
             patch(
-                _Simulation, "_push", autospec=True, side_effect=_Simulation._push
+                Simulation, "schedule", autospec=True, side_effect=Simulation.schedule
             ) as push,
         ):
             history = queue.simulate(model, 0)
