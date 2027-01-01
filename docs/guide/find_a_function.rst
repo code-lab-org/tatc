@@ -196,6 +196,9 @@ Mission Design and Trade Studies
    * - What do orbit planes save if they share the spares on the ground?
      - :py:obj:`~tatc.tradespace.SharedStockModel`, :py:obj:`~tatc.tradespace.OrderPolicy` (its `shared_ground`)
      - :doc:`/validation/trade_studies/ValidateSharedSpares`
+   * - What do several constellations save if they share launches of spares?
+     - :py:obj:`~tatc.tradespace.JointSupplyChain`, :py:obj:`~tatc.tradespace.JointSparesPolicy`, :py:obj:`~tatc.tradespace.evaluate_joint_spares`, :py:obj:`~tatc.tradespace.simulate_joint_spares`
+     - :doc:`/validation/trade_studies/ValidateJointSpares`
    * - How many spares should each plane have, from where, and what does the constellation see with them?
      - :py:obj:`~tatc.tradespace.SparesPolicy`, :py:obj:`~tatc.tradespace.RestorationPolicy` (its `resupply`), :py:obj:`~tatc.tradespace.evaluate_spares`, :py:obj:`~tatc.tradespace.simulate_spares`, :py:obj:`~tatc.tradespace.SupplyChain` (its `spare_failure_rate`)
      - :doc:`/validation/trade_studies/ValidateSparesCoverage`, :doc:`/validation/trade_studies/ValidateSparesMultiEchelon`
