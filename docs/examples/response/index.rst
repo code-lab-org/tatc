@@ -19,6 +19,9 @@ agile satellites to image them:
    and new requests arrive, which keep the images to which the satellites are
    committed; how often to replan; and the wait for a contact to command each
    satellite.
+#. :doc:`CompareResponses`: more satellites, maneuvers, and launches on demand
+   compared on the same events, by the times of their first observations and by
+   their costs; and the flyovers of a place that a maneuver or a launch gives.
 
 .. toctree::
   :hidden:
@@ -26,3 +29,4 @@ agile satellites to image them:
   RespondToEvents.ipynb
   CheckPlanResources.ipynb
   ReplanTasks.ipynb
+  CompareResponses.ipynb

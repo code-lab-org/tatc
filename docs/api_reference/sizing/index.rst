@@ -103,6 +103,20 @@ Orbit Transfers
 
 .. autopydantic_model:: tatc.sizing.OrbitManeuver
 
+Flyovers and Launches on Demand
+-------------------------------
+
+.. autofunction:: tatc.sizing.find_flyovers
+
+.. autoclass:: tatc.sizing.Flyover
+   :members: get_transfer
+
+.. autofunction:: tatc.sizing.plan_launch
+
+.. autofunction:: tatc.sizing.compute_launch_orbit
+
+.. autoclass:: tatc.sizing.LaunchPlan
+
 Station-Keeping
 ---------------
 

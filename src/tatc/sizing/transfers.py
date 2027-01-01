@@ -34,7 +34,7 @@ from ..utils.orbital import (
 )
 from .orbits import MAX_ECCENTRICITY, OrbitError
 
-_DEEP_SPACE_PERIOD_S = 225 * 60
+DEEP_SPACE_PERIOD_S = 225 * 60
 """The orbit period (seconds) from which SGP4 adds the pull of the Moon and the
 Sun, which transfers leave out."""
 
@@ -408,7 +408,7 @@ class _Problem:
         Gets semimajor axes at which to drift, in order: from the lowest to
         the highest, closer near those of the initial and final orbits.
         """
-        highest = float(mean_motion_to_semimajor_axis(360 / _DEEP_SPACE_PERIOD_S))
+        highest = float(mean_motion_to_semimajor_axis(360 / DEEP_SPACE_PERIOD_S))
         low, high = sorted((self.initial, self.final))
         axes = {self.initial, self.final}
         axes.update(np.linspace(low, high, 33).tolist())
@@ -623,7 +623,7 @@ def _check_arguments(
             f"of {eccentricity:.4g} (above {MAX_ECCENTRICITY})"
         )
     period = float(semimajor_axis_to_orbit_period(max(initial, final)))
-    if period >= _DEEP_SPACE_PERIOD_S:
+    if period >= DEEP_SPACE_PERIOD_S:
         raise OrbitError(
             "transfers are between orbits of periods below 225 minutes, not "
             f"{period / 60:.4g} minutes"

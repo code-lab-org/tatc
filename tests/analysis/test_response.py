@@ -1643,3 +1643,56 @@ class TestCommandedResponses(unittest.TestCase):
                 satellites, events, downlinks=DOWNLINKS, during_contact=during
             )
             pd.testing.assert_series_equal(found["delivered"], expected["delivered"])
+
+
+class TestEventColumn(unittest.TestCase):
+    """Observations made only because of one event."""
+
+    def setUp(self):
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        place = Point(10, 20)
+        self.events = gpd.GeoDataFrame(
+            {"onset": [start, start]},
+            geometry=[place, place],
+            index=["x", "y"],
+            crs="EPSG:4326",
+        )
+        self.looks = pd.DataFrame(
+            {
+                "target_hash": hash_geometry(place),
+                "epoch": [start + timedelta(hours=hours) for hours in (1, 2, 3, 4)],
+                "only": ["y", "x", None, "z"],
+            }
+        )
+
+    def test_responses(self):
+        found = compute_event_responses(self.looks, self.events, event_column="only")
+        self.assertEqual(list(found.looks), [2, 2])
+        self.assertEqual(
+            list(found.response), [pd.Timedelta(hours=2), pd.Timedelta(hours=1)]
+        )
+        every = compute_event_responses(self.looks, self.events)
+        self.assertEqual(list(every.looks), [4, 4])
+
+    def test_numbered_events(self):
+        # labels that are numbers, with some missing (and so not integers)
+        found = compute_event_responses(
+            self.looks.assign(only=[1, 0, None, 7]),
+            self.events.reset_index(drop=True),
+            event_column="only",
+        )
+        self.assertEqual(list(found.looks), [2, 2])
+
+    def test_without_observations(self):
+        found = compute_event_responses(
+            self.looks.iloc[:0], self.events, event_column="only"
+        )
+        self.assertEqual(list(found.looks), [0, 0])
+
+    def test_invalid(self):
+        with self.assertRaises(ValueError):
+            compute_event_responses(self.looks, self.events, event_column="other")
+        with self.assertRaises(ValueError):
+            compute_event_responses(
+                self.looks, self.events.set_axis(["x", "x"]), event_column="only"
+            )

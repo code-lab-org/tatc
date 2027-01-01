@@ -75,6 +75,12 @@ Orbits and Propagation
      - Losses of altitude 1.01 and 1.11 times those predicted (medians) from Planet's ballistic coefficients; the 36
        satellites spread in 55 days, against 57 predicted, and the 44 in 113 days (147 evenly), against a least time of
        94 (:doc:`orbits/ValidatePhasingFlock`)
+   * - Flyovers and launches on demand (`find_flyovers`, `plan_launch`, `compute_launch_orbit`)
+     - Published maneuvers of one satellite over Los Angeles and of four over two national parks (computed, not flown);
+       25 launches from 12 sites in the last weeks of 2026
+     - Soonest flyovers within 0.01 hours of those published for 43 to 63 m/s, and over both parks within 0.0003 days;
+       the nodes of launched orbits within 0.9 deg (median) and 4.1 deg (most) of those predicted from their liftoffs
+       (:doc:`orbits/ValidateFlyoversLaunches`)
    * - Drifting orbits
      - Terra, since its inclination adjustments ended
      - A single TLE reproduces the local time drift (39.5 vs. 37.3 minutes per year) within 0.3 minutes over three
@@ -1014,6 +1020,10 @@ Not Modeled
 * Forecast errors in the choice of maneuvers: `ManeuverPlanner` knows every
   event from the first decision. To count what a forecast misses, plan for the
   events forecast, and analyze those that take place with the plan's satellites.
+* Events that compete for the same satellites in `compare_responses`, which
+  takes each event alone, from the nominal places of the satellites, and moves
+  one satellite at most. Its launches never fail or slip, and the whole
+  comparison is tested only on constructed cases, as no published one was found.
 * Acquisition plans, downlink processing time, and data gaps.
 * The Sun's interference with optical crosslinks: `collect_crosslinks` takes
   lines of sight regardless of the Sun's direction (Kling et al. find its

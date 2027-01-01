@@ -37,7 +37,7 @@ from .simple import Instrument
 _MAX_SWEEP_PART = 30
 
 
-def _cone_ray(cone_angle: float, azimuth: float) -> tuple[float, float]:
+def get_cone_ray(cone_angle: float, azimuth: float) -> tuple[float, float]:
     """
     Gets the roll and pitch angles (degrees) of a rigidly rotated view
     centered on a ray at a cone angle and scan azimuth (degrees).
@@ -301,7 +301,7 @@ class ConicalInstrument(Instrument):
             # rays as (shift fraction, cone azimuth) pairs, projected together
             # for each shift fraction
             shifts = np.array([f for f, _ in rays])
-            angles = np.array([_cone_ray(self.cone_angle, a) for _, a in rays])
+            angles = np.array([get_cone_ray(self.cone_angle, a) for _, a in rays])
             geos = np.empty((2, len(rays)) + np.shape(orbit_track.t))  # type: ignore
             for f in np.unique(shifts):
                 index = np.flatnonzero(shifts == f)
@@ -595,7 +595,7 @@ class ConicalInstrument(Instrument):
         Returns:
             skyfield.toposlib.GeographicPosition: The instrument footprint center.
         """
-        roll, pitch = _cone_ray(self.cone_angle, self.scan_center_azimuth)
+        roll, pitch = get_cone_ray(self.cone_angle, self.scan_center_azimuth)
         return compute_projected_ray_position(
             orbit_track,
             0,
