@@ -24,7 +24,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from ...._core.angles import wrap_degrees
+from ...._core.angles import wrap_degrees, wrap_half
 from ...._core.time import (
     check_aware,
     get_elapsed_time,
@@ -182,8 +182,8 @@ class _Places:
         )
         return (
             after.inclination - before.inclination,
-            _wrap_half(after.ra_of_asc_node - before.ra_of_asc_node),
-            _wrap_half(
+            wrap_half(after.ra_of_asc_node - before.ra_of_asc_node),
+            wrap_half(
                 get_argument_of_latitude(self.get_orbit(target), time)
                 - get_argument_of_latitude(self.get_orbit(source), time)
             ),
@@ -218,7 +218,7 @@ class _Places:
             maneuvers += change.maneuvers
             if time > deadline:
                 return None
-        phase = _wrap_half(
+        phase = wrap_half(
             get_argument_of_latitude(self.get_orbit(target), time)
             - get_argument_of_latitude(orbit, time)
         )
@@ -249,11 +249,6 @@ class _Places:
             inclination,
             transfer.drift_altitude,
         )
-
-
-def _wrap_half(angle: float) -> float:
-    """Wraps an angle to [-180, 180) degrees."""
-    return (angle + 180) % 360 - 180
 
 
 class ManeuverPlanner:  # pylint: disable=too-few-public-methods

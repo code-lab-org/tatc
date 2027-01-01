@@ -26,6 +26,10 @@ MAX_ECCENTRICITY = 0.01
 as circular at its mean altitude (see `compute_delta_v_budget` and
 `compute_longest_eclipse_fraction`)."""
 
+DEEP_SPACE_PERIOD_S = 225 * 60
+"""The orbit period (seconds) from which SGP4 adds the pull of the Moon and the
+Sun, which transfers leave out."""
+
 
 class OrbitError(ValueError):
     """

@@ -12,19 +12,13 @@ from datetime import datetime, timedelta
 
 import numpy as np
 
-from .._core.angles import wrap_degrees
+from .._core.angles import wrap_degrees, wrap_half
 from .._core.time import check_aware, shift_time
 from ..constants import EARTH_MEAN_RADIUS, EARTH_MU
 from ..schemas.orbit import AllOrbits, GeneralPerturbationsOrbit
-from .transfers import (
-    OrbitManeuver,
-    OrbitTransfer,
-    _check_arguments,
-    _get_active_elements,
-    _get_rates,
-    _propagate,
-    _wrap_half,
-)
+from ._secular import get_active_elements, get_rates, propagate
+from ._transfer_plans import check_arguments
+from .transfers import OrbitManeuver, OrbitTransfer
 
 
 def _get_crossing(
@@ -124,20 +118,20 @@ def plan_plane_change(
             transfer.delta_v
     """
     check_aware("start", start)
-    elements, switches = _get_active_elements(orbit.to_gp_orbit(), start)
+    elements, switches = get_active_elements(orbit.to_gp_orbit(), start)
     active = elements[-1]
     axis = float(active.get_semimajor_axis())
-    _check_arguments(active.eccentricity, axis, axis, {}, 1)
+    check_arguments(active.eccentricity, axis, axis, {}, 1)
     inclination = active.inclination + inclination_change
     if not 0 <= inclination <= 180:
         raise ValueError("the final inclination must be from 0 to 180 degrees")
     angle, first, last = _get_crossing((active.inclination, inclination), node_change)
     speed = 2 * math.sqrt(EARTH_MU / axis) * math.sin(math.radians(angle) / 2)
-    rates = _get_rates(axis, active.inclination, active.eccentricity)
-    final = _get_rates(axis, inclination, active.eccentricity)
+    rates = get_rates(axis, active.inclination, active.eccentricity)
+    final = get_rates(axis, inclination, active.eccentricity)
     wait = 0.0
     if angle > 0:
-        before = _propagate(active, start)
+        before = propagate(active, start)
 
         def get_wait(latitude: float) -> float:
             # (again, as the perigee turns until then)
@@ -150,7 +144,7 @@ def plan_plane_change(
 
         wait = min(get_wait(first), get_wait(first + 180))
         time = shift_time(start, timedelta(seconds=wait))
-        moved = _propagate(active, time, inclination=inclination)
+        moved = propagate(active, time, inclination=inclination)
         # (the burn keeps the position, and so the angle from the perigee)
         elements.append(
             moved.model_copy(
@@ -196,9 +190,7 @@ def plan_plane_change(
         drift_altitude=altitude,
         drift_time=timedelta(seconds=wait),
         node_change=node_change + (rates.node - final.node) * wait,
-        phase_change=_wrap_half(
-            last - first + (rates.latitude - final.latitude) * wait
-        ),
+        phase_change=wrap_half(last - first + (rates.latitude - final.latitude) * wait),
         orbit=GeneralPerturbationsOrbit(
             elements=elements,
             remove_drag=True,

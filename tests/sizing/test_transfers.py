@@ -15,7 +15,6 @@ import numpy as np
 from tatc.analysis import collect_downlinks, collect_observations
 from tatc.constants import EARTH_MEAN_RADIUS, EARTH_MU
 from tatc.schemas import (
-    GeneralPerturbationsOrbit,
     CircularOrbit,
     GeneralPerturbationsOrbit,
     GeosynchronousOrbit,
@@ -37,7 +36,7 @@ from tatc.sizing import (
     plan_transfer,
     plan_transfer_to,
 )
-from tatc.sizing.transfers import _split_hohmann
+from tatc.sizing._transfer_plans import split_hohmann
 from tatc.utils import compute_hohmann_delta_v
 
 START = datetime(2027, 1, 1, tzinfo=timezone.utc)
@@ -253,7 +252,7 @@ class TestPlanTransfer(unittest.TestCase):
         for altitudes in ((510e3, 560e3), (516e3, 2752e3), (5900e3, 500e3)):
             with self.subTest(altitudes=altitudes):
                 radii = [EARTH_MEAN_RADIUS + altitude for altitude in altitudes]
-                times = _split_hohmann(*radii)
+                times = split_hohmann(*radii)
                 self.assertAlmostEqual(
                     sum(times), math.pi * math.sqrt((sum(radii) / 2) ** 3 / EARTH_MU), 6
                 )

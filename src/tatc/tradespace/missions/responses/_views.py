@@ -37,7 +37,7 @@ from ....sizing import get_mean_elements
 from ....sizing._drag_release import get_normals
 from ....sizing._ground_passes import SolarLimits
 from ....sizing.orbits import MAX_ECCENTRICITY, OrbitError
-from ....sizing.transfers import DEEP_SPACE_PERIOD_S
+from ....sizing.orbits import DEEP_SPACE_PERIOD_S
 from ....utils import compute_earth_central_angle
 from ....utils._rays import compute_projected_rays
 from ....utils.projection import ViewGeometry

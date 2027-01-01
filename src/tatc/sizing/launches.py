@@ -34,7 +34,7 @@ from ._ground_passes import (
     get_solar_elevation,
     get_solar_elevation_below,
 )
-from .transfers import _get_rates
+from ._secular import get_rates
 
 _STEP_S = 60.0
 """The step (seconds) of the delays of a launch for the light of its flyover."""
@@ -364,7 +364,7 @@ def find_launches(
         ]
     found = []
     for value in reached:
-        rates = _get_rates(EARTH_MEAN_RADIUS + altitude, value, 0.0)
+        rates = get_rates(EARTH_MEAN_RADIUS + altitude, value, 0.0)
         turning = get_node_rate(rates.node)
         for ascending in directions:
             angle, latitude = _get_site_angles(origin.latitude, value, ascending)
