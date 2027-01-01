@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -37,6 +37,7 @@ from .stocking import (
     MOST_STATES,
     StockTable,
     check_size,
+    compute_full_chance,
     place_arrivals,
     solve_stocks,
 )
@@ -45,6 +46,7 @@ _TOO_MANY = (
     "the policy orders more satellites than the model allows (see max_order, "
     + "max_spares, and max_ground)"
 )
+_LIKELY = 0.01  # (the probability that a limit is reached of which to warn)
 _METRICS = ("cost", "satellites", "launches", "missing", "spares", "ground")
 
 
@@ -480,7 +482,9 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
         max_order (int | None): The most satellites ordered at a review, or `None` for
             those of a launch.
         max_ground (int): The most satellites on the ground and in production, or 0 to
-            launch each once it is built.
+            launch each once it is built. This also limits each purchase. A warning tells
+            if the best policy is likely to reach the limit, or costs more than one that
+            launches each satellite once it is built.
         launch_years (float): The part of the lead time from the decision to launch a
             satellite on the ground to its arrival, rounded to whole reviews.
         ground_cost (float): The cost of a year of each satellite on the ground.
@@ -682,17 +686,46 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
             len(_METRICS),
         )
 
-    def _warn(self, most: int, ground: int = -1) -> None:
-        """Warns if the best policy has the most spares that the model allows, in orbit
-        or on the ground."""
-        for name, count in (("max_spares", most), ("max_ground", ground)):
-            limit = getattr(self, name)
-            if count >= limit and (name == "max_spares" or limit > 0):
-                warnings.warn(
-                    f"the best policy has {name} ({limit}) spares, and may cost less "
-                    + f"with more: increase {name}, unless a plane cannot have more",
-                    stacklevel=3,
-                )
+    def _warn(self, most: int) -> None:
+        """Warns if the best policy has the most spares that the model allows."""
+        if most >= self.max_spares:
+            warnings.warn(
+                f"the best policy has max_spares ({self.max_spares}) spares, and may "
+                + "cost less with more: increase max_spares, unless a plane cannot "
+                + "have more",
+                stacklevel=3,
+            )
+
+    def _warn_ground(self, plan: OrderPlan) -> None:
+        """Warns if the limit of the satellites on the ground and in production is likely
+        to matter to the best plan: if it reaches the limit (also during the mission), or
+        costs more than launching each satellite once it is built, which it could do with
+        a higher one."""
+        problem, table = self._get_problem(), plan.table
+        chance = compute_full_chance(
+            problem["transitions"],
+            (table.launches, table.purchases),
+            (self.satellites + plan.spares, plan.ground_spares),
+            self.flight,
+            problem["arrivals"],
+        )
+        found = f"reaches max_ground ({self.max_ground})" if chance > _LIKELY else None
+        if found is None:
+            try:
+                # pylint: disable-next=protected-access
+                without = replace(self, max_ground=0)._get_plan(None)
+            except ValueError:  # (too many states, as it has no smaller stocks)
+                return
+            least, cost = (item.metrics()["cost"] for item in (without, plan))
+            if cost <= least + 1e-6 * max(abs(least), 1):
+                return
+            found = f"costs more with max_ground ({self.max_ground}) than without"
+        warnings.warn(
+            f"the best policy {found} satellites on the ground and in production, and "
+            + "may cost less with more: increase max_ground, unless a plane cannot have "
+            + "more",
+            stacklevel=3,
+        )
 
     def _get_stock_plan(
         self,
@@ -769,7 +802,9 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
             OrderPlan: the orders, and their expected results
         """
         plan = self._get_stock_plan() if self.max_ground else self._get_plan(None)
-        self._warn(plan.spares, plan.ground_spares)
+        self._warn(plan.spares)
+        if self.max_ground:
+            self._warn_ground(plan)
         return plan
 
     def evaluate(
@@ -794,7 +829,7 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
 
         Raises:
             ValueError: If it orders, or launches with the plane, more satellites than
-                the model allows.
+                the model allows, or launches those on the ground in another time.
         """
         rule = policy.rule if isinstance(policy, OrderPolicy) else policy
         keeps = self.max_ground > 0 and not isinstance(
@@ -805,6 +840,13 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
         if (spares or 0) > self.max_spares or (ground or 0) > self.max_ground * keeps:
             raise ValueError(_TOO_MANY)
         if keeps:
+            if isinstance(policy, OrderPolicy):
+                step = self.years / self.periods
+                if round(policy.launch_years / step) != self.flight:
+                    raise ValueError(
+                        f"the policy launches satellites in {policy.launch_years} years, "
+                        + f"and the model in {self.launch_years} (see launch_years)"
+                    )
             return self._evaluate_stocks(OrderPolicy(rule).decide, spares, ground)
         self._check()
         levels, size = self.satellites + self.max_spares + 1, self.largest + 1

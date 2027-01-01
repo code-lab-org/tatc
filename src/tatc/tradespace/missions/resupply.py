@@ -398,6 +398,7 @@ class Stocks:
         self.ground = [0] * count
         self.grounded = [self.begin] * count
         self.building: list[list[float]] = [[] for _ in range(count)]
+        self.ready: set[int] = set()  # (planes that have not decided since any were)
         self.seeking = [0] * count
         # the orders of planes on hand in each parking orbit, those that wait for
         # them (by plane), and the orders of the parking orbit from the ground; and
@@ -417,8 +418,8 @@ class Stocks:
             self.order_parking(time, parking)
 
     def expect(self, launches: Sequence[Launch], time: float = 0.0) -> None:
-        """Planned launches (at a time) carry the first spares of planes, and the first
-        of a type starts its parking orbits."""
+        """Planned launches, whose production may start at a time, carry the first spares
+        of planes, and the first of a type starts its parking orbits."""
         for parking, item in enumerate(self.parking):
             times = [launch.time for launch in launches if launch.kind == item.kind]
             if times and self.since[parking] is None:
@@ -433,16 +434,17 @@ class Stocks:
         for launch in launches:
             self.watch(launch.time, launch.plane, time)
 
-    def watch(self, time: float, plane: int, now: float) -> None:
+    def watch(self, time: float, plane: int, start: float) -> None:
         """A plane that orders spares by a rule first decides at a time, if it does not
-        already: once it is launched, or filled by satellites of other planes, as is
-        known now, when its first satellites on the ground are produced."""
+        already: once it is launched, or filled by satellites of other planes. Its first
+        satellites on the ground are produced from the start of its production, after
+        those launched (which are to be produced before)."""
         policy = self.policies[plane]
         if plane not in self.reviewed and isinstance(policy, OrderPolicy):
             self.reviewed.add(plane)
             if policy.ground_spares > 0:
                 count = policy.ground_spares
-                ready = self.simulation.stock_spares(now, plane, count)
+                ready = self.simulation.stock_spares(start, plane, count)
                 self._build(plane, ready, count)
             self.simulation.push_stocks(time, "review", plane, last=True)
 
@@ -521,21 +523,24 @@ class Stocks:
         self.ground[plane] += change
         self.grounded[plane] = time
 
-    def _collect(self, time: float, plane: int) -> bool:
-        """The satellites in production that are ready are on the ground: returns
-        whether any are."""
+    def _collect(self, time: float, plane: int) -> None:
+        """The satellites in production that are ready are on the ground."""
         building = self.building[plane]
         count = sum(ready <= time for ready in building)
         if count > 0:
             del building[:count]
             self._stock(time, plane, count)
-        return count > 0
+            self.ready.add(plane)
 
     def stock(self, time: float, plane: int) -> None:
         """Satellites bought for a plane are ready, for which it decides again, unless
-        it does at reviews."""
-        if plane not in self.simulation.retired and self._collect(time, plane):
-            if plane in self.deciding and self.policies[plane].review_years is None:
+        it does at reviews, or did at the same time."""
+        if plane in self.simulation.retired:
+            return
+        self._collect(time, plane)
+        # (which the decision of another plane may have done, see `_state`)
+        if plane in self.ready and plane in self.deciding:
+            if self.policies[plane].review_years is None:
                 self._decide(time, plane)
 
     def review(self, time: float, plane: int) -> None:
@@ -585,7 +590,9 @@ class Stocks:
     def _decide(self, time: float, plane: int) -> None:
         """A plane orders as many spares as its rule decides."""
         policy = self.policies[plane]
-        count = policy.decide(self._state(time, plane))
+        state = self._state(time, plane)
+        self.ready.discard(plane)
+        count = policy.decide(state)
         capacity = self.simulation.manifest.capacity(plane)
         if isinstance(count, PlaneOrder):
             self._launch(time, plane, count.launch, capacity)

@@ -37,7 +37,7 @@ from tatc.tradespace import (
     policy_space,
 )
 from tatc.tradespace.missions.replenishment import solve_orders
-from tatc.tradespace.missions.stocking import solve_stocks
+from tatc.tradespace.missions.stocking import compute_full_chance, solve_stocks
 from tests.tradespace.missions.test_failures import _walker
 
 # (most models here have few spares, to be solved sooner)
@@ -75,7 +75,7 @@ def _plan(resupply, years=10.0, planes=2, per_plane=3, **fields):
     """The deployment of a mission with a policy of spares."""
     schedule = {
         name: fields.pop(name)
-        for name in ("launch_capacity", "sustained")
+        for name in ("launch_capacity", "sustained", "production_rate", "lot_years")
         if name in fields
     }
     stages = fields.pop("stages", ())
@@ -576,6 +576,72 @@ class TestSolveStocks(unittest.TestCase):
             self.assertTrue(np.all(other >= values - 1e-9))
         self.assertTrue(np.all(tables[0] <= np.minimum(ground, 3 - level)))
 
+    def test_end(self):
+        """None are launched or bought that arrive at the end, whatever it saves."""
+        for flight, production in ((0, 1), (1, 1), (2, 1), (1, 3)):
+            levels = np.arange(3)
+            _, launches, purchases = solve_stocks(
+                binom.pmf(levels, levels[:, None], 0.9),
+                5.0 * (2 - levels),
+                0.0 * levels,
+                0.0 * levels,
+                3.0 * levels,
+                8,
+                flight=flight,
+                production=production,
+            )
+            with self.subTest(flight=flight, production=production):
+                self.assertEqual(launches[8 - flight :].max(initial=0), 0)
+                self.assertEqual(purchases[8 - flight - production :].max(), 0)
+                self.assertGreater(launches[7 - flight].max(), 0)
+                self.assertGreater(purchases[7 - flight - production].max(), 0)
+
+    def test_full_chance(self):
+        """The chance of a full stock on the ground is that of stocks drawn at random."""
+        rng = np.random.default_rng(0)
+        levels = np.arange(4)
+        falls = binom.pmf(levels, levels[:, None], 0.8)
+        for flight, production, lost in (
+            (0, 1, 0.0),
+            (1, 2, 0.3),
+            (2, 1, 0.3),
+            (2, 3, 0),
+        ):
+            arrivals = binom.pmf(levels, levels[:, None], 1 - lost)
+            # (launches and purchases at random, as many as possible or fewer)
+            slots = max(flight - 1, 0)
+            grids = np.indices((10, *[4] * (slots + production + 1)))[1:]
+            above, ground = grids[: slots + 1].sum(axis=0), grids[slots + 1]
+            launches = np.minimum(ground, np.maximum(3 - above, 0))
+            launches = np.minimum(launches, rng.integers(0, 4, launches.shape))
+            room = np.maximum(3 - grids[slots + 1 :].sum(axis=0) + launches, 0)
+            tables = launches, np.minimum(room, rng.random(room.shape) < 0.4)
+            found = compute_full_chance(falls, tables, (2, 0), flight, arrivals)
+            full = 0
+            for _ in range(4000):
+                level, ground, reached = 2, 0, False
+                flying, building = [0] * max(flight - 1, 0), [0] * (production - 1)
+                for review in range(10):
+                    index = (review, level, *flying, ground, *building)
+                    launch, buy = (int(table[index]) for table in tables)
+                    flying, building = [*flying, launch], [*building, buy]
+                    ground -= launch
+                    reached |= ground + sum(building) == 3
+                    if flight == 0:
+                        level += rng.binomial(flying.pop(0), 1 - lost)
+                    level = rng.binomial(level, 0.8)
+                    if flight > 0:
+                        level += rng.binomial(flying.pop(0), 1 - lost)
+                    ground += building.pop(0)
+                full += reached
+            error = (found * (1 - found) / 4000) ** 0.5
+            with self.subTest(flight=flight, production=production):
+                self.assertTrue(0.01 < found < 0.99)
+                self.assertAlmostEqual(found, full / 4000, delta=4 * error)
+        full = np.zeros((3, 4, 4), dtype=int)
+        self.assertEqual(compute_full_chance(falls, (full, full), (3, 3)), 1.0)
+        self.assertEqual(compute_full_chance(falls, (full, full), (3, 2)), 0.0)
+
     def test_invalid(self):
         """Problems that are too large, or without production, raise errors."""
         with self.assertRaises(ValueError):
@@ -801,6 +867,124 @@ class TestGroundSpares(unittest.TestCase):
         for changes in ({"max_ground": -1}, {"launch_years": 1.0}):
             with self.subTest(**changes), self.assertRaises(ValueError):
                 dataclasses.replace(GROUND, **changes)
+
+    def test_ready_together(self):
+        """Each plane decides once its satellites are ready, also if those of others are
+        then."""
+        decided = []
+
+        def rule(state):
+            decided.append((state.time, state.plane, state.missing, state.ground))
+            return _keep(1)(state)
+
+        seen = 0
+        for seed in range(30):
+            decided.clear()
+            deployment = _plan(OrderPolicy(rule), procurement_years=1.5, planes=3)
+            history = deployment.simulate(MODEL, seed)
+            # (each plane buys one at the start)
+            again = [item for item in decided if item[0] == 1.5]
+            self.assertEqual(len(again), len({plane for _, plane, *_ in again}))
+            bought = [p for p in history.production if p.begin == history.begin + 1.5]
+            self.assertLessEqual(len(bought), 3)
+            for _, plane, missing, ground in again:
+                self.assertEqual(ground, 1)
+                seen += missing > 0 and plane > 0
+            self.assertEqual({plane for _, plane, *_ in again}, {0, 1, 2})
+        self.assertGreater(seen, 5)
+
+    def test_stage_production(self):
+        """The satellites on the ground for the planes of a stage are produced after
+        those that it launches, and not before its lead time."""
+        rule = _keep(0)
+        for stage, fields, launched in (
+            # (one of the plane's four satellites and spares is not moved there)
+            (
+                {"reconfigure": [0], "transfer_years": 0.1},
+                {"production_rate": 3},
+                2 + 1 / 3,
+            ),
+            ({"reconfigure": [0], "transfer_years": 0.1, "lead_years": 3}, {}, 5.0),
+            ({"lead_years": 3.0}, {}, 5.0),
+            ({"lead_years": 3.0}, {"lot_years": 0.5}, 5.5),
+        ):
+            policy = OrderPolicy(rule, spares=1, ground_spares=3)
+            history = _plan(policy, stages=[Stage([1], 2.0, **stage)], **fields)
+            history = history.simulate(FailureModel(), 1)
+            begin = history.begin
+            start = 2.0 + stage.get("lead_years", 0.0)
+            (flown,) = (l for l in history.launches if l.plane == 1)
+            made = [p for p in history.production if p.begin >= begin + 1.0]
+            with self.subTest(stage=stage, **fields):
+                self.assertAlmostEqual(flown.time - begin, launched)
+                self.assertEqual([p.purpose for p in made], ["deployment", "spare"])
+                for item in made:
+                    self.assertGreaterEqual(item.begin, begin + start - 1e-9)
+                if "lot_years" not in fields:
+                    self.assertGreaterEqual(made[1].begin, made[0].end)
+
+    def test_launches_at_end(self):
+        """The plan has no launches that missions would not fly."""
+        for changes in (
+            {"launch_cost": 0, "ground_cost": 1, "max_ground": 3},
+            {"launch_cost": 1, "ground_cost": 3},
+        ):
+            model = dataclasses.replace(GROUND, **changes)
+            plan = model.optimize()
+            found = model.evaluate(plan.policy())
+            with self.subTest(**changes):
+                self.assertEqual(plan.metrics(), found.metrics())
+                self.assertEqual(
+                    plan,
+                    dataclasses.replace(found, first_spares=None, first_ground=None),
+                )
+
+    def test_launch_years(self):
+        """A policy is evaluated only with the time of launches of the model."""
+        model = dataclasses.replace(GROUND, max_ground=4)
+        for years in (0.5, 0.6):  # (the same number of reviews)
+            policy = OrderPolicy(_keep(1), launch_years=years)
+            self.assertEqual(
+                model.evaluate(policy).values.tolist(),
+                model.evaluate(_keep(1)).values.tolist(),
+            )
+        for years in (0.0, 3.0):
+            with self.assertRaisesRegex(ValueError, "see launch_years"):
+                model.evaluate(OrderPolicy(_keep(1), launch_years=years))
+
+    def test_limit(self):
+        """A plan warns if the limit on the ground binds during the mission."""
+        model = ReplenishmentModel(
+            satellites=6,
+            failure_rate=0.2,
+            years=12,
+            lead_years=1,
+            satellite_cost=5,
+            launch_cost=40,
+            shortage_cost=30,
+            max_spares=8,
+            launch_years=0.5,
+            review_years=0.5,
+        )
+        costly = dataclasses.replace(
+            model, launch_cost=400, shortage_cost=60, max_ground=1
+        )
+        for item, expected in (
+            (dataclasses.replace(model, max_ground=1), "reaches max_ground (1)"),
+            (dataclasses.replace(model, max_ground=2), "reaches max_ground (2)"),
+            (dataclasses.replace(model, max_ground=14), None),
+            # (it buys none, as they would be launched one at a time)
+            (costly, "costs more with max_ground (1)"),
+        ):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                plan = item.optimize()
+            texts = [str(w.message) for w in caught if "max_ground" in str(w.message)]
+            with self.subTest(max_ground=item.max_ground, launch=item.launch_cost):
+                self.assertEqual(plan.ground_spares, 0)
+                self.assertEqual(len(texts), int(expected is not None))
+                self.assertTrue(all(expected in text for text in texts))
+                self.assertTrue(all(w.filename == __file__ for w in caught))
 
     def test_warning(self):
         """A plan that starts with the most satellites on the ground warns."""

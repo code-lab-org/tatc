@@ -667,8 +667,9 @@ class _Simulation:
         self.history.launches.sort(key=lambda launch: (launch.time, launch.plane))
         return self.history
 
-    def _plan(self, launches: Sequence[Launch], time: float = 0.0) -> None:
-        """Plans launches at a time (the records of a shared vehicle as one)."""
+    def _plan(self, launches: Sequence[Launch], start: float = 0.0) -> None:
+        """Plans launches (the records of a shared vehicle as one), whose production may
+        start at a time."""
         vehicles: dict[Any, list[Launch]] = {}
         for index, launch in enumerate(launches):
             key = (launch.vehicle, index if launch.vehicle is None else None)
@@ -682,7 +683,7 @@ class _Simulation:
                 for place, arrival in zip(launch.places, launch.arrivals):
                     self.replaced.setdefault(place, {})[launch.generation] = arrival
         if self.stocks is not None:
-            self.stocks.expect(launches, time)
+            self.stocks.expect(launches, start)
 
     def _on_stock(self, time: float, kind: Any, count: int) -> None:
         del time
@@ -873,8 +874,9 @@ class _Simulation:
         self._deploy(time, stage)
 
     def _on_deploy(self, time: float, key: tuple[float, float]) -> None:
+        del time
         planes = [p for p in self.together.pop(key) if p not in self.retired]
-        self._plan(self.manifest.deploy(planes, key[1], self.end), time)
+        self._plan(self.manifest.deploy(planes, key[1], self.end), key[1])
 
     def _on_fail(self, time: float, plane: int, position: int, generation: int) -> None:
         slot = self.slots[plane, position]
@@ -1546,8 +1548,8 @@ class _Simulation:
         return arrival
 
     def stock_spares(self, time: float, plane: int, count: int) -> float:
-        """Produces the first satellites on the ground for a plane, returning when they
-        are ready."""
+        """Produces the first satellites on the ground for a plane from a time,
+        returning when they are ready."""
         kind = self.deployment.planes[plane].kind
         return self.manifest.produce(time, kind, count, "spare")
 
@@ -1801,10 +1803,11 @@ class _Simulation:
             for _, (plane, _) in pairs:
                 filled[plane] = filled.get(plane, 0) + 1
             self._push(start, "reconfigure", retiring, pairs, stage.transfer_years)
-            for plane in filled if self.stocks is not None else ():
-                self.stocks.watch(start, plane, time)
         planes = [plane for plane in stage.planes if plane not in self.retired]
-        self._plan(self.manifest.deploy(planes, start, self.end, filled), time)
+        launches = self.manifest.deploy(planes, start, self.end, filled)
+        for plane in filled if self.stocks is not None else ():
+            self.stocks.watch(start, plane, start)
+        self._plan(launches, start)
 
     def _on_reconfigure(
         self,

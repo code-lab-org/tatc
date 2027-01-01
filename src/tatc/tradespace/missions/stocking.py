@@ -164,6 +164,70 @@ class StockTable:
         )
 
 
+def compute_full_chance(
+    transitions: np.ndarray,
+    decisions: tuple[np.ndarray, np.ndarray],
+    start: tuple[int, int],
+    flight: int = 1,
+    arrivals: np.ndarray | None = None,
+) -> float:
+    """
+    Computes the probability that a stock is at its limit of satellites on the ground
+    and in production at any review, once it has launched and bought some.
+
+    Args:
+        transitions (numpy.ndarray): The probability that the stock in orbit falls from
+            each level (rows) to each other (columns) over a period.
+        decisions (tuple[numpy.ndarray, numpy.ndarray]): The launches and the purchases,
+            as those of `solve_stocks`.
+        start (tuple[int, int]): The level in orbit and the satellites on the ground at
+            the first review.
+        flight (int): The periods from a launch to its arrival.
+        arrivals (numpy.ndarray | None): The probability that each number of satellites
+            (columns) arrives of each number launched (rows), or `None` if all do.
+
+    Returns:
+        float: the probability
+    """
+    launches, purchases = decisions
+    shape, slots = launches.shape[1:], max(flight - 1, 0)
+    levels, grounds = shape[0], shape[slots + 1]
+    flown = len(arrivals) if arrivals is not None else int(launches.max()) + 1
+    flown = max(flown, *shape[1 : slots + 1], 1)
+    bought = max(int(purchases.max()) + 1, *shape[slots + 2 :], 1)
+    arrivals = np.eye(flown) if arrivals is None else np.asarray(arrivals)
+    production = len(shape) - slots - 1
+    later = (levels, *[flown] * max(flight, 1), grounds, *[bought] * (production - 1))
+
+    def receive(chance: np.ndarray) -> np.ndarray:
+        """The chances once the first of those launched arrive."""
+        landed = np.moveaxis(np.tensordot(arrivals, chance, axes=(0, 1)), 0, 1)
+        found = np.zeros((levels, *chance.shape[2:]))
+        for level, count in np.ndindex(levels, flown):
+            found[min(level + count, levels - 1)] += landed[level, count]
+        return found
+
+    chance, full = np.zeros(shape), 0.0
+    chance[(start[0], *[0] * slots, start[1], *[0] * (production - 1))] = 1.0
+    for launched, added in zip(launches, purchases):
+        states = np.nonzero(chance)
+        chances, launch, buy = chance[states], launched[states], added[states]
+        ground, building = states[slots + 1] - launch, [*states[slots + 2 :], buy]
+        most = ground + sum(building) >= grounds - 1
+        full += float(chances[most].sum())
+        # (each history counts once)
+        chances = np.where(most, 0.0, chances)
+        ground = np.minimum(ground + building[0], grounds - 1)
+        then = (states[0], *states[1 : slots + 1], launch, ground, *building[1:])
+        chance = np.zeros(later)
+        np.add.at(chance, then, chances)
+        if flight == 0:
+            chance = np.tensordot(transitions, receive(chance), axes=(0, 0))
+        else:
+            chance = receive(np.tensordot(transitions, chance, axes=(0, 0)))
+    return full
+
+
 def solve_stocks(
     transitions: np.ndarray,
     period_costs: np.ndarray,
@@ -186,7 +250,8 @@ def solve_stocks(
     At each review, the satellites launched `flight` periods before arrive in orbit, and
     those bought `production` periods before on the ground. Some of those on the ground
     are then launched, and others bought. The level in orbit then falls at random until
-    the next review, as with `solve_orders`, whose orders are launched once built.
+    the next review, as with `solve_orders`, whose orders are launched once built. None
+    are launched or bought that could only arrive after the last review.
 
     Args:
         transitions (numpy.ndarray): The probability that the stock in orbit falls from
@@ -283,8 +348,12 @@ def solve_stocks(
     tables = np.zeros((2, periods, *shape), dtype=dtype)
     for review in reversed(range(periods)):
         found = np.full_like(values, np.inf)
+        flies = review + flight < periods
+        builds = review + flight + production < periods
         for launch, buy, costs in options(values):
             if decisions is None:
+                if (launch > 0 and not flies) or (buy > 0 and not builds):
+                    continue
                 possible = (launch == 0) | (
                     (launch <= ground) & (above + launch < levels)
                 )
