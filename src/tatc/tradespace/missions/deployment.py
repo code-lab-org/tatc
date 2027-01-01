@@ -110,9 +110,9 @@ class Stage:
     A stage may also be decided when a failure is known (`on_failure`), as a launch
     on need: whenever a satellite or a launch of the mission fails, the policy's
     `detection_years` after it. Without other `times`, and without a rule, the first
-    failure deploys it. A rule may wait for more, such as `Stage([6], (),
-    lambda decision: decision.satellites_operating < 22, on_failure=True)`, whose
-    plane is launched once fewer than 22 satellites operate.
+    failure deploys it. A rule may wait for more, such as `Stage([6], rule=lambda
+    decision: decision.satellites_operating < 22, on_failure=True)`, whose plane is
+    launched once fewer than 22 satellites operate.
 
     A stage without planes is a decision alone, which deploys no
     satellites: such as to build ground stations if a partner defects (see
@@ -132,7 +132,9 @@ class Stage:
     in orbit stop operating, their failures are no longer restored, and
     their planned replacements replace the satellites moved from them, in
     their new positions (and are not launched for positions whose
-    satellites were not moved). A plane that several stages reconfigure
+    satellites were not moved). A satellite whose launch is late (see
+    `FailureModel`) is launched to its new position, if the plane is
+    reconfigured before it flies. A plane that several stages reconfigure
     moves with the first of them decided that deploys before the mission
     ends. A stage may reconfigure the planes of one decided before it,
     whose satellites still on their way there first arrive and then move
@@ -153,9 +155,10 @@ class Stage:
             produced in this order (on their types' lines) and launched in
             the order they are ready, or none for a decision alone (such as
             to build ground stations, see `GroundCost.staged`).
-        times (float | Sequence[float]): The times of the decisions, in years
-            after the first launch (a number, or a sequence or array of
-            them), none only for a stage decided on failures alone.
+        times (float | Sequence[float] | None): The times of the decisions, in
+            years after the first launch (a number, or a sequence or array of
+            them), or `None` for the first launch or, of a stage decided on
+            failures (`on_failure`), for no others.
         rule (Callable | None): A function of a `Decision` that returns
             whether to deploy the stage, or `None` to deploy it at the first
             time (a planned delay).
@@ -173,7 +176,7 @@ class Stage:
     """
 
     planes: Sequence[int] | int
-    times: float | Sequence[float] = 0.0
+    times: float | Sequence[float] | None = None
     rule: Callable[[Decision], bool] | None = None
     lead_years: float = 0.0
     reconfigure: Sequence[int] | int = ()
@@ -187,6 +190,8 @@ class Stage:
         if len(set(planes)) != len(planes) or min(planes, default=0) < 0:
             raise ValueError("the planes of a stage must be distinct indices")
         times = self.times
+        if times is None:
+            times = () if self.on_failure else 0.0
         if isinstance(times, numbers.Real) or np.ndim(times) == 0:
             times = (times,)
         times = tuple(sorted(float(time) for time in times))

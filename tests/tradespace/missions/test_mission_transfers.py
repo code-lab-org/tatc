@@ -9,6 +9,7 @@ Unit tests for the transfers of the satellites of missions between orbits.
 import dataclasses
 import math
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
@@ -31,6 +32,7 @@ from tatc.tradespace import (
     Observations,
     ObservationStudy,
     OperationsCost,
+    RecordedDelay,
     RestorationPolicy,
     SatelliteCost,
     Stage,
@@ -44,6 +46,7 @@ from tatc.tradespace.missions.expectations import (
     exact_expectations,
 )
 from tatc.tradespace.missions.mission import Capability, MissionWindows
+from tatc.tradespace.missions.simulation import _Simulation
 from tatc.tradespace.missions.transfers import check_transfers
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -396,6 +399,59 @@ class TestTransfersMeetFailures(unittest.TestCase):
             capability=_capability(satellites, 0.25),
             transfers=transfers,
         )
+
+    def test_replaced_before_launch(self):
+        """A satellite that flies after its own replacement is a spare, and does not
+        cut the time for which the replacement operates."""
+        satellites = _satellites(3)
+        deployment = _plan(
+            transfers=self.OBSERVING,
+            schedule=DeploymentSchedule(
+                years=10, design_life=3, planes_per_launch=None
+            ),
+            capability=_capability(satellites, 0.25, years=10),
+        )
+        model = FailureModel(launch_delay_years=RecordedDelay([0.0, 4.0]))
+        history = next(
+            history
+            for history in (deployment.simulate(model, seed) for seed in range(100))
+            if [l.late for l in history.launches[:6]] == [0, 0, 0, 4, 4, 4]
+            and history.launches[0].purpose == "replacement"
+        )
+        replacements, late = history.launches[:3], history.launches[3:6]
+        self.assertEqual({l.purpose for l in replacements}, {"replacement"})
+        self.assertEqual({l.purpose for l in late}, {"deployment"})
+        for launch in replacements:
+            spans = history.operating[launch.plane, 0]
+            self.assertAlmostEqual(spans[0][0], launch.arrivals[0])
+            self.assertAlmostEqual(
+                sum(stop - start for start, stop in spans), 10 - launch.arrivals[0]
+            )
+        self.assertEqual(
+            sorted(since for since, _, _ in history.parked),
+            sorted(launch.arrivals[0] for launch in late),
+        )
+
+    def test_replacement_lost(self):
+        """A planned replacement that fails on its way decides a stage."""
+        asked = []
+        stage = Stage([2], rule=lambda d: asked.append(d.time), on_failure=True)
+        deployment = _plan(
+            schedule=DeploymentSchedule(years=5, design_life=3, planes_per_launch=None),
+            policy=dataclasses.replace(DEGRADE, detection_years=0.1),
+            stages=[stage],
+        )
+
+        def live(_, plane, __, generation, start=0.0):
+            # (the replacement in plane 0, which takes months to arrive, fails)
+            return 0.01 if (plane, generation) == (0, 1) and start > 0 else math.inf
+
+        with unittest.mock.patch.object(_Simulation, "_life", live):
+            history = deployment.simulate(FailureModel(ExponentialLifetime(1)), 0)
+        self.assertEqual(history.failures, [])
+        (lost,) = {l.time for l in history.launches if l.purpose == "replacement"}
+        self.assertEqual(len(asked), 1)
+        self.assertAlmostEqual(asked[0], lost + 0.11)
 
     def test_unplanned_spares(self):
         """A restoration that is not needed waits in orbit, so that computing the

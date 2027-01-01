@@ -338,7 +338,8 @@ class _Manifest:
         self.lines = dict(deployment.development) if lines is None else lines
         self.booked = [] if booked is None else booked
         self.late = late
-        # the time until which launches stand down (see `FailureModel`)
+        # the time until which launches stand down (see `FailureModel`), and those
+        # that wait have flown
         self.grounded = -math.inf
         # the vehicles of shared launches, after those of the deployment
         self.vehicles = itertools.count(
@@ -419,7 +420,8 @@ class _Manifest:
     def next_slot(self, ready: float) -> float:
         """
         Gets the earliest launch at or after a time that keeps the launch
-        interval (see `_next_slot`), after any stand-down, without booking it.
+        interval (see `_next_slot`), after any stand-down and the launches that
+        wait for it, without booking it.
         """
         return _next_slot(self.schedule, self.booked, max(ready, self.grounded))
 
@@ -432,12 +434,15 @@ class _Manifest:
         bisect.insort(self.booked, time)
         return time
 
-    def rebook(self, time: float, later: float) -> None:
-        """Books a launch for a later time, in place of the time booked."""
-        index = bisect.bisect_left(self.booked, time)
-        if index < len(self.booked) and self.booked[index] == time:
-            del self.booked[index]
-        bisect.insort(self.booked, later)
+    def rebook(self, time: float | None, later: float | None) -> None:
+        """Books a launch for a later time, in place of the time booked, if any (or
+        `None` for a launch that waits or does not fly)."""
+        if time is not None:
+            index = bisect.bisect_left(self.booked, time)
+            if index < len(self.booked) and self.booked[index] == time:
+                del self.booked[index]
+        if later is not None:
+            bisect.insort(self.booked, later)
 
     def launch(self, plane: int, ready: float, first: int = 0) -> list[Launch]:
         """

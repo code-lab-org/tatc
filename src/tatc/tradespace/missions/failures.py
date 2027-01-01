@@ -370,8 +370,8 @@ class FailureModel:
       satellites that the plan produces is that of their launches.
 
     Launches keep the least interval between them (see `DeploymentSchedule`), so that
-    those that waited for a stand-down then fly in turn, and hold up those booked
-    after them. A launch does not fly after the end of the mission. Planned
+    those that waited for a stand-down then fly in turn, those that waited the
+    longest first, and hold up those booked after them. A launch does not fly after the end of the mission. Planned
     replacements keep their dates, a design life after the launch planned before
     them, and the mission its beginning and end, those of its plan.
 

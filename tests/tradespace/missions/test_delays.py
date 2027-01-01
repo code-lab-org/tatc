@@ -7,6 +7,7 @@ that fail, and stages decided when a failure is known.
 
 import dataclasses
 import unittest
+import unittest.mock
 import warnings
 
 import numpy as np
@@ -28,6 +29,7 @@ from tatc.tradespace.missions.expectations import (
     ExactExpectationsError,
     exact_expectations,
 )
+from tatc.tradespace.missions.simulation import _Simulation
 
 FLY_ON = RestorationPolicy(restore=False, detection_years=0.1)
 
@@ -172,6 +174,114 @@ class TestLateLaunches(unittest.TestCase):
         history = self.queue.simulate(FailureModel(launch_delay_years=5.0), 0)
         self.assertEqual([launch.plane for launch in history.launches], [0, 1])
         self.assertEqual(history.deployed, float("inf"))
+        self.assertEqual([launch.plane for launch in history.unflown], [2, 3])
+        # (also those that wait for a stand-down until then)
+        model = FailureModel(launch=0.2, stand_down_years=5.2)
+        history = self.queue.simulate(model, _seed(self.queue, model, [0]))
+        self.assertEqual([launch.plane for launch in history.launches], [0, 1, 2])
+        self.assertEqual([launch.plane for launch in history.unflown], [3])
+
+    def test_in_turn(self):
+        """Launches fly in the order booked, also if a stand-down ends at the time
+        of one of them."""
+        queue = DeploymentSchedule(years=12, launch_interval=0.5).plan(
+            _layout(8), policy=FLY_ON
+        )
+        for years in (1.0, 1.2, 2.0):
+            with self.subTest(years=years):
+                model = FailureModel(launch=0.2, stand_down_years=years)
+                history = queue.simulate(model, _seed(queue, model, [0]))
+                self.assertEqual([l.plane for l in history.launches], [*range(8)])
+                np.testing.assert_allclose(
+                    [launch.time for launch in history.launches],
+                    [0, *(years + 0.5 * np.arange(7))],
+                )
+
+    def test_many_waiting(self):
+        """The events of a simulation grow with the launches that wait, and not with
+        their square."""
+        queue = DeploymentSchedule(years=10, launch_interval=0.01).plan(
+            _layout(300), policy=FLY_ON
+        )
+        model = FailureModel(launch=0.002, stand_down_years=3.0013)
+        patch = unittest.mock.patch.object
+        with (
+            patch(_Simulation, "_launch_fails", lambda _, *key: key[1] == 0),
+            patch(
+                _Simulation, "_push", autospec=True, side_effect=_Simulation._push
+            ) as push,
+        ):
+            history = queue.simulate(model, 0)
+        self.assertEqual([l.plane for l in history.launches], [*range(300)])
+        self.assertLess(push.call_count, 1000)
+
+    def test_restoration_waits(self):
+        """A launch of a restoration flies after those that wait already, and takes
+        more satellites until then."""
+        deployment = DeploymentSchedule(years=20, launch_interval=0.25).plan(
+            _layout(4, 2), policy=RestorationPolicy(detection_years=0)
+        )
+        model = FailureModel(ExponentialLifetime(0.4), 0.2, 0.0, 1.5)
+        shared = 0
+        for seed in range(20):
+            launches = deployment.simulate(model, seed).launches
+            times = np.array([launch.time for launch in launches])
+            self.assertTrue((np.diff(times) >= 0.25 - 1e-9).all())
+            for launch in launches:
+                self.assertGreaterEqual(launch.late, -1e-12)
+                if launch.failed:
+                    after = (times > launch.time) & (times < launch.time + 1.5 - 1e-9)
+                    self.assertFalse(after.any())
+            shared += sum(
+                launch.purpose == "restoration" and launch.satellites > 1
+                for launch in launches
+            )
+        self.assertGreater(shared, 0)
+
+    def test_late_availability(self):
+        """Satellites that are late, or never fly, are missing from when they were
+        to be launched."""
+        for years, operating in ((0.25, 21 - 4 * 0.25), (5.0, 1.5), (7.0, 0)):
+            with self.subTest(years=years):
+                history = self.queue.simulate(FailureModel(launch_delay_years=years), 0)
+                self.assertAlmostEqual(
+                    history.metrics()["availability"], operating / 21
+                )
+
+    def test_late_to_retired_plane(self):
+        """A satellite later than the reconfiguration of its plane is launched to
+        its new position, which its replacements then hold."""
+        deployment = DeploymentSchedule(
+            years=8, design_life=2, launch_interval=0.5
+        ).plan(_layout(3), policy=FLY_ON, stages=[Stage([2], 1.0, reconfigure=[1])])
+        history = deployment.simulate(FailureModel(launch_delay_years=0.75), 0)
+        self.assertEqual({launch.plane for launch in history.launches}, {0, 1})
+        np.testing.assert_allclose(
+            history.operating[2, 0],
+            [(1.25, 3.25), (3.25, 5.25), (5.25, 7.25), (7.25, 8)],
+        )
+        self.assertNotIn((1, 0), history.operating)
+        self.assertEqual(history.deployed, 1.25)
+        self.assertEqual(history.unflown, [])
+        self.assertEqual(len(history.production), len(deployment.planned().production))
+        self.assertAlmostEqual(
+            history.metrics()["availability"], (7.25 + 6.75) / (8 + 7.5)
+        )
+
+    def test_no_launch_to_retired_plane(self):
+        """Launches of satellites without a place to go to do not fly."""
+        deployment = DeploymentSchedule(
+            years=8, design_life=2, launch_interval=0.5
+        ).plan(_layout(4), policy=FLY_ON, stages=[Stage([3], 1.0, reconfigure=[1, 2])])
+        history = deployment.planned()
+        # (plane 2 is launched at the decision, and has no position to move to)
+        self.assertEqual(history.retired, {(2, 0): 1.0})
+        later = [launch.plane for launch in history.launches if launch.time > 1]
+        self.assertEqual(set(later), {0, 1})
+        self.assertEqual({launch.plane for launch in history.unflown}, {2})
+        late = deployment.simulate(FailureModel(launch_delay_years=0.75), 0)
+        self.assertEqual({launch.plane for launch in late.launches}, {0, 1})
+        self.assertTrue(np.isfinite(late.deployed))
 
     def test_availability(self):
         """The availability of a satellite launched on need is that of theory, with
@@ -299,6 +409,30 @@ class TestStagesOnFailure(unittest.TestCase):
         history = deployment.simulate(model, seed)
         self.assertEqual(len(history.failures), 2)
         np.testing.assert_allclose(asked, [0.1])
+
+    def test_default_times(self):
+        """A stage decided on failures is not decided at the first launch too."""
+        deployment = self._plan()
+        self.assertEqual(deployment.stages[0].times, ())
+        self.assertEqual(deployment.planned().decided, [None])
+        self.assertEqual(Stage([2]).times, (0.0,))
+
+    def test_replacement_failure(self):
+        """A planned replacement that fails at its launch decides a stage."""
+        asked = []
+        deployment = DeploymentSchedule(years=10, design_life=4).plan(
+            _layout(2),
+            policy=FLY_ON,
+            stages=[
+                Stage([1], rule=lambda d: asked.append(d.time), on_failure=True),
+            ],
+        )
+        model = FailureModel(launch=0.3)
+        seed = _seed(deployment, model, [2])
+        asked.clear()
+        history = deployment.simulate(model, seed)
+        self.assertEqual(history.failures, [])
+        np.testing.assert_allclose(asked, [8.1])
 
     def test_times(self):
         """A stage may be decided at times too, and needs them without failures."""

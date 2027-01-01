@@ -248,6 +248,11 @@ class MissionHistory:
     """list[Production]: The production of satellites, in order."""
     launches: list[Launch] = field(default_factory=list)
     """list[Launch]: The launches, in order."""
+    unflown: list[Launch] = field(default_factory=list)
+    """list[Launch]: The planned launches booked before the end of the mission that
+    did not fly, at the times for which they were booked: those late until after
+    the end (see `FailureModel`), and those of satellites without a place to go to,
+    as a reconfiguration retired their planes before (see `Stage.reconfigure`)."""
     operating: dict[tuple[int, int], list[tuple[float, float]]] = field(
         default_factory=dict
     )
@@ -273,6 +278,11 @@ class MissionHistory:
     """dict: The position (by plane and position) to which a reconfiguration
     moved the satellites of each position, whether one operated there then or
     not."""
+    redirected: dict[tuple[int, int], float] = field(default_factory=dict)
+    """dict: When the first satellite of each position (by plane and position)
+    reaches it, of those launched there rather than to the position for which they
+    were booked, as a reconfiguration retired its plane before (years from the start
+    of development)."""
     transfers: list[Arrival] = field(default_factory=list)
     """list[Arrival]: The satellites that operate from their launch, on the way
     to their places (see `MissionTransfers.observe`)."""
@@ -338,11 +348,17 @@ class MissionHistory:
         for launch in self.launches:
             if launch.purpose == "deployment":
                 launched[launch.plane] += launch.satellites
+        gone = {plane for plane, _ in [*self.retired, *self.moved_to]}
+        for launch in self.unflown:  # (not needed any more)
+            if launch.purpose == "deployment" and launch.plane in gone:
+                launched[launch.plane] += launch.satellites
         # the first satellite moved into each position (not its replacements)
         moved: dict[tuple[int, int], float] = {}
         for move in self.moves:
             if move.to_plane is not None and move.to_position is not None:
                 moved.setdefault((move.to_plane, move.to_position), move.arrival)
+        for place, arrival in self.redirected.items():
+            moved.setdefault(place, arrival)
         for plane, _ in moved:
             launched[plane] += 1
         stage_of = {
@@ -503,10 +519,11 @@ class MissionHistory:
         (`respacings`, if the policy has any), and the availability of the
         satellites
         (`availability`: their years of operation, as a share of those
-        possible from the launches that deployed them, whether these
-        succeeded or not, and of the stages that this history deployed; or,
-        if they do not observe on the way (see `MissionTransfers`), from
-        their planned arrival, or that of a satellite that restored them
+        possible from the times for which the launches that deploy them were
+        booked, whether these succeeded or not, and were late or never flew (see
+        `FailureModel` and `unflown`), and of the stages that this history
+        deployed; or, if they do not observe on the way (see `MissionTransfers`),
+        from their planned arrival, or that of a satellite that restored them
         sooner; to the end of the mission, or to the reconfiguration that
         retired them, see `retired`).
 
@@ -518,11 +535,12 @@ class MissionHistory:
         transfers = self.deployment.transfers
         observe = transfers is not None and transfers.observe
         possible = 0.0
-        for launch in self.launches:
+        for launch in [*self.launches, *self.unflown]:
             if launch.purpose != "deployment":
                 continue
             starts = (launch.time,) * launch.satellites if observe else launch.arrivals
             for place, start in zip(launch.places, starts):
+                start -= launch.late
                 if place[1] < built[launch.plane]:
                     end = self.end
                     position: tuple[int, int] | None = place
