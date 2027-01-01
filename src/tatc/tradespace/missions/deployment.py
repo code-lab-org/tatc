@@ -36,6 +36,7 @@ analyses of a study compare with deployments that are not staged.
 
 from __future__ import annotations
 
+import math
 import numbers
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -62,7 +63,7 @@ from .propellant import PropellantSupply, check_propellant
 from ..processes import Threshold
 from .simulation import Sampling, _check_sampling, _Sampler, _Simulation
 from .respacing import PlaneSpacing
-from .resupply import ParkingOrbit, check_orders, plan_parking
+from .resupply import JointResupply, ParkingOrbit, check_orders, plan_parking
 from .servicing import check_servicing
 from .transfers import MissionTransfers, TransferPlanner, check_transfers
 from ..values import Values
@@ -1060,18 +1061,22 @@ class DeploymentSchedule:
         # each type's planes produced on its line from the end of its development
         manifest = _Manifest(deployment, deployment.production)
         if policy.resupply is not None:
+            joint = isinstance(policy.resupply, JointResupply)
             for index, plane in enumerate(deployment.planes):
                 if plane.satellites > 0:
+                    if joint:
+                        policy.resupply.slots_of(plane.kind)  # (which checks them)
                     check_orders(
                         policy.resupply_of(plane.kind),
                         index,
                         plane.satellites,
-                        manifest.capacity(index),
+                        math.inf if joint else manifest.capacity(index),
                     )
             deployment.parking = plan_parking(
                 {name: policy.resupply_of(name) for name in fleets},
                 deployment.planes,
                 capability,
+                shared=joint,
             )
         deployment.launches.extend(manifest.deploy(produced, 0.0))
         deployment.upcoming.extend(manifest.upcoming)

@@ -294,7 +294,10 @@ Spares of Several Constellations
    :members: get_chain
 
 .. autoclass:: tatc.tradespace.JointSparesPolicy
-   :members: get_policies
+   :members: get_policies, get_slots
+
+.. autoclass:: tatc.tradespace.JointResupply
+   :members: policy_of, level_of, slots_of
 
 .. autofunction:: tatc.tradespace.evaluate_joint_spares
 

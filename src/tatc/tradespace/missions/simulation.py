@@ -154,7 +154,8 @@ class _Booking:  # pylint: disable=too-many-instance-attributes
     A launch of restorations or spares, open to more until it flies: at its time,
     or in its turn if it waits (see `_Simulation._clear`), late by the time since
     that for which it was first booked. It is of a plane, or to a parking orbit (of
-    spares for the planes of the type, see `Stocks`).
+    spares for the planes of the type, see `Stocks`), or to one that types share (the
+    first of its stocks), with the spares of each type by the index of its stock.
     """
 
     time: float
@@ -165,6 +166,7 @@ class _Booking:  # pylint: disable=too-many-instance-attributes
     booked: float = 0.0
     turn: int | None = None
     parking: int | None = None
+    loads: dict[int, int] | None = None
 
 
 class _Draws:
@@ -1147,25 +1149,28 @@ class _Simulation:
         if failed:
             self._stand_down(time, key)
         spare = all(item[0] == "spare" for item in booking.items)
-        self.history.launches.append(
-            Launch(
-                time,
-                booking.plane,
-                booking.kind,
-                -1,
-                len(booking.items),
-                purpose="spare" if spare else "restoration",
-                failed=failed,
-                late=time - booking.booked,
-                parking=booking.parking,
+        loads = booking.loads or {booking.parking: len(booking.items)}
+        vehicle = next(self.manifest.vehicles) if len(loads) > 1 else None
+        for parking, count in loads.items():
+            to = booking if parking is None else self.deployment.parking[parking]
+            self.history.launches.append(
+                Launch(
+                    time,
+                    to.plane,
+                    to.kind,
+                    -1,
+                    count,
+                    purpose="spare" if spare else "restoration",
+                    failed=failed,
+                    vehicle=vehicle,
+                    late=time - booking.booked,
+                    parking=parking,
+                )
             )
-        )
         if failed:
             self._alert(time)
         if booking.parking is not None:
-            self.stocks.arrive_parking(
-                time, booking.parking, len(booking.items), failed
-            )
+            self.stocks.arrive_parking(time, loads, failed)
             return True
         if failed and self.stocks is not None:
             self.stocks.lose(time, booking.plane, len(booking.items))
@@ -1721,6 +1726,33 @@ class _Simulation:
         self._book(plane, kind, ready, ("spare",), count, parking)
         return arrival
 
+    def order_joint(self, time: float, loads: dict[int, int]) -> bool:
+        """Orders spares of several types for a parking orbit that they share, in a launch
+        of their own once all are ready, by the index of the stock of each type there:
+        returns whether they are produced (see `_order`)."""
+        parking = self.deployment.parking
+        items = [(parking[index].kind, count) for index, count in loads.items()]
+        earliest = time + self.policy.procurement_years
+        if not self.deployment.schedule.sustained:
+            ready = max(
+                self.manifest.next_production(earliest, *item)[1] for item in items
+            )
+            if self.manifest.next_slot(ready) >= self.end:
+                return False
+        ready = max(self.manifest.produce(earliest, *item, "spare") for item in items)
+        first = next(iter(loads))
+        self._add_booking(
+            _Booking(
+                self.manifest.slot(ready),
+                parking[first].plane,
+                parking[first].kind,
+                [("spare",)] * sum(loads.values()),
+                parking=parking[first].orbit,
+                loads=loads,
+            )
+        )
+        return True
+
     def stock_spares(self, time: float, plane: int, count: int) -> float:
         """Produces the first satellites on the ground for a plane from a time,
         returning when they are ready."""
@@ -2168,11 +2200,13 @@ class _Simulation:
             booking.items.extend([item] * count)
             return
         time = self.manifest.slot(ready + self.policy.batch_years)
-        line = self._line(plane, parking)
-        order = self.launches_of_plane.get(line, 0)
-        self.launches_of_plane[line] = order + 1
-        booking = _Booking(
-            time, plane, kind, [item] * count, order, booked=time, parking=parking
-        )
+        self._add_booking(_Booking(time, plane, kind, [item] * count, parking=parking))
+
+    def _add_booking(self, booking: _Booking) -> None:
+        """Adds a launch of a plane, or to a parking orbit."""
+        line = self._line(booking.plane, booking.parking)
+        booking.booked = booking.time
+        booking.order = self.launches_of_plane.get(line, 0)
+        self.launches_of_plane[line] = booking.order + 1
         self.open.setdefault(line, []).append(booking)
-        self._push(time, "booking", booking)
+        self._push(booking.time, "booking", booking)

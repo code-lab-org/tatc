@@ -785,7 +785,8 @@ Trade Studies
        the ground was found, nor a record of one
        (:doc:`trade_studies/ValidateSharedSpares`)
    * - Spares of several constellations that share launches and parking orbits (`JointSupplyChain`,
-       `JointSparesPolicy`, `evaluate_joint_spares`, `simulate_joint_spares`)
+       `JointSparesPolicy`, `evaluate_joint_spares`, `simulate_joint_spares`, and `RestorationPolicy` with
+       `resupply`, `JointResupply`)
      - Kim et al. (2025): three constellations of 480 to 572 satellites at 1,100 to 1,300 km, whose spares share the
        launches of a large launcher
      - Yearly costs of the published separate policies within 0.2%, if spares take ten times as long to rise as the
@@ -794,7 +795,10 @@ Trade Studies
        rule allows, as an independent count confirms. The formula is within 1% of simulated costs, or 2% if parking
        orbits often run out, with fill rates of parking orbits up to 2 points too low for shared launches. Sharing
        saves 8% between the cheapest policies found, or 3% with the published limit on parked spares (published:
-       3.6%). No record of constellations that share launches of spares was found
+       3.6%). Missions that follow three of these policies agree with the simulations on launches (within 0.5%),
+       spares in parking orbits (1.5%), and satellites missing (2.5 standard errors). Without a reference, two
+       constellations of 96 satellites keep the same coverage for 16% to 17% less than with parking orbits of their
+       own, if some satellites may be missing. No record of constellations that share launches of spares was found
        (:doc:`trade_studies/ValidateJointSpares`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)
@@ -1093,10 +1097,9 @@ Not Modeled
   `SharedStockModel` planes alike, for satellites that fail at a constant rate.
   Planes that lose more coverage as others do may have better policies.
 * Launches of spares shared by several planes without a parking orbit, whose
-  satellites drift to their planes, and missions whose types of satellite share
-  launches of spares or parking orbits (`RestorationPolicy.resupply`):
-  `JointSparesPolicy` holds for the spares and costs of constellations in steady
-  state, not for what they observe.
+  satellites drift to their planes, and parking orbits shared by only some of the
+  types of satellite of a mission: a `JointResupply` is of all of them, at one
+  inclination.
 * Forecast errors in the choice of maneuvers: `ManeuverPlanner` knows every
   event from the first decision. To count what a forecast misses, plan for the
   events forecast, and analyze those that take place with the plan's satellites.
