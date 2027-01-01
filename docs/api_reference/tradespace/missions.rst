@@ -328,7 +328,7 @@ Missions
 
 .. autoclass:: tatc.tradespace.missions.mission.Move
 
-.. autoclass:: tatc.tradespace.missions.resupply.Resupply
+.. autoclass:: tatc.tradespace.missions.parking.Resupply
 
 .. autofunction:: tatc.tradespace.missions.mission.evaluate_phases
 

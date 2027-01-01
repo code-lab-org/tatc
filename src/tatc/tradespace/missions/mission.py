@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from .cashflows import Economics
     from .cost import CostEstimate, CostModel
     from .deployment import Deployment, DeploymentSchedule
-    from .resupply import Resupply
+    from .parking import Resupply
     from .servicing import Servicing
     from .plans import Failures
     from ...sizing import OrbitTransfer
