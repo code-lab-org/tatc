@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING, Any
 
 from ..events import Launch
 from ..ordering import OrderPolicy, OrderState, PlaneOrder, PlaneStock
-from ..resupply import JointResupply, Resupply, fill_launch
+from ..parking import Resupply
+from ..resupply import JointResupply, fill_launch
 
 if TYPE_CHECKING:
     from ..deployment import Deployment

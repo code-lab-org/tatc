@@ -63,7 +63,8 @@ from .propellant import PropellantSupply, check_propellant
 from ..processes import Threshold
 from .simulation import Sampler, Sampling, Simulation, check_sampling
 from .respacing import PlaneSpacing
-from .resupply import JointResupply, ParkingOrbit, check_orders, plan_parking
+from .parking import ParkingOrbit, plan_parking
+from .resupply import JointResupply, check_orders
 from .servicing import check_servicing
 from .transfers import MissionTransfers, TransferPlanner, check_transfers
 from ..values import Values

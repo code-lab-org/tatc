@@ -15,7 +15,8 @@ from dataclasses import dataclass, field, fields
 
 from ....sizing import compute_propellant_mass, compute_transfer_delta_v
 from ..cost import LaunchCost
-from ..resupply import SparesPolicy, get_parking_drift, set_counts
+from ..parking import get_parking_drift
+from ..resupply import SparesPolicy, set_counts
 
 
 @dataclass(frozen=True)
