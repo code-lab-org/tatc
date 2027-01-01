@@ -357,6 +357,9 @@ class TestSharedStockModel(unittest.TestCase):
             {"launch_years": 0.0, "launch_failure": 0.2},
             {"launch_years": 1.0, "discount_rate": 0.1, "holding_cost": 2},
             {"spare_failure_rate": 0.1, "max_spares": 2, "launch_capacity": 1},
+            # (losses are not known until the launches arrive, in two reviews)
+            {"launch_years": 1.0, "launch_failure": 0.4},
+            {"max_order": 1, "failure_rate": 0.5},
         ):
             plane = dataclasses.replace(PLANE, **changes)
             plan = SharedStockModel(plane, 1).optimize(runs=6000)
@@ -396,6 +399,60 @@ class TestSharedStockModel(unittest.TestCase):
             bought += max(target - supply, 0)
             supply = max(supply, target)
         self.assertEqual(bought, 2)
+
+    def test_largest_order(self):
+        """Planes buy no more at a review than the most of an order, and sooner if they
+        cannot buy all at once."""
+        wanted = np.repeat([[0], [0], [0], [0], [0], [8], *[[0]] * 6], 2, axis=1)
+        bought = []
+        for most in (None, 2):
+            plane = dataclasses.replace(PLANE, max_order=most)
+            targets, supply = _Search(SharedStockModel(plane, 2)).solve_ground(
+                wanted, 1e4
+            )
+            self.assertEqual(supply, 0)
+            bought.append([])
+            for target, count in zip(targets, wanted[:, 0]):
+                supply -= count
+                buy = min(max(int(target) - supply, 0), 2 * (most or 100))
+                bought[-1].append(buy)
+                supply += buy
+        # (ready in two reviews, and four at most for both planes)
+        self.assertEqual(bought[0][:6], [0, 0, 0, 8, 0, 0])
+        self.assertEqual(bought[1][:6], [0, 0, 4, 4, 0, 0])
+
+    def test_largest_order_in_missions(self):
+        """Missions buy no more than the most of an order for each plane, as expected."""
+        plane = dataclasses.replace(PLANE, failure_rate=0.5, max_order=1)
+        plan = SharedStockModel(plane, 3).optimize(runs=2000)
+        policy, rule, orders = plan.policy(), plan.table, []
+
+        def watch(state):
+            orders.append((state.time, rule(state)))
+            return orders[-1][1]
+
+        mission = _plan(
+            dataclasses.replace(policy, rule=watch),
+            years=6.0,
+            planes=3,
+            per_plane=2,
+            launch_capacity=2,
+        )
+        model, made, most = FailureModel(ExponentialLifetime(0.5)), [], 0
+        for seed in range(300):
+            orders.clear()
+            mission.simulate(model, seed)
+            made.append(sum(order.buy for _, order in orders))
+            self.assertLessEqual(max(order.buy for _, order in orders), 1)
+            times = {time for time, _ in orders}
+            most = max(
+                most, *(sum(o.buy for at, o in orders if at == time) for time in times)
+            )
+        self.assertEqual(most, 3)
+        error = np.std(made) / len(made) ** 0.5
+        self.assertAlmostEqual(
+            plan.metrics()["satellites"], np.mean(made), delta=5 * error
+        )
 
     def test_two_planes(self):
         """The cost is close to the least of all policies, and neither is below the
@@ -500,8 +557,18 @@ class TestSharedStockModel(unittest.TestCase):
             self.assertNotEqual(table, self.plan.table)
             self.assertNotEqual(str(table), str(self.plan.table))
         self.assertNotEqual(self.plan.table, 1)
+        table = dataclasses.replace(self.plan.table, max_order=1)
+        self.assertNotEqual(table, self.plan.table)
+        self.assertNotEqual(str(table), str(self.plan.table))
         other = self.model.optimize(runs=1000, seed=1)
         self.assertNotEqual(other.metrics(), self.plan.metrics())
+
+    def test_planes_as_float(self):
+        """A whole number of planes may be a float, as of a row of a table."""
+        model = SharedStockModel(PLANE, np.float64(3.0))
+        self.assertIsInstance(model.planes, int)
+        self.assertEqual(model, self.model)
+        self.assertEqual(model.optimize(runs=1000), self.plan)
 
     def test_invalid(self):
         """Models, and planes that do not share, raise errors."""

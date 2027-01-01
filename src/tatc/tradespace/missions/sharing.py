@@ -51,7 +51,8 @@ class SharedTable:
     satellites to have on the ground and in production, by the time left.
 
     A plane that decides leaves satellites on the ground to those with fewer satellites
-    that want them, too. It buys as many as the target lacks, beyond what all planes want.
+    that want them, too. It buys as many as the target lacks, beyond what all planes want,
+    of which the next plane buys those above the most of an order.
     """
 
     launches: np.ndarray
@@ -66,6 +67,9 @@ class SharedTable:
     """int: The satellites of each plane, without spares."""
     review_years: float
     """float: The time between reviews (years)."""
+    max_order: int | None = None
+    """int | None: The most satellites that a plane buys at a review, or `None` for
+    any."""
 
     def _key(self) -> tuple:
         """What tables are compared by: with all of their numbers, whatever the types of
@@ -76,13 +80,14 @@ class SharedTable:
             for table in tables
         )
         years = float(self.review_years)
-        return self.satellites, years, self.launches.shape, *hashes
+        return self.satellites, years, self.max_order, self.launches.shape, *hashes
 
     def __repr__(self) -> str:
-        satellites, years, shape, launches, targets = self._key()
+        satellites, years, most, shape, launches, targets = self._key()
         return (
             f"SharedTable(satellites={satellites}, review_years={years}, "
-            + f"shape={shape}, launches={launches}, targets={targets})"
+            + f"max_order={most}, shape={shape}, launches={launches}, "
+            + f"targets={targets})"
         )
 
     def __eq__(self, other: object) -> bool:
@@ -146,7 +151,8 @@ class SharedTable:
             ground -= launch
         wanted = sum(int(launches[-1]) for _, launches, _ in planes)
         supply = state.ground + len(state.building) - wanted
-        return PlaneOrder(launch, buy=max(int(self.targets[review]) - supply, 0))
+        buy = max(int(self.targets[review]) - supply, 0)
+        return PlaneOrder(launch, min(buy, self.max_order or buy))
 
 
 class _Draw(NamedTuple):
@@ -236,7 +242,9 @@ class SharedStockModel:
     Args:
         plane (ReplenishmentModel): Each plane, with the time to launch satellites on the
             ground (`launch_years`) and their cost (`ground_cost`). Its `max_ground` is
-            not used: as many are on the ground as cost the least.
+            not used: as many are on the ground as cost the least. Its `max_order` limits
+            what each plane launches and what it buys at a review, so that all planes buy
+            at most `planes` times as many.
         planes (int): The planes.
 
     Example:
@@ -265,6 +273,7 @@ class SharedStockModel:
     def __post_init__(self):
         if self.planes != int(self.planes) or self.planes < 1:
             raise ValueError(f"planes must be a number of them, not {self.planes}")
+        object.__setattr__(self, "planes", int(self.planes))
         if self.plane.flight >= self.plane.lead:
             raise ValueError(
                 "satellites on the ground need a lead time longer than that of their "
@@ -326,7 +335,13 @@ class SharedStockModel:
         self.plane._warn(spares)
         found = search.draw(spares, launches, targets, ground, runs, seeds[2]).metrics
         return SharedPlan(
-            SharedTable(launches, targets, self.plane.satellites, search.step),
+            SharedTable(
+                launches,
+                targets,
+                self.plane.satellites,
+                search.step,
+                self.plane.max_order,
+            ),
             spares,
             ground,
             self.plane.flight * search.step,
@@ -360,6 +375,8 @@ class _Search:
         held = self.step if rate == 0 else -math.expm1(-rate * self.step) / rate
         self.held = held  # (the time of a period, discounted)
         self.sizes = self.problem["order_costs"].shape[1]
+        most = self.plane.max_order  # (the most that all planes buy at a review)
+        self.largest = None if most is None else most * model.planes
 
     def solve_planes(self, supply: np.ndarray | None) -> tuple[int, np.ndarray]:
         """Finds the spares launched with each plane, and its later launches, given the
@@ -411,9 +428,11 @@ class _Search:
             bought = cost * levels + totals
             best = most + int(np.argmin(np.round(bought[most:], 9)))
             targets[review] = levels[best]
-            values = np.where(
-                levels < levels[best], bought[best] - cost * levels, totals
-            )
+            # (as near to the target as the largest order comes)
+            index = np.arange(len(levels))
+            raised = index + (len(levels) if self.largest is None else self.largest)
+            raised = np.maximum(np.minimum(raised, best), index)
+            values = np.where(index < best, bought[raised] - cost * levels, totals)
         start = cost * levels + expect(values, wanted[0])
         for review in range(min(later, self.last)):
             start += self.discount**review * expect(losses, total[review + 1])
@@ -453,11 +472,17 @@ class _Search:
             drawn = rng.random(states.shape)[..., None]
             return (drawn > chances[states][..., :-1]).sum(axis=-1)
 
+        def land(launched: np.ndarray) -> np.ndarray:
+            """Draws how many of those launched arrive, which is known only then."""
+            if arrivals is None:
+                return launched
+            return pick(arrivals.cumsum(axis=1), launched)
+
         for review in range(self.periods):
             if review > 0 and targets is not None:
                 held = held + building.pop(0)
             if review > 0 and self.flight > 0:
-                level = np.minimum(level + coming.pop(0), most)
+                level = np.minimum(level + land(coming.pop(0)), most)
             wants = launches[review][(level, *coming)]  # (by the number on the ground)
             launch = wants[..., -1].astype(int)
             wanted[review] = launch.sum(axis=1)
@@ -469,7 +494,7 @@ class _Search:
                     supply[review] += np.bincount(there, minlength=self.sizes)
                     launch[each, plane] = wants[each, plane, there]
                     held = held - launch[each, plane]
-                buy = np.maximum(target, 0)
+                buy = np.clip(target, 0, self.largest)
                 building.append(buy)
                 found[0] += factor * cost * buy
                 found[0] += factor * self.held * self.plane.ground_cost * held
@@ -478,10 +503,8 @@ class _Search:
             flown = launch_numbers[launch].sum(axis=1)
             found[0] += factor * self.plane.launch_cost * flown
             found[2] += flown
-            if arrivals is not None:
-                launch = pick(arrivals.cumsum(axis=1), launch)
             if self.flight == 0:
-                level = np.minimum(level + launch, most)
+                level = np.minimum(level + land(launch), most)
             else:
                 coming.append(launch)
             found[0] += factor * period_costs[0][level].sum(axis=1)
