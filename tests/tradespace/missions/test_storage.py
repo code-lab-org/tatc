@@ -40,6 +40,9 @@ MODEL = FailureModel(LIFE, spare_aging=0.5)
 
 
 def _get_satellites(planes, per_plane, instruments):
+    """Satellites with the instruments given, which may be by plane (a dictionary)."""
+    if not isinstance(instruments, dict):
+        instruments = dict.fromkeys(range(planes), instruments)
     return [
         Satellite(
             name=f"{plane}-{k}",
@@ -50,7 +53,7 @@ def _get_satellites(planes, per_plane, instruments):
                 true_anomaly=360 * k / per_plane,
                 epoch=datetime(2026, 1, 1, tzinfo=timezone.utc),
             ),
-            instruments=[Instrument(name=name) for name in instruments],
+            instruments=[Instrument(name=name) for name in instruments[plane]],
         )
         for plane in range(planes)
         for k in range(per_plane)
@@ -722,3 +725,36 @@ class TestParkedSpares(unittest.TestCase):
         np.testing.assert_allclose(
             [time - history.begin for time, _ in history.spare_failures], [2.2]
         )
+
+    def test_instruments_by_plane(self):
+        """A spare is of use to a plane only if the instruments of its satellites work,
+        which may be others than those of other planes."""
+        deployment = _plan(
+            2,
+            2,
+            resupply=SparesPolicy(1, -1, 1, 400e3, flight_years=0.1),
+            years=10,
+            instruments={0: ("A",), 1: ("B",)},
+        )
+        model = dataclasses.replace(MODEL, instruments={"A": LIFE, "B": LIFE})
+        # (launched at 0.2 to the third place, B would fail at 2.2 or 4.1)
+        for plane, life, expected in (
+            (0, 1.0, []),
+            (1, 1.0, [4.0]),
+            (1, 1.95, [4.1]),
+            (1, 50.0, []),
+        ):
+            with self.subTest(plane=plane, life=life):
+                lives = {(0, plane, 0, 0): 4.0, (12, 2, 1, 1): life}
+                history = _simulate(deployment, lives, model)
+                failed = [
+                    (time - history.begin, lost)
+                    for time, lost in history.spare_failures
+                ]
+                np.testing.assert_allclose([time for time, _ in failed], expected)
+                self.assertTrue(all(lost == plane for _, lost in failed))
+                # (which sends for another, and no satellite starts without instruments)
+                self.assertEqual(len(history.resupplies), 1 + len(expected))
+                self.assertEqual(len(history.failures), 1)
+                self.assertEqual(len(history.operating[plane, 0]), 2)
+                self.assertTrue(all(end > start for start, end, _ in history.transits))

@@ -1460,7 +1460,7 @@ class _Simulation:
     def _transit(self, time: float, end: float, spares: Sequence[Any]) -> None:
         """Spares that age are on the way, until they fail."""
         self.history.transits.extend(
-            (time, min(end, spare.fails), 1) for spare in spares
+            (time, min(end, spare.fails), 1) for spare in spares if spare.fails > time
         )
 
     def send_parked(
@@ -1473,7 +1473,7 @@ class _Simulation:
             self.history.transits.append((time, end, count))
         else:
             place = self._line(plane, parking)
-            spares = self.storage.send(arrival, place, plane, count)
+            spares = self.storage.send(time, arrival, place, plane, count)
             self._transit(time, end, spares)
         self._push(arrival, "spares", plane, spares, True)
 

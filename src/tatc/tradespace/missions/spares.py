@@ -32,7 +32,7 @@ from ...sizing import compute_propellant_mass, compute_transfer_delta_v
 from ..nodes import Infeasible, Integer, Real
 from ..space import DesignSpace
 from ..values import Scope
-from .aging import AgingStock
+from .aging import AgingStock, find_fixed_point
 from .cost import LaunchCost
 from .delays import Delay
 from .resupply import SparesPolicy, get_parking_drift, set_counts
@@ -40,8 +40,6 @@ from .servicing import ServicingPolicy
 
 _QUADRATURE = 48
 """int: The nodes of the quadratures over lead times."""
-_ITERATIONS = 200
-"""int: The most iterations to find the mean stocks of spares that fail."""
 
 
 @dataclass(frozen=True)
@@ -465,7 +463,7 @@ def _get_aging_stocks(
     """
     aging, count = chain.spare_failure_rate, policy.parking_orbits
     replaced = chain.plane_failures * (1 - repaired)
-    ground_times = times, weights = _get_ground_times(chain)
+    ground_times = _get_ground_times(chain)
     launch = chain.procurement_years, chain.launch_wait_years
     plane = AgingStock(
         lowest=policy.reorder + 1,
@@ -475,12 +473,11 @@ def _get_aging_stocks(
         repaired=chain.plane_failures * repaired,
         extra=int(-30 / math.log(repaired)) if repaired > 0 else 0,
     )
-    stocks = _MeanStocks(0.0, 0.0, 0.0, replaced, 0.0)
-    for _ in range(_ITERATIONS):
-        before = stocks
-        fill, parking_stock, drifting, sent = 1.0, 0.0, 0.0, before.arriving
+
+    def get_stocks(sent: float) -> _MeanStocks:
+        """Gets the stocks if the parking orbits send spares to each plane at a rate."""
+        lead_times, fill, parking_stock, drifting = ground_times, 1.0, 0.0, 0.0
         if transfers is not None:
-            sent = before.arriving + aging * before.drifting
             parking = AgingStock(
                 lowest=(policy.parking_reorder + 1) * policy.order,
                 order=policy.launch_size,
@@ -491,14 +488,14 @@ def _get_aging_stocks(
             levels, shares = parking.get_levels(*ground_times, launch)
             fill = float(shares[levels >= policy.order].sum())
             parking_stock = float(shares @ parking.get_on_hand(levels))
-            times, weights = _get_parking_times(transfers, count, fill)
+            lead_times = times, weights = _get_parking_times(transfers, count, fill)
             # (as those sent fail on the way)
             drifting = sent * float(weights @ -np.expm1(-aging * times)) / aging
         levels, shares = plane.get_levels(
-            times, weights, launch if transfers is None else None
+            *lead_times, launch if transfers is None else None
         )
         plane_stock = float(shares @ np.maximum(levels, 0))
-        stocks = _MeanStocks(
+        return _MeanStocks(
             plane_fill=float(shares[levels > 0].sum()),
             plane_stock=plane_stock,
             shortage=float(shares @ np.maximum(-levels, 0)),
@@ -506,12 +503,18 @@ def _get_aging_stocks(
             drifting=drifting,
             parking_fill=fill,
             parking_stock=parking_stock,
-            lead=float(weights @ times),
+            lead=float(lead_times[0] @ lead_times[1]),
             outage=1 - fill,
         )
-        if np.allclose(stocks, before, rtol=1e-6, atol=1e-9):
-            break
-    return stocks
+
+    def get_sent(sent: np.ndarray) -> np.ndarray:
+        """Gets the rate at which spares are sent, with those that fail on the way."""
+        stocks = get_stocks(float(sent[0]))
+        return np.array([stocks.arriving + aging * stocks.drifting])
+
+    if transfers is None:
+        return get_stocks(0.0)
+    return get_stocks(float(find_fixed_point(get_sent, np.array([replaced]))[0]))
 
 
 def _check_policy(chain: SupplyChain, policy: SparesPolicy) -> None:
@@ -663,7 +666,15 @@ def evaluate_spares(
     that are still on the ground do not fail, and are estimated from the time since each
     order. Its fill rates and stocks are those of this distribution, rather than of Eqs.
     6 and 7, which count fewer spares if orders wait: compare policies with a rate that
-    is almost 0, rather than 0, to see what the failures of spares cost.
+    is almost 0 (such as 1e-9), rather than 0, to see what the failures of spares cost.
+
+    The stocks are those in steady state. Spares that fail leave a parking orbit with
+    some that are too few for an order of a plane (of more than one), and wait for the
+    next launch, which takes about as long to settle as an order of them takes to fail.
+    If that is much longer than a mission, its parking orbits hold fewer spares
+    than this (see `simulate_spares`). If a parking orbit would lose less than one spare
+    in 100 years, it is taken to have spares for whole orders only. If a large share of
+    the spares fail within a lead time, the planes have fewer than this.
 
     Args:
         chain (SupplyChain): The constellation and its launches.

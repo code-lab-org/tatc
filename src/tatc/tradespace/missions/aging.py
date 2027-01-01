@@ -7,17 +7,54 @@ for the analytic model of the spares of a constellation (see `evaluate_spares`).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
 from scipy.special import gammainc, gammaincc
 
+from ..._core.warnings import warn
+
 _TAIL = 1e-9
 """float: The probability left out of the distributions."""
 _ITERATIONS = 100
-"""int: The most iterations to find the spares on the ground."""
+"""int: The most iterations to find a fixed point (see `find_fixed_point`)."""
+_LONG_YEARS = 100.0
+"""float: Longer than missions last (years): spares that fail less than once in it leave
+a parking orbit with whole orders."""
 _GROUPS = 16
 """int: The most groups of inventory positions, by their spares on the ground."""
+
+
+def find_fixed_point(
+    update: Callable[[np.ndarray], np.ndarray], start: np.ndarray
+) -> np.ndarray:
+    """
+    Finds the values that an update leaves as they are, by iteration. Where more of a
+    value leads to less of it, the updates may alternate between two sides of it, or
+    even move away: each that turns back without coming much closer halves the steps.
+
+    Args:
+        update (Callable[[numpy.ndarray], numpy.ndarray]): Gets the values from others.
+        start (numpy.ndarray): The first values.
+
+    Returns:
+        numpy.ndarray: the values, with a warning if they are not found
+    """
+    values, step = start, 1.0
+    last = np.zeros(len(start))
+    for _ in range(_ITERATIONS):
+        change = update(values) - values
+        if (np.abs(change) <= 1e-9 + 1e-6 * np.abs(values)).all():
+            return values + step * change
+        if change @ last < -0.5 * (last @ last):
+            step /= 2
+        values, last = values + step * change, change
+    warn(
+        "the mean stocks of spares that fail were not found, and are approximate: "
+        + "simulate the policy (see simulate_spares)"
+    )
+    return values
 
 
 @dataclass(frozen=True)
@@ -34,7 +71,8 @@ class AgingStock:
         aging (float): The failures of each spare each year.
         size (int): The spares of a demand.
         repaired (float): The spares repaired each year.
-        extra (int): The positions above those that orders reach, if any are repaired.
+        extra (int): The positions above those that orders reach, if any are repaired
+            (one at a time, from a stock with demands of one).
     """
 
     lowest: int
@@ -74,16 +112,29 @@ class AgingStock:
 
     def _get_positions(self, ground: np.ndarray | float) -> np.ndarray:
         """Gets how often the inventory position is at each level from the lowest."""
-        count = self.order + self.extra
-        index = np.arange(count)
-        flows = np.zeros((count, count))
-        for change, rate in self._get_moves(self.lowest + index, ground):
+        index = np.arange(self.order)
+        highest = self.lowest + self.order - 1
+        if self.size > 1 and self.aging * highest * _LONG_YEARS < 1:
+            # (spares hardly ever fail, which would leave too few for a demand)
+            whole = (index % self.size == 0).astype(float)
+            return whole / whole.sum()
+        flows = np.zeros((self.order, self.order))
+        levels = self.lowest + np.arange(self.order + self.extra)
+        moves = self._get_moves(levels, ground)
+        for change, rate in moves:
             target = index + change
+            # (those above the highest return to it, and so leave the others as they are)
             target = np.where(
-                target < 0, target + self.order, np.minimum(target, count - 1)
+                target < 0, target + self.order, np.minimum(target, self.order - 1)
             )
-            np.add.at(flows, (index, target), rate)
-        return _balance(flows)
+            np.add.at(flows, (index, target), rate[: self.order])
+        positions = _balance(flows, self.size)
+        if self.extra > 0:
+            # (as many rise to each position above as fall from it)
+            falls = sum(rate for change, rate in moves if change < 0)
+            above = np.cumprod(self.repaired / falls[self.order :])
+            positions = np.append(positions, positions[-1] * above)
+        return positions / positions.sum()
 
     def _get_ground(
         self, fixed: float, wait: float, ground: np.ndarray | float
@@ -140,12 +191,15 @@ class AgingStock:
         count = self.order + self.extra
         before = within = np.zeros(count)
         if launch is not None and sum(launch) > 0:
-            for _ in range(_ITERATIONS):
-                last = before
-                before, within = self._get_ground(*launch, last)
-                if np.allclose(before, last, rtol=1e-6, atol=1e-9):
-                    break
+            before = find_fixed_point(
+                lambda ground: self._get_ground(*launch, ground)[0], before
+            )
+            _, within = self._get_ground(*launch, before)
         positions = self._get_positions(before)
+        # (without the highest positions, which are hardly ever reached)
+        above = np.cumsum(positions[::-1])[::-1]
+        count = max(int(np.count_nonzero(above > 1e-4 * _TAIL)), self.order)
+        positions, within = positions[:count], within[:count]
         highest = self.lowest + count - 1
         most = self.aging * max(highest, self.size - 1)
         total = self.demand + most + self.repaired
@@ -179,15 +233,17 @@ class AgingStock:
         return levels, result / result.sum()
 
 
-def _balance(flows: np.ndarray) -> np.ndarray:
+def _balance(flows: np.ndarray, fall: int) -> np.ndarray:
     """Gets how often a Markov chain is in each state, by the rates of its changes from
-    each state (rows) to each other: by elimination without subtraction (Grassmann,
-    Taksar, and Heyman, 1985), which also holds if some are very rare."""
+    each state (rows) to each other, which are to higher states or at most a number of
+    states lower: by elimination without subtraction (Grassmann, Taksar, and Heyman,
+    1985), which also holds if some are very rare."""
     flows = flows.copy()
     count = len(flows)
     for last in range(count - 1, 0, -1):
-        flows[:last, last] /= flows[last, :last].sum()
-        flows[:last, :last] += np.outer(flows[:last, last], flows[last, :last])
+        near = slice(max(last - fall, 0), last)
+        flows[:last, last] /= flows[last, near].sum()
+        flows[:last, near] += np.outer(flows[:last, last], flows[last, near])
     shares = np.ones(count)
     for state in range(1, count):
         shares[state] = shares[:state] @ flows[:state, state]

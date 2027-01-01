@@ -97,6 +97,34 @@ class Storage:
         self.coming: list[dict[StoredSpare, tuple[float, bool]]] = [{} for _ in places]
         self.numbers = [0] * len(places)
 
+    def _get_carried(self, planes: Sequence[int]) -> list[tuple[tuple[str, ...], int]]:
+        """Gets the instruments of each position of planes that may fail, and the number
+        of all of its instruments."""
+        simulation = self.simulation
+        return [
+            (
+                simulation.carried.get((plane, position), ()),
+                simulation.numbers.get((plane, position), 0),
+            )
+            for plane in planes
+            for position in range(simulation.deployment.planes[plane].satellites)
+        ]
+
+    def _get_blind(self, planes: Sequence[int], lives: dict[str, float]) -> float:
+        """Gets when a spare for planes has lost all of its instruments, by the life of
+        each. If they differ by position, it is of use while it would be in any."""
+        return max(
+            (
+                (
+                    max(lives[name] for name in names)
+                    if names and len(names) == number
+                    else math.inf
+                )
+                for names, number in self._get_carried(planes)
+            ),
+            default=math.inf,
+        )
+
     def _draw(self, time: float, place: int) -> StoredSpare:
         """Launches a spare, drawing its life and those of its instruments."""
         simulation = self.simulation
@@ -104,12 +132,9 @@ class Storage:
         # (drawn by its number, whatever the position that it may take)
         self.numbers[place] += 1
         key, remaining = (place, self.numbers[place]), simulation.end - time
-        places = [
-            (simulation.carried.get((plane, position), ()), (plane, position))
-            for plane in self.goals[place]
-            for position in range(simulation.deployment.planes[plane].satellites)
-        ]
-        carried = {name for names, _ in places for name in names}
+        carried = {
+            name for names, _ in self._get_carried(self.goals[place]) for name in names
+        }
         lives = {
             name: simulation.draws.life(life, (12, *key, index), remaining)
             for index, (name, life) in enumerate(
@@ -117,18 +142,6 @@ class Storage:
             )
             if name in carried
         }
-        # (if they differ by position, it is of use while it would be in any)
-        blind = max(
-            (
-                (
-                    max(lives[name] for name in names)
-                    if names and len(names) == simulation.numbers[position]
-                    else math.inf
-                )
-                for names, position in places
-            ),
-            default=math.inf,
-        )
         return StoredSpare(
             time,
             simulation.draws.life(
@@ -136,14 +149,15 @@ class Storage:
             ),
             simulation.model.spare_aging_of(kind),
             lives=lives,
-            blind=blind,
+            blind=self._get_blind(self.goals[place], lives),
             place=place,
         )
 
-    def _watch(self, spare: StoredSpare) -> None:
-        """A spare fails later, if that is before the end of the mission."""
+    def _watch(self, spare: StoredSpare, time: float = 0.0) -> None:
+        """A spare fails later, or at a time if it has by then, if that is before the end
+        of the mission."""
         if spare.fails < self.simulation.end:
-            self.simulation.push_storage(spare.fails, "fail", spare)
+            self.simulation.push_storage(max(spare.fails, time), "fail", spare)
 
     def launch(
         self, time: float, arrival: float, plane: int, ordered: bool
@@ -155,14 +169,19 @@ class Storage:
         return spare
 
     def send(
-        self, arrival: float, parking: int, plane: int, count: int
+        self, time: float, arrival: float, parking: int, plane: int, count: int
     ) -> list[StoredSpare]:
         """Spares of a parking orbit (its place) go to a plane that ordered them, and age
-        on the way."""
+        on the way. They are of use there only while any of the instruments of its
+        satellites works, which may be others than those of the other planes: one
+        without any has failed as it is sent."""
         spares = [self.take(parking) for _ in range(count)]
         for spare in spares:
             spare.place = plane
             self.coming[plane][spare] = arrival, True
+            expected, spare.blind = spare.fails, self._get_blind([plane], spare.lives)
+            if spare.fails < expected:
+                self._watch(spare, time)
         return spares
 
     def receive(self, plane: int, spares: Sequence[StoredSpare]) -> list[StoredSpare]:
@@ -205,13 +224,14 @@ class Storage:
         return spares.pop(index)
 
     def fail(self, time: float, spare: StoredSpare) -> None:
-        """A spare fails, if it still waits, or is on the way to its plane."""
+        """A spare fails, if it still waits, or is on the way to its plane (and did not
+        fail there before, see `send`)."""
         plane = spare.place
         waits = spare in self.spares[plane]
         if waits:
             self.spares[plane].remove(spare)
             self.unknown[plane].append(spare)
-        elif spare in self.coming[plane]:
+        elif spare in self.coming[plane] and not spare.lost:
             spare.lost = True
         else:
             return

@@ -1,5 +1,6 @@
 import math
 import unittest
+import warnings
 
 import numpy as np
 from scipy import stats
@@ -18,7 +19,7 @@ from tatc.tradespace import (
     spares_space,
 )
 from tatc.sizing import compute_transfer_delta_v
-from tatc.tradespace.missions.aging import AgingStock
+from tatc.tradespace.missions.aging import AgingStock, find_fixed_point
 from tatc.tradespace.missions.spares import _get_shortage, _get_warmup
 
 # the case study of Jakob et al. (2019): 40 planes of 40 satellites at 1,200 km
@@ -366,6 +367,34 @@ class TestFailingSpares(unittest.TestCase):
         expected = 1 / (2.0 + np.arange(3, 7))
         np.testing.assert_allclose(stock._get_positions(0.0), expected / expected.sum())
 
+    def test_repaired_positions(self):
+        """Repaired spares raise the position above those that orders reach."""
+        # pylint: disable=protected-access
+        for lowest, order, ground in ((1, 3, 0.0), (-1, 4, 0.5), (2, 1, 0.0)):
+            stock = AgingStock(lowest, order, 2.0, 0.3, repaired=1.9, extra=60)
+            count = order + 60
+            on_hand = np.maximum(lowest + np.arange(count), 0)
+            falls = 2.0 + 0.3 * np.where(on_hand, np.maximum(on_hand - ground, 1e-3), 0)
+            # (the rates of a Markov chain, whose flows balance)
+            rates = np.diag(np.full(count - 1, 1.9), 1) + np.diag(falls[1:], -1)
+            rates[0, order - 1] += falls[0]
+            rates -= np.diag(rates.sum(axis=1))
+            equations = np.vstack([rates.T, np.ones(count)])
+            expected = np.linalg.lstsq(equations, np.eye(count + 1)[-1], rcond=None)[0]
+            with self.subTest(lowest=lowest):
+                np.testing.assert_allclose(
+                    stock._get_positions(ground), expected, atol=1e-10
+                )
+
+    def test_fixed_point(self):
+        """Updates that alternate between two values are damped, and there is a warning
+        if they do not settle."""
+        for factor in (1.0, 20.0, 1000.0):
+            (found,) = find_fixed_point(lambda x: factor * np.exp(-x), np.zeros(1))
+            self.assertAlmostEqual(found / (factor * math.exp(-found)), 1, 4)
+        with self.assertWarnsRegex(UserWarning, "were not found"):
+            find_fixed_point(lambda x: x + 1, np.zeros(1))
+
     def test_levels(self):
         """Spares that fail independently are left with a binomial distribution, after
         each lead time."""
@@ -498,6 +527,56 @@ class TestFailingSpares(unittest.TestCase):
         expected = evaluate_spares(chain, policy, COSTS).plane_stock
         runs = simulate_spares(chain, policy, COSTS, years=60, runs=16, seed=1)
         self.assertAlmostEqual(runs.plane_stock.mean() / expected, 1, delta=0.032)
+
+    def test_long_lead_times(self):
+        """Spares that fail fast and take long to arrive have one solution, which is
+        near that of the simulation."""
+        # pylint: disable=protected-access
+        stock = AgingStock(lowest=21, order=5, demand=5.0, aging=0.5)
+        # (more on the ground leave fewer to fail, and so to order)
+        few, many = (stock._get_ground(2, 0.1, n)[0].mean() for n in (0.0, 20.0))
+        self.assertGreater(few, 2 * many)
+        chain = SupplyChain(
+            10, 10, 1200e3, 50, 0.5, 2, 0.1, 400, spare_failure_rate=0.5
+        )
+        policy = SparesPolicy(5, 20)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            expected = evaluate_spares(chain, policy, COSTS).plane_stock
+        runs = simulate_spares(chain, policy, COSTS, years=40, runs=10, seed=1)
+        self.assertAlmostEqual(expected / runs.plane_stock.mean(), 1, delta=0.15)
+
+    def test_most_repaired(self):
+        """Policies are evaluated also if almost all satellites are repaired."""
+        chain = configure(CHAIN, spare_failure_rate=0.02)
+        for policy in (IN_PLANE, PARKING):
+            stocks = [
+                evaluate_spares(
+                    chain,
+                    policy,
+                    COSTS,
+                    ServicingPolicy(repairable=share, refuel=False),
+                ).plane_stock
+                for share in (0.99, 0.999)
+            ]
+            # (which spares that fail limit)
+            self.assertLess(stocks[0], stocks[1])
+            self.assertAlmostEqual(stocks[1] / stocks[0], 1, delta=0.05)
+
+    def test_few_failures_in_parking_orbits(self):
+        """If spares hardly fail, parking orbits have them for whole orders, as if they
+        do not."""
+        chain = configure(CHAIN, planes=10, spare_failure_rate=1e-6)
+        for policy in (
+            SparesPolicy(5, 1, 3, 800e3, 2, 1),
+            SparesPolicy(4, 1, 3, 800e3, 2, 2),
+        ):
+            expected = evaluate_spares(chain, policy, COSTS)
+            runs = simulate_spares(chain, policy, COSTS, years=60, runs=20, seed=1)
+            for name in ("parking_stock", "cost"):
+                with self.subTest(name=name, policy=policy):
+                    value = getattr(expected, name)
+                    self.assertAlmostEqual(runs[name].mean() / value, 1, delta=0.05)
 
     def test_outage(self):
         """A parking orbit with fewer spares than an order of a plane is out of them."""
