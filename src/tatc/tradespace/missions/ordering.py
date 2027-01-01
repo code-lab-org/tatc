@@ -27,6 +27,22 @@ class PlaneStock(NamedTuple):
     """int: Its spares in orbit."""
     ordered: int
     """int: The satellites ordered for it that have not arrived."""
+    ground: int = 0
+    """int: Its satellites on the ground, or in production for it, that are not to be
+    launched yet."""
+
+
+class PlaneOrder(NamedTuple):
+    """
+    What the rule of an `OrderPolicy` decides for a plane that keeps satellites on the
+    ground: how many of them to launch, and how many to buy, which then wait on the
+    ground to be launched by a later decision.
+    """
+
+    launch: int = 0
+    """int: The satellites to launch, of those on the ground."""
+    buy: int = 0
+    """int: The satellites to buy."""
 
 
 @dataclass(frozen=True)
@@ -58,6 +74,11 @@ class OrderState:  # pylint: disable=too-many-instance-attributes
     the plane, or is not known to have failed (years), in no order."""
     planes: tuple[PlaneStock, ...] = ()
     """tuple[PlaneStock, ...]: The satellites of every plane of the mission."""
+    ground: int = 0
+    """int: The satellites of the plane on the ground, ready to be launched."""
+    building: tuple[float, ...] = ()
+    """tuple[float, ...]: The time until each satellite bought for its stock on the
+    ground is ready (years), the soonest first (0 for those that are late)."""
 
     @property
     def operating(self) -> int:
@@ -70,6 +91,12 @@ class OrderState:  # pylint: disable=too-many-instance-attributes
         """int: The inventory position: the spares in orbit, less the satellites
         missing, plus those on order."""
         return self.spares - self.missing + len(self.ordered)
+
+    @property
+    def supply(self) -> int:
+        """int: The inventory position, plus the satellites on the ground and in
+        production for it."""
+        return self.position + self.ground + len(self.building)
 
 
 @dataclass(frozen=True)
@@ -141,34 +168,59 @@ class OrderPolicy:
     arrive, and wait as spares otherwise. None are ordered that would be launched after
     the end of the mission (but of a sustained constellation, see `DeploymentSchedule`).
 
+    Or the rule returns a `PlaneOrder`, to buy satellites before they are needed and keep
+    them on the ground, where they do not fail, until it decides to launch them. They are
+    ready `RestorationPolicy.procurement_years` and their production after they are
+    bought, and those launched take the first slot after `launch_years`. Each plane has
+    its own, which are not launched to others, even if it is retired by a stage. A rule that decides when failures are
+    known then also decides once satellites that were bought are ready.
+
     Args:
-        rule (Callable[[OrderState], int]): The rule.
+        rule (Callable[[OrderState], int | PlaneOrder]): The rule.
         spares (int): The spares launched with each plane.
         review_years (float | None): The time between decisions, or `None` to decide
             when failures are known.
+        ground_spares (int): The satellites on the ground for each plane at first,
+            produced after those launched.
+        launch_years (float): The time to prepare the launch of satellites on the
+            ground, before the slot that they take.
 
     Example:
         Planes that order two satellites once one is missing, but none in the last two
-        years of the mission::
+        years of the mission, and others that keep a satellite on the ground, launched
+        once one is missing::
 
-            from tatc.tradespace import OrderPolicy, RestorationPolicy
+            from tatc.tradespace import OrderPolicy, PlaneOrder, RestorationPolicy
 
             def rule(state):
                 return 2 if state.position < 0 and state.remaining > 2 else 0
 
             policy = RestorationPolicy(resupply=OrderPolicy(rule))
+
+            def keep_one(state):
+                launch = min(state.ground, max(-state.position, 0))
+                return PlaneOrder(launch, buy=max(1 - state.supply, 0))
+
+            resupply = OrderPolicy(keep_one, ground_spares=1, launch_years=0.25)
+            policy = RestorationPolicy(resupply=resupply)
     """
 
-    rule: Callable[[OrderState], int]
+    rule: Callable[[OrderState], int | PlaneOrder]
     spares: int = 0
     review_years: float | None = None
+    ground_spares: int = 0
+    launch_years: float = 0.0
 
     def __post_init__(self):
         if not callable(self.rule):
             raise TypeError("rule must be a function of an OrderState")
-        if self.spares != int(self.spares) or self.spares < 0:
-            raise ValueError(f"spares must be a number of them, not {self.spares}")
-        object.__setattr__(self, "spares", int(self.spares))
+        for name in ("spares", "ground_spares"):
+            value = getattr(self, name)
+            if value != int(value) or value < 0:
+                raise ValueError(f"{name} must be a number of them, not {value}")
+            object.__setattr__(self, name, int(value))
+        if not self.launch_years >= 0:
+            raise ValueError("launch_years must not be negative")
         if self.review_years is not None and not self.review_years > 0:
             raise ValueError("review_years must be positive")
 
@@ -183,22 +235,33 @@ class OrderPolicy:
         planes."""
         return 0
 
-    def decide(self, state: OrderState) -> int:
+    def decide(self, state: OrderState) -> int | PlaneOrder:
         """
-        Gets how many satellites to order.
+        Gets how many satellites to order, or to launch and to buy.
 
         Args:
             state (OrderState): The state of the plane.
 
         Returns:
-            int: the number of satellites
+            int | PlaneOrder: the number of satellites ordered, to be launched once
+                built, or those launched from the ground and those bought for it
 
         Raises:
-            ValueError: If the rule does not return a number of satellites.
+            ValueError: If the rule does not return numbers of satellites, or launches
+                more than are on the ground.
         """
-        count = self.rule(state)
-        if count is None or count != int(count) or count < 0:
+        found = self.rule(state)
+        counts = found if isinstance(found, PlaneOrder) else (found,)
+        for count in counts:
+            if count is None or count != int(count) or count < 0:
+                raise ValueError(
+                    f"the rule of an OrderPolicy must return a number, not {found!r}"
+                )
+        if not isinstance(found, PlaneOrder):
+            return int(found)
+        if found.launch > state.ground:
             raise ValueError(
-                f"the rule of an OrderPolicy must return a number, not {count!r}"
+                f"the rule launches {found.launch} satellites of the {state.ground} "
+                + "that the plane has on the ground"
             )
-        return int(count)
+        return PlaneOrder(int(found.launch), int(found.buy))

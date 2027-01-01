@@ -758,14 +758,16 @@ Trade Studies
        of 30.4, 35.4, and 65.2 hours in missions (published: 30.5, 35.5, and 65.8). Both references are models;
        refueling, and servicers that travel between planes in the time computed from a delta-v, are not validated
        (:doc:`trade_studies/ValidateServicing`)
-   * - Orders that adapt to the state of a constellation (`ReplenishmentModel`, `solve_orders`, `OrderPolicy`)
+   * - Orders that adapt to the state of a constellation (`ReplenishmentModel`, `solve_orders`, `solve_stocks`,
+       `OrderPolicy`)
      - Zheng and Federgruen (1991): 24 ordering problems with their optimal policies and costs (Table I); Sumter
        (2003): optimal replacement of the satellites of a constellation
-     - All 24 policies the same, and their costs to three decimals; the costs of Sumter to three decimals where no
-       spares are kept on the ground, which `ReplenishmentModel` does not optimize (up to 17.6% more than the best
-       policy in the example of the study); expected results within 1.2 standard errors of
-       simulated missions; in an example over 12 years, adapting saves 6.9% of the cost of a fixed reorder point, of
-       which stopping orders in time saves 6.2%. Both references are models, not records of constellations
+     - All 24 policies the same, and their costs to three decimals; the costs of Sumter to three decimals, with
+       spares on the ground (those of one satellite with other inputs than its text states); expected results within
+       1.2 standard errors of simulated missions; in an example over 12 years, adapting saves 6.9% of the cost of a
+       fixed reorder point, of which stopping orders in time saves 6.2%, and spares on the ground save 1.1% at most
+       if planes have enough in orbit, but 7% to 54% if they have none. Both references are models, not records of
+       constellations
        (:doc:`trade_studies/ValidateAdaptiveOrders`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)

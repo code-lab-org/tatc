@@ -667,8 +667,8 @@ class _Simulation:
         self.history.launches.sort(key=lambda launch: (launch.time, launch.plane))
         return self.history
 
-    def _plan(self, launches: Sequence[Launch]) -> None:
-        """Plans launches (the records of a shared vehicle as one)."""
+    def _plan(self, launches: Sequence[Launch], time: float = 0.0) -> None:
+        """Plans launches at a time (the records of a shared vehicle as one)."""
         vehicles: dict[Any, list[Launch]] = {}
         for index, launch in enumerate(launches):
             key = (launch.vehicle, index if launch.vehicle is None else None)
@@ -682,7 +682,7 @@ class _Simulation:
                 for place, arrival in zip(launch.places, launch.arrivals):
                     self.replaced.setdefault(place, {})[launch.generation] = arrival
         if self.stocks is not None:
-            self.stocks.expect(launches)
+            self.stocks.expect(launches, time)
 
     def _on_stock(self, time: float, kind: Any, count: int) -> None:
         del time
@@ -873,9 +873,8 @@ class _Simulation:
         self._deploy(time, stage)
 
     def _on_deploy(self, time: float, key: tuple[float, float]) -> None:
-        del time
         planes = [p for p in self.together.pop(key) if p not in self.retired]
-        self._plan(self.manifest.deploy(planes, key[1], self.end))
+        self._plan(self.manifest.deploy(planes, key[1], self.end), time)
 
     def _on_fail(self, time: float, plane: int, position: int, generation: int) -> None:
         slot = self.slots[plane, position]
@@ -1546,6 +1545,30 @@ class _Simulation:
         self._book(plane, kind, ready, ("spare",), count, parking)
         return arrival
 
+    def stock_spares(self, time: float, plane: int, count: int) -> float:
+        """Produces the first satellites on the ground for a plane, returning when they
+        are ready."""
+        kind = self.deployment.planes[plane].kind
+        return self.manifest.produce(time, kind, count, "spare")
+
+    def build_spares(
+        self, time: float, plane: int, count: int, wait: float
+    ) -> float | None:
+        """Produces satellites on the ground for a plane, returning when they are ready,
+        or `None` if they could not be launched, after a wait, before the end of the
+        mission (see `_order`)."""
+        kind = self.deployment.planes[plane].kind
+        return self._order(time, kind, "spare", plane, count, wait=wait)
+
+    def launch_spares(self, ready: float, plane: int, count: int) -> float | None:
+        """Launches satellites on the ground to a plane once they are ready, returning
+        when they are expected, or `None` if it is not before the end of the mission."""
+        _, arrival = self._next_use(plane, ready, count)
+        if arrival >= self.end and not self.deployment.schedule.sustained:
+            return None
+        self._book(plane, self.deployment.planes[plane].kind, ready, ("spare",), count)
+        return arrival
+
     def _line(self, plane: int, parking: int | None) -> int:
         """The index of the launches of restorations and spares of a plane, or to a
         parking orbit."""
@@ -1779,9 +1802,9 @@ class _Simulation:
                 filled[plane] = filled.get(plane, 0) + 1
             self._push(start, "reconfigure", retiring, pairs, stage.transfer_years)
             for plane in filled if self.stocks is not None else ():
-                self.stocks.watch(start, plane)
+                self.stocks.watch(start, plane, time)
         planes = [plane for plane in stage.planes if plane not in self.retired]
-        self._plan(self.manifest.deploy(planes, start, self.end, filled))
+        self._plan(self.manifest.deploy(planes, start, self.end, filled), time)
 
     def _on_reconfigure(
         self,
@@ -1887,10 +1910,11 @@ class _Simulation:
         plane: int | None = None,
         count: int = 1,
         parking: int | None = None,
+        wait: float = 0.0,
     ) -> float | None:
         """
         Orders satellites when they are needed, returning when they are ready, or
-        `None` if it is not produced: if its launch to a plane (or, without
+        `None` if it is not produced: if its launch to a plane, after a wait (or, without
         one, its stocking on the ground) would not be before the end of a
         mission that is not sustained, as of planned replacements (see
         `_Manifest.replace`).
@@ -1899,7 +1923,7 @@ class _Simulation:
         if not self.deployment.schedule.sustained:
             _, used = self.manifest.next_production(earliest, kind, count)
             if plane is not None:
-                _, used = self._next_use(plane, used, count, parking)
+                _, used = self._next_use(plane, used + wait, count, parking)
             if used >= self.end:
                 return None
         return self.manifest.produce(earliest, kind, count, purpose)

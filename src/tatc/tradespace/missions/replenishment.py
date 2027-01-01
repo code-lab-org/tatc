@@ -2,10 +2,11 @@
 The replenishment of a plane of satellites that fail at random, as a Markov decision
 process: how many to order at each review, given the satellites in orbit, those on order,
 and the time left, for the least expected cost of satellites, launches, and the service
-lost while satellites are missing (see `ReplenishmentModel`).
+lost while satellites are missing (see `ReplenishmentModel`). Or how many to launch of
+those kept on the ground, and how many to buy.
 
-Dynamic programming finds the policy exactly (see `solve_orders`), which a mission then
-follows (see `OrderPolicy`)::
+Dynamic programming finds the policy exactly (see `solve_orders` and `solve_stocks`),
+which a mission then follows (see `OrderPolicy`)::
 
     model = ReplenishmentModel(
         satellites=6, failure_rate=0.1, years=12, lead_years=1, satellite_cost=20,
@@ -30,15 +31,21 @@ from scipy.linalg import expm
 from scipy.sparse import csr_array
 
 from ..hashing import digest
-from .ordering import OrderPolicy, OrderState, ReorderRule
+from .ordering import OrderPolicy, OrderState, PlaneOrder, ReorderRule
 from .resupply import SparesPolicy
-
-_MOST_STATES = 20_000_000
-_TOO_MANY = (
-    "the policy orders more satellites than the model allows (see max_order and "
-    + "max_spares)"
+from .stocking import (
+    MOST_STATES,
+    StockTable,
+    check_size,
+    place_arrivals,
+    solve_stocks,
 )
-_METRICS = ("cost", "satellites", "launches", "missing", "spares")
+
+_TOO_MANY = (
+    "the policy orders more satellites than the model allows (see max_order, "
+    + "max_spares, and max_ground)"
+)
+_METRICS = ("cost", "satellites", "launches", "missing", "spares", "ground")
 
 
 def _check_states(
@@ -47,7 +54,7 @@ def _check_states(
     """Checks that a problem is small enough to solve (see `solve_orders`), before any
     array of its states is made."""
     states = levels * sizes ** max(lead - 1, 0)
-    if states * sizes * max(measures, periods / 4) > _MOST_STATES:
+    if states * sizes * max(measures, periods / 4) > MOST_STATES:
         raise ValueError(
             f"{states:,} states of {sizes} orders are too many: use longer "
             + "periods between reviews, or smaller orders or stocks"
@@ -126,24 +133,11 @@ class OrderTable:
         left = math.ceil(state.remaining / self.review_years - 1e-6)
         if left < 1:
             return 0
-        level = state.operating + state.spares
-        slots = [0] * len(sizes)
-        for arrival in state.ordered:
-            index = math.ceil(arrival / self.review_years - 1e-6)
-            if not slots:
-                level += 1  # (late, or ordered for the next review)
-                continue
-            index = min(max(index, 1), len(slots)) - 1
-            # (at most as many in each slot as an order, or else in another)
-            index = min(
-                (k for k, size in enumerate(sizes) if slots[k] < size - 1),
-                key=lambda k, near=index: abs(k - near),
-                default=None,
-            )
-            if index is None:
-                return 0
-            slots[index] += 1
-        level = max(level, 0)
+        placed = place_arrivals(state.ordered, sizes, self.review_years)
+        if placed is None:
+            return 0
+        slots, others = placed  # (others late, or ordered for the next review)
+        level = max(state.operating + state.spares + others, 0)
         if level + sum(slots) >= self.most:
             return 0
         return int(self.orders[(max(reviews - left, 0), level, *slots)])
@@ -317,11 +311,12 @@ class OrderPlan:
     A policy of orders and its expected results (see `ReplenishmentModel`).
     """
 
-    table: OrderTable
-    """OrderTable: The orders."""
+    table: OrderTable | StockTable
+    """OrderTable | StockTable: The orders, or the launches and purchases of a plane that
+    keeps satellites on the ground."""
     values: np.ndarray
-    """numpy.ndarray: The expected results from the start, by measure and satellites in
-    orbit then, without any on order."""
+    """numpy.ndarray: The expected results from the start, by measure, satellites in
+    orbit, and satellites on the ground then, without any on order."""
     satellite_cost: float
     """float: The cost of a satellite, as of the spares at the start."""
     years: float
@@ -329,6 +324,12 @@ class OrderPlan:
     first_spares: int | None = None
     """int | None: The spares launched with the plane by the policy evaluated (see
     `ReplenishmentModel.evaluate`), or `None` for those of least expected cost."""
+    first_ground: int | None = None
+    """int | None: The spares on the ground at the start of the policy evaluated, or
+    `None` for those of least expected cost."""
+    launch_years: float = 0.0
+    """float: The time from a launch of satellites on the ground to its arrival
+    (years)."""
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, OrderPlan):
@@ -340,27 +341,59 @@ class OrderPlan:
 
     def _key(self) -> tuple:
         """The fields other than the values, by which plans are compared."""
-        return self.table, self.satellite_cost, self.years, self.first_spares
+        return (
+            self.table,
+            self.satellite_cost,
+            self.years,
+            self.first_spares,
+            self.first_ground,
+            self.launch_years,
+        )
 
-    def metrics(self, spares: int | None = None) -> dict[str, float]:
+    def _get_start(
+        self, spares: int | None = None, ground_spares: int | None = None
+    ) -> tuple[int, int]:
+        """The spares in orbit and on the ground at the start, if not given those of the
+        policy evaluated, or else of least expected cost."""
+        spares = self.first_spares if spares is None else spares
+        ground_spares = self.first_ground if ground_spares is None else ground_spares
+        costs = self.values[0, self.table.satellites :]
+        orbit, ground = np.indices(costs.shape)
+        costs = costs + self.satellite_cost * (orbit + ground)
+        for number, found in ((spares, orbit), (ground_spares, ground)):
+            if number is not None:
+                if not 0 <= number <= found.max():
+                    raise ValueError(
+                        f"the plan has at most {found.max()} spares, not {number}"
+                    )
+                costs = np.where(found == number, costs, np.inf)
+        found = np.unravel_index(np.argmin(costs), costs.shape)
+        return int(found[0]), int(found[1])
+
+    def metrics(
+        self, spares: int | None = None, ground_spares: int | None = None
+    ) -> dict[str, float]:
         """
         Gets the expected results of a plane.
 
         Args:
             spares (int | None): The spares launched with the plane, or `None` for those
                 of the plan (see `spares`).
+            ground_spares (int | None): The spares on the ground at the start, or `None`
+                for those of the plan (see `ground_spares`).
 
         Returns:
-            dict[str, float]: the present `cost` (of the spares launched with the plane,
-                the satellites ordered, their launches, and the satellites missing, but
-                not of the first satellites and their launch), the `satellites` and the
-                `launches` ordered, and the mean satellites `missing` and `spares` in
-                orbit
+            dict[str, float]: the present `cost` (of the spares at the start, the
+                satellites ordered, their launches, and the satellites missing, but not
+                of the first satellites and their launch), the `satellites` and the
+                `launches` ordered, and the mean satellites `missing`, `spares` in
+                orbit, and on the `ground`
         """
-        spares = self.spares if spares is None else spares
-        found = dict(zip(_METRICS, self.values[:, self.table.satellites + spares]))
-        found["cost"] += self.satellite_cost * spares
-        for name in ("missing", "spares"):
+        spares, ground = self._get_start(spares, ground_spares)
+        values = self.values[:, self.table.satellites + spares, ground]
+        found = dict(zip(_METRICS, values))
+        found["cost"] += self.satellite_cost * (spares + ground)
+        for name in ("missing", "spares", "ground"):
             found[name] /= self.years
         return {name: float(value) for name, value in found.items()}
 
@@ -368,24 +401,40 @@ class OrderPlan:
     def spares(self) -> int:
         """int: The spares launched with the plane: those of the policy evaluated, if
         it has any number of them, or else those of the least expected cost."""
-        if self.first_spares is not None:
-            return self.first_spares
-        costs = self.values[0, self.table.satellites :]
-        return int(np.argmin(costs + self.satellite_cost * np.arange(len(costs))))
+        return self._get_start()[0]
 
-    def policy(self, spares: int | None = None) -> OrderPolicy:
+    @property
+    def ground_spares(self) -> int:
+        """int: The spares on the ground at the start: those of the policy evaluated, if
+        it has any number of them, or else those of the least expected cost."""
+        return self._get_start()[1]
+
+    def policy(
+        self, spares: int | None = None, ground_spares: int | None = None
+    ) -> OrderPolicy:
         """
-        Gets the policy for a mission (see `RestorationPolicy.resupply`).
+        Gets the policy for a mission (see `RestorationPolicy.resupply`). If planes keep
+        satellites on the ground, the lead time of the model is that of their launch, as
+        in the policy, and of their production, to be given to the mission (such as by
+        `RestorationPolicy.procurement_years`).
 
         Args:
             spares (int | None): The spares launched with each plane, or `None` for
                 those of the plan (see `spares`).
+            ground_spares (int | None): The spares on the ground for each plane at the
+                start, or `None` for those of the plan (see `ground_spares`).
 
         Returns:
             OrderPolicy: the policy
         """
-        spares = self.spares if spares is None else spares
-        return OrderPolicy(self.table, spares, self.table.review_years)
+        spares, ground_spares = self._get_start(spares, ground_spares)
+        return OrderPolicy(
+            self.table,
+            spares,
+            self.table.review_years,
+            ground_spares=ground_spares,
+            launch_years=self.launch_years,
+        )
 
 
 @dataclass(frozen=True)
@@ -394,11 +443,16 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
     A plane of satellites that fail at random, which orders others at regular reviews.
 
     Each satellite that operates fails at a constant rate, and spares in orbit do not
-    until they take the place of one. Satellites ordered are launched once built, as no
-    spares are kept on the ground. They arrive together after a given time, or are lost
-    with their launch, which is known then. The service lost depends
+    until they take the place of one. Satellites ordered arrive together after a given
+    time, or are lost with their launch, which is known then. The service lost depends
     on how many satellites of the plane are missing, whatever those of other planes: a
     constellation is planned one plane at a time.
+
+    Satellites ordered are launched once built, unless the plane may keep some on the
+    ground (`max_ground`). It then decides at each review how many to buy, which are
+    ready after a part of the lead time, and how many of those on the ground to launch,
+    which arrive after the rest of it (`launch_years`). Satellites on the ground do not
+    fail, and replace those in orbit sooner than others that are still to be built.
 
     Costs are in one unit, such as millions of dollars. The cost of a shortage sets what
     the satellites are worth: such as the value of a point of coverage for a year times
@@ -425,20 +479,34 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
             it leaves out may then cost less.
         max_order (int | None): The most satellites ordered at a review, or `None` for
             those of a launch.
+        max_ground (int): The most satellites on the ground and in production, or 0 to
+            launch each once it is built.
+        launch_years (float): The part of the lead time from the decision to launch a
+            satellite on the ground to its arrival, rounded to whole reviews.
+        ground_cost (float): The cost of a year of each satellite on the ground.
 
     Example:
         What adapting orders to the state of a plane saves over the best reorder
-        point::
+        point, and what keeping spares on the ground then saves, which are launched in
+        a quarter of a year::
+
+            import dataclasses
 
             from tatc.tradespace import ReplenishmentModel
 
             model = ReplenishmentModel(
                 satellites=6, failure_rate=0.1, years=12, lead_years=1,
                 satellite_cost=20, launch_cost=15, shortage_cost=30, launch_capacity=3,
+                max_spares=8,
             )
             plan = model.optimize()
             policy, fixed = model.optimize_reorder()
             saving = fixed.metrics()["cost"] - plan.metrics()["cost"]
+
+            model = dataclasses.replace(model, max_ground=3, launch_years=0.25)
+            ground = model.optimize()
+            saving = plan.metrics()["cost"] - ground.metrics()["cost"]
+            spares = ground.spares, ground.ground_spares  # (at the start)
     """
 
     satellites: int
@@ -455,9 +523,19 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
     review_years: float = 0.25
     max_spares: int = 4
     max_order: int | None = None
+    max_ground: int = 0
+    launch_years: float = 0.0
+    ground_cost: float = 0.0
 
     def __post_init__(self):
-        for name in ("failure_rate", "lead_years", "satellite_cost", "launch_cost"):
+        for name in (
+            "failure_rate",
+            "lead_years",
+            "satellite_cost",
+            "launch_cost",
+            "max_ground",
+            "launch_years",
+        ):
             if not getattr(self, name) >= 0:
                 raise ValueError(f"{name} must not be negative")
         for name in ("years", "review_years"):
@@ -473,6 +551,11 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
             value = getattr(self, name)
             if value is not None and value < 1:
                 raise ValueError(f"{name} must be at least 1")
+        if self.max_ground and self.flight >= self.lead:
+            raise ValueError(
+                "satellites on the ground need a lead time longer than that of their "
+                + "launch, by a review or more"
+            )
         self.shortages()
 
     @property
@@ -488,8 +571,13 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
         return round(self.lead_years / (self.years / self.periods))
 
     @property
+    def flight(self) -> int:
+        """int: The reviews from a launch of satellites on the ground to its arrival."""
+        return round(self.launch_years / (self.years / self.periods))
+
+    @property
     def largest(self) -> int:
-        """int: The most satellites ordered at a review."""
+        """int: The most satellites ordered, or launched, at a review."""
         most = self.satellites + self.max_spares
         return min(most, self.max_order or self.launch_capacity or most)
 
@@ -594,15 +682,63 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
             len(_METRICS),
         )
 
-    def _warn(self, most: int) -> None:
-        """Warns if the best policy has the most spares that the model allows."""
-        if most >= self.max_spares:
-            warnings.warn(
-                f"the best policy has max_spares ({self.max_spares}) spares, and may "
-                + "cost less with more: increase max_spares, unless a plane cannot "
-                + "have more",
-                stacklevel=3,
-            )
+    def _warn(self, most: int, ground: int = -1) -> None:
+        """Warns if the best policy has the most spares that the model allows, in orbit
+        or on the ground."""
+        for name, count in (("max_spares", most), ("max_ground", ground)):
+            limit = getattr(self, name)
+            if count >= limit and (name == "max_spares" or limit > 0):
+                warnings.warn(
+                    f"the best policy has {name} ({limit}) spares, and may cost less "
+                    + f"with more: increase {name}, unless a plane cannot have more",
+                    stacklevel=3,
+                )
+
+    def _get_stock_plan(
+        self,
+        decisions: tuple[np.ndarray, np.ndarray] | None = None,
+        spares: int | None = None,
+        ground: int | None = None,
+    ) -> OrderPlan:
+        """Gets the plan of some launches and purchases of a plane that keeps satellites
+        on the ground (but those that would arrive after the end of the mission), or of
+        those of least expected cost, with the spares at the start, if they are given.
+        """
+        problem = self._get_problem()
+        step, rate = self.years / self.periods, math.log1p(self.discount_rate)
+        held = np.arange(self.max_ground + 1)
+        bought = np.arange(min(self.max_ground, self.max_order or self.max_ground) + 1)
+        discounted = step if rate == 0 else -math.expm1(-rate * step) / rate
+        launches = problem["order_costs"][2]
+        unused, none = 0.0 * launches, 0.0 * held
+        if decisions is not None:
+            decisions = tuple(numbers.copy() for numbers in decisions)
+            for numbers, lead in zip(decisions, (self.flight, self.lead)):
+                numbers[max(self.periods - lead, 0) :] = 0
+        values, *tables = solve_stocks(
+            problem["transitions"],
+            np.vstack([problem["period_costs"], np.zeros(len(problem["transitions"]))]),
+            np.array([self.launch_cost * launches, unused, launches, *[unused] * 3]),
+            np.array([self.satellite_cost * bought, bought, *[0.0 * bought] * 4]),
+            np.array([self.ground_cost * discounted * held, *[none] * 4, step * held]),
+            self.periods,
+            flight=self.flight,
+            production=self.lead - self.flight,
+            discount=np.append(problem["discount"], 1.0),
+            arrivals=problem["arrivals"],
+            decisions=decisions,
+        )
+        slots = max(self.flight - 1, 0)
+        empty = [0] * (values.ndim - 3 - slots)
+        return OrderPlan(
+            StockTable(*tables, self.satellites, step, self.flight),
+            values[(slice(None), slice(None), *[0] * slots, slice(None), *empty)],
+            self.satellite_cost,
+            self.years,
+            spares,
+            ground,
+            self.flight * step,
+        )
 
     def _get_plan(
         self, orders: np.ndarray | None, spares: int | None = None
@@ -614,10 +750,11 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
             orders = orders.copy()
             orders[max(self.periods - self.lead, 0) :] = 0
         values, table = solve_orders(**self._get_problem(), orders=orders)
-        empty = (slice(None), slice(None), *[0] * (values.ndim - 2))
+        values = values[(slice(None), slice(None), *[0] * (values.ndim - 2))]
+        values = np.vstack([values, np.zeros(len(values[0]))])  # (none on the ground)
         return OrderPlan(
             OrderTable(table, self.satellites, self.years / self.periods),
-            values[empty],
+            values[..., None],
             self.satellite_cost,
             self.years,
             spares,
@@ -625,13 +762,14 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
 
     def optimize(self) -> OrderPlan:
         """
-        Finds the orders of least expected cost in every state of the plane.
+        Finds the orders of least expected cost in every state of the plane, or the
+        launches and purchases if it may keep satellites on the ground.
 
         Returns:
             OrderPlan: the orders, and their expected results
         """
-        plan = self._get_plan(None)
-        self._warn(plan.spares)
+        plan = self._get_stock_plan() if self.max_ground else self._get_plan(None)
+        self._warn(plan.spares, plan.ground_spares)
         return plan
 
     def evaluate(
@@ -641,7 +779,8 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
         Evaluates a policy whose orders are decided at the reviews. One of reorder
         points that needs more satellites than the largest order at a review orders the
         others at the next. None are ordered that would arrive after the end of the
-        mission, as in missions.
+        mission, as in missions. If the plane may keep satellites on the ground, a rule
+        of another kind returns a `PlaneOrder` in every state.
 
         Args:
             policy (SparesPolicy | OrderPolicy | Callable[[OrderState], int]): The
@@ -657,16 +796,22 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
             ValueError: If it orders, or launches with the plane, more satellites than
                 the model allows.
         """
-        self._check()
+        rule = policy.rule if isinstance(policy, OrderPolicy) else policy
+        keeps = self.max_ground > 0 and not isinstance(
+            rule, (ReorderRule, SparesPolicy)
+        )
         spares = getattr(policy, "most_spares", None)
-        if spares is not None and spares > self.max_spares:
+        ground = getattr(policy, "ground_spares", None)
+        if (spares or 0) > self.max_spares or (ground or 0) > self.max_ground * keeps:
             raise ValueError(_TOO_MANY)
+        if keeps:
+            return self._evaluate_stocks(OrderPolicy(rule).decide, spares, ground)
+        self._check()
         levels, size = self.satellites + self.max_spares + 1, self.largest + 1
         slots = max(self.lead - 1, 0)
         shape = (levels, *[size] * slots)
         grids = np.indices(shape)
         held = grids.sum(axis=0)
-        rule = policy.rule if isinstance(policy, OrderPolicy) else policy
         if isinstance(policy, SparesPolicy):
             if policy.parking_orbits:
                 raise ValueError("the policy must not have parking orbits")
@@ -702,6 +847,63 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
                 raise ValueError(_TOO_MANY)
         return self._get_plan(orders, spares)
 
+    def _evaluate_stocks(
+        self,
+        decide: Callable[[OrderState], int | PlaneOrder],
+        spares: int | None,
+        ground_spares: int | None,
+    ) -> OrderPlan:
+        """Evaluates a rule of a plane that keeps satellites on the ground."""
+        # pylint: disable=too-many-locals
+        step, most = self.years / self.periods, self.satellites + self.max_spares
+        largest = min(self.max_ground, self.max_order or self.max_ground)
+        slots = max(self.flight - 1, 0)
+        shape = (
+            most + 1,
+            *[self.largest + 1] * slots,
+            self.max_ground + 1,
+            *[largest + 1] * (self.lead - self.flight - 1),
+        )
+        check_size(math.prod(shape), self.largest + 1, self.periods, len(_METRICS))
+        found = np.zeros((2, self.periods, *shape), dtype=int)
+        for state in np.ndindex(shape):
+            level, *coming = state[: slots + 1]
+            ground, *building = state[slots + 1 :]
+            if level + sum(coming) > most or ground + sum(building) > self.max_ground:
+                continue
+            known = {
+                "plane": 0,
+                "satellites": self.satellites,
+                "missing": max(self.satellites - level, 0),
+                "spares": max(level - self.satellites, 0),
+                "ground": ground,
+            }
+            for name, numbers in (("ordered", coming), ("building", building)):
+                known[name] = tuple(
+                    (slot + 1) * step
+                    for slot, n in enumerate(numbers)
+                    for _ in range(n)
+                )
+            for review in range(self.periods):
+                time = review * step
+                order = decide(
+                    OrderState(time=time, remaining=self.years - time, **known)
+                )
+                if not isinstance(order, PlaneOrder):
+                    raise ValueError(
+                        "the rule of a plane that keeps satellites on the ground must "
+                        + f"return a PlaneOrder, not {order!r}"
+                    )
+                held = ground + sum(building) - order.launch + order.buy
+                if (
+                    order.launch > min(self.largest, most - level - sum(coming))
+                    or order.buy > largest
+                    or held > self.max_ground
+                ) and order != PlaneOrder():
+                    raise ValueError(_TOO_MANY)
+                found[(slice(None), review, *state)] = order
+        return self._get_stock_plan((found[0], found[1]), spares, ground_spares)
+
     def _get_counts(self, rule: ReorderRule) -> np.ndarray:
         """The orders of a rule in each state, at most the largest order."""
         most = self.satellites + self.max_spares
@@ -714,7 +916,8 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
     def optimize_reorder(self, *, stop: bool = False) -> tuple[OrderPolicy, OrderPlan]:
         """
         Finds the reorder point and order quantity of least expected cost, the same
-        throughout the mission (see `ReorderRule`), decided at the reviews.
+        throughout the mission (see `ReorderRule`), decided at the reviews. Satellites
+        ordered are launched once built, without any kept on the ground.
 
         Args:
             stop (bool): Whether to also find when to stop ordering before the end of

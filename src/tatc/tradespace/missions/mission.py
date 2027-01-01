@@ -323,6 +323,9 @@ class MissionHistory:
     respacings: int = 0
     """int: The moves of satellites along their planes, each of one satellite, to
     space them evenly after others fail or are restored."""
+    stored: list[tuple[float, float, int]] = field(default_factory=list)
+    """list: The intervals in which satellites wait on the ground for a plane, and their
+    number (see `OrderPolicy.ground_spares`)."""
     transits: list[tuple[float, float, int]] = field(default_factory=list)
     """list: The intervals in which satellites transfer from their launch to
     their places without operating, and their number."""

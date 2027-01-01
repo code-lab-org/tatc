@@ -593,8 +593,9 @@ class RestorationPolicy:  # pylint: disable=too-many-instance-attributes
 
     Instead of reorder points, a rule may decide how many satellites each plane orders
     from the state of the constellation then, such as the satellites missing, those on
-    order, and the time left (`resupply`, see `OrderPolicy`). `ReplenishmentModel` finds
-    the rule of least expected cost.
+    order, and the time left (`resupply`, see `OrderPolicy`). It may also keep satellites
+    on the ground for its plane, bought before they are needed. `ReplenishmentModel`
+    finds the rule of least expected cost.
 
     The satellites left in a plane may also spread evenly along it, to close
     the gap of one that failed: each has the propellant for a number of moves
