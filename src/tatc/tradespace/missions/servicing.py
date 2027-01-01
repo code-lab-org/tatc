@@ -46,7 +46,8 @@ class ServicingPolicy:  # pylint: disable=too-many-instance-attributes
     `DeploymentSchedule`) are launched all the same, and end the servicing of those
     they replace: for satellites that are refueled to last longer, give the schedule a
     longer design life. A satellite that may not be serviced (again) is replaced by the
-    policy, if it restores those that fail.
+    policy, if it restores those that fail. One that cannot be repaired after it lost a
+    critical instrument is refueled all the same, until its replacement is ordered.
 
     By default, a servicer is free whenever one is needed, as of a provider with many.
     With a number of `servicers`, each services one satellite at a time, and the others
@@ -75,7 +76,8 @@ class ServicingPolicy:  # pylint: disable=too-many-instance-attributes
         max_services (int | None): The most times that each satellite is serviced, or
             `None` for any number.
         available_years (float): The time after the first launch from which satellites
-            are serviced. Those that need it before are not.
+            are serviced. Those that need it before are not, but for those foreseen to
+            run out of propellant, if they then do so after it and are not replaced.
 
     Example:
         Two servicers that refuel satellites half a year before they run out, and
@@ -208,7 +210,7 @@ def check_servicing(
 
     Raises:
         ValueError: If satellites are to be refueled only, and never need it.
-        Infeasible: If a servicer cannot travel between two planes.
+        Infeasible: If a servicer cannot travel between two satellites.
     """
     if policy.repairable == 0 and not limits_lives:
         raise ValueError(
@@ -216,11 +218,8 @@ def check_servicing(
             + "give the mission its propellant (see PropellantSupply)"
         )
     if planner is not None:
-        # (within orbits of one altitude and inclination, any delta-v is enough)
-        planes = planner.distinct_planes()
-        for source in planes:
-            for target in planes:
-                planner.visit((source, 0), (target, 0), 0.0, policy.servicer_delta_v)
+        for source, target in planner.distinct_trips():
+            planner.visit(source, target, 0.0, policy.servicer_delta_v)
 
 
 class Servicers:
@@ -269,9 +268,14 @@ class Servicers:
         return *place, self.simulation.slots[place].generation, craft.faults
 
     def _is_repairable(self, place: tuple[int, int], craft: Any, known: float) -> bool:
-        """Draws whether a satellite that failed can be repaired (once not, never)."""
+        """Draws whether a satellite that failed can be repaired (once not, never), or
+        gets what was drawn for the same failure: that of a critical instrument, which
+        was also its last."""
         if craft.refused or self.policy.repairable == 0 or not self._may(craft, known):
             return False
+        if craft.drawn == known:
+            return True
+        craft.drawn = known
         (uniform,) = self.simulation.draws.uniforms((7, *self._key(place, craft)), 1)
         craft.refused = not uniform < self.policy.repairable
         return not craft.refused

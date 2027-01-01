@@ -313,8 +313,11 @@ class TransferPlanner:
         if key not in self._memory:
             try:
                 self._memory[key] = plan()
-            except ValueError as error:
-                raise Infeasible(f"a satellite cannot reach its place: {error}") from (
+            except (ValueError, OverflowError) as error:
+                # (of a transfer that takes longer than dates can tell)
+                late = isinstance(error, OverflowError)
+                reason = "it would take thousands of years" if late else error
+                raise Infeasible(f"a satellite cannot reach its place: {reason}") from (
                     error
                 )
         return self._memory[key]
@@ -501,14 +504,41 @@ class TransferPlanner:
                 found.append((index, axis, tilt))
         return shapes
 
-    def distinct_planes(self) -> list[int]:
+    def distinct_trips(self) -> list[tuple[tuple[int, int], tuple[int, int]]]:
         """
-        Gets the first plane of each altitude and inclination.
+        Gets the trips between satellites that show whether all are possible within a
+        delta-v (see `visit`): between the first planes of each two altitudes and
+        inclinations, and for each of these, between the two planes the farthest apart
+        in right ascension, and across the plane of the most satellites.
 
         Returns:
-            list[int]: the planes
+            list[tuple[tuple[int, int], tuple[int, int]]]: the plane and position of the
+                source and of the target of each
         """
-        return sorted(set(self._shapes.values()))
+        groups: dict[int, list[int]] = {}
+        for plane, shape in self._shapes.items():
+            groups.setdefault(shape, []).append(plane)
+        trips = [
+            ((source, 0), (target, 0))
+            for source, target in itertools.permutations(groups, 2)
+        ]
+        nodes = {
+            plane: self._orbit(plane, 0).get_right_ascension_ascending_node()
+            for plane in self._shapes
+        }
+
+        def separate(pair: tuple[int, int]) -> float:
+            return abs((nodes[pair[0]] - nodes[pair[1]] + 180) % 360 - 180)
+
+        for planes in groups.values():
+            if len(planes) > 1:
+                source, target = max(itertools.combinations(planes, 2), key=separate)
+                trips.append(((source, 0), (target, 0)))
+            largest = max(planes, key=lambda plane: self.planes[plane].satellites)
+            if self.planes[largest].satellites > 1:
+                across = self.planes[largest].satellites // 2
+                trips.append(((largest, 0), (largest, across)))
+        return trips
 
     def visit(
         self,

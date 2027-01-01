@@ -417,14 +417,18 @@ class Stocks:
             if launch.purpose == "deployment" and spares > 0:
                 self.ordered[launch.plane] += spares
 
-    def request(self, time: float, plane: int, position: int) -> None:
+    def request(self, time: float, plane: int, position: int) -> bool:
         """The satellite of a position is known to have failed, which takes a spare
-        of its plane, or waits for one."""
+        of its plane, or waits for one: returns whether one is there or ordered."""
         self.waiting[plane].append(
             (position, self.simulation.failed_at(plane, position))
         )
         self.fill(time, plane)
         self.order(time, plane)
+        # (those ordered go to the positions that wait in order, of which it is last)
+        waiting = self.waiting[plane]
+        waits = bool(waiting) and waiting[-1][0] == position
+        return not waits or len(waiting) <= self.ordered[plane]
 
     def fill(self, time: float, plane: int) -> None:
         """The spares of a plane take the places that wait for them."""

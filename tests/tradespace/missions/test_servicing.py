@@ -8,7 +8,7 @@ Unit tests for the servicing of the satellites of missions in orbit.
 
 import math
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -45,9 +45,14 @@ from tatc.tradespace.missions.expectations import (
     ExactExpectationsError,
     exact_expectations,
 )
-from tatc.tradespace.missions.mission import Capability
+from tatc.tradespace.missions.mission import Arrival, Capability
 from tatc.tradespace.missions.simulation import _Simulation
-from tatc.tradespace.missions.spares import _get_backorders, _get_repaired_echelon
+from tatc.tradespace.missions.spares import (
+    _get_backorders,
+    _get_repaired_echelon,
+    _get_warmup,
+)
+from tatc.tradespace.missions.transfers import MissionTransfers
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 # four years in place
@@ -57,13 +62,13 @@ REFUEL = ServicingPolicy(travel_years=0.4)
 WEEK = 7 / 365.25
 
 
-def _satellites(planes=1, per_plane=1, altitudes=(600e3,), spacing=2):
+def _satellites(planes=1, per_plane=1, altitudes=(600e3,), spacing=2, inclination=60):
     return [
         Satellite(
             name=f"{plane}-{k}",
             orbit=CircularOrbit(
                 mean_altitude=altitudes[plane % len(altitudes)],
-                inclination=60,
+                inclination=inclination,
                 right_ascension_ascending_node=spacing * plane,
                 true_anomaly=360 * k / per_plane,
                 epoch=START,
@@ -248,6 +253,90 @@ class TestRefuel(_Case):
         history = _simulate(deployment, {(0, 0, 0): 5})
         self.assert_spans(history.operating[0, 0], [(0, 4), (4.5, 5.5)])
 
+    def test_keeps_its_instruments(self):
+        """A satellite refueled while it operates loses the instruments that fail after
+        it would have run out."""
+        servicing = ServicingPolicy(travel_years=0.1, repairable=1)
+        failing = {("A", 0, 0, 0): 5, ("B", 0, 0, 0): 30}
+        for critical, end in (((), 10), (("A",), 5.2)):
+            policy = {
+                "servicing": servicing,
+                "anticipation_years": 0.5,
+                "critical_instruments": critical,
+            }
+            deployment = _plan(policy=policy, propellant=SUPPLY)
+            history = _simulate(deployment, instruments=failing)
+            with self.subTest(critical=critical):
+                (impaired,) = history.impairments
+                np.testing.assert_allclose((impaired.time, impaired.end), (5, end))
+                self.assertEqual(history.metrics()["repairs"], len(critical))
+
+    def test_instruments_after_the_end(self):
+        """A satellite that is not refueled loses no instruments once it ran out."""
+        deployment = _plan(propellant=SUPPLY)
+        failing = {("A", 0, 0, 0): 5, ("B", 0, 0, 0): 3}
+        history = _simulate(deployment, instruments=failing)
+        self.assertEqual([item.instrument for item in history.impairments], ["B"])
+
+    def test_critical_instrument_not_replaced(self):
+        """A satellite without a critical instrument that cannot be repaired is refueled
+        if no replacement is to come."""
+        failing = {("A", 0, 0, 0): 2, ("B", 0, 0, 0): 30}
+        spans = [(0, 4), (4.5, 8.5), (9, 10)]
+        for fields, expected in (
+            ({}, spans),
+            # (a replacement would be launched after the mission)
+            ({"restore": True, "procurement_years": 9}, spans),
+            ({"restore": True, "resupply": SparesPolicy(1, 0)}, None),
+            ({"restore": True, "procurement_years": 0.3}, [(0, 2.4), (2.4, 6.4)]),
+        ):
+            policy = {
+                "servicing": REFUEL,
+                "critical_instruments": ["A"],
+                "drift_years": 0,
+                **fields,
+            }
+            history = _simulate(
+                _plan(policy=policy, propellant=SUPPLY), instruments=failing
+            )
+            with self.subTest(fields=fields):
+                found = history.operating[0, 0]
+                if expected is None:
+                    self.assertEqual(history.restorations[0].source, "orbit")
+                    self.assertLess(found[0][1], 4)
+                else:
+                    self.assert_spans(found[: len(expected)], expected)
+                # (without the instrument, each time that it operates)
+                self.assertEqual(history.instrument_failures, 1)
+        # ... and before it runs out, if that is foreseen
+        policy = {
+            "servicing": REFUEL,
+            "critical_instruments": ["A"],
+            "anticipation_years": 1,
+        }
+        deployment = _plan(policy=policy, propellant=SUPPLY)
+        history = _simulate(deployment, instruments=failing)
+        self.assert_spans(history.operating[0, 0], [(0, 10)])
+
+    def test_replaced_once(self):
+        """A satellite refueled before its replacement is requested has only one."""
+        policy = {
+            "servicing": ServicingPolicy(travel_years=0.9),
+            "critical_instruments": ["A"],
+            "anticipation_years": 0.5,
+            "detection_years": 0.8,
+            "restore": True,
+            "procurement_years": 0.2,
+        }
+        # (it runs out at 4, is refueled at 4.4, and is known at 4.6 to have lost it)
+        history = _simulate(
+            _plan(policy=policy, propellant=SUPPLY),
+            instruments={("A", 0, 0, 0): 3.8, ("B", 0, 0, 0): 30},
+        )
+        self.assert_spans(history.operating[0, 0][:2], [(0, 4), (4.4, 5.4)])
+        times = [item.time for item in history.launches if item.time < 6]
+        np.testing.assert_allclose(times, [0, 5.4])
+
     def test_fails_meanwhile(self):
         """A satellite that fails before it is refueled is not, but replaced."""
         policy = {
@@ -409,6 +498,47 @@ class TestRepair(_Case):
         self.assertEqual([r.source for r in history.restorations], ["production"])
         self.assertEqual(history.servicings, [])
 
+    def test_last_instrument(self):
+        """The loss of a critical instrument that was also the last is one failure."""
+        deployment = _plan(
+            policy={"servicing": REPAIR, "critical_instruments": ["A", "B"]}
+        )
+        failing = {("A", 0, 0, 0): 3, ("B", 0, 0, 0): 3}
+        for refused, spans in (
+            ({(0, 0, 0, 1)}, [(0, 3)]),
+            (
+                {(0, 0, 0, number) for number in range(2, 9)},
+                [(0, 3), (3.5, 10)],
+            ),
+        ):
+            history = _simulate(deployment, refused=refused, instruments=failing)
+            with self.subTest(refused=refused):
+                self.assert_spans(history.operating[0, 0], spans)
+        # (but not if the satellite fails later, while it waits)
+        failing = {("A", 0, 0, 0): 3, ("B", 0, 0, 0): 3.2}
+        deployment = _plan(policy={"servicing": REPAIR, "critical_instruments": ["A"]})
+        refused = {(0, 0, 0, number) for number in range(2, 9)}
+        history = _simulate(deployment, refused=refused, instruments=failing)
+        self.assert_spans(history.operating[0, 0], [(0, 3.2)])
+
+    def test_in_transfer(self):
+        """A satellite that fails as it observes on the way to its place is not
+        repaired."""
+        deployment = _plan(policy={"servicing": REPAIR})
+        deployment.transfers = MissionTransfers()
+        for arrival, repaired in ((0.5, False), (0.05, True)):
+            simulation = _Simulation(deployment, FailureModel(), 0)
+            simulation.end = 10
+            simulation._up(0, 0, 0)
+            simulation.slots[0, 0].craft.fails = 0.1
+            simulation.drifting[0, 0] = 0
+            simulation.history.transfers.append(
+                Arrival(0, arrival, arrival, 0, 0, None)
+            )
+            simulation._on_fail(0.1, 0, 0, 0)
+            with self.subTest(arrival=arrival):
+                self.assertEqual(len(simulation.services.visits), int(repaired))
+
     def test_retired(self):
         """A satellite of a plane that is reconfigured is not serviced."""
         stage = Stage([1], [3.2], reconfigure=[0], transfer_years=0.1)
@@ -495,6 +625,36 @@ class TestServicers(_Case):
                 else:
                     with self.assertRaises(Infeasible):
                         _plan(2, 1, **options)
+
+    def test_travel_between_planes(self):
+        """Servicers that cannot travel between the planes of one altitude and
+        inclination, or along a plane, are infeasible."""
+        for planes, per_plane, inclination, delta_v, feasible in (
+            (3, 1, 90, 100, False),
+            (3, 1, 89.9, 1, False),
+            (3, 1, 60, 0.01, False),
+            (3, 1, 60, 60, True),
+            (1, 1, 90, 100, True),
+            (1, 2, 90, 100, True),
+            (1, 2, 60, 1e-6, False),
+        ):
+            servicing = ServicingPolicy(
+                refuel=False,
+                repairable=1,
+                travel_years=None,
+                servicers=1,
+                servicer_delta_v=delta_v,
+            )
+            satellites = _satellites(
+                planes, per_plane, spacing=60, inclination=inclination
+            )
+            options = {"satellites": satellites, "policy": {"servicing": servicing}}
+            with self.subTest(planes=planes, inclination=inclination, delta_v=delta_v):
+                if feasible:
+                    _plan(planes, per_plane, **options)
+                else:
+                    with self.assertRaises(Infeasible):
+                        _plan(planes, per_plane, **options)
 
     def test_finite_source_queue(self):
         """The availability of satellites repaired by few servicers is that of the
@@ -621,6 +781,35 @@ class TestSparesRepaired(unittest.TestCase):
         waiting, empty = _get_backorders(order, reorder, rate, times, weights)
         self.assertAlmostEqual(found[0], 1 - empty, places=6)
         self.assertAlmostEqual(found[2], waiting, places=6)
+
+    def test_few_repaired_of_many(self):
+        """The stock of a plane with many failures in a lead time, of which few are
+        repaired, is close to that without repairs."""
+        policy, times, weights = SparesPolicy(5, 220), np.array([1.0]), np.array([1.0])
+        waiting, empty = _get_backorders(5, 220, 200.0, times, weights)
+        for repaired in (1e-12, 1e-4):
+            fill, stock, shortage = _get_repaired_echelon(
+                policy, 200.0, times, weights, repaired
+            )
+            with self.subTest(repaired=repaired):
+                self.assertAlmostEqual(fill, 1 - empty, delta=0.002)
+                # (the mean position, less the failures that are not repaired)
+                mean = 223 + repaired / (1 - repaired) - 200 * (1 - repaired)
+                self.assertAlmostEqual(stock - shortage, mean, places=6)
+                self.assertAlmostEqual(shortage, waiting, delta=0.01)
+
+    def test_warmup(self):
+        """A simulation warms up until as many satellites are repaired as fail."""
+        chain, policy = self._chain(), SparesPolicy(2, 2)
+        lead = chain.procurement_years + chain.launch_wait_years
+        self.assertAlmostEqual(_get_warmup(chain, policy, 15, 2), 2 * (lead + 2))
+        servicing = ServicingPolicy(refuel=False, repairable=0.3, travel_years=4)
+        options = {"servicing": servicing}
+        found = simulate_spares(
+            chain, policy, self._costs(), years=10, runs=3, **options
+        ).mean()
+        expected = evaluate_spares(chain, policy, self._costs(), **options).repairs
+        self.assertAlmostEqual(found["repairs"] / expected, 1, delta=0.05)
 
     def test_published(self):
         """The costs are those published, without repairs and with them."""

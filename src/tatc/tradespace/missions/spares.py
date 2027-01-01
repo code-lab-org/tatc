@@ -328,29 +328,20 @@ def _get_repaired_echelon(
     as repaired spares (also a Poisson process, independent of the failures).
 
     The failures of a lead time less the spares repaired in it have a Skellam
-    distribution (Eq. 12 of Kim et al., 2026). The inventory position before it is that
+    distribution (Eq. 12 of Kim et al., 2026), found from its characteristic function:
+    its Bessel functions underflow for many failures of which few are repaired. The inventory position before it is that
     of a random walk, which rises with repairs and falls with failures, and is raised by
     an order at the reorder point: a number equally often each of the `order` ones above
     the reorder point, as without repairs, and a geometric number of repaired spares
     beyond it, which the study leaves out.
     """
-    # (imported only when it is needed, as it is slow to import)
-    # pylint: disable-next=import-outside-toplevel,no-name-in-module
-    from scipy.special import ive
-
     mean = rate * times
     spread = 10 * math.sqrt(float(mean.max()) * (1 + repaired)) + 10
     net = np.arange(-int(spread), int(mean.max() * (1 - repaired) + spread) + 1)
-    size = 2 * mean * math.sqrt(repaired)
-    with np.errstate(divide="ignore"):
-        # (the scaled function is the Bessel function less its growth)
-        logs = (
-            np.log(ive(np.abs(net[:, None]), size))
-            + size
-            - mean * (1 + repaired)
-            - net[:, None] / 2 * math.log(repaired)
-        )
-    demand = np.exp(logs) @ weights
+    # (the transform of the probabilities, those of negative numbers at the end)
+    turns = np.exp(-2j * math.pi * np.arange(len(net)) / len(net))[:, None]
+    transform = np.exp(mean * (turns - 1 + repaired * (1 / turns - 1))) @ weights
+    demand = np.maximum(np.roll(np.fft.ifft(transform).real, -net[0]), 0)
     extra = np.arange(int(-30 / math.log(repaired)) + 1)
     position = np.convolve(
         np.full(policy.order, 1 / policy.order), (1 - repaired) * repaired**extra
@@ -921,14 +912,17 @@ class _Simulation:  # pylint: disable=too-many-instance-attributes
         )
 
 
-def _get_warmup(chain: SupplyChain, policy: SparesPolicy, years: float) -> float:
+def _get_warmup(
+    chain: SupplyChain, policy: SparesPolicy, years: float, repair_years: float = 0.0
+) -> float:
     """
     Gets the default warm-up of a simulation: twice the time for its stocks
-    to settle from their start, with no orders outstanding (the mean lead
-    time of a launch, and with parking orbits a full drift cycle and a
-    transfer), at most the years of each run.
+    to settle from their start, with no orders outstanding and no satellites in
+    repair (the mean lead time of a launch, and with parking orbits a full drift
+    cycle and a transfer, and the mean time of a repair, if any), at most the years of
+    each run.
     """
-    lead = chain.procurement_years + chain.launch_wait_years
+    lead = chain.procurement_years + chain.launch_wait_years + repair_years
     if policy.parking_orbits:
         transfers = get_parking_transfers(chain, policy)
         lead += transfers.cycle + transfers.flight
@@ -961,10 +955,12 @@ def simulate_spares(
     drifts to it. The parking orbits order launches by their policy. The
     stocks of each plane and parking orbit start uniformly distributed
     over their inventory positions, with no orders outstanding, so they
-    start higher than in steady state until the first orders arrive: by
+    start higher than in steady state until the first orders arrive, and no
+    satellite is in repair: by
     default, each run warms up for twice the mean lead time of a launch (and
     with parking orbits a full drift cycle and a transfer, see
-    `ParkingTransfers.cycle`), at most `years`. If the parking orbits do not
+    `ParkingTransfers.cycle`, and with repairs the mean time of one), at most
+    `years`. If the parking orbits do not
     reserve spares (see `SparesPolicy.reserve`), an order of a plane waits for the
     next parking orbit in line with the plane that has spares then.
 
@@ -1005,9 +1001,9 @@ def simulate_spares(
     if years <= 0 or runs < 1 or (warmup_years is not None and warmup_years < 0):
         raise ValueError("give a positive duration, a warm-up, and runs")
     _check_policy(chain, policy)
-    repaired, _ = _get_repairs(servicing)
+    repaired, repair_years = _get_repairs(servicing)
     if warmup_years is None:
-        warmup_years = _get_warmup(chain, policy, years)
+        warmup_years = _get_warmup(chain, policy, years, repair_years)
     rng = np.random.default_rng(seed)
     records = [
         _Simulation(
