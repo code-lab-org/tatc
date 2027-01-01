@@ -672,6 +672,23 @@ class TestPlaneChange(unittest.TestCase):
         self.assertEqual((transfer.delta_v, transfer.maneuvers), (0, []))
         self.assertEqual(transfer.end, START)
 
+    def test_equatorial(self):
+        """The node of an equatorial orbit changes without a burn or a move."""
+        later = START + DAY
+        orbit = self.ORBIT.model_copy(update={"inclination": 0})
+        transfer = plan_plane_change(orbit, START, node_change=10)
+        self.assertEqual((transfer.delta_v, transfer.maneuvers), (0, []))
+        self.assertEqual((transfer.end, transfer.node_change), (START, 10))
+        self.assertAlmostEqual(transfer.phase_change, -10)
+        moved = get_mean_elements(transfer.orbit, START)
+        still = get_mean_elements(orbit, START)
+        self.assertAlmostEqual((moved.ra_of_asc_node - still.ra_of_asc_node) % 360, 10)
+        tracks = [
+            each.get_orbit_track([later]).position.m
+            for each in (transfer.orbit, orbit.to_gp_orbit())
+        ]
+        self.assertLess(np.linalg.norm(tracks[0] - tracks[1]), 1000)
+
     def test_continues(self):
         """A change after another transfer keeps the orbit until then."""
         first = plan_transfer(self.ORBIT, START, phase_change=30, duration=DAY)

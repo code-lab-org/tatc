@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from ..._core.geometry import hash_geometries
-from ..._core.time import to_utc_timestamp
+from ..._core.time import get_elapsed_time, to_utc_timestamp
 from ...analysis import collect_observations
 from ...schemas import Satellite
 
@@ -33,7 +33,11 @@ _MOST_LABELS = 64
 value."""
 
 _BLOCK = 60
-"""The number of successive atoms of value that a search leaves out together."""
+"""The number of successive steps of time that a search leaves out together."""
+
+_MARGIN = 60.0
+"""The time (seconds) beyond the least of an access for which passes are observed
+before and after a period, to see them as they are and not as the period cuts them."""
 
 
 class Layer(NamedTuple):
@@ -67,7 +71,8 @@ class Coverage:  # pylint: disable=too-many-instance-attributes
         self.objective = objective
         self.instrument_index = instrument_index
         self.min_elevation_angle = min_elevation_angle
-        self.origin, last = (to_utc_timestamp(time) for time in window)
+        self.horizon = get_elapsed_time(*window).total_seconds()
+        self.origin = to_utc_timestamp(window[0])
         self.step = time_step.total_seconds()
         frame = events if events.crs is None else events.to_crs(4326)
         if not (frame.geometry.geom_type == "Point").all():
@@ -79,7 +84,7 @@ class Coverage:  # pylint: disable=too-many-instance-attributes
         onsets = self._get_seconds(events["onset"])
         if np.isnan(onsets).any():
             raise ValueError("every event requires an onset")
-        horizon = (last - self.origin).total_seconds()
+        horizon = self.horizon
         expires = np.full(len(events), horizon)
         if "expires" in events.columns:
             given = self._get_seconds(events["expires"])
@@ -116,15 +121,25 @@ class Coverage:  # pylint: disable=too-many-instance-attributes
     ) -> gpd.GeoDataFrame | None:
         """
         Collects the observations of the events by satellites between two times
-        (seconds from the first decision), or `None` without events then.
+        (seconds from the first decision), or `None` without events then. Those in
+        progress at these times are not cut there, but go on for a while.
         """
         active = (
             (self.onsets < end) & (self.expires > start) & (self.expires > self.onsets)
         )
         if not active.any():
             return None
-        start = max(start, self.onsets[active].min())
-        end = min(end, self.expires[active].max())
+        margin = _MARGIN + max(
+            (
+                instrument.min_access_time.total_seconds()
+                for satellite in satellites
+                for instrument in satellite.instruments
+            ),
+            default=0.0,
+        )
+        start = max(start, self.onsets[active].min()) - margin
+        end = min(end, self.expires[active].max()) + margin
+        start, end = max(start, 0.0), min(end, self.horizon)
         observations = collect_observations(
             self.points[np.isin(self.places, self.hashes[active])],
             satellites,
@@ -145,10 +160,19 @@ class Coverage:  # pylint: disable=too-many-instance-attributes
             )
         return observations[kept].reset_index(drop=True)
 
-    def get_atoms(self, observations: gpd.GeoDataFrame | None) -> np.ndarray:
+    def get_atoms(
+        self,
+        observations: gpd.GeoDataFrame | None,
+        start: float,
+        end: float,
+        arrives: bool = False,
+    ) -> np.ndarray:
         """
-        Gets the atoms that observations cover: the steps of time, or the events
-        (once for each observation).
+        Gets the atoms that observations cover between two times (seconds from the
+        first decision): the steps of time, or the events (once for each
+        observation). A look at an event is of the period in which it begins, as it
+        would count twice if of each that it spans, unless the satellite arrives at
+        its place at the start, and so begins all of its looks there.
         """
         if observations is None or observations.empty:
             return self._rows[0]
@@ -160,6 +184,10 @@ class Coverage:  # pylint: disable=too-many-instance-attributes
             here = hashes == self.hashes[event]
             lows = np.maximum(begins[here], self.onsets[event])
             highs = np.minimum(ends[here], self.expires[event])
+            if self.objective == "looks" and not arrives:
+                highs = np.where((lows >= start) & (lows < end), highs, lows)
+            else:
+                lows, highs = np.maximum(lows, start), np.minimum(highs, end)
             for low, high in zip(lows, highs):
                 if high <= low:
                     continue
@@ -173,9 +201,18 @@ class Coverage:  # pylint: disable=too-many-instance-attributes
         found = np.concatenate(atoms)
         return found if self.objective == "looks" else np.unique(found)
 
-    def add(self, observations: gpd.GeoDataFrame | None) -> int:
-        """Adds a row of the atoms of observations, returning its index."""
-        atoms = self.get_atoms(observations)
+    def add(
+        self,
+        observations: gpd.GeoDataFrame | None,
+        start: float,
+        end: float,
+        arrives: bool = False,
+    ) -> int:
+        """
+        Adds a row of the atoms of observations between two times (see `get_atoms`),
+        returning its index.
+        """
+        atoms = self.get_atoms(observations, start, end, arrives)
         if len(atoms) == 0:
             return 0
         self._rows.append(atoms)
@@ -263,7 +300,8 @@ def find_path(
         possible = np.isfinite(layer.costs[reached]).any(axis=0)
         for target in np.flatnonzero(possible):
             costs = spent + layer.costs[places, target]
-            ways = np.flatnonzero(costs <= budget + TOLERANCE)
+            # (an impossible move is not within an infinite budget)
+            ways = np.flatnonzero(np.isfinite(costs) & (costs <= budget + TOLERANCE))
             if len(ways) == 0:
                 continue
             rows = layer.rows[places[ways], target]
@@ -383,12 +421,13 @@ class Search:
         if self.apart or (count == 1 and self.seen is None):
             return best  # (the best of each satellite is that of all)
         weights = self.coverage.weights
+        # (blocks of the steps of time: those of a pass are worth little apart)
+        size = _BLOCK if self.coverage.objective == "time" else 1
         for _ in range(restarts):
             paths = list(best)
             for k in rng.choice(count, min(count, 2), replace=False):
-                # (blocks of the atoms: the steps of a pass are worth little apart)
-                blocks = rng.random(len(weights) // _BLOCK + 1) < 0.5
-                kept = np.repeat(blocks, _BLOCK)[: len(weights)]
+                blocks = rng.random(len(weights) // size + 1) < 0.5
+                kept = np.repeat(blocks, size)[: len(weights)]
                 paths[k] = self.find(int(k), weights * kept)
             new, paths = self.improve(paths, rng.permutation(count).tolist())
             if is_better(new, score):

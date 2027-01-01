@@ -129,7 +129,15 @@ class _Places:
         for inclination, node in plane_changes:
             if (inclination, node) not in self.planes:
                 self.planes.append((float(inclination), float(node)))
-        self.element = get_mean_elements(satellite.orbit, start)
+        orbit = satellite.orbit.to_gp_orbit()
+        if orbit.get_element_index(start) < len(orbit.elements) - 1:
+            raise ValueError(
+                f"the orbit of satellite {satellite.name!r} changes after the first "
+                "decision, as by a maneuver: decide first after its last change, or "
+                "give its orbit without later changes (see `get_mean_elements`)"
+            )
+        self.element = get_mean_elements(orbit, start)
+        self.altitude = float(self.element.get_semimajor_axis()) - EARTH_MEAN_RADIUS
         for inclination, _ in self.planes:
             if not 0 <= self.element.inclination + inclination <= 180:
                 raise ValueError("an inclination must be from 0 to 180 degrees")
@@ -162,6 +170,25 @@ class _Places:
             )
         return self._orbits[place]
 
+    def compare(
+        self, source: int, target: int, time: datetime
+    ) -> tuple[float, float, float]:
+        """
+        Gets the changes of the inclination, node, and phase (degrees) from a place
+        to another at a time.
+        """
+        before, after = (
+            get_mean_elements(self.get_orbit(place), time) for place in (source, target)
+        )
+        return (
+            after.inclination - before.inclination,
+            _wrap_half(after.ra_of_asc_node - before.ra_of_asc_node),
+            _wrap_half(
+                get_argument_of_latitude(self.get_orbit(target), time)
+                - get_argument_of_latitude(self.get_orbit(source), time)
+            ),
+        )
+
     def at(self, orbit: Any) -> Satellite:
         """Gets the satellite in another orbit."""
         return self.satellite.model_copy(update={"orbit": orbit})
@@ -183,22 +210,20 @@ class _Places:
         maneuvers: list[OrbitManeuver] = []
         time, inclination, node = start, 0.0, 0.0
         if source // self.phases != target // self.phases:
-            before = get_mean_elements(self.get_orbit(source), start)
-            after = get_mean_elements(self.get_orbit(target), start)
-            inclination = after.inclination - before.inclination
-            node = _wrap_half(after.ra_of_asc_node - before.ra_of_asc_node)
+            inclination, node, _ = self.compare(source, target, start)
             change = plan_plane_change(
                 orbit, start, node_change=node, inclination_change=inclination
             )
             orbit, time = change.orbit, change.end
             maneuvers += change.maneuvers
+            if time > deadline:
+                return None
         phase = _wrap_half(
             get_argument_of_latitude(self.get_orbit(target), time)
             - get_argument_of_latitude(orbit, time)
         )
-        altitude = float(self.element.get_semimajor_axis()) - EARTH_MEAN_RADIUS
         if abs(phase) <= _SAME_PHASE:
-            return _Move(orbit, time, maneuvers, 0.0, node, inclination, altitude)
+            return _Move(orbit, time, maneuvers, 0.0, node, inclination, self.altitude)
         left = get_elapsed_time(time, deadline)
         if left <= timedelta(0):
             return None
@@ -271,8 +296,12 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
     for the time in view may choose this for its oblique views near the horizon. Give
     the `min_elevation_angle` of the views that are of use.
 
-    The satellites are taken to hold their altitude against drag, whose velocity is
-    not counted.
+    The satellites are taken to hold their altitude against drag, the delta-v of
+    which is not counted. Their orbits may not change after the first decision, as
+    those of the satellites of another plan that still maneuver then. To plan again
+    from a time at which they are at their places, give the orbits that they have
+    then, without the maneuvers planned for later (the elements of
+    `get_mean_elements` at that time).
 
     A planner keeps the observations of each move, to plan for several velocities.
     The first plan takes the most time: some hundredths of a second for each move of
@@ -297,9 +326,9 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
         move_time (datetime.timedelta | None): The most time of each move, or `None`
             for that until the next decision (or the end).
         instant (bool): Whether satellites are at once at the places to which they
-            move, for the velocity that takes the `move_time`. No satellite can: this
-            is the assumption of studies that leave out the time of maneuvers, for
-            comparison with them.
+            move, for the delta-v that takes the `move_time` along the orbit, and
+            that of a burn to another plane. No satellite can: this is the assumption
+            of studies that leave out the time of maneuvers, for comparison with them.
         min_altitude (float): The least altitude (meters) at which to drift.
         min_elevation_angle (float): The least elevation angle (degrees) of a
             satellite at which it observes an event (see `collect_observations`).
@@ -311,7 +340,8 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
     Raises:
         OrbitError: If an orbit is not near-circular, or has a period of 225 minutes
             or longer (a `ValueError`).
-        ValueError: If an argument is invalid.
+        ValueError: If an argument is invalid, or an orbit changes after the first
+            decision.
 
     Example:
         Two satellites that may move each day to observe a place for longer::
@@ -512,7 +542,7 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
             followed[0], 0.0, float(self._seconds[-1])
         )
         counts = np.bincount(
-            self._coverage.get_atoms(observations),
+            self._coverage.get_atoms(observations, 0.0, float(self._seconds[-1])),
             minlength=len(self._coverage.weights),
         )
         return observations, self._coverage.get_values(counts)
@@ -528,10 +558,13 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
         layers = []
         for k, (start, deadline) in enumerate(zip(self.times, self._deadlines)):
             costs, rows = self._costs[index][k], self._rows[index][k]
-            for source in np.flatnonzero(spent <= budget + TOLERANCE):
+            period = self._get_period(k)
+            reached = np.isfinite(spent) & (spent <= budget + TOLERANCE)
+            for source in np.flatnonzero(reached):
                 left = budget + TOLERANCE - spent[source]
                 for target in range(len(places)):
-                    if rows[source, target] >= 0 or costs[source, target] > left:
+                    cost = costs[source, target]
+                    if rows[source, target] >= 0 or cost > left or np.isinf(cost):
                         continue
                     orbit = places.get_orbit(source)
                     if source == target:
@@ -545,7 +578,7 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
                             continue
                         orbit = move.orbit
                     rows[source, target] = self._coverage.add(
-                        self._coverage.observe([places.at(orbit)], *self._get_period(k))
+                        self._coverage.observe([places.at(orbit)], *period), *period
                     )
             known = np.where(rows >= 0, costs, np.inf)
             layers.append(Layer(known, rows))
@@ -565,47 +598,80 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
         """Builds the moves of `_get_jumps`."""
         phases = places.phases
         plane, position = np.divmod(np.arange(len(places)), phases)
+        ahead = (position[None, :] - position[:, None]) % phases
+        stays = np.eye(len(places), dtype=bool)
         layers = []
         for k, (start, deadline) in enumerate(zip(self.times, self._deadlines)):
-            turns = np.zeros((len(places.planes),) * 2)
-            for source, target in np.argwhere(~np.eye(len(turns), dtype=bool)):
-                before, after = (
-                    get_mean_elements(places.get_orbit(each * phases), start)
-                    for each in (source, target)
+            shifts = [
+                self._get_shifts(places, each, each, start, deadline)
+                for each in range(len(places.planes))
+            ]
+            costs = np.zeros((len(shifts), len(shifts), phases))
+            for source, target in np.ndindex(costs.shape[:2]):
+                costs[source, target] = shifts[target]
+                if source == target:
+                    continue
+                inclination, node, _ = places.compare(
+                    source * phases, target * phases, start
                 )
-                turns[source, target] = plan_plane_change(
+                turn = plan_plane_change(
                     places.get_orbit(source * phases),
                     start,
-                    node_change=_wrap_half(
-                        after.ra_of_asc_node - before.ra_of_asc_node
-                    ),
-                    inclination_change=after.inclination - before.inclination,
-                ).delta_v
-            shifts = np.zeros((len(turns), phases))
-            for each, ahead in np.ndindex(shifts.shape):
-                if ahead > 0:
-                    first = each * phases
-                    move = places.move(
-                        places.get_orbit(first),
-                        first,
-                        first + ahead,
-                        start,
-                        deadline,
-                        self.min_altitude,
-                    )
-                    shifts[each, ahead] = np.inf if move is None else move.delta_v
-            ahead = (position[None, :] - position[:, None]) % phases
-            costs = turns[plane[:, None], plane] + shifts[plane[None, :], ahead]
-            rows = [
-                self._coverage.add(
-                    self._coverage.observe(
-                        [places.at(places.get_orbit(place))], *self._get_period(k)
-                    )
+                    node_change=node,
+                    inclination_change=inclination,
                 )
+                if turn.maneuvers:
+                    costs[source, target] += turn.delta_v
+                else:
+                    # (places along one orbit, from different nodes)
+                    costs[source, target] = self._get_shifts(
+                        places, source, target, start, deadline
+                    )
+            period = self._get_period(k)
+            seen = [
+                self._coverage.observe([places.at(places.get_orbit(place))], *period)
                 for place in range(len(places))
             ]
-            layers.append(Layer(costs, np.broadcast_to(rows, costs.shape)))
+            rows = np.array([self._coverage.add(each, *period) for each in seen])
+            arrivals = rows
+            if self._coverage.objective == "looks":
+                arrivals = np.array(
+                    [self._coverage.add(each, *period, arrives=True) for each in seen]
+                )
+            layers.append(
+                Layer(
+                    costs[plane[:, None], plane, ahead], np.where(stays, rows, arrivals)
+                )
+            )
         return layers
+
+    def _get_shifts(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        places: _Places,
+        source: int,
+        target: int,
+        start: datetime,
+        deadline: datetime,
+    ) -> np.ndarray:
+        """
+        Gets the delta-v (infinite if not possible) from the first place of a plane
+        to each of a plane, of the same orbit.
+        """
+        first = source * places.phases
+        shifts = np.zeros(places.phases)
+        for ahead in range(places.phases):
+            place = target * places.phases + ahead
+            if place != first:
+                move = places.move(
+                    places.get_orbit(first),
+                    first,
+                    place,
+                    start,
+                    deadline,
+                    self.min_altitude,
+                )
+                shifts[ahead] = np.inf if move is None else move.delta_v
+        return shifts
 
     def _get_period(self, decision: int) -> tuple[float, float]:
         """Gets the times (seconds) from a decision to the next."""
@@ -623,31 +689,30 @@ class ManeuverPlanner:  # pylint: disable=too-few-public-methods
                 if target == source:
                     continue
                 start = self.times[k]
-                move = places.move(
-                    places.get_orbit(source) if self.instant else orbit,
-                    source,
-                    target,
-                    start,
-                    self._deadlines[k],
-                    self.min_altitude,
-                )
-                assert move is not None  # (as planned from the place itself)
-                orbit, end, delta_v = move.orbit, move.end, move.delta_v
                 if self.instant:
-                    end = start
-                    delta_v = float(self._get_jumps(index)[k].costs[source, target])
-                rows.append(
-                    (
-                        places.satellite.name,
+                    inclination, node, phase = places.compare(source, target, start)
+                    cost = float(self._get_jumps(index)[k].costs[source, target])
+                    row = (start, phase, node, inclination, places.altitude, cost)
+                else:
+                    move = places.move(
+                        orbit,
+                        source,
+                        target,
                         start,
-                        end,
+                        self._deadlines[k],
+                        self.min_altitude,
+                    )
+                    assert move is not None  # (as planned from the place itself)
+                    orbit = move.orbit
+                    row = (
+                        move.end,
                         move.phase_change,
                         move.node_change,
                         move.inclination_change,
                         move.drift_altitude,
-                        delta_v,
+                        move.delta_v,
                     )
-                )
+                rows.append((places.satellite.name, start, *row))
             if self.instant:
                 orbit = self._jump(places, path)
             satellites.append(places.at(orbit))

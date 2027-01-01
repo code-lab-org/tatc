@@ -12,11 +12,23 @@ from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
 import numpy as np
+from scipy.sparse import csr_array
 from shapely import Point, box
 
 from tatc.analysis import collect_observations, compute_event_responses
-from tatc.schemas import CircularOrbit, Instrument, KeplerianOrbit, Satellite
-from tatc.sizing import OrbitError, get_argument_of_latitude
+from tatc.schemas import (
+    CircularOrbit,
+    GeneralPerturbationsOrbit,
+    Instrument,
+    KeplerianOrbit,
+    Satellite,
+)
+from tatc.sizing import (
+    OrbitError,
+    get_argument_of_latitude,
+    get_mean_elements,
+    plan_transfer,
+)
 from tatc.tradespace import ManeuverPlanner
 from tatc.tradespace.missions._maneuver_search import (
     find_path,
@@ -253,6 +265,161 @@ class TestManeuverPlanner(unittest.TestCase):
             for element, switch in zip(satellite.orbit.elements[1:], switches):
                 self.assertEqual(element.epoch, switch)
 
+    def test_instant_short(self):
+        """The time of a burn is not part of that of a jump to another plane."""
+        planner = _planner(
+            instant=True,
+            phases=4,
+            move_time=HOUR,
+            plane_changes=[(1, 0), (0, 2)],
+        )
+        table = planner.plan(400).maneuvers
+        turns = table[(table["inclination_change"] != 0) | (table["node_change"] != 0)]
+        self.assertGreater(len(turns), 0)
+        self.assertTrue((turns["delta_v"] > 100).all())
+        self.assertTrue((table["drift_altitude"].round() == 600e3).all())
+
+    def test_infinite_budget(self):
+        """Without a limit of delta-v, no satellite makes an impossible move."""
+        decisions = [START + k * 2.5 * HOUR for k in range(6)]
+        for phases in (4, 8):
+            with self.subTest(phases=phases):
+                planner = ManeuverPlanner(
+                    _satellites(),
+                    _storm(),
+                    decisions,
+                    START + 15 * HOUR,
+                    phases=phases,
+                )
+                plan = planner.plan(float("inf"))
+                self.assertTrue(np.isfinite(plan.maneuvers["delta_v"]).all())
+                self.assertEqual(plan.value, planner.plan(1e6).value)
+
+    def test_equatorial(self):
+        """Places of other nodes of an equatorial orbit are reached by a drift."""
+        satellite = _satellites(1, inclination=0)
+        for instant in (False, True):
+            with self.subTest(instant=instant):
+                planner = _planner(
+                    satellite, phases=4, plane_changes=[(0, 90)], instant=instant
+                )
+                layers = (
+                    planner._get_jumps(0) if instant else planner._get_moves(0, np.inf)
+                )
+                # (the place ahead by a quarter, and the same by its node)
+                costs = layers[0].costs[0]
+                self.assertGreater(costs[4], 5)
+                self.assertAlmostEqual(costs[4], costs[1], places=2)
+                self.assertAlmostEqual(costs[7], 0, places=6)
+
+    def test_still_maneuvering(self):
+        """Satellites that maneuver after the first decision are reported."""
+        satellite = _satellites(1)[0]
+        transfer = plan_transfer(
+            satellite.orbit, START - DAY, phase_change=120, duration=2 * DAY
+        )
+        moving = satellite.model_copy(update={"orbit": transfer.orbit})
+        with self.assertRaisesRegex(ValueError, "'S0' changes after the first"):
+            _planner([moving])
+        # (but not once at their places, or with the orbit of that time alone)
+        ManeuverPlanner(moving, _storm(), [transfer.end], END, phases=2)
+        still = GeneralPerturbationsOrbit(
+            elements=[get_mean_elements(transfer.orbit, START)]
+        )
+        _planner([satellite.model_copy(update={"orbit": still})])
+
+    def test_replan(self):
+        """A plan starts from the satellites of another, once these have moved."""
+        plan = self.plan
+        self.assertFalse(plan.maneuvers.empty)
+        later = ManeuverPlanner(plan.satellites, _storm(), [END], END + DAY, phases=2)
+        self.assertEqual(later.plan(0).delta_v.sum(), 0)
+
+    def test_burn_by_deadline(self):
+        """A change of plane is made by the next decision, or not at all."""
+        half = timedelta(minutes=30)
+        decisions = [START + k * half for k in range(4)]
+        satellite = _satellites(1, inclination=89, true_anomaly=0)
+        late = 0
+        for longitude in range(-180, 180, 60):
+            events = gpd.GeoDataFrame(
+                {"onset": [START]}, geometry=[Point(longitude, 20)], crs="EPSG:4326"
+            )
+            planner = ManeuverPlanner(
+                satellite,
+                events,
+                decisions,
+                START + 4 * half,
+                phases=1,
+                plane_changes=[(2, 0)],
+            )
+            table = planner.plan(1000).maneuvers
+            self.assertTrue((table["end"] - table["start"] <= half).all())
+            late += np.isinf(planner._costs[0]).sum()
+        self.assertGreater(late, 0)
+
+    def test_pass_at_decision(self):
+        """A pass in progress at a decision counts once, and in full."""
+        satellite = _satellites(1)
+        events = _storm().iloc[:1].assign(onset=START, expires=END)
+        passes = collect_observations(events.geometry, satellite, START, END)
+        longest = passes.loc[(passes["end"] - passes["start"]).idxmax()]
+        length = longest["end"] - longest["start"]
+        decisions = [START, (longest["start"] + length / 2).floor("s").to_pydatetime()]
+        # (each half of the pass is shorter than the least access)
+        instrument = (
+            satellite[0]
+            .instruments[0]
+            .model_copy(update={"min_access_time": (0.8 * length).to_pytimedelta()})
+        )
+        picky = [satellite[0].model_copy(update={"instruments": [instrument]})]
+        for objective in ("looks", "events", "time"):
+            for satellites in (satellite, picky):
+                for instant in (False, True):
+                    with self.subTest(
+                        objective, picky=satellites is picky, instant=instant
+                    ):
+                        planner = ManeuverPlanner(
+                            satellites,
+                            events,
+                            decisions,
+                            END,
+                            phases=1,
+                            objective=objective,
+                            instant=instant,
+                        )
+                        layers = (
+                            planner._get_jumps(0)
+                            if instant
+                            else planner._get_moves(0, 0)
+                        )
+                        counts = planner._coverage.count(
+                            np.array([layer.rows[0, 0] for layer in layers])
+                        )
+                        value = planner._coverage.get_values(counts).sum()
+                        self.assertGreater(value, 0)
+                        self.assertAlmostEqual(value, planner.plan(0).value, delta=10.1)
+                        if objective != "time":
+                            self.assertEqual(value, planner.plan(0).value)
+
+    def test_arrival_in_view(self):
+        """A satellite that jumps to where it has an event in view looks at it."""
+        planner = _planner(
+            _satellites(1),
+            _storm().iloc[:1].assign(onset=START, expires=END),
+            objective="looks",
+            instant=True,
+        )
+        observations = planner._coverage.observe(planner.satellites, 0, 3 * 86400)
+        begins = planner._coverage._get_seconds(observations["start"])
+        middle = begins[0] + 1
+        count = len(observations)
+        for arrives, expected in ((False, count - 1), (True, count)):
+            atoms = planner._coverage.get_atoms(
+                observations, middle, 3 * 86400, arrives
+            )
+            self.assertEqual(len(atoms), expected)
+
     def test_events_outside(self):
         """Events before the first decision or after the end have no value."""
         events = _storm(
@@ -320,6 +487,48 @@ class TestManeuverPlanner(unittest.TestCase):
         satellites = [_satellites(1)[0].model_copy(update={"orbit": orbit})]
         with self.assertRaises(OrbitError):
             _planner(satellites).plan(100)
+
+
+class _Table:  # pylint: disable=too-few-public-methods
+    """What random rows of observations cover of events, in place of `Coverage`."""
+
+    objective = "events"
+
+    def __init__(self, matrix, weights):
+        self.matrix, self.weights = csr_array(matrix), weights
+
+    def count(self, rows):
+        """Counts how often rows cover each event."""
+        return np.asarray(self.matrix[rows].sum(axis=0)).ravel()
+
+    def get_values(self, counts):
+        """Gets the value of each event."""
+        return self.weights * (counts > 0)
+
+
+class TestSearch(unittest.TestCase):
+    """
+    Test cases for the search of the paths of satellites together.
+    """
+
+    def test_restarts(self):
+        """Restarts find the best of few events, which are left out one by one."""
+        rng = np.random.default_rng(3)
+        count = 8
+        costs = np.where(np.eye(count), 0.0, 1.0)
+        layers = [
+            [Layer(costs, np.tile(np.arange(count) + k * count, (count, 1)))]
+            for k in range(3)
+        ]
+        for _ in range(40):
+            matrix = rng.uniform(size=(3 * count, 30)) < 0.15
+            weights = rng.uniform(size=30)
+            search = Search(_Table(matrix.astype(float), weights), layers, [1.0] * 3)
+            rows = [k * count + path[0] for k, path in enumerate(search.run(20, 0))]
+            one, two, three = matrix.reshape(3, count, 30)
+            pairs = (one[:, None] | two).reshape(-1, 30)
+            best = ((pairs[:, None] | three) @ weights).max()
+            self.assertAlmostEqual(matrix[rows].any(axis=0) @ weights, best)
 
 
 class TestFindPath(unittest.TestCase):

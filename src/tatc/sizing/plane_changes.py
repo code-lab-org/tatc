@@ -48,7 +48,8 @@ def _get_crossing(
     size = float(np.linalg.norm(line))
     angle = math.degrees(math.atan2(size, float(np.dot(normals[0], normals[1]))))
     if size < 1e-12:
-        return angle, 0.0, 0.0
+        # (one plane, as of equatorial orbits: at the first node, as anywhere)
+        angle, line = float(round(angle)), axes[0][0]
     first, last = (
         math.degrees(math.atan2(float(line @ ahead), float(line @ node)))
         for node, ahead in axes
@@ -86,6 +87,9 @@ def plan_plane_change(
     reference satellite that starts at the same node and argument of latitude in an
     orbit of the final inclination (see `plan_transfer`). The phase changes because
     the arguments of latitude of the two planes differ where they cross.
+
+    All nodes of an equatorial orbit are in one plane: a change of its node needs no
+    burn, and leaves the satellite where it is, at another phase from the new node.
 
     Args:
         orbit (AllOrbits): The orbit.
@@ -159,6 +163,16 @@ def plan_plane_change(
             )
         )
         switches.append(time)
+    elif node_change != 0:
+        # (the same orbit, from another node)
+        elements[-1] = active.model_copy(
+            update={
+                "ra_of_asc_node": wrap_degrees(active.ra_of_asc_node + node_change),
+                "arg_of_pericenter": wrap_degrees(
+                    active.arg_of_pericenter + last - first
+                ),
+            }
+        )
     end = shift_time(start, timedelta(seconds=wait))
     altitude = axis - EARTH_MEAN_RADIUS
     return OrbitTransfer(
