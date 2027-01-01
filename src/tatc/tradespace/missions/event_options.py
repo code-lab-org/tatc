@@ -9,6 +9,7 @@ place sooner, and by the launch of another on demand.
 
 from __future__ import annotations
 
+import heapq
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -24,24 +25,30 @@ from ..._core.time import shift_time
 from ...analysis import collect_observations, compute_event_responses
 from ...constants import EARTH_MEAN_RADIUS
 from ...schemas import GroundStation, Point, Satellite
-from ...sizing import (
-    Flyover,
-    find_flyovers,
-    get_mean_elements,
-    plan_launch,
-)
-from ...utils import compute_earth_central_angle
+from ...sizing import Flyover, find_flyovers, get_mean_elements
+from ...sizing._ground_passes import SolarLimits
+from ...sizing.launches import find_launches
 from ..executors import _count_processors, _get_executor
+from ._event_views import View, get_views, release_orbit
 
 _MARGIN_M = 10e3
 """The width (meters) by which the swath of a planned flyover is narrower than that of
-the instrument, for the differences of the plan from the propagated orbit."""
+the instrument (or wider, for a launch, whose flyovers are each confirmed), for the
+differences of the plan from the propagated orbit."""
 
 _MARGIN_SHARE = 0.2
 """The greatest share of the width of the swath to leave out as its margin."""
 
+_MARGIN_SUN = 0.1
+"""The elevation of the sun (degrees) by which a planned flyover is within the limits of
+the instrument, for the same differences."""
+
 _MATCH = timedelta(minutes=10)
 """The time around that of a planned flyover in which to confirm its observation."""
+
+_SEARCH = timedelta(minutes=30)
+"""The time around that of a planned flyover in which to look for its observation, for
+all of its pass."""
 
 
 @dataclass(frozen=True)
@@ -101,7 +108,7 @@ class LaunchOnDemand:
     each event, or `None` for that of the satellite's orbit."""
     window: timedelta = timedelta(days=1)
     """datetime.timedelta: The most time for which a launch may wait for a flyover in
-    sunlight (of an instrument whose targets must be)."""
+    the light that the instrument requires, if it does."""
     min_gain: timedelta = timedelta(0)
     """datetime.timedelta: The least time by which the observation is to be sooner than
     that of the satellites in orbit, for a launch to be made."""
@@ -112,6 +119,8 @@ class LaunchOnDemand:
         for name in ("notice", "checkout", "window", "min_gain"):
             if getattr(self, name) < timedelta(0):
                 raise ValueError(f"the {name} must not be negative")
+        if self.inclinations is not None and np.size(self.inclinations) == 0:
+            raise ValueError("give at least one inclination, or None")
 
 
 @dataclass(frozen=True)
@@ -352,13 +361,20 @@ def _get_responses(
 class _Observer:
     """
     Collects the observations of events by satellites, keeping those of the satellites
-    that several options share.
+    that several options share. If any option maneuvers, all satellites are `released`:
+    followed from the onset in the model of the maneuvers (see `release_orbit`), so that
+    the options differ by what they do, and not by their models.
     """
 
-    def __init__(self, instrument_index: int | None, min_elevation_angle: float):
+    def __init__(
+        self, instrument_index: int | None, min_elevation_angle: float, released: bool
+    ):
         self.instrument_index = instrument_index
         self.min_elevation_angle = min_elevation_angle
-        self._kept: dict[tuple[int, object], gpd.GeoDataFrame] = {}
+        self.released = released
+        self._kept: dict[
+            tuple[int, object], tuple[Satellite | None, gpd.GeoDataFrame | None]
+        ] = {}
 
     def observe(
         self, event: _Event, satellite: Satellite, start: datetime, end: datetime
@@ -375,36 +391,76 @@ class _Observer:
 
     def observe_all(
         self, event: _Event, satellites: Sequence[Satellite]
-    ) -> dict[str, gpd.GeoDataFrame]:
-        """Gets the observations of an event by each satellite of an option."""
-        found = {}
+    ) -> tuple[list[Satellite], dict[str, gpd.GeoDataFrame]]:
+        """
+        Gets the satellites of an option as they are followed from the onset of an
+        event (but those that have decayed), and the observations by each.
+        """
+        flown, looks = [], {}
         for satellite in satellites:
             key = (id(satellite), event.label)
             if key not in self._kept:
-                self._kept[key] = self.observe(event, satellite, event.start, event.end)
-            found[satellite.name] = self._kept[key]
-        return found
+                self._kept[key] = self._follow(event, satellite)
+            follower, made = self._kept[key]
+            if follower is not None and made is not None:
+                flown.append(follower)
+                looks[satellite.name] = made
+        return flown, looks
 
-    def get_swath(self, satellite: Satellite, altitude: float) -> tuple[float, bool]:
+    def _follow(
+        self, event: _Event, satellite: Satellite
+    ) -> tuple[Satellite | None, gpd.GeoDataFrame | None]:
+        """Gets a satellite as it is followed from an event, and its observations."""
+        if self.released:
+            orbit = release_orbit(satellite.orbit, event.start)
+            if orbit is None:
+                return None, None
+            if orbit is not satellite.orbit:
+                satellite = satellite.model_copy(update={"orbit": orbit})
+        return satellite, self.observe(event, satellite, event.start, event.end)
+
+    def confirm(
+        self, event: _Event, satellite: Satellite, time: datetime, start: datetime
+    ) -> bool:
         """
-        Gets the width (meters) of the swath of a planned flyover of a satellite, and
-        whether the place must be in sunlight.
+        Gets whether a satellite, which observes from a start, observes an event at a
+        planned flyover (an instrument may not see all that is within its swath).
         """
-        instruments = (
-            satellite.instruments
-            if self.instrument_index is None
-            else [satellite.instruments[self.instrument_index]]
+        looks = self.observe(
+            event,
+            satellite,
+            max(start, shift_time(time, -_SEARCH)),
+            min(event.end, shift_time(time, _SEARCH)),
         )
-        visible = float(compute_earth_central_angle(altitude, self.min_elevation_angle))
-        width = min(
-            max(instrument.get_swath_width(altitude) for instrument in instruments),
-            2 * math.radians(visible) * EARTH_MEAN_RADIUS,
-        )
-        sunlit = all(
-            getattr(instrument, "req_target_sunlit", None) is True
-            for instrument in instruments
-        )
-        return width - min(_MARGIN_M, _MARGIN_SHARE * width), sunlit
+        return bool(((looks["epoch"] - time).abs() <= _MATCH).any())
+
+    def get_views(
+        self, event: _Event, satellite: Satellite, start: datetime
+    ) -> list[View]:
+        """
+        Gets the views of a satellite in which to plan flyovers of an event (see
+        `get_views`), with a margin of the light.
+        """
+        views = []
+        for view in get_views(
+            satellite,
+            self.instrument_index,
+            event.place.latitude,
+            start,
+            self.min_elevation_angle,
+        ):
+            low, high = view.light
+            margin = min(_MARGIN_SUN, _MARGIN_SHARE * max(high - low, 0.0))
+            if high >= low:
+                views.append(
+                    view._replace(light=SolarLimits(low + margin, high - margin))
+                )
+        return views
+
+
+def _get_limit(value: float) -> float | None:
+    """Gets a limit of the elevation of the sun, or `None` for an infinite one."""
+    return None if math.isinf(value) else value
 
 
 def _get_first(looks: Mapping[str, pd.DataFrame]) -> pd.Timestamp | None:
@@ -415,7 +471,8 @@ def _get_first(looks: Mapping[str, pd.DataFrame]) -> pd.Timestamp | None:
 
 def _maneuver(
     event: _Event,
-    option: ResponseOption,
+    plan: ManeuverOnDemand,
+    satellites: list[Satellite],
     looks: dict[str, gpd.GeoDataFrame],
     observer: _Observer,
 ) -> tuple[str, float] | None:
@@ -423,8 +480,6 @@ def _maneuver(
     Chooses the maneuver of a satellite for an event, and replaces its observations by
     those that it then makes. Returns its name and the delta-v, or `None` without one.
     """
-    plan = option.maneuver
-    assert plan is not None
     begin = shift_time(event.start, plan.notice)
     if begin >= event.end:
         return None
@@ -433,24 +488,25 @@ def _maneuver(
     if last <= begin:
         return None
     candidates: list[tuple[Flyover, Satellite]] = []
-    for satellite in option.satellites:
-        axis = float(get_mean_elements(satellite.orbit, begin).get_semimajor_axis())
-        swath, sunlit = observer.get_swath(satellite, axis - EARTH_MEAN_RADIUS)
-        candidates += [
-            (flyover, satellite)
-            for flyover in find_flyovers(
-                satellite.orbit,
-                event.place,
-                begin,
-                last,
-                swath_width=swath,
-                delta_v=plan.delta_v,
-                acceleration=plan.acceleration,
-                min_altitude=plan.min_altitude,
-                sunlit=sunlit,
-            )
-            if flyover.delta_v > 0
-        ]
+    for satellite in satellites:
+        for view in observer.get_views(event, satellite, begin):
+            candidates += [
+                (flyover, satellite)
+                for flyover in find_flyovers(
+                    satellite.orbit,
+                    event.place,
+                    begin,
+                    last,
+                    swath_width=view.width - min(_MARGIN_M, _MARGIN_SHARE * view.width),
+                    swath_offset=view.offset,
+                    delta_v=plan.delta_v,
+                    acceleration=plan.acceleration,
+                    min_altitude=plan.min_altitude,
+                    min_solar_elevation=_get_limit(view.light.low),
+                    max_solar_elevation=_get_limit(view.light.high),
+                )
+                if flyover.delta_v > 0
+            ]
     while candidates:
         soonest = min(flyover.time for flyover, _ in candidates) + plan.tolerance
         if first is not None and first <= soonest:
@@ -461,11 +517,10 @@ def _maneuver(
         )
         transfer = flyover.get_transfer()
         moved = satellite.model_copy(update={"orbit": transfer.orbit})
-        made = observer.observe(event, moved, event.start, event.end)
-        # (an instrument may not see all that is within its swath)
-        seen = (made["epoch"] - flyover.time).abs() <= _MATCH
-        if seen.any():
-            looks[satellite.name] = made
+        if observer.confirm(event, moved, flyover.time, event.start):
+            looks[satellite.name] = observer.observe(
+                event, moved, event.start, event.end
+            )
             return satellite.name, transfer.delta_v
         candidates.remove((flyover, satellite))
     return None
@@ -473,7 +528,7 @@ def _maneuver(
 
 def _launch(
     event: _Event,
-    option: ResponseOption,
+    plan: LaunchOnDemand,
     looks: dict[str, gpd.GeoDataFrame],
     observer: _Observer,
 ) -> datetime | None:
@@ -481,45 +536,52 @@ def _launch(
     Launches a satellite for an event, if it observes it sooner, and adds its
     observations. Returns the time of the liftoff, or `None` without one.
     """
-    plan = option.launch
-    assert plan is not None
-    begin = shift_time(event.start, plan.notice)
-    if begin >= event.end:
-        return None
-    element = get_mean_elements(plan.satellite.orbit, begin)
-    altitude = float(element.get_semimajor_axis()) - EARTH_MEAN_RADIUS
-    swath, sunlit = observer.get_swath(plan.satellite, altitude)
-    launch = plan_launch(
-        plan.site,
-        event.place,
-        begin,
-        altitude=altitude,
-        inclination=plan.inclinations or element.inclination,
-        swath_width=swath,
-        window=plan.window,
-        checkout=plan.checkout,
-        horizon=event.end - begin,
-        sunlit=sunlit,
-    )
-    first = _get_first(looks)
-    last = None if first is None else first - plan.min_gain
-    if launch is None or (last is not None and launch.flyover >= last):
-        return None
     name = plan.satellite.name
     if name in looks:
         raise ValueError(f"the satellite to launch has the name of another: {name!r}")
-    made = observer.observe(
-        event,
-        plan.satellite.model_copy(update={"orbit": launch.orbit}),
-        launch.ready,
-        event.end,
-    )
-    # (an instrument may not see all that is within its swath)
-    seen = _get_first({name: made})
-    if seen is None or (last is not None and seen >= last):
+    begin = shift_time(event.start, plan.notice)
+    if begin >= event.end:
         return None
-    looks[name] = made
-    return launch.liftoff
+    first = _get_first(looks)
+    last = None if first is None else first - plan.min_gain
+    element = get_mean_elements(plan.satellite.orbit, begin)
+    launches = heapq.merge(
+        *(
+            find_launches(
+                plan.site,
+                event.place,
+                begin,
+                altitude=float(element.get_semimajor_axis()) - EARTH_MEAN_RADIUS,
+                inclination=(
+                    element.inclination
+                    if plan.inclinations is None
+                    else plan.inclinations
+                ),
+                # (wider, not to miss a pass near its edge, as each is confirmed)
+                swath_width=view.width + _MARGIN_M,
+                swath_offset=view.offset,
+                window=plan.window,
+                checkout=plan.checkout,
+                horizon=event.end - begin,
+                light=view.light,
+            )
+            for view in observer.get_views(event, plan.satellite, begin)
+        ),
+        key=lambda launch: launch.flyover,
+    )
+    # the soonest of all inclinations, directions, and passes that observes the event
+    for launch in launches:
+        if last is not None and launch.flyover >= last:
+            return None
+        satellite = plan.satellite.model_copy(update={"orbit": launch.orbit})
+        if not observer.confirm(event, satellite, launch.flyover, launch.ready):
+            continue
+        made = observer.observe(event, satellite, launch.ready, event.end)
+        if last is not None and made["epoch"].min() >= last:
+            return None
+        looks[name] = made
+        return launch.liftoff
+    return None
 
 
 _Responses = dict[str, tuple[list[dict[str, object]], list[gpd.GeoDataFrame]]]
@@ -533,16 +595,20 @@ def _respond(
     min_elevation_angle: float,
 ) -> _Responses:
     """Responds to events by each option (also in a worker process)."""
-    observer = _Observer(instrument_index, min_elevation_angle)
+    observer = _Observer(
+        instrument_index,
+        min_elevation_angle,
+        any(option.maneuver is not None for option in options.values()),
+    )
     result: _Responses = {name: ([], []) for name in options}
     for event in events:
         for name, option in options.items():
-            looks = observer.observe_all(event, option.satellites)
+            satellites, looks = observer.observe_all(event, option.satellites)
             moved = liftoff = None
             if option.maneuver is not None:
-                moved = _maneuver(event, option, looks, observer)
+                moved = _maneuver(event, option.maneuver, satellites, looks, observer)
             if option.launch is not None:
-                liftoff = _launch(event, option, looks, observer)
+                liftoff = _launch(event, option.launch, looks, observer)
             actions, found = result[name]
             actions.append(
                 {
@@ -552,7 +618,11 @@ def _respond(
                 }
             )
             found += [
-                frame.assign(option=name, event=event.label)
+                frame.assign(
+                    option=name,
+                    # (a label may be a tuple)
+                    event=pd.Series([event.label] * len(frame), frame.index),
+                )
                 for frame in looks.values()
                 if len(frame) > 0
             ]
@@ -584,6 +654,15 @@ def compare_responses(
     maneuvers). Each event is taken by itself, with the constellation as it is without
     the others: the option's satellites return to their places before the next, whose
     delta-v is not counted, and another is ready to launch.
+
+    Maneuvers are planned without drag. If any option has them, the satellites of all
+    options are followed from the onset of each event without drag, a repeat cycle, or
+    later element sets, from where their orbits have them then. An option is thus not
+    sooner for a difference of the models of its orbits.
+
+    The swath of an instrument and the light it requires are those by which
+    `collect_observations` observes: a `PointedInstrument` sees its field of view, at
+    its roll and pitch angles, within its field of regard.
 
     The first observation is that of any satellite, at the middle of its pass. For the
     delivery of data, give the `observations` of the result, for an option, to

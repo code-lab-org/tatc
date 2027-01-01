@@ -6,6 +6,7 @@ Unit tests for tatc.tradespace.missions.event_options.
 
 import importlib.util
 import unittest
+import warnings
 from datetime import datetime, timedelta, timezone
 
 import geopandas as gpd
@@ -15,7 +16,14 @@ from shapely.geometry import Point as ShapelyPoint
 from shapely.geometry import box
 
 from tatc.analysis import collect_observations, compute_event_responses
-from tatc.schemas import CircularOrbit, Instrument, Point, Satellite
+from tatc.schemas import (
+    CircularOrbit,
+    GeneralPerturbationsOrbit,
+    Instrument,
+    Point,
+    PointedInstrument,
+    Satellite,
+)
 from tatc.tradespace import (
     LaunchOnDemand,
     ManeuverOnDemand,
@@ -40,6 +48,24 @@ def _satellite(name, node=0.0, **options):
             epoch=START,
         ),
         instruments=[Instrument(name="Camera", field_of_regard=25, **options)],
+    )
+
+
+def _pointed(name, node=0.0, **options):
+    """A satellite with an instrument whose field of regard is not its swath."""
+    return _satellite(name, node).model_copy(
+        update={
+            "instruments": [
+                PointedInstrument(
+                    name="Camera",
+                    **{
+                        "cross_track_field_of_view": 8,
+                        "along_track_field_of_view": 2,
+                        **options,
+                    },
+                )
+            ]
+        }
     )
 
 
@@ -273,6 +299,137 @@ class TestCompareResponses(unittest.TestCase):
         ).responses
         self.assertTrue((found.looks > 0).all())
 
+    def test_inclinations(self):
+        # more inclinations are never later, and all give a launch that observes
+        def launch(inclinations):
+            satellite = _pointed("New", roll_angle=30, field_of_regard=68)
+            return ResponseOption(
+                launch=LaunchOnDemand(
+                    satellite, CAPE, notice=LAUNCH.notice, inclinations=inclinations
+                )
+            )
+
+        given = (40, 50, 60, 70, 80, 90)
+        found = compare_responses(
+            self.events,
+            {
+                "all": launch(np.array(given)),
+                **{str(value): launch([value]) for value in given},
+            },
+            HORIZON,
+        ).responses.set_index(["option", "event"])
+        every = found.loc["all"]
+        self.assertTrue(every.liftoff.notna().all())
+        for value in given:
+            alone = found.loc[str(value)].response.fillna(HORIZON)
+            self.assertTrue((every.response <= alone).all())
+
+    def test_pointed(self):
+        # the swath is that of the field of view, at its roll angle
+        for options in ({}, {"roll_angle": -25}, {"roll_angle": 25, "pitch_angle": 20}):
+            satellites = [_pointed("A", **options), _pointed("B", 120, **options)]
+            found = compare_responses(
+                self.events,
+                {
+                    "alone": ResponseOption(satellites),
+                    "maneuver": ResponseOption(satellites, maneuver=MANEUVER),
+                },
+                HORIZON,
+            ).summarize()
+            with self.subTest(**options):
+                self.assertGreaterEqual(found.maneuvered["maneuver"], 0.5)
+                self.assertGreater(found.observed["maneuver"], found.observed["alone"])
+
+    def test_light(self):
+        # limits of the sun's elevation, and darkness, as sunlight
+        for options in (
+            {"min_target_solar_elevation": 0},
+            {"min_target_solar_elevation": 5},
+            {"req_target_sunlit": True, "min_target_solar_elevation": 5},
+            {"req_target_sunlit": False},
+        ):
+            launch = LaunchOnDemand(
+                _satellite("New", **options),
+                CAPE,
+                notice=LAUNCH.notice,
+                inclinations=LAUNCH.inclinations,
+            )
+            found = compare_responses(
+                self.events, {"launch": ResponseOption(launch=launch)}, HORIZON
+            ).responses
+            with self.subTest(**options):
+                self.assertTrue(found.liftoff.notna().all())
+
+    def test_same_model(self):
+        # a maneuver of almost no delta-v changes little, though maneuvers are planned
+        # without the drag, or the repeat cycle, of the orbits
+        events = self.events.assign(onset=self.events.onset + timedelta(days=60))
+        for drag, options in (
+            (3e-4, {}),
+            (0, {"remove_drag": True, "repeat_cycle": timedelta(days=5)}),
+        ):
+            satellites = []
+            for satellite in SATELLITES:
+                element = satellite.orbit.to_gp_orbit().elements[0]
+                orbit = GeneralPerturbationsOrbit(
+                    elements=[element.model_copy(update={"bstar": drag})], **options
+                )
+                satellites.append(satellite.model_copy(update={"orbit": orbit}))
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                found = compare_responses(
+                    events,
+                    {
+                        "alone": ResponseOption(satellites),
+                        "maneuver": ResponseOption(
+                            satellites, maneuver=ManeuverOnDemand(delta_v=0.01)
+                        ),
+                    },
+                    HORIZON,
+                ).responses.set_index(["option", "event"])
+                recorded = compute_event_responses(
+                    collect_observations(
+                        list(events.geometry),
+                        satellites,
+                        events.onset.min(),
+                        events.onset.max() + HORIZON,
+                    ),
+                    events.assign(expires=events.onset + HORIZON),
+                )
+            self.assertTrue(found.maneuvered.isna().all())
+            alone = found.loc["alone"]
+            self.assertEqual(list(alone.looks), list(recorded.looks))
+            difference = (alone.first_look - recorded.first_look).abs().max()
+            self.assertLess(difference, timedelta(minutes=1))
+
+    def test_decayed(self):
+        # a satellite that has decayed by the event neither observes nor maneuvers
+        orbit = CircularOrbit(mean_altitude=300e3, inclination=60, epoch=START)
+        element = orbit.to_gp_orbit().elements[0].model_copy(update={"bstar": 1e-3})
+        satellite = SATELLITES[0].model_copy(
+            update={"orbit": GeneralPerturbationsOrbit(elements=[element])}
+        )
+        events = self.events.assign(onset=self.events.onset + timedelta(days=90))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            found = compare_responses(
+                events,
+                {"maneuver": ResponseOption([satellite], maneuver=MANEUVER)},
+                HORIZON,
+            ).responses
+        self.assertEqual(found.looks.sum(), 0)
+        self.assertTrue(found.maneuvered.isna().all())
+
+    def test_labels_of_tuples(self):
+        labels = pd.MultiIndex.from_tuples([("x", 1), ("x", 2), ("y", 1), ("y", 2)])
+        options = {"alone": ResponseOption(SATELLITES)}
+        found = compare_responses(self.events.set_axis(labels), options, HORIZON)
+        self.assertEqual(list(found.responses.event), list(labels))
+        self.assertEqual(
+            list(found.responses.looks), list(self.responses.loc["alone"].looks)
+        )
+        self.assertTrue(set(found.observations.event) <= set(labels))
+
     def test_invalid(self):
         option = {"alone": ResponseOption(SATELLITES)}
         for events in (
@@ -310,6 +467,10 @@ class TestCompareResponses(unittest.TestCase):
             ManeuverOnDemand(delta_v=1, notice=timedelta(hours=-1))
         with self.assertRaises(ValueError):
             LaunchOnDemand(LAUNCH.satellite, CAPE, notice=timedelta(hours=-1))
+        with self.assertRaises(ValueError):
+            LaunchOnDemand(
+                LAUNCH.satellite, CAPE, notice=timedelta(0), inclinations=np.array([])
+            )
         with self.assertRaisesRegex(ValueError, "name of another"):
             compare_responses(
                 self.events,

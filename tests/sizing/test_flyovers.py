@@ -18,9 +18,11 @@ from tatc.schemas import (
     Instrument,
     MolniyaOrbit,
     Point,
+    PointedInstrument,
     Satellite,
 )
 from tatc.sizing import OrbitError, find_flyovers, plan_transfer
+from tatc.sizing._ground_passes import get_solar_elevation
 
 START = datetime(2026, 3, 1, tzinfo=timezone.utc)
 PLACE = Point(latitude=34.05, longitude=-118.24)
@@ -218,6 +220,54 @@ class TestFindFlyovers(unittest.TestCase):
             [item.time for item in within], sorted(item.time for item in within)
         )
 
+    def test_limit_low_thrust(self):
+        # more delta-v is never later, also if there is no time to use all of it
+        orbit = _orbit(inclination=97.4, right_ascension_ascending_node=10)
+        for acceleration in (1e-4, 1e-3, None):
+            soonest = []
+            for limit in (0, 5, 10, 15, 20, 50, 100):
+                flyovers = _find(
+                    orbit,
+                    days=2,
+                    swath_width=1000e3,
+                    acceleration=acceleration,
+                    delta_v=limit,
+                )
+                # (of the second day)
+                soonest.append(min(x.time for x in flyovers if x.time.day == 2))
+                for flyover in flyovers:
+                    self.assertLessEqual(flyover.delta_v, limit)
+                    self.assertLess(
+                        flyover.get_transfer().end, flyover.time + timedelta(seconds=3)
+                    )
+            self.assertEqual(soonest, sorted(soonest, reverse=True))
+            self.assertLess(soonest[-1], soonest[0] - timedelta(minutes=4))
+
+    def test_swath_offset(self):
+        # the place is as far to the side of the ground track as the swath
+        for offset, roll_angle in ((300e3, 30), (-300e3, -30)):
+            instrument = PointedInstrument(
+                name="Camera",
+                cross_track_field_of_view=12,
+                along_track_field_of_view=2,
+                roll_angle=roll_angle,
+            )
+            flyovers = _find(days=3, swath_width=100e3, swath_offset=offset)
+            self.assertGreater(len(flyovers), 2)
+            for flyover in flyovers:
+                self.assertLess(abs(flyover.distance - 300e3), 50e3 + 1)
+                looks = collect_observations(
+                    PLACE,
+                    Satellite(
+                        name="Imager",
+                        orbit=flyover.get_transfer().orbit,
+                        instruments=[instrument],
+                    ),
+                    flyover.time - timedelta(minutes=10),
+                    flyover.time + timedelta(minutes=10),
+                )
+                self.assertEqual(len(looks), 1)
+
     def test_min_altitude(self):
         # a satellite that may not go lower can only fall behind
         for flyover in _find(min_altitude=500e3):
@@ -231,6 +281,26 @@ class TestFindFlyovers(unittest.TestCase):
             # (Los Angeles is about 8 hours behind)
             hour = (flyover.time - timedelta(hours=7, minutes=53)).hour
             self.assertTrue(6 <= hour < 18, hour)
+
+    def test_light(self):
+        # each flyover is in the light or the dark, and none is lost
+        def elevate(flyovers):
+            return get_solar_elevation(
+                PLACE, START, [(x.time - START).total_seconds() for x in flyovers]
+            )
+
+        for node in range(0, 360, 30):
+            orbit = _orbit(right_ascension_ascending_node=node)
+            every = elevate(_find(orbit))
+            lit = elevate(_find(orbit, sunlit=True))
+            dark = elevate(_find(orbit, sunlit=False))
+            self.assertTrue(np.all(lit > -0.6))
+            self.assertTrue(np.all(dark < 0.6))
+            self.assertGreaterEqual(len(lit), np.sum(every > 0))
+            self.assertGreaterEqual(len(dark), np.sum(every < 0))
+            some = elevate(_find(orbit, min_solar_elevation=10, max_solar_elevation=40))
+            self.assertTrue(np.all((some > 9.4) & (some < 40.6)))
+        self.assertEqual(_find(sunlit=True, max_solar_elevation=-5), [])
 
     def test_out_of_reach(self):
         self.assertEqual(_find(place=Point(latitude=80, longitude=0)), [])
@@ -259,6 +329,7 @@ class TestFindFlyovers(unittest.TestCase):
             {"swath_width": 0},
             {"delta_v": -1},
             {"acceleration": 0},
+            {"min_solar_elevation": 10, "max_solar_elevation": 5},
             {"days": -1},
         ):
             with self.subTest(**options), self.assertRaises(ValueError):

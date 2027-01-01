@@ -53,15 +53,25 @@ class Ground:
     """The geocentric latitude (degrees) of a satellite above the place."""
     longitude: float
     """The longitude (degrees)."""
-    reach: float
-    """The greatest angle (degrees) at the center of the Earth between the place and
-    the plane of an orbit that passes over it."""
+    low: float
+    """The least angle (degrees) at the center of the Earth from the plane of an orbit
+    that passes over the place to the place, positive to the left of the direction of
+    motion."""
+    high: float
+    """The greatest of these angles (degrees)."""
 
     @classmethod
     def at(
-        cls, place: Point | GroundStation, altitude: float, swath_width: float
+        cls,
+        place: Point | GroundStation,
+        altitude: float,
+        swath_width: float,
+        swath_offset: float = 0.0,
     ) -> "Ground":
-        """Gets a place passed at an altitude within half a swath width (meters)."""
+        """
+        Gets a place passed at an altitude within a swath of a width, whose center is
+        at an offset to the left of the ground track (meters).
+        """
         if swath_width <= 0:
             raise ValueError("the swath width must be positive")
         latitude = math.radians(place.latitude)
@@ -77,7 +87,14 @@ class Ground:
                 )
             ),
             longitude=place.longitude,
-            reach=min(math.degrees(swath_width / 2 / EARTH_MEAN_RADIUS), 90.0),
+            low=max(
+                math.degrees((swath_offset - swath_width / 2) / EARTH_MEAN_RADIUS),
+                -90.0,
+            ),
+            high=min(
+                math.degrees((swath_offset + swath_width / 2) / EARTH_MEAN_RADIUS),
+                90.0,
+            ),
         )
 
     def get_right_ascension(self, time: datetime) -> float:
@@ -86,8 +103,9 @@ class Ground:
 
     def get_offset(self, inclination: float, angle: npt.ArrayLike) -> npt.NDArray:
         """
-        Gets the angle (degrees) of the place from the plane of an orbit, by its
-        right ascension from the ascending node (degrees).
+        Gets the angle (degrees) of the place from the plane of an orbit, positive to
+        the left of the direction of motion, by its right ascension from the ascending
+        node (degrees).
         """
         i, d = math.radians(inclination), math.radians(self.latitude)
         sine = math.cos(i) * math.sin(d) - math.sin(i) * math.cos(d) * np.sin(
@@ -119,11 +137,11 @@ class Ground:
         """
         i, d = math.radians(inclination), math.radians(self.latitude)
         height, width = math.cos(i) * math.sin(d), math.sin(i) * math.cos(d)
-        reach = math.sin(math.radians(self.reach))
+        least, most = (math.sin(math.radians(x)) for x in (self.low, self.high))
         if width < 1e-9:
             # (an equatorial orbit, or a pole)
-            return [(0.0, 360.0)] if abs(height) <= reach else []
-        low, high = (height - reach) / width, (height + reach) / width
+            return [(0.0, 360.0)] if least <= height <= most else []
+        low, high = (height - most) / width, (height - least) / width
         if low > 1 or high < -1:
             return []
         first = math.degrees(math.asin(max(low, -1)))
@@ -230,19 +248,84 @@ def get_solar_elevation(
     )
 
 
-def select_daylight(
-    windows: list[Window], place: Point | GroundStation, start: datetime
+class SolarLimits(NamedTuple):
+    """The elevations of the sun at a place (degrees) between which it is observed."""
+
+    low: float
+    """The least elevation."""
+    high: float
+    """The greatest elevation."""
+
+    @classmethod
+    def of(
+        cls,
+        sunlit: bool | None,
+        min_solar_elevation: float | None,
+        max_solar_elevation: float | None,
+    ) -> "SolarLimits":
+        """
+        Gets the limits that meet all requirements: a place in sunlight (`True`) or in
+        darkness (`False`), and the least and greatest elevation of the sun (`None` for
+        no requirement).
+        """
+        if (
+            min_solar_elevation is not None
+            and max_solar_elevation is not None
+            and min_solar_elevation > max_solar_elevation
+        ):
+            raise ValueError("the least solar elevation must not exceed the greatest")
+        return cls(
+            max(
+                -math.inf if min_solar_elevation is None else min_solar_elevation,
+                0.0 if sunlit is True else -math.inf,
+            ),
+            min(
+                math.inf if max_solar_elevation is None else max_solar_elevation,
+                0.0 if sunlit is False else math.inf,
+            ),
+        )
+
+    @property
+    def is_any(self) -> bool:
+        """Whether a place is observed at any elevation of the sun."""
+        return math.isinf(self.low) and math.isinf(self.high)
+
+    def contain(self, elevation: npt.ArrayLike) -> npt.NDArray[np.bool_]:
+        """Gets whether elevations of the sun (degrees) are within the limits."""
+        values = np.asarray(elevation)
+        return (values >= self.low) & (values <= self.high)
+
+
+def select_light(
+    windows: list[Window],
+    place: Point | GroundStation,
+    start: datetime,
+    limits: SolarLimits,
 ) -> list[Window]:
-    """Gets the parts of windows in which a place is in sunlight."""
+    """
+    Gets the parts of windows in which the sun is within limits at a place, from and to
+    the times at which it crosses them.
+    """
+    if limits.is_any:
+        return windows
     kept = []
     for window in windows:
-        lit = get_solar_elevation(place, start, window.seconds) > 0
-        breaks = np.flatnonzero(np.diff(lit.astype(int))) + 1
-        for run, times, latitudes in zip(
-            np.split(lit, breaks),
-            np.split(window.seconds, breaks),
-            np.split(window.latitudes, breaks),
-        ):
-            if run[0] and len(times) > 1:
-                kept.append(Window(times, latitudes))
+        elevation = get_solar_elevation(place, start, window.seconds)
+        # the samples, and the times between them at which the sun crosses a limit
+        times = [window.seconds]
+        for limit in limits:
+            above = elevation > limit
+            k = np.flatnonzero(above[1:] != above[:-1])
+            share = (limit - elevation[k]) / (elevation[k + 1] - elevation[k])
+            times.append(
+                window.seconds[k] + share * (window.seconds[k + 1] - window.seconds[k])
+            )
+        seconds = np.unique(np.concatenate(times))
+        # no limit is crossed within a step
+        middle = (seconds[1:] + seconds[:-1]) / 2
+        lit = limits.contain(np.interp(middle, window.seconds, elevation))
+        edges = np.flatnonzero(np.diff(np.concatenate([[False], lit, [False]])))
+        for first, last in zip(edges[::2], edges[1::2]):
+            part = seconds[first : last + 1]
+            kept.append(Window(part, np.interp(part, window.seconds, window.latitudes)))
     return kept

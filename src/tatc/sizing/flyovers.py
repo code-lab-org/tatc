@@ -25,7 +25,7 @@ from .._core.time import check_time_window, get_elapsed_time, shift_time
 from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import GroundStation, Point
 from ..schemas.orbit import AllOrbits
-from ._ground_passes import Ground, Window, get_node_rate, select_daylight
+from ._ground_passes import Ground, SolarLimits, Window, get_node_rate, select_light
 from .transfers import (
     OrbitTransfer,
     _build_transfer,
@@ -46,6 +46,9 @@ _SLACK = 1e-3
 
 _REFINEMENTS = 3
 """The refinements of the altitude of a drift that takes a given time."""
+
+_BISECTIONS = 25
+"""The bisections of the change of the phase for the soonest flyover within a limit."""
 
 _SOONER = 1.0
 """The least time (seconds) by which a flyover of more delta-v is sooner."""
@@ -90,13 +93,6 @@ class _Drifts(NamedTuple):
         if len(phases) == 0 or phases[-1] < phase:
             return math.inf
         return float(np.interp(phase, phases, self.delta_v[: len(phases)]))
-
-    def get_phase(self, delta_v: float, seconds: float) -> float:
-        """Gets the greatest change of the phase (degrees) within limits."""
-        phases = self.get_phases(seconds)
-        if len(phases) == 0:
-            return 0.0
-        return float(np.interp(delta_v, self.delta_v[: len(phases)], phases))
 
     def plan(self, problem: _Problem, phase: float, seconds: float) -> _Plan:
         """Plans the change of the phase (degrees) that takes a time (or all of it)."""
@@ -288,14 +284,28 @@ def _find_passes(
         )
     drift = drifts[0]
     scale = 1 + motion * drift.node_ratio / turning
-    seconds = passes[0].seconds
-    for _ in range(3):
-        phase = min(drift.get_phase(limit, seconds), needed / scale)
+
+    def move_ahead(phase: float) -> _Pass:
+        """Gets the flyover of a change of the phase, sooner for a greater one."""
         seconds, where = at(first - needed + phase * scale)
         seconds += phase * drift.node_ratio / turning
-    delta_v = drift.get_delta_v(phase, seconds)
-    if phase > 0 and delta_v <= limit * (1 + _SLACK):
-        sooner.append(_Pass(seconds, phase, where, delta_v))
+        return _Pass(seconds, phase, where, drift.get_delta_v(phase, seconds))
+
+    # (a greater change takes more delta-v, and leaves less time for it: the greatest
+    # that is within both is found between one that is and one that is not)
+    within = move_ahead(0.0 if passes[0].phase == 0 else last % 360 / scale)
+    beyond = move_ahead(needed / scale)
+    if beyond.delta_v <= limit:
+        within = beyond
+    elif within.delta_v <= limit:
+        for _ in range(_BISECTIONS):
+            middle = move_ahead((within.phase + beyond.phase) / 2)
+            if middle.delta_v <= limit:
+                within = middle
+            else:
+                beyond = middle
+    if within.phase > 0 and within.delta_v <= limit:
+        sooner.append(within)
     best = min(sooner, key=lambda item: item.seconds, default=None)
     if best is not None and best.seconds < passes[0].seconds - _SOONER:
         passes.insert(0, best)
@@ -312,7 +322,10 @@ def find_flyovers(
     delta_v: float | None = None,
     acceleration: float | None = None,
     min_altitude: float = 300e3,
-    sunlit: bool = False,
+    swath_offset: float = 0.0,
+    sunlit: bool | None = None,
+    min_solar_elevation: float | None = None,
+    max_solar_elevation: float | None = None,
 ) -> list[Flyover]:
     """
     Finds the times at which a satellite may pass over a place, if it maneuvers along
@@ -345,14 +358,22 @@ def find_flyovers(
         place (Point | GroundStation): The place.
         start (datetime.datetime): The time from which the satellite may maneuver.
         end (datetime.datetime): The latest time of the flyovers.
-        swath_width (float): The width (meters) of the swath, centered on the ground
-            track, in which the place is to be.
+        swath_width (float): The width (meters) of the swath in which the place is to
+            be, centered on the ground track (but for a `swath_offset`).
         delta_v (float | None): The most delta-v (meters per second) of a maneuver, or
             `None` for the least of each flyover, whatever it is.
         acceleration (float | None): The acceleration (meters per second squared) of
             continuous thrust, or `None` for impulses.
         min_altitude (float): The least altitude (meters) at which to drift.
-        sunlit (bool): Whether the place must be in sunlight.
+        swath_offset (float): The distance (meters) of the center of the swath from the
+            ground track, positive to the left of the direction of motion, such as of
+            an instrument with a roll angle.
+        sunlit (bool | None): Whether the place must be in sunlight (`True`), in
+            darkness (`False`), or either (`None`).
+        min_solar_elevation (float | None): The least elevation of the sun (degrees) at
+            the place, or `None`.
+        max_solar_elevation (float | None): The greatest elevation of the sun (degrees)
+            at the place, or `None`.
 
     Returns:
         list[Flyover]: the flyovers, in order of their times
@@ -394,6 +415,7 @@ def find_flyovers(
     )
     if delta_v is not None and delta_v < 0:
         raise ValueError("delta_v must not be negative")
+    light = SolarLimits.of(sunlit, min_solar_elevation, max_solar_elevation)
     problem = _Problem(
         initial=axis,
         final=axis,
@@ -407,7 +429,7 @@ def find_flyovers(
     )
     drifts = _get_drifts(problem, EARTH_MEAN_RADIUS + min_altitude)
     motion = _get_rates(axis, element.inclination, element.eccentricity)
-    ground = Ground.at(place, axis - EARTH_MEAN_RADIUS, swath_width)
+    ground = Ground.at(place, axis - EARTH_MEAN_RADIUS, swath_width, swath_offset)
     turning = get_node_rate(motion.node)
     angle = ground.get_right_ascension(start) - element.ra_of_asc_node
     windows = ground.get_windows(
@@ -417,8 +439,7 @@ def find_flyovers(
         0.0,
         get_elapsed_time(start, end).total_seconds(),
     )
-    if sunlit:
-        windows = select_daylight(windows, place, start)
+    windows = select_light(windows, place, start, light)
     limit = None if delta_v is None else delta_v * (1 - _SLACK)
     flyovers = []
     for window in windows:

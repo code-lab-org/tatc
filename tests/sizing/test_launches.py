@@ -8,9 +8,13 @@ import math
 import unittest
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
+
 from tatc.analysis import collect_observations
 from tatc.schemas import Instrument, Point, Satellite
 from tatc.sizing import compute_launch_orbit, plan_launch
+from tatc.sizing._ground_passes import SolarLimits, get_solar_elevation
+from tatc.sizing.launches import find_launches
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 CAPE = Point(latitude=28.56, longitude=-80.58)
@@ -150,6 +154,55 @@ class TestPlanLaunch(unittest.TestCase):
             ).flyover,
             launch.flyover,
         )
+
+    def test_light(self):
+        # the launch waits for the light, or the dark, that is required
+        for options, low, high in (
+            ({"sunlit": True}, 0, 90),
+            ({"sunlit": False}, -90, 0),
+            ({"min_solar_elevation": 20}, 20, 90),
+            ({"max_solar_elevation": -12}, -90, -12),
+            ({"min_solar_elevation": 5, "max_solar_elevation": 10}, 5, 10),
+        ):
+            with self.subTest(**options):
+                launch = _plan(checkout=timedelta(hours=8), **options)
+                seconds = (launch.flyover - START).total_seconds()
+                elevation = float(get_solar_elevation(HOUSTON, START, seconds))
+                self.assertGreater(elevation, low - 0.01)
+                self.assertLess(elevation, high + 0.01)
+        with self.assertRaises(ValueError):
+            _plan(min_solar_elevation=10, max_solar_elevation=5)
+
+    def test_every_launch(self):
+        # all flyovers, in order, of which the first is that of the plan
+        launches = list(
+            find_launches(
+                CAPE,
+                HOUSTON,
+                START,
+                altitude=500e3,
+                inclination=[30, 45, 60],
+                swath_width=150e3,
+                window=timedelta(days=1),
+                checkout=timedelta(0),
+                horizon=timedelta(days=7),
+                light=SolarLimits.of(None, None, None),
+            )
+        )
+        self.assertEqual(launches[0], _plan())
+        times = [launch.flyover for launch in launches]
+        self.assertEqual(times, sorted(times))
+        self.assertEqual(
+            {launch.orbit.inclination for launch in launches}, {30, 45, 60}
+        )
+
+    def test_swath_offset(self):
+        launch = _plan(swath_width=100e3, swath_offset=-400e3)
+        self.assertLess(abs(launch.distance - 400e3), 50e3 + 1)
+
+    def test_numpy_inclinations(self):
+        for inclination in (np.int64(45), np.float64(45), np.array([45, 20])):
+            self.assertEqual(_plan(inclination=inclination), _plan(inclination=45))
 
     def test_reach(self):
         # inclinations out of reach of the site are left out, unless all are

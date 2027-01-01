@@ -14,9 +14,11 @@ which depends only on the inclination and the direction of the launch.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from numbers import Real
+from typing import NamedTuple
 
 import numpy as np
 
@@ -26,6 +28,7 @@ from ..constants import EARTH_MEAN_RADIUS
 from ..schemas import CircularOrbit, GroundStation, Point
 from ._ground_passes import (
     Ground,
+    SolarLimits,
     find_passes,
     get_node_rate,
     get_solar_elevation,
@@ -33,7 +36,7 @@ from ._ground_passes import (
 from .transfers import _get_rates
 
 _STEP_S = 60.0
-"""The step (seconds) of the delays of a launch for a flyover in sunlight."""
+"""The step (seconds) of the delays of a launch for the light of its flyover."""
 
 
 @dataclass(frozen=True)
@@ -64,7 +67,7 @@ def _get_site_angles(
     Gets the right ascension from the node (degrees) and the argument of latitude
     (degrees) at which an orbit passes over a launch site at a (geocentric) latitude.
     """
-    ground = Ground(latitude=latitude, longitude=0.0, reach=90.0)
+    ground = Ground(latitude=latitude, longitude=0.0, low=-90.0, high=90.0)
     i, d = math.radians(inclination), math.radians(latitude)
     sine = math.cos(i) * math.sin(d), math.sin(i) * math.cos(d)
     if abs(sine[0]) > abs(sine[1]) + 1e-12:
@@ -172,7 +175,10 @@ def plan_launch(
     horizon: timedelta = timedelta(days=7),
     directions: Sequence[bool] = (True, False),
     ascent_lag: timedelta = timedelta(minutes=4),
-    sunlit: bool = False,
+    swath_offset: float = 0.0,
+    sunlit: bool | None = None,
+    min_solar_elevation: float | None = None,
+    max_solar_elevation: float | None = None,
 ) -> LaunchPlan | None:
     """
     Plans the launch whose satellite passes over a place the soonest: its inclination,
@@ -183,8 +189,9 @@ def plan_launch(
     track is the same whenever it is launched, so that the soonest launch makes the
     soonest flyover, at a time after the liftoff that depends on the inclination and
     the direction. Give many inclinations to choose one of which an early revolution
-    passes over the place. With `sunlit`, the launch waits (within a `window`) for the
-    flyover to be in daylight, if that is sooner than a later flyover.
+    passes over the place. With limits of light (`sunlit`, or the elevation of the
+    sun), the launch waits (within a `window`) for the flyover to be within them, if
+    that is sooner than a later flyover.
 
     The orbit is that of `compute_launch_orbit`, and the flyovers follow from its mean
     motion, as for `find_flyovers`: give a swath somewhat narrower than that of the
@@ -197,10 +204,10 @@ def plan_launch(
         altitude (float): The mean altitude (meters) of the orbit.
         inclination (float | Sequence[float]): The inclination (degrees), or those
             among which to choose. Those out of reach of the site are left out.
-        swath_width (float): The width (meters) of the swath, centered on the ground
-            track, in which the place is to be.
-        window (datetime.timedelta): The most time for which a launch may wait for a
-            flyover in sunlight.
+        swath_width (float): The width (meters) of the swath in which the place is to
+            be, centered on the ground track (but for a `swath_offset`).
+        window (datetime.timedelta): The most time for which a launch may wait for the
+            light of its flyover.
         checkout (datetime.timedelta): The time from the liftoff to when the satellite
             can observe, at least the `ascent_lag`.
         horizon (datetime.timedelta): The most time from the start to the flyover.
@@ -208,7 +215,15 @@ def plan_launch(
             southward (`False`), or either.
         ascent_lag (datetime.timedelta): The time from the liftoff to when a satellite
             already in the orbit would pass over the site (see `compute_launch_orbit`).
-        sunlit (bool): Whether the place must be in sunlight at the flyover.
+        swath_offset (float): The distance (meters) of the center of the swath from the
+            ground track, positive to the left of the direction of motion, such as of
+            an instrument with a roll angle.
+        sunlit (bool | None): Whether the place must be in sunlight (`True`), in
+            darkness (`False`), or either (`None`) at the flyover.
+        min_solar_elevation (float | None): The least elevation of the sun (degrees) at
+            the place at the flyover, or `None`.
+        max_solar_elevation (float | None): The greatest elevation of the sun (degrees)
+            at the place at the flyover, or `None`.
 
     Returns:
         LaunchPlan | None: the launch, or `None` if none passes over the place in time
@@ -236,6 +251,61 @@ def plan_launch(
             )
             launch.liftoff, launch.flyover
     """
+    return next(
+        find_launches(
+            site,
+            place,
+            start,
+            altitude=altitude,
+            inclination=inclination,
+            swath_width=swath_width,
+            window=window,
+            checkout=checkout,
+            horizon=horizon,
+            directions=directions,
+            ascent_lag=ascent_lag,
+            swath_offset=swath_offset,
+            light=SolarLimits.of(sunlit, min_solar_elevation, max_solar_elevation),
+        ),
+        None,
+    )
+
+
+class _Launch(NamedTuple):
+    """A launch and one of the flyovers of its satellite (see `LaunchPlan`)."""
+
+    flyover: float
+    """The time (seconds) from the earliest liftoff to the flyover."""
+    wait: float
+    """The time (seconds) from the earliest liftoff to the liftoff."""
+    inclination: float
+    ascending: bool
+    offset: float
+    """The angle (degrees) of the place from the plane of the orbit."""
+
+
+def find_launches(
+    site: Point | GroundStation,
+    place: Point | GroundStation,
+    start: datetime,
+    *,
+    altitude: float,
+    inclination: float | Sequence[float],
+    swath_width: float,
+    window: timedelta,
+    checkout: timedelta,
+    horizon: timedelta,
+    light: SolarLimits,
+    directions: Sequence[bool] = (True, False),
+    ascent_lag: timedelta = timedelta(minutes=4),
+    swath_offset: float = 0.0,
+) -> Iterator[LaunchPlan]:
+    """
+    Finds the launches whose satellites pass over a place, in order of the time of the
+    flyover: one for each flyover of each inclination and direction, at the earliest
+    liftoff for which the sun is then within limits (see `plan_launch`, which gives the
+    first).
+    """
     check_aware("start", start)
     for name, value in (("window", window), ("checkout", checkout)):
         if value < timedelta(0):
@@ -246,7 +316,7 @@ def plan_launch(
         raise ValueError("the horizon must be positive")
     given = (
         [float(inclination)]
-        if isinstance(inclination, (int, float))
+        if isinstance(inclination, Real)
         else [float(value) for value in inclination]
     )
     least = abs(_get_geocentric_latitude(site))
@@ -256,11 +326,16 @@ def plan_launch(
         for value in given:
             _get_site_angles(_get_geocentric_latitude(site), value, True)
         raise ValueError("give at least one inclination")
-    ground = Ground.at(place, altitude, swath_width)
+    ground = Ground.at(place, altitude, swath_width, swath_offset)
     origin = Ground.at(site, 0.0, 1.0)
     lag = ascent_lag.total_seconds()
-    waits = np.arange(0.0, window.total_seconds() + _STEP_S / 2, _STEP_S)
-    best: tuple[float, float, float, bool, float] | None = None
+    latest = horizon.total_seconds()
+    waits = np.zeros(1)
+    if not light.is_any:
+        waits = np.arange(0.0, window.total_seconds() + _STEP_S / 2, _STEP_S)
+        times = np.arange(0.0, waits[-1] + latest + _STEP_S, _STEP_S)
+        elevations = get_solar_elevation(place, start, times)
+    found = []
     for value in reached:
         rates = _get_rates(EARTH_MEAN_RADIUS + altitude, value, 0.0)
         turning = get_node_rate(rates.node)
@@ -270,43 +345,35 @@ def plan_launch(
             # the argument of latitude of the site, the lag after the liftoff
             east = ground.longitude - origin.longitude + angle
             windows = ground.get_windows(
-                value,
-                east,
-                turning,
-                checkout.total_seconds() - lag,
-                horizon.total_seconds() - lag,
+                value, east, turning, checkout.total_seconds() - lag, latest - lag
             )
             for passed in find_passes(windows, latitude, rates.latitude):
                 wait = 0.0
-                if sunlit:
-                    lit = get_solar_elevation(place, start, waits + lag + passed) > 0
+                if not light.is_any:
+                    lit = light.contain(
+                        np.interp(waits + lag + passed, times, elevations)
+                    )
                     if not lit.any():
                         continue
                     wait = float(waits[np.argmax(lit)])
                 flyover = wait + lag + passed
-                if flyover <= horizon.total_seconds() and (
-                    best is None or flyover < best[0]
-                ):
-                    offset = ground.get_offset(value, east + turning * passed)
-                    best = (flyover, wait, value, ascending, float(offset))
-                if not sunlit:
-                    break
-    if best is None:
-        return None
-    flyover, wait, value, ascending, offset = best
-    liftoff = shift_time(start, timedelta(seconds=wait))
-    return LaunchPlan(
-        liftoff=liftoff,
-        ready=shift_time(liftoff, checkout),
-        flyover=shift_time(start, timedelta(seconds=flyover)),
-        orbit=compute_launch_orbit(
-            site,
-            liftoff,
-            altitude=altitude,
-            inclination=value,
-            ascending=ascending,
-            ascent_lag=ascent_lag,
-        ),
-        ascending=ascending,
-        distance=math.radians(abs(offset)) * EARTH_MEAN_RADIUS,
-    )
+                if flyover <= latest:
+                    offset = float(ground.get_offset(value, east + turning * passed))
+                    found.append(_Launch(flyover, wait, value, ascending, offset))
+    for item in sorted(found, key=lambda launch: launch.flyover):
+        liftoff = shift_time(start, timedelta(seconds=item.wait))
+        yield LaunchPlan(
+            liftoff=liftoff,
+            ready=shift_time(liftoff, checkout),
+            flyover=shift_time(start, timedelta(seconds=item.flyover)),
+            orbit=compute_launch_orbit(
+                site,
+                liftoff,
+                altitude=altitude,
+                inclination=item.inclination,
+                ascending=item.ascending,
+                ascent_lag=ascent_lag,
+            ),
+            ascending=item.ascending,
+            distance=math.radians(abs(item.offset)) * EARTH_MEAN_RADIUS,
+        )
