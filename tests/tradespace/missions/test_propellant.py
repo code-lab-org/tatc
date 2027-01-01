@@ -9,6 +9,7 @@ Unit tests for the propellant of satellites as a limit of their lives in mission
 import dataclasses
 import math
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -37,7 +38,7 @@ from tatc.tradespace.missions.expectations import (
     exact_expectations,
 )
 from tatc.tradespace.missions.mission import Capability
-from tatc.tradespace.missions.simulation import _Simulation
+from tatc.tradespace.missions.simulation import _Draws, _Simulation
 from tatc.utils import SolarCycle
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -272,6 +273,155 @@ class TestDepletion(unittest.TestCase):
         history = _plan(policy=policy, schedule=schedule).planned()
         self.assertEqual(len(history.restorations), 2)
         self.assertFalse(history.failures)
+
+    def test_development(self):
+        """A use that varies is by the time after the first launch, whenever that is."""
+        use = DeltaVUse([0, 1, 3], [0, 30, 50])
+        supply = PropellantSupply(60, use, 20)
+        for years in (0, 3):
+            with self.subTest(years=years):
+                schedule = DeploymentSchedule(years=10, development_years=years)
+                history = _plan(propellant=supply, schedule=schedule).planned()
+                np.testing.assert_allclose(
+                    history.operating[0, 0], [(years, years + 2)]
+                )
+
+    def test_anticipation_longer_than_life(self):
+        """A satellite that lasts no longer than it is anticipated is replaced at
+        once, but its replacement not before it would have run out."""
+        for procurement, starts in (
+            (0.4, [0, 0.4, 4.4, 4.8, 8.8]),
+            (0.0, [0, 4, 8]),
+        ):
+            for restoring in ({}, {"orbit_spares": 9, "replenish": False}):
+                policy = RestorationPolicy(
+                    procurement_years=procurement,
+                    drift_years=procurement,
+                    anticipation_years=5,
+                    **restoring,
+                )
+                with self.subTest(policy=policy):
+                    history = _plan(policy=policy).planned()
+                    spans = history.operating[0, 0]
+                    np.testing.assert_allclose([a for a, _ in spans], starts, atol=1e-8)
+                    self.assertAlmostEqual(sum(b - a for a, b in spans), 10)
+                    self.assertFalse(history.failures)
+        # ... also of the lives of a spread
+        supply = dataclasses.replace(SUPPLY, spread=0.35)
+        policy = RestorationPolicy(anticipation_years=2)
+        deployment = _plan(propellant=supply, policy=policy)
+        for seed in range(40):
+            with self.subTest(seed=seed):
+                simulation = _Simulation(deployment, FailureModel(), seed)
+                history, life = simulation.run(), 4 / simulation.factor
+                # (at most two in each life)
+                self.assertLessEqual(len(history.launches), 2 * (10 / life + 1))
+                self.assertFalse(history.failures)
+
+    def test_rounding(self):
+        """A satellite that lasts until its planned replacement, or the end of the
+        mission, but for rounding, does not run out."""
+        less = dataclasses.replace(SUPPLY, delta_v=100 - 1e-12)
+        self.assertLess(less.until(None, 0), 4)
+        policy = RestorationPolicy()
+        schedule = DeploymentSchedule(years=20, design_life=4)
+        history = _plan(propellant=less, policy=policy, schedule=schedule).planned()
+        self.assertFalse(history.failures)
+        self.assertEqual(sum(batch.satellites for batch in history.production), 5)
+        history = _plan(propellant=less, years=4).planned()
+        self.assertFalse(history.failures)
+        self.assertEqual(history.operating[0, 0], [(0.0, 4.0)])
+        # ... but one that fails then has run out when it did
+        history = _plan(propellant=less, years=5).planned()
+        self.assertEqual(history.failures[0].time, less.until(None, 0))
+
+    def test_planned_replacement_lost(self):
+        """Another replacement is requested once the planned one fails, or is late."""
+        policy = dataclasses.replace(REPLACE, anticipation_years=2)
+        schedule = DeploymentSchedule(years=6, design_life=3.5)
+        deployment = _plan(policy=policy, schedule=schedule)
+        with unittest.mock.patch.object(
+            _Draws, "launch_fails", lambda _, __, key: key == (1, 0, 0, 0, 1)
+        ):
+            history = deployment.simulate(FailureModel(launch=0.5), 0)
+        np.testing.assert_allclose(history.operating[0, 0], [(0, 3.9), (3.9, 6)])
+        self.assertEqual(len(history.restorations), 1)
+        # (the one after is not needed, as the mission ends before)
+        for late, starts, restored in (
+            (0.3, [0, 3.8], 0),  # (still before the satellite runs out)
+            (1.0, [0, 3.9, 4.5], 1),
+        ):
+            with (
+                self.subTest(late=late),
+                unittest.mock.patch.object(
+                    _Draws,
+                    "delay",
+                    lambda _, __, key, late=late: late if key == (2, 0, 0, 0, 1) else 0,
+                ),
+            ):
+                history = deployment.simulate(FailureModel(launch_delay_years=1), 0)
+                spans = history.operating[0, 0]
+                np.testing.assert_allclose([a for a, _ in spans], starts)
+                self.assertEqual(len(history.restorations), restored)
+                self.assertFalse(history.failures)
+
+    def test_planned_replacement_waits(self):
+        """Another replacement is requested once a stand-down holds the planned one
+        until the satellite has run out."""
+        policy = dataclasses.replace(
+            REPLACE, orbit_spares=1, drift_years=0.1, anticipation_years=2
+        )
+        schedule = DeploymentSchedule(
+            years=6, design_life=3.5, launch_interval=0.1, launch_capacity=1
+        )
+        deployment = _plan(2, policy=policy, schedule=schedule)
+        planned = sorted(
+            launch.time
+            for launch in deployment.launches
+            if launch.purpose == "replacement"
+        )
+        self.assertGreater(len(planned), 1)
+        with unittest.mock.patch.object(
+            _Draws, "launch_fails", lambda _, __, key: key == (1, 0, 0, 0, 1)
+        ):
+            history = deployment.simulate(
+                FailureModel(launch=0.5, stand_down_years=1), 0
+            )
+        # (spares in orbit replace both satellites before they run out)
+        self.assertEqual({f.cause for f in history.failures}, set())
+        self.assertEqual(
+            {(r.plane, r.source) for r in history.restorations[:2]},
+            {(0, "orbit"), (1, "orbit")},
+        )
+
+    def test_planned_replacement_after_end(self):
+        """A satellite of a sustained constellation whose planned replacement comes
+        after the end of the mission is not replaced twice."""
+        policy = dataclasses.replace(REPLACE, anticipation_years=2)
+        for development in (0, 1):
+            with self.subTest(development=development):
+                schedule = DeploymentSchedule(
+                    years=10,
+                    design_life=3.5,
+                    sustained=True,
+                    development_years=development,
+                    production_rate=2,
+                )
+                deployment = _plan(policy=policy, schedule=schedule)
+                history = deployment.planned()
+                self.assertFalse(history.restorations)
+                self.assertEqual(history.production, deployment.production)
+                self.assertEqual(history.launches, deployment.launches)
+                self.assertGreaterEqual(
+                    deployment.upcoming[0].time, deployment.end - 1e-9
+                )
+        # ... also of a stage
+        schedule = DeploymentSchedule(years=10, design_life=3.5, sustained=True)
+        deployment = _plan(2, policy=policy, schedule=schedule, stages=[Stage([1], 1)])
+        for _ in range(2):
+            history = deployment.simulate(FailureModel(), 0)
+            self.assertEqual(len(history.operating), 2)
+            self.assertFalse(history.restorations)
 
     def test_failed_before_replaced(self):
         """A satellite that fails once its replacement is on its way is restored by

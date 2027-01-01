@@ -347,6 +347,29 @@ class TestCriticalInstruments(unittest.TestCase):
         self.assertEqual(len(restored), 1)
         self.assertEqual(len(history.operating[1, 0]), 2)
 
+    def test_moved_to_other_instruments(self):
+        """A satellite counts as that of its position once a stage moves it, for the
+        availability of each instrument."""
+        satellites = _satellites(2)
+        satellites[1] = satellites[1].model_copy(
+            update={"instruments": [Instrument(name="B")]}
+        )
+        stage = Stage([1], 3.0, reconfigure=[0], transfer_years=0.1)
+        for carried, lives, expected in (
+            (satellites, {"A": 1}, {"A": 1 / 3, "B": 0.99}),
+            (satellites, {"B": 5}, {"A": 1, "B": 0.49}),
+            (_satellites(2), {"A": 1}, {"A": 0.1, "B": 0.99}),
+        ):
+            with self.subTest(lives=lives):
+                deployment = _plan(2, stages=[stage], capability=_capability(carried))
+                history = _simulate(
+                    deployment, {(name, 0, 0, 0): at for name, at in lives.items()}
+                )
+                self.assertEqual(history.moved_at, {(0, 0): 3.0})
+                metrics = history.metrics()
+                for name, value in expected.items():
+                    self.assertAlmostEqual(metrics[f"availability {name}"], value)
+
     def test_stage_on_failure(self):
         """A stage that waits for failures is deployed after one of a critical
         instrument."""

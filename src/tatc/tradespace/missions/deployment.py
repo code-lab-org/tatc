@@ -237,6 +237,11 @@ class Deployment:
     launches: list[Launch] = field(default_factory=list)
     """list[Launch]: The launches (and planned replacements) of the mission,
     in order."""
+    upcoming: list[Launch] = field(default_factory=list, repr=False, compare=False)
+    """list[Launch]: The planned replacements of a sustained constellation that are
+    due after the end of the mission, and so not launched, if its policy anticipates
+    satellites that run out of propellant (see
+    `RestorationPolicy.anticipation_years`)."""
     masses: dict[Any, float | None] = field(default_factory=dict)
     """dict: The mass (kg) of each type of satellite, if given."""
     plane_values: list[Any] = field(default_factory=list)
@@ -1023,6 +1028,7 @@ class DeploymentSchedule:
                 capability,
             )
         deployment.launches.extend(manifest.deploy(produced, 0.0))
+        deployment.upcoming.extend(manifest.upcoming)
         deployment.production.sort(key=lambda batch: batch.begin)
         deployment.launches.sort(key=lambda launch: (launch.time, launch.plane))
         return deployment

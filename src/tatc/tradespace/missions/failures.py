@@ -627,7 +627,9 @@ class RestorationPolicy:
             a satellite is replaced, as one that fails.
         anticipation_years (float): How long before a satellite runs out of propellant
             its replacement is requested, such as the time to produce and launch it (0
-            to replace it as one that fails).
+            to replace it as one that fails). A satellite that lasts no longer is
+            replaced as soon as possible, but its replacement not before the former
+            would have run out.
 
     Example:
         Planes that hold up to three spares, resupplied in pairs from four parking
