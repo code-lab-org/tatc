@@ -178,6 +178,9 @@ Mission Design and Trade Studies
    * - What if satellites fail, or are deployed in stages?
      - :py:obj:`~tatc.tradespace.FailureModel`, :py:obj:`~tatc.tradespace.MissionPlan`, :py:obj:`~tatc.tradespace.Stage`
      - :doc:`/examples/tradespace/PlanForFailures`, :doc:`/examples/tradespace/PlanDeployment`
+   * - What if launches are late or stand down after a failure, or satellites are launched only on need?
+     - :py:obj:`~tatc.tradespace.FailureModel` (its `launch_delay_years` and `stand_down_years`), :py:obj:`~tatc.tradespace.ExponentialDelay`, :py:obj:`~tatc.tradespace.Stage` (its `on_failure`)
+     - :doc:`/validation/trade_studies/ValidateLaunchOnNeedGPS`
    * - How does what a constellation achieves change as its planes drift and seasons pass?
      - :py:obj:`~tatc.tradespace.MissionPlan` (its `window_years`), :py:obj:`~tatc.tradespace.missions.mission.MissionWindows`
      - :doc:`/examples/tradespace/PlanDeployment`

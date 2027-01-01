@@ -13,7 +13,7 @@ import bisect
 import heapq
 import itertools
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -202,6 +202,10 @@ class Launch:
     other planes (see `DeploymentSchedule.planes_per_launch`), or `None` for
     a launch of these satellites alone. The records of the same vehicle are
     one launch: priced, counted, and failing together."""
+    late: float = 0.0
+    """float: How much later it flies than it was booked (years), by a delay, a
+    stand-down after a failure, or those of the launches before it (see
+    `FailureModel`)."""
     transfers: tuple[OrbitTransfer, ...] = field(default=(), repr=False)
     """tuple[OrbitTransfer, ...]: The transfer of each of its satellites from
     the injection orbit to its place (see `MissionTransfers`), or none for
@@ -316,6 +320,9 @@ class _Manifest:
             `None` for the end of its development.
         booked (list[float] | None): The times of the launches booked, in
             order, or `None` for none.
+        late (Callable | None): A function of a type of satellite that gives how
+            late its next batch is produced, or `None` for none (see
+            `FailureModel.production_delay_years`).
     """
 
     def __init__(
@@ -324,11 +331,16 @@ class _Manifest:
         production: list[Production],
         lines: dict[Any, float] | None = None,
         booked: list[float] | None = None,
+        late: Callable[[Any], float] | None = None,
     ):
         self.deployment, self.schedule = deployment, deployment.schedule
         self.production = production
         self.lines = dict(deployment.development) if lines is None else lines
         self.booked = [] if booked is None else booked
+        self.late = late
+        # the time until which launches stand down (see `FailureModel`), and those
+        # that wait have flown
+        self.grounded = -math.inf
         # the vehicles of shared launches, after those of the deployment
         self.vehicles = itertools.count(
             1
@@ -339,7 +351,12 @@ class _Manifest:
         )
 
     @classmethod
-    def resume(cls, deployment: Deployment, production: list[Production]) -> _Manifest:
+    def resume(
+        cls,
+        deployment: Deployment,
+        production: list[Production],
+        late: Callable[[Any], float] | None = None,
+    ) -> _Manifest:
         """
         Gets the manifest of a planned deployment as its simulations continue
         it: each type's line free after the production of its planes (or its
@@ -356,8 +373,8 @@ class _Manifest:
             )
             for kind, developed in deployment.development.items()
         }
-        booked = sorted(launch.time for launch in deployment.launches)
-        return cls(deployment, production, lines, booked)
+        booked = sorted({launch.time for launch in deployment.launches})
+        return cls(deployment, production, lines, booked, late)
 
     def plane(self, plane: int) -> tuple[int, Any]:
         """The index and values of a plane (see `DeploymentSchedule`)."""
@@ -391,9 +408,11 @@ class _Manifest:
     ) -> float:
         """
         Produces satellites from a time (see `next_production`), returning
-        when they are ready.
+        when they are ready (late, if they are).
         """
         begin, ready = self.next_production(earliest, kind, count)
+        if self.late is not None:
+            ready += self.late(kind)
         self.lines[kind] = ready
         self.production.append(Production(kind, begin, ready, count, purpose))
         return ready
@@ -401,9 +420,10 @@ class _Manifest:
     def next_slot(self, ready: float) -> float:
         """
         Gets the earliest launch at or after a time that keeps the launch
-        interval (see `_next_slot`), without booking it.
+        interval (see `_next_slot`), after any stand-down and the launches that
+        wait for it, without booking it.
         """
-        return _next_slot(self.schedule, self.booked, ready)
+        return _next_slot(self.schedule, self.booked, max(ready, self.grounded))
 
     def slot(self, ready: float) -> float:
         """
@@ -413,6 +433,16 @@ class _Manifest:
         time = self.next_slot(ready)
         bisect.insort(self.booked, time)
         return time
+
+    def rebook(self, time: float | None, later: float | None) -> None:
+        """Books a launch for a later time, in place of the time booked, if any (or
+        `None` for a launch that waits or does not fly)."""
+        if time is not None:
+            index = bisect.bisect_left(self.booked, time)
+            if index < len(self.booked) and self.booked[index] == time:
+                del self.booked[index]
+        if later is not None:
+            bisect.insort(self.booked, later)
 
     def launch(self, plane: int, ready: float, first: int = 0) -> list[Launch]:
         """

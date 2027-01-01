@@ -204,7 +204,11 @@ def _count_moves(stages: Sequence[Stage]) -> int:
             for k, other in enumerate(stages)
             if k not in before
             and set(other.reconfigure) & set(stage.planes)
-            and max(other.times) >= min(stage.times)
+            and (
+                other.on_failure
+                or stage.on_failure
+                or max(other.times) >= min(stage.times)
+            )
         )
         return int(stage.transfer_years is None) + max(following, default=0)
 

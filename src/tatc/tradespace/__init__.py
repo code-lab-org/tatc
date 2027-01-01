@@ -85,6 +85,12 @@ from .games import (
     risk_dominance,
     strategic_outcomes,
 )
+from .missions.delays import (
+    Delay,
+    ExponentialDelay,
+    RecordedDelay,
+    TriangularDelay,
+)
 from .missions.failures import (
     BathtubLifetime,
     ExponentialLifetime,
@@ -211,8 +217,10 @@ __all__ = [
     "CashFlows",
     "Component",
     "CostModel",
+    "Delay",
     "DeploymentSchedule",
     "Economics",
+    "ExponentialDelay",
     "ExponentialLifetime",
     "FailureModel",
     "Failures",
@@ -235,6 +243,7 @@ __all__ = [
     "Periods",
     "PiecewiseLifetime",
     "PoissonProcess",
+    "RecordedDelay",
     "ResponseMetrics",
     "RestorationPolicy",
     "ResultStore",
@@ -249,6 +258,7 @@ __all__ = [
     "Threshold",
     "ThresholdStaging",
     "Triangular",
+    "TriangularDelay",
     "WeibullLifetime",
     "expected_discounts",
     "integrate",
