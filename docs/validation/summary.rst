@@ -705,13 +705,16 @@ Trade Studies
        (:doc:`trade_studies/ValidateSparesMultiEchelon`)
    * - Late launches and launch on need (`FailureModel`, `ExponentialDelay`, `TriangularDelay`, `RecordedDelay`)
      - An exact formula of the availability of one satellite; GCAT: the 70 GPS satellites of Blocks II and III in
-       orbit from 1989 to 2026, and 60 launch failures of 22 launchers since 2000
+       orbit from 1989 to 2026, and 60 launch failures of 22 launchers since 2000; GAO (2010, GAO-10-636): the GPS
+       satellites guaranteed at 95% to 2024, with GPS III on time and 1 and 2 years late (Figs. 3, 5, and 6)
      - Availability within 0.0005 in five cases of delays, launch failures, and stand-downs; the GPS satellites
        operating within 1.6 (rms) of the record if launched on their recorded dates, with lives fitted to each
        generation, but 21 rather than 32 in 2025 with the lives known in 2010; 71.4 launches to keep 29.9 satellites
        operating, where GPS flew 71 for 30.9 (a check of consistency, as the lives are from the same record);
        launchers flew 8.3 times in the year after a failure, from 9.1 in the year before, between 7.8 simulated
-       without catching up and 8.8 with; delays of production and stages decided on failures are not validated
+       without catching up and 8.8 with; with lives fitted to GAO's curve without a delay only, a least number of 21
+       or 22 satellites with a delay of 1 year (GAO: 21) and 18 or 19 with 2 years (GAO: 18), from a decline that
+       begins up to about a year early (0.8 to 0.9 and 1.2 to 1.3 satellites rms over all months); delays of production and stages decided on failures are not validated
        (:doc:`trade_studies/ValidateLaunchOnNeedGPS`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)

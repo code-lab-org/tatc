@@ -20,7 +20,7 @@ Added:
  - The metrics of an `ObservationStudy` may have parameters named `start` and `end`, which are given the period of their observations, unless they have values already (defaults other than `None`), so that metrics such as those of `compute_revisit_statistics` need not refer to a fixed period.
  - Validation notebook `ValidateManeuversStorms`: maneuvers for Hurricane Harvey and for 100 tropical cyclones, compared with published studies of the reconfiguration of constellations, and what remains of their gains when moves take time.
  - Validation notebook `ValidatePhasingFlock`: the drag and the phasing by differential drag of two flocks of Planet's satellites, compared with their recorded orbits.
- - Validation notebook `ValidateLaunchOnNeedGPS`: late launches, stand-downs, and launches on need compared with an exact formula, the recorded GPS satellites, and launches after failures.
+ - Validation notebook `ValidateLaunchOnNeedGPS`: late launches, stand-downs, and launches on need compared with an exact formula, the recorded GPS satellites, launches after failures, and the U.S. Government Accountability Office's prediction of GPS with late satellites.
  - Validation notebook `ValidateDeploymentCOSMIC`: transfers compared with a published design and with the recorded deployment of COSMIC-1, and the coverage of a mission with transfers with that of the recorded orbits.
 
 Changed:
