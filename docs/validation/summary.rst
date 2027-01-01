@@ -746,6 +746,18 @@ Trade Studies
        within 0.04 over 20 years on average, but up to 0.36 off at single ages, as sounders wear out and constant rates
        do not; 0.60 with both microwave sounders (recorded: 0.65), from lives fitted to each alone; the policies, and
        the propellant of moves, are not validated (:doc:`trade_studies/ValidateSatelliteLives`)
+   * - Repair and refueling in orbit (`ServicingPolicy`, `servicing` of `RestorationPolicy`, `evaluate_spares`, and
+       `simulate_spares`)
+     - Kim et al. (2026): 40 planes of 40 satellites, of which none, a quarter, or half of those that fail can be
+       repaired (Tables 11, 12, and 14); Ho et al. (2019): the wait for one servicer of 50 modules in geostationary
+       orbit
+     - Yearly costs within 0.1% of the published 925.1, 790.6, and 661.9 million USD, less the repaired spares beyond
+       those ordered, which the study leaves out and which add 0.9% and 2.9%; the same designs in missions within
+       about 2% of the formulas, with holding 1 to 9% above the published values; the formulas overstate the spares
+       of planes by 3% if half of the failures are repaired, and by a third if 80% are (use `simulate_spares`); waits
+       of 30.4, 35.4, and 65.2 hours in missions (published: 30.5, 35.5, and 65.8). Both references are models;
+       refueling, and servicers that travel between planes in the time computed from a delta-v, are not validated
+       (:doc:`trade_studies/ValidateServicing`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)
      - Boukabara and Hoffman (2022): ATMS's benefit to global NWP (Figs. 2 and 3); Hoffman et al. (2025, WCAS): eight
@@ -1033,6 +1045,10 @@ Not Modeled
   or power that degrades: `FailureModel` gives each instrument one life, after
   which its observations are lost. Instruments fail independently of each other,
   and spares in orbit keep their instruments and propellant until they are used.
+* The supplies and failures of servicers in orbit: `ServicingPolicy` limits the
+  delta-v of each visit, but not what a servicer carries or uses in all. Repairs
+  and refueling always succeed, and servicers that stay attached to a satellite,
+  to hold its orbit, are not modeled.
 * Forecast errors in the choice of maneuvers: `ManeuverPlanner` knows every
   event from the first decision. To count what a forecast misses, plan for the
   events forecast, and analyze those that take place with the plan's satellites.

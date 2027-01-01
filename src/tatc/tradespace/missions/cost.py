@@ -388,19 +388,29 @@ class LaunchCost:
 class OperationsCost:
     """
     The cost of operating a constellation: a fixed cost per year (such as
-    the mission operations center), a cost per satellite and year, and a
+    the mission operations center), a cost per satellite and year, a
     cost of each satellite moved by a reconfiguration (see
-    `Stage.reconfigure`), when it starts to move.
+    `Stage.reconfigure`), when it starts to move, and the costs of servicing
+    satellites in orbit (see `RestorationPolicy.servicing`): of each repair and each
+    refueling, when its servicer starts to travel (also if it is then no longer
+    needed), and of each of a number of servicers, when they are available.
 
     Args:
         per_year (float): The fixed cost of each year.
         per_satellite_year (float): The cost of each satellite in each year.
         per_move (float): The cost of moving each satellite.
+        per_repair (float): The cost of repairing a satellite in orbit.
+        per_refuel (float): The cost of refueling a satellite in orbit.
+        per_servicer (float): The cost of each servicer, with its development and its
+            launch.
     """
 
     per_year: float = 0.0
     per_satellite_year: float = 0.0
     per_move: float = 0.0
+    per_repair: float = 0.0
+    per_refuel: float = 0.0
+    per_servicer: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -1323,6 +1333,17 @@ class CostModel:  # pylint: disable=too-many-instance-attributes
                     if move.to_plane is not None
                 ],
             )
+        prices = {
+            "repair": self.operations.per_repair,
+            "refuel": self.operations.per_refuel,
+        }
+        add("operations", [(v.begun, prices[v.purpose]) for v in history.servicings])
+        servicing = history.deployment.policy.servicing
+        if servicing is not None and servicing.servicers is not None:
+            time = begin + servicing.available_years
+            if time < end:
+                amount = self.operations.per_servicer * servicing.servicers
+                add("operations", [(time, amount)])
 
     def _add_ground(
         self, history: MissionHistory, until: float, add: Callable[..., None]

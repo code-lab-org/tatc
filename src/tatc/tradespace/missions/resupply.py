@@ -87,6 +87,9 @@ class SparesPolicy:
         reserve (bool): Whether the parking orbits reserve the spares of an order
             when it is ordered, or else send those they have once in line with the
             plane.
+        flight_years (float | None): The time for spares to rise from a parking orbit
+            to a plane in line with it, such as by low thrust, or `None` for that of a
+            Hohmann transfer.
     """
 
     order: int = 1
@@ -96,8 +99,11 @@ class SparesPolicy:
     parking_order: int = 1
     parking_reorder: int = 0
     reserve: bool = True
+    flight_years: float | None = None
 
     def __post_init__(self):
+        if self.flight_years is not None and not self.flight_years >= 0:
+            raise ValueError("flight_years must not be negative")
         set_counts(
             self,
             "order",
@@ -251,6 +257,8 @@ def _get_parking(
             policy.parking_altitude,
             item.eccentricity,
         )
+        if policy.flight_years is not None:
+            flights[plane] = policy.flight_years
         rate = compute_j2_raan_rate(radius, item.inclination, item.eccentricity)
         since = (date - item.epoch).total_seconds()
         nodes[plane] = math.radians(item.ra_of_asc_node + rate * since)

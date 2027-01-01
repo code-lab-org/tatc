@@ -482,6 +482,73 @@ class TransferPlanner:
             ),
         )
 
+    @cached_property
+    def _shapes(self) -> dict[int, int]:
+        """The first plane of the altitude and inclination of each plane, whose right
+        ascensions, and those of its satellites, keep their distances."""
+        shapes: dict[int, int] = {}
+        found: list[tuple[int, float, float]] = []
+        for index, plane in enumerate(self.planes):
+            if plane.satellites == 0:
+                continue
+            elements = self._orbit(index, 0).to_gp_orbit().elements[0]
+            axis, tilt = float(elements.get_semimajor_axis()), elements.inclination
+            same = (
+                k for k, a, i in found if abs(a - axis) < 1 and abs(i - tilt) < 1e-6
+            )
+            shapes[index] = next(same, index)
+            if shapes[index] == index:
+                found.append((index, axis, tilt))
+        return shapes
+
+    def distinct_planes(self) -> list[int]:
+        """
+        Gets the first plane of each altitude and inclination.
+
+        Returns:
+            list[int]: the planes
+        """
+        return sorted(set(self._shapes.values()))
+
+    def visit(
+        self,
+        source: tuple[int, int],
+        target: tuple[int, int],
+        since_launch: float,
+        delta_v: float,
+    ) -> float:
+        """
+        Gets the time (years) in which a servicer travels from one satellite to
+        another, which does not depend on the date between planes of one altitude and
+        inclination.
+
+        Args:
+            source (tuple[int, int]): The plane and position where it is.
+            target (tuple[int, int]): Those of the satellite.
+            since_launch (float): When it starts (years after the first launch).
+            delta_v (float): The most delta-v (meters per second) that it uses.
+
+        Returns:
+            float: the time
+        """
+        if source == target:
+            return 0.0
+        fixed = self._shapes[source[0]] == self._shapes[target[0]]
+        start = self.start if fixed else self._date(since_launch)
+        return self._plan(
+            (source, target, start, delta_v),
+            lambda: to_years(
+                plan_transfer_to(
+                    self._orbit(*source),
+                    self._orbit(*target),
+                    start,
+                    delta_v=delta_v,
+                    acceleration=self.transfers.acceleration,
+                    min_altitude=self.transfers.min_altitude,
+                ).duration
+            ),
+        )
+
     def spare(self, plane: int) -> float:
         """
         Gets the time (years) in which a spare in orbit crosses to the other side
