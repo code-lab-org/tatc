@@ -31,7 +31,7 @@ from .cashflows import Economics, Income
 from .cost import CostModel
 from ..criteria import Requirement
 from .deployment import DeploymentSchedule, Stage, get_satellite_kinds
-from .events import _per_type
+from ._per_type import per_type
 from .expectations import ExactExpectationsError, exact_expectations
 from .failures import FailureModel, RestorationPolicy
 from .histories import _history_statistics, evaluate_histories, summarize_histories
@@ -499,7 +499,7 @@ class MissionPlan:
                 life = (
                     None
                     if schedule.design_life is None
-                    else _per_type(schedule.design_life, name, "design life")
+                    else per_type(schedule.design_life, name, "design life")
                 )
                 try:
                     result = size_spacecraft(

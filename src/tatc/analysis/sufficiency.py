@@ -120,6 +120,28 @@ def _get_samples(
     return _select_period(samples.drop(columns=["start", "end"]), period)
 
 
+def _get_sample_times(
+    observations: pd.DataFrame,
+    period: tuple[datetime, datetime],
+    time_column: str | None,
+    merge_overlapping: bool,
+    sample_interval: timedelta | None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Gets the time of each sample of observations (seconds from the start of the period,
+    see `_get_samples`), the index of its target, and the hash of each observed target.
+    """
+    samples = _get_samples(
+        observations,
+        time_column,
+        merge_overlapping,
+        sample_interval=sample_interval,
+        period=period,
+    )
+    codes, keys = pd.factorize(samples["target_hash"].to_numpy())
+    return get_seconds(samples["time"], period[0]), codes, keys
+
+
 def _select_period(
     samples: pd.DataFrame, period: tuple[datetime, datetime] | None
 ) -> pd.DataFrame:
@@ -396,15 +418,9 @@ def estimate_sampling_error(
     """
     length = get_elapsed_time(start, end).total_seconds()
     result = get_targets(observations, targets)
-    samples = _get_samples(
-        observations,
-        time_column,
-        merge_overlapping,
-        sample_interval=sample_interval,
-        period=(start, end),
+    seconds, codes, keys = _get_sample_times(
+        observations, (start, end), time_column, merge_overlapping, sample_interval
     )
-    seconds = get_seconds(samples["time"], start)
-    codes, keys = pd.factorize(samples["target_hash"].to_numpy())
     # the decorrelation time of each observed target
     if isinstance(decorrelation_time, (Mapping, pd.Series)):
         scales = {
@@ -513,15 +529,9 @@ def compute_revisit_statistics(
     names = get_quantile_names("revisit", quantiles)
     length = get_elapsed_time(start, end).total_seconds()
     result = get_targets(observations, targets)
-    samples = _get_samples(
-        observations,
-        time_column,
-        merge_overlapping,
-        sample_interval=sample_interval,
-        period=(start, end),
+    seconds, codes, keys = _get_sample_times(
+        observations, (start, end), time_column, merge_overlapping, sample_interval
     )
-    seconds = get_seconds(samples["time"], start)
-    codes, keys = pd.factorize(samples["target_hash"].to_numpy())
     groups = len(keys)
     # the samples of each target in order of time, and the gaps between them
     order = np.lexsort((seconds, codes))

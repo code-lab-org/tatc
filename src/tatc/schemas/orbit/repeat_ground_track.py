@@ -15,6 +15,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from ... import constants, utils
 from ..._core.angles import wrap_degrees
+from ...utils._propagation import adjust_sun_synchronous_inclination
 from .base import _GeneralPerturbationsGetters
 from .gp import GeneralPerturbationsOrbit
 from .gp_elements import GeneralPerturbationsElements
@@ -94,17 +95,8 @@ def compute_repeat_ground_track(
             # the nodal period varies (nearly) inversely with mean motion
             update["mean_motion"] = element.mean_motion * nodal_period / target
         if sun_synchronous and abs(nodal_day - constants.EARTH_SOLAR_DAY_S) >= 1e-7:
-            # the node precession rate is (nearly) proportional to the cosine
-            # of inclination
-            ratio = (
-                constants.EARTH_ROTATION_RATE - 2 * np.pi / constants.EARTH_SOLAR_DAY_S
-            ) / (constants.EARTH_ROTATION_RATE - 2 * np.pi / nodal_day)
-            update["inclination"] = float(
-                np.degrees(
-                    np.arccos(
-                        np.clip(np.cos(np.radians(element.inclination)) * ratio, -1, 1)
-                    )
-                )
+            update["inclination"] = adjust_sun_synchronous_inclination(
+                element.inclination, nodal_day
             )
         if not update:
             return element

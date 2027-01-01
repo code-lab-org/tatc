@@ -21,7 +21,11 @@ from skyfield.timelib import Time
 from .._core.warnings import warn
 from ..constants import timescale
 from ..schemas import OccultationReceiver, Satellite
-from .._core.ellipsoid import compute_inertial_tangent_point, itrs_rotation
+from .._core.ellipsoid import (
+    compute_inertial_tangent_point,
+    get_local_axes,
+    itrs_rotation,
+)
 from ..utils.orbital import compute_vnb_frame
 from .._core.time import (
     check_time_window,
@@ -321,14 +325,13 @@ def _tangent_point_tx_azimuth(
     Skyfield would otherwise recompute for every new (sliced) time object.
     """
     tp_tx = np.einsum("ij...,j...->i...", itrs_rotation(t), tx_p - tp_p)
-    lat, lon = np.radians(latitude), np.radians(longitude)
-    east = -np.sin(lon) * tp_tx[0] + np.cos(lon) * tp_tx[1]
-    north = (
-        -np.sin(lat) * np.cos(lon) * tp_tx[0]
-        - np.sin(lat) * np.sin(lon) * tp_tx[1]
-        + np.cos(lat) * tp_tx[2]
+    east, north, _ = get_local_axes(longitude, latitude)
+    return (
+        np.degrees(
+            np.arctan2(np.sum(tp_tx * east, axis=0), np.sum(tp_tx * north, axis=0))
+        )
+        % 360
     )
-    return np.degrees(np.arctan2(east, north)) % 360
 
 
 def _divide_and_round(numerator: np.ndarray, denominator: int) -> np.ndarray:

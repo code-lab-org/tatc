@@ -137,6 +137,26 @@ def get_closest_return(
     )
 
 
+def adjust_sun_synchronous_inclination(inclination: float, nodal_day: float) -> float:
+    """
+    Adjusts the inclination of an orbit toward that at which its nodal day is the mean
+    solar day, as a step of an iteration: the rate at which its node precesses is (nearly)
+    proportional to the cosine of its inclination.
+
+    Args:
+        inclination (float): The inclination (degrees).
+        nodal_day (float): The nodal day at the inclination (seconds).
+
+    Returns:
+        float: the inclination, adjusted (degrees)
+    """
+    ratio = (
+        constants.EARTH_ROTATION_RATE - 2 * np.pi / constants.EARTH_SOLAR_DAY_S
+    ) / (constants.EARTH_ROTATION_RATE - 2 * np.pi / nodal_day)
+    cosine = np.clip(np.cos(np.radians(inclination)) * ratio, -1, 1)
+    return float(np.degrees(np.arccos(cosine)))
+
+
 def compute_repeat_element(
     element: GeneralPerturbationsElements, repeat_cycle: timedelta
 ) -> GeneralPerturbationsElements:
@@ -170,19 +190,8 @@ def compute_repeat_element(
             # the nodal period varies (nearly) inversely with mean motion
             update["mean_motion"] = maintained.mean_motion * (1 + residual / refined)
         if sun_synchronous and abs(nodal_day - constants.EARTH_SOLAR_DAY_S) >= 1e-6:
-            # the node precession rate is (nearly) proportional to the
-            # cosine of inclination
-            ratio = (
-                constants.EARTH_ROTATION_RATE - 2 * np.pi / constants.EARTH_SOLAR_DAY_S
-            ) / (constants.EARTH_ROTATION_RATE - 2 * np.pi / nodal_day)
-            update["inclination"] = float(
-                np.degrees(
-                    np.arccos(
-                        np.clip(
-                            np.cos(np.radians(maintained.inclination)) * ratio, -1, 1
-                        )
-                    )
-                )
+            update["inclination"] = adjust_sun_synchronous_inclination(
+                maintained.inclination, nodal_day
             )
         if not update:
             break

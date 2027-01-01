@@ -20,7 +20,7 @@ import warnings
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -422,7 +422,7 @@ class _Cached:
             for endpoint in [*ground_stations, *relays]
         ]
         # pylint: disable-next=protected-access
-        contacts = self.observations._contacts(start, end)(links)
+        contacts = self.observations._links("contacts", start, end)(links)
         if len(contacts) == 0:
             return get_empty_relay_contacts_frame()
         return contacts.sort_values("start", kind="stable").reset_index(drop=True)
@@ -455,7 +455,7 @@ class _Cached:
         ordered = [(u, v) if keys[u] <= keys[v] else (v, u) for u, v in pairs]
         content = canonical(geometry.model_dump(mode="json"))
         # pylint: disable-next=protected-access
-        results = self.observations._crosslinks(start, end).get_many(
+        results = self.observations._links("crosslinks", start, end).get_many(
             [
                 _Pair.model_construct(
                     first=plain[u], second=plain[v], crosslinks=geometry
@@ -662,6 +662,10 @@ class Observations(Forgetful):
         # pylint: disable-next=protected-access
         return self._cache(self.targets._seed_of(design), self.start_of(design))
 
+    def _name(self, context: str) -> str:
+        """Gets the namespace of a cache of these observations, from its context."""
+        return f"{self.namespace}: {context}" if self.namespace else context
+
     def _namespace(
         self, seed: Any, start: datetime, end: datetime | None = None
     ) -> str:
@@ -670,8 +674,9 @@ class Observations(Forgetful):
         period (by default, from a start for the duration).
         """
         duration = self.duration if end is None else get_elapsed_time(start, end)
-        context = f"targets of seed {seed}, from {start.isoformat()} for {duration}"
-        return f"{self.namespace}: {context}" if self.namespace else context
+        return self._name(
+            f"targets of seed {seed}, from {start.isoformat()} for {duration}"
+        )
 
     def _keep(self, windows: int) -> None:
         """
@@ -720,47 +725,28 @@ class Observations(Forgetful):
             ),
         )
 
-    def _contacts_namespace(self, start: datetime, end: datetime) -> str:
-        """Gets the namespace of the cache of the contacts over a period."""
-        duration = get_elapsed_time(start, end)
-        context = f"contacts from {start.isoformat()} for {duration}"
-        return f"{self.namespace}: {context}" if self.namespace else context
-
-    def _crosslinks_namespace(self, start: datetime, end: datetime) -> str:
-        """Gets the namespace of the cache of the crosslinks over a period."""
-        duration = get_elapsed_time(start, end)
-        context = f"crosslinks from {start.isoformat()} for {duration}"
-        return f"{self.namespace}: {context}" if self.namespace else context
-
-    def _crosslinks(self, start: datetime, end: datetime) -> SatelliteCache:
-        """
-        Gets the cache of the crosslinks of pairs of satellites (see
-        `_Pair`) over a period, with the context `("crosslinks", start,
-        end)`, from which `prune` finds it.
-        """
-        return self._remember(
-            ("crosslinks", start, end),
-            lambda: SatelliteCache(
-                partial(_crosslink, start, end),
-                directory=self.directory,
-                namespace=self._crosslinks_namespace(start, end),
-                context=("crosslinks", start, end),
-            ),
+    def _link_namespace(self, kind: str, start: datetime, end: datetime) -> str:
+        """Gets the namespace of the cache of the contacts or crosslinks over a period."""
+        return self._name(
+            f"{kind} from {start.isoformat()} for {get_elapsed_time(start, end)}"
         )
 
-    def _contacts(self, start: datetime, end: datetime) -> SatelliteCache:
+    def _links(
+        self, kind: Literal["contacts", "crosslinks"], start: datetime, end: datetime
+    ) -> SatelliteCache:
         """
-        Gets the cache of the contacts of links (of satellites with ground
-        stations and relays, see `_Link`) over a period, with the context
-        `("contacts", start, end)`, from which `prune` finds it.
+        Gets the cache over a period of the contacts of links (of satellites with ground
+        stations and relays, see `_Link`), or of the crosslinks of pairs of satellites (see
+        `_Pair`), with the context of its kind, start, and end, from which `prune` finds it.
         """
+        function = _contact if kind == "contacts" else _crosslink
         return self._remember(
-            ("contacts", start, end),
+            (kind, start, end),
             lambda: SatelliteCache(
-                partial(_contact, start, end),
+                partial(function, start, end),
                 directory=self.directory,
-                namespace=self._contacts_namespace(start, end),
-                context=("contacts", start, end),
+                namespace=self._link_namespace(kind, start, end),
+                context=(kind, start, end),
             ),
         )
 
@@ -788,13 +774,9 @@ class Observations(Forgetful):
                 kind, start, end = context
                 if not isinstance(start, datetime) or not isinstance(end, datetime):
                     continue
-                spaces = {
-                    "contacts": (self._contacts_namespace, self._contacts),
-                    "crosslinks": (self._crosslinks_namespace, self._crosslinks),
-                }
-                if namespace != spaces[kind][0](start, end):
+                if namespace != self._link_namespace(kind, start, end):
                     continue  # of other observations
-                cache = spaces[kind][1](start, end)
+                cache = self._links(kind, start, end)
             else:
                 seed, start, *rest = context
                 end = rest[0] if rest else None

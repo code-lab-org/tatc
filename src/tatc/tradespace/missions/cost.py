@@ -69,7 +69,8 @@ import pandas as pd
 from ..._core.time import to_utc_timestamp
 from ...constants import JULIAN_YEAR_S
 from .deployment import Deployment
-from .events import _per_type, count_launches
+from ._per_type import per_type
+from .events import count_launches
 from .mission import MissionHistory
 from .resupply import JointResupply
 from ..nodes import Uncertain
@@ -1002,7 +1003,7 @@ class CostModel:  # pylint: disable=too-many-instance-attributes
             return self.satellites
         if kind is None:
             raise ValueError("a model of several types of satellites needs a type")
-        return _per_type(self.satellites, kind, "cost")
+        return per_type(self.satellites, kind, "cost")
 
     def _types(self) -> list[tuple[Any, SatelliteCost]]:
         """Gets the types of satellites: each type, and its cost."""
@@ -1472,7 +1473,7 @@ def _get_factor(
     factor = factors[element]
     if isinstance(factor, Mapping) and kind is None:
         raise ValueError(f"growth of {element} by type of satellite needs types")
-    return _per_type(factor, kind, f"growth of {element}")
+    return per_type(factor, kind, f"growth of {element}")
 
 
 def risk_space(*models: CostModel) -> DesignSpace:

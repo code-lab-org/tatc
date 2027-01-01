@@ -52,6 +52,28 @@ _MAX_ALTITUDE = 86000.0  # m, upper bound of the standard atmosphere model
 _MIN_PRESSURE = 0.3023942287612965  # Pa, pressure at _MAX_ALTITUDE (layer 6 formula)
 
 
+def _get_layer(
+    reached: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Gets the layer of the standard atmosphere of each value, from whether it reaches the
+    base of each layer above the first (the last axis): the altitude, temperature, lapse
+    rate, and pressure at its base, and whether it is isothermal, in which the pressure
+    decays exponentially (with a lapse rate of 1 in place of zero, by which the formula of
+    the other layers divides).
+    """
+    layer = np.sum(reached, axis=-1)
+    lapse_rate = np.array(_LAYER_LAPSE_RATE)[layer]
+    isothermal = lapse_rate == 0.0
+    return (
+        np.array(_LAYER_BASE_ALTITUDE)[layer],
+        np.array(_LAYER_BASE_TEMPERATURE)[layer],
+        np.where(isothermal, 1.0, lapse_rate),
+        np.array(_LAYER_BASE_PRESSURE)[layer],
+        isothermal,
+    )
+
+
 @broadcast_floats
 def altitude_to_pressure(altitude: float | np.ndarray) -> float | np.ndarray:
     """
@@ -68,14 +90,9 @@ def altitude_to_pressure(altitude: float | np.ndarray) -> float | np.ndarray:
     """
     h = np.clip(altitude, 0.0, _MAX_ALTITUDE)
     # select the highest layer whose base altitude is at or below h
-    layer = np.sum(h[..., None] >= np.array(_LAYER_BASE_ALTITUDE[1:]), axis=-1)
-    h_b = np.array(_LAYER_BASE_ALTITUDE)[layer]
-    t_b = np.array(_LAYER_BASE_TEMPERATURE)[layer]
-    l_b = np.array(_LAYER_LAPSE_RATE)[layer]
-    p_b = np.array(_LAYER_BASE_PRESSURE)[layer]
-    # isothermal layers (zero lapse rate) decay exponentially
-    isothermal = l_b == 0.0
-    l_b = np.where(isothermal, 1.0, l_b)
+    h_b, t_b, l_b, p_b, isothermal = _get_layer(
+        h[..., None] >= np.array(_LAYER_BASE_ALTITUDE[1:])
+    )
     return np.where(
         isothermal,
         p_b
@@ -107,14 +124,9 @@ def pressure_to_altitude(pressure: float | np.ndarray) -> float | np.ndarray:
     p = np.clip(pressure, _MIN_PRESSURE, _LAYER_BASE_PRESSURE[0])
     # select the highest layer whose base pressure is at or above p
     # (pressure decreases monotonically with altitude/layer)
-    layer = np.sum(p[..., None] <= np.array(_LAYER_BASE_PRESSURE[1:]), axis=-1)
-    h_b = np.array(_LAYER_BASE_ALTITUDE)[layer]
-    t_b = np.array(_LAYER_BASE_TEMPERATURE)[layer]
-    l_b = np.array(_LAYER_LAPSE_RATE)[layer]
-    p_b = np.array(_LAYER_BASE_PRESSURE)[layer]
-    # isothermal layers (zero lapse rate) decay exponentially
-    isothermal = l_b == 0.0
-    l_b = np.where(isothermal, 1.0, l_b)
+    h_b, t_b, l_b, p_b, isothermal = _get_layer(
+        p[..., None] <= np.array(_LAYER_BASE_PRESSURE[1:])
+    )
     return np.where(
         isothermal,
         h_b

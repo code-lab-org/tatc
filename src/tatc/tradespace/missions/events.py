@@ -2,7 +2,7 @@
 Events of the deployments of constellations: the production and launches of
 satellites (see `Deployment` and `MissionHistory`), their booking on the
 production lines and at the launch slots of a schedule, which plans and
-simulations share, and values given for each type of satellite.
+simulations share.
 
 @author: Paul T. Grogan <paul.grogan@asu.edu>
 """
@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ...constants import JULIAN_YEAR_S
 from ..nodes import Infeasible
+from ._per_type import per_type
 
 if TYPE_CHECKING:
     from ...sizing import OrbitTransfer
@@ -27,9 +28,6 @@ if TYPE_CHECKING:
 _TOLERANCE = 1e-9
 """The tolerance of the times of launches (years) and of the satellites that
 fit the mass capacity of a launch, for the rounding of floats."""
-
-_PerType = float | Mapping[Any, float]
-"""A value for every type of satellite, or for each (a mapping by type)."""
 
 
 class _ExceedsLaunch(Infeasible, ValueError):
@@ -40,27 +38,6 @@ class _ExceedsLaunch(Infeasible, ValueError):
     """
 
 
-def _per_type(value: Any, kind: Any, name: str) -> Any:
-    """
-    Gets the value of a type of satellite of a value for every type or a
-    mapping of each (see `_PerType`), raising a `ValueError` if the mapping
-    lacks the type (`name` names the value in the error).
-    """
-    if isinstance(value, Mapping):
-        if kind not in value:
-            raise ValueError(f"no {name} of satellites of type {kind!r}")
-        return value[kind]
-    return value
-
-
-def _per_type_values(value: Any) -> list:
-    """
-    Gets the values of every type of satellite of a value for every type or a
-    mapping of each (see `_PerType`), such as to validate them.
-    """
-    return list(value.values()) if isinstance(value, Mapping) else [value]
-
-
 def _lot_years(schedule: DeploymentSchedule, kind: Any) -> float | None:
     """
     Gets the time to produce a lot of satellites of a type (see
@@ -68,7 +45,7 @@ def _lot_years(schedule: DeploymentSchedule, kind: Any) -> float | None:
     """
     if schedule.lot_years is None:
         return None
-    return _per_type(schedule.lot_years, kind, "lot years")
+    return per_type(schedule.lot_years, kind, "lot years")
 
 
 def _production_years(schedule: DeploymentSchedule, kind: Any, count: int) -> float:
@@ -80,7 +57,7 @@ def _production_years(schedule: DeploymentSchedule, kind: Any, count: int) -> fl
     lot = _lot_years(schedule, kind)
     if lot is not None:
         return float(lot)
-    rate = _per_type(schedule.production_rate, kind, "production rate")
+    rate = per_type(schedule.production_rate, kind, "production rate")
     return 0.0 if rate is None else count / rate
 
 
@@ -625,7 +602,7 @@ class _Manifest:
             if count > 0:
                 entry[2].append((launch.plane, launch.first, count))
         for time, kind, portions in carried.values():
-            life = _per_type(schedule.design_life, kind, "design life")
+            life = per_type(schedule.design_life, kind, "design life")
             if life is not None and portions:
                 item = (kind, tuple(portions), life)
                 heapq.heappush(queue, (time + life, next(order), 1, item))
@@ -666,7 +643,7 @@ class _Manifest:
                 schedule.sustained
                 and begin
                 < end
-                + float(_per_type(schedule.development_years, kind, "development"))
+                + float(per_type(schedule.development_years, kind, "development"))
                 - 1e-9
             ):
                 following = need + life  # produced after the end, not launched
