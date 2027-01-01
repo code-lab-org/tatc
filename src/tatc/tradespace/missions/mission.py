@@ -295,8 +295,8 @@ class MissionHistory:
     """list[Failure]: The failures: their time, plane, position, and cause
     (see `Failure.cause`)."""
     spare_failures: list[tuple[float, int]] | None = None
-    """list | None: When spares in orbit failed as they waited, and their planes, if
-    they age (see `FailureModel.spare_aging`)."""
+    """list | None: When spares in orbit failed as they waited, or on the way to their
+    planes, and their planes, if they age (see `FailureModel.spare_aging`)."""
     restorations: list[Restoration] = field(default_factory=list)
     """list[Restoration]: The restorations: their plane, position, the time
     of the failure and of the restoration, and the source (`"orbit"`,
@@ -653,11 +653,11 @@ class MissionHistory:
         sooner; to the end of the mission, or to the reconfiguration that
         retired them, see `retired`). Also the failures for lack of propellant
         (`depletions`, if it limits the lives of satellites, see `PropellantSupply`),
-        the spares that failed in orbit as they waited (`spare failures`, if they age,
-        see `FailureModel.spare_aging`), and, if instruments may fail (see `FailureModel.instruments`), those that did
-        while their satellites operated (`instrument failures`) and the availability of
-        each, by its name (such as `availability Imager`), of the satellites that carry
-        it.
+        the spares that failed in orbit as they waited, or on the way to their planes
+        (`spare failures`, if they age, see `FailureModel.spare_aging`), and, if
+        instruments may fail (see `FailureModel.instruments`), those that did while
+        their satellites operated (`instrument failures`) and the availability of each,
+        by its name (such as `availability Imager`), of the satellites that carry it.
 
         Returns:
             dict[str, float]: the metrics

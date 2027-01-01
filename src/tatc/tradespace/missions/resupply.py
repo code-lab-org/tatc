@@ -630,13 +630,23 @@ class Stocks:
             self._await(plane, arrival, size)
             count -= size
 
-    def arrive(self, time: float, plane: int, count: int) -> None:
-        """Spares ordered arrive in a plane, unless it is retired meanwhile."""
+    def arrive(self, time: float, plane: int, spares: Sequence[Any]) -> None:
+        """Spares ordered arrive in a plane, unless it is retired meanwhile: new ones,
+        or those given (see `_Simulation.store_spares`)."""
+        count = len(spares)
         self.ordered[plane] -= count
         del self.expected[plane][:count]
         if plane in self.simulation.retired:
             return
-        self.simulation.store_spares(time, plane, count)
+        self.simulation.store_spares(time, plane, spares)
+
+    def miss(self, plane: int, arrival: float) -> None:
+        """A spare ordered, which was to arrive at a time, is known to have failed on the
+        way."""
+        self.ordered[plane] -= 1
+        expected = self.expected[plane]
+        if expected:
+            expected.remove(min(expected, key=lambda when: abs(when - arrival)))
 
     def lose(self, time: float, plane: int, count: int) -> None:
         """The launch of spares to a plane fails, which orders others once it is
@@ -706,7 +716,7 @@ class Stocks:
         count = self.policies[plane].order
         self.history.resupplies.append(Resupply(time, arrival, parking, plane, count))
         self.history.transits.append((time, min(arrival, self.end), count))
-        self.simulation.push_stocks(arrival, "arrive", plane, count)
+        self.simulation.push_stocks(arrival, "arrive", plane, [None] * count)
 
     def order_parking(self, time: float, parking: int) -> None:
         """A parking orbit orders spares from the ground while its inventory position

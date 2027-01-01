@@ -33,7 +33,7 @@ from tatc.tradespace import (
     walker_space,
 )
 from tatc.tradespace.missions.mission import Capability
-from tatc.tradespace.missions.simulation import _Draws
+from tatc.tradespace.missions.simulation import _Draws, _Simulation
 
 LIFE = ExponentialLifetime(0.2)
 MODEL = FailureModel(LIFE, spare_aging=0.5)
@@ -57,7 +57,7 @@ def _get_satellites(planes, per_plane, instruments):
     ]
 
 
-def _plan(planes=1, per_plane=1, *, years=10.0, design_life=None, **options):
+def _plan(planes=1, per_plane=1, *, years=10.0, rate=None, design_life=None, **options):
     """The deployment of a mission, whose spares take a fifth of a year to arrive."""
     policy = {"detection_years": 0, "drift_years": 0, "procurement_years": 0.2}
     names = ("propellant", "stages")
@@ -67,7 +67,10 @@ def _plan(planes=1, per_plane=1, *, years=10.0, design_life=None, **options):
     space = DesignSpace(
         layout=walker_space(inclination=60, planes=planes, per_plane=per_plane)
     )
-    return DeploymentSchedule(years=years, design_life=design_life).plan(
+    schedule = DeploymentSchedule(
+        years=years, design_life=design_life, production_rate=rate
+    )
+    return schedule.plan(
         space.enumerate()[0].layout,
         policy=RestorationPolicy(**(policy | options)),
         capability=Capability(satellites, names, len),
@@ -78,8 +81,9 @@ def _plan(planes=1, per_plane=1, *, years=10.0, design_life=None, **options):
 def _simulate(deployment, lives, model=MODEL, drawn=None):
     """A history in which the lives given (by the keys of their draws) are not
     infinite: `(0, plane, position, generation)` of satellites, `(11, plane, number)` of
-    spares, and `(6, plane, position, generation, instrument)`. Also gets the times
-    until the end of the mission for which each was drawn."""
+    spares, and `(6, plane, position, generation, instrument)` and `(12, plane, number,
+    instrument)` of their instruments. Also gets the times until the end of the mission
+    for which each was drawn."""
 
     def draw(_, life, key, remaining):
         del life
@@ -277,21 +281,182 @@ class TestStorage(unittest.TestCase):
     def test_instruments(self):
         """The instruments of a spare age as it does."""
         model = FailureModel(instruments={"A": LIFE, "B": LIFE}, spare_aging=0.5)
-        lives = {(0, 0, 0, 0): 4, (6, 0, 0, 1, 0): 3, (6, 0, 0, 1, 1): 5}
+        lives = {(0, 0, 0, 0): 4, (12, 0, 1, 0): 3, (12, 0, 1, 1): 5}
         deployment = _plan(orbit_spares=1, replenish=False, instruments=("A", "B"))
         drawn = {}
         history = _simulate(deployment, lives, model, drawn)
         self.assert_spans(history, [(0, 4), (4, 7), (7.2, 10)])
         # (used after 4 years, in which it aged by 2)
-        self.assertAlmostEqual(drawn[6, 0, 0, 1, 0], 10 - 4 + 2)
+        self.assertAlmostEqual(drawn[12, 0, 1, 0], 10)
         lost = [(i.time - history.begin, i.instrument) for i in history.impairments]
         self.assertAlmostEqual(lost[0][0], 5)
         self.assertEqual(lost[0][1], "A")
-        # one whose instruments all failed as it waited does not operate
-        lives |= {(6, 0, 0, 1, 0): 1, (6, 0, 0, 1, 1): 1.5}
+        # one whose instruments all failed as it waited is not used
+        lives |= {(12, 0, 1, 0): 1, (12, 0, 1, 1): 1.5}
         history = _simulate(deployment, lives, model)
         self.assert_spans(history, [(0, 4), (4.2, 10)])
-        self.assertEqual(history.failures[-1].cause, "instruments")
+        self.assertEqual([f.cause for f in history.failures], ["life"])
+        failed = [time - history.begin for time, _ in history.spare_failures]
+        np.testing.assert_allclose(failed, [3])
+
+    def test_instruments_used(self):
+        """A spare without instruments is not used while another has any."""
+        model = FailureModel(instruments={"A": LIFE}, spare_aging=1)
+        lives = {(0, 0, 0, 0): 4, (12, 0, 1, 0): 1}
+        deployment = _plan(orbit_spares=2, replenish=False, detection_years=0.5)
+        history = _simulate(deployment, lives, model)
+        self.assert_spans(history, [(0, 4), (4.5, 10)])
+        metrics = history.metrics()
+        self.assertEqual(metrics["spare failures"], 1)
+        self.assertEqual(metrics["restorations"], 1)
+        # one may also lose them on its way to the place of a satellite
+        deployment = _plan(orbit_spares=1, replenish=False, drift_years=1)
+        history = _simulate(deployment, lives | {(12, 0, 1, 0): 4.5}, model)
+        self.assertEqual([f.cause for f in history.failures], ["life", "instruments"])
+        self.assert_spans(history, [(0, 4), (4.7, 10)])
+
+    def test_instruments_by_position(self):
+        """A spare is of use while it would be in any position of its plane."""
+        model = FailureModel(instruments={"A": LIFE, "B": LIFE}, spare_aging=1)
+        names = {(0, 0): ("A",), (0, 1): ("A", "B")}
+        deployment = _plan(per_plane=2, orbit_spares=1, replenish=False)
+        with mock.patch.object(type(deployment), "instrument_names", lambda _: names):
+            history = _simulate(deployment, {(12, 0, 1, 0): 1, (12, 0, 1, 1): 3}, model)
+        failed = [time - history.begin for time, _ in history.spare_failures]
+        np.testing.assert_allclose(failed, [3])
+
+    def test_restored_first(self):
+        """A satellite is restored before the spares that failed are replaced."""
+        lives = {(0, 0, 0, 0): 2.5, (11, 0, 1): 3}
+        model = FailureModel(LIFE, spare_aging=1)
+        for replenish in (False, True):
+            deployment = _plan(
+                orbit_spares=1,
+                replenish=replenish,
+                detection_years=1,
+                rate=1,
+                drift_years=1,
+            )
+            history = _simulate(deployment, lives, model)
+            with self.subTest(replenish=replenish):
+                # (produced for a year from 3.7)
+                self.assert_spans(history, [(0, 2.5), (4.7, 10)])
+
+    def test_replenished(self):
+        """A plane with more spares than its policy has does not replace one that
+        fails."""
+        deployment = _plan(orbit_spares=1, replenish=True, drift_years=1, design_life=5)
+        # (the first spare is not needed after all, as another was ordered)
+        lives = {(0, 0, 0, 0): 4.5, (11, 0, 1): 4}
+        history = _simulate(deployment, lives)
+        failed = [time - history.begin for time, _ in history.spare_failures]
+        np.testing.assert_allclose(failed, [8])
+        spares = [l for l in history.launches if l.purpose == "spare"]
+        self.assertEqual(len(spares), 1)
+        self.assertEqual(history.parked[-1][1:], (history.end, 1))
+        # (the next that fails is replaced)
+        history = _simulate(deployment, lives | {(11, 0, 2): 2})
+        spares = [l for l in history.launches if l.purpose == "spare"]
+        self.assertEqual(len(spares), 2)
+
+    def test_stray_ages(self):
+        """A rule does not know the age of a satellite that is known to have failed, if
+        a spare that would replace it fails on the way."""
+        found = {}
+        rule = lambda state: found.update({round(state.time, 6): state.ages}) or 0
+        policy = OrderPolicy(rule, spares=1, review_years=0.5)
+        deployment = _plan(resupply=policy, detection_years=1, drift_years=1)
+        model = FailureModel(LIFE, spare_aging=1)
+        _simulate(deployment, {(0, 0, 0, 0): 4, (11, 0, 1): 5.5}, model)
+        np.testing.assert_allclose(found[4.5], (4.5,))
+        for time in (5, 5.5, 6, 6.5):
+            self.assertEqual(found[time], (), time)
+
+
+class TestTransfers(unittest.TestCase):
+    """Test cases for the spares that age on the way to their planes, which take half
+    a year after the first."""
+
+    MODEL = FailureModel(LIFE, spare_aging=1)
+
+    def setUp(self):
+        years = mock.patch.object(
+            _Simulation, "_restoring_years", lambda _, plane, items: [0.5] * len(items)
+        )
+        years.start()
+        self.addCleanup(years.stop)
+
+    def test_not_needed(self):
+        """A satellite that is not needed once it arrives is a spare for the rest of
+        its life."""
+        deployment = _plan(orbit_spares=0, design_life=5, replenish=False)
+        # (launched at 4.8, and there at 5.3, after the planned replacement)
+        lives = {(0, 0, 0, 0): 4.6, (0, 0, 0, 1): 0.6, (0, 0, 0, 2): 0.6}
+        history = _simulate(deployment, lives, self.MODEL)
+        self.assertEqual(len(history.parked), 1)
+        np.testing.assert_allclose(
+            np.array(history.parked[0]) - [history.begin, history.begin, 0],
+            (5.3, 5.4, 1),
+        )
+        self.assertEqual(history.metrics()["spare failures"], 1)
+
+    def test_arrives(self):
+        """A spare is as old as since its launch."""
+        lives = {(11, 0, 1): 1, (11, 0, 2): 3}
+        history = _simulate(_plan(orbit_spares=1, replenish=True), lives, self.MODEL)
+        # (launched at 1.2)
+        expected = [(0, 1, 1), (1.7, 4.2, 1), (4.9, 10, 1)]
+        np.testing.assert_allclose(
+            np.array(history.parked) - [history.begin, history.begin, 0], expected
+        )
+
+    def test_lost(self):
+        """A spare that fails on its way is replaced once that is known, before or
+        after it would arrive."""
+        policies = (
+            {"orbit_spares": 1, "replenish": True},
+            {"resupply": SparesPolicy(1, 0)},
+            {
+                "resupply": OrderPolicy(
+                    lambda s: max(1 - s.position, 0), spares=1, review_years=0.1
+                )
+            },
+        )
+        lives = {(11, 0, 1): 1, (11, 0, 2): 0.2}
+        # (launched at 1.2 + the time to detect the first, and failed 0.2 later)
+        for detected, arrives in ((0.1, 2.3), (0.7, 3.5)):
+            for policy in policies:
+                deployment = _plan(**policy, detection_years=detected)
+                history = _simulate(deployment, lives, self.MODEL)
+                with self.subTest(detected=detected, policy=policy):
+                    parked = np.array(history.parked) - [
+                        history.begin,
+                        history.begin,
+                        0,
+                    ]
+                    np.testing.assert_allclose(
+                        parked, [(0, 1, 1), (arrives, 10, 1)], atol=1e-6
+                    )
+                    self.assertEqual(history.metrics()["spare failures"], 2)
+                    spares = [l for l in history.launches if l.purpose == "spare"]
+                    self.assertEqual(len(spares), 2)
+                    self.assertAlmostEqual(
+                        sum((b - a) * n for a, b, n in history.transits), 0.2 + 0.5
+                    )
+
+    def test_expected(self):
+        """A rule expects the spares on their way but those known to be lost."""
+        found = {}
+        rule = lambda s: found.update({round(s.time, 6): s.ordered}) or int(
+            s.time < 0.3
+        )
+        policy = OrderPolicy(rule, spares=0, review_years=0.2)
+        history = _simulate(_plan(resupply=policy), {(11, 0, 2): 0.1}, self.MODEL)
+        # (ordered at 0 and 0.2, and launched 0.2 later: the second fails at 0.5)
+        np.testing.assert_allclose(found[0.4], (0.3, 0.5))
+        np.testing.assert_allclose(found[0.6], (0.1,))
+        self.assertEqual(found[0.8], ())
+        self.assertEqual(len(history.spare_failures), 1)
 
     def test_retired(self):
         """The spares of a plane that is retired do not fail after."""

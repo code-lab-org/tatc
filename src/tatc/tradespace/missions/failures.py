@@ -388,10 +388,10 @@ class FailureModel:
     `RestorationPolicy.critical_instruments`).
 
     Spares that wait in orbit do not age, unless `spare_aging` is how fast they do,
-    relative to satellites that operate. One may then fail before it is needed, which is
-    known after the time to detect a failure, or once its plane needs a spare and has no
-    other. Otherwise, it operates for the rest of its life. Its instruments age as it
-    does, and it keeps its propellant.
+    relative to satellites that operate, from their launch. One may then fail before it is
+    needed, or lose all of its instruments, which age as it does. This is known after the
+    time to detect a failure, or once its plane needs a spare and has no other.
+    Otherwise, it operates for the rest of its life. It keeps its propellant.
 
     Args:
         life (Lifetime | Mapping[Any, Lifetime] | None): The life of the
