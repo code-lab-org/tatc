@@ -1473,9 +1473,11 @@ class _Simulation:
 
     # --- spares ordered by reorder points (see `Stocks`)
 
-    def push_stocks(self, time: float, action: str, *payload: Any) -> None:
-        """Schedules an action of the stocks of spares."""
-        self._push(time, "stocks", action, *payload)
+    def push_stocks(
+        self, time: float, action: str, *payload: Any, last: bool = False
+    ) -> None:
+        """Schedules an action of the stocks of spares (after others at its time)."""
+        self._push(time, "stocks", action, *payload, rank=int(last))
 
     def _on_stocks(self, time: float, action: str, *payload: Any) -> None:
         """The stocks of spares act."""
@@ -1488,6 +1490,31 @@ class _Simulation:
         if slot.worn is not None:
             return slot.worn
         return slot.down if slot.up is None else None
+
+    def get_ages(self, time: float, plane: int) -> tuple[float, ...]:
+        """The time since the launch of each satellite that operates in a plane, or is
+        not yet known to have failed."""
+        ages = []
+        for position in range(self.deployment.planes[plane].satellites):
+            slot = self.slots[plane, position]
+            unknown = slot.requested is not None and slot.requested > time
+            if slot.up is None and not unknown:
+                continue
+            if slot.craft is not None:
+                ages.append(time - slot.craft.launched)
+            elif self.deployment.transfers is None and (
+                (plane, position) not in self.origins
+            ):
+                # (lost in its launch, or else on the way to its place)
+                ages.append(time - slot.down)
+        return tuple(ages)
+
+    def next_due(self, time: float) -> float | None:
+        """When the last event before reviews at a time is due, if any is left but for
+        the rounding of its time (see `Stocks.review`)."""
+        # (those of rank 1, such as the reviews of other planes, do not count)
+        due = [at for (at, rank, _), *_ in self.events if rank < 1]
+        return max((at for at in due if at <= time + _TOLERANCE), default=None)
 
     def store_spares(self, time: float, plane: int, count: int) -> None:
         """Spares wait in a plane, or take the places that wait for them."""
@@ -1507,15 +1534,17 @@ class _Simulation:
 
     def order_spares(
         self, time: float, plane: int, count: int, parking: int | None = None
-    ) -> bool:
+    ) -> float | None:
         """Orders spares of a plane from the ground (or of a parking orbit for the
-        planes of its type), which share a launch, returning whether they are
-        produced (see `_order`)."""
+        planes of its type), which share a launch, returning when they are expected, or
+        `None` if they are not produced (see `_order`)."""
         kind = self.deployment.planes[plane].kind
         ready = self._order(time, kind, "spare", plane, count, parking)
-        if ready is not None:
-            self._book(plane, kind, ready, ("spare",), count, parking)
-        return ready is not None
+        if ready is None:
+            return None
+        _, arrival = self._next_use(plane, ready, count, parking)
+        self._book(plane, kind, ready, ("spare",), count, parking)
+        return arrival
 
     def _line(self, plane: int, parking: int | None) -> int:
         """The index of the launches of restorations and spares of a plane, or to a
@@ -1749,6 +1778,8 @@ class _Simulation:
             for _, (plane, _) in pairs:
                 filled[plane] = filled.get(plane, 0) + 1
             self._push(start, "reconfigure", retiring, pairs, stage.transfer_years)
+            for plane in filled if self.stocks is not None else ():
+                self.stocks.watch(start, plane)
         planes = [plane for plane in stage.planes if plane not in self.retired]
         self._plan(self.manifest.deploy(planes, start, self.end, filled))
 

@@ -758,6 +758,15 @@ Trade Studies
        of 30.4, 35.4, and 65.2 hours in missions (published: 30.5, 35.5, and 65.8). Both references are models;
        refueling, and servicers that travel between planes in the time computed from a delta-v, are not validated
        (:doc:`trade_studies/ValidateServicing`)
+   * - Orders that adapt to the state of a constellation (`ReplenishmentModel`, `solve_orders`, `OrderPolicy`)
+     - Zheng and Federgruen (1991): 24 ordering problems with their optimal policies and costs (Table I); Sumter
+       (2003): optimal replacement of the satellites of a constellation
+     - All 24 policies the same, and their costs to three decimals; the costs of Sumter to three decimals where no
+       spares are kept on the ground, which `ReplenishmentModel` does not optimize (up to 17.6% more than the best
+       policy in the example of the study); expected results within 1.2 standard errors of
+       simulated missions; in an example over 12 years, adapting saves 6.9% of the cost of a fixed reorder point, of
+       which stopping orders in time saves 6.2%. Both references are models, not records of constellations
+       (:doc:`trade_studies/ValidateAdaptiveOrders`)
    * - Benefit of observing systems (`Application`, `evaluate_portfolios`, `PowerLawTransfer`,
        `compare_cost_effectiveness`, `efficient_frontier`)
      - Boukabara and Hoffman (2022): ATMS's benefit to global NWP (Figs. 2 and 3); Hoffman et al. (2025, WCAS): eight
@@ -1049,6 +1058,9 @@ Not Modeled
   delta-v of each visit, but not what a servicer carries or uses in all. Repairs
   and refueling always succeed, and servicers that stay attached to a satellite,
   to hold its orbit, are not modeled.
+* Orders optimized for several planes together: `ReplenishmentModel` plans each
+  plane alone, for satellites that fail at a constant rate. Planes that share
+  launches, or lose more coverage as others do, may have better policies.
 * Forecast errors in the choice of maneuvers: `ManeuverPlanner` knows every
   event from the first decision. To count what a forecast misses, plan for the
   events forecast, and analyze those that take place with the plan's satellites.
