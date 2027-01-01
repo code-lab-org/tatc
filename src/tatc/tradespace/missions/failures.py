@@ -387,6 +387,12 @@ class FailureModel:
     replace it before then, once it loses one that is critical (see
     `RestorationPolicy.critical_instruments`).
 
+    Spares that wait in orbit do not age, unless `spare_aging` is how fast they do,
+    relative to satellites that operate. One may then fail before it is needed, which is
+    known after the time to detect a failure, or once its plane needs a spare and has no
+    other. Otherwise, it operates for the rest of its life. Its instruments age as it
+    does, and it keeps its propellant.
+
     Args:
         life (Lifetime | Mapping[Any, Lifetime] | None): The life of the
             satellites.
@@ -401,6 +407,10 @@ class FailureModel:
             by its name, of the satellites that carry it (see `Satellite.instruments`).
             Those that are not named do not fail, nor do those of satellites given by
             their names, each of which is taken to carry the instruments named here.
+        spare_aging (float | Mapping[Any, float]): How much a spare ages in a year in
+            orbit, from 0 (not at all) to 1 (as a satellite that operates), of every
+            type or of each. The failure rate of a spare is this share of that of a
+            satellite of the same age, if it is constant.
 
     Example:
         Satellites that last ten years on average, a radiometer that lasts eight, and
@@ -420,10 +430,13 @@ class FailureModel:
     stand_down_years: float | Delay = 0.0
     production_delay_years: float | Delay | Mapping[Any, float | Delay] = 0.0
     instruments: Mapping[str, Lifetime | None] | None = None
+    spare_aging: float | Mapping[Any, float] = 0.0
 
     def __post_init__(self):
         if not 0 <= self.launch <= 1:
             raise ValueError("launch must be a probability")
+        if not all(0 <= value <= 1 for value in _per_type_values(self.spare_aging)):
+            raise ValueError("spare_aging must be from 0 to 1")
         if self.instruments is not None and not isinstance(self.instruments, Mapping):
             raise TypeError("instruments are a mapping of names to lives")
         check_delay(self.stand_down_years, "stand_down_years")
@@ -472,6 +485,26 @@ class FailureModel:
             Lifetime | None: the life, or `None` if it does not fail
         """
         return _per_type(self.life, kind, "life")
+
+    @property
+    def ages_spares(self) -> bool:
+        """bool: Whether spares in orbit age, and may fail."""
+        lives = _per_type_values(self.life)
+        return any(value > 0 for value in _per_type_values(self.spare_aging)) and (
+            any(life is not None for life in lives) or self.loses_instruments
+        )
+
+    def spare_aging_of(self, kind: Any) -> float:
+        """
+        Gets how much a spare of a type of satellite ages in a year in orbit.
+
+        Args:
+            kind (Any): The type.
+
+        Returns:
+            float: the years of operation by which it ages
+        """
+        return _per_type(self.spare_aging, kind, "spare aging")
 
     def launch_delay_of(self, kind: Any) -> float | Delay:
         """

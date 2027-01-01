@@ -467,6 +467,9 @@ class Stocks:
         waiting = self.waiting[plane]
         while waiting and self.simulation.spares[plane] > 0:
             self.simulation.use_spare(time, plane, waiting.popleft()[0])
+        if waiting and self.simulation.storage is not None:
+            # (those that failed are known as the plane needs them)
+            self.simulation.storage.discover(time, plane, None)
 
     def _forget(self, plane: int) -> None:
         """Positions that were restored otherwise, as by their planned replacement,
@@ -489,7 +492,7 @@ class Stocks:
             return
         self._forget(plane)
         while (
-            self.simulation.spares[plane]
+            self.simulation.known_spares(plane)
             - len(self.waiting[plane])
             + self.ordered[plane]
             <= policy.reorder
@@ -571,13 +574,13 @@ class Stocks:
             plane=plane,
             satellites=deployment.planes[plane].satellites,
             missing=len(self.waiting[plane]),
-            spares=self.simulation.spares[plane],
+            spares=self.simulation.known_spares(plane),
             ordered=tuple(max(when - time, 0.0) for when in self.expected[plane]),
             ages=self.simulation.get_ages(time, plane),
             planes=tuple(
                 PlaneStock(
                     item.satellites - len(self.waiting[other]),
-                    self.simulation.spares[other],
+                    self.simulation.known_spares(other),
                     self.ordered[other],
                     self.ground[other] + len(self.building[other]),
                 )

@@ -294,6 +294,9 @@ class MissionHistory:
     failures: list[Failure] = field(default_factory=list)
     """list[Failure]: The failures: their time, plane, position, and cause
     (see `Failure.cause`)."""
+    spare_failures: list[tuple[float, int]] | None = None
+    """list | None: When spares in orbit failed as they waited, and their planes, if
+    they age (see `FailureModel.spare_aging`)."""
     restorations: list[Restoration] = field(default_factory=list)
     """list[Restoration]: The restorations: their plane, position, the time
     of the failure and of the restoration, and the source (`"orbit"`,
@@ -650,7 +653,8 @@ class MissionHistory:
         sooner; to the end of the mission, or to the reconfiguration that
         retired them, see `retired`). Also the failures for lack of propellant
         (`depletions`, if it limits the lives of satellites, see `PropellantSupply`),
-        and, if instruments may fail (see `FailureModel.instruments`), those that did
+        the spares that failed in orbit as they waited (`spare failures`, if they age,
+        see `FailureModel.spare_aging`), and, if instruments may fail (see `FailureModel.instruments`), those that did
         while their satellites operated (`instrument failures`) and the availability of
         each, by its name (such as `availability Imager`), of the satellites that carry
         it.
@@ -693,6 +697,8 @@ class MissionHistory:
             "restoration years": float(np.mean(delays)) if delays else math.nan,
             "availability": operated / possible if possible > 0 else math.nan,
         }
+        if self.spare_failures is not None:
+            metrics["spare failures"] = float(len(self.spare_failures))
         if self.deployment.policy.respacings > 0:
             metrics["respacings"] = float(self.respacings)
         if self.deployment.policy.servicing is not None:

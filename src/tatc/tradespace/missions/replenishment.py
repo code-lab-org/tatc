@@ -444,8 +444,9 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
     """
     A plane of satellites that fail at random, which orders others at regular reviews.
 
-    Each satellite that operates fails at a constant rate, and spares in orbit do not
-    until they take the place of one. Satellites ordered arrive together after a given
+    Each satellite that operates fails at a constant rate, and each spare in orbit at
+    another (`spare_failure_rate`, by default none) until it takes the place of one,
+    which is known at once. Satellites ordered arrive together after a given
     time, or are lost with their launch, which is known then. The service lost depends
     on how many satellites of the plane are missing, whatever those of other planes: a
     constellation is planned one plane at a time.
@@ -488,6 +489,7 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
         launch_years (float): The part of the lead time from the decision to launch a
             satellite on the ground to its arrival, rounded to whole reviews.
         ground_cost (float): The cost of a year of each satellite on the ground.
+        spare_failure_rate (float): The failures of a spare in orbit in a year.
 
     Example:
         What adapting orders to the state of a plane saves over the best reorder
@@ -530,6 +532,7 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
     max_ground: int = 0
     launch_years: float = 0.0
     ground_cost: float = 0.0
+    spare_failure_rate: float = 0.0
 
     def __post_init__(self):
         for name in (
@@ -539,6 +542,7 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
             "launch_cost",
             "max_ground",
             "launch_years",
+            "spare_failure_rate",
         ):
             if not getattr(self, name) >= 0:
                 raise ValueError(f"{name} must not be negative")
@@ -617,7 +621,7 @@ class ReplenishmentModel:  # pylint: disable=too-many-instance-attributes
         step = self.years / self.periods
         # each level falls to the next as one of its satellites fails: the matrix
         # exponential with the identity beside gives the time at each level, too
-        falls = self.failure_rate * operating
+        falls = self.failure_rate * operating + self.spare_failure_rate * spares
         rates = np.diag(-falls) + np.diag(falls[1:].astype(float), -1)
         rate = math.log1p(self.discount_rate)
 
