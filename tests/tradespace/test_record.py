@@ -1016,6 +1016,8 @@ class TestRecord(unittest.TestCase):
         )
         pd.testing.assert_frame_equal(record.summary, expected.summary)
         pd.testing.assert_frame_equal(record.results, expected.results)
+        # (recorded at the same time, as a minute may pass between the two)
+        expected = dataclasses.replace(expected, created=record.created)
         self.assertEqual(record.to_markdown(), expected.to_markdown())
 
     def test_units_of_items_of_repetitions(self):
